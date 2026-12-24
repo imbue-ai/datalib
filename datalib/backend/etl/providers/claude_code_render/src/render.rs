@@ -277,20 +277,41 @@ fn build_chat(
             .and_then(iso_to_ms)
             .or_else(|| last_ms.map(|p| p + 1));
         last_ms = ms.or(last_ms);
-        items_of(
-            source_id,
-            uuid,
-            v,
-            ms,
-            &tool_names,
-            max_tool_result_bytes,
-            &mut items,
-        );
+        match str_of(v, "type") {
+            Some("user") => user_items(
+                source_id,
+                uuid,
+                v,
+                ms,
+                &tool_names,
+                max_tool_result_bytes,
+                &mut items,
+            ),
+            Some("assistant") => {
+                assistant_items(source_id, uuid, v, ms, max_tool_result_bytes, &mut items)
+            }
+            Some("system") => {
+                if let Some(it) = system_item(source_id, uuid, v, ms) {
+                    items.push(it);
+                }
+            }
+            _ => {}
+        }
     }
     items.sort_by_key(|i| i.date_ms);
 
-    let own_title = str_of(meta, "title").unwrap_or(UNTITLED).to_string();
-    let display = display_of(meta, parent_title);
+    let own_title = str_of(meta, "title").unwrap_or("(untitled)").to_string();
+    let display = match (agent_id, parent_title) {
+        (Some(_), parent) => {
+            let after = match parent {
+                Some(parent) => format!(" — subagent of {parent}"),
+                None => " — subagent".to_string(),
+            };
+            let own = first_line_name_before(&own_title, &after).unwrap_or(own_title.clone());
+            format!("{own}{after}")
+        }
+        (None, _) => own_title.clone(),
+    };
     let id = ids::transcript(source_id, session_id, agent_id);
     debug_assert_eq!(id.uuid, chat_uuid_of(source_id, tid));
     NormalizedChat {
@@ -316,61 +337,6 @@ fn build_chat(
         }],
         account_handles: Vec::new(),
         inputs: inputs.declared(),
-    }
-}
-
-const UNTITLED: &str = "(untitled)";
-
-/// What a transcript is called: its title, and for a sub-agent's the
-/// session it ran in.
-pub(crate) fn display_of(meta: &Value, parent_title: Option<&str>) -> String {
-    let own_title = str_of(meta, "title").unwrap_or(UNTITLED);
-    if str_of(meta, "agent_id").is_none() {
-        return own_title.to_string();
-    }
-    let after = match parent_title {
-        Some(parent) => format!(" — subagent of {parent}"),
-        None => " — subagent".to_string(),
-    };
-    let own = first_line_name_before(own_title, &after);
-    format!("{}{after}", own.unwrap_or(own_title.to_string()))
-}
-
-/// One record's items, read with no other row: all their nodes need. A
-/// tool's result does not name its tool, which only its call does.
-pub(crate) fn items_alone(source_id: &str, v: &Value) -> Vec<NormalizedChatItem> {
-    let mut items = Vec::new();
-    if let Some(uuid) = str_of(v, "uuid") {
-        let ms = str_of(v, "timestamp").and_then(iso_to_ms);
-        items_of(source_id, uuid, v, ms, &HashMap::new(), 0, &mut items);
-    }
-    items
-}
-
-fn items_of(
-    source_id: &str,
-    uuid: &str,
-    v: &Value,
-    ms: Option<i64>,
-    tool_names: &HashMap<&str, &str>,
-    max_tool_result_bytes: usize,
-    items: &mut Vec<NormalizedChatItem>,
-) {
-    match str_of(v, "type") {
-        Some("user") => user_items(
-            source_id,
-            uuid,
-            v,
-            ms,
-            tool_names,
-            max_tool_result_bytes,
-            items,
-        ),
-        Some("assistant") => {
-            assistant_items(source_id, uuid, v, ms, max_tool_result_bytes, items);
-        }
-        Some("system") => items.extend(system_item(source_id, uuid, v, ms)),
-        _ => {}
     }
 }
 

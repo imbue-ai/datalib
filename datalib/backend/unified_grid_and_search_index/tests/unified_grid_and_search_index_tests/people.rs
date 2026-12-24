@@ -83,13 +83,13 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         .source_label("Mail")
         .is_document(true)
         .created_at(Some("2369-01-01T10:00:00+00:00".to_string()))
+        .item_count(Some(1))
         .words("")
         .document_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid row");
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: uuid.to_string(),
         source_id: "mail".into(),
         render_unit_key: None,

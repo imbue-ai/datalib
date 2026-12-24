@@ -436,7 +436,6 @@ pub fn unmirrored_pages(stanza: &str, tree: &HashMap<String, TreeRow>) -> Vec<Re
             let sections = vec![Section::says(Some(&node.uuid), says)];
             Some(RenderedDocument {
                 heading: None,
-                text_hash_blake3: None,
                 document_uuid: node.uuid.clone(),
                 source_id: stanza.to_string(),
                 render_unit_key: Some(tree::RENDER_UNIT.to_string()),
@@ -544,7 +543,6 @@ pub fn render_notion(
 
         on_doc_complete(RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
             render_unit_key: Some(page_uuid.clone()),
@@ -600,7 +598,6 @@ pub fn render_notion(
         let problems = doc.problems.clone();
         on_doc_complete(RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: document_uuid.clone(),
             source_id: stanza.to_string(),
             render_unit_key: Some(discussion_uuid.clone()),

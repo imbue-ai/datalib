@@ -8,11 +8,14 @@ use std::path::Path;
 
 use datalib_etl::blob_cas::open_cas_for_render;
 use datalib_etl::doltlite_raw::{self, commit_run};
+use datalib_etl_discord::ingest::schema_raw::{full_ddl, message_key};
 use datalib_etl_discord::ingest::{self, db_path_for, RawDb};
 use datalib_etl_discord::synthesize::write_world;
 use datalib_etl_discord_config::DiscordSync;
-use datalib_etl_discord_render::{ids, organize};
-use datalib_etl_organize::{bring_up_to_date, Batch, Limits, Observer, Organized, Report};
+use datalib_etl_discord_render::ids;
+use datalib_etl_discord_render::organize::Discord;
+use datalib_etl_organize::{Limits, Report, Run, Source as _};
+use datalib_etl_organize_replay::World;
 use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
 use datalib_etl_web::playback;
 use datalib_schema::providers::Provider;
@@ -25,6 +28,7 @@ const SERVER: &str = "7000";
 const BRIDGE: &str = "7001";
 const THREAD: &str = "1235000000000000500";
 const DM: &str = "9001";
+const REPLY: &str = "1235000000000000700";
 
 fn user(id: &str, name: &str) -> Value {
     json!({"id": id, "username": name.to_lowercase(), "global_name": name, "discriminator": "0",
@@ -48,7 +52,7 @@ fn world(riker_is: &str, channel_is: &str) -> Value {
     starter["attachments"] = json!([{"id": "5", "filename": "core.txt", "size": 4,
         "content_type": "text/plain",
         "url": "https://cdn.discordapp.com/attachments/1/5/core.txt?ex=7fffffff"}]);
-    let mut reply = message(BRIDGE, "1235000000000000700", &picard, "Eject it, <@1702>.");
+    let mut reply = message(BRIDGE, REPLY, &picard, "Eject it, <@1702>.");
     reply["type"] = json!(19);
     reply["message_reference"] =
         json!({"type": 0, "channel_id": BRIDGE, "message_id": THREAD, "guild_id": SERVER});
@@ -60,7 +64,7 @@ fn world(riker_is: &str, channel_is: &str) -> Value {
                  "recipients": [riker]}],
         "channels": {(SERVER): [{"id": BRIDGE, "type": 0, "name": channel_is,
             "guild_id": SERVER, "parent_id": null, "permission_overwrites": [],
-            "last_message_id": "1235000000000000700"}]},
+            "last_message_id": REPLY}]},
         "roles": {(SERVER): []},
         "members": {(SERVER): {"roles": []}},
         "threads": {(BRIDGE): [thread]},
@@ -98,32 +102,27 @@ async fn download(root: &Path, name: &str, world: &Value) {
     db.close().await;
 }
 
-struct Once;
-
-#[async_trait::async_trait]
-impl Observer for Once {
-    fn batch(&mut self, _: Batch) -> anyhow::Result<bool> {
-        Ok(false)
-    }
-    async fn seal(&mut self) -> anyhow::Result<()> {
-        Ok(())
-    }
-}
-
 /// Bring the render store up to date with the last download.
 async fn render(root: &Path) -> Report {
     let db = db_path_for(&root.join("discord/ingest"));
     let raw = doltlite_raw::open_reader(&db, None).await.unwrap().unwrap();
     let files = open_cas_for_render(&db).await.unwrap();
-    let source = organize::source("discord", "discord/ingest");
+    let source = Discord {
+        source_id: "discord".into(),
+        files_in: "discord/ingest".into(),
+    };
     let store = IndexedMarkdownStore::open(&root.join(TREE), Provider::Discord)
         .unwrap()
         .with_now("2024-05-02T00:00:00+00:00");
-    let organized = Organized::beside(&store, &source).await.unwrap();
-    let (limits, mut once) = (Limits::default(), Once);
-    let ran = bring_up_to_date(&source, &raw, files.as_ref(), &organized, limits, &mut once);
-    let ran = ran.await.unwrap();
-    store.commit("rendered").unwrap();
+    let run = Run {
+        source: &source,
+        params: &source.params(),
+        raw: &raw,
+        blobs: files.as_ref(),
+        store: &store,
+        limits: Limits::default(),
+    };
+    let ran = run.commit().await.unwrap();
     store.close();
     raw.close().await;
     if let Some(files) = files {
@@ -198,29 +197,34 @@ async fn each_conversation_is_a_document_and_what_it_read_is_recorded() {
     let problems = rows(d.path(), "SELECT uuid, NULL FROM problem_nodes").await;
     assert_eq!(problems, []);
 
-    // A row a document reads and is not recorded to have never draws it
-    // again.
+    // A row a node is made from and not recorded to be never makes it again.
     let read = rows(
         d.path(),
-        "SELECT unit || ' ' || tbl || ' ' || value, NULL FROM organize_reads \
-          WHERE fn = 'conversation'",
+        "SELECT fn || ' ' || unit || ' ' || tbl || ' ' || value, NULL FROM organize_reads",
     )
     .await;
     let read: Vec<&str> = read.iter().map(|(r, _)| r.as_str()).collect();
+    let starter = message_key(BRIDGE, THREAD.parse().unwrap());
+    let reply = message_key(BRIDGE, REPLY.parse().unwrap());
+    let bridge = ids::conversation("discord", BRIDGE).uuid;
     for wanted in [
-        format!("{BRIDGE} users 1702"),
-        format!("{BRIDGE} channels 7001"),
-        format!("{BRIDGE} guilds 7000"),
-        format!("{THREAD} channels 7001"),
-        format!("{THREAD} channels {THREAD}"),
-        format!("{THREAD} users 1702"),
-        format!("{DM} users 1702"),
-        format!("{DM} channels 9001"),
+        format!("placed {THREAD} channels {THREAD}"),
+        format!("placed {THREAD} channels {BRIDGE}"),
+        format!("message {reply} organize_placed {BRIDGE}"),
+        format!("message {reply} messages {starter}"),
+        format!("message {reply} users {RIKER}"),
+        format!("conversation {BRIDGE} channels {BRIDGE}"),
+        format!("conversation {BRIDGE} guilds {SERVER}"),
+        format!("conversation {BRIDGE} #sum {bridge}"),
+        format!("conversation {DM} users {RIKER}"),
     ] {
         assert!(read.contains(&wanted.as_str()), "no {wanted}: {read:?}");
     }
-    let file = format!("{BRIDGE} discord_attachments ");
+    let file = format!("message {starter} discord_attachments ");
     assert!(read.iter().any(|r| r.starts_with(&file)), "{read:?}");
+    // Only what a conversation is called is its own to know.
+    let about = format!("message {reply} channels ");
+    assert!(!read.iter().any(|r| r.starts_with(&about)), "{read:?}");
 }
 
 /// A person's new name moves no message; it reaches the documents that
@@ -233,10 +237,12 @@ async fn a_rename_reaches_whatever_read_the_name() {
     let renamed = world("William T. Riker", "main-bridge");
     download(d.path(), "second", &renamed).await;
     let ran = render(d.path()).await;
-    let built = [("conversation", 3), ("channel", 1), ("server", 0)];
+    // Riker's two messages and the reply that names him; the channel's own
+    // row and its thread's, and the direct message with him.
+    let built = [("placed", 2), ("message", 3), ("conversation", 3)];
     assert_eq!(ran.built[..3], built);
-    // Whether there is anyone at all is asked again for any user's change.
-    assert_eq!(ran.built[3..], [("people", 1), ("user", 1)]);
+    let rest = [("channel", 1), ("server", 0), ("people", 0), ("user", 1)];
+    assert_eq!(ran.built[3..], rest);
     let md = text(d.path(), BRIDGE);
     assert!(md.contains("William T. Riker"), "{md}");
     let tree = tree(d.path()).await;
@@ -244,9 +250,9 @@ async fn a_rename_reaches_whatever_read_the_name() {
     assert!(tree.contains(&named("William T. Riker", None)), "{tree:?}");
 }
 
-/// A new message names its own conversation and no other.
+/// A new message is all that is built, but for its conversation's own row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_new_message_renders_its_conversation_alone() {
+async fn a_new_message_is_built_alone() {
     let d = tempfile::tempdir().unwrap();
     let mut w = world("Will Riker", "bridge");
     download(d.path(), "first", &w).await;
@@ -260,6 +266,49 @@ async fn a_new_message_renders_its_conversation_alone() {
     w["dms"][0]["last_message_id"] = json!("1235000000000000900");
     download(d.path(), "second", &w).await;
     let ran = render(d.path()).await;
-    assert_eq!(ran.units(), 1, "{:?}", ran.built);
+    // Where its conversation is, itself, and what the conversation adds up to.
+    assert_eq!(ran.units(), 3, "{:?}", ran.built);
+    assert_eq!(ran.nodes, 2);
     assert!(text(d.path(), DM).contains("Deal me in."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_channel_is_a_place_while_a_message_is_in_it() {
+    let source = Discord {
+        source_id: "discord".into(),
+        files_in: "discord/ingest".into(),
+    };
+    let w = World::new(source, &full_ddl()).await;
+    let message = |channel: &str, id: u64| {
+        format!(
+            "INSERT INTO messages (id, channel_id, payload) VALUES ('{}', '{channel}', \
+              '{{\"id\":\"{id}\",\"content\":\"Engage\",\"author\":{{\"id\":\"5\",\"username\":\"picard\"}}}}')",
+            message_key(channel, id)
+        )
+    };
+    let at_first = w
+        .after(&[
+            r#"INSERT INTO guilds (id, payload) VALUES ('9', '{"id":"9","name":"Enterprise"}')"#,
+            r#"INSERT INTO channels (id, payload) VALUES
+                ('7', '{"id":"7","type":0,"guild_id":"9","name":"bridge"}'),
+                ('8', '{"id":"8","type":11,"guild_id":"9","parent_id":"7","name":"warp"}')"#,
+            &message("8", 175928847299117063),
+        ])
+        .await;
+    assert!(
+        at_first.contains("Discord Channel bridge < Enterprise"),
+        "{at_first:#?}"
+    );
+    assert!(
+        at_first.contains("Discord Chat warp < bridge"),
+        "{at_first:#?}"
+    );
+
+    let renamed = w
+        .after(&[r#"UPDATE channels SET payload = '{"id":"7","type":0,"guild_id":"9","name":"ops"}' WHERE id = '7'"#])
+        .await;
+    assert!(renamed.contains("Discord Chat warp < ops"), "{renamed:#?}");
+
+    let gone = w.after(&["DELETE FROM messages"]).await;
+    assert!(gone.is_empty(), "{gone:#?}");
 }

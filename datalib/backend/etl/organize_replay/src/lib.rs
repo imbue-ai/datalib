@@ -1,0 +1,182 @@
+//! Holds a source to what [`datalib_etl_organize`] promises: however its
+//! raw rows changed, the store a run brings up to date is the one a run
+//! from nothing makes. [`World`] is that for a source's own tests, on rows
+//! a test makes up; `main.rs` walks a real raw store's history.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use datalib_etl::{blob_cas, doltlite_raw};
+use datalib_etl_organize::{Limits, Report, Run, Source};
+use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
+use datalib_schema::providers::Provider;
+use datalib_sql::{sql, sql_id, Sql};
+use futures::TryStreamExt as _;
+use sqlx::{Row as _, SqlitePool};
+
+/// Every table a store built from nothing must have too, as a row count
+/// and a sum of its rows' hashes, which is the same in any order.
+pub type Contents = BTreeMap<String, (usize, u128)>;
+
+pub async fn contents(store: &Path) -> Result<Contents> {
+    let reader = doltlite_raw::open_reader(&path_for(store), None)
+        .await?
+        .context("the organized store holds nothing")?;
+    let tables: Vec<String> = sql!(
+        "organize_replay.list_tables",
+        "SELECT name FROM sqlite_master WHERE type = 'table' \
+           AND name NOT IN ('organize_raw_cursor', '_datalib_meta')"
+    )
+    .query_scalar()
+    .fetch_all(reader.pool())
+    .await?;
+    let mut out = Contents::new();
+    for table in tables {
+        // Audited: every name is one of the store's own.
+        let text = format!("SELECT * FROM \"{table}\"");
+        let statement = Sql::dynamic(sql_id!("organize_replay.list_rows"), text);
+        let mut rows = statement.query().fetch(reader.pool());
+        let (mut n, mut sum) = (0, 0u128);
+        while let Some(row) = rows.try_next().await? {
+            n += 1;
+            let mut hash = blake3::Hasher::new();
+            for i in 0..row.columns().len() {
+                match row.try_get::<Option<Vec<u8>>, _>(i) {
+                    Ok(Some(v)) => hash.update(&v),
+                    Ok(None) => hash.update(b"\0null"),
+                    Err(_) => match row.try_get::<String, _>(i) {
+                        Ok(v) => hash.update(v.as_bytes()),
+                        Err(_) => hash.update(&row.try_get::<i64, _>(i)?.to_le_bytes()),
+                    },
+                };
+                hash.update(b"\0|");
+            }
+            let half = hash.finalize().as_bytes()[..16].try_into()?;
+            sum = sum.wrapping_add(u128::from_le_bytes(half));
+        }
+        drop(rows);
+        out.insert(table, (n, sum));
+    }
+    reader.close().await;
+    Ok(out)
+}
+
+/// Bring `store` to what `source` makes of the raw store at `commit`.
+pub async fn organize(
+    source: &dyn Source,
+    raw: &Path,
+    commit: &str,
+    store: &Path,
+    limits: Limits,
+) -> Result<Report> {
+    let files = blob_cas::open_cas_for_render(raw).await?;
+    let raw = doltlite_raw::open_reader(raw, Some(commit))
+        .await?
+        .context("the raw store holds nothing")?;
+    let store = IndexedMarkdownStore::open(store, Provider::Test)?
+        // Every store that is compared is as if made at one time.
+        .with_now("2369-04-15T00:00:00+00:00");
+    let run = Run {
+        source,
+        params: &source.params(),
+        raw: &raw,
+        blobs: files.as_ref(),
+        store: &store,
+        limits,
+    };
+    let report = run.commit().await;
+    store.close();
+    if let Some(files) = files {
+        files.close().await;
+    }
+    raw.close().await;
+    report.with_context(|| format!("organize at {commit}"))
+}
+
+/// A source, a raw store a test fills, and the store organized from it.
+pub struct World<S> {
+    dir: tempfile::TempDir,
+    source: S,
+    raw: SqlitePool,
+}
+
+impl<S: Source> World<S> {
+    /// An empty raw store with the tables `ddl` makes.
+    pub async fn new(source: S, ddl: &[String]) -> Self {
+        let dir = tempfile::tempdir().expect("a directory");
+        let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+        let raw = doltlite_raw::open(&raw_of(dir.path()), &ddl).await;
+        World {
+            raw: raw.expect("a raw store"),
+            source,
+            dir,
+        }
+    }
+
+    fn store(&self) -> PathBuf {
+        self.dir.path().join("tng/organized")
+    }
+
+    /// Commit `statements`, organize, and list what is in the tree, each
+    /// node as `kind name < parent` and each filing as `name @ place`.
+    /// Panics unless the store is the one a run from nothing makes.
+    pub async fn after(&self, statements: &[&str]) -> BTreeSet<String> {
+        self.change(statements).await.expect("the change organized")
+    }
+
+    async fn change(&self, statements: &[&str]) -> Result<BTreeSet<String>> {
+        for s in statements {
+            let statement = Sql::dynamic(sql_id!("organize_replay.change_raw_rows"), *s).raw();
+            let done = statement.execute(&self.raw).await;
+            done.with_context(|| s.to_string())?;
+        }
+        doltlite_raw::commit_run(&self.raw, "change").await?;
+        let commit = doltlite_raw::head_commit(&self.raw).await?;
+        let commit = commit.context("the raw store has no commit")?;
+        let fresh = tempfile::tempdir()?;
+        // A problem names the step a store's tree is of, its last two
+        // directories, so they are the same for both.
+        let fresh = fresh.path().join("tng/organized");
+        for store in [&self.store(), &fresh] {
+            std::fs::create_dir_all(store.parent().expect("tng"))?;
+            let limits = Limits::default();
+            let raw = raw_of(self.dir.path());
+            let report = organize(&self.source, &raw, &commit, store, limits).await?;
+            assert_eq!(report.failed, 0, "a unit would not build");
+        }
+        let (kept, fresh) = (contents(&self.store()).await?, contents(&fresh).await?);
+        assert_eq!(kept, fresh, "not what a run from nothing makes");
+        let reader = doltlite_raw::open_reader(&path_for(&self.store()), None).await?;
+        let reader = reader.context("the store holds nothing")?;
+        let tree: Vec<String> = sql!(
+            "organize_replay.list_tree",
+            "SELECT n.kind || ' ' || coalesce(n.name, n.upstream_id) || \
+                    CASE WHEN n.parent_uuid IS NULL THEN '' \
+                         ELSE ' < ' || coalesce(p.name, 'nothing held') END \
+               FROM datalib_nodes n LEFT JOIN datalib_nodes p ON p.uuid = n.parent_uuid \
+              UNION ALL \
+             SELECT n.name || ' @ ' || coalesce(p.name, 'nothing held') \
+               FROM node_filings f JOIN datalib_nodes n ON n.uuid = f.node_uuid \
+               LEFT JOIN datalib_nodes p ON p.uuid = f.under_uuid"
+        )
+        .query_scalar()
+        .fetch_all(reader.pool())
+        .await?;
+        reader.close().await;
+        Ok(tree.into_iter().collect())
+    }
+
+    /// The document `uuid` as its page reads.
+    pub fn page(&self, uuid: &str) -> String {
+        let store = IndexedMarkdownStore::open_for_reading(&self.store(), None);
+        let store = store.expect("the store opens").expect("a store");
+        let text = store.document_text(uuid).expect("the store reads");
+        store.close();
+        text.unwrap_or_else(|| panic!("no document {uuid}"))
+    }
+}
+
+fn raw_of(dir: &Path) -> PathBuf {
+    dir.join("entities.doltlite_db")
+}

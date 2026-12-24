@@ -814,7 +814,7 @@ class RenderContractTest(unittest.TestCase):
         source = db.parent.parent.name
         known = self.__dict__.setdefault("_organized", {})
         if source not in known:
-            sql = "SELECT 1 FROM sqlite_master WHERE name = 'organize_functions';"
+            sql = "SELECT 1 FROM sqlite_master WHERE name = 'organize_raw_cursor';"
             known[source] = bool(self._rows(db, sql))
         return known[source]
 
@@ -830,52 +830,47 @@ class RenderContractTest(unittest.TestCase):
         unit is recorded to have read a row by whichever column it asked
         for it by, and the rows that name the unit, by the column its
         function's stamp says, are not recorded. So the row is looked up by
-        what it says now and by what it said before the mutation."""
+        what it says now and by what it said before the mutation. A unit
+        may write rows of its own, which others then read the same way."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
-        naming = (
-            "SELECT f.name AS fn, u.value ->> 0 AS tbl, u.value ->> 1 AS col "
-            "FROM organize_functions f, json_each(f.stamp, '$.units') u"
-        )
-        asked = self._rows(
-            db,
-            f"SELECT DISTINCT col FROM organize_reads WHERE tbl = '{table}' "
-            f"UNION SELECT col FROM ({naming}) WHERE tbl = '{table}';",
-        )
         raws = [
             root / "ingest" / "entities.doltlite_db"
             for root in (source_dir, self.workspace / source_dir.name)
         ]
+        functions = json.loads(
+            self._rows(db, "SELECT stamp ->> '$.functions' FROM organize_raw_cursor;")[
+                0
+            ]
+        )
         pk = self._rows(
             raws[0], f"SELECT name FROM pragma_table_info('{table}') WHERE pk;"
         )[0]
-        said = {
-            (column, value)
-            for column in asked
-            if column != "*"
-            for raw in raws
-            for value in self._rows(
-                raw, f"SELECT {column} FROM {table} WHERE {pk} = '{row_id}';"
-            )
-        }
-        whole = f"WHERE tbl = '{table}' AND col = '*'"
-        keys = [f"SELECT fn || ' ' || unit AS k FROM organize_reads {whole}"]
-        for column, value in sorted(said):
-            keys.append(
-                "SELECT fn || ' ' || unit FROM organize_reads WHERE "
-                f"tbl = '{table}' AND col = '{column}' AND value = '{value}'"
-            )
-            keys.append(
-                f"SELECT fn || ' {value}' FROM ({naming}) "
-                f"WHERE tbl = '{table}' AND col = '{column}'"
-            )
-        units_sql = " UNION ".join(keys)
+        units: set[str] = set()
+        rows = [(table, raws, f"{pk} = '{row_id}'")]
+        asked: set[str] = set()
+        while rows:
+            table, stores, where = rows.pop()
+            found, columns = self._units_of_rows(db, functions, table, stores, where)
+            asked |= columns
+            for name, writes, _ in functions:
+                mine = sorted(
+                    u.removeprefix(f"{name} ")
+                    for u in found - units
+                    if u.startswith(f"{name} ")
+                )
+                if writes and mine:
+                    listed = ", ".join(f"'{u}'" for u in mine)
+                    rows.append((writes, [db], f"unit IN ({listed})"))
+            units |= found
+        listed = ", ".join(f"('{u}')" for u in sorted(units)) or "(NULL)"
+        units_sql = f"SELECT column1 AS k FROM (VALUES {listed}) WHERE k IS NOT NULL"
         got = self._split_by_sentinel(
             self._rows(
                 db,
                 f"SELECT '#render_units'; {units_sql}; "
-                f"SELECT '#documents'; SELECT COUNT(*) FROM node_renders r "
-                "JOIN datalib_nodes g ON g.uuid = r.uuid AND g.is_document = 1 "
-                f"WHERE r.render_unit_key IN ({units_sql}); "
+                "SELECT '#documents'; SELECT COUNT(DISTINCT g.document_uuid) "
+                "FROM organize_nodes o JOIN datalib_nodes g ON g.uuid = o.uuid "
+                f"WHERE o.fn || ' ' || o.unit IN ({units_sql}); "
                 "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1; "
                 "SELECT '#runs'; SELECT COUNT(*) FROM dolt_log();",
             )
@@ -895,6 +890,44 @@ class RenderContractTest(unittest.TestCase):
             # A column no function reads names nobody.
             at_least=0,
         )
+
+    def _units_of_rows(
+        self, db: Path, functions: list, table: str, stores: list[Path], where: str
+    ) -> tuple[set[str], set[str]]:
+        """The units that read the rows of `table` that `where` chooses in
+        `stores`, or are named by them, as `function unit`, and the columns
+        any unit asks for the table's rows by."""
+        named = [
+            (name, column)
+            for name, _, units in functions
+            for of, column in units
+            if of == table
+        ]
+        columns = {column for _, column in named} | set(
+            self._rows(
+                db, f"SELECT DISTINCT col FROM organize_reads WHERE tbl = '{table}';"
+            )
+        )
+        said = {
+            (column, value)
+            for column in columns - {"*"}
+            for store in stores
+            for value in self._rows(
+                store, f"SELECT {column} FROM {table} WHERE {where};"
+            )
+            if value
+        }
+        chosen = [f"(col = '{c}' AND value = '{v}')" for c, v in sorted(said)]
+        chosen = " OR ".join(["col = '*'", *chosen])
+        read = self._rows(
+            db,
+            f"SELECT DISTINCT fn || ' ' || unit FROM organize_reads "
+            f"WHERE tbl = '{table}' AND ({chosen});",
+        )
+        found = {
+            f"{name} {v}" for name, column in named for c, v in said if c == column
+        }
+        return found | set(read), columns
 
     def _check(
         self,

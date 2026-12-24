@@ -121,7 +121,6 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         .expect("a valid row");
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: t.to_string(),
         source_id: SOURCE.to_string(),
         render_unit_key: None,
@@ -213,7 +212,7 @@ pub(crate) async fn sync(
         let store =
             IndexedMarkdownStore::open(&rendered, datalib_schema::providers::Provider::Test)
                 .expect("open the render store");
-        store.put_nodes(&nodes).expect("emit the containers");
+        store.put_nodes(nodes).expect("emit the containers");
         for d in &docs {
             store.put_document(d).expect("render a document");
         }

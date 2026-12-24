@@ -38,7 +38,7 @@ use crate::{doc, sheet, slide};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 24;
+pub const RENDER_VERSION: u32 = 25;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
@@ -201,7 +201,6 @@ pub fn render_file(
 
     let doc = RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: file.id.uuid.clone(),
         source_id: source_id.to_string(),
         render_unit_key: Some(file_id.to_string()),

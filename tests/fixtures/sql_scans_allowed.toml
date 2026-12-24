@@ -3,7 +3,9 @@
 # sql_scans_test.py checks the sync's list (ingested/sql_scans.jsonl) against
 # this file. A new scan fails it until the statement gets an index or an
 # entry here with a reason, and an entry whose statement no longer runs or
-# no longer scans fails it until the entry goes (docs/dev/testing.md).
+# no longer scans fails it until the entry goes (docs/dev/testing.md). A
+# statement an engine writes once per table is a [[scan_named]] entry, whose
+# `name` is a regular expression the statement's whole name matches.
 #
 # On a fixture a scan costs nothing; on a library it costs the whole table,
 # every time the statement runs. A reason says why that is fine: the
@@ -101,11 +103,6 @@ why = "Read by the Gmail API download's thread counts (email.listed.*), which th
 store = "\\*/ingest/entities\\.doltlite_db"
 index = "email_mailboxes_by_mailbox|email_keywords_by_keyword"
 why = "Read when a mailbox is renamed (email.migrate_mailbox_blake3.*) and by email's ladder rungs, which a fixture made from nothing does not run."
-
-[[index_unread]]
-store = "\\*/ingest/entities\\.doltlite_db"
-index = "calendly_events_by_calendar"
-why = "Read when a calendar leaves the config (calendar.delete_event_sidecars_of_calendar), which the fixture does not do."
 
 [[index_unread]]
 store = "\\*/(render_time_series|time_series_index)/time_series\\.doltlite_db"
@@ -1131,11 +1128,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.render.grid.list_documents_by_source */ SELECT source_id, uuid AS document_uuid FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 UNION ALL SELECT n.source_id, n.uuid AS document_uuid FROM datalib_nodes n INDEXED BY nodes_by_document WHERE n.document_uuid IS NULL AND n.provider <> ?1 AND n.uuid NOT IN (SELECT uuid FROM problems_filed_here)"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Reads every row by design: the statement has no WHERE that an index answers. Once a pass, every document and every node in no document the index holds, by source: all of `documents_by_source`, one entry a document, and the rows `nodes_by_document` holds under a null `document_uuid`."
-
-[[scan]]
 statement = "/* sql:etl.time_series.list_sources */ SELECT source_id, store, commit_hash FROM time_series_sources ORDER BY source_id"
 files = ["*/time_series_index/time_series.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -1434,11 +1426,6 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:notion.list_pages_in_trash */ SELECT id, last_edited_time FROM pages WHERE in_trash = 1 AND payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every page in Notion's trash to work out what it owes (`datalib_etl_web::owed`)."
-
-[[scan]]
-statement = "/* sql:calendar.read_account */ SELECT id, method, server_url, principal_href, login FROM accounts ORDER BY id LIMIT 1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:slack_render.load_bots */ SELECT id, name FROM bots WHERE name IS NOT NULL AND name != ''"
@@ -1955,33 +1942,21 @@ statement = "/* sql:google_takeout_render.list_keep_files */ SELECT id, blake3 F
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every held file of every Keep note by design, once per render pass."
 
-[[scan]]
-statement = "/* sql:etl.organize.check_any_row[users] */ SELECT EXISTS (SELECT 1 FROM \"users\")"
-files = ["*/ingest/entities.doltlite_db"]
-why = "EXISTS stops at the first row."
+[[scan_named]]
+name = "etl\\.organize\\.list_units_named\\[\\w+\\]"
+why = "Only where every unit of a source is to be built, which reads every row; after that the diff names them."
+
+[[scan_named]]
+name = "etl\\.organize\\.delete_other_functions\\[\\w+\\]"
+why = "Only when what a source is has changed, and then every unit is built again."
 
 [[scan]]
-statement = "/* sql:etl.organize.clear_retired_functions */ DELETE FROM organize_functions WHERE position = ?"
+statement = "/* sql:etl.organize.list_nodes_no_one_holds */ SELECT uuid FROM datalib_nodes WHERE uuid NOT IN (SELECT uuid FROM organize_nodes) AND uuid NOT IN (SELECT uuid FROM problem_nodes)"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "One row per function a source is made of: under ten."
+why = "Once a store: the first time the engine writes it, or when a source drops a function, to take away what an earlier writer left."
 
 [[scan]]
-statement = "/* sql:etl.organize.list_functions */ SELECT name, stamp FROM organize_functions WHERE position != ?"
-files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "One row per function a source is made of: under ten."
-
-[[scan]]
-statement = "/* sql:etl.organize.list_units_named[messages] */ SELECT DISTINCT CAST(\"channel_id\" AS TEXT) FROM \"messages\" WHERE \"channel_id\" IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Only where every unit is to be built, which reads every message; after that the diff names them."
-
-[[scan]]
-statement = "/* sql:etl.organize.list_units_named[users] */ SELECT DISTINCT CAST(\"id\" AS TEXT) FROM \"users\" WHERE \"id\" IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Only where every unit is to be built, which reads every user; after that the diff names them."
-
-[[scan]]
-statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree FROM organize_raw_cursor"
+statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree FROM organize_raw_cursor WHERE stamp = ?"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "One row."
 
@@ -1996,16 +1971,41 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "One row per signed-in account."
 
 [[scan]]
+statement = "/* sql:etl.organize.read_rows[accounts] */ SELECT CAST(\"id\" AS TEXT), CAST(\"method\" AS TEXT), CAST(\"server_url\" AS TEXT), CAST(\"principal_href\" AS TEXT), CAST(\"login\" AS TEXT) FROM \"accounts\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row per signed-in account."
+
+[[scan]]
 statement = "/* sql:etl.organize.read_shape */ SELECT ddl FROM organize_shape LIMIT 1"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "One row."
 
 [[scan]]
-statement = "/* sql:etl.render.store.list_every_render_unit */ SELECT uuid, coalesce(render_unit_key, '') FROM node_renders WHERE uuid NOT IN (SELECT uuid FROM problem_nodes)"
-files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Only where every unit is to be built: a store the engine has not written before, or a function that changed."
+statement = "/* sql:etl.organize.read_table_shapes */ SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))"
+files = ["*/ingest/entities.doltlite_db"]
+why = "The catalog, a few rows per table, once a run."
 
 [[scan]]
 statement = "/* sql:etl.render.store.list_problems_in_nothing_held */ SELECT uuid, scope_key FROM problem_nodes WHERE step_id = ? AND scope_key NOT IN (SELECT uuid FROM node_renders)"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "One row per problem the source has, each looked up by its key: a handful in a healthy source."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.count_rows_before_load */ SELECT count(*) FROM (SELECT 1 FROM datalib_nodes LIMIT ?)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Stops at sixteen times the nodes a pass is about to write, so it costs less than the write."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.find_any_document */ SELECT 1 FROM (SELECT 1 FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 LIMIT 1) UNION ALL SELECT 1 FROM (SELECT 1 FROM datalib_nodes INDEXED BY nodes_by_document WHERE document_uuid IS NULL AND provider <> ?1 AND uuid NOT IN (SELECT uuid FROM problems_filed_here) LIMIT 1) LIMIT 1"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+why = "Stops at the first node a source put there. Only an index with none, as a first sync's is, reads its few others."
+
+[[scan]]
+statement = "/* sql:etl.render.parts.read_first_key */ SELECT text_hash_blake3 FROM node_renders WHERE text_hash_blake3 IS NOT NULL LIMIT 1"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Stops at the first document, as the store is opened. It passes the places before it, of which a source has few."
+
+[[scan]]
+statement = "/* sql:etl.render.store.find_any_node */ SELECT 1 FROM datalib_nodes LIMIT 1"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Reads one row, as the store is opened."

@@ -1,7 +1,7 @@
 //! What a document's rows, edges, source contacts and photos call people
-//! and things, cleaned once for every source as the document is written
-//! ([`grid_index::apply_one`](crate::grid_index::apply_one), which both
-//! the render store and the grid index write through): a name, a subject
+//! and things, cleaned once for every source as each node is written
+//! ([`NodeParts::checked`](crate::node_parts::NodeParts::checked), which
+//! both the render store and the grid index write through): a name, a subject
 //! or a label loses its bidi controls ([`without_bidi_controls`]), and a
 //! source contact loses a name that is someone else's handle
 //! ([`NormalizedContact::is_anothers_handle`]). A body (a row's preview,
@@ -12,8 +12,6 @@
 //! document (a thread, a chat) sorts among its siblings as that row does,
 //! unless its renderer gave it an order of its own.
 
-use std::borrow::Cow;
-
 use datalib_contact_schema::NormalizedContact;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::datalib_nodes::DatalibNode;
@@ -21,51 +19,7 @@ use datalib_schema::edges::EdgeRow;
 use datalib_schema::row_people::RowPerson;
 use datalib_schema::search_terms::SearchTerm;
 
-use crate::grid_index::RenderedDocument;
 use crate::html::{is_bidi_control, without_bidi_controls};
-
-/// `md` as it is stored. Borrowed when nothing needed changing, which is
-/// nearly always, so a document's sections are copied only when it
-/// changes.
-pub(crate) fn cleaned(md: &RenderedDocument) -> Cow<'_, RenderedDocument> {
-    let mut changed = false;
-    let mut rows = md.rows.clone();
-    for row in &mut rows {
-        changed |= clean_row(row);
-    }
-    let mut edges = md.edges.clone();
-    for edge in &mut edges {
-        changed |= clean_edge(edge);
-    }
-    let mut contact = md.contact.clone();
-    if let Some(c) = &mut contact {
-        changed |= clean_contact(c);
-    }
-    let mut photos = md.photos.clone();
-    for photo in &mut photos {
-        changed |= clean_photo(photo);
-    }
-    if !changed {
-        return Cow::Borrowed(md);
-    }
-    Cow::Owned(RenderedDocument {
-        document_uuid: md.document_uuid.clone(),
-        source_id: md.source_id.clone(),
-        render_unit_key: md.render_unit_key.clone(),
-        render_version: md.render_version,
-        rows,
-        sections: md.sections.clone(),
-        text_hash_blake3: md.text_hash_blake3.clone(),
-        front: md.front.clone(),
-        heading: md.heading.clone(),
-        edges,
-        contact,
-        filings: md.filings.clone(),
-        photos,
-        images: md.images.clone(),
-        problems: md.problems.clone(),
-    })
-}
 
 /// A string column not named here is an id, a path, a stamp or a body;
 /// `every_datalib_node_string_is_cleaned_or_kept` lists those, and fails on
@@ -125,11 +79,11 @@ fn clean_supplied_terms(row: &mut DatalibNode) -> bool {
     true
 }
 
-fn clean_edge(edge: &mut EdgeRow) -> bool {
+pub(crate) fn clean_edge(edge: &mut EdgeRow) -> bool {
     edge.label.as_mut().is_some_and(strip)
 }
 
-fn clean_contact(contact: &mut NormalizedContact) -> bool {
+pub(crate) fn clean_contact(contact: &mut NormalizedContact) -> bool {
     let before = contact.names.clone();
     let mut names: Vec<String> = Vec::with_capacity(contact.names.len());
     for mut name in std::mem::take(&mut contact.names) {
@@ -151,7 +105,7 @@ fn clean_contact(contact: &mut NormalizedContact) -> bool {
 
 /// The caption is prose and keeps its controls; the paths in `original`
 /// and `pictures` find the file and stay as the source wrote them.
-fn clean_photo(photo: &mut NormalizedPhoto) -> bool {
+pub(crate) fn clean_photo(photo: &mut NormalizedPhoto) -> bool {
     let mut changed = strip(&mut photo.file_name);
     let place = &mut photo.place;
     let labels = [
@@ -203,6 +157,7 @@ pub(crate) mod tests {
     use crate::indexed_markdown::IndexedMarkdownStore;
 
     use super::*;
+    use crate::grid_index::RenderedDocument;
 
     const RLO: &str = "\u{202E}";
 
@@ -219,8 +174,7 @@ pub(crate) mod tests {
         let rd = IndexedMarkdownStore::open_for_reading(dir, None)
             .unwrap()
             .expect("a committed store is readable");
-        let pin = rd.pin().unwrap().clone();
-        let mut docs = rd.documents_matching(None, &pin).unwrap();
+        let mut docs = rd.documents().unwrap();
         rd.close();
         docs.pop().expect("one document")
     }
@@ -235,7 +189,6 @@ pub(crate) mod tests {
             sections: Vec::new(),
             front: Default::default(),
             heading: None,
-            text_hash_blake3: None,
             edges: Vec::new(),
             contact: None,
             filings: Vec::new(),
@@ -470,12 +423,6 @@ pub(crate) mod tests {
             Some(format!("A quiet {RLO}evening").as_str()),
             "a caption is prose"
         );
-    }
-
-    #[test]
-    fn a_document_with_nothing_to_clean_is_not_copied() {
-        let d = doc(row().author("Picard".to_string()).build().unwrap());
-        assert!(matches!(cleaned(&d), Cow::Borrowed(_)));
     }
 
     /// Every string column of `DatalibNode` is either cleaned or listed here

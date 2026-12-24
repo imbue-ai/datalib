@@ -1730,7 +1730,6 @@ mod tests {
                 store
                     .put_document(&RenderedDocument {
                         heading: None,
-                        text_hash_blake3: None,
                         document_uuid: "d1".into(),
                         source_id: "mail".into(),
                         render_unit_key: None,

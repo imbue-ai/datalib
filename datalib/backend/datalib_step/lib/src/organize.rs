@@ -7,36 +7,27 @@ use datalib_etl::blob_cas::{self, BlobCas};
 use datalib_etl::checkpointer::Checkpointer;
 use datalib_etl::doltlite_raw::{self, Reader as RawStore};
 use datalib_etl::progress::Progress;
-use datalib_etl_organize::{
-    bring_up_to_date, run_changed, Batch, Limits, Observer, Organized, Report, Source,
-};
+use datalib_etl_organize::{Batch, Limits, Observer, Report, Run, Source};
 use datalib_etl_render::indexed_markdown::{blocking, IndexedMarkdownStore};
-use datalib_etl_render::processor::Emitted;
+use datalib_schema::providers::Provider;
 use datalib_schema::render_cursor::RenderCursorRow;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::render::{
     download_problems, report_holdings, with_the_builds, RenderReport, RenderSource,
 };
 
-/// The key each function's version sits under in the stored params, so
-/// that a store another version made is known without the raw one.
-pub(crate) const FUNCTION_VERSIONS_PARAM: &str = "_function_versions";
+/// The key the source's version sits under in the stored params, so that a
+/// store another version made is known without the raw one.
+pub(crate) const VERSION_PARAM: &str = "_organize_version";
 
-/// What every document of the source depends on besides its rows.
-fn shared_params(source: &Source) -> serde_json::Map<String, Value> {
-    let own = [("organize".to_string(), json!(source.params))];
-    with_the_builds(own.into_iter())
-}
-
-pub fn declared_params(source: &Source) -> Value {
-    let functions = source.functions.iter();
-    let versions: serde_json::Map<String, Value> = functions
-        .map(|f| (f.name().to_string(), json!(f.version())))
-        .collect();
-    let mut params = shared_params(source);
-    params.insert(FUNCTION_VERSIONS_PARAM.to_string(), versions.into());
-    params.into()
+/// What every node of the source depends on besides its rows.
+pub fn declared_params(source: &dyn Source) -> Value {
+    let own = [
+        ("organize".to_string(), Value::from(source.params())),
+        (VERSION_PARAM.to_string(), Value::from(source.version())),
+    ];
+    with_the_builds(own.into_iter()).into()
 }
 
 struct Stores {
@@ -96,8 +87,7 @@ impl Observer for Sealing<'_> {
             self.progress
                 .metric("documents_rendered_total", &[], self.docs as i64);
         }
-        let wrote = batch.documents + batch.nodes;
-        self.checkpointer.wrote(wrote as u64);
+        self.checkpointer.wrote(batch.nodes.len() as u64);
         Ok(self.checkpointer.should_seal())
     }
 
@@ -118,7 +108,7 @@ impl Observer for Sealing<'_> {
     }
 }
 
-pub fn organize_source(mut source: Source, run: RenderSource) -> Result<RenderReport> {
+pub fn organize_source(source: &dyn Source, run: RenderSource) -> Result<RenderReport> {
     let started = std::time::Instant::now();
     let RenderSource {
         name,
@@ -132,8 +122,7 @@ pub fn organize_source(mut source: Source, run: RenderSource) -> Result<RenderRe
         ..
     } = run;
     let raw_db = raw_db.context("a source that is organized has a raw store")?;
-    let declared = declared_params(&source).to_string();
-    source.params = Value::from(shared_params(&source)).to_string();
+    let declared = declared_params(source).to_string();
     let store = IndexedMarkdownStore::open(&rendered_root, provider)
         .map(|s| s.with_now(&now))
         .with_context(|| format!("open render store for {name}"))?;
@@ -154,12 +143,15 @@ pub fn organize_source(mut source: Source, run: RenderSource) -> Result<RenderRe
         let Some(stores) = Stores::open(&raw_db, None).await? else {
             return Ok(None);
         };
-        let ran = async {
-            let organized = Organized::beside(&store, &source).await?;
-            let (raw, files) = (&stores.raw, stores.files.as_ref());
-            bring_up_to_date(&source, raw, files, &organized, limits, &mut sealing).await
-        }
-        .await;
+        let run = Run {
+            source,
+            params: &declared,
+            raw: &stores.raw,
+            blobs: stores.files.as_ref(),
+            store: &store,
+            limits,
+        };
+        let ran = run.bring_up_to_date(&mut sealing).await;
         let commit = stores.raw.pin().commit().to_string();
         stores.close().await;
         ran.map(|report| Some((report, commit)))
@@ -194,9 +186,7 @@ pub fn organize_source(mut source: Source, run: RenderSource) -> Result<RenderRe
         let step = datalib_store_meta::step_of(&raw_db)
             .with_context(|| format!("{} is in no step's tree", raw_db.display()))?;
         store
-            .file_download_problems(&step, &found, |table, id| {
-                (source.nodes_of_record)(table, id)
-            })
+            .file_download_problems(&step, &found, |table, id| source.nodes_of_record(table, id))
             .with_context(|| format!("file the problems of {name}'s download"))?;
     }
     let mut summary = format!("render {name}: {docs} document(s)");
@@ -232,6 +222,7 @@ fn log(name: &str, report: &Report, took: std::time::Duration) {
         raw_changes = report.raw_changes,
         units = units.join(", "),
         failed = report.failed,
+        nodes = report.nodes,
         documents = report.documents,
         removed = report.documents_removed,
         owing_ms = report.owing_ms as u64,
@@ -243,15 +234,13 @@ fn log(name: &str, report: &Report, took: std::time::Duration) {
 }
 
 struct Handing<'a> {
-    on_emitted: &'a mut (dyn FnMut(Emitted) -> Result<()> + Send),
+    on_batch: &'a mut (dyn FnMut(Batch) -> Result<()> + Send),
 }
 
 #[async_trait::async_trait]
 impl Observer for Handing<'_> {
     fn batch(&mut self, batch: Batch) -> Result<bool> {
-        for emitted in batch.emitted {
-            (self.on_emitted)(emitted)?;
-        }
+        (self.on_batch)(batch)?;
         Ok(false)
     }
     async fn seal(&mut self) -> Result<()> {
@@ -259,28 +248,35 @@ impl Observer for Handing<'_> {
     }
 }
 
-/// Hand `on_emitted` what `source` makes, at the raw commit `pin`, of the
-/// units a row that differs at `since` names. Nothing is stored.
-pub(crate) fn emitted_at(
-    source: &Source,
+/// Hand `on_batch` what `source` makes, at the raw commit `pin`, of the
+/// units a row that differs at `since` names. They are built in a store of
+/// their own, which is thrown away.
+pub(crate) fn made_at(
+    source: &dyn Source,
     raw_db: &std::path::Path,
     pin: &str,
     since: &str,
-    on_emitted: &mut (dyn FnMut(Emitted) -> Result<()> + Send),
+    on_batch: &mut (dyn FnMut(Batch) -> Result<()> + Send),
 ) -> Result<()> {
-    blocking(async {
+    let scratch = tempfile::tempdir().context("make a directory for one side of a diff")?;
+    let tree = scratch.path().join(source.id()).join("side");
+    // It holds no row but these nodes', so its provider names nothing kept.
+    let store = IndexedMarkdownStore::open(&tree, Provider::Test)?;
+    let ran = blocking(async {
         let stores = Stores::open(raw_db, Some(pin)).await?;
         let stores = stores.with_context(|| format!("{} is empty", raw_db.display()))?;
-        let ran = async {
-            let organized = Organized::in_memory(source).await?;
-            let (raw, files) = (&stores.raw, stores.files.as_ref());
-            let handing = &mut Handing { on_emitted };
-            let ran = run_changed(source, raw, files, &organized, since, handing).await;
-            organized.close().await;
-            ran.map(drop)
-        }
-        .await;
+        let run = Run {
+            source,
+            params: "",
+            raw: &stores.raw,
+            blobs: stores.files.as_ref(),
+            store: &store,
+            limits: Limits::default(),
+        };
+        let ran = run.changed_since(since, &mut Handing { on_batch }).await;
         stores.close().await;
-        ran
-    })
+        ran.map(drop)
+    });
+    store.close();
+    ran
 }

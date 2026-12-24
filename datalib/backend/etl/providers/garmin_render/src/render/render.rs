@@ -176,7 +176,6 @@ impl Out<'_> {
         let sections = pieces.sections;
         (self.on_doc)(RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: m_uuid.to_string(),
             source_id: self.source_id.to_string(),
             // Not the raw HEAD: it moves on every ingest, and a row whose
