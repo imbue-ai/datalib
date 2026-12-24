@@ -143,27 +143,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_a_touched_file_has_its_readers_run_and_once() {
-        let td = tempfile::tempdir().unwrap();
-        let root = td.path();
-        std::fs::create_dir_all(root.join(NOTES).parent().unwrap()).unwrap();
-        let (state, mut asked) = (all_ran(), Asked::new());
-        let mut readers = || readers_to_run(root, &state, &mut asked);
-        let both = ["g/gone_from_the_config", "g/reads"];
-        assert_eq!(
-            readers(),
-            both,
-            "it may have been edited before the server started"
-        );
-        assert!(readers().is_empty(), "an edit to a store none reads");
-        std::fs::write(root.join(NOTES), "one").unwrap();
-        assert_eq!(readers(), both);
-        assert!(readers().is_empty());
-    }
-
     /// Each edit asks for one run of the steps that read the store, are on
-    /// and are still in the config.
+    /// and are still in the config; an edit to another store asks for none.
     #[tokio::test]
     async fn an_edit_runs_the_steps_that_read_what_it_changed() {
         let td = tempfile::tempdir().unwrap();
@@ -179,16 +160,20 @@ mod tests {
         store.save_state(&none, &all_ran()).await.unwrap();
         let (tx, rx) = broadcast::channel(16);
         watch(root.to_path_buf(), sync.clone(), rx);
-        for edit in ["one", "one, two"] {
-            std::fs::write(root.join(NOTES), edit).unwrap();
+        let published = || {
             let table = Table::Curated;
             tx.send(RootFrame::from(RootEvent::TableChanged { table }))
                 .unwrap();
+        };
+        for edit in ["one", "one, two"] {
+            std::fs::write(root.join(NOTES), edit).unwrap();
+            published();
             let open = until_open(store).await;
             assert_eq!(open.roots, ["g/reads"]);
             assert_eq!(open.opened_by, OPENED_BY);
             let done = RequestOutcome::Done;
             store.close_request(&open.id, done, None).await.unwrap();
+            published();
         }
         assert_eq!(store.recent_requests(10).await.unwrap().len(), 2);
     }

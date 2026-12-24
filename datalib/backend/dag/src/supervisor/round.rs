@@ -33,7 +33,6 @@ use crate::Graph;
 use datalib_disk_space::{self as disk_space, LowDisk};
 use datalib_supervisor_store::announce::{Listener, CONFIG_CHANGED};
 use datalib_supervisor_store::pass::PassState;
-use datalib_supervisor_store::read_files;
 use datalib_supervisor_store::record::{InvocationEnd, InvocationRow, LoopState, RequestStep};
 use datalib_supervisor_store::run_state::RunState;
 use datalib_supervisor_store::store::{JobKind, JobRow, RequestOutcome, RequestRow, Store};
@@ -139,8 +138,6 @@ struct Live {
     /// The version of what it writes as it started: whether it moved it,
     /// by a seal or as it ended.
     version_at_start: Option<String>,
-    /// The files it said it read that had moved as it started.
-    moved_files: Vec<String>,
 }
 
 /// Who opens the jobs the loop opens for itself.
@@ -982,11 +979,6 @@ impl Runner {
                         .steps
                         .get(&graph.steps[i].id)
                         .and_then(|s| s.version.clone()),
-                    moved_files: state
-                        .steps
-                        .get(&graph.steps[i].id)
-                        .map(|s| read_files::moved(&self.data_root, &s.read_files))
-                        .unwrap_or_default(),
                 });
                 let run = graph.steps[i].run.clone();
                 let retry = self.retry.clone();
@@ -1948,17 +1940,6 @@ impl Runner {
                     }
                     Err(e) => return failed(FailureKind::Data, format!("{e:#}")),
                 };
-                let before = state.steps.get(&spec.id).map(|s| &s.read_files);
-                if let Some(path) = before.and_then(|before| {
-                    let (root, now) = (&self.data_root, &outcome.read_files);
-                    read_files::misreported(root, before, &live.moved_files, now)
-                }) {
-                    let error = format!(
-                        "`read_files` gives {path:?} the hash it had before it changed, so the \
-                         step would never be up to date"
-                    );
-                    return failed(FailureKind::Data, error);
-                }
                 let rows = outcome.outputs.first().and_then(|o| o.rows);
                 queue.sealed(graph, i, &v, rows, &*self.sink);
                 let consumed_paths = paths_of(graph, consumed);
@@ -2388,7 +2369,7 @@ fn facts_of(graph: &Graph, state: &LoopState, slots: &Slots, data_root: &Path) -
                 .unwrap_or(graph.steps[i].streams_output),
             needs_rerun: recorded(i).is_some_and(|s| s.needs_rerun),
             read_file_moved: recorded(i)
-                .is_some_and(|s| !read_files::moved(data_root, &s.read_files).is_empty()),
+                .is_some_and(|s| datalib_step_protocol::any_moved(data_root, &s.read_files)),
             preparing: false,
         })
         .collect();
@@ -2697,42 +2678,6 @@ mod tests {
             "the second is for the edit during the first"
         );
         assert_eq!(ran().await, 0);
-    }
-
-    /// A step that always reports one hash fails once the file changes,
-    /// where it would otherwise be due again for ever.
-    #[tokio::test]
-    async fn a_step_whose_hash_never_follows_its_file_fails() {
-        let root = tempfile::tempdir().unwrap();
-        let runs = Arc::new(AtomicU32::new(0));
-        let counted = runs.clone();
-        let step = StepRun::in_process(move |_| {
-            counted.fetch_add(1, Ordering::SeqCst);
-            async {
-                Ok(StepOutcome {
-                    read_files: [("notes".into(), None)].into(),
-                    ..Default::default()
-                })
-            }
-        });
-        let graph = Graph::build(vec![StepSpec::new("a/raw", step)]).unwrap();
-        let store = Store::open(root.path()).await.unwrap();
-        for (runs_after, notes, ends) in [
-            (1, None, RequestOutcome::Done),
-            (2, Some("an edit"), RequestOutcome::Failed),
-        ] {
-            if let Some(notes) = notes {
-                std::fs::write(root.path().join("notes"), notes).unwrap();
-            }
-            let id = store.open_request(&["a/raw".into()], "cli").await.unwrap();
-            let served = Runner::new(root.path());
-            let served = served.serve(&graph, &store);
-            let _ = tokio::time::timeout(Duration::from_secs(30), served)
-                .await
-                .expect("the step kept running");
-            assert_eq!(until_closed(&store, &id, "the request").await, Some(ends));
-            assert_eq!(runs.load(Ordering::SeqCst), runs_after);
-        }
     }
 
     /// A request another process writes to the store while the loop runs

@@ -499,8 +499,8 @@ You are due again once the file holds something else, is made or goes;
 copying the library changes nothing. The runner hashes each file whenever
 it looks for steps to start, so this is for small ones. The list replaces
 the one from your last success, so name the files on every run. A file of
-your own tree is refused, and so is a hash the file no longer had when you
-started: you would never be up to date.
+your own tree is refused: you would never be up to date. Nor would you
+with any other hash than the file's own.
 
 Due is not started: a sync that reaches you runs you. For a store under
 `datalib_curated/`, the app's server also asks for that run itself when
