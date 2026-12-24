@@ -205,8 +205,11 @@ fn a_value_round_trips_through_the_store() {
         Vec::new(),
     ] {
         let (form, text) = stored(&value);
-        assert_eq!(read(form, &text).unwrap(), value);
+        assert_eq!(read(form.as_str(), &text, None).unwrap(), value);
     }
-    assert_eq!(stored(&[Block::Plain("hi".into())]), ("plain", "hi".into()));
-    assert!(read("rot13", "uv").is_err());
+    assert_eq!(
+        stored(&[Block::Plain("hi".into())]),
+        (TextForm::Plain, "hi".into())
+    );
+    assert!(read("rot13", "uv", None).is_err());
 }

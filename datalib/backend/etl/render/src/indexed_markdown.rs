@@ -171,12 +171,13 @@ impl KeptSection {
                 handle: a.handle,
             })
             .collect();
-        let says = blocks::read(&self.text_form, &self.text).with_context(|| {
-            format!(
-                "piece {} of document {}",
-                self.order_key, self.document_uuid
-            )
-        })?;
+        let says =
+            blocks::read(&self.text_form, &self.text, self.uuid.as_deref()).with_context(|| {
+                format!(
+                    "piece {} of document {}",
+                    self.order_key, self.document_uuid
+                )
+            })?;
         let words = blocks::structured_words(&says);
         Ok(datalib_search_index::text::Piece {
             uuid: self.uuid,
@@ -1913,7 +1914,8 @@ impl IndexedMarkdownStore {
             .context("read items' texts")
         })?;
         let words = |(uuid, form, text): (String, String, String)| {
-            Ok((uuid, blocks::words(&blocks::read(&form, &text)?).text))
+            let says = blocks::read(&form, &text, Some(&uuid))?;
+            Ok((uuid, blocks::words(&says).text))
         };
         rows.into_iter().map(words).collect()
     }
@@ -2207,22 +2209,6 @@ impl IndexedMarkdownStore {
         let mut owners = self.all_owners()?;
         owners.retain(|uuid| !problems.contains(uuid));
         Ok(owners)
-    }
-
-    /// Which of `uuids` the store holds as a document or a node.
-    pub fn owners_in(&self, uuids: &[String]) -> Result<Vec<String>> {
-        blocking(async {
-            sql!(
-                "etl.render.store.list_owners_in",
-                "SELECT uuid FROM node_renders \
-                  WHERE uuid IN (SELECT value FROM json_each(?1))"
-            )
-            .query_scalar()
-            .bind(serde_json::to_string(uuids)?)
-            .fetch_all(&self.pool)
-            .await
-            .context("read which documents and nodes the store holds")
-        })
     }
 
     /// Every document this store holds.
@@ -3226,7 +3212,7 @@ mod tests {
             held.iter().map(|n| &n.row).collect::<Vec<_>>(),
             [&place.row]
         );
-        assert_eq!(rd.owners_in(&["label".to_string()]).unwrap(), ["label"]);
+        assert_eq!(rd.holds(&["label".to_string()]).unwrap().len(), 1);
         rd.close();
 
         let st = store(td.path());

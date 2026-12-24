@@ -221,12 +221,12 @@ fn in_named_zone(local: &DateTime, name: &str) -> Result<IsoOffsetTimestamp, Unr
 /// The instant `local` is in `tz`. A time the clocks skip does not exist;
 /// RFC 5545 §3.3.5 reads it on the offset before the gap, which moves it
 /// past the gap by the gap's length. A time they pass twice is the first.
-pub(crate) fn in_zone(tz: &NamedZone, local: DateTime) -> Option<IsoOffsetTimestamp> {
+pub fn in_zone(tz: &NamedZone, local: DateTime) -> Option<IsoOffsetTimestamp> {
     tz.from_local(local).compatible().ok().map(|at| tz.at(at))
 }
 
 /// A clock `seconds` east of UTC; `None` for a day or more.
-pub(crate) fn fixed_offset(seconds: i32) -> Option<Offset> {
+pub fn fixed_offset(seconds: i32) -> Option<Offset> {
     if seconds.unsigned_abs() >= 86_400 {
         return None;
     }

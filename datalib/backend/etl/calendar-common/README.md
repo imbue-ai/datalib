@@ -2,8 +2,9 @@
 
 A calendar provider reads what its upstream sent into an `Event`; this
 crate turns an event, with its calendars and its series or occurrences
-beside it, into one node (`EventDocument::node`): its text, its row and the
-`edges` that link it to its relatives. The one provider is `calendar`, which has five ways in — Google's API,
+beside it, into one node (`EventDocument::node`): its row, its facts and the
+`edges` that link it to its relatives. `Event`, and the page drawn from
+those facts when someone reads it, are in `datalib_etl_render::event`. The one provider is `calendar`, which has five ways in — Google's API,
 Fastmail over CalDAV, any other CalDAV server, Calendly's API and
 `.ics` files — and three raw shapes (iCalendar text, Google's JSON and
 Calendly's JSON). All three are read into the one `Event`, so it reads the same

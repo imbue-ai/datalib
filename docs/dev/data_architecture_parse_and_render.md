@@ -58,7 +58,7 @@ what each column holds:
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
 | `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |
 | `render_inputs`, `render_cursor`, `kept_documents` | how the next run decides what to do (§5) |
-| `organize_*` | the same for a source that is a list of functions, which Discord is ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
+| `organize_*` | the same for a source that is a list of functions, which Calendar and Discord are ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
 
 What the store promises whoever reads it:
 
@@ -95,7 +95,14 @@ reactions and the replies line from both. A chat's layout (its heading,
 the folds around its tool steps, a message drawn under the header of the
 one before it) is worked out each time it is read
 (`etl/render/src/layout.rs`), so a new message changes no other
-message's piece. Any other piece is kept as its renderer wrote it.
+message's piece.
+
+**A calendar event is kept as facts too**: `sections.text` is its
+`EventPage` (`etl/render/src/event.rs`) as JSON, and its page and its
+search text are drawn from that. How an event looks can change without
+building any event again. A change to its *words* also needs
+`INDEX_TEXT_VERSION` raised, since nothing in the store changes; a test
+holds it to that. Any other piece is kept as its renderer wrote it.
 
 **A piece is kept at a key, not a number.** `sections` and `folds` are
 keyed by `(document_uuid, order_key)` and read in key order. A renderer
@@ -125,7 +132,7 @@ markdown.** What a piece says is a list of blocks
 (`datalib_etl_render::blocks`): text a person typed (`blocks::typed`),
 markdown someone else wrote (`blocks::markdown`), or headings, tables,
 links and chips built from a record's fields. The store keeps that value
-(`sections.text_form` says in which of the three forms), and three things
+(`sections.text_form` says in which `TextForm`), and three things
 are made of it each time it is read, so nothing gets words by parsing
 markdown Datalib drew:
 
@@ -365,7 +372,7 @@ There are two ways a source does this. **A source that is a list of
 functions** says what one unit is and what it reads, and
 [`etl/organize`](../../datalib/backend/etl/organize/README.md) works out
 the rest: it hands over nodes, each built on its own, never a whole
-document. Discord is the only one so far. **Every other source**
+document. Calendar and Discord are two. **Every other source**
 does what the rest of this section says.
 
 ### What is recorded
@@ -614,6 +621,9 @@ How the step gets there (`datalib_step/lib/src/render_diff.rs`):
   removed or changed, without the messages around them, and its count and
   dates are of those. Each side is built in a store of its own, which is
   thrown away.
+  **A diff of a calendar is incomplete for the same reason**: an event
+  whose series, changed occurrences or Calendly guests are in other rows
+  is built without those rows, or left out where only they changed.
 - **Every run is a full walk of its pair.** A document that renders the
   same on both sides is not a document of the diff. A removed row is the
   `from` side's row as it was.

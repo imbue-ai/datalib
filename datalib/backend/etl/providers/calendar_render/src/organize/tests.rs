@@ -230,6 +230,57 @@ async fn invitees_reach_the_meeting_they_come_after() {
     assert!(page().contains("Reginald Barclay"), "{}", page());
 }
 
+/// A row that will not parse is left out and reported, like any source's:
+/// an event goes, and a meeting whose guests are unreadable stays without
+/// them.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_row_is_left_out_and_reported() {
+    let w = world().await;
+    let meeting = json!({"uri": "https://api.calendly.com/scheduled_events/EV1",
+        "name": "Counseling session", "status": "active",
+        "start_time": "2366-11-02T17:00:00.000000Z", "end_time": "2366-11-02T17:30:00.000000Z"});
+    let poker = json!({"id": "poker", "status": "confirmed", "summary": "Poker",
+        "start": {"date": "2366-01-05"}, "end": {"date": "2366-01-06"}});
+    let guests = |payload: &str| {
+        format!("INSERT OR REPLACE INTO calendly_invitees (id, payload) VALUES ('Bridge#EV1', '{payload}')")
+    };
+    let mut statements = calendars(&["Bridge"]);
+    statements.push(account("google"));
+    statements.push(row("google_events", "Bridge", "poker", &poker));
+    statements.push(row(
+        "ics_objects",
+        "Bridge",
+        "tea",
+        &vevent("tea", "Tea with Beverly"),
+    ));
+    statements.push(row("calendly_events", "Bridge", "EV1", &meeting));
+    statements.push(guests(
+        r#"{"invitees": [{"name": "Reginald Barclay", "status": "active"}]}"#,
+    ));
+    let events = |tree: BTreeSet<String>| -> Vec<String> {
+        let events = tree.into_iter().filter(|l| l.starts_with("Event "));
+        events.collect()
+    };
+    assert_eq!(events(after(&w, &statements).await).len(), 3);
+    assert!(w.problems().await.is_empty());
+
+    let garbled = [
+        "UPDATE google_events SET payload = '{'".to_string(),
+        "UPDATE ics_objects SET payload = '{'".to_string(),
+        guests("{"),
+    ];
+    let left = events(after(&w, &garbled).await);
+    assert_eq!(left, ["Event Counseling session < Bridge"]);
+    let page = w.page(&ids::event("tng", "EV1").uuid);
+    assert!(!page.contains("Barclay"), "{page}");
+    let want = [
+        "undeserializable of calendly_invitees:Bridge#EV1",
+        "undeserializable of google_events:Bridge#poker",
+        "undeserializable of ics_objects:Bridge#tea",
+    ];
+    assert_eq!(w.problems().await, want.map(String::from).into());
+}
+
 /// A login that is an address is the account's card; a username, a folder
 /// of `.ics` files or no account row names no one.
 #[test]

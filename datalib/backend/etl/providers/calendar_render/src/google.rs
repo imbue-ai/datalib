@@ -3,7 +3,7 @@
 //! an event of its own naming the series in `recurringEventId`.
 
 use datalib_etl_calendar::ical;
-use datalib_etl_calendar_common::{Attendee, Event, EventLink, EventTime, Person};
+use datalib_etl_render::event::{Attendee, Event, EventLink, EventTime, Person};
 use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn a_series_and_its_occurrences_each_say_what_they_are() {
         let [series, moved, cancelled] = staff_series().map(|v| event(&v).unwrap());
-        assert_eq!(series.kind(), kinds::RECURRING_EVENT);
+        assert_eq!(kinds::kind_of(&series), kinds::RECURRING_EVENT);
         assert_eq!(
             series.rules,
             ["FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=20261231T170000Z"]
@@ -221,7 +221,7 @@ mod tests {
         );
         assert!(series.attendees[1].optional);
 
-        assert_eq!(moved.kind(), kinds::CHANGED_OCCURRENCE);
+        assert_eq!(kinds::kind_of(&moved), kinds::CHANGED_OCCURRENCE);
         assert_eq!(moved.series, Some(series.id));
         let at = |t: &Option<EventTime>| t.as_ref().unwrap().instant(None).unwrap().at.to_rfc3339();
         assert_eq!(at(&moved.start), "2026-03-12T11:00:00-07:00");

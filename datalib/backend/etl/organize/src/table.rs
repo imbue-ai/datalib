@@ -2,8 +2,6 @@
 //! row is read with are the columns a change is looked for in, so a
 //! function cannot be handed a field whose changes nobody follows.
 
-use anyhow::{Context, Result};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holds {
     Text,
@@ -93,13 +91,6 @@ impl Row {
 
     pub fn get(&self, column: &str) -> Option<&str> {
         self.values[self.at(column)].as_deref()
-    }
-
-    pub fn json(&self, column: &str) -> Result<Option<serde_json::Value>> {
-        self.get(column)
-            .map(serde_json::from_str)
-            .transpose()
-            .with_context(|| format!("{}.{column} of {}", self.table.name, self.key))
     }
 
     pub fn set(mut self, column: &str, value: impl Into<Option<String>>) -> Self {

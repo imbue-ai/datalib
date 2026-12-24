@@ -146,6 +146,3 @@ pub trait Source: Send + Sync {
         Vec::new()
     }
 }
-
-#[cfg(test)]
-mod tests;

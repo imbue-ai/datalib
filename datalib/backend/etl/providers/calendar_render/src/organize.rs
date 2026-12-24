@@ -1,15 +1,18 @@
 //! A calendar account's rows as nodes: each event and each changed
 //! occurrence, each calendar, and the account's card.
 
+use std::collections::HashMap;
+
 use anyhow::Context as _;
 use async_trait::async_trait;
-use datalib_etl_calendar_common::{calendar_node, Calendar, Event, EventDocument};
+use datalib_etl_calendar_common::{calendar_node, Calendar, EventDocument};
 use datalib_etl_contact_common::{
     account_directory, directory_parts, kinds::CONTACT, Account, AccountIds, ContactRenderProfile,
 };
 use datalib_etl_organize::{
     json, text, Function, NodeParts, Output, Reader, Row, Source, Table, Units,
 };
+use datalib_etl_render::event::{Changed, Event, EventPage, Series};
 use datalib_etl_render::processor::NodeName;
 use datalib_handle::Handle;
 use datalib_id::Identity;
@@ -18,7 +21,7 @@ use datalib_schema::providers::Provider;
 use crate::{calendly, google, ics, ids};
 
 /// Bump when what this crate writes for an event changes.
-pub const RENDER_VERSION: u32 = 22;
+pub const RENDER_VERSION: u32 = 23;
 
 static ACCOUNTS: Table = Table {
     name: "accounts",
@@ -57,22 +60,25 @@ static INVITEES: Table = Table {
     columns: &[json("payload")],
 };
 
-/// Each event as each calendar that holds it has it, whichever service it
-/// is from: one row for each a raw row says something of.
+/// Which raw row says which event: one row for each time one does, keyed
+/// `<raw row> <n>` for the nth event the raw row holds.
 static EVENTS: Table = Table {
     name: "organize_events",
     key: "id",
     columns: &[
+        // The table the raw row is in.
+        text("raw"),
         // The event's uuid. A cancelled occurrence has none: it is no
         // node, only a date its series no longer has.
         text("event").indexed(),
         // The uuid of the series it is an occurrence of.
         text("series").indexed(),
         text("calendar_id").indexed(),
-        // The `Event`, so that no raw row is parsed twice.
-        json("says"),
     ],
 };
+
+/// The tables that hold events.
+static RAW: [&Table; 3] = [&ICS, &GOOGLE, &CALENDLY];
 
 static FUNCTIONS: &[Function] = &[
     Function::new("read", Units::Rows(&ICS))
@@ -118,14 +124,8 @@ impl Source for Calendars {
     }
 }
 
-fn payload(row: &Row) -> anyhow::Result<serde_json::Value> {
-    row.json("payload")?.context("the row has no payload")
-}
-
-fn says(row: &Row) -> anyhow::Result<Event> {
-    let event = row.get("says").context("the row says nothing")?;
-    Ok(serde_json::from_str(event)?)
-}
+/// Raw rows already read into events, by raw row.
+type Parsed = HashMap<String, Vec<(String, Event)>>;
 
 fn on(row: &Row) -> anyhow::Result<&str> {
     row.get("calendar_id").context("the row is on no calendar")
@@ -161,47 +161,87 @@ impl Calendars {
         }
     }
 
+    /// Each event the raw row `id` of `table` holds, and the calendar it is
+    /// on.
+    async fn events(
+        &self,
+        table: &'static Table,
+        id: &str,
+        read: &Reader,
+    ) -> anyhow::Result<Vec<(String, Event)>> {
+        let Some(row) = read.get(table, id).await? else {
+            return Ok(Vec::new());
+        };
+        let Some(says) = read.json(&row, "payload") else {
+            return Ok(Vec::new());
+        };
+        let calendar = on(&row)?.to_string();
+        let events: Vec<Event> = match table.name {
+            "ics_objects" => {
+                let zone = self.calendar_of(&calendar, read).await?.time_zone;
+                let uid = row.get("uid").unwrap_or_default();
+                let vevents = says["ics"].as_str();
+                let vevents = ics::vevents(vevents.context("the payload holds no `ics` text")?);
+                let events = vevents.iter();
+                events
+                    .filter_map(|v| ics::event(uid, v, zone.as_deref()))
+                    .collect()
+            }
+            "google_events" => google::event(&says).into_iter().collect(),
+            "calendly_events" => {
+                let zone = self.calendar_of(&calendar, read).await?.time_zone;
+                let invitees = read.get(&INVITEES, id).await?;
+                let invitees = invitees.and_then(|row| read.json(&row, "payload"));
+                let invitees = invitees.as_ref().and_then(|p| p["invitees"].as_array());
+                let invitees = invitees.map_or(&[][..], Vec::as_slice);
+                let accounts = read.whole(&ACCOUNTS).await?;
+                let owner = accounts.first().and_then(|a| a.get("principal_href"));
+                let event = calendly::event(&says, invitees, owner, zone.as_deref());
+                event.into_iter().collect()
+            }
+            other => anyhow::bail!("{other} holds no events"),
+        };
+        let events = events.into_iter().map(|e| (calendar.clone(), e));
+        Ok(events.collect())
+    }
+
     async fn read(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let mut events: Vec<(String, Event)> = Vec::new();
-        if let Some(row) = read.get(&ICS, unit).await? {
-            let calendar = on(&row)?.to_string();
-            let zone = self.calendar_of(&calendar, read).await?.time_zone;
-            let (uid, says) = (row.get("uid").unwrap_or_default(), payload(&row)?);
-            let ics = says["ics"].as_str();
-            let vevents = ics::vevents(ics.context("the payload holds no `ics` text")?);
-            let read = vevents
-                .iter()
-                .filter_map(|v| ics::event(uid, v, zone.as_deref()));
-            events.extend(read.map(|e| (calendar.clone(), e)));
+        let mut rows = Vec::new();
+        for table in RAW {
+            let events = self.events(table, unit, read).await?;
+            rows.extend(events.into_iter().enumerate().map(|(n, (calendar, e))| {
+                let gone = e.is_cancelled() && e.series.is_some();
+                let series = e.series.as_deref();
+                let series = series.map(|s| ids::event(&self.source_id, s).uuid);
+                EVENTS
+                    .row(format!("{unit} {n:04}"))
+                    .set("raw", table.name.to_string())
+                    .set("event", (!gone).then(|| self.id_of(&e).uuid))
+                    .set("series", series)
+                    .set("calendar_id", calendar)
+            }));
         }
-        if let Some(row) = read.get(&GOOGLE, unit).await? {
-            let calendar = on(&row)?.to_string();
-            events.extend(google::event(&payload(&row)?).map(|e| (calendar, e)));
+        Ok(Output::rows(rows))
+    }
+
+    /// The event a row of [`EVENTS`] names. The occurrences of one series
+    /// are often in one raw row, which `parsed` keeps from being read into
+    /// events again for each.
+    async fn event_of(
+        &self,
+        row: &Row,
+        parsed: &mut Parsed,
+        read: &Reader,
+    ) -> anyhow::Result<Event> {
+        let (id, n) = row.key().rsplit_once(' ').context("it names no raw row")?;
+        let table = RAW.into_iter().find(|t| Some(t.name) == row.get("raw"));
+        let table = table.context("it names no raw table")?;
+        if !parsed.contains_key(id) {
+            parsed.insert(id.to_string(), self.events(table, id, read).await?);
         }
-        if let Some(row) = read.get(&CALENDLY, unit).await? {
-            let calendar = on(&row)?.to_string();
-            let zone = self.calendar_of(&calendar, read).await?.time_zone;
-            let invitees = read.get(&INVITEES, unit).await?;
-            let invitees = invitees.as_ref().map(payload).transpose()?;
-            let invitees = invitees.as_ref().and_then(|p| p["invitees"].as_array());
-            let accounts = read.whole(&ACCOUNTS).await?;
-            let owner = accounts.first().and_then(|a| a.get("principal_href"));
-            let invitees = invitees.map_or(&[][..], Vec::as_slice);
-            let event = calendly::event(&payload(&row)?, invitees, owner, zone.as_deref());
-            events.extend(event.map(|e| (calendar, e)));
-        }
-        let rows = events.into_iter().enumerate().map(|(n, (calendar, e))| {
-            let gone = e.is_cancelled() && e.series.is_some();
-            let series = e.series.as_deref();
-            let series = series.map(|s| ids::event(&self.source_id, s).uuid);
-            let row = EVENTS
-                .row(format!("{unit} {n:04}"))
-                .set("event", (!gone).then(|| self.id_of(&e).uuid))
-                .set("series", series)
-                .set("calendar_id", calendar);
-            Ok(row.set("says", serde_json::to_string(&e)?))
-        });
-        Ok(Output::rows(rows.collect::<anyhow::Result<Vec<_>>>()?))
+        let event = parsed[id].get(n.parse::<usize>()?);
+        let (_, event) = event.with_context(|| format!("raw row {id} holds no event {n}"))?;
+        Ok(event.clone())
     }
 
     async fn calendar_of(&self, id: &str, read: &Reader) -> anyhow::Result<Calendar> {
@@ -221,36 +261,66 @@ impl Calendars {
         let Some((home, others)) = held.split_first() else {
             return Ok(Output::default());
         };
-        let (event, on_calendar) = (says(home)?, on(home)?);
-        let mut copies: Vec<(Calendar, Event)> = Vec::new();
+        let mut parsed = Parsed::new();
+        let event = self.event_of(home, &mut parsed, read).await?;
+        let on_calendar = on(home)?;
+        let (mut also_on, mut differs_on) = (Vec::new(), Vec::new());
         for row in others
             .iter()
             .filter(|r| r.get("calendar_id") != Some(on_calendar))
         {
-            copies.push((self.calendar_of(on(row)?, read).await?, says(row)?));
-        }
-        // Its relatives, as the same calendar has them.
-        let here = |r: &Row| r.get("calendar_id") == Some(on_calendar);
-        let mut series = None;
-        if let Some(of) = home.get("series") {
-            let rows = read.list(&EVENTS, "event", of).await?;
-            let row = rows.iter().find(|r| here(r));
-            series = row.map(|r| Ok::<_, anyhow::Error>((of.to_string(), says(r)?)));
-        }
-        let mut occurrences = Vec::new();
-        if event.repeats() {
-            let rows = read.list(&EVENTS, "series", unit).await?;
-            for row in rows.iter().filter(|r| here(r)) {
-                occurrences.push((row.get("event").map(str::to_string), says(row)?));
+            let copy = self.event_of(row, &mut parsed, read).await?;
+            let calendar = self.calendar_of(on(row)?, read).await?;
+            also_on.push(calendar.id.uuid);
+            if !event.agrees_with(&copy) {
+                differs_on.push(calendar.name);
             }
         }
+        // Its relatives, as the same calendar has them.
+        let here = |r: &&Row| r.get("calendar_id") == Some(on_calendar);
+        let mut series = None;
+        if let Some(uuid) = home.get("series") {
+            let rows = read.list(&EVENTS, "event", uuid).await?;
+            if let Some(row) = rows.iter().find(here) {
+                let title = self.event_of(row, &mut parsed, read).await?.title;
+                let uuid = uuid.to_string();
+                series = Some(Series { uuid, title });
+            }
+        }
+        let (mut changed, mut cancelled) = (Vec::new(), Vec::new());
+        if event.repeats() {
+            let rows = read.list(&EVENTS, "series", unit).await?;
+            for row in rows.iter().filter(here) {
+                let o = self.event_of(row, &mut parsed, read).await?;
+                let Some(was) = o.original_start else {
+                    continue;
+                };
+                match row.get("event") {
+                    None => cancelled.push(was),
+                    Some(uuid) => changed.push(Changed {
+                        uuid: uuid.to_string(),
+                        was,
+                        now: o.start,
+                        title: o.title,
+                    }),
+                }
+            }
+        }
+        let calendar = self.calendar_of(on_calendar, read).await?;
+        changed.sort_by_key(|o| o.was.key(calendar.time_zone.as_deref()));
         let document = EventDocument {
             id: self.id_of(&event),
-            calendar: self.calendar_of(on_calendar, read).await?,
-            event,
-            copies,
-            series: series.transpose()?,
-            occurrences,
+            page: EventPage {
+                event,
+                calendar: calendar.name.clone(),
+                time_zone: calendar.time_zone.clone(),
+                series,
+                changed,
+                cancelled,
+                differs_on,
+            },
+            also_on,
+            calendar,
         };
         let accounts = read.whole(&ACCOUNTS).await?;
         let node = document.node(&self.source_id, source_label(accounts.first()))?;

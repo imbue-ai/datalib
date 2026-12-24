@@ -24,37 +24,37 @@ rust_library(
 # The tests that compare many histories, each a target of its own so that
 # they run side by side. `organize_unittests` runs whatever is not here.
 SLOW_TESTS = {
-    "histories_1": "histories_one_to_six",
-    "histories_2": "histories_seven_to_twelve",
-    "pairs": "every_pair_of_changes",
+    "organize_histories_1_test": "histories_one_to_six",
+    "organize_histories_2_test": "histories_seven_to_twelve",
+    "organize_pairs_test": "every_pair_of_changes",
 }
 
-TEST_DEPS = [
-    "//datalib/backend/store_meta:datalib_store_meta",
-    "@datalib_crates//:tempfile",
-    "@datalib_crates//:tokio",
-]
-
-rust_test(
-    name = "organize_unittests",
-    size = "medium",
-    args = [
-        "--skip=" + name
-        for name in SLOW_TESTS.values()
-    ],
-    crate = ":datalib_etl_organize",
-    edition = "2021",
-    deps = TEST_DEPS,
-)
-
+# A crate of their own, since the replay crate, which links this one, runs
+# what they compare.
 [
     rust_test(
-        name = "organize_%s_test" % target,
+        name = name,
         size = "medium",
-        args = [name],
-        crate = ":datalib_etl_organize",
+        srcs = ["tests/engine.rs"],
+        args = args,
         edition = "2021",
-        deps = TEST_DEPS,
+        proc_macro_deps = ["@datalib_crates//:async-trait"],
+        deps = [
+            ":datalib_etl_organize",
+            "//datalib/backend/etl:datalib_etl",
+            "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+            "//datalib/backend/etl/render:datalib_etl_render",
+            "//datalib/backend/schema:datalib_schema",
+            "//datalib/backend/sql:datalib_sql",
+            "//datalib/backend/store_meta:datalib_store_meta",
+            "@datalib_crates//:anyhow",
+            "@datalib_crates//:serde_json",
+            "@datalib_crates//:sqlx",
+            "@datalib_crates//:tempfile",
+            "@datalib_crates//:tokio",
+        ],
     )
-    for target, name in SLOW_TESTS.items()
+    for name, args in [
+        ("organize_unittests", ["--skip=" + test for test in SLOW_TESTS.values()]),
+    ] + [(name, [test]) for name, test in SLOW_TESTS.items()]
 ]

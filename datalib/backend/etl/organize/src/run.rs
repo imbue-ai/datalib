@@ -13,7 +13,7 @@ use datalib_etl_render::node_parts::Checked;
 use datalib_sql::sql;
 
 use crate::emitted::{self, NODE};
-use crate::reader::{Answers, LOST_BLOB, SUM};
+use crate::reader::{Answers, SUM};
 use crate::store::{self, Watch};
 use crate::{Function, Source, Units};
 
@@ -26,8 +26,6 @@ pub struct Limits {
     /// makes the next smaller, and one well under it makes it larger.
     pub units: usize,
     pub bytes: usize,
-    /// Units between commits: what a run that is stopped does over.
-    pub commit_every: usize,
     /// End, as a kill would, once this many are built.
     pub stop_after: Option<usize>,
 }
@@ -37,7 +35,6 @@ impl Default for Limits {
         Limits {
             units: 1_000,
             bytes: 64 << 20,
-            commit_every: 50_000,
             stop_after: None,
         }
     }
@@ -98,24 +95,6 @@ pub trait Observer: Send {
     async fn seal(&mut self) -> Result<()>;
 }
 
-struct EveryUnits<'a> {
-    store: &'a IndexedMarkdownStore,
-    every: usize,
-    since: usize,
-}
-
-#[async_trait]
-impl Observer for EveryUnits<'_> {
-    fn batch(&mut self, batch: Batch) -> Result<bool> {
-        self.since += batch.units;
-        Ok(self.since >= self.every)
-    }
-    async fn seal(&mut self) -> Result<()> {
-        self.since = 0;
-        self.store.commit("organize: part").map(drop)
-    }
-}
-
 /// The rules between functions that a type cannot hold.
 fn check(functions: &[Function]) -> Result<()> {
     for (i, f) in functions.iter().enumerate() {
@@ -173,22 +152,8 @@ pub struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// Bring the store to what every function gives, and commit it.
-    pub async fn commit(&self) -> Result<Report> {
-        let mut commits = EveryUnits {
-            store: self.store,
-            every: self.limits.commit_every,
-            since: 0,
-        };
-        let report = self.bring_up_to_date(&mut commits).await?;
-        if report.finished {
-            self.store.commit("organize")?;
-        }
-        Ok(report)
-    }
-
-    /// [`Run::commit`], but for its last commit, which is the caller's to
-    /// make.
+    /// Bring the store to what every function gives. The last commit is the
+    /// caller's to make, if the run finished.
     pub async fn bring_up_to_date(&self, observer: &mut dyn Observer) -> Result<Report> {
         self.in_batches(observer, Owing::SinceLast).await
     }
@@ -464,7 +429,6 @@ impl Run<'_> {
             }
             Some(_) => {}
         }
-        report.moved |= owe_found_blobs(conn, self.blobs).await?;
         if report.raw_changes == 0 && !report.moved {
             return Ok(());
         }
@@ -541,18 +505,4 @@ impl Run<'_> {
         }
         Ok(())
     }
-}
-
-/// Owe every unit that asked for bytes the blob store had lost and holds
-/// now, and say whether there was one.
-async fn owe_found_blobs(
-    conn: &mut sqlx::SqliteConnection,
-    blobs: Option<&BlobCas>,
-) -> Result<bool> {
-    let Some(blobs) = blobs else { return Ok(false) };
-    let lost = store::asked_about(conn, LOST_BLOB).await?;
-    let lost: Vec<&str> = lost.iter().map(String::as_str).collect();
-    let found: Vec<String> = blobs.describe_many(&lost).await?.into_keys().collect();
-    store::owe_askers(conn, LOST_BLOB, &found).await?;
-    Ok(!found.is_empty())
 }

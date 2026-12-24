@@ -12,6 +12,7 @@ pub mod blocks;
 pub mod diff;
 mod document_key;
 pub mod emitted_page;
+pub mod event;
 pub mod folders;
 pub mod front_matter;
 pub mod grid_index;

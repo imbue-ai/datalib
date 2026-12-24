@@ -4,7 +4,7 @@
 //! with a `RECURRENCE-ID`).
 
 use datalib_etl_calendar::ical::{self, Component, Property};
-use datalib_etl_calendar_common::{Attendee, Event, EventLink, EventTime, Person};
+use datalib_etl_render::event::{Attendee, Event, EventLink, EventTime, Person};
 use datalib_id::composite_key;
 use datalib_schema::problems::{Problem, Reason};
 
@@ -222,10 +222,10 @@ BEGIN:VEVENT\r\nUID:staff\r\nRECURRENCE-ID;TZID=America/Los_Angeles:20260216T090
         let [series, moved, cancelled] = events.as_slice() else {
             panic!("{events:?}");
         };
-        assert_eq!(series.kind(), kinds::RECURRING_EVENT);
+        assert_eq!(kinds::kind_of(series), kinds::RECURRING_EVENT);
         assert_eq!(series.exdates.len(), 2, "both in one property");
         assert_eq!(series.end, EventTime::from_ical("20260105T103000", LA));
-        assert_eq!(moved.kind(), kinds::CHANGED_OCCURRENCE);
+        assert_eq!(kinds::kind_of(moved), kinds::CHANGED_OCCURRENCE);
         assert_eq!(moved.series.as_ref(), Some(&series.id));
         let was = moved.original_start.as_ref().unwrap();
         assert_eq!(was.key(None), "20260209T170000Z");
@@ -251,7 +251,7 @@ ATTENDEE;CN=Guinan;PARTSTAT=DECLINED;ROLE=OPT-PARTICIPANT:mailto:guinan@enterpri
 ATTENDEE;CUTYPE=ROOM;CN=Ten Forward:mailto:ten-forward@enterprise.test\r\n\
 ATTACH;FILENAME=Menu.pdf:https://files.enterprise.test/menu.pdf\r\nATTACH;ENCODING=BASE64;VALUE=BINARY:AAAA\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let e = &read(ev)[0];
-        assert_eq!(e.kind(), kinds::EVENT);
+        assert_eq!(kinds::kind_of(e), kinds::EVENT);
         assert_eq!(e.busy, Some(false));
         assert_eq!(
             e.organizer.as_ref().unwrap().name.as_deref(),

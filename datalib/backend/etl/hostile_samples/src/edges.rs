@@ -373,7 +373,7 @@ fn one_doc(docs: Vec<RenderedDocument>) -> Result<Read> {
     let mut words = Vec::new();
     let keys = section::order_keys(&doc.document_uuid, &doc.sections)?;
     for piece in section::stored(&doc.document_uuid, &doc.sections, &keys) {
-        let says = blocks::read(&piece.text_form, &piece.text)?;
+        let says = blocks::read(&piece.text_form, &piece.text, None)?;
         words.push(blocks::words(&says).text);
     }
     let whole = joined(&nodes);

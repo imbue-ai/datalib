@@ -12,7 +12,7 @@ use jiff::tz::Offset;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::recur::{add_days, Rule, Until};
-use crate::when::{fixed_offset, in_zone, EventTime, Unresolved, Zone};
+use datalib_etl_render::event::{fixed_offset, in_zone, EventTime, Unresolved, Zone};
 
 /// `[from, until)`: an occurrence is in it when any of it is, as
 /// Google's `timeMin` and `timeMax` read. A window with no `from`

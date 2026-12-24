@@ -14,7 +14,6 @@ rust_library(
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:jiff",
-        "@datalib_crates//:serde",
     ],
 )
 
@@ -23,5 +22,4 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_calendar_common",
     edition = "2021",
-    deps = ["@datalib_crates//:serde_json"],
 )
