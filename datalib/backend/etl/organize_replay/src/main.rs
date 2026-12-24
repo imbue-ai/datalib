@@ -5,25 +5,16 @@
 // Its report on stdout is what it is for.
 #![allow(clippy::disallowed_macros)]
 
-#[cfg(test)]
-mod tests;
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{bail, ensure, Result};
 use clap::Parser;
 use datalib_etl::blob_cas;
-use datalib_etl::doltlite_raw;
-use datalib_etl_organize::{
-    bring_up_to_date, run, Batch, Limits, Observer, Organized, Report, Source,
-};
-use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
-use datalib_schema::providers::Provider;
-use datalib_sql::{sql, sql_id, Sql};
+use datalib_etl_organize::{Limits, Report, Source};
+use datalib_etl_organize_replay::{contents, Contents};
 use futures::{StreamExt as _, TryStreamExt as _};
-use sqlx::Row as _;
 
 #[derive(Parser, Clone)]
 struct Args {
@@ -63,129 +54,21 @@ struct Args {
     stop_after: usize,
 }
 
-fn source(args: &Args) -> Result<Source> {
-    let id = args.source_id.as_str();
+fn source(args: &Args) -> Result<Box<dyn Source>> {
+    let source_id = args.source_id.clone();
     Ok(match args.kind.as_str() {
-        "baby_connect" => datalib_etl_baby_connect_render::organize::source(id, None),
-        "calendar" => datalib_etl_calendar_render::organize::source(id),
-        "claude_code" => datalib_etl_claude_code_render::organize::source(id),
-        "discord" => {
-            let files_in = blob_cas::step_of_store(&args.raw);
-            datalib_etl_discord_render::organize::source(id, &files_in)
-        }
-        "email" => datalib_etl_email_render::organize::source(id),
-        "slack" => datalib_etl_slack_render::organize::source(id),
-        "markdown" => datalib_etl_markdown_render::organize::source(id),
+        "calendar" => Box::new(datalib_etl_calendar_render::organize::Calendars { source_id }),
+        "discord" => Box::new(datalib_etl_discord_render::organize::Discord {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
         other => bail!("no source {other}"),
     })
 }
 
-/// Whether the source keeps its documents, beside what it is organized
-/// into: one that does not yet writes its nodes to a table they share.
-fn keeps_documents(source: &Source) -> bool {
-    source.shared.is_empty()
-}
-
-/// Every table a store built from nothing must have too, as a row count
-/// and a sum of its rows' hashes, which is the same in any order.
-type Contents = BTreeMap<String, (usize, u128)>;
-
-async fn contents(store: &Path, source: &Source) -> Result<Contents> {
-    let file = match keeps_documents(source) {
-        true => path_for(store),
-        false => store.to_path_buf(),
-    };
-    let reader = doltlite_raw::open_reader(&file, None)
-        .await?
-        .context("the organized store holds nothing")?;
-    let tables: Vec<String> = sql!(
-        "organize_replay.list_tables",
-        "SELECT name FROM sqlite_master WHERE type = 'table' \
-           AND name NOT IN ('organize_raw_cursor', '_datalib_meta')"
-    )
-    .query_scalar()
-    .fetch_all(reader.pool())
-    .await?;
-    let mut out = Contents::new();
-    for table in tables {
-        // Audited: every name is one of the store's own.
-        let text = format!("SELECT * FROM \"{table}\"");
-        let statement = Sql::dynamic(sql_id!("organize_replay.list_rows"), text);
-        let mut rows = statement.query().fetch(reader.pool());
-        let (mut n, mut sum) = (0, 0u128);
-        while let Some(row) = rows.try_next().await? {
-            n += 1;
-            let mut hash = blake3::Hasher::new();
-            for i in 0..row.columns().len() {
-                match row.try_get::<Option<Vec<u8>>, _>(i) {
-                    Ok(Some(v)) => hash.update(&v),
-                    Ok(None) => hash.update(b"\0null"),
-                    Err(_) => match row.try_get::<String, _>(i) {
-                        Ok(v) => hash.update(v.as_bytes()),
-                        Err(_) => hash.update(&row.try_get::<i64, _>(i)?.to_le_bytes()),
-                    },
-                };
-                hash.update(b"\0|");
-            }
-            let half = hash.finalize().as_bytes()[..16].try_into()?;
-            sum = sum.wrapping_add(u128::from_le_bytes(half));
-        }
-        drop(rows);
-        out.insert(table, (n, sum));
-    }
-    reader.close().await;
-    Ok(out)
-}
-
-struct EveryUnits<'a> {
-    store: &'a IndexedMarkdownStore,
-    every: usize,
-    since: usize,
-}
-
-#[async_trait::async_trait]
-impl Observer for EveryUnits<'_> {
-    fn batch(&mut self, batch: Batch) -> Result<bool> {
-        self.since += batch.units;
-        Ok(self.since >= self.every)
-    }
-    async fn seal(&mut self) -> Result<()> {
-        self.since = 0;
-        self.store.commit("part").map(drop)
-    }
-}
-
 async fn organize(args: &Args, commit: &str, store: &Path, limits: Limits) -> Result<Report> {
     let source = source(args)?;
-    let raw = doltlite_raw::open_reader(&args.raw, Some(commit))
-        .await?
-        .context("the raw store holds nothing")?;
-    let report = if keeps_documents(&source) {
-        let files = blob_cas::open_cas_for_render(&args.raw).await?;
-        let documents = IndexedMarkdownStore::open(store, Provider::Test)?
-            // Every store of the walks is as if made at one time.
-            .with_now("2369-04-15T00:00:00+00:00");
-        let organized = Organized::beside(&documents, &source).await?;
-        let mut seals = EveryUnits {
-            store: &documents,
-            every: limits.commit_every,
-            since: 0,
-        };
-        let files = files.as_ref();
-        let report = bring_up_to_date(&source, &raw, files, &organized, limits, &mut seals).await;
-        if report.as_ref().is_ok_and(|r| r.finished) {
-            documents.commit("organize")?;
-        }
-        documents.close();
-        report
-    } else {
-        let organized = Organized::open(store, &source).await?;
-        let report = run(&source, &raw, &organized, limits).await;
-        organized.close().await;
-        report
-    };
-    raw.close().await;
-    report.with_context(|| format!("organize at {commit}"))
+    datalib_etl_organize_replay::organize(&*source, &args.raw, commit, store, limits).await
 }
 
 /// Where one walk's store goes. A problem is filed under the step a tree
@@ -220,7 +103,6 @@ async fn walk(
     commits: Vec<String>,
     fresh: BTreeMap<usize, Contents>,
 ) -> Result<()> {
-    let source = source(&args)?;
     let store = store_of(&args, &walk)?;
     let started = Instant::now();
     let (mut wrong, mut checked, mut runs) = (Vec::new(), 0, 0);
@@ -262,7 +144,7 @@ async fn walk(
         }
         let Some(want) = fresh.get(&i) else { continue };
         checked += 1;
-        let have = contents(&store, &source).await?;
+        let have = contents(&store).await?;
         for (table, want) in want {
             let have = have.get(table).copied().unwrap_or_default();
             if have != *want {
@@ -294,11 +176,8 @@ async fn from_nothing(args: Args, i: usize, commit: String) -> Result<(usize, Co
     let started = Instant::now();
     let report = organize(&args, &commit, &store, Limits::default()).await?;
     let took = started.elapsed().as_millis();
-    let have = contents(&store, &source(&args)?).await?;
-    let rows = |tables: [&str; 2]| {
-        let held = tables.iter().find_map(|t| have.get(*t));
-        held.map_or(0, |(n, _)| *n)
-    };
+    let have = contents(&store).await?;
+    let rows = |table: &str| have.get(table).map_or(0, |(n, _)| *n);
     println!(
         "fresh {i}: {took} ms (owe {}, build {}, write {}), {} units, {} failed, {} statements, {} \
          MB read, {} nodes, {} filings, {} reads",
@@ -309,9 +188,9 @@ async fn from_nothing(args: Args, i: usize, commit: String) -> Result<(usize, Co
         report.failed,
         report.statements,
         report.bytes_read >> 20,
-        rows(["datalib_nodes", "nodes"]),
-        rows(["node_filings", "filings"]),
-        rows(["organize_reads"; 2]),
+        rows("datalib_nodes"),
+        rows("node_filings"),
+        rows("organize_reads"),
     );
     Ok((i, have))
 }

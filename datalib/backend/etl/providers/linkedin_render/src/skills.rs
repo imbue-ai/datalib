@@ -161,7 +161,6 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             render_version: RENDER_VERSION,
             rows: rows_out,
             sections,
-            text_hash_blake3: None,
             edges: Vec::new(),
             contact: None,
             filings: Vec::new(),

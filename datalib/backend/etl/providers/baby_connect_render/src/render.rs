@@ -64,7 +64,7 @@ pub fn in_zone(wall: &DateTime, zone: &NamedZone) -> Option<IsoOffsetTimestamp> 
 
 /// An entry's time. With no zone the reading is taken as UTC and written
 /// `Z`, the clock unknown.
-pub(crate) fn entry_time(entry: &Value, zone: Option<&NamedZone>) -> Option<String> {
+fn entry_time(entry: &Value, zone: Option<&NamedZone>) -> Option<String> {
     let wall = wall_clock(entry)?;
     match zone {
         Some(zone) => Some(in_zone(&wall, zone)?.to_rfc3339_secs()),
@@ -216,7 +216,6 @@ pub fn build(
     rows.splice(0..0, doc_row);
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         render_unit_key: Some(kid.to_string()),

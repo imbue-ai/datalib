@@ -1086,15 +1086,24 @@ class IngestedTngPipelineTest(unittest.TestCase):
             organized = self._query(
                 store, "SELECT name FROM sqlite_master WHERE name = 'organize_reads';"
             )
-            units = (
-                "SELECT DISTINCT fn || ' ' || unit AS k FROM organize_reads"
+            # One of them may write only rows for a later one.
+            units, made = (
+                (
+                    (
+                        "SELECT DISTINCT fn || ' ' || unit AS k FROM organize_reads "
+                        "WHERE fn IN (SELECT fn FROM organize_nodes)"
+                    ),
+                    "organize_nodes n WHERE n.fn || ' ' || n.unit = k",
+                )
                 if organized
-                else "SELECT DISTINCT render_unit_key AS k FROM render_inputs"
+                else (
+                    "SELECT DISTINCT render_unit_key AS k FROM render_inputs",
+                    "node_renders n WHERE n.render_unit_key = k",
+                )
             )
             for line in self._query(
                 store,
-                "SELECT k || '|' || EXISTS (SELECT 1 FROM node_renders n "
-                f"WHERE n.render_unit_key = k) FROM ({units});",
+                f"SELECT k || '|' || EXISTS (SELECT 1 FROM {made}) FROM ({units});",
             ):
                 unit, did = line.rsplit("|", 1)
                 key = (types[source], unit)
@@ -2607,11 +2616,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # And the payoff: a steady-state run reads nothing out of those
         # stores at all.
         #
-        # `documents_read`, not `documents_loaded` — loaded was already
-        # 0 before the cursors existed, because the fingerprint compare
-        # happened *after* paying to read every document from every
-        # store. Asserting on it would pass either way and prove
-        # nothing.
         # Every pass, not one pass: since `render` streams, a producer
         # finishing can dispatch `unified_grid_and_search_index` before its siblings are done,
         # so a run has one pass per source whose version moved plus the

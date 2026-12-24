@@ -11,7 +11,6 @@ pub mod kinds;
 pub mod marks;
 pub mod mrkdwn;
 pub mod normalize;
-pub mod organize;
 pub mod paged;
 pub mod people;
 pub mod render;

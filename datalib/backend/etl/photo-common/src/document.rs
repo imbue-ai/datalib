@@ -97,7 +97,6 @@ pub fn document(
     });
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: built.photo.uuid.clone(),
         source_id: built.photo.source_id.clone(),
         render_unit_key: Some(render_unit.to_string()),

@@ -1,24 +1,24 @@
-//! A calendar account's rows as nodes. One event can be on two calendars,
-//! and one iCalendar object holds a series and its changed occurrences,
-//! so each kind of row first says which events it holds a copy of
-//! ([`COPIES`]); an event is then the first of its copies, filed under
-//! the calendars of the others.
+//! A calendar account's rows as nodes: each event and each changed
+//! occurrence, each calendar, and the account's card.
 
 use anyhow::Context as _;
 use async_trait::async_trait;
-use datalib_etl_calendar::ingest::db::{
-    LoadedAccount, LoadedCalendlyEvent, LoadedGoogleEvent, LoadedIcsObject,
+use datalib_etl_calendar_common::{calendar_node, Calendar, Event, EventDocument};
+use datalib_etl_contact_common::{
+    account_directory, directory_parts, kinds::CONTACT, Account, AccountIds, ContactRenderProfile,
 };
-use datalib_etl_calendar::ingest::schema_raw::event_pk;
-use datalib_etl_calendar_common::{calendar_node, kinds, EventShape, NormalizedEvent};
-use datalib_etl_contact_common::{account_directory, kinds::CONTACT, AccountIds};
 use datalib_etl_organize::{
-    int, json, text, Filing, Node, Organize, Output, Reader, Row, Source, Table, Units, FILINGS,
-    NODES,
+    json, text, Function, NodeParts, Output, Reader, Row, Source, Table, Units,
 };
+use datalib_etl_render::processor::NodeName;
+use datalib_handle::Handle;
+use datalib_id::Identity;
+use datalib_schema::providers::Provider;
 
-use crate::render::render::{account_of, CalendarInfo};
-use crate::render::{calendly, google, ics, ids};
+use crate::{calendly, google, ics, ids};
+
+/// Bump when what this crate writes for an event changes.
+pub const RENDER_VERSION: u32 = 22;
 
 static ACCOUNTS: Table = Table {
     name: "accounts",
@@ -51,320 +51,242 @@ static CALENDLY: Table = Table {
     key: "id",
     columns: &[text("calendar_id"), json("payload")],
 };
-/// The tables whose rows hold events, in the order their copies rank.
-static EVENTS_IN: [&Table; 3] = [&ICS, &GOOGLE, &CALENDLY];
-/// One event as one raw row holds it.
-static COPIES: Table = Table {
-    name: "organize_event_copies",
+static INVITEES: Table = Table {
+    name: "calendly_invitees",
+    key: "id",
+    columns: &[json("payload")],
+};
+
+/// Each event as each calendar that holds it has it, whichever service it
+/// is from: one row for each a raw row says something of.
+static EVENTS: Table = Table {
+    name: "organize_events",
     key: "id",
     columns: &[
+        // The event's uuid. A cancelled occurrence has none: it is no
+        // node, only a date its series no longer has.
         text("event").indexed(),
+        // The uuid of the series it is an occurrence of.
+        text("series").indexed(),
         text("calendar_id").indexed(),
-        text("raw_table"),
-        text("raw_key"),
-        int("nth"),
-        text("kind"),
-        text("title"),
-        text("start"),
-        text("entity_kind"),
-        text("upstream_id"),
+        // The `Event`, so that no raw row is parsed twice.
+        json("says"),
     ],
 };
 
-pub fn source(source_id: &str) -> Source {
-    let id = || source_id.to_string();
-    Source {
-        raw: vec![&ACCOUNTS, &CALENDARS, &ICS, &GOOGLE, &CALENDLY],
-        functions: vec![
-            Box::new(Copies { source_id: id() }),
-            Box::new(Events { source_id: id() }),
-            Box::new(Calendars { source_id: id() }),
-            Box::new(AccountCard { source_id: id() }),
-        ],
-        shared: vec![&NODES, &FILINGS],
-        ..Source::of(source_id)
+static FUNCTIONS: &[Function] = &[
+    Function::new("read", Units::Rows(&ICS))
+        .and(Units::Rows(&GOOGLE))
+        .and(Units::Rows(&CALENDLY))
+        .writes(&EVENTS),
+    Function::new("event", Units::Values(&EVENTS, "event")),
+    // An event can name a calendar the listing lacks.
+    Function::new("calendar", Units::Rows(&CALENDARS)).and(Units::Values(&EVENTS, "calendar_id")),
+    // The account's card, and the place it is in.
+    Function::new("account", Units::One("account")),
+];
+
+pub struct Calendars {
+    pub source_id: String,
+}
+
+#[async_trait]
+impl Source for Calendars {
+    fn id(&self) -> &str {
+        &self.source_id
+    }
+    fn version(&self) -> u32 {
+        RENDER_VERSION
+    }
+    fn raw(&self) -> Vec<&'static Table> {
+        vec![&ACCOUNTS, &CALENDARS, &ICS, &GOOGLE, &CALENDLY, &INVITEES]
+    }
+    fn functions(&self) -> &'static [Function] {
+        FUNCTIONS
+    }
+    async fn build(&self, name: &str, unit: &str, read: &Reader) -> anyhow::Result<Output> {
+        match name {
+            "read" => self.read(unit, read).await,
+            "event" => self.event(unit, read).await,
+            "calendar" => self.calendar(unit, read).await,
+            "account" => self.account(read).await,
+            other => anyhow::bail!("no function {other}"),
+        }
+    }
+    fn nodes_of_record(&self, table: &str, record: &str) -> Vec<NodeName> {
+        crate::processor::nodes_of_record(&self.source_id, table, record)
     }
 }
 
-struct Copies {
-    source_id: String,
+fn payload(row: &Row) -> anyhow::Result<serde_json::Value> {
+    row.json("payload")?.context("the row has no payload")
 }
 
-impl Copies {
-    async fn calendar(&self, read: &Reader, id: &str) -> anyhow::Result<CalendarInfo> {
+fn says(row: &Row) -> anyhow::Result<Event> {
+    let event = row.get("says").context("the row says nothing")?;
+    Ok(serde_json::from_str(event)?)
+}
+
+fn on(row: &Row) -> anyhow::Result<&str> {
+    row.get("calendar_id").context("the row is on no calendar")
+}
+
+/// The service a person recognizes, where the store says which it is.
+fn source_label(account: Option<&Row>) -> &'static str {
+    let of = |column| account.and_then(|a| a.get(column)).unwrap_or("");
+    let url = of("server_url");
+    match of("method") {
+        "google" => "Google Calendar",
+        "calendly" => "Calendly",
+        "caldav" if url.contains("fastmail.com") => "Fastmail Calendar",
+        "caldav" if url.contains("icloud.com") => "iCloud Calendar",
+        _ => "Calendar",
+    }
+}
+
+/// The account the calendars belong to, when its login is an address:
+/// Google's primary calendar, Calendly's user, most CalDAV servers'
+/// principal. A login that is no address, and a folder of `.ics` files,
+/// name no one.
+fn owner(account: Option<&Row>) -> Option<Account> {
+    let handle = Handle::email(account?.get("login")?)?;
+    Some(Account { handle, name: None })
+}
+
+impl Calendars {
+    fn id_of(&self, event: &Event) -> Identity {
+        match event.series {
+            Some(_) => ids::occurrence(&self.source_id, &event.id),
+            None => ids::event(&self.source_id, &event.id),
+        }
+    }
+
+    async fn read(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
+        let mut events: Vec<(String, Event)> = Vec::new();
+        if let Some(row) = read.get(&ICS, unit).await? {
+            let calendar = on(&row)?.to_string();
+            let zone = self.calendar_of(&calendar, read).await?.time_zone;
+            let (uid, says) = (row.get("uid").unwrap_or_default(), payload(&row)?);
+            let ics = says["ics"].as_str();
+            let vevents = ics::vevents(ics.context("the payload holds no `ics` text")?);
+            let read = vevents
+                .iter()
+                .filter_map(|v| ics::event(uid, v, zone.as_deref()));
+            events.extend(read.map(|e| (calendar.clone(), e)));
+        }
+        if let Some(row) = read.get(&GOOGLE, unit).await? {
+            let calendar = on(&row)?.to_string();
+            events.extend(google::event(&payload(&row)?).map(|e| (calendar, e)));
+        }
+        if let Some(row) = read.get(&CALENDLY, unit).await? {
+            let calendar = on(&row)?.to_string();
+            let zone = self.calendar_of(&calendar, read).await?.time_zone;
+            let invitees = read.get(&INVITEES, unit).await?;
+            let invitees = invitees.as_ref().map(payload).transpose()?;
+            let invitees = invitees.as_ref().and_then(|p| p["invitees"].as_array());
+            let accounts = read.whole(&ACCOUNTS).await?;
+            let owner = accounts.first().and_then(|a| a.get("principal_href"));
+            let invitees = invitees.map_or(&[][..], Vec::as_slice);
+            let event = calendly::event(&payload(&row)?, invitees, owner, zone.as_deref());
+            events.extend(event.map(|e| (calendar, e)));
+        }
+        let rows = events.into_iter().enumerate().map(|(n, (calendar, e))| {
+            let gone = e.is_cancelled() && e.series.is_some();
+            let series = e.series.as_deref();
+            let series = series.map(|s| ids::event(&self.source_id, s).uuid);
+            let row = EVENTS
+                .row(format!("{unit} {n:04}"))
+                .set("event", (!gone).then(|| self.id_of(&e).uuid))
+                .set("series", series)
+                .set("calendar_id", calendar);
+            Ok(row.set("says", serde_json::to_string(&e)?))
+        });
+        Ok(Output::rows(rows.collect::<anyhow::Result<Vec<_>>>()?))
+    }
+
+    async fn calendar_of(&self, id: &str, read: &Reader) -> anyhow::Result<Calendar> {
         let row = read.get(&CALENDARS, id).await?;
-        let of = |c: &str| row.as_ref().and_then(|r| r.get(c)).map(str::to_string);
-        Ok(CalendarInfo {
-            uuid: ids::calendar(&self.source_id, id).uuid,
-            upstream_id: id.to_string(),
-            label: of("display_name").unwrap_or_else(|| id.to_string()),
+        let of = |column| row.as_ref().and_then(|r| r.get(column)).map(str::to_string);
+        Ok(Calendar {
+            id: ids::calendar(&self.source_id, id),
+            name: of("display_name").unwrap_or_else(|| id.to_string()),
             time_zone: of("time_zone"),
         })
     }
 
-    /// The events `row` holds.
-    async fn held(&self, row: &Row, read: &Reader) -> anyhow::Result<Vec<NormalizedEvent>> {
-        let calendar_id = row.get("calendar_id").unwrap_or_default().to_string();
-        let calendar = self.calendar(read, &calendar_id).await?;
-        let payload = row.json("payload")?.context("the row has no payload")?;
-        let id = row.key().to_string();
-        if row.is_of(&ICS) {
-            let text = payload["ics"].as_str();
-            let object = LoadedIcsObject {
-                id,
-                calendar_id,
-                uid: row.get("uid").unwrap_or_default().to_string(),
-                ics: text.context("the payload holds no `ics` text")?.to_string(),
-            };
-            return Ok(ics::normalize(&self.source_id, &object, &calendar));
-        }
-        if row.is_of(&GOOGLE) {
-            let own = LoadedGoogleEvent {
-                id,
-                calendar_id: calendar_id.clone(),
-                event: payload,
-            };
-            // An occurrence with no title of its own goes by its series'.
-            let series = match own.event["recurringEventId"].as_str() {
-                Some(of) => {
-                    let id = event_pk(&calendar_id, of);
-                    let row = read.get(&GOOGLE, &id).await?;
-                    row.map(|r| r.json("payload"))
-                        .transpose()?
-                        .flatten()
-                        .map(|event| LoadedGoogleEvent {
-                            id,
-                            calendar_id,
-                            event,
-                        })
-                }
-                None => None,
-            };
-            let rows: Vec<&LoadedGoogleEvent> =
-                std::iter::once(&own).chain(series.as_ref()).collect();
-            let mut events = google::normalize(&self.source_id, &rows, &calendar);
-            events.truncate(events.len() - usize::from(series.is_some()));
-            return Ok(events);
-        }
-        let event = LoadedCalendlyEvent {
-            id,
-            calendar_id,
-            event: payload,
-            invitees: None,
-        };
-        let event = calendly::normalize(&self.source_id, &event, &calendar, None);
-        Ok(event.into_iter().collect())
-    }
-}
-
-#[async_trait]
-impl Organize for Copies {
-    fn name(&self) -> &'static str {
-        "copy"
-    }
-    fn version(&self) -> u32 {
-        1
-    }
-    fn units(&self) -> Vec<Units> {
-        EVENTS_IN.map(Units::Rows).to_vec()
-    }
-    fn helpers(&self) -> Vec<&'static Table> {
-        vec![&COPIES]
-    }
-    async fn build(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let mut out = Vec::new();
-        for table in EVENTS_IN {
-            let Some(row) = read.get(table, unit).await? else {
-                continue;
-            };
-            for (n, e) in self.held(&row, read).await?.into_iter().enumerate() {
-                let start = e.start.as_ref();
-                let start = start.and_then(|t| t.instant(e.calendar_time_zone.as_deref()).ok());
-                let kind = match e.shape {
-                    EventShape::Single => kinds::EVENT,
-                    EventShape::Series { .. } => kinds::RECURRING_EVENT,
-                    EventShape::Occurrence { .. } => kinds::CHANGED_OCCURRENCE,
-                };
-                out.push(
-                    COPIES
-                        .row(format!("{} {unit} {n}", table.name))
-                        .set("event", e.event_uuid)
-                        .set("calendar_id", e.calendar_upstream_id)
-                        .set("raw_table", table.name.to_string())
-                        .set("raw_key", unit.to_string())
-                        .set("nth", n.to_string())
-                        .set("kind", kind.label().to_string())
-                        .set("title", e.title)
-                        .set("start", start.map(|i| i.at.to_rfc3339()))
-                        .set("entity_kind", e.upstream_entity_kind.to_string())
-                        .set("upstream_id", e.upstream_id),
-                );
-            }
-        }
-        Ok(Output::rows(out))
-    }
-}
-
-struct Events {
-    source_id: String,
-}
-
-#[async_trait]
-impl Organize for Events {
-    fn name(&self) -> &'static str {
-        "event"
-    }
-    fn version(&self) -> u32 {
-        1
-    }
-    fn units(&self) -> Vec<Units> {
-        vec![Units::Values(&COPIES, "event")]
-    }
-    async fn build(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let mut copies = read.list(&COPIES, "event", unit).await?;
-        // By table as the copies' own function lists them, then calendar.
-        copies.sort_by_cached_key(|c| {
-            let own = |column: &str| c.get(column).unwrap_or_default().to_string();
-            let table = own("raw_table");
-            (
-                EVENTS_IN.iter().position(|t| t.name == table),
-                own("raw_key"),
-                own("nth"),
-            )
-        });
-        let Some(first) = copies.first() else {
+    /// The event as the first calendar to hold it has it, filed under the
+    /// others.
+    async fn event(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
+        let held = read.list(&EVENTS, "event", unit).await?;
+        let Some((home, others)) = held.split_first() else {
             return Ok(Output::default());
         };
-        let of = |column: &str| first.get(column).map(str::to_string);
-        let on = |c: &Row| {
-            ids::calendar(
-                &self.source_id,
-                c.get("calendar_id").expect("a copy's calendar"),
-            )
-            .uuid
-        };
-        let home = on(first);
-        let mut also: Vec<String> = copies.iter().map(&on).filter(|c| *c != home).collect();
-        also.sort();
-        also.dedup();
-        let raw_table = EVENTS_IN
-            .into_iter()
-            .find(|t| Some(t.name) == first.get("raw_table"));
-        let node = Node {
-            uuid: unit.to_string(),
-            kind: of("kind").unwrap_or_default(),
-            name: of("title").or(Some("(untitled event)".into())),
-            parent_uuid: Some(home),
-            is_document: true,
-            created_at: of("start"),
-            entity_kind: of("entity_kind").unwrap_or_default(),
-            upstream_id: of("upstream_id").unwrap_or_default(),
-            raw: raw_table.map(|t| (t.name, of("raw_key").unwrap_or_default())),
-            ..Node::default()
-        };
-        let filed = also.into_iter().map(|under_uuid| {
-            Filing {
-                node_uuid: unit.to_string(),
-                under_uuid,
-            }
-            .row()
-        });
-        Ok(Output::rows(std::iter::once(node.row()).chain(filed)))
-    }
-}
-
-struct Calendars {
-    source_id: String,
-}
-
-#[async_trait]
-impl Organize for Calendars {
-    fn name(&self) -> &'static str {
-        "calendar"
-    }
-    fn version(&self) -> u32 {
-        1
-    }
-    fn units(&self) -> Vec<Units> {
-        vec![
-            Units::Rows(&CALENDARS),
-            // An event can name a calendar the listing lacks.
-            Units::Values(&COPIES, "calendar_id"),
-        ]
-    }
-    async fn build(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let row = read.get(&CALENDARS, unit).await?;
-        let label = row.as_ref().and_then(|r| r.get("display_name"));
-        let id = ids::calendar(&self.source_id, unit);
-        let node = calendar_node(
-            &self.source_id,
-            &id.uuid,
-            label.unwrap_or(unit),
-            ids::KIND_CALENDAR,
-            unit,
-            None,
-        );
-        Ok(Output::rows(vec![Node {
-            raw: Some((CALENDARS.name, unit.to_string())),
-            ..Node::of(&node)
+        let (event, on_calendar) = (says(home)?, on(home)?);
+        let mut copies: Vec<(Calendar, Event)> = Vec::new();
+        for row in others
+            .iter()
+            .filter(|r| r.get("calendar_id") != Some(on_calendar))
+        {
+            copies.push((self.calendar_of(on(row)?, read).await?, says(row)?));
         }
-        .row()]))
-    }
-}
-
-/// The account's card, and the place it is in.
-struct AccountCard {
-    source_id: String,
-}
-
-#[async_trait]
-impl Organize for AccountCard {
-    fn name(&self) -> &'static str {
-        "account"
-    }
-    fn version(&self) -> u32 {
-        1
-    }
-    fn units(&self) -> Vec<Units> {
-        vec![Units::One("account")]
-    }
-    async fn build(&self, _: &str, read: &Reader) -> anyhow::Result<Output> {
-        let rows = read.whole(&ACCOUNTS).await?;
-        let account = rows.first().map(|r| {
-            let of = |column: &str| r.get(column).map(str::to_string);
-            LoadedAccount {
-                id: r.key().to_string(),
-                method: of("method").unwrap_or_default(),
-                server_url: of("server_url"),
-                principal_href: of("principal_href"),
-                login: of("login"),
+        // Its relatives, as the same calendar has them.
+        let here = |r: &Row| r.get("calendar_id") == Some(on_calendar);
+        let mut series = None;
+        if let Some(of) = home.get("series") {
+            let rows = read.list(&EVENTS, "event", of).await?;
+            let row = rows.iter().find(|r| here(r));
+            series = row.map(|r| Ok::<_, anyhow::Error>((of.to_string(), says(r)?)));
+        }
+        let mut occurrences = Vec::new();
+        if event.repeats() {
+            let rows = read.list(&EVENTS, "series", unit).await?;
+            for row in rows.iter().filter(|r| here(r)) {
+                occurrences.push((row.get("event").map(str::to_string), says(row)?));
             }
-        });
-        let account = account_of(account.as_ref());
+        }
+        let document = EventDocument {
+            id: self.id_of(&event),
+            calendar: self.calendar_of(on_calendar, read).await?,
+            event,
+            copies,
+            series: series.transpose()?,
+            occurrences,
+        };
+        let accounts = read.whole(&ACCOUNTS).await?;
+        let node = document.node(&self.source_id, source_label(accounts.first()))?;
+        Ok(Output::nodes([node]))
+    }
+
+    async fn calendar(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
+        let calendar = self.calendar_of(unit, read).await?;
+        let accounts = read.whole(&ACCOUNTS).await?;
+        let account = accounts.first();
+        let login = account.and_then(|a| a.get("login")).map(str::to_string);
+        let node = calendar_node(&self.source_id, &calendar, login);
+        let place = NodeParts::place(&node, Provider::Calendar, source_label(account))?;
+        Ok(Output::nodes([place]))
+    }
+
+    async fn account(&self, read: &Reader) -> anyhow::Result<Output> {
+        let accounts = read.whole(&ACCOUNTS).await?;
+        let account = accounts.first();
+        let profile = ContactRenderProfile {
+            provider: Provider::Calendar,
+            source_label: source_label(account).to_string(),
+            contact_kind: CONTACT,
+            contact_entity_kind: ids::KIND_USER,
+            render_version: RENDER_VERSION,
+        };
+        let source_id = &self.source_id;
         let (places, cards) =
-            account_directory(account.as_ref(), &self.source_id, |h| AccountIds {
-                people: ids::people(&self.source_id).uuid,
-                card: ids::user(&self.source_id, h.as_str()).uuid,
+            account_directory(owner(account).as_ref(), source_id, |h| AccountIds {
+                people: ids::people(source_id).uuid,
+                card: ids::user(source_id, h.as_str()).uuid,
             });
-        let card = cards.into_iter().map(|c| Node {
-            uuid: c.doc_uuid,
-            kind: CONTACT.label().to_string(),
-            name: Some(
-                c.contact
-                    .key
-                    .split_once(':')
-                    .map_or("", |k| k.1)
-                    .to_string(),
-            ),
-            parent_uuid: places.first().map(|p| p.uuid.clone()),
-            is_document: true,
-            entity_kind: ids::KIND_USER.to_string(),
-            upstream_id: c.contact.key,
-            raw: rows.first().map(|r| (ACCOUNTS.name, r.key().to_string())),
-            ..Node::default()
-        });
-        Ok(Output::rows(
-            places.iter().map(Node::of).chain(card).map(Node::row),
-        ))
+        let nodes = directory_parts(&profile, &places, &cards, source_id)?;
+        Ok(Output::nodes(nodes))
     }
 }
+
+#[cfg(test)]
+mod tests;

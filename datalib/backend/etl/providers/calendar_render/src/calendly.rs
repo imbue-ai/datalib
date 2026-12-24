@@ -4,59 +4,38 @@
 //! what they answered on the booking form, and anyone an invitee
 //! brought along is in `event_guests`.
 
-use datalib_etl_calendar::ingest::db::LoadedCalendlyEvent;
+use datalib_etl_calendar::ingest::schema_raw::calendly_uuid;
 use datalib_etl_calendar_common::{
-    Attendee, EventLink, EventShape, EventTime, GuestAnswers, NormalizedEvent, Person,
-    QuestionAnswer,
+    Attendee, Event, EventLink, EventTime, GuestAnswers, Person, QuestionAnswer,
 };
-use datalib_etl_render::inputs::Input;
 use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
-use super::ids;
-use super::render::CalendarInfo;
+use crate::google::{str_of, text};
 
-/// One document per event. `owner` is the signed-in user's URI, the host
-/// the page names as organizer when the event has several.
-pub fn normalize(
-    source_id: &str,
-    e: &LoadedCalendlyEvent,
-    cal: &CalendarInfo,
+/// The event `v` is; none where it has no uri. `owner` is the signed-in
+/// user's, the host the page names as organizer when the event has
+/// several, and `zone` is the calendar's.
+pub fn event(
+    v: &Value,
+    invitees: &[Value],
     owner: Option<&str>,
-) -> Option<NormalizedEvent> {
-    let v = &e.event;
-    let uuid =
-        str_of(v, "uri").and_then(datalib_etl_calendar::ingest::schema_raw::calendly_uuid)?;
-    let identity = ids::event(source_id, uuid);
-    let tz = cal.time_zone.as_deref();
-    let at = |key: &str| str_of(v, key).and_then(|t| EventTime::from_google(None, Some(t), tz));
-    let mut problems = Vec::new();
+    zone: Option<&str>,
+) -> Option<Event> {
+    let at = |key: &str| str_of(v, key).and_then(|t| EventTime::from_google(None, Some(t), zone));
     let start = at("start_time");
-    if start.is_none() {
+    let unread = start.is_none().then(|| {
         let sample = v.get("start_time").map(Value::to_string);
-        problems.push(Problem::field(
-            "start_time",
-            Reason::CoercionFailed,
-            sample.as_deref().unwrap_or("missing"),
-        ));
-    }
+        let sample = sample.as_deref().unwrap_or("missing");
+        Problem::field("start_time", Reason::CoercionFailed, sample)
+    });
     let (organizer, mut attendees) = hosts(v, owner);
-    let invitees = e.invitees.as_deref().unwrap_or_default();
     attendees.extend(invitees.iter().filter_map(invitee));
     attendees.extend(guests(v, &attendees));
     let (location, links) = place(v);
-    Some(NormalizedEvent {
-        event_uuid: identity.uuid.clone(),
-        shape: EventShape::Single,
-        calendar_uuid: cal.uuid.clone(),
-        calendar_label: cal.label.clone(),
-        calendar_entity_kind: ids::KIND_CALENDAR,
-        calendar_upstream_id: cal.upstream_id.clone(),
-        calendar_time_zone: cal.time_zone.clone(),
-        also_on: Vec::new(),
-        differs_on: Vec::new(),
-        upstream_id: identity.natural_key.clone(),
-        upstream_entity_kind: identity.entity_kind,
+    // Calendly documents no page of its own for one scheduled event.
+    Some(Event {
+        id: str_of(v, "uri").and_then(calendly_uuid)?.to_string(),
         title: text(v, "name"),
         start,
         end: at("end_time"),
@@ -68,16 +47,10 @@ pub fn normalize(
         attendees,
         links,
         answers: invitees.iter().filter_map(answers).collect(),
-        // Calendly documents no page of its own for one scheduled event.
-        source_url: None,
         created: str_of(v, "created_at").and_then(datalib_time::coerce_record_stamp),
         modified_at: str_of(v, "updated_at").and_then(datalib_time::coerce_record_stamp),
-        inputs: vec![
-            Input::new("calendly_events", &e.id),
-            Input::new("calendly_invitees", &e.id),
-            Input::new("calendars", &e.calendar_id),
-        ],
-        problems,
+        problems: unread.into_iter().collect(),
+        ..Event::default()
     })
 }
 
@@ -117,11 +90,10 @@ fn hosts(v: &Value, owner: Option<&str>) -> (Option<Person>, Vec<Attendee>) {
         .enumerate()
         .filter(|(i, _)| *i != lead)
         .filter_map(|(_, m)| person(m))
-        .map(|p| Attendee {
-            person: p,
+        .map(|person| Attendee {
+            person,
             response: Some("accepted".into()),
-            optional: false,
-            resource: false,
+            ..Attendee::default()
         })
         .collect();
     (organizer, others)
@@ -137,8 +109,7 @@ fn invitee(i: &Value) -> Option<Attendee> {
             Some("canceled") => Some("declined".into()),
             _ => None,
         },
-        optional: false,
-        resource: false,
+        ..Attendee::default()
     })
 }
 
@@ -175,9 +146,7 @@ fn guests(v: &Value, already: &[Attendee]) -> Vec<Attendee> {
                 name: None,
                 email: Some(email),
             },
-            response: None,
-            optional: false,
-            resource: false,
+            ..Attendee::default()
         })
         .collect()
 }
@@ -205,10 +174,7 @@ fn answers(i: &Value) -> Option<GuestAnswers> {
     }
     qas.sort_by_key(|(position, _)| *position);
     Some(GuestAnswers {
-        person: invitee_person(i).unwrap_or(Person {
-            name: None,
-            email: None,
-        }),
+        person: invitee_person(i).unwrap_or_default(),
         answers: qas.into_iter().map(|(_, qa)| qa).collect(),
     })
 }
@@ -259,17 +225,6 @@ fn description(v: &Value) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
-fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
-}
-
-fn text(v: &Value, key: &str) -> Option<String> {
-    str_of(v, key)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,22 +232,11 @@ mod tests {
 
     const OWNER: &str = "https://api.calendly.com/users/PICARD";
 
-    fn cal() -> CalendarInfo {
-        CalendarInfo {
-            uuid: "cal".into(),
-            upstream_id: "cal".into(),
-            label: "Calendly".into(),
-            time_zone: Some("America/Los_Angeles".into()),
-        }
-    }
-
     /// The shape Calendly's API reference gives for a scheduled event
     /// and its invitees; see `INGEST.md`.
-    fn counseling() -> LoadedCalendlyEvent {
-        LoadedCalendlyEvent {
-            id: "PICARD#EV1".into(),
-            calendar_id: "PICARD".into(),
-            event: json!({
+    fn counseling() -> (Value, Vec<Value>) {
+        (
+            json!({
                 "uri": "https://api.calendly.com/scheduled_events/EV1",
                 "name": "Counseling session",
                 "status": "active",
@@ -318,7 +262,7 @@ mod tests {
                 ],
                 "calendar_event": null
             }),
-            invitees: Some(vec![
+            vec![
                 json!({"uri": "https://api.calendly.com/scheduled_events/EV1/invitees/IN1",
                 "email": "barclay@enterprise.test", "name": "Reginald Barclay",
                 "first_name": null, "last_name": null, "status": "active",
@@ -331,13 +275,17 @@ mod tests {
                        "email": "obrien@enterprise.test", "name": "",
                        "first_name": "Miles", "last_name": "O'Brien", "status": "canceled",
                        "questions_and_answers": []}),
-            ]),
-        }
+            ],
+        )
     }
+
+    const LA: Option<&str> = Some("America/Los_Angeles");
 
     #[test]
     fn an_event_reads_as_a_meeting_with_its_people_and_their_answers() {
-        let e = normalize("tng_calendly", &counseling(), &cal(), Some(OWNER)).unwrap();
+        let (v, invitees) = counseling();
+        let e = event(&v, &invitees, Some(OWNER), LA).unwrap();
+        assert_eq!(e.id, "EV1");
         assert_eq!(e.title.as_deref(), Some("Counseling session"));
         assert_eq!(e.status.as_deref(), Some("confirmed"));
         assert_eq!(
@@ -384,19 +332,17 @@ mod tests {
             "2026-11-02T09:00:00-08:00",
             "the UTC start, on the host's clock"
         );
-        assert_eq!(e.inputs.len(), 3);
     }
 
     #[test]
     fn a_cancelled_event_says_who_cancelled_and_why() {
-        let mut row = counseling();
-        row.event["status"] = json!("canceled");
-        row.event["cancellation"] = json!({"canceled_by": "Reginald Barclay",
+        let (mut v, _) = counseling();
+        v["status"] = json!("canceled");
+        v["cancellation"] = json!({"canceled_by": "Reginald Barclay",
             "reason": "Holodeck malfunction", "canceler_type": "invitee",
             "created_at": "2026-10-22T09:00:00Z"});
-        row.event["location"] = json!({"type": "outbound_call", "location": "+1 555 0101"});
-        row.invitees = None;
-        let e = normalize("tng_calendly", &row, &cal(), Some(OWNER)).unwrap();
+        v["location"] = json!({"type": "outbound_call", "location": "+1 555 0101"});
+        let e = event(&v, &[], Some(OWNER), LA).unwrap();
         assert_eq!(e.status.as_deref(), Some("cancelled"));
         assert_eq!(
             e.description.as_deref(),

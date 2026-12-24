@@ -91,9 +91,13 @@ fn every_chunk_of_dense_text_fits_the_model() {
                 document_uuid: "d".into(),
                 key: datalib_search_index::IndexKey::drawn_now("h"),
                 title: format!("Warp core diagnostics ({kind})"),
-                head: head.map(str::to_string),
+                head: head.map(|line| datalib_search_index::text::Head {
+                    line: line.into(),
+                    on: None,
+                }),
                 context: String::new(),
                 sections: vec![IndexSection {
+                    order_key: "0".into(),
                     parts: Vec::new(),
                     uuid: lead.as_ref().map(|_| "m1".to_string()),
                     text: body,

@@ -101,7 +101,7 @@ async fn run_unboxed(
     // on a blocking thread.
     let report = tokio::task::spawn_blocking(move || match renders {
         Renders::Processors(processors) => render_source(&processors, source),
-        Renders::Organize(functions) => crate::organize::organize_source(functions, source),
+        Renders::Organize(organized) => crate::organize::organize_source(&*organized, source),
     })
     .await
     .context("render task panicked")??;
@@ -349,9 +349,7 @@ pub fn render_source(
     // markdown and problems together — so a commit landing between
     // two documents never publishes a fraction of one. They are written
     // a page at a time (`EmittedPage`), and the page is written before
-    // each seal, so a seal never splits one. The providers hand us a
-    // `RenderedDocument` through `ctx.emit_doc`, the same value
-    // `grid_index::apply_page` consumes.
+    // each seal, so a seal never splits one.
     let page = Mutex::new(EmittedPage::default());
     store.begin_batch()?;
     let mut on_doc = |out: Emitted| -> Result<()> {
@@ -1262,7 +1260,7 @@ const OF_THE_BUILD: &[&str] = &[
     STORE_SCHEMA_PARAM,
     HANDLE_RULES_PARAM,
     SHARED_RULES_PARAM,
-    crate::organize::FUNCTION_VERSIONS_PARAM,
+    crate::organize::VERSION_PARAM,
 ];
 
 /// Every processor's params under its id, plus the render store's DDL
@@ -1336,8 +1334,8 @@ pub fn another_version_rendered(rendered_root: &Path, renders: &Renders) -> Resu
             let declared = declared_render_versions(processors);
             tree_is_from_an_older_renderer(&versions, declared.as_ref())
         }
-        // Each function's version is among its params: a document a failed
-        // build kept says the version that made it, and owes nothing.
+        // Its version is among its params: a document a failed build kept
+        // says the version that made it, and owes nothing.
         Renders::Organize(_) => false,
     };
     let declared = renders.declared_params();
@@ -1550,7 +1548,6 @@ mod plan_tests {
             .unwrap();
         RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: "src".into(),
             render_unit_key: render_unit_key.map(String::from),
@@ -2003,7 +2000,6 @@ mod stale_tree_tests {
         store
             .put_document(&RenderedDocument {
                 heading: None,
-                text_hash_blake3: None,
                 document_uuid: chat_uuid.to_string(),
                 source_id: "claude_web".into(),
                 render_unit_key: None,

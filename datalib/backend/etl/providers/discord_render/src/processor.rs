@@ -10,11 +10,14 @@ use datalib_etl_discord_config::DiscordRenderConfig;
 use datalib_etl_organize::Source;
 use datalib_etl_render::processor::NodeName;
 
-use crate::{ids, organize};
+use crate::ids;
+use crate::organize::Discord;
 
-pub fn plan_render(ctx: PlanContext, config: DiscordRenderConfig) -> Result<Source> {
-    let files_in = blob_cas::step_of_tree(config.common.raw_path());
-    Ok(organize::source(&ctx.name, &files_in))
+pub fn plan_render(ctx: PlanContext, config: DiscordRenderConfig) -> Result<Box<dyn Source>> {
+    Ok(Box::new(Discord {
+        files_in: blob_cas::step_of_tree(config.common.raw_path()),
+        source_id: ctx.name,
+    }))
 }
 
 /// The nodes a raw record is, or is in: its message, then where that was

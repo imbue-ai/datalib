@@ -1,23 +1,22 @@
-//! Sorts a source's raw rows into nodes and documents, and keeps them
-//! right as the raw rows change. A source gives an ordered list of
-//! [`Organize`] functions, each a pure function from one unit and what it
-//! asks a [`Reader`] for to what that unit owns; [`run`] decides which
-//! units to build. Why that is enough to be correct is in README.md.
+//! Sorts a source's raw rows into nodes, and keeps them right as the raw
+//! rows change. A [`Source`] lists its tables and its [`Function`]s, each a
+//! pure function from one unit and what it asks a [`Reader`] for to what
+//! that unit owns; a [`Run`] decides which units to build. Why that is
+//! enough to be correct is in README.md.
 
-mod documents;
-mod nodes;
+mod emitted;
 mod reader;
 mod run;
 mod store;
 mod table;
 
-pub use nodes::{Filing, Node, FILINGS, NODES};
-pub use reader::{Ends, Known, Reader};
-pub use run::{bring_up_to_date, run, run_changed, Batch, Limits, Observer, Organized, Report};
-pub use table::{int, json, text, Column, Row, Table};
+pub use reader::{Known, Reader};
+pub use run::{Batch, Limits, Observer, Report, Run};
+pub use table::{json, text, Column, Row, Table};
 
 use async_trait::async_trait;
-use datalib_etl_render::processor::{Emitted, NodeName};
+pub use datalib_etl_render::node_parts::NodeParts;
+use datalib_etl_render::processor::NodeName;
 
 /// Where the units of a function come from. A unit is there for as long
 /// as one of these names it: it is built when a row that names it changes,
@@ -33,11 +32,25 @@ pub enum Units {
     One(&'static str),
 }
 
-/// What a unit owns.
+impl Units {
+    /// The rows that name them, and the column they do it by.
+    pub(crate) fn named_by(self) -> Option<(&'static Table, &'static str)> {
+        match self {
+            Units::Rows(table) => Some((table, table.key)),
+            Units::Values(table, column) => Some((table, column)),
+            Units::One(_) => None,
+        }
+    }
+}
+
+/// What a unit owns: rows of the function's own table, and nodes, each
+/// whole in itself. There is no way to hand over a document with what is in
+/// it: a chat is one node, made knowing nothing of its messages but what
+/// they add up to ([`Reader::adds_up`]).
 #[derive(Default)]
 pub struct Output {
     pub rows: Vec<Row>,
-    pub emitted: Vec<Emitted>,
+    pub nodes: Vec<NodeParts>,
 }
 
 impl Output {
@@ -48,73 +61,91 @@ impl Output {
         }
     }
 
-    pub fn emitted<E: Into<Emitted>>(emitted: impl IntoIterator<Item = E>) -> Self {
+    pub fn nodes(nodes: impl IntoIterator<Item = NodeParts>) -> Self {
         Output {
-            emitted: emitted.into_iter().map(Into::into).collect(),
+            nodes: nodes.into_iter().collect(),
             ..Output::default()
         }
     }
 }
 
-/// One step of sorting a source: from a unit to what it owns.
-///
-/// `build` must be a function of the unit, `Source::params` and what it
-/// awaits from the reader, and of nothing else: no clock, file, network
-/// or random number. It may await only the reader.
-#[async_trait]
-pub trait Organize: Send + Sync {
+/// One step of sorting a source: what it is run once for, and the table it
+/// alone writes, for the functions after it to read.
+#[derive(Debug, Clone, Copy)]
+pub struct Function {
     /// One word: what a unit owns is stored under this and the unit.
-    fn name(&self) -> &'static str;
+    pub name: &'static str,
+    units: [Option<Units>; 3],
+    writes: Option<&'static Table>,
+}
+
+impl Function {
+    pub const fn new(name: &'static str, units: Units) -> Self {
+        Function {
+            name,
+            units: [Some(units), None, None],
+            writes: None,
+        }
+    }
+
+    /// Run once for each of these too.
+    pub const fn and(self, units: Units) -> Self {
+        let units = match self.units {
+            [a, None, _] => [a, Some(units), None],
+            [a, b, None] => [a, b, Some(units)],
+            _ => panic!("a function's units come from three places at most"),
+        };
+        Function { units, ..self }
+    }
+
+    pub const fn writes(self, table: &'static Table) -> Self {
+        Function {
+            writes: Some(table),
+            ..self
+        }
+    }
+
+    pub(crate) fn units(&self) -> impl Iterator<Item = Units> {
+        self.units.into_iter().flatten()
+    }
+
+    /// Whether a row of `table` names a unit by its `column`.
+    pub(crate) fn is_named_by(&self, table: &str, column: &str) -> bool {
+        let mut by = self.units().filter_map(Units::named_by);
+        by.any(|(t, c)| t.name == table && c == column)
+    }
+
+    pub(crate) fn writes_to(&self, table: &str) -> bool {
+        self.writes.is_some_and(|t| t.name == table)
+    }
+}
+
+/// Everything that sorts one source.
+#[async_trait]
+pub trait Source: Send + Sync {
+    fn id(&self) -> &str;
     /// Bump when `build` would answer differently for the same rows: every
     /// unit is built again, and what the old version alone wrote goes.
     fn version(&self) -> u32;
-    fn units(&self) -> Vec<Units>;
-    /// The tables this function alone writes, for the functions after it
-    /// to read.
-    fn helpers(&self) -> Vec<&'static Table> {
+    /// The settings `build` depends on: when they move, every unit is built
+    /// again.
+    fn params(&self) -> String {
+        String::new()
+    }
+    /// Every raw table a function reads.
+    fn raw(&self) -> Vec<&'static Table>;
+    /// In order: one may read the tables of those before it.
+    fn functions(&self) -> &'static [Function];
+    /// What `unit` of the function `name` owns. A function of the unit, the
+    /// settings and what it awaits from the reader, and of nothing else: no
+    /// clock, file, network or random number. It may await only the reader.
+    async fn build(&self, name: &str, unit: &str, read: &Reader) -> anyhow::Result<Output>;
+    /// The nodes a raw record belongs to, nearest first: where a problem
+    /// the download had with it is filed.
+    fn nodes_of_record(&self, _table: &str, _record: &str) -> Vec<NodeName> {
         Vec::new()
     }
-    /// Units built together at first, before what they read is known.
-    fn at_once(&self) -> usize {
-        1_000
-    }
-    async fn build(&self, unit: &str, read: &Reader) -> anyhow::Result<Output>;
 }
 
-/// The nodes a raw record `(table, id)` belongs to, nearest first: where a
-/// problem the download had with it is filed.
-pub type NodesOfRecord = Box<dyn Fn(&str, &str) -> Vec<NodeName> + Send + Sync>;
-
-/// Everything that sorts one source.
-pub struct Source {
-    pub source_id: String,
-    /// Every raw table any of them reads.
-    pub raw: Vec<&'static Table>,
-    /// In order: one may read the helper tables of those before it.
-    pub functions: Vec<Box<dyn Organize>>,
-    /// Tables any of them may write.
-    pub shared: Vec<&'static Table>,
-    /// The settings `build` depends on, as text: when it moves, every unit
-    /// of every function is built again.
-    pub params: String,
-    pub nodes_of_record: NodesOfRecord,
-}
-
-impl Source {
-    /// One with no functions yet.
-    pub fn of(source_id: &str) -> Self {
-        Source {
-            source_id: source_id.to_string(),
-            raw: Vec::new(),
-            functions: Vec::new(),
-            shared: Vec::new(),
-            params: String::new(),
-            nodes_of_record: Box::new(|_, _| Vec::new()),
-        }
-    }
-}
-
-#[cfg(test)]
-mod document_tests;
 #[cfg(test)]
 mod tests;

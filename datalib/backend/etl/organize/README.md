@@ -1,41 +1,66 @@
-# Organize: raw rows to nodes and documents
+# Organize: raw rows to nodes
 
-A source's raw rows become nodes and documents here, and stay right as
-the raw rows change. A source writes plain functions. This crate decides which of them
+A source's raw rows become nodes here, and stay right as the raw rows
+change. A source writes plain functions. This crate decides which of them
 to run again after a change, and nothing in a source has to think about
 that.
 
 ## What a source writes
 
-An ordered list of functions ([`Organize`](src/lib.rs)). Each has:
+A [`Source`](src/lib.rs):
 
-- **units**: what it is run once for. A row of a table, a distinct value
-  of a column ("each `thread_id` in `emails`"), or one fixed name.
-- **`build(unit, reader)`**: returns the documents, nodes and helper rows
+- **`functions`**: an ordered list. Each says what it is run once for,
+  its **units**: a row of a table, a distinct value of a column ("each
+  `channel_id` in `messages`"), or one fixed name. A unit may come from up
+  to three places, and is there for as long as one of them names it.
+- **`build(function, unit, reader)`**: returns the nodes and helper rows
   that unit owns. It sees no data but what it asks the reader for: raw
-  rows, helper rows, and whether the bytes of a file are held.
-- **`version()`**: bump it when `build` would answer differently for the
-  same rows. That function's units are all built again.
+  rows, helper rows, whether the bytes of a file are held, and what a
+  document's nodes add up to.
+- **`version`**: one number for the source. Bump it when `build` would
+  answer differently for the same rows; every unit is built again.
 
-A **helper table** passes facts from one function to a later one: which
-calendar each event is on, say. A function reads only helper tables that
-an earlier function writes.
+A node ([`NodeParts`](../render/src/node_parts.rs)) is its row and all
+that is stored of it alone: what it says, its links, the pictures it
+carries. **There is no way to hand over a document with what is in it.**
+Discord's chats are two functions:
+
+| function | units | what it makes |
+|---|---|---|
+| `message` | each row of `messages` | the message, and a node under it for each reaction |
+| `conversation` | each `channel_id` in `messages` | the chat's own node: its name, where it sits, and `adds_up` |
+
+`Reader::adds_up(document)` is the document's first and last date, how
+many messages it has, who took part and how it starts, worked out from the
+stored nodes by one query for a whole batch of documents. So a new message
+in a chat builds two nodes, however long the chat is.
+
+A **helper table** passes facts from one function to a later one, and is
+how rows of different shapes come to be read one way. A function reads
+only helper tables that an earlier function writes. Calendar's is
+`organize_events`, one row for each thing a service says of an event:
+
+| function | units | what it makes |
+|---|---|---|
+| `read` | each row of `ics_objects`, `google_events` and `calendly_events` | rows of `organize_events`, all one shape |
+| `event` | each `event` in `organize_events` | the event's document, from every calendar that has it, its series and its occurrences |
+| `calendar` | each row of `calendars`, each `calendar_id` in `organize_events` | the calendar |
+| `account` | one | whose account it is |
 
 ## What the store records
 
-The documents and nodes go in the source's render store
-(`IndexedMarkdownStore`), each under the function and unit that made it.
-Beside them:
+The nodes go in the source's render store (`IndexedMarkdownStore`), a
+batch at a time (`put_parts`), whatever documents they are in. Beside
+them:
 
 | table | what |
 |---|---|
+| `organize_nodes` | the function and unit each node is from |
 | helper tables | their rows, each with the function and unit that owns it |
 | `organize_reads` | every question a unit asked: a table, a column, a value (`*` is the whole table) |
 | `organize_owed` | units still to be built |
-| `organize_failed` | units whose `build` returned an error, and the error |
-| `organize_problems` | what each unit found wrong with a raw row |
-| `organize_raw_cursor`, `organize_raw_shapes` | the raw commit `organize_owed` was worked out for, and each raw table's shape then |
-| `organize_functions` | what each function was when it last ran: its version, where its units come from, the source's settings |
+| `organize_problems` | what each unit found wrong with a raw row, and the error of one that would not build |
+| `organize_raw_cursor` | the raw commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, its functions, and each raw table's shape |
 
 ## A run
 
@@ -48,12 +73,11 @@ Beside them:
    returns replaces what it owned, in the transaction that clears it from
    `organize_owed`. A changed helper row owes later units exactly as a raw one does.
 
-A unit nothing names any more is not built: its rows and reads are
+A unit nothing names any more is not built: its nodes, rows and reads are
 deleted. That is all there is to deleting.
 
-Everything of a function is owed when there is nothing to diff from, its
-row in `organize_functions` would differ, or a raw table it reads changed
-shape.
+Everything is owed when there is nothing to diff from or the stamp
+differs. That is the same path with a longer list.
 
 ## Why the result is right
 
@@ -77,9 +101,14 @@ the one a run from nothing makes at the same raw commit, `organize_reads` includ
 5. *Helper tables are the same argument again.* Functions run in order, so
    by the time one is built, all it can read is finished, and by 1 to 4 is
    what a run from nothing has.
-6. *Stopping loses nothing.* The cursor and `organize_owed` move together, and a
+6. *What a document adds up to is an answer too.* It is recorded like any
+   other, and whoever asked is owed when a node in the document, other than
+   its own, is written, changed or removed. A function that asks comes
+   after every one that puts nodes in the document, so the answer is
+   finished when it is given.
+7. *Stopping loses nothing.* The cursor and `organize_owed` move together, and a
    unit leaves `organize_owed` with its rows. A later diff adds to what is owed.
-7. *Each row has one owner*, so replacing one unit's rows cannot undo
+8. *Each node and row has one owner*, so replacing one unit's rows cannot undo
    another's, and the order of building within a function does not matter.
 
 What this rests on, and where each is held:
@@ -88,10 +117,11 @@ What this rests on, and where each is held:
 |---|---|
 | `build` reads only through the reader | **the author**; the reader is all it is given, and waiting on anything else is an error |
 | a changed `build` has a new version | **the author** |
-| every setting `build` uses is in `Source::params` | **the author**; a function can hold one that is not |
+| every setting `build` uses is in `Source::params` | **the author** |
 | bytes once held keep their type and are not lost | the blob store's one writer, which forgets only what no row names; an upgrade that gives held bytes another type (`BlobCas::retype`, for email) has to come with a new version |
 | a table read is one the source lists | refused when read |
 | no function reads a table that is not finished | refused when read |
+| no function asks what a document adds up to before it is finished | refused when a node in it is written |
 | one owner to a row | the first of two units that claim a node has it; for a helper row, refused when written |
 | a read by column has an index | refused when read |
 
@@ -103,19 +133,19 @@ that found it, and goes when that unit is built without finding it:
 | what went wrong | what is shown | the problem is on |
 |---|---|---|
 | a raw row holds JSON that will not parse | the unit is built without that row | the row, once, however many units read it |
-| a unit's `build` returned an error or panicked | what the unit made before | each document it keeps |
+| a unit's `build` returned an error or panicked | what the unit made before | the node it keeps |
 | a unit's `build` failed and it had made nothing | nothing | the source |
-| two units claim one node | the first one's, by function and then by unit | the source, naming the one left out |
-| part of a document cannot be drawn | the rest, with "This could not be shown." in its place | that piece's node |
+| two units claim one node | the first one's, by function and then by unit; the other unit's other nodes stay | the source, naming the one left out |
+| what a node says cannot be drawn | "This could not be shown." in its place | that node |
 
-The last is found by a trial: each document is drawn once as it is stored
-([`trial.rs`](../render/src/trial.rs)). A drawing depends on nothing but
+The last is found by a trial: what each node says is drawn once as it is
+stored ([`trial.rs`](../render/src/trial.rs)). A drawing depends on nothing but
 the stored document and the code, so whoever opens it later gets the same
 result, and opening a document never has a problem to write.
 
 A unit that failed is tried again when something it read changes, or its
 version does. The claim above is only for a store where nothing has
-failed: a run from nothing has no old documents to keep.
+failed: a run from nothing has no old nodes to keep.
 
 ## Open
 
@@ -126,9 +156,10 @@ failed: a run from nothing has no old documents to keep.
 
 ## How it is tested
 
-- `src/tests.rs`, `src/document_tests.rs`: every pair of changes to a
+- `src/tests.rs`: every pair of changes to a
   small source, and random histories with runs cut off, each compared
   with a run from nothing; and each kind of problem.
-- [`organize_replay`](../organize_replay): each real source's functions on
-  made-up rows, and a tool that walks a copy of a real store through its
-  own commits forwards, backwards, shuffled and cut off.
+- [`organize_replay`](../organize_replay): `World`, for a source's own
+  tests, fills a raw store with made-up rows and compares with a run from
+  nothing after every change; and a tool that walks a copy of a real store
+  through its own commits forwards, backwards, shuffled and cut off.

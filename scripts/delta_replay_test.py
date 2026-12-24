@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from delta_replay import (
+    INDEX_VIEWS,
     ORPHANS,
     differs_sql,
     episodes,
@@ -160,6 +161,23 @@ class Shape(unittest.TestCase):
         self.assertEqual(
             self.counts([*self.TREE, *loop]), {"nodes in a loop, or under one": 3}
         )
+
+
+class Keys(unittest.TestCase):
+    def test_a_title_and_a_block_of_one_node_are_told_apart(self):
+        """A title's row in `search_nodes` has no `order_key`, and a key
+        column of the compared table may not be null."""
+        con = sqlite3.connect(":memory:")
+        con.executescript(
+            "ATTACH ':memory:' AS i;"
+            "CREATE TABLE i.search_documents (doc_id, document_uuid);"
+            "CREATE TABLE i.search_nodes (doc_id, uuid, order_key, message);"
+            "INSERT INTO i.search_documents VALUES (1, 'log');"
+            "INSERT INTO i.search_nodes VALUES (1, 'log', NULL, 0), (1, 'log', '0', 0);"
+        )
+        key, select = INDEX_VIEWS["search_nodes"]
+        rows = con.execute(f"SELECT {key} FROM ({select})").fetchall()
+        self.assertEqual(sorted(rows), [("log", "log", "0"), ("log", "log", "title")])
 
 
 class Causes(unittest.TestCase):

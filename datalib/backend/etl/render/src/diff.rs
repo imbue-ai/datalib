@@ -272,6 +272,7 @@ fn mark_section(uuid: &str, like: &Section, open: &str, drawn: String) -> Sectio
     };
     Section {
         class: like.class.clone(),
+        fold: like.fold.clone(),
         ..Section::says(Some(uuid), vec![marked])
     }
     .in_chat(like.chat.clone())

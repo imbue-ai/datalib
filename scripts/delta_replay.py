@@ -938,18 +938,15 @@ INDEX_VIEWS: dict[str, tuple[str, str]] = {
         "document_uuid",
         (
             "SELECT document_uuid, source_id, text_hash_blake3, text_version, "
-            "conversation FROM i.search_documents"
+            "frame, conversation FROM i.search_documents"
         ),
     ),
     "search_nodes": (
-        "document_uuid, uuid",
-        f"SELECT d.document_uuid, n.uuid, n.hash FROM i.search_nodes n {_DOC}",
-    ),
-    "search_sections": (
-        "document_uuid, node_uuid, part",
+        "document_uuid, uuid, order_key",
         (
-            "SELECT d.document_uuid, n.uuid AS node_uuid, s.part, s.uuid "
-            f"FROM i.search_sections s JOIN i.search_nodes n USING (node_id) {_DOC}"
+            "SELECT d.document_uuid, n.uuid, "
+            "coalesce(n.order_key, 'title') AS order_key, n.message "
+            f"FROM i.search_nodes n {_DOC}"
         ),
     ),
     "search_sources": (
@@ -969,8 +966,6 @@ ORPHANS: dict[str, str] = {
     "(SELECT row_id FROM i.rows)",
     "search nodes without a document": "SELECT count(*) FROM i.search_nodes "
     "WHERE doc_id NOT IN (SELECT doc_id FROM i.search_documents)",
-    "search sections without a node": "SELECT count(*) FROM i.search_sections "
-    "WHERE node_id NOT IN (SELECT node_id FROM i.search_nodes)",
     "nodes under no node": "SELECT count(*) FROM i.datalib_nodes WHERE parent_uuid "
     "IS NOT NULL AND parent_uuid NOT IN (SELECT uuid FROM i.datalib_nodes)",
     "nodes of no document": "SELECT count(*) FROM i.datalib_nodes WHERE document_uuid "
@@ -997,9 +992,8 @@ ORPHANS: dict[str, str] = {
 FULL_TEXT: dict[str, str] = {
     "vals_fts": "SELECT val_id, value FROM i.vals",
     "vals_tri": "SELECT val_id, value FROM i.vals",
-    "search_fts": "SELECT s.section_id, d.document_uuid || '|' || n.uuid || '|' || "
-    "s.part FROM i.search_sections s JOIN i.search_nodes n USING (node_id) "
-    f"{_DOC}",
+    "search_fts": "SELECT n.node_id, d.document_uuid || '|' || n.uuid || '|' || "
+    f"coalesce(n.order_key, 'title') FROM i.search_nodes n {_DOC}",
 }
 
 
