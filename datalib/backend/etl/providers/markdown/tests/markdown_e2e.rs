@@ -1,17 +1,16 @@
 //! The TNG notes folder scanned into a real raw store, committed, and read
 //! back by the render: what the scan keeps and skips, what it makes of a
 //! symbolic link, what a second scan of an unchanged folder costs, and
-//! which notes an edit, a move and a delete make the next render look at.
+//! what an edit, a move and a delete make of its nodes.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use datalib_etl::doltlite_raw::{commit_run, head_commit};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_markdown::ingest::{self, RawDb};
-use datalib_etl_markdown_render::render::{self, headings, note};
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
+use datalib_etl_markdown_render::{headings::NoteKey, note::note_id, organize::Markdown};
+use datalib_etl_organize_replay::{rendered, Followed};
 use datalib_sql::{test_sql, Sql};
 
 const SOURCE: &str = "notes";
@@ -150,8 +149,17 @@ impl Harness {
     }
 }
 
-fn ids(loaded: &render::Loaded) -> Vec<&str> {
-    loaded.notes.iter().map(|n| n.id.as_str()).collect()
+fn source() -> Markdown {
+    Markdown {
+        source_id: SOURCE.into(),
+        files_in: "notes/ingest".into(),
+    }
+}
+
+/// Every note, as `Note <title> < <folder>`.
+fn notes(nodes: BTreeSet<String>) -> Vec<String> {
+    let is_note = |n: &String| n.starts_with("Note ");
+    nodes.into_iter().filter(is_note).collect()
 }
 
 /// Every markdown file is one note under its path, and every image is
@@ -188,53 +196,49 @@ async fn a_scan_stores_each_note_under_its_path() {
     assert_eq!(images[0].split(' ').nth(1), images[2].split(' ').nth(1));
     assert_eq!(h.blobs().await, 3);
 
-    let loaded = render::load(&h.raw_dir, SOURCE, RawRange::cold())
-        .await
-        .unwrap()
-        .unwrap();
+    let paths = test_sql!("SELECT id FROM markdown_files ORDER BY id");
     assert_eq!(
-        ids(&loaded),
+        h.query(paths).await,
         [
             "Bridge/Away teams/Roster.markdown",
             "Bridge/Warp core.md",
-            "Captain's log.md",
+            LOG,
             "Crew/Data/Spot.md",
             "Ready room/Captain's log.md",
             "Sickbay/Medical log.md",
         ]
     );
-    let medical = &loaded.notes[5];
-    assert!(medical.text.contains("38\u{FFFD}C"), "{}", medical.text);
+    let medical = h
+        .query(test_sql!(
+            "SELECT text FROM markdown_files WHERE id = 'Sickbay/Medical log.md'"
+        ))
+        .await;
+    assert!(medical[0].contains("38\u{FFFD}C"), "{medical:?}");
     let problems = h.query(test_sql!("SELECT scope_key FROM problems")).await;
     assert_eq!(
         problems,
         ["ingested_files:markdown/files:Sickbay/Medical log.md"]
     );
 
-    let (_, root) = loaded.scan.clone().unwrap();
-    let log = note::render_note(SOURCE, &loaded.notes[2], Some(&root), &loaded.vault);
-    let page = log.markdown();
-    assert!(page.contains("source_path: \"Captain's log.md\""), "{page}");
-    assert!(page.contains("```yaml\ntags: [log, enterprise]"), "{page}");
+    let made = rendered(&source(), &h.raw_dir).await.unwrap();
+    let log = made.node("Note", LOG);
     // Its properties say `created: 2364-04-13`, centuries after the file
     // was copied here, and that is its date: the mtime is the copy's.
-    assert_eq!(
-        log.rows[0].created_at.as_deref(),
-        Some("2364-04-13T00:00:00Z")
-    );
-    assert!(log.problems.is_empty(), "{:?}", log.problems);
-    assert!(
-        page.contains("Our destination is planet [[Deneb IV]]"),
-        "{page}"
-    );
-    // A link to nothing the folder holds is left as written; an embed of
-    // an image it holds shows the image from the blob store.
-    assert!(
-        page.contains("![earth_from_orbit.jpg](</data/")
-            && page.contains("/ref/markdown_attachments/Attachments%2Fearth_from_orbit.jpg>)"),
-        "{page}"
-    );
+    assert_eq!(log.created_at.as_deref(), Some("2364-04-13T00:00:00Z"));
+    let page = &made.pages[&log.uuid];
+    for says in [
+        "source_path: \"Captain's log.md\"",
+        "```yaml\ntags: [log, enterprise]",
+        // A link to nothing the folder holds is left as written; an embed of
+        // an image it holds shows the image from the blob store.
+        "Our destination is planet [[Deneb IV]]",
+        "![earth_from_orbit.jpg](</data/notes/ingest/ref/markdown_attachments/Attachments%2Fearth_from_orbit.jpg>)",
+    ] {
+        assert!(page.contains(says), "no {says:?} in {page}");
+    }
 }
+
+const LOG: &str = "Captain's log.md";
 
 /// A link to a note is that note, read again under the link's path; a
 /// link to a folder is not followed, so nothing under `Crew/Data/Bridge/`
@@ -253,22 +257,20 @@ async fn a_link_to_a_note_is_a_second_note_and_a_link_to_a_folder_is_not_followe
     assert!(h.root.join("Crew/Data/Bridge/Warp core.md").is_file());
     h.scan().await;
 
-    let loaded = render::load(&h.raw_dir, SOURCE, RawRange::cold())
-        .await
-        .unwrap()
-        .unwrap();
-    let note = |id: &str| loaded.notes.iter().find(|n| n.id == id);
     assert_eq!(
-        note("Ready room/Captain's log.md").map(|n| &n.text),
-        note("Captain's log.md").map(|n| &n.text)
+        h.query(test_sql!(
+            "SELECT DISTINCT text FROM markdown_files WHERE id LIKE '%Captain''s log.md'"
+        ))
+        .await
+        .len(),
+        1
     );
-    assert!(
-        !ids(&loaded)
-            .iter()
-            .any(|id| id.starts_with("Crew/Data/Bridge/")),
-        "{:?}",
-        ids(&loaded)
-    );
+    let followed = h
+        .query(test_sql!(
+            "SELECT id FROM markdown_files WHERE id LIKE 'Crew/Data/Bridge/%'"
+        ))
+        .await;
+    assert!(followed.is_empty(), "{followed:?}");
 }
 
 /// A note moved out from under a link leaves the link pointing nowhere.
@@ -329,14 +331,28 @@ async fn a_deleted_image_leaves_the_store() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// An edit renders that note again, a move renders the new path and
-/// removes the old, a delete removes the note; nothing else is looked at.
+/// A move is a new note and the old one gone, and what a link names moves
+/// with it: a note that comes makes the link to its name one.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_edit_a_move_and_a_delete_render_only_those_notes() {
+async fn the_nodes_follow_an_edit_a_move_and_a_delete() {
     let h = Harness::new();
     h.scan().await;
-    let cursor = h.head().await.unwrap();
+    let made = Followed::new(source(), &h.raw_dir);
+    assert_eq!(
+        notes(made.catch_up().await),
+        [
+            "Note Captain's log",
+            "Note Captain's log < Ready room",
+            "Note Medical log < Sickbay",
+            "Note Roster < Away teams",
+            "Note Spot < Data",
+            "Note Warp core < Bridge",
+        ]
+    );
+    let page = |path| made.page(&note_id(SOURCE, NoteKey::Path(path)).uuid);
 
+    std::fs::create_dir_all(h.root.join("Planets")).unwrap();
+    h.write("Planets/Deneb IV.md", "# Deneb IV\n\nFarpoint Station.\n");
     h.write("Bridge/Warp core.md", "# Warp core\n\nEjected. Again.\n");
     std::fs::rename(
         h.root.join("Crew/Data/Spot.md"),
@@ -345,154 +361,21 @@ async fn an_edit_a_move_and_a_delete_render_only_those_notes() {
     .unwrap();
     std::fs::remove_file(h.root.join("Bridge/Away teams/Roster.markdown")).unwrap();
     let s = h.scan().await;
-    assert_eq!((s.added, s.changed, s.removed), (1, 1, 2), "{s:?}");
-
-    // The driver found nothing stale of its own: what renders is what the
-    // diff since the cursor names.
-    let stale = HashSet::new();
-    let range = RawRange {
-        cursor: Some(&cursor),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let loaded = render::load(&h.raw_dir, SOURCE, range)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(ids(&loaded), ["Bridge/Spot.md", "Bridge/Warp core.md"]);
+    assert_eq!((s.added, s.changed, s.removed), (2, 1, 2), "{s:?}");
     assert_eq!(
-        loaded.gone,
-        ["Bridge/Away teams/Roster.markdown", "Crew/Data/Spot.md"]
-    );
-    assert!(loaded.notes[1].text.contains("Ejected"));
-}
-
-/// A file that comes or goes renders again every note that may link to
-/// it by name: a note named `Deneb IV` makes `[[Deneb IV]]` in the
-/// captain's log (and the link to it in the ready room) a link, and a
-/// deleted picture renders the note that showed it. A picture with new
-/// bytes renders the notes that name it too, since a note carries each
-/// picture it shows by its bytes' BLAKE3.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_file_that_comes_or_goes_renders_the_notes_that_name_it() {
-    let h = Harness::new();
-    h.scan().await;
-    let cursor = h.head().await.unwrap();
-
-    std::fs::create_dir_all(h.root.join("Planets")).unwrap();
-    h.write("Planets/Deneb IV.md", "# Deneb IV\n\nFarpoint Station.\n");
-    std::fs::remove_file(h.root.join("Attachments/warp_core.webp")).unwrap();
-    std::fs::write(h.root.join("Attachments/spot.png"), b"a new picture").unwrap();
-    h.scan().await;
-
-    let stale = HashSet::new();
-    let range = RawRange {
-        cursor: Some(&cursor),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let loaded = render::load(&h.raw_dir, SOURCE, range)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        ids(&loaded),
+        notes(made.catch_up().await),
         [
-            "Bridge/Away teams/Roster.markdown",
-            "Bridge/Warp core.md",
-            "Captain's log.md",
-            "Crew/Data/Spot.md",
-            "Planets/Deneb IV.md",
-            "Ready room/Captain's log.md",
+            "Note Captain's log",
+            "Note Captain's log < Ready room",
+            "Note Deneb IV < Planets",
+            "Note Medical log < Sickbay",
+            "Note Spot < Bridge",
+            "Note Warp core < Bridge",
         ]
     );
-    let log = loaded
-        .notes
-        .iter()
-        .find(|n| n.id == "Captain's log.md")
-        .unwrap();
-    let page = join(&note::render_note(SOURCE, log, None, &loaded.vault).sections);
-    assert!(page.contains("planet [Deneb IV](<datalib:node/"), "{page}");
-
-    let spot = loaded
-        .notes
-        .iter()
-        .find(|n| n.id == "Crew/Data/Spot.md")
-        .unwrap();
-    let carried = note::render_note(SOURCE, spot, None, &loaded.vault).images;
-    let new_picture = blake3::hash(b"a new picture").to_hex().to_string();
-    assert_eq!(
-        carried
-            .iter()
-            .map(|i| i.blake3.as_str())
-            .collect::<Vec<_>>(),
-        [new_picture.as_str()]
-    );
-}
-
-/// A note whose ids change renders again every note that may link to it:
-/// a link to `Warp core` and its `Diagnostics` now names the ids the
-/// note gives. A note that gives an `id:` another note before it gives
-/// is known by its path, and becomes known by the id once that note
-/// stops giving it, so it renders again too.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_note_whose_ids_change_renders_the_notes_that_link_to_it() {
-    let h = Harness::new();
-    let core = "Bridge/Warp core.md";
-    let spot = "Crew/Data/Spot.md";
-    let with_id = |text: &str| format!("---\nid: warp-core\n---\n{text}");
-    let spot_text = std::fs::read_to_string(h.root.join(spot)).unwrap();
-    h.write(spot, &with_id(&spot_text));
-    h.scan().await;
-    let cursor = h.head().await.unwrap();
-
-    let core_text = std::fs::read_to_string(h.root.join(core)).unwrap();
-    h.write(
-        core,
-        &with_id(&core_text.replace("## Diagnostics", "## Diagnostics {#diag}")),
-    );
-    h.scan().await;
-    let stale = HashSet::new();
-    let range = RawRange {
-        cursor: Some(&cursor),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let loaded = render::load(&h.raw_dir, SOURCE, range)
-        .await
-        .unwrap()
-        .unwrap();
-    let rendered = ids(&loaded);
-    for path in [core, "Captain's log.md", spot] {
-        assert!(rendered.contains(&path), "{path} in {rendered:?}");
+    assert!(page("Bridge/Warp core.md").contains("Ejected"));
+    for log in [LOG, "Ready room/Captain's log.md"] {
+        let page = page(log);
+        assert!(page.contains("planet [Deneb IV](<datalib:node/"), "{page}");
     }
-    let log = loaded
-        .notes
-        .iter()
-        .find(|n| n.id == "Captain's log.md")
-        .unwrap();
-    let page = join(&note::render_note(SOURCE, log, None, &loaded.vault).sections);
-    let by_id = headings::NoteKey::Id("warp-core");
-    let diag = headings::section_id(SOURCE, by_id, headings::HeadingKey::Id("diag")).uuid;
-    assert!(page.contains(&format!("(<datalib:node/{diag}>)")), "{page}");
-    let core_uuid = note::note_id(SOURCE, by_id).uuid;
-    assert!(
-        page.contains(&format!("(<datalib:node/{core_uuid}>)")),
-        "{page}"
-    );
-
-    let cursor = h.head().await.unwrap();
-    h.write(core, &core_text);
-    h.scan().await;
-    let range = RawRange {
-        cursor: Some(&cursor),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let loaded = render::load(&h.raw_dir, SOURCE, range)
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(ids(&loaded).contains(&spot), "{:?}", ids(&loaded));
-    assert_eq!(loaded.vault.note_key(spot), by_id);
 }

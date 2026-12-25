@@ -2,12 +2,12 @@
 //! can name a heading (`datalib:node/<heading>`) and its note opens there.
 //! A heading's uuid is minted from what its note is known by (its path,
 //! or the `id:` it gives itself) and what the heading is known by (its
-//! text, or the id its line gives it: `src/render/ids.rs`).
+//! text, or the id its line gives it: `src/ids.rs`).
 
 use datalib_etl_render::html::{closes_fence, opens_fence};
 use datalib_id::{composite_key, IdNamespace, Identity};
 
-use super::ids;
+use crate::ids;
 
 /// The `entity_kind` of a heading's section uuid, one for each way its
 /// note and it are known ([`section_id`]).

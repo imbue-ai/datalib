@@ -1,38 +1,40 @@
-//! One note as its document and its node.
+//! One note as nodes: the document, and each of its headings.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use anyhow::{Context, Result};
 use datalib_etl_doc_common::outline::{outline_of, Document, HeadingNodes};
-use datalib_etl_markdown::ingest::schema_raw::MarkdownFileRow;
+use datalib_etl_organize::NodeParts;
 use datalib_etl_render::blocks::{self, markdown, words, Block};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::kinds::HEADING;
+use datalib_etl_render::node_parts::DocumentFacts;
+use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::Title;
 use datalib_id::{IdNamespace, Identity};
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeBuilder};
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_images::RowImage;
 use datalib_uri::file_link;
 
-use super::headings::{self, HeadingKey, NoteKey};
-use super::ids::NoteIds;
-use super::links::{rewrite, Vault};
-use super::markers;
-use super::RENDER_VERSION;
+use crate::headings::{self, HeadingKey, NoteKey};
+use crate::ids::NoteIds;
+use crate::links::rewrite;
+use crate::markers::{self, Markers};
+use crate::vault::{self, Vault};
 
-pub const PROVIDER: Provider = Provider::Markdown;
+const PROVIDER: Provider = Provider::Markdown;
 pub const SOURCE_LABEL: &str = "Markdown";
 
 /// The `entity_kind` of a note's id. Unlike [`crate::kinds::NOTE`], which is the
 /// grid's label and may be reworded, this is part of the uuid.
 pub const ENTITY_KIND_NOTE: &str = "note";
-pub const ENTITY_KIND_NOTE_ID: &str = "note_id";
-pub const ENTITY_KIND_FOLDER: &str = "folder";
+const ENTITY_KIND_NOTE_ID: &str = "note_id";
+const ENTITY_KIND_FOLDER: &str = "folder";
 
 /// A note is its path under the scan root, or the `id:` it gives itself,
 /// so the id carries no stamp: an edit moves the file's mtime, and must
@@ -62,172 +64,6 @@ pub fn folder_id(source_id: &str, rel_path: &str) -> Identity {
         rel_path.to_string(),
         None,
     )
-}
-
-/// Every folder a note is in, each a place under the one above it.
-pub fn folder_nodes(source_id: &str, note_paths: &[String]) -> Vec<DataNodeRow> {
-    let folders = datalib_etl_files::folders::above(note_paths.iter().map(String::as_str));
-    datalib_etl_render::folders::nodes(source_id, &folders, &|p| folder_id(source_id, p))
-}
-
-/// A note's text cut at its headings: a section for what comes before
-/// its first heading and one for each heading on, each drawn alone with
-/// its links pointed at what they name; a row for each heading, in the
-/// note, under the nearest heading above it of a higher level; and the
-/// images the links name, by their BLAKE3.
-#[derive(Default)]
-struct Body {
-    /// What the note says above its first heading: the note's own.
-    before: Vec<Block>,
-    /// Each heading's part.
-    sections: Vec<Section>,
-    headings: Vec<DatalibNode>,
-    images: BTreeSet<String>,
-}
-
-/// The latitude and longitude of a marked place, or `None` and a problem
-/// naming the link that is not one.
-fn place_of(
-    marked: Option<Result<(f64, f64), String>>,
-    source_id: &str,
-    document_uuid: &str,
-    uuid: &str,
-    problems: &mut Vec<ProblemRow>,
-) -> Option<(f64, f64)> {
-    match marked? {
-        Ok(fix) => Some(fix),
-        Err(written) => {
-            problems.push(ProblemRow::new(
-                source_id,
-                Stage::Render,
-                Scope::Markdown(document_uuid),
-                Some(uuid),
-                Severity::Warning,
-                Problem::field("location", Reason::CoercionFailed, &written),
-            ));
-            None
-        }
-    }
-}
-
-/// The note's [`Body`]. A heading's section is boxed under its row's
-/// uuid ([`headings::section_id`]), so a link to the heading opens the
-/// note there. Its `date::` line is drawn as a date chip, and a `#`
-/// heading the note opens with that says its `title` again is not drawn:
-/// the page's title says it already.
-#[allow(clippy::too_many_arguments)]
-fn cut_body(
-    source_id: &str,
-    note: &MarkdownFileRow,
-    title: &str,
-    body: &str,
-    (key, ids): (NoteKey<'_>, &NoteIds),
-    in_library: &Document,
-    vault: &Vault,
-    problems: &mut Vec<ProblemRow>,
-) -> Body {
-    let mut out = Body::default();
-    let pieces = headings::cut(body);
-    let outline = outline_of(
-        pieces
-            .iter()
-            .enumerate()
-            .filter_map(|(i, (heading, text))| {
-                let level = u8::try_from(heading.as_ref()?.level).ok()?;
-                Some((i, level, headings::title(text)?.to_string()))
-            }),
-    );
-    let nodes = HeadingNodes::new(HEADING, outline, source_id, in_library, |h| {
-        let heading = match ids.at(h.at).and_then(|x| x.id.as_deref()) {
-            Some(id) => HeadingKey::Id(id),
-            None => HeadingKey::Text {
-                key: &h.key,
-                nth: h.nth,
-            },
-        };
-        headings::section_id(source_id, key, heading)
-    });
-    for repeated in &ids.repeated {
-        let Some(node) = nodes.starting_at(repeated.at) else {
-            continue;
-        };
-        problems.push(repeated_id(
-            source_id,
-            &in_library.node.uuid,
-            &node.uuid,
-            &format!(
-                "the id `{}` is also the heading `{}`'s, above; this heading is known by its text",
-                repeated.id, repeated.first
-            ),
-        ));
-    }
-    for (i, (heading, text)) in pieces.into_iter().enumerate() {
-        if text.trim().is_empty() {
-            continue;
-        }
-        let (line, under) = text.split_at(text.find('\n').map_or(text.len(), |n| n + 1));
-        let marked = heading
-            .as_ref()
-            .map(|_| markers::read(under))
-            .unwrap_or_default();
-        let line = match (&heading, headings::written(line), headings::title(line)) {
-            (None, ..) => line.to_string(),
-            (Some(h), ..)
-                if h.level == 1
-                    && out.before.is_empty()
-                    && out.sections.is_empty()
-                    && h.key == headings::key(title) =>
-            {
-                String::new()
-            }
-            (Some(h), Some(written), Some(name)) if written != name => {
-                format!("{} {name}\n", "#".repeat(h.level))
-            }
-            _ => line.to_string(),
-        };
-        let (before, date, after) = markers::around_date(under, &marked);
-        let mut drawn = |text: &str| {
-            let drawn = rewrite(text.trim_end(), &note.id, vault);
-            out.images.extend(drawn.images);
-            markdown(&drawn.text)
-        };
-        let mut says = drawn(&format!("{line}{before}"));
-        says.extend(date.map(|date| Block::Para(vec![date])));
-        says.extend(drawn(after));
-        let section = match nodes.starting_at(i) {
-            None => {
-                assert_eq!(
-                    i, 0,
-                    "only the text above the first heading is in no heading"
-                );
-                out.before = says;
-                continue;
-            }
-            Some(node) => {
-                let place = place_of(
-                    marked.place,
-                    source_id,
-                    &in_library.node.uuid,
-                    &node.uuid,
-                    problems,
-                );
-                out.headings.extend(
-                    DatalibNode::builder()
-                        .node(node)
-                        .provider(PROVIDER)
-                        .source_label(SOURCE_LABEL)
-                        .created_at(marked.date)
-                        .geo(place)
-                        .words(words(&says).text)
-                        .document_uuid(in_library.inside.parent_uuid.clone())
-                        .build_or_record(source_id, &in_library.node.uuid, problems),
-                );
-                Section::in_box(&node.uuid, msg_class(PROVIDER, &[PAGE_PART]), says)
-            }
-        };
-        out.sections.push(section);
-    }
-    out
 }
 
 /// The name a person knows a note by: its file name without `.md`, the
@@ -307,152 +143,304 @@ fn created_in(properties: &str) -> Result<Option<String>, Box<Problem>> {
     Ok(Some(stamp))
 }
 
-/// A problem saying an id is not used because something else has it, so
-/// `uuid`'s row is known by its path or its text.
-fn repeated_id(source_id: &str, document_uuid: &str, uuid: &str, why: &str) -> ProblemRow {
-    ProblemRow::new(
-        source_id,
-        Stage::Render,
-        Scope::Markdown(document_uuid),
-        Some(uuid),
-        Severity::Warning,
-        Problem::explained(Reason::Ignored, Some("id".to_string()), why),
-    )
+/// A note as the store holds it.
+pub struct Note<'a> {
+    /// Under the source's root.
+    pub path: &'a str,
+    pub text: &'a str,
+    pub modified_at: Option<&'a str>,
+    /// The folder the config names.
+    pub root: Option<&'a Path>,
 }
 
-pub fn render_note(
-    source_id: &str,
-    note: &MarkdownFileRow,
-    root: Option<&Path>,
-    vault: &Vault,
-) -> RenderedDocument {
-    let key = vault.note_key(&note.id);
-    let ids = vault.ids_of(&note.id);
-    let id = note_id(source_id, key);
-    let title = title_of(&note.id);
-    let url = root.and_then(|r| file_link(&r.join(&note.id)));
-    let (properties, body) = split_properties(&note.text);
-    let mut problems: Vec<ProblemRow> = Vec::new();
-    let created = properties
-        .map_or(Ok(None), created_in)
-        .unwrap_or_else(|problem| {
-            // Scoped by the document, which is what the render store clears
-            // a document's problems and files them as nodes by.
-            problems.push(ProblemRow::new(
-                source_id,
-                Stage::Render,
-                Scope::Markdown(&id.uuid),
-                Some(&id.uuid),
-                Severity::Warning,
-                *problem,
-            ));
-            None
-        });
-
-    let front = Front::new()
-        .name("name", &title)
-        .plain("provider", PROVIDER)
-        .text("source_label", SOURCE_LABEL)
-        .plain("document_uuid", &id.uuid)
-        .text("source_path", &note.id)
-        .text_if("created_at", created.as_deref())
-        .text_if("modified_at", note.modified_at.as_deref());
-    let head = Title {
-        text: &title,
-        suffix: None,
-        document_uuid: Some(&id.uuid),
-        // The file's link names where the folder is now; in the page's
-        // text, moving the folder would change every page.
-        source_url: None,
-    };
-    // Each piece is drawn alone, so nothing the note's own markup leaves
-    // open reaches past it.
-    let mut own = vec![head.block()];
-    own.extend(blocks::code("yaml", properties.unwrap_or("")));
-    if let (Some(given), NoteKey::Path(_)) = (&ids.note, key) {
-        let holder = vault.holder_of(given).unwrap_or_default();
-        problems.push(repeated_id(
+impl Note<'_> {
+    /// The note and each of its headings. `ids` is what the note gives, and
+    /// `vault` what its links name.
+    pub fn nodes(&self, ids: &NoteIds, vault: &Vault) -> Result<Vec<NodeParts>> {
+        let source_id = vault.source_id.as_str();
+        let row = vault::note(self.path, ids);
+        let key = vault.key_of(&row);
+        let own = note_id(source_id, key);
+        let (properties, body) = split_properties(self.text);
+        let title = title_of(self.path);
+        let at = datalib_etl_render::folders::of_file(self.path, &|p| folder_id(source_id, p));
+        let node = DataNodeRow::new(&own.uuid, source_id, crate::kinds::NOTE)
+            .named(title.clone())
+            .upstream(own.entity_kind, own.natural_key, None);
+        let mut drawing = Drawing {
             source_id,
-            &id.uuid,
-            &id.uuid,
-            &format!("the id `{given}` is also `{holder}`'s; this note is known by its path"),
+            uuid: own.uuid,
+            document: Document::new(node, &at),
+            problems: Vec::new(),
+        };
+        if let (Some(given), NoteKey::Path(_)) = (&ids.note, key) {
+            let holder = vault.holder(given).unwrap_or_default();
+            let why =
+                format!("the id `{given}` is also `{holder}`'s; this note is known by its path");
+            drawing.found(None, repeated_id(&why));
+        }
+        let created = match properties.map_or(Ok(None), created_in) {
+            Ok(created) => created,
+            Err(problem) => {
+                drawing.found(None, *problem);
+                None
+            }
+        };
+
+        let head = Title {
+            text: &title,
+            suffix: None,
+            document_uuid: Some(&drawing.uuid),
+            // The file's link names where the folder is now; in the page's
+            // text, moving the folder would change every page.
+            source_url: None,
+        };
+        let mut says = vec![head.block()];
+        says.extend(blocks::code("yaml", properties.unwrap_or("")));
+        let mut images = BTreeSet::new();
+        let pieces = headings::cut(body.trim_end());
+        let headings = drawing.headings(&pieces, key, ids);
+        let mut parts = Vec::new();
+        let mut whole = Vec::new();
+        let mut opens = true;
+        for (i, (heading, text)) in pieces.iter().enumerate() {
+            if text.trim().is_empty() {
+                continue;
+            }
+            let marked = heading.as_ref().map(|_| markers::read(under(text)));
+            let marked = marked.unwrap_or_default();
+            // A title the note opens with is on the page already.
+            let is_title = heading
+                .as_ref()
+                .is_some_and(|h| opens && h.level == 1 && h.key == headings::key(&title));
+            opens = false;
+            let drawn = drawn(text, heading.as_ref(), is_title, &marked, |target| {
+                let link = vault.link(target, &row)?;
+                images.extend(link.image.clone().flatten());
+                Some(link)
+            });
+            // Only what is above the first heading is in none.
+            match headings.starting_at(i) {
+                None => says.extend(drawn),
+                Some(heading) => {
+                    whole.extend(drawn.iter().cloned());
+                    let order = OrderKey::position(i + 1);
+                    parts.extend(drawing.heading(heading, marked, drawn, order));
+                }
+            }
+        }
+        let front = Front::new()
+            .name("name", &title)
+            .plain("provider", PROVIDER)
+            .text("source_label", SOURCE_LABEL)
+            .plain("document_uuid", &drawing.uuid)
+            .text("source_path", self.path)
+            .text_if("created_at", created.as_deref())
+            .text_if("modified_at", self.modified_at);
+        let said: Vec<Block> = says.iter().cloned().chain(whole).collect();
+        let link = self.root.and_then(|root| file_link(&root.join(self.path)));
+        let node = drawing.document.node.clone();
+        let row = drawing.row(&node, |row| {
+            row.is_document(true)
+                .item_count(1)
+                .created_at(created.clone())
+                .modified_at(self.modified_at.map(str::to_string))
+                .touched_at(created)
+                .words(words(&said).text)
+                .source_url(link)
+        });
+        let image = |blake3| RowImage {
+            row_uuid: drawing.uuid.clone(),
+            blake3,
+            blob_step: vault.files_in.clone(),
+            part_of: None,
+        };
+        let own = NodeParts {
+            section: Some(Section::says(Some(&drawing.uuid), says).at(OrderKey::position(0))),
+            images: images.into_iter().map(image).collect(),
+            document: Some(DocumentFacts {
+                front,
+                ..DocumentFacts::default()
+            }),
+            problems: drawing.problems,
+            ..NodeParts::of(row.context("a note makes no row")?)
+        };
+        Ok(std::iter::once(own).chain(parts).collect())
+    }
+}
+
+/// The lines under a heading's.
+fn under(piece: &str) -> &str {
+    piece.split_once('\n').map_or("", |(_, under)| under)
+}
+
+/// What a piece of a note says. Its `date::` line is drawn as a date chip
+/// and its heading without its id; a heading that is the note's title is
+/// not drawn. Each piece is drawn alone, so nothing its markup leaves open
+/// reaches past it.
+fn drawn(
+    piece: &str,
+    heading: Option<&headings::Heading>,
+    is_title: bool,
+    marked: &Markers,
+    mut links: impl FnMut(&str) -> Option<vault::Link>,
+) -> Vec<Block> {
+    let under = under(piece);
+    let line = &piece[..piece.len() - under.len()];
+    let line = match (heading, headings::written(line), headings::title(line)) {
+        _ if is_title => String::new(),
+        (Some(h), Some(written), Some(name)) if written != name => {
+            format!("{} {name}\n", "#".repeat(h.level))
+        }
+        _ => line.to_string(),
+    };
+    let (before, date, after) = markers::around_date(under, marked);
+    let mut draw = |text: &str| markdown(&rewrite(text.trim_end(), &mut links));
+    let mut says = draw(&format!("{line}{before}"));
+    says.extend(date.map(|date| Block::Para(vec![date])));
+    says.extend(draw(after));
+    says
+}
+
+/// The note its nodes are made for, and what was found wrong with it.
+struct Drawing<'a> {
+    source_id: &'a str,
+    uuid: String,
+    document: Document,
+    problems: Vec<ProblemRow>,
+}
+
+impl Drawing<'_> {
+    /// Something wrong with the note, or with the `heading` of it.
+    fn found(&mut self, heading: Option<&str>, what: Problem) {
+        let about = heading.unwrap_or(&self.uuid);
+        self.problems.push(ProblemRow::new(
+            self.source_id,
+            Stage::Render,
+            Scope::Markdown(&self.uuid),
+            Some(about),
+            Severity::Warning,
+            what,
         ));
     }
-    let at = datalib_etl_render::folders::of_file(&note.id, &|p| folder_id(source_id, p));
-    let node = DataNodeRow::new(&id.uuid, source_id, crate::kinds::NOTE)
-        .named(Some(title.clone()))
-        .upstream(id.entity_kind, id.natural_key.clone(), None);
-    let in_library = Document::new(node, &at);
-    let body = cut_body(
-        source_id,
-        note,
-        &title,
-        body.trim_end(),
-        (key, ids),
-        &in_library,
-        vault,
-        &mut problems,
-    );
-    own.extend(body.before);
-    let mut sections = vec![Section::says(Some(&id.uuid), own)];
-    sections.extend(body.sections);
-    let images = body
-        .images
-        .into_iter()
-        .map(|blake3| RowImage {
-            row_uuid: id.uuid.clone(),
-            blake3,
-            blob_step: vault.blob_step().to_string(),
-            part_of: None,
+
+    fn row(
+        &mut self,
+        node: &DataNodeRow,
+        more: impl FnOnce(DatalibNodeBuilder) -> DatalibNodeBuilder,
+    ) -> Option<DatalibNode> {
+        let row = DatalibNode::builder()
+            .node(node)
+            .provider(PROVIDER)
+            .source_label(SOURCE_LABEL)
+            .document_uuid(self.uuid.clone());
+        let row = more(row).build_or_record(self.source_id, &self.uuid, &mut self.problems)?;
+        Some(DatalibNode {
+            source_id: Some(self.source_id.to_string()),
+            ..row
         })
-        .collect();
-
-    let said: Vec<Block> = sections.iter().flat_map(|s| s.says.clone()).collect();
-    let row = DatalibNode::builder()
-        .node(&in_library.node)
-        .provider(PROVIDER)
-        .source_label(SOURCE_LABEL)
-        .is_document(true)
-        .item_count(Some(1))
-        .created_at(created.clone())
-        .modified_at(note.modified_at.clone())
-        .touched_at(created)
-        .words(words(&said).text)
-        .source_url(url)
-        .document_uuid(Some(id.uuid.clone()))
-        .build_or_record(source_id, &id.uuid, &mut problems);
-
-    RenderedDocument {
-        heading: None,
-        document_uuid: id.uuid.clone(),
-        source_id: source_id.to_string(),
-        render_unit_key: Some(note.id.clone()),
-        render_version: RENDER_VERSION,
-        rows: row.into_iter().chain(body.headings).collect(),
-        sections,
-        front,
-        edges: Vec::new(),
-        contact: None,
-        filings: Vec::new(),
-        photos: Vec::new(),
-        images,
-        problems,
     }
+
+    /// The node of each heading, in the note, under the nearest above it of a
+    /// higher level; its uuid is its section's ([`headings::section_id`]), so
+    /// a link to it opens the note there.
+    fn headings(
+        &mut self,
+        pieces: &[(Option<headings::Heading>, &str)],
+        note: NoteKey<'_>,
+        ids: &NoteIds,
+    ) -> HeadingNodes {
+        let written = pieces
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (heading, text))| {
+                let level = u8::try_from(heading.as_ref()?.level).ok()?;
+                Some((i, level, headings::title(text)?.to_string()))
+            });
+        let outline = outline_of(written);
+        let nodes = HeadingNodes::new(HEADING, outline, self.source_id, &self.document, |h| {
+            let text = HeadingKey::Text {
+                key: &h.key,
+                nth: h.nth,
+            };
+            let given = ids.at(h.at).and_then(|h| h.id.as_deref());
+            headings::section_id(self.source_id, note, given.map_or(text, HeadingKey::Id))
+        });
+        for repeated in &ids.repeated {
+            let why = format!(
+                "the id `{}` is also the heading `{}`'s, above; this heading is known by its text",
+                repeated.id, repeated.first
+            );
+            if let Some(node) = nodes.starting_at(repeated.at) {
+                self.found(Some(&node.uuid), repeated_id(&why));
+            }
+        }
+        nodes
+    }
+
+    fn heading(
+        &mut self,
+        node: &DataNodeRow,
+        marked: Markers,
+        says: Vec<Block>,
+        order: OrderKey,
+    ) -> Option<NodeParts> {
+        let place = match marked.place {
+            Some(Ok(place)) => Some(place),
+            Some(Err(written)) => {
+                let what = Problem::field("location", Reason::CoercionFailed, &written);
+                self.found(Some(&node.uuid), what);
+                None
+            }
+            None => None,
+        };
+        let row = self.row(node, |row| {
+            row.created_at(marked.date)
+                .geo(place)
+                .words(words(&says).text)
+        })?;
+        let class = msg_class(PROVIDER, &[PAGE_PART]);
+        Some(NodeParts {
+            section: Some(Section::in_box(&node.uuid, class, says).at(order)),
+            ..NodeParts::of(row)
+        })
+    }
+}
+
+/// An id is not used because something else has it, so what gives it is
+/// known by its path or its text.
+fn repeated_id(why: &str) -> Problem {
+    Problem::explained(Reason::Ignored, Some("id".to_string()), why)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ids::of_note;
+    use crate::vault::tests::vault;
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::section::join;
 
-    fn note(id: &str, text: &str) -> MarkdownFileRow {
-        MarkdownFileRow {
-            id: id.into(),
-            blake3: "ab".into(),
-            size_bytes: text.len() as i64,
-            modified_at: Some("2364-04-13T15:45:00Z".into()),
-            text: text.into(),
+    const MODIFIED: &str = "2364-04-13T15:45:00Z";
+
+    /// The note at `path` as its nodes make it, among `others`.
+    fn among(path: &str, text: &str, others: &Vault, root: Option<&Path>) -> RenderedDocument {
+        let note = Note {
+            path,
+            text,
+            modified_at: Some(MODIFIED),
+            root,
+        };
+        let parts = note.nodes(&of_note(text), others).unwrap();
+        for part in &parts {
+            part.clone().checked().unwrap();
         }
+        let uuid = parts[0].uuid().to_string();
+        RenderedDocument::of_parts(&uuid, crate::RENDER_VERSION, parts).unwrap()
+    }
+
+    fn alone(path: &str, text: &str) -> RenderedDocument {
+        among(path, text, &vault(&[(path, text)], &[]), None)
     }
 
     #[test]
@@ -481,14 +469,11 @@ mod tests {
     /// what makes search say where a note is filed.
     #[test]
     fn the_path_is_a_fact_and_the_properties_are_shown_as_written() {
-        let md = render_note(
-            "notes",
-            &note(
-                "Bridge/Warp core.md",
-                "---\ntags: [engineering]\n---\nAntimatter at 98%.\n",
-            ),
+        let md = among(
+            "Bridge/Warp core.md",
+            "---\ntags: [engineering]\n---\nAntimatter at 98%.\n",
+            &vault(&[], &[]),
             Some(Path::new("/vault")),
-            &Vault::default(),
         );
         let path = md.front.facts().iter().find(|f| f.key == "source_path");
         assert!(path.is_some(), "{:?}", md.front);
@@ -510,12 +495,11 @@ mod tests {
             row.source_url.as_deref(),
             Some("file:///vault/Bridge/Warp%20core.md")
         );
-        assert_eq!(md.render_unit_key.as_deref(), Some("Bridge/Warp core.md"));
-        let in_library = render_note(
-            "notes",
-            &note("Bridge/Warp core.md", "Antimatter at 98%.\n"),
+        let in_library = among(
+            "Bridge/Warp core.md",
+            "Antimatter at 98%.\n",
+            &vault(&[], &[]),
             Some(Path::new("inputs/vault")),
-            &Vault::default(),
         );
         assert_eq!(
             in_library.rows[0].source_url.as_deref(),
@@ -523,54 +507,20 @@ mod tests {
         );
     }
 
-    /// A vault's folders are levels of the Library tree: each folder a
-    /// place under the one above it, and a note in its folder. A note at
-    /// the vault's top sits at the top.
     #[test]
-    fn a_note_sits_in_its_folder_and_each_folder_in_its_parent() {
-        let paths = [
-            "Captain's log.md",
-            "Crew/Away team/Data.md",
-            "Crew/Riker.md",
-        ]
-        .map(String::from);
-        let folders: Vec<(Option<String>, Option<String>)> = folder_nodes("notes", &paths)
-            .into_iter()
-            .map(|n| {
-                assert!(n.is_place && n.kind == datalib_etl_render::kinds::FOLDER);
-                assert_eq!(n.place_uuid, n.parent_uuid);
-                (n.name, n.parent_uuid)
-            })
-            .collect();
-        let id = |p: &str| Some(folder_id("notes", p).uuid);
-        assert_eq!(
-            folders,
-            [
-                (Some("Crew".to_string()), None),
-                (Some("Away team".to_string()), id("Crew")),
-            ]
-        );
-
-        let data = render_note("notes", &note(&paths[1], "x"), None, &Vault::default());
-        let row = &data.rows[0];
-        assert_eq!(row.parent_uuid, id("Crew/Away team"));
-        assert_eq!(row.place_uuid, id("Crew/Away team"));
-        let log = render_note("notes", &note(&paths[0], "x"), None, &Vault::default());
-        assert_eq!(log.rows[0].parent_uuid, None);
+    fn a_note_sits_in_its_folder() {
+        let data = alone("Crew/Away team/Data.md", "x");
+        let folder = Some(folder_id("notes", "Crew/Away team").uuid);
+        assert_eq!(data.rows[0].parent_uuid, folder);
+        assert_eq!(data.rows[0].place_uuid, folder);
+        assert_eq!(alone("Captain's log.md", "x").rows[0].parent_uuid, None);
     }
 
-    /// An edit moves the mtime; the note's id must not move with it.
     #[test]
-    fn a_note_is_its_path_whatever_it_says_or_when() {
-        let a = render_note("notes", &note("log.md", "one"), None, &Vault::default());
-        let mut edited = note("log.md", "two");
-        edited.modified_at = Some("2370-01-01T00:00:00Z".into());
-        let b = render_note("notes", &edited, None, &Vault::default());
-        assert_eq!(a.document_uuid, b.document_uuid);
-        assert_ne!(
-            a.document_uuid,
-            render_note("notes", &note("Log.md", "one"), None, &Vault::default()).document_uuid
-        );
+    fn a_note_is_its_path_whatever_it_says() {
+        let uuid = |path, text| alone(path, text).document_uuid;
+        assert_eq!(uuid("log.md", "one"), uuid("log.md", "two"));
+        assert_ne!(uuid("log.md", "one"), uuid("Log.md", "one"));
     }
 
     /// A note carries each image its links name, once, under its own row,
@@ -578,24 +528,13 @@ mod tests {
     /// not held, and a note it links to, are not carried.
     #[test]
     fn a_note_carries_the_images_it_names() {
-        let vault = Vault::new(
-            "notes",
-            "notes/ingest",
-            ["Crew/Data/Spot.md"],
-            [
-                ("Attachments/spot.png", Some("5907")),
-                ("Attachments/lost.png", None),
-            ],
-        );
-        let log = render_note(
-            "notes",
-            &note(
-                "Captain's log.md",
-                "![[spot.png]]\n\n## Away team\n\n![Spot](Attachments/spot.png) ![[lost.png]] [[Spot]]\n",
-            ),
-            None,
-            &vault,
-        );
+        let images = [
+            ("Attachments/spot.png", Some("5907")),
+            ("Attachments/lost.png", None),
+        ];
+        let vault = vault(&[("Crew/Data/Spot.md", "")], &images);
+        let log = among("Captain's log.md",
+                "![[spot.png]]\n\n## Away team\n\n![Spot](Attachments/spot.png) ![[lost.png]] [[Spot]]\n", &vault, None);
         assert_eq!(
             log.images,
             [RowImage {
@@ -612,21 +551,12 @@ mod tests {
     /// the link and the page mint the section's uuid apart.
     #[test]
     fn a_link_to_a_heading_names_a_section_its_page_has() {
-        let vault = Vault::new(
-            "notes",
-            "notes/ingest",
-            ["Bridge/Warp core.md", "Captain's log.md"],
-            [],
+        let vault = vault(
+            &[("Bridge/Warp core.md", ""), ("Captain's log.md", "")],
+            &[],
         );
-        let core = render_note(
-            "notes",
-            &note(
-                "Bridge/Warp core.md",
-                "Holding at 98%.\n\n## Diagnostics\n\n```text\n# matrix: aligned\n```\n\n## Diagnostics\n\nAgain.\n",
-            ),
-            None,
-            &vault,
-        );
+        let core = among("Bridge/Warp core.md",
+                "Holding at 98%.\n\n## Diagnostics\n\n```text\n# matrix: aligned\n```\n\n## Diagnostics\n\nAgain.\n", &vault, None);
         // The first is the note's own.
         let keyed: Vec<&str> = core.sections[1..]
             .iter()
@@ -642,11 +572,11 @@ mod tests {
         assert!(page.starts_with(&join(&core.sections[..1])));
         assert!(page.contains("Holding at 98%.\n\n<div id=\"m-"), "{page}");
 
-        let log = render_note(
-            "notes",
-            &note("Captain's log.md", "See [[Warp core#Diagnostics]]."),
-            None,
+        let log = among(
+            "Captain's log.md",
+            "See [[Warp core#Diagnostics]].",
             &vault,
+            None,
         );
         let link = join(&log.sections);
         let target = format!("datalib:node/{}", keyed[0]);
@@ -657,15 +587,12 @@ mod tests {
     /// link to it names is a node; text before the first heading is none.
     #[test]
     fn each_heading_is_a_row_in_its_note() {
-        let vault = Vault::new("notes", "notes/ingest", ["Bridge/Warp core.md"], []);
-        let core = render_note(
-            "notes",
-            &note(
-                "Bridge/Warp core.md",
-                "Holding at 98%.\n\n## Diagnostics\n\nAligned.\n\n# Repairs ##\n\nNone.\n",
-            ),
-            None,
+        let vault = vault(&[("Bridge/Warp core.md", "")], &[]);
+        let core = among(
+            "Bridge/Warp core.md",
+            "Holding at 98%.\n\n## Diagnostics\n\nAligned.\n\n# Repairs ##\n\nNone.\n",
             &vault,
+            None,
         );
         let keyed: Vec<&str> = core.sections[1..]
             .iter()
@@ -700,15 +627,10 @@ mod tests {
     /// level, so `node:` on a chapter keeps its scenes.
     #[test]
     fn a_heading_sits_under_the_heading_above_it() {
-        let log = render_note(
-            "notes",
-            &note(
-                "Log.md",
-                "Before.\n# Volume\n## Chapter 1\nOne.\n### 1.2 Later\nLater.\n\
+        let log = alone(
+            "Log.md",
+            "Before.\n# Volume\n## Chapter 1\nOne.\n### 1.2 Later\nLater.\n\
                  #### 1.2.1 Detail\n## Chapter 2\nTwo.\n# Appendix\n### Loose\n",
-            ),
-            None,
-            &Vault::default(),
         );
         let tree: Vec<_> = log.rows[1..]
             .iter()
@@ -744,17 +666,12 @@ mod tests {
     /// last written.
     #[test]
     fn the_lines_under_a_heading_date_and_place_it() {
-        let log = render_note(
-            "notes",
-            &note(
-                "Log.md",
-                "## Stardate 41153.7\ndate:: 2364-04-13T15:45\n\
+        let log = alone(
+            "Log.md",
+            "## Stardate 41153.7\ndate:: 2364-04-13T15:45\n\
                  [Farpoint](geo:-12.5,130.8)\n\nArrived.\n\n\
                  ## Before\n\ndate:: 2364-04-12T09:00+01:00\n\nEarlier.\n\n\
                  ## Undated\n\nNo date here.\ndate:: 2364-05-01\n",
-            ),
-            None,
-            &Vault::default(),
         );
         let rows: Vec<_> = log
             .rows
@@ -815,7 +732,7 @@ mod tests {
     #[test]
     fn a_heading_that_repeats_the_title_is_not_drawn_again() {
         let drawn = |path: &str, text: &str| {
-            let doc = render_note("notes", &note(path, text), None, &Vault::default());
+            let doc = alone(path, text);
             (join(&doc.sections), doc)
         };
         let (page, log) = drawn("Log.md", "\n# Log\n\n## Later\nText.\n");
@@ -846,14 +763,9 @@ mod tests {
     /// heading, dates no more than that heading.
     #[test]
     fn the_note_itself_takes_no_date_or_place() {
-        let log = render_note(
-            "notes",
-            &note(
-                "Log.md",
-                "date:: 2364-04-13\n[Farpoint](geo:-12.5,130.8)\n\n## Later\ndate:: 2364-04-14\n",
-            ),
-            None,
-            &Vault::default(),
+        let log = alone(
+            "Log.md",
+            "date:: 2364-04-13\n[Farpoint](geo:-12.5,130.8)\n\n## Later\ndate:: 2364-04-14\n",
         );
         assert_eq!(log.rows[0].created_at, None);
         assert!(log.rows[0].h3.is_none());
@@ -871,12 +783,7 @@ mod tests {
     /// with either.
     #[test]
     fn a_date_in_the_properties_is_when_the_note_was_created() {
-        let undated = render_note(
-            "notes",
-            &note("Log.md", "Arrived.\n"),
-            None,
-            &Vault::default(),
-        );
+        let undated = alone("Log.md", "Arrived.\n");
         assert_eq!(undated.rows[0].created_at, None);
         for (properties, created) in [
             ("date: 2364-04-12", "2364-04-12T00:00:00Z"),
@@ -897,12 +804,7 @@ mod tests {
             ("date: 2364-04-13T15:45:00Z", "2364-04-13T15:45:00Z"),
             ("created: 2364-05-01", "2364-05-01T00:00:00Z"),
         ] {
-            let log = render_note(
-                "notes",
-                &note("Log.md", &format!("---\n{properties}\n---\nArrived.\n")),
-                None,
-                &Vault::default(),
-            );
+            let log = alone("Log.md", &format!("---\n{properties}\n---\nArrived.\n"));
             let row = &log.rows[0];
             assert_eq!(row.created_at.as_deref(), Some(created), "{properties}");
             assert_eq!(row.modified_at.as_deref(), Some("2364-04-13T15:45:00Z"));
@@ -930,12 +832,7 @@ mod tests {
             ),
             ("date: 2364-13-01", "date", "2364-13-01"),
         ] {
-            let log = render_note(
-                "notes",
-                &note("Log.md", &format!("---\n{properties}\n---\nArrived.\n")),
-                None,
-                &Vault::default(),
-            );
+            let log = alone("Log.md", &format!("---\n{properties}\n---\nArrived.\n"));
             assert_eq!(log.rows[0].created_at, None, "{properties}");
             assert!(join(&log.sections).contains("Arrived."));
             assert!(!log.front.draw().contains("created_at"));
@@ -962,14 +859,9 @@ mod tests {
     /// filed it under no node and never cleared it.
     #[test]
     fn a_marker_that_is_no_date_or_place_is_a_problem() {
-        let log = render_note(
-            "notes",
-            &note(
-                "Log.md",
-                "## Later\ndate:: the next day\n[Nowhere](geo:95,0)\n",
-            ),
-            None,
-            &Vault::default(),
+        let log = alone(
+            "Log.md",
+            "## Later\ndate:: the next day\n[Nowhere](geo:95,0)\n",
         );
         assert_eq!(log.rows[1].created_at, None);
         assert_eq!(log.rows[1].h3, None);
@@ -996,23 +888,10 @@ mod tests {
     /// file name is text, not markup.
     #[test]
     fn markup_a_note_leaves_open_is_closed_and_its_name_is_text() {
-        let md = render_note(
-            "notes",
-            &note("<b>x & co.md", "```\nunclosed"),
-            None,
-            &Vault::default(),
-        );
+        let md = alone("<b>x & co.md", "```\nunclosed");
         let page = join(&md.sections);
         assert!(page.contains("&lt;b&gt;x &amp; co"), "{page}");
         assert!(page.trim_end().ends_with("```"), "{page}");
-    }
-
-    fn with_ids(paths: &[(&str, &str)]) -> Vault {
-        Vault::new("notes", "notes/ingest", paths.iter().map(|(p, _)| *p), []).with_ids(
-            paths
-                .iter()
-                .map(|(p, t)| (p.to_string(), super::super::ids::of_note(t))),
-        )
     }
 
     /// A heading's `{#id}` keys its row, so renaming the heading keeps
@@ -1036,8 +915,7 @@ mod tests {
             (text.to_string(), "Warp core"),
             (text.replace("Warp core", "Antimatter"), "Antimatter"),
         ] {
-            let vault = with_ids(&[("Log.md", &written)]);
-            let doc = render_note("notes", &note("Log.md", &written), None, &vault);
+            let doc = alone("Log.md", &written);
             let row = doc
                 .rows
                 .iter()
@@ -1068,14 +946,17 @@ mod tests {
     #[test]
     fn a_notes_id_keys_it_unless_an_earlier_note_gives_it() {
         let text = "---\nid: warp-core\n---\nHolding at 98%.\n";
-        let vault = with_ids(&[("Bridge/Warp core.md", text), ("Engineering/Core.md", text)]);
-        let first = render_note("notes", &note("Bridge/Warp core.md", text), None, &vault);
+        let vault = vault(
+            &[("Bridge/Warp core.md", text), ("Engineering/Core.md", text)],
+            &[],
+        );
+        let first = among("Bridge/Warp core.md", text, &vault, None);
         assert_eq!(
             first.document_uuid,
             note_id("notes", NoteKey::Id("warp-core")).uuid
         );
         assert!(first.problems.is_empty(), "{:?}", first.problems);
-        let second = render_note("notes", &note("Engineering/Core.md", text), None, &vault);
+        let second = among("Engineering/Core.md", text, &vault, None);
         assert_eq!(
             second.document_uuid,
             note_id("notes", NoteKey::Path("Engineering/Core.md")).uuid

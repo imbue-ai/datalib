@@ -1,8 +1,29 @@
 # markdown — render
 
-Each row of `markdown_files` becomes one node, a document
-(`markdown.Note`, `is_document`). Nothing is read from disk: the text is
-in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
+Each row of `markdown_files` becomes a document (`Note`), and each of its
+headings a node in it. Nothing is read from disk: the text is in the raw
+store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
+
+## Functions
+
+[`organize.rs`](src/organize.rs) is five functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md). A `file` is a row of
+`markdown_files` or `markdown_attachments`, a `note` one of the first:
+
+| function | once for each | reads besides | makes |
+|---|---|---|---|
+| `file` | file | | its row of `organize_files`: what a link calls it, the `id:` a note gives, an image's hash |
+| `heading_ids` | note | | rows of `organize_heading_ids`: each heading with an id, by the id and by its text |
+| `path` | note | | a row of `organize_in_folders` for each folder above it |
+| `folder` | folder there | | its node |
+| `note` | note | what its links name, the notes that give its `id:`, the scan's root | the document and its headings |
+
+`note` asks `organize_files` for every file that goes by the name a link
+ends in, and picks one (§"Links"); then for the notes that give the `id:`
+of one it picked, and for the headings those links name. So a file that
+comes, goes or changes its id builds again just the notes with a link of
+that name, and an edit that changes none of these builds the note alone.
+Pinned by [`tests/render_store.rs`](tests/render_store.rs).
 
 ## The document
 
@@ -37,7 +58,7 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   a rule and a heading. It is not parsed as YAML: render reads only a
   few top-level keys from it, each a line `key: value` with no indent,
   its value unquoted, and an empty value as none (`property` in
-  `src/render/note.rs`). A block that never closes is part of the body,
+  `src/note.rs`). A block that never closes is part of the body,
   as an editor reads it.
 - **Its dates**: `created_at` is the date its properties give under
   `created:`, else `date:`, else `published:`, the first of those keys
@@ -61,7 +82,7 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 - **The body** goes in as its author wrote it, HTML included, its links
   pointed at what they name (below), cut into sections: the text before
   the first heading, then one section from each heading to the next
-  (`src/render/headings.rs`). The title, the properties block and the
+  (`src/headings.rs`). The title, the properties block and the
   text before the first heading are one section, the note's own body,
   its first piece. A heading is an ATX
   heading, `#` to `######` at the start of a line outside a fenced
@@ -90,7 +111,7 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
   heading, and no `item_count`; the note counts 1 whatever it holds.
 - **A date and a place** come from the lines directly under a heading,
   before its first line that is neither blank nor one of them
-  (`src/render/markers.rs`): `date:: <when>`, Dataview's inline field,
+  (`src/markers.rs`): `date:: <when>`, Dataview's inline field,
   and a link that is only a `geo:` URI, `[Name](geo:<lat>,<lon>)`, the
   way Obsidian's Map View marks a place in a note (RFC 5870; an altitude
   and `;` parameters are ignored). The first of each counts. The date
@@ -111,7 +132,7 @@ in the raw store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 
 ## Ids
 
-An author may give a note or a heading an id (`src/render/ids.rs`), so
+An author may give a note or a heading an id (`src/ids.rs`), so
 that a rename or a move keeps its uuid:
 
 - **A note's** is `id:`, a top-level key of its properties block, its
@@ -124,10 +145,6 @@ that a rename or a move keeps its uuid:
   Obsidian match it, so `scene-1-22` and `scene-12-2` are two. The id is not
   in the heading's name, in its key for the title rule above, or on
   the drawn page: the line is drawn again without it.
-
-Every spelling holds `{`, `^` or `id:` (`ids::MARKERS`), and render
-reads the ids of only the notes whose text holds one
-(`markdown.list_notes_with_ids`), once a pass, into the `Vault`.
 
 **One id, one thing.** The first heading of a note with an id has it; a
 later one with that id is keyed by its text, and a problem on its node
@@ -142,12 +159,11 @@ is under the note's folder.
 
 A note's links name files by their place in the folder. Render points
 each one that names a note or an image
-the store holds at that thing in the library (`src/render/links.rs`):
+the store holds at that thing in the library (`src/links.rs` finds the
+links, `src/vault.rs` what they name):
 
 - `[[Name]]`, `[[Name#Heading|shown]]` and `[text](Name.md)` to a note
-  become a markdown link to `datalib:node/<uuid>`, the note's page. The
-  uuid is minted from the source's id and the path, so render needs no
-  lookup.
+  become a markdown link to `datalib:node/<uuid>`, the note's page.
 - A heading in the link, `[[Name#Heading]]`, `[text](Name.md#heading)`,
   or `[[#Heading]]` and `[text](#heading)` in the same note, names the
   heading's own node instead: `datalib:node/<section>`, the uuid of the
@@ -188,39 +204,4 @@ its line.
 The node's text is the title and the whole note. Its dates are in
 §"The document".
 
-## Incrementality
-
-A note's render unit is its path, and it reads two rows: its own
-`markdown_files` row and the `markdown_scan_meta` row. A run renders the
-paths whose rows the diff since the cursor names, and the ones the
-render driver found stale (a new scan root makes every note stale).
-
-Which file a link finds by name depends on which files there are, and
-a note carries each image it names by its bytes' hash, so an image that
-was added, removed or changed, or a note that was added or removed,
-renders again every note whose text holds its name without its
-extension, letters in either case, with its spaces written as spaces or
-as `%20` (`markdown.list_notes_mentioning`, a scan of every note's text
-that runs only when a file came, went or, for an image, changed).
-Pinned by `a_file_that_comes_or_goes_renders_the_notes_that_name_it`.
-
-A note whose bytes changed renders none but itself, unless what a link
-into it resolves by changed: its `id:`, or which of its headings have an
-id. Then every note whose text holds its name renders again, and every
-note that gives an `id:` it gave or gives, since which note an id is the
-id of may have moved, with the notes that hold their names
-(`linking_to_changed_ids`, which reads the old and new text of the
-changed notes that hold an id's mark from `dolt_diff_markdown_files`).
-Pinned by `a_note_whose_ids_change_renders_the_notes_that_link_to_it`.
-
-A path it was asked for that has no row any more is passed to
-`declare_empty`, so its document is deleted. Pinned by
-`an_edit_a_move_and_a_delete_render_only_those_notes` in
-`../markdown/tests/markdown_e2e.rs`.
-
-The folders are one render unit, `folders`, that reads `markdown_files`
-whole: a note added, moved or removed anywhere emits them all again, and
-a folder no note is in any more goes.
-
-`RENDER_VERSION` is in `src/render/mod.rs`; bump it for a change to what
-a note renders to.
+`RENDER_VERSION` is in `src/lib.rs`.

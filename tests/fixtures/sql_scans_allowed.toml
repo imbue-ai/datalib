@@ -1125,26 +1125,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "The SQLite mirror copies each table of the source file whole on every run that finds the file changed, by design (`etl/sqlite_mirror`)."
 
 [[scan]]
-statement = "/* sql:markdown.list_notes */ SELECT id, blake3, size_bytes, modified_at, text FROM markdown_files ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render with no cursor to diff from (the first, or after a reset or a new render version) renders every note. Later renders read the notes they render by key (`markdown.list_notes_named`)."
-
-[[scan]]
-statement = "/* sql:markdown.list_notes_with_ids */ SELECT id, text FROM markdown_files WHERE instr(text, '{') > 0 OR instr(text, '^') > 0 OR instr(text, 'id:') > 0 ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render pass: the ids every note that may give one gives (markdown_render TRANSLATE.md §\"Ids\"), which a link inside a note is resolved by. It reads every note's text to find the few that hold an id's mark; no index can answer a substring."
-
-[[scan]]
-statement = "/* sql:markdown.list_note_paths */ SELECT id FROM markdown_files ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render pass: every note's path, which a link inside a note is resolved against (markdown_render TRANSLATE.md §\"Links\"). Keys only, no text."
-
-[[scan]]
-statement = "/* sql:markdown.read_scan_root */ SELECT id, root FROM markdown_scan_meta ORDER BY id LIMIT 1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render pass, of a table of one row."
-
-[[scan]]
 statement = "/* sql:etl.sqlite_mirror.count_distinct_key_values */ SELECT COUNT(*) AS n, COUNT(DISTINCT \"ZUUID\") AS distinct_n, COUNT(\"ZUUID\") AS non_null FROM \"datalib_mirror_src\".\"ZASSET\""
 files = ["*/ingest/entities.doltlite_db"]
 why = "The SQLite mirror checks that a column Photos indexes without declaring UNIQUE (`ZUUID`) holds a distinct value in every row before it keys the table on it, which reads the column whole; once per table on each run that finds the file changed (`etl/sqlite_mirror`)."
@@ -1318,11 +1298,6 @@ why = "One row, or two as another account signs in."
 statement = "/* sql:email.remote_images.count_unread_emls */ SELECT count(*) FROM email_blobs b INDEXED BY email_blobs_by_owner_id WHERE b.blake3 IS NOT NULL AND NOT EXISTS (SELECT 1 FROM email_remote_scans s WHERE s.email_id = b.owner_id AND s.eml_blake3 = b.blake3)"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per email run, the count of stored `.eml`s not yet read for remote images, which the step's status line counts down. It has to look at every email to count them: one walk of `email_blobs` by email id, each row's check a primary-key lookup in `email_remote_scans`. The batches that then read them (`list_unread_emls`) each start after the last email of the one before, so none walks the table."
-
-[[scan]]
-statement = "/* sql:markdown.list_image_paths */ SELECT name, blake3 FROM markdown_attachments INDEXED BY markdown_attachments_by_name ORDER BY name"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render pass: every image's path, which a link inside a note is resolved against, and the hash a note records for each image it names, read in the order of the index on `path`."
 
 [[scan]]
 statement = "/* sql:google_chat.list_held_files */ SELECT name, MAX(blake3) FROM google_chat_attachments WHERE blake3 IS NOT NULL GROUP BY name"

@@ -4,13 +4,8 @@
 //! Docusaurus) or Obsidian's block id `^engines`. Each keys a row in
 //! place of the note's path or the heading's text (`TRANSLATE.md` §"Ids").
 
-use super::headings;
-use super::note::{property, split_properties};
-
-/// What a text holds if it holds any id: every spelling above holds one
-/// of these. The raw store's `markdown.list_notes_with_ids` reads only the
-/// notes that hold one, so a spelling added here is added there too.
-pub const MARKERS: [&str; 3] = ["{", "^", "id:"];
+use crate::headings;
+use crate::note::{property, split_properties};
 
 /// A heading's text without the id its line ends with, and that id:
 /// `Warp core {#engines .wide}` and `Warp core ^engines` are `Warp core`
@@ -94,38 +89,14 @@ pub struct NoteIds {
 }
 
 impl NoteIds {
-    /// The heading a link's `#written` names: the one whose id is
-    /// `written`, else the first whose text has `written`'s key.
-    pub fn named(&self, written: &str) -> Option<&NoteHeading> {
-        let key = headings::key(written);
-        self.with_id(written)
-            .or_else(|| self.headings.iter().find(|h| h.text_key == key))
-    }
-
-    /// The heading whose id is `id`: what a link's `#^id` names.
-    pub fn with_id(&self, id: &str) -> Option<&NoteHeading> {
+    /// The heading whose id is `id`.
+    fn with_id(&self, id: &str) -> Option<&NoteHeading> {
         self.headings.iter().find(|h| h.id.as_deref() == Some(id))
     }
 
     /// The heading cut piece `at` starts.
     pub fn at(&self, at: usize) -> Option<&NoteHeading> {
         self.headings.iter().find(|h| h.at == at)
-    }
-
-    /// What a link into the note may resolve by: its id, and each heading
-    /// that has an id with whether it is the first of its text. Two notes
-    /// that agree on this resolve every link the same way.
-    pub fn linked_by(&self) -> (Option<&str>, Vec<(&str, &str, bool)>) {
-        let headings = self
-            .headings
-            .iter()
-            .filter_map(|h| {
-                let id = h.id.as_deref()?;
-                let first = self.headings.iter().find(|o| o.text_key == h.text_key);
-                Some((id, h.text_key.as_str(), first.is_some_and(|o| o.at == h.at)))
-            })
-            .collect();
-        (self.note.as_deref(), headings)
     }
 }
 
@@ -247,15 +218,5 @@ mod tests {
                 first: "Warp core".into()
             }]
         );
-        assert_eq!(ids.named("engines").map(|h| h.at), Some(1));
-        assert_eq!(ids.named("nacelles").map(|h| h.at), Some(2));
-    }
-
-    #[test]
-    fn every_spelling_holds_a_marker() {
-        for text in ["---\nid: x\n---\n", "# A {#x}\n", "# A ^x\n"] {
-            assert_ne!(of_note(text), NoteIds::default(), "{text}");
-            assert!(MARKERS.iter().any(|m| text.contains(m)), "{text}");
-        }
     }
 }
