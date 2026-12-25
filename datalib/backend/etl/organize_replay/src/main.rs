@@ -97,6 +97,7 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
+        "linkedin" => Box::new(datalib_etl_linkedin_render::organize::Linkedin { source_id }),
         "signal" => Box::new(datalib_etl_signal_render::organize::Signal {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
