@@ -4,7 +4,9 @@
 //! be public, and the request is pinned to those addresses, so a
 //! loopback, LAN or link-local service is never reached; each redirect
 //! is judged again; only an image, video or audio answer of at most the
-//! caller's size is kept. No cookie, no referrer.
+//! caller's size is kept. No cookie, no referrer. A caller that keeps
+//! what it fetched can ask whether its copy is still current
+//! ([`fetch_revalidating`]).
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
@@ -75,6 +77,53 @@ pub struct Fetched {
     /// are not forwarded.
     pub content_type: String,
     pub body: Vec<u8>,
+}
+
+/// What a kept copy was served with, sent back as `If-None-Match` and
+/// `If-Modified-Since` so that upstream can answer 304 instead of the
+/// bytes again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Validators {
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+/// The headers RFC 9111 has a cache decide by, as upstream wrote them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CacheHeaders {
+    pub cache_control: Option<String>,
+    pub expires: Option<String>,
+    pub date: Option<String>,
+    pub age: Option<String>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+impl CacheHeaders {
+    fn of(headers: &header::HeaderMap) -> Self {
+        let text = |name: header::HeaderName| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        CacheHeaders {
+            cache_control: text(header::CACHE_CONTROL),
+            expires: text(header::EXPIRES),
+            date: text(header::DATE),
+            age: text(header::AGE),
+            etag: text(header::ETAG),
+            last_modified: text(header::LAST_MODIFIED),
+        }
+    }
+}
+
+/// Upstream's answer to a fetch that sent [`Validators`].
+pub enum Revalidated {
+    /// New bytes.
+    Changed(Fetched, CacheHeaders),
+    /// 304: the kept copy is current, for as long as these headers say.
+    Unchanged(CacheHeaders),
 }
 
 /// An address a fetch may reach: routable on the public
@@ -196,6 +245,21 @@ async fn resolve(url: &Url, policy: &RemotePolicy) -> Result<Vec<SocketAddr>, Re
 /// `max_bytes` long, after at most [`MAX_REDIRECTS`] redirects each
 /// judged again.
 pub async fn fetch(raw: &str, policy: &RemotePolicy, max_bytes: usize) -> Result<Fetched, Refusal> {
+    match fetch_revalidating(raw, policy, max_bytes, &Validators::default()).await? {
+        Revalidated::Changed(fetched, _) => Ok(fetched),
+        // Nothing was sent to be matched, so this answer is upstream's mistake.
+        Revalidated::Unchanged(_) => Err(Refusal::UpstreamStatus(304)),
+    }
+}
+
+/// [`fetch`], sending `held` to be matched, and handing back the headers a
+/// cache decides by.
+pub async fn fetch_revalidating(
+    raw: &str,
+    policy: &RemotePolicy,
+    max_bytes: usize,
+    held: &Validators,
+) -> Result<Revalidated, Refusal> {
     let mut url = target(raw)?;
     for _ in 0..=MAX_REDIRECTS {
         let addrs = resolve(&url, policy).await?;
@@ -215,8 +279,21 @@ pub async fn fetch(raw: &str, policy: &RemotePolicy, max_bytes: usize) -> Result
             .user_agent(concat!("datalib/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| Refusal::Transport(e.to_string()))?;
-        let mut resp = client
-            .get(url.clone())
+        let mut request = client.get(url.clone());
+        // A validator upstream wrote that is not a legal header value is
+        // not sent; the fetch then brings the bytes again.
+        for (name, value) in [
+            (header::IF_NONE_MATCH, &held.etag),
+            (header::IF_MODIFIED_SINCE, &held.last_modified),
+        ] {
+            if let Some(v) = value
+                .as_deref()
+                .and_then(|v| header::HeaderValue::from_str(v).ok())
+            {
+                request = request.header(name, v);
+            }
+        }
+        let mut resp = request
             .send()
             .await
             .map_err(|e| Refusal::Transport(e.without_url().to_string()))?;
@@ -230,6 +307,9 @@ pub async fn fetch(raw: &str, policy: &RemotePolicy, max_bytes: usize) -> Result
             "outbound: a remote image from {host}, {}",
             status.as_u16()
         );
+        if status == reqwest::StatusCode::NOT_MODIFIED {
+            return Ok(Revalidated::Unchanged(CacheHeaders::of(resp.headers())));
+        }
         if status.is_redirection() {
             let next = resp
                 .headers()
@@ -245,6 +325,7 @@ pub async fn fetch(raw: &str, policy: &RemotePolicy, max_bytes: usize) -> Result
         if !status.is_success() {
             return Err(Refusal::UpstreamStatus(status.as_u16()));
         }
+        let cache = CacheHeaders::of(resp.headers());
         let content_type = resp
             .headers()
             .get(header::CONTENT_TYPE)
@@ -266,7 +347,7 @@ pub async fn fetch(raw: &str, policy: &RemotePolicy, max_bytes: usize) -> Result
             }
             body.extend_from_slice(&chunk);
         }
-        return Ok(Fetched { content_type, body });
+        return Ok(Revalidated::Changed(Fetched { content_type, body }, cache));
     }
     Err(Refusal::TooManyRedirects)
 }

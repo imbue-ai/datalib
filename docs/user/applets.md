@@ -193,7 +193,7 @@ A node is named one of these ways:
 
 - `datalib:node/<uuid>`: an area of the tree Datalib makes (*Data*,
   *Manage*, and *Manage*'s *Sources* table,
-  *Comparisons*, *Indexes*, *Applets*, *Packages* and *config.toml*),
+  *Comparisons*, *Indexes*, *Applets*, *Packages*, *Settings* and *config.toml*),
   whose uuids are minted from their names
   (`datalib_uri::library::Area`); a source's data, whose uuid is minted
   from the source's id (`datalib_uri::library::source_data_uuid`); a
@@ -223,10 +223,11 @@ No `node` asks for the top. What each level holds:
   app shows the Sources table when it is picked), *Comparisons* (each comparison of two of
   a source's commits, a `diff` group), *Indexes* (each group with no type
   that runs a step, such as the grid and search index), *Applets* (every
-  applet the config runs), *Packages* and *config.toml*;
+  applet the config runs), *Packages*, *Settings* and *config.toml*;
 
 Every other node holds nothing: a step, a label with no labels inside
-it, an applet with no nodes, and *Manage*'s *Packages* and *config.toml*.
+it, an applet with no nodes, and *Manage*'s *Packages*, *Settings* and
+*config.toml*.
 What is filed under a label is the Annotations app's to list.
 
 Each child has its `name`, its `label` and `has_children`; a place also

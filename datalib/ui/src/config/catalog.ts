@@ -444,8 +444,10 @@ export const CATALOG: CatalogEntry[] = [
         target: "api.refresh_every_minutes",
         label: "Re-query that window every (minutes)",
         help:
-          "How long after the last re-query a sync re-queries a conversation's window again. " +
-          "New messages are fetched on every sync either way. Empty is 60; 0 re-queries every sync.",
+          "How long after the last re-query a sync re-queries a conversation's window again. Lower " +
+          "shows edits, reactions and deletions sooner, and makes more requests, which Slack limits. " +
+          "New messages are fetched on every sync either way. Empty is 1380 (23 hours); 0 " +
+          "re-queries every sync.",
       },
       {
         kind: "int",

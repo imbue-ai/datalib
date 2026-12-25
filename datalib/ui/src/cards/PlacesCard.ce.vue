@@ -95,8 +95,11 @@ matches, not every mention.</p>
 need no network.</p>
 <p><b>OpenStreetMap</b> starts off. With it on, the map underneath is OpenStreetMap's:
 the app fetches the tiles for what you look at from tile.openstreetmap.org,
-which sees that area, and keeps them a week. Turn it off and the app
-fetches nothing; the switch holds for every map in this library.</p>
+which sees that area, and keeps each for as long as OpenStreetMap says it
+is current. With no network, an area you looked at before draws from the
+tiles kept. Turn it off and the app fetches nothing; the switch holds for
+every map in this library. <b>Manage › Settings</b> sets how much the app
+keeps, and empties it.</p>
 <p>Drag to pan, scroll or pinch to zoom, <b>Fit</b> to see everything.
 Hover a hexagon to see what is in it, and click it to see the cards of
 the things there, over the map: swipe sideways through them, or use the

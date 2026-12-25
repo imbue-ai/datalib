@@ -80,6 +80,11 @@ index = "invocation_metrics_by_name|log_by_run_step|metric_samples_by_name|metri
 why = "The run store. datalib-http's run, log and metric views read these; the sync only writes the store."
 
 [[index_unread]]
+store = "\\*/open_street_map_cache\\.sqlite"
+index = "map_tiles_by_use"
+why = "The places map's tile cache. datalib-http's eviction (map_tiles.list_by_use) and its size (map_tiles.count_held) read it; the sync fetches no tile."
+
+[[index_unread]]
 store = "\\*/ingest/entities\\.doltlite_db"
 index = "\\w+_by_(name|owner_id)"
 why = "A CAS edge table's two indexes, which the CasEdgeRow derive makes on every edge table: the blob store finds a file by its name, a render finds an owner's files. A fixture with no file in a table, or a render that reads its edges another way, leaves them unread here."
