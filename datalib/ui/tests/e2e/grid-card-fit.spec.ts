@@ -73,7 +73,7 @@ test("clicking a group header folds the group and opens nothing", async ({ page 
   expect(titleBox.x).toBeLessThan(gridBox.x + 100);
 
   await group.locator(".slick-group-toggle").click();
-  await expect(group.locator(".slick-group-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(group).toHaveAttribute("aria-expanded", "false");
   // No document card came of it.
   await expect(shownCards(page)).toHaveCount(1);
 });
