@@ -54,6 +54,10 @@ struct Args {
     stop_after: usize,
 }
 
+/// What a source whose tools' results are cut shows of each: its config's
+/// default.
+const MAX_TOOL_RESULT_BYTES: usize = 16 * 1024;
+
 fn source(args: &Args) -> Result<Box<dyn Source>> {
     let source_id = args.source_id.clone();
     Ok(match args.kind.as_str() {
@@ -67,6 +71,20 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             files_in: blob_cas::step_of_store(&args.raw),
             max_project_doc_bytes: None,
         }),
+        "claude_code" => {
+            let files_in = blob_cas::step_of_store(&args.raw);
+            let shown = MAX_TOOL_RESULT_BYTES;
+            Box::new(datalib_etl_claude_code_render::organize::ClaudeCode::new(
+                source_id, files_in, shown,
+            ))
+        }
+        "codex" => {
+            let files_in = blob_cas::step_of_store(&args.raw);
+            let shown = MAX_TOOL_RESULT_BYTES;
+            Box::new(datalib_etl_codex_render::organize::Codex::new(
+                source_id, files_in, shown,
+            ))
+        }
         "discord" => Box::new(datalib_etl_discord_render::organize::Discord {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
