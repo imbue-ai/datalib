@@ -50,8 +50,8 @@ dm_conversations = ["D024BE7LH", "https://enterprise.slack.com/archives/G0ABC12D
                                # shows it open with new messages, and daily if closed
 refresh_window_days = 30       # re-walk this many trailing days for edits, reactions
                                # and deletions; default 30, 0 turns it off
-refresh_every_minutes = 60     # re-walk that window at most this often; default 60,
-                               # 0 re-walks it on every sync
+refresh_every_minutes = 1380   # re-walk that window at most this often; default 1380
+                               # (23 hours), 0 re-walks it on every sync
 list_every_hours = 6           # re-read the user list and bookmarks at most this often;
                                # default 6, 0 re-reads them on every sync. New authors are
                                # looked up as their messages land either way
