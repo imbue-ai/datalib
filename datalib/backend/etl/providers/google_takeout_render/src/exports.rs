@@ -1,246 +1,142 @@
-//! What `export_records` holds as documents: a page per Keep note, task
-//! list, notebook, product of My Activity and Google Play list, and one
-//! for the Meet calls, each record on it a node.
+//! What `export_records` holds. A Keep note and a task list are each a page
+//! of their own; a product of My Activity, a Google Play list, a notebook
+//! and the Meet calls are each a page of the records on it.
 //!
 //! A field a page has no place for is drawn as a fact beside its name
 //! ([`the_rest`]), so what Google adds to a record shows as soon as it is
 //! exported.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use anyhow::{Context, Result};
-use datalib_etl::blob_cas::CasEdgeRow;
-use datalib_etl::bulk::BulkUpsertable;
+use datalib_etl::blob_cas::CasEdgeRow as _;
+use datalib_etl::bulk::BulkUpsertable as _;
+use datalib_etl_doc_common::record_page::{linked, Node};
 use datalib_etl_doc_common::{Block, Inline, Table};
 use datalib_etl_google_takeout::ingest::export_records::ExportFeed;
-use datalib_etl_google_takeout::ingest::schema_raw::{ExportRecordRow, KeepAttachmentRow};
-use datalib_etl_google_takeout::ingest::{my_activity, notebooklm, RawDb};
-use datalib_etl_render::blocks::{self, typed};
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::{Inputs, RenderUnit};
+use datalib_etl_google_takeout::ingest::schema_raw::KeepAttachmentRow;
+use datalib_etl_google_takeout::ingest::{my_activity, notebooklm};
+use datalib_etl_organize::Known;
+use datalib_etl_render::order_key::OrderKey;
+use datalib_id::Identity;
+use datalib_schema::kinds::Kind;
 use datalib_schema::row_images::RowImage;
-use datalib_sql::sql;
-use datalib_time::record_stamp_from_unix_millis_at;
 use serde_json::Value;
 use strum::VariantArray as _;
 
-use crate::documents::{self, dated, linked_text, Author, Document, Node};
-use crate::feeds::{self, str_at, FileRow, Row};
-use crate::ids;
-use crate::kinds;
+use crate::raw::{Record, KEEP_FILES};
+use crate::render::{
+    dated_node, html, list, own_node, para, rfc_3339_ms, stamp, stamp_ms, str_at, typed, ACTIVITY,
+    MEET_CALLS, NOTEBOOK, NOTEBOOKLM, PLAY_LIST,
+};
+use crate::{ids, kinds};
 
-/// The tables these documents are read from.
-pub const TABLES: &[&str] = &[ExportRecordRow::TABLE, KeepAttachmentRow::TABLE];
-
-/// A file of a Keep note whose bytes are held.
-#[derive(Debug, sqlx::FromRow)]
-pub struct Held {
-    pub id: String,
-    pub blake3: String,
+/// What one record comes to.
+pub enum Export {
+    /// A page and the things on it.
+    Whole {
+        product: &'static str,
+        itself: Box<Node>,
+        parts: Vec<Node>,
+    },
+    /// Things on the page `on`, where each comes on it.
+    Parts {
+        on: String,
+        parts: Vec<(OrderKey, Node)>,
+    },
 }
 
-pub async fn load_held(db: &RawDb) -> Result<Vec<Held>> {
-    sql!(
-        "google_takeout_render.list_keep_files",
-        "SELECT id, blake3 FROM keep_attachments WHERE blake3 IS NOT NULL ORDER BY id"
-    )
-    .query_as()
-    .fetch_all(db.pool())
-    .await
-    .context("list the files on Keep notes")
-}
-
-/// The files of Keep notes that are held, and the step that keeps them.
-#[derive(Clone, Copy)]
-pub struct Files<'a> {
-    pub step: &'a str,
-    pub held: &'a [Held],
-}
-
-impl Files<'_> {
-    fn blake3_of(&self, edge_id: &str) -> Option<&str> {
-        // `load_held` reads them by id.
-        let at = self.held.binary_search_by(|h| h.id.as_str().cmp(edge_id));
-        at.ok().map(|at| self.held[at].blake3.as_str())
-    }
-}
-
-/// The documents asked for, and every product that has any.
-#[derive(Default)]
-pub struct Built {
-    pub products: BTreeSet<&'static str>,
-    pub rendered: Vec<(RenderUnit, RenderedDocument)>,
-}
-
-/// The documents `wanted` names by render unit, each with what it read.
-pub fn documents(
-    source_id: &str,
-    rows: &[FileRow],
-    files: Files<'_>,
-    wanted: &dyn Fn(&RenderUnit) -> bool,
-) -> Built {
-    let mut pages: BTreeMap<(Page, String), Vec<&FileRow>> = BTreeMap::new();
-    for row in rows {
-        if let Some(page) = Page::of(row) {
-            pages.entry(page).or_default().push(row);
-        }
-    }
-    let mut out = Built::default();
-    for ((page, of), rows) in pages {
-        let key = format!("export:{}:{of}", page.key());
-        let inputs = Inputs::default();
-        for r in &rows {
-            inputs.read(ExportRecordRow::TABLE, &r.row.id);
-        }
-        let ctx = Ctx {
-            source_id,
-            key: &key,
-            of: &of,
-            files,
-            inputs: &inputs,
-        };
-        let document = page.build(&ctx, &rows);
-        out.products.insert(page.product());
-        let unit = RenderUnit {
-            inputs: inputs.declared(),
-            key,
-        };
-        if wanted(&unit) {
-            let document = documents::rendered(source_id, page.product(), &unit.key, document);
-            out.rendered.push((unit, document));
-        }
-    }
-    out
-}
-
-struct Ctx<'a> {
-    source_id: &'a str,
-    key: &'a str,
-    /// What tells the page from others of its kind: a row's id, a
-    /// notebook's folder, a product.
-    of: &'a str,
-    files: Files<'a>,
-    inputs: &'a Inputs,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Page {
-    KeepNote,
-    TaskList,
-    Activity,
-    Notebook,
-    PlayList,
-    MeetCalls,
-}
-
-impl Page {
-    /// The page `row` is on, and which of that kind.
-    fn of(row: &FileRow) -> Option<(Self, String)> {
-        let feed = ExportFeed::VARIANTS.iter().find(|f| f.reads(&row.file))?;
-        let id = || row.row.id.clone();
-        Some(match feed {
-            ExportFeed::Keep => (Self::KeepNote, id()),
-            ExportFeed::Tasks => (Self::TaskList, id()),
-            ExportFeed::MyActivity => {
-                let product = my_activity::product_of(&row.file)?;
-                (Self::Activity, product.to_string())
+/// None for a record of a file this does not know.
+pub fn export(source: &str, record: &Record, files_in: &str, known: &Known) -> Option<Export> {
+    let file = record.file();
+    let feed = ExportFeed::VARIANTS.iter().find(|f| f.reads(file))?;
+    let newest_first = |on: String, node: Node| Export::Parts {
+        on,
+        parts: vec![(newest_first(record), node)],
+    };
+    Some(match feed {
+        ExportFeed::Keep => Export::Whole {
+            product: "Google Keep",
+            itself: Box::new(keep_note(source, record, files_in, known)),
+            parts: Vec::new(),
+        },
+        ExportFeed::Tasks => {
+            let (itself, parts) = task_list(source, record);
+            Export::Whole {
+                product: "Google Tasks",
+                itself: Box::new(itself),
+                parts,
             }
-            ExportFeed::Notebooklm => {
-                let folder = notebooklm::notebook_of(&row.file)?;
-                (Self::Notebook, folder.to_string())
-            }
-            ExportFeed::PlayStore => (Self::PlayList, file_stem(&row.file).to_string()),
-            ExportFeed::GoogleMeet => (Self::MeetCalls, String::new()),
-        })
-    }
-
-    fn key(self) -> &'static str {
-        match self {
-            Self::KeepNote => "keep_note",
-            Self::TaskList => "task_list",
-            Self::Activity => "my_activity",
-            Self::Notebook => "notebook",
-            Self::PlayList => "play_list",
-            Self::MeetCalls => "meet_calls",
         }
-    }
-
-    fn product(self) -> &'static str {
-        match self {
-            Self::KeepNote => "Google Keep",
-            Self::TaskList => "Google Tasks",
-            Self::Activity => "My Activity",
-            Self::Notebook => NOTEBOOKLM,
-            Self::PlayList => "Google Play",
-            Self::MeetCalls => "Google Meet",
+        ExportFeed::MyActivity => {
+            let product = my_activity::product_of(file)?;
+            let on = format!("{ACTIVITY}{product}");
+            newest_first(on, activity_entry(source, record))
         }
-    }
-
-    fn build(self, ctx: &Ctx<'_>, rows: &[&FileRow]) -> Document {
-        match self {
-            Self::KeepNote => keep_note(ctx, &rows[0].row),
-            Self::TaskList => task_list(ctx, &rows[0].row),
-            Self::Activity => activity(ctx, rows),
-            Self::Notebook => notebook(ctx, rows),
-            Self::PlayList => play_list(ctx, rows),
-            Self::MeetCalls => meet_calls(ctx, rows),
+        ExportFeed::Notebooklm => Export::Parts {
+            on: format!("{NOTEBOOK}{}", notebooklm::notebook_of(file)?),
+            parts: on_notebook(source, record),
+        },
+        ExportFeed::PlayStore => {
+            let on = format!("{PLAY_LIST}{}", file_stem(file));
+            newest_first(on, play_item(source, record))
         }
-    }
+        ExportFeed::GoogleMeet => newest_first(MEET_CALLS.to_string(), meet_call(source, record)),
+    })
 }
-
-const NOTEBOOKLM: &str = "NotebookLM";
 
 fn file_stem(rel: &str) -> &str {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-/// A row as the node it is.
-fn record(ctx: &Ctx<'_>, row: &Row, kind: datalib_schema::kinds::Kind) -> Node {
-    let mut problems = Vec::new();
-    let (id, created_at) = dated(ctx.source_id, ids::KIND_EXPORT_RECORD, row, &mut problems);
-    Node {
-        created_at,
-        problems,
-        ..Node::new(id, kind)
-    }
+/// As Google lists them; one with no date is last.
+fn newest_first(record: &Record) -> OrderKey {
+    let at = stamp_ms(record.when(), &mut Vec::new());
+    let at = at.map_or(i64::MAX, |ms| -ms);
+    OrderKey::default().number(at).text(record.id())
 }
 
-/// A page the export has no record of, for the records of `rows`, newest
-/// first as Google lists them.
-fn page_of(
-    ctx: &Ctx<'_>,
-    name: String,
-    kind: datalib_schema::kinds::Kind,
-    says: &str,
-    mut parts: Vec<Node>,
-) -> Document {
-    parts.sort_by(|a, b| {
-        let at = |n: &Node| {
-            n.created_at
-                .as_deref()
-                .and_then(datalib_time::record_stamp_ms)
-        };
-        at(b).cmp(&at(a))
-    });
-    for (nth, part) in parts.iter_mut().enumerate() {
-        part.position = Some(nth);
-    }
-    let dates = || parts.iter().filter_map(|p| p.created_at.clone());
-    let itself = Node {
-        name: Some(name),
-        created_at: dates().next_back(),
-        modified_at: dates().next(),
-        says: vec![para(says)],
-        ..Node::new(ids::feed(ctx.source_id, ctx.key), kind)
+fn record_node(source_id: &str, record: &Record, kind: Kind) -> Node {
+    dated_node(source_id, ids::KIND_EXPORT_RECORD, record, kind)
+}
+
+/// The page of the records `of` names: a product, a list of Google Play's,
+/// or nothing for the Meet calls.
+pub fn records_page(id: Identity, on: &str, of: &str) -> Node {
+    let (kind, name, says) = match (on, of) {
+        (ACTIVITY, product) => (
+            kinds::GOOGLE_ACTIVITY,
+            format!("{product} activity"),
+            "What Google logged this account doing, newest first.",
+        ),
+        (MEET_CALLS, _) => (
+            kinds::GOOGLE_MEET_HISTORY,
+            "Google Meet calls".to_string(),
+            "The calls this account was on, newest first.",
+        ),
+        (_, list) => {
+            let (name, says) = match list {
+                "Installs" => ("Apps installed", "Every app installed from Google Play."),
+                "Library" => (
+                    "Google Play library",
+                    "What this account owns on Google Play.",
+                ),
+                "Purchase History" => ("Google Play purchases", "What was bought on Google Play."),
+                other => (other, "From Google Play."),
+            };
+            (kinds::GOOGLE_PLAY_LIST, name.to_string(), says)
+        }
     };
-    Document { itself, parts }
+    Node {
+        name: Some(name),
+        says: vec![para(says)],
+        ..own_node(id, kind)
+    }
 }
 
 // ── Keep ────────────────────────────────────────────────────────────
 
-fn keep_note(ctx: &Ctx<'_>, row: &Row) -> Document {
-    let note = &row.payload;
+/// A note with the files on it that are held, which are in `files_in`.
+fn keep_note(source_id: &str, record: &Record, files_in: &str, known: &Known) -> Node {
+    let note = &record.payload;
     let mut says: Vec<Block> = Vec::new();
     let state: Vec<&str> = [
         ("isPinned", "Pinned"),
@@ -254,12 +150,12 @@ fn keep_note(ctx: &Ctx<'_>, row: &Row) -> Document {
     if !state.is_empty() {
         says.push(para(state.join(" · ")));
     }
-    says.extend(words(str_at(note, "/textContent")));
+    says.extend(typed(str_at(note, "/textContent")));
     says.extend(checklist(&note["listContent"]));
 
-    let mut node = record(ctx, row, kinds::GOOGLE_KEEP_NOTE);
-    for file in note["attachments"].as_array().into_iter().flatten() {
-        says.extend(keep_file(ctx, row, file, &mut node));
+    let mut node = record_node(source_id, record, kinds::GOOGLE_KEEP_NOTE);
+    for file in list(note, "attachments") {
+        says.extend(keep_file(record, file, files_in, known, &mut node));
     }
     let mut facts = Vec::new();
     let labels: Vec<&str> = list(note, "labels")
@@ -278,17 +174,10 @@ fn keep_note(ctx: &Ctx<'_>, row: &Row) -> Document {
     says.extend(table(facts));
 
     let edited = note["userEditedTimestampUsec"].as_i64();
-    node.modified_at = record_stamp_from_unix_millis_at(
-        edited.map(|usec| usec.div_euclid(1000)),
-        None,
-        ids::STAMP_PRECISION,
-    );
+    node.modified_at = stamp(edited.map(|usec| usec.div_euclid(1000)));
     node.name = Some(note_name(note));
     node.says = says;
-    Document {
-        itself: node,
-        parts: Vec::new(),
-    }
+    node
 }
 
 /// What [`keep_note`] draws; `…Html` is the same text again.
@@ -348,22 +237,30 @@ fn checklist(items: &Value) -> Option<Block> {
 }
 
 /// A picture on the note, or a link to a recording.
-fn keep_file(ctx: &Ctx<'_>, row: &Row, file: &Value, node: &mut Node) -> Option<Block> {
+fn keep_file(
+    record: &Record,
+    file: &Value,
+    files_in: &str,
+    known: &Known,
+    node: &mut Node,
+) -> Option<Block> {
     let name = str_at(file, "/filePath")?;
-    let edge_id = KeepAttachmentRow::pk_recipe(&row.id, name);
-    ctx.inputs.read(KeepAttachmentRow::TABLE, &edge_id);
-    let blake3 = ctx.files.blake3_of(&edge_id);
-    let src = blake3
-        .map(|_| datalib_blob_store::ref_address(ctx.files.step, KeepAttachmentRow::TABLE, name));
+    let held = known.get(
+        &KEEP_FILES,
+        &KeepAttachmentRow::pk_recipe(record.id(), name),
+    );
+    let blake3 = held.and_then(|held| held.get("blake3"));
+    let src =
+        blake3.map(|_| datalib_blob_store::ref_address(files_in, KeepAttachmentRow::TABLE, name));
     let is_image = str_at(file, "/mimetype").is_some_and(|m| m.starts_with("image/"));
     let drawn = match (is_image, src) {
-        (false, Some(src)) => linked_text(name, &src),
+        (false, Some(src)) => linked(name, &src),
         (false, None) => Inline::plain(&format!("{name} (not in the export)")),
         (true, src) => {
             node.images.extend(blake3.map(|blake3| RowImage {
                 row_uuid: node.id.uuid.clone(),
                 blake3: blake3.to_string(),
-                blob_step: ctx.files.step.to_string(),
+                blob_step: files_in.to_string(),
                 part_of: None,
             }));
             let alt = name.to_string();
@@ -375,30 +272,23 @@ fn keep_file(ctx: &Ctx<'_>, row: &Row, file: &Value, node: &mut Node) -> Option<
 
 // ── Tasks ───────────────────────────────────────────────────────────
 
-fn task_list(ctx: &Ctx<'_>, row: &Row) -> Document {
-    let tasks: Vec<Node> = list(&row.payload, "items")
+/// A list, and its tasks in its order.
+fn task_list(source_id: &str, record: &Record) -> (Node, Vec<Node>) {
+    let listed = || list(&record.payload, "items");
+    let tasks: Vec<Node> = listed()
         .enumerate()
-        .map(|(nth, task)| self::task(ctx, row, nth, task))
+        .map(|(nth, task)| self::task(source_id, record, nth, task))
         .collect();
-    let node = record(ctx, row, kinds::GOOGLE_TASK_LIST);
-    let done = list(&row.payload, "items").filter(|t| is_done(t)).count();
+    let done = listed().filter(|t| is_done(t)).count();
+    let title = str_at(&record.payload, "/title").unwrap_or("Tasks");
+    let s = if tasks.len() == 1 { "" } else { "s" };
     let itself = Node {
-        name: Some(
-            str_at(&row.payload, "/title")
-                .unwrap_or("Tasks")
-                .to_string(),
-        ),
-        modified_at: stamp(str_at(&row.payload, "/updated")),
-        says: vec![para(format!(
-            "{done} of {} done",
-            counted(tasks.len(), "task")
-        ))],
-        ..node
+        name: Some(title.to_string()),
+        modified_at: written_stamp(str_at(&record.payload, "/updated")),
+        says: vec![para(format!("{done} of {} task{s} done", tasks.len()))],
+        ..record_node(source_id, record, kinds::GOOGLE_TASK_LIST)
     };
-    Document {
-        itself,
-        parts: tasks,
-    }
+    (itself, tasks)
 }
 
 fn is_done(task: &Value) -> bool {
@@ -417,7 +307,7 @@ const TASK_DRAWN: &[&str] = &[
     "task_type",
 ];
 
-fn task(ctx: &Ctx<'_>, row: &Row, nth: usize, task: &Value) -> Node {
+fn task(source_id: &str, record: &Record, nth: usize, task: &Value) -> Node {
     let position = nth.to_string();
     let part = str_at(task, "/id").unwrap_or(&position);
     let title = str_at(task, "/title").unwrap_or("Untitled task");
@@ -425,15 +315,14 @@ fn task(ctx: &Ctx<'_>, row: &Row, nth: usize, task: &Value) -> Node {
         Inline::Check(is_done(task)),
         Inline::plain(if is_done(task) { " Done" } else { " To do" }),
     ])];
-    says.extend(words(str_at(task, "/notes")));
+    says.extend(typed(str_at(task, "/notes")));
     says.extend(table(the_rest(task, TASK_DRAWN)));
     Node {
         name: Some(title.to_string()),
-        modified_at: stamp(str_at(task, "/updated")),
-        position: Some(nth),
+        modified_at: written_stamp(str_at(task, "/updated")),
         says,
-        ..Node::new(
-            ids::export_record_part(ctx.source_id, &row.id, part),
+        ..own_node(
+            ids::export_record_part(source_id, record.id(), part),
             kinds::GOOGLE_TASK,
         )
     }
@@ -441,24 +330,13 @@ fn task(ctx: &Ctx<'_>, row: &Row, nth: usize, task: &Value) -> Node {
 
 // ── My Activity ─────────────────────────────────────────────────────
 
-fn activity(ctx: &Ctx<'_>, rows: &[&FileRow]) -> Document {
-    let entries = rows.iter().map(|r| activity_entry(ctx, &r.row)).collect();
-    page_of(
-        ctx,
-        format!("{} activity", ctx.of),
-        kinds::GOOGLE_ACTIVITY,
-        "What Google logged this account doing, newest first.",
-        entries,
-    )
-}
-
 /// The captions that say nothing of the entry: its product, which is the
 /// page's, and why Google keeps it.
 const SAME_ON_EVERY_ENTRY: &[&str] = &["Products", "Why is this here?"];
 
-fn activity_entry(ctx: &Ctx<'_>, row: &Row) -> Node {
-    let mut node = record(ctx, row, kinds::GOOGLE_ACTIVITY_ENTRY);
-    let mut lines: Vec<Vec<Inline>> = list(&row.payload, "lines").map(runs).collect();
+fn activity_entry(source_id: &str, record: &Record) -> Node {
+    let mut node = record_node(source_id, record, kinds::GOOGLE_ACTIVITY_ENTRY);
+    let mut lines: Vec<Vec<Inline>> = list(&record.payload, "lines").map(runs).collect();
     if let Some(at) = &node.created_at {
         let when = [Inline::plain(" · "), Inline::Time(at.clone())];
         match lines.first_mut() {
@@ -466,9 +344,9 @@ fn activity_entry(ctx: &Ctx<'_>, row: &Row) -> Node {
             None => lines.push(when.into()),
         }
     }
-    node.url = first_link(&row.payload).map(str::to_string);
+    node.url = first_link(&record.payload).map(str::to_string);
     node.says = lines.into_iter().map(Block::Para).collect();
-    let captions = list(&row.payload, "caption").filter_map(|c| {
+    let captions = list(&record.payload, "caption").filter_map(|c| {
         let label = str_at(c, "/label").filter(|l| !SAME_ON_EVERY_ENTRY.contains(l))?;
         let mut said: Vec<Inline> = Vec::new();
         for line in list(c, "lines") {
@@ -498,7 +376,7 @@ fn runs(line: &Value) -> Vec<Inline> {
         .filter_map(|run| {
             let text = run["text"].as_str()?;
             Some(match str_at(run, "/href") {
-                Some(href) => linked_text(text, href),
+                Some(href) => linked(text, href),
                 None => Inline::plain(text),
             })
         })
@@ -507,52 +385,68 @@ fn runs(line: &Value) -> Vec<Inline> {
 
 // ── NotebookLM ──────────────────────────────────────────────────────
 
-fn notebook(ctx: &Ctx<'_>, rows: &[&FileRow]) -> Document {
-    let of = |file: notebooklm::File| {
-        rows.iter()
-            .filter(move |r| notebooklm::File::of(&r.file) == Some(file))
-            .map(|r| &r.row)
-    };
-    let about = of(notebooklm::File::Notebook).next();
-    let mut parts: Vec<Node> = Vec::new();
-    let mut sources: Vec<Node> = of(notebooklm::File::Source)
-        .map(|row| notebook_source(ctx, row))
-        .collect();
-    sources.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-    parts.extend(sources);
-    parts.extend(of(notebooklm::File::SourceSearch).map(|row| source_search(ctx, row)));
-    for row in of(notebooklm::File::Chat) {
-        parts.extend(
-            list(&row.payload, "turns")
-                .enumerate()
-                .map(|(nth, turn)| chat_turn(ctx, row, nth, turn)),
-        );
-    }
-    for (nth, part) in parts.iter_mut().enumerate() {
-        part.position = Some(nth);
-    }
+/// The folder of the notebook `record` is the record of.
+pub fn notebook_described(record: &Record) -> Option<&str> {
+    let file = record.file();
+    let is_its = notebooklm::File::of(file) == Some(notebooklm::File::Notebook);
+    is_its.then(|| notebooklm::notebook_of(file))?
+}
 
-    let node = match about {
-        Some(row) => record(ctx, row, kinds::NOTEBOOKLM_NOTEBOOK),
-        None => Node::new(
-            ids::feed(ctx.source_id, ctx.key),
-            kinds::NOTEBOOKLM_NOTEBOOK,
-        ),
+/// The node of the notebook `record` describes.
+pub fn notebook_id(source_id: &str, record: &Record) -> Identity {
+    record_node(source_id, record, kinds::NOTEBOOKLM_NOTEBOOK).id
+}
+
+/// What a file of a notebook puts on its page: its sources by when they were
+/// added, then its searches for more, then its chats.
+fn on_notebook(source_id: &str, record: &Record) -> Vec<(OrderKey, Node)> {
+    let at = |group: i64| OrderKey::default().number(group);
+    match notebooklm::File::of(record.file()) {
+        None | Some(notebooklm::File::Notebook) => Vec::new(),
+        Some(notebooklm::File::Source) => {
+            let added = record.when().and_then(rfc_3339_ms).unwrap_or(i64::MIN);
+            let order = at(0).number(added).text(record.id());
+            vec![(order, notebook_source(source_id, record))]
+        }
+        Some(notebooklm::File::SourceSearch) => {
+            let order = at(1).text(record.id());
+            vec![(order, source_search(source_id, record))]
+        }
+        Some(notebooklm::File::Chat) => {
+            let turns = list(&record.payload, "turns").enumerate();
+            let turn = |(nth, turn)| {
+                let order = at(2).text(record.id()).number(nth as i64);
+                (order, chat_turn(source_id, record, nth, turn))
+            };
+            turns.map(turn).collect()
+        }
+    }
+}
+
+/// The notebook in `folder`, `about` being its own record, where the export
+/// has one.
+pub fn notebook(id: Identity, folder: &str, about: Option<&Record>) -> Node {
+    let node = own_node(id, kinds::NOTEBOOKLM_NOTEBOOK);
+    let Some(record) = about else {
+        return Node {
+            name: Some(folder.to_string()),
+            ..node
+        };
     };
-    let about = about.map_or(&Value::Null, |row| &row.payload);
-    let name = [
-        str_at(about, "/emoji"),
-        str_at(about, "/title").or(Some(ctx.of)),
-    ];
-    let itself = Node {
-        name: Some(name.into_iter().flatten().collect::<Vec<_>>().join(" ")),
+    let about = &record.payload;
+    let title = str_at(about, "/title").unwrap_or(folder);
+    let name = str_at(about, "/emoji").into_iter().chain([title]);
+    let mut problems = Vec::new();
+    Node {
+        name: Some(name.collect::<Vec<_>>().join(" ")),
         url: str_at(about, "/id").map(|id| format!("https://notebooklm.google.com/notebook/{id}")),
         says: table(described(about, &["title", "emoji", "id"]))
             .into_iter()
             .collect(),
+        created_at: stamp(stamp_ms(record.when(), &mut problems)),
+        problems,
         ..node
-    };
-    Document { itself, parts }
+    }
 }
 
 /// [`the_rest`] of a record that keeps most of its fields in `metadata`.
@@ -562,29 +456,29 @@ fn described(record: &Value, drawn: &[&str]) -> Vec<Fact> {
     facts
 }
 
-fn notebook_source(ctx: &Ctx<'_>, row: &Row) -> Node {
-    let title = str_at(&row.payload, "/title").unwrap_or("Untitled source");
+fn notebook_source(source_id: &str, record: &Record) -> Node {
+    let title = str_at(&record.payload, "/title").unwrap_or("Untitled source");
     let mut says = vec![para("A source of this notebook.")];
-    says.extend(table(described(&row.payload, &["title"])));
+    says.extend(table(described(&record.payload, &["title"])));
     Node {
         name: Some(title.to_string()),
         says,
-        ..record(ctx, row, kinds::NOTEBOOKLM_SOURCE)
+        ..record_node(source_id, record, kinds::NOTEBOOKLM_SOURCE)
     }
 }
 
 /// A search of the web for sources: what was asked, and each page found.
-fn source_search(ctx: &Ctx<'_>, row: &Row) -> Node {
-    let job = &row.payload["discoverSourcesJob"];
+fn source_search(source_id: &str, record: &Record) -> Node {
+    let job = &record.payload["discoverSourcesJob"];
     let results = &job["discoverSourcesResults"];
-    let mut says = words(str_at(results, "/overview"));
+    let mut says = typed(str_at(results, "/overview"));
     let found: Vec<Vec<Block>> = list(results, "discoveredSources")
         .map(|page| {
             let url = str_at(page, "/sourceUrl").unwrap_or_default();
             let title = str_at(page, "/title").unwrap_or(url);
             let mut line = vec![match url {
                 "" => Inline::plain(title),
-                url => linked_text(title, url),
+                url => linked(title, url),
             }];
             if page["isImported"].as_bool() == Some(true) {
                 line.push(Inline::plain(" (added to the notebook)"));
@@ -601,7 +495,7 @@ fn source_search(ctx: &Ctx<'_>, row: &Row) -> Node {
             items: found,
         });
     }
-    let mut facts = the_rest(&row.payload, &["discoverSourcesJob", "createdAt"]);
+    let mut facts = the_rest(&record.payload, &["discoverSourcesJob", "createdAt"]);
     facts.extend(the_rest(
         job,
         &["projectId", "query", "discoverSourcesResults"],
@@ -611,24 +505,24 @@ fn source_search(ctx: &Ctx<'_>, row: &Row) -> Node {
     let query = str_at(job, "/query").unwrap_or("sources");
     let name = start_of(query);
     if name != query {
-        says.splice(0..0, words(Some(query)));
+        says.splice(0..0, typed(Some(query)));
     }
     Node {
         name: Some(format!("Searched the web for: {name}")),
         says,
-        ..record(ctx, row, kinds::NOTEBOOKLM_SOURCE_SEARCH)
+        ..record_node(source_id, record, kinds::NOTEBOOKLM_SOURCE_SEARCH)
     }
 }
 
-fn chat_turn(ctx: &Ctx<'_>, row: &Row, nth: usize, turn: &Value) -> Node {
-    let id = ids::export_record_part(ctx.source_id, &row.id, &nth.to_string());
-    let (kind, by, who) = match str_at(turn, "/speaker") {
-        Some("USER") => (kinds::NOTEBOOKLM_QUESTION, Author::Me, "You asked"),
-        _ => (
-            kinds::NOTEBOOKLM_ANSWER,
-            Author::Model(NOTEBOOKLM),
-            "NotebookLM answered",
-        ),
+fn chat_turn(source_id: &str, record: &Record, nth: usize, turn: &Value) -> Node {
+    let id = ids::export_record_part(source_id, record.id(), &nth.to_string());
+    let (node, who) = match str_at(turn, "/speaker") {
+        Some("USER") => (own_node(id, kinds::NOTEBOOKLM_QUESTION), "You asked"),
+        _ => {
+            let by = Some((NOTEBOOKLM.to_string(), None));
+            let answer = Node::new(id, kinds::NOTEBOOKLM_ANSWER);
+            (Node { by, ..answer }, "NotebookLM answered")
+        }
     };
     let mut problems = Vec::new();
     let mut says = vec![Block::Heading {
@@ -636,57 +530,31 @@ fn chat_turn(ctx: &Ctx<'_>, row: &Row, nth: usize, turn: &Value) -> Node {
         content: vec![Inline::plain(who)],
         id: None,
     }];
-    let said = feeds::html(str_at(turn, "/html").unwrap_or_default(), &mut problems);
+    let said = html(str_at(turn, "/html").unwrap_or_default(), &mut problems);
     says.extend(said.into_iter().map(Block::Page));
     Node {
-        by,
         says,
         problems,
-        ..Node::new(id, kind)
+        ..node
     }
 }
 
 // ── Google Play ─────────────────────────────────────────────────────
 
-fn play_list(ctx: &Ctx<'_>, rows: &[&FileRow]) -> Document {
-    let (name, says) = match ctx.of {
-        "Installs" => ("Apps installed", "Every app installed from Google Play."),
-        "Library" => (
-            "Google Play library",
-            "What this account owns on Google Play.",
-        ),
-        "Purchase History" => ("Google Play purchases", "What was bought on Google Play."),
-        other => (other, "From Google Play."),
-    };
-    let items = rows.iter().map(|r| play_item(ctx, &r.row)).collect();
-    page_of(ctx, name.to_string(), kinds::GOOGLE_PLAY_LIST, says, items)
-}
-
-fn play_item(ctx: &Ctx<'_>, row: &Row) -> Node {
+fn play_item(source_id: &str, record: &Record) -> Node {
     // An entry is one object under the name of its list.
-    let entry = row.payload.as_object().and_then(|o| o.values().next());
+    let entry = record.payload.as_object().and_then(|o| o.values().next());
     let entry = entry.unwrap_or(&Value::Null);
     let mut facts = the_rest(&entry["doc"], &["title"]);
     facts.extend(the_rest(entry, &["doc"]));
     Node {
         name: str_at(entry, "/doc/title").map(str::to_string),
         says: table(facts).into_iter().collect(),
-        ..record(ctx, row, kinds::GOOGLE_PLAY_ITEM)
+        ..record_node(source_id, record, kinds::GOOGLE_PLAY_ITEM)
     }
 }
 
 // ── Google Meet ─────────────────────────────────────────────────────
-
-fn meet_calls(ctx: &Ctx<'_>, rows: &[&FileRow]) -> Document {
-    let calls = rows.iter().map(|r| meet_call(ctx, &r.row)).collect();
-    page_of(
-        ctx,
-        "Google Meet calls".to_string(),
-        kinds::GOOGLE_MEET_HISTORY,
-        "The calls this account was on, newest first.",
-        calls,
-    )
-}
 
 /// What [`meet_call`] draws, or names nothing a reader can look up.
 const CALL_DRAWN: &[&str] = &[
@@ -698,13 +566,13 @@ const CALL_DRAWN: &[&str] = &[
     "Inbox Id",
 ];
 
-fn meet_call(ctx: &Ctx<'_>, row: &Row) -> Node {
-    let call = &row.payload;
+fn meet_call(source_id: &str, record: &Record) -> Node {
+    let call = &record.payload;
     let code = str_at(call, "/Meeting Code");
     Node {
         name: Some(code.map_or("Call".to_string(), |code| format!("Meeting {code}"))),
         says: table(the_rest(call, CALL_DRAWN)).into_iter().collect(),
-        ..record(ctx, row, kinds::GOOGLE_MEET_CALL)
+        ..record_node(source_id, record, kinds::GOOGLE_MEET_CALL)
     }
 }
 
@@ -746,10 +614,10 @@ fn facts_of(name: &str, value: &Value, out: &mut Vec<Fact>) {
         Value::Number(n) => out.push((name.to_string(), vec![Inline::plain(&n.to_string())])),
         Value::String(s) if s.trim().is_empty() => {}
         Value::String(s) => {
-            let said = if let Some(at) = stamp(Some(s)) {
+            let said = if let Some(at) = written_stamp(Some(s)) {
                 Inline::Time(at)
             } else if s.starts_with("https://") || s.starts_with("http://") {
-                linked_text(s, s)
+                linked(s, s)
             } else {
                 Inline::plain(s)
             };
@@ -786,58 +654,34 @@ fn table(facts: Vec<Fact>) -> Option<Block> {
     (!rows.is_empty()).then_some(Block::Table(Table { header: None, rows }))
 }
 
-fn stamp(written: Option<&str>) -> Option<String> {
-    let ms = datalib_time::parse_strict(written?).ok()?.to_unix_millis();
-    record_stamp_from_unix_millis_at(Some(ms), None, ids::STAMP_PRECISION)
-}
-
-fn para(s: impl AsRef<str>) -> Block {
-    Block::Para(vec![Inline::plain(s.as_ref())])
-}
-
-/// Text as a person typed it, or nothing.
-fn words(value: Option<&str>) -> Vec<Block> {
-    let said: Vec<blocks::Block> = value.map(typed).unwrap_or_default();
-    said.into_iter().map(Block::Page).collect()
-}
-
-fn counted(n: usize, what: &str) -> String {
-    let s = if n == 1 { "" } else { "s" };
-    format!("{n} {what}{s}")
-}
-
-pub fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
-    v.get(key).and_then(Value::as_array).into_iter().flatten()
+fn written_stamp(written: Option<&str>) -> Option<String> {
+    stamp(Some(rfc_3339_ms(written?)?))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::raw::EXPORTS;
+    use datalib_etl_doc_common::drawn;
+    use datalib_etl_render::blocks::draw;
     use serde_json::json;
 
     const STEP: &str = "gt/ingest";
 
-    fn row(file: &str, id: &str, when: Option<&str>, payload: Value) -> FileRow {
-        FileRow {
-            file: file.to_string(),
-            row: Row {
-                id: id.to_string(),
-                payload,
-                when: when.map(str::to_string),
-            },
+    fn record(file: &str, when: Option<&str>, payload: Value) -> Record {
+        let row = EXPORTS.row("n1").set("file", file.to_string());
+        Record::holding(row.set("occurred_at", when.map(String::from)), payload)
+    }
+
+    fn parts(record: &Record) -> (String, Vec<(OrderKey, Node)>) {
+        match export("gt", record, STEP, &Known::default()) {
+            Some(Export::Parts { on, parts }) => (on, parts),
+            _ => panic!("no part of a page: {record:?}"),
         }
     }
 
-    fn built(rows: &[FileRow], held: &[Held]) -> Vec<(RenderUnit, RenderedDocument)> {
-        documents("gt", rows, Files { step: STEP, held }, &|_| true).rendered
-    }
-
-    fn kinds_of(d: &RenderedDocument) -> Vec<&str> {
-        d.rows.iter().map(|r| r.kind.as_str()).collect()
-    }
-
-    fn said(d: &RenderedDocument) -> String {
-        d.markdown()
+    fn said(node: &Node) -> String {
+        draw(&drawn(&node.says))
     }
 
     #[test]
@@ -883,109 +727,71 @@ mod tests {
     #[test]
     fn a_keep_picture_is_drawn_and_filed_only_where_its_bytes_are_held() {
         let note = json!({"attachments": [{"filePath": "a.jpg", "mimetype": "image/jpeg"}]});
-        let rows = [row("Keep/x.json", "n1", None, note)];
+        let note = record("Keep/x.json", None, note);
         let edge = KeepAttachmentRow::pk_recipe("n1", "a.jpg");
-        let held = [Held {
-            id: edge.clone(),
-            blake3: "b3".to_string(),
-        }];
-        let with = built(&rows, &held);
-        assert!(said(&with[0].1).contains("/keep_attachments/a.jpg"));
-        assert_eq!(with[0].1.images.len(), 1);
-        let without = built(&rows, &[]);
-        assert!(without[0].1.images.is_empty());
-        let reads = |unit: &RenderUnit| unit.inputs.iter().any(|i| i.id == edge);
-        assert!(
-            reads(&with[0].0) && reads(&without[0].0),
-            "so it is drawn once it lands"
-        );
+        let held = KEEP_FILES.row(edge).set("blake3", "b3".to_string());
+        let with = keep_note("gt", &note, STEP, &Known::holding([held]));
+        assert!(said(&with).contains("/keep_attachments/a.jpg"));
+        assert_eq!(with.images.len(), 1);
+        let without = keep_note("gt", &note, STEP, &Known::default());
+        assert!(without.images.is_empty());
     }
 
     #[test]
-    fn a_products_activity_is_one_page_newest_first() {
-        let entry = |text: &str| {
-            json!({"product": "Search", "lines": [[{"text": text}]], "whenStr": "",
+    fn a_products_activity_is_newest_first() {
+        let entry = |when: Option<&str>| {
+            let said = json!({"product": "Search", "lines": [[{"text": "risa"}]], "whenStr": "",
                    "caption": [{"label": "Details", "lines": [[{"text": "From an ad"}]]},
-                               {"label": "Products", "lines": [[{"text": "Search"}]]}]})
+                               {"label": "Products", "lines": [[{"text": "Search"}]]}]});
+            parts(&record("My Activity/Search/MyActivity.html", when, said))
         };
-        let file = "My Activity/Search/MyActivity.html";
-        let rows = [
-            row(file, "1", Some("2026-06-05T21:00:00-07:00"), entry("risa")),
-            row(
-                file,
-                "2",
-                Some("2026-06-06T09:15:00-07:00"),
-                entry("mutara"),
-            ),
-            row(
-                "My Activity/Drive/MyActivity.html",
-                "3",
-                None,
-                entry("roster"),
-            ),
-        ];
-        let pages = built(&rows, &[]);
-        assert_eq!(pages.len(), 2);
-        let search = said(&pages[1].1);
-        assert!(search.find("mutara") < search.find("risa"), "{search}");
-        assert!(search.contains("From an ad") && !search.contains("Products"));
+        let (on, early) = entry(Some("2026-06-05T21:00:00-07:00"));
+        assert_eq!(on, "export:my_activity:Search");
+        let (_, late) = entry(Some("2026-06-06T09:15:00-07:00"));
+        let (_, undated) = entry(None);
+        assert!(late[0].0 < early[0].0 && early[0].0 < undated[0].0);
+        let said = said(&early[0].1);
+        assert!(said.contains("From an ad") && !said.contains("Products"));
     }
 
     #[test]
     fn a_notebook_holds_its_sources_searches_and_chat() {
-        let of = "NotebookLM/Warp theory/";
-        let at = Some("2026-04-10T08:00:01.100001Z");
-        let rows = [
-            row(
-                &format!("{of}Warp theory metadata.json"),
-                "n",
-                at,
-                json!({"title": "Warp theory", "metadata": {"isShared": false}}),
-            ),
-            row(
-                &format!("{of}Sources/a.pdf metadata.json"),
-                "s",
-                at,
-                json!({"title": "a.pdf", "metadata": {}}),
-            ),
-            row(
-                &format!("{of}Chat History/Chat Session - 1.html"),
-                "c",
-                None,
-                json!({"turns": [{"speaker": "USER", "html": "<p>Why?</p>"},
-                                 {"speaker": "MODEL", "html": "<p>Because.</p>"}]}),
-            ),
-        ];
-        let pages = built(&rows, &[]);
-        assert_eq!(pages.len(), 1);
-        assert_eq!(
-            kinds_of(&pages[0].1),
-            [
-                "NotebookLM Notebook",
-                "NotebookLM Source",
-                "NotebookLM Question",
-                "NotebookLM Answer",
-            ]
-        );
-    }
-
-    #[test]
-    fn a_page_nobody_asked_for_still_keeps_its_product() {
-        let rows = [row(
-            "Tasks/Tasks.json",
-            "l",
-            None,
-            json!({"title": "Duties", "items": []}),
-        )];
-        let files = Files {
-            step: STEP,
-            held: &[],
+        let of = |name: &str, payload: Value| {
+            let file = format!("NotebookLM/Warp theory/{name}");
+            record(&file, Some("2026-04-10T08:00:01.100001Z"), payload)
         };
-        let none = documents("gt", &rows, files, &|_| false);
-        assert!(none.rendered.is_empty());
+        let about = of(
+            "Warp theory metadata.json",
+            json!({"title": "Warp theory", "metadata": {"isShared": false}}),
+        );
+        assert_eq!(notebook_described(&about), Some("Warp theory"));
+        let source = of(
+            "Sources/a.pdf metadata.json",
+            json!({"title": "a.pdf", "metadata": {}}),
+        );
+        assert_eq!(notebook_described(&source), None);
+        let search = of("Discovered Sources/1.json", json!({"createdAt": "x"}));
+        let chat = of(
+            "Chat History/Chat Session - 1.html",
+            json!({"turns": [{"speaker": "USER", "html": "<p>Why?</p>"},
+                             {"speaker": "MODEL", "html": "<p>Because.</p>"}]}),
+        );
+        let mut all = Vec::new();
+        for record in [about, source, search, chat] {
+            let (on, parts) = parts(&record);
+            assert_eq!(on, "export:notebook:Warp theory");
+            all.extend(parts);
+        }
+        assert!(all.is_sorted_by_key(|(order, _)| order.clone()));
+        let kinds: Vec<Kind> = all.iter().map(|(_, node)| node.kind).collect();
         assert_eq!(
-            none.products.into_iter().collect::<Vec<_>>(),
-            ["Google Tasks"]
+            kinds,
+            [
+                kinds::NOTEBOOKLM_SOURCE,
+                kinds::NOTEBOOKLM_SOURCE_SEARCH,
+                kinds::NOTEBOOKLM_QUESTION,
+                kinds::NOTEBOOKLM_ANSWER,
+            ]
         );
     }
 }

@@ -2,17 +2,17 @@
 
 The raw store is [`../google_takeout/INGEST.md`](../google_takeout/INGEST.md)'s.
 Every feed is drawn through chat-common, except Maps' reviews and
-places and what `export_records` holds, which are doc-common documents
-(`src/documents.rs`). The kinds are in `src/kinds.rs`;
-each document sits in a place of kind `Google Product`, one per product
+places and what `export_records` holds, which are doc-common documents.
+`render::PAGES` lists every page that many rows are on. The kinds are in
+`src/kinds.rs`; each document sits in a place of kind `Google Product`, one per product
 folder of the export (`render::product_node`).
 
 | feed | documents |
 |---|---|
 | Google Chat | one per space, titled by its `group_info.json` name; a direct message by its members (`src/chat.rs`) |
-| Google Voice | one per conversation; bills and greetings are not rendered |
-| Gemini, YouTube history | one activity feed each, oldest first (`src/feeds.rs`); a YouTube entry that names no video shows its lines |
-| YouTube subscriptions | one; they have no dates |
+| Google Voice | one per conversation (`src/voice.rs`); bills and greetings are not rendered |
+| Gemini, YouTube history | one activity feed each, oldest first (`src/gemini.rs`, `src/youtube.rs`); a YouTube entry that names no video shows its lines |
+| YouTube subscriptions | one, by channel name; they have no dates |
 | Maps reviews | one each, at the place and the time it was made (`src/maps.rs`) |
 | Maps starred places | one list, a node per place (`src/maps.rs`) |
 | a Maps Saved list | one each, a node per place (`src/maps.rs`) |
@@ -59,6 +59,30 @@ folder of the export (`render::product_node`).
   review is one piece, the document's own.
 
 **What render does not read is a warning**, on the entry, the message or
-the conversation's first one, by the value's shape: every unread key of a
+the page, by the value's shape: every unread key of a
 Saved list, a placemark, a book's entry, a Chat message,
-`group_info.json` or `user_info.json`. So is a date that does not read.
+`group_info.json` or `user_info.json` (on its row). So is a date that
+does not read.
+
+## Incrementality
+
+`src/organize.rs` is a list of functions for the
+[organize engine](../../organize/README.md), which runs each again when a
+row it read changes.
+
+| function | one for each | makes |
+| --- | --- | --- |
+| `starred` | `chat_users` row | the messages the account starred, in `organize_starred` |
+| `found_by` | review, starred place or `export_records` row | what others find it by, in `organize_found_by`: Google's number for the place, or a notebook's folder |
+| `item` | row of any table of things | its nodes, and in `organize_takeout_said` what it says of the page it is on |
+| `saying` | different thing said of a page | its row of `organize_takeout_sayings`, and the note at the top of a map or a book |
+| `page` | page something is on | the page, with what is on it added up |
+| `product` | product a page is in | the place it is |
+
+Three things on a page are looked up, each by key or index:
+
+- the message that started a Chat message's thread, whose id is the
+  thread's own;
+- the starred place and the review of a place on a list, by Google's
+  number for it;
+- a notebook's own record, which is its page's node, by its folder.
