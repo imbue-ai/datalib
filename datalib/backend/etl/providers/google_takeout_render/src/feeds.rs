@@ -189,8 +189,10 @@ pub fn description_item(source_id: &str, chat_id: &str, text: Vec<Block>) -> Nor
 /// are left to the attachments that carry them. HTML nested too deep to
 /// convert is left out, and said in `problems`.
 pub fn html(html: &str, problems: &mut Vec<Problem>) -> Vec<Block> {
-    let builder = htmd::HtmlToMarkdown::builder().skip_tags(vec!["script", "style", "img"]);
-    match datalib_etl_chat_common::html::markdown(builder, html) {
+    let converter = htmd::HtmlToMarkdown::builder()
+        .skip_tags(vec!["script", "style", "img"])
+        .build();
+    match datalib_etl_chat_common::html::markdown(&converter, html) {
         Ok(md) => blocks::markdown(md.trim()),
         Err(too_deep) => {
             problems.push(Problem::lossy_explained(

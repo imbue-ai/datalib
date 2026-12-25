@@ -60,7 +60,7 @@ h3o = "0.11"
 hex = "0.4"
 hkdf = "0.13"
 hmac = "0.13"
-htmd = "0.8"
+htmd = "0.5"
 ignore = "0.4"
 # Pictures llama.cpp's own decoder refuses, decoded for the embedder
 # (`datalib/backend/image_decode`): WebP everywhere, and on macOS HEIC and
