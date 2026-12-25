@@ -2,7 +2,8 @@
 //! tied together the way Messages ties them, by rowid.
 
 use anyhow::{Context, Result};
-use datalib_etl_organize::{blob, text, Row, Table};
+use datalib_etl_apple_messages::schema_raw::TAPBACKS_BY_TARGET;
+use datalib_etl_organize::{blob, text, value, Row, Table};
 
 pub static CHATS: Table = Table {
     name: "chat",
@@ -51,7 +52,7 @@ pub static MESSAGES: Table = Table {
         text("other_handle"),
         text("group_action_type"),
         text("group_title"),
-        text("associated_message_guid"),
+        value("tapback_on", &TAPBACKS_BY_TARGET),
         text("associated_message_type"),
         text("associated_message_emoji"),
         // Not in a database from before inline replies.
@@ -104,8 +105,6 @@ pub struct GroupEvent {
 }
 
 pub struct Tapback {
-    /// The guid of the message it is on.
-    pub on: String,
     pub kind: i64,
     pub emoji: Option<String>,
     pub withdrawn: bool,
@@ -120,7 +119,6 @@ impl Message {
         let from_me = or_0("is_from_me")? != 0;
         let item_type = or_0("item_type")?;
         let tapback = or_0("associated_message_type")?;
-        let on = own("associated_message_guid").unwrap_or_default();
         Ok(Message {
             rowid: row.key().parse().context("a rowid is a number")?,
             guid: own("guid").context("no guid")?,
@@ -137,33 +135,11 @@ impl Message {
                 other: handle("other_handle"),
             }),
             tapback: (2000..4000).contains(&tapback).then(|| Tapback {
-                on: target_guid(&on).to_string(),
                 kind: tapback % 1000,
                 emoji: own("associated_message_emoji"),
                 withdrawn: tapback >= 3000,
             }),
             thread_of: own("thread_originator_guid"),
         })
-    }
-}
-
-/// `p:0/<guid>` for part 0 of a message, `bp:<guid>` for a balloon, or
-/// the bare guid.
-fn target_guid(s: &str) -> &str {
-    s.rsplit_once('/')
-        .map(|(_, g)| g)
-        .or_else(|| s.strip_prefix("bp:"))
-        .unwrap_or(s)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_tapback_names_its_target_in_three_spellings() {
-        for s in ["p:0/ABC", "bp:ABC", "ABC"] {
-            assert_eq!(target_guid(s), "ABC");
-        }
     }
 }

@@ -296,6 +296,25 @@ async fn what_changes_in_messages_reaches_its_nodes() -> Result<()> {
     Ok(())
 }
 
+/// Messages names the message a tapback is on in three ways.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tapback_finds_its_message_however_it_names_it() -> Result<()> {
+    let fx = Fixture::new();
+    let nodes = fx.followed();
+    for before in ["p:0/", "p:1/", "bp:", ""] {
+        fx.edit(&[&format!(
+            "UPDATE message SET associated_message_guid = \
+                 '{before}' || substr(associated_message_guid, -36) \
+             WHERE associated_message_type = 2001"
+        )])
+        .await?;
+        fx.ingest().await?;
+        nodes.catch_up().await;
+        assert!(page(&nodes, RIKER).contains("👍"), "{before:?}");
+    }
+    Ok(())
+}
+
 /// Two join tables are declared `UNIQUE` but not `PRIMARY KEY`; the
 /// mirror keys them on that pair, so `dolt_diff` names their rows rather
 /// than diffing them by position.

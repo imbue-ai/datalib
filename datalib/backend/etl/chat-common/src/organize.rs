@@ -11,33 +11,6 @@ use datalib_handle::Handle;
 
 use crate::types::{AuthorKind, NormalizedChatItem};
 
-/// What a message can be asked by another: one row for each message that
-/// is shown.
-pub static MESSAGES: Table = Table {
-    name: "organize_messages",
-    // The raw row that says it.
-    key: "message",
-    columns: &[
-        // What another message of its source calls it, behind the
-        // conversation they are in where that is unique to one.
-        text("called").indexed(),
-        // Its node.
-        text("node_uuid"),
-    ],
-};
-
-/// What was said of another message and not in one: one row for each
-/// reaction that is a raw row of its own.
-pub static REACTIONS: Table = Table {
-    name: "organize_reactions",
-    // The raw row that says it.
-    key: "reaction",
-    columns: &[
-        // The message it is on, as `organize_messages` has it in `called`.
-        text("on_message").indexed(),
-    ],
-};
-
 /// Who an id in a message is: one row for each person a raw row says.
 pub static PEOPLE: Table = Table {
     name: "organize_people",
@@ -120,17 +93,6 @@ pub async fn who(id: &str, read: &Reader) -> Result<Option<Who>> {
         (None, Some(name)) => Ok(Some(Who::Named(name.to_string()))),
         (handle, name) => anyhow::bail!("{id} has handle {handle:?} and name {name:?}"),
     }
-}
-
-/// The node of the one message `called` this; none where no message is, or
-/// more than one, which leaves no way to tell which was meant.
-pub async fn node_called(read: &Reader, called: &str) -> Result<Option<String>> {
-    let found = read.list(&MESSAGES, "called", called).await?;
-    let node = match found.as_slice() {
-        [one] => one.get("node_uuid").map(String::from),
-        _ => None,
-    };
-    Ok(node)
 }
 
 /// The bytes of what `items` carry, by file: `edges` says which blob each

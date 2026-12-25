@@ -10,8 +10,10 @@ use anyhow::{bail, Result};
 use async_trait::async_trait;
 use datalib_etl::blob_cas::{blake3_hex, cas_path_for, open_cas_for_render, BlobCas};
 use datalib_etl::doltlite_raw;
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl_organize::{
-    blob, json, text, Function, Limits, Output, Reader, Report, Row, Run, Source, Table, Units,
+    blob, json, text, value, Function, Limits, Output, Reader, Report, Row, Run, Source, Table,
+    Units,
 };
 use datalib_etl_organize_replay::commit;
 use datalib_etl_render::blocks::Block;
@@ -40,8 +42,16 @@ static CHATS: Table = Table {
 static MESSAGES: Table = Table {
     name: "messages",
     key: "id",
-    columns: &[text("chat_id"), text("author"), json("payload")],
+    columns: &[
+        text("chat_id"),
+        text("author"),
+        json("payload"),
+        value("reply_to", &MESSAGES_BY_ANSWERED),
+    ],
 };
+/// Which message each answers, which only its payload says.
+static MESSAGES_BY_ANSWERED: RawIndex =
+    RawIndex::new("messages_by_answered", "messages", "{payload->$.reply_to}");
 static USERS: Table = Table {
     name: "users",
     key: "id",
@@ -73,6 +83,8 @@ const RAW_DDL: &[&str] = &[
 const MESSAGE: Function = Function::new("message", Units::Rows(&MESSAGES)).writes(&TAGGED);
 const CHAT: Function = Function::new("chat", Units::Values(&MESSAGES, "chat_id"));
 const TAG: Function = Function::new("tag", Units::Values(&TAGGED, "tag"));
+/// A message others answer, whether or not it is held.
+const ANSWERED: Function = Function::new("answered", Units::Values(&MESSAGES, "reply_to"));
 const NAME: Function = Function::new("name", Units::Rows(&USERS)).and(Units::Rows(&CHATS));
 const PART: Function = Function::new("part", Units::Rows(&MESSAGES));
 
@@ -83,7 +95,7 @@ struct Enterprise {
 
 /// What every test runs but the few that need another.
 const SHIP: Enterprise = Enterprise {
-    functions: &[MESSAGE, CHAT, TAG, NAME],
+    functions: &[MESSAGE, CHAT, TAG, NAME, ANSWERED],
     version: 1,
 };
 
@@ -116,6 +128,11 @@ impl Source for Enterprise {
                 let tagged = read.list(&TAGGED, "tag", unit).await?;
                 let name = format!("{} messages", tagged.len());
                 Ok(Output::nodes([place(&format!("tag:{unit}"), &name)]))
+            }
+            "answered" => {
+                let answers = read.list(&MESSAGES, "reply_to", unit).await?;
+                let name = format!("{} answers", answers.len());
+                Ok(Output::nodes([place(&format!("answered:{unit}"), &name)]))
             }
             // Two users may share one.
             "name" => {
@@ -286,6 +303,12 @@ impl Enterprise {
     }
 }
 
+async fn opened(raw: &Path) -> SqlitePool {
+    let index = MESSAGES_BY_ANSWERED.create_sql();
+    let ddl = [RAW_DDL, &[index.as_str()]].concat();
+    doltlite_raw::open(raw, &ddl).await.unwrap()
+}
+
 struct World {
     dir: tempfile::TempDir,
     raw: PathBuf,
@@ -298,7 +321,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let raw = dir.path().join("entities.doltlite_db");
         World {
-            writer: doltlite_raw::open(&raw, RAW_DDL).await.unwrap(),
+            writer: opened(&raw).await,
             fresh: AtomicU32::new(0),
             dir,
             raw,
@@ -445,6 +468,7 @@ impl World {
         };
         let mut tagged: BTreeMap<String, usize> = BTreeMap::new();
         let mut held: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut answered: BTreeMap<String, usize> = BTreeMap::new();
         for m in &messages {
             let [id, chat, by, payload] = &m[..] else {
                 unreachable!()
@@ -460,6 +484,7 @@ impl World {
                     true => " replies",
                     false => " replies to nothing held",
                 };
+                *answered.entry(to.to_string()).or_default() += 1;
             }
             *held.entry(chat).or_default() += 1;
             node(
@@ -480,6 +505,9 @@ impl World {
             let row = chats.iter().find(|c| c[0] == chat);
             let name = row.map_or(chat, |c| c[1].as_str());
             node(format!("talk:{chat}"), format!("{name} ({n})"), "null");
+        }
+        for (to, n) in answered {
+            node(format!("answered:{to}"), format!("{n} answers"), "null");
         }
         for (tag, n) in tagged {
             node(format!("tag:{tag}"), format!("{n} messages"), "null");
@@ -632,7 +660,13 @@ async fn nodes_follow_their_units() {
     let renamed = world.go(&[&user("u2", "Number One")]).await;
     assert_eq!(
         renamed.built,
-        [("message", 1), ("chat", 1), ("tag", 0), ("name", 1)]
+        [
+            ("message", 1),
+            ("chat", 1),
+            ("tag", 0),
+            ("name", 1),
+            ("answered", 0)
+        ]
     );
     let said = world
         .rows("SELECT preview FROM datalib_nodes WHERE uuid = 'message:m2'")
@@ -690,7 +724,13 @@ async fn a_new_message_builds_itself_and_its_chats_row() {
     let ran = world.go(&[&sent("m4", "c1", "u2", "{}")]).await;
     assert_eq!(
         ran.built,
-        [("message", 1), ("chat", 1), ("tag", 0), ("name", 0)]
+        [
+            ("message", 1),
+            ("chat", 1),
+            ("tag", 0),
+            ("name", 0),
+            ("answered", 0)
+        ]
     );
     assert_eq!((before.as_str(), ran.nodes), ("2", 2));
     assert_eq!(world.count("talk:c1").await, "3");
@@ -1230,21 +1270,21 @@ async fn units_named_by_other_rows_are_all_built_again() {
 async fn a_store_made_from_another_file_is_built_again() {
     let mut world = World::new().await;
     let start = world.commit(START).await;
-    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 11);
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 12);
     assert_eq!(world.to(&SHIP, &start, small()).await.units(), 0);
     world.writer.close().await;
     let other = world.dir.path().join("other/entities.doltlite_db");
     std::fs::create_dir_all(other.parent().unwrap()).unwrap();
     std::fs::copy(&world.raw, &other).unwrap();
     world.raw = other;
-    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 11);
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 12);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_setting_builds_everything_again() {
     let world = World::new().await;
     let start = world.commit(START).await;
-    for (params, units) in [("", 11), ("", 0), ("in UTC", 11), ("in UTC", 0)] {
+    for (params, units) in [("", 12), ("", 0), ("in UTC", 12), ("in UTC", 0)] {
         let tree = world.tree();
         let ran = world.run_into(&tree, &SHIP, params, &start, small());
         assert_eq!(ran.await.unwrap().units(), units, "{params:?}");
@@ -1262,7 +1302,7 @@ async fn a_reshaped_table_is_read_again_whole() {
             "DELETE FROM chats WHERE id = 'c1'",
         ])
         .await;
-    assert_eq!(world.to(&SHIP, &wider, small()).await.units(), 11);
+    assert_eq!(world.to(&SHIP, &wider, small()).await.units(), 12);
     world.check(&SHIP, &wider, "reshaped").await;
 }
 
@@ -1282,7 +1322,13 @@ async fn a_table_declared_in_other_words_is_the_same_table() {
         ])
         .await;
     let ran = world.to(&SHIP, &reworded, small()).await;
-    let built = [("message", 0), ("chat", 1), ("tag", 0), ("name", 1)];
+    let built = [
+        ("message", 0),
+        ("chat", 1),
+        ("tag", 0),
+        ("name", 1),
+        ("answered", 0),
+    ];
     assert_eq!(ran.built, built);
     world.check(&SHIP, &reworded, "reworded").await;
 }
@@ -1571,7 +1617,13 @@ async fn units_are_read_in_bulk_and_a_long_chat_is_not_read_again() {
     let warm = world.go(&[&sent("m5", "c1", "u1", "{}")]).await;
     assert_eq!(
         warm.built,
-        [("message", 1), ("chat", 1), ("tag", 0), ("name", 0)]
+        [
+            ("message", 1),
+            ("chat", 1),
+            ("tag", 0),
+            ("name", 0),
+            ("answered", 0)
+        ]
     );
     assert!(warm.bytes_read < 200, "{warm:?}");
 }

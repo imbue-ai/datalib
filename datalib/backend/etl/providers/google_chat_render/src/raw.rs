@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use anyhow::Context;
 use datalib_etl_google_chat::ingest::schema_raw::{self, split_message_key};
-use datalib_etl_organize::{json, text, Table};
+use datalib_etl_organize::{json, text, value, Table};
 use datalib_handle::Handle;
 use serde_json::Value;
 
@@ -36,7 +36,11 @@ pub static USERS: Table = Table {
 pub static MESSAGES: Table = Table {
     name: schema_raw::MESSAGES,
     key: "id",
-    columns: &[text("space"), json("payload")],
+    columns: &[
+        text("space"),
+        value("starts", &schema_raw::MESSAGES_BY_THREAD_STARTED),
+        json("payload"),
+    ],
 };
 /// Which blob each file a message carries is, by message and file.
 pub static ATTACHMENTS: Table = Table {
@@ -167,11 +171,6 @@ impl Message {
 
     fn is_reply(&self) -> bool {
         self.raw.get("threadReply").and_then(Value::as_bool) == Some(true)
-    }
-
-    /// The thread it is the first message of.
-    pub fn starts(&self) -> Option<&str> {
-        self.str("/thread/name").filter(|_| !self.is_reply())
     }
 
     /// The thread it is a reply in.

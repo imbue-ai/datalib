@@ -25,7 +25,6 @@ the transcript whose file they are in.
 |---|---|---|
 | `placed` | row of `transcripts` | its row of `organize_chats`: its project |
 | `session` | row of `transcripts` | its row of `organize_sessions`: its title, and the session it ran in |
-| `called` | row of `records` | a row of `organize_tool_calls` for each tool call in it: its id and the tool's name |
 | `record` | row of `records` | each thing the record says |
 | `transcript` | row of `transcripts` | the document's own node |
 | `project` | project in `organize_chats` | the project |
@@ -52,9 +51,10 @@ and its subagents'.
 A harness message is a collapsed block titled by the tag it opens with,
 the skill it loaded (`Skill: <name>`), or its first line.
 
-A tool result names only the `tool_use_id` it answers; the tool's name
-comes from the call, found by that id in `organize_tool_calls`. Its text, and a
-call's input, are cut at the render step's `max_tool_result_bytes`
+A tool result names the `tool_use_id` it answers and the record that made
+the call (`sourceToolAssistantUUID`), which is where the tool's name comes
+from; one that names no record is titled `tool`. Its text, and a call's
+input, are cut at the render step's `max_tool_result_bytes`
 (default 16 KiB) with a marker saying how much was cut; the raw store
 keeps all of it.
 

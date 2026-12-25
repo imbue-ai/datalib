@@ -39,7 +39,6 @@ in `src/organize.rs`. Each email is built alone:
 
 | table | says |
 |---|---|
-| `organize_messages` | the thread and `Message-ID` each email is answered by, and its node |
 | `organize_chats` | the threads that are shown, and the account each is in |
 | `organize_kept_mailboxes` | the mailboxes `only_render_labels` names |
 

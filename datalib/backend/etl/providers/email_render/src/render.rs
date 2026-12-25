@@ -1,7 +1,6 @@
 //! One email, and one thread, as chat-common's types.
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Not;
 
 use datalib_blob_store::ref_part_address;
 use datalib_etl::blob_cas::{BlobBundle, Described};
@@ -66,7 +65,10 @@ impl OutlinkFormat {
     /// `mailboxes` are the names of those the email is in.
     pub fn link(self, email: &Row, mailboxes: &[String]) -> Option<String> {
         match self {
-            OutlinkFormat::Gmail => gmail_outlink(email.get("message_id")?),
+            OutlinkFormat::Gmail => Some(format!(
+                "https://mail.google.com/mail/u/0/#search/rfc822msgid:{}",
+                percent_encode(email.get("message_id")?)
+            )),
             OutlinkFormat::Fastmail => {
                 let inbox = mailboxes.iter().find(|n| n.eq_ignore_ascii_case("inbox"));
                 let mailbox = inbox.or(mailboxes.first()).map_or("Inbox", String::as_str);
@@ -81,17 +83,6 @@ impl OutlinkFormat {
     }
 }
 
-fn gmail_outlink(message_id: &str) -> Option<String> {
-    let id = message_id.trim().trim_start_matches('<');
-    let id = id.trim_end_matches('>').trim();
-    id.is_empty().not().then(|| {
-        format!(
-            "https://mail.google.com/mail/u/0/#search/rfc822msgid:{}",
-            percent_encode(id)
-        )
-    })
-}
-
 fn percent_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
@@ -103,13 +94,6 @@ fn percent_encode(s: &str) -> String {
         }
     }
     out
-}
-
-/// A `Message-ID` as a key: the first id in the header, without its
-/// angle brackets, which JMAP leaves off and a header keeps.
-pub fn message_id_key(header: &str) -> Option<&str> {
-    let id = header.split_whitespace().next()?.trim_matches(['<', '>']);
-    (!id.is_empty()).then_some(id)
 }
 
 /// When an email arrived, and what its node is called by.
@@ -217,10 +201,7 @@ pub fn items(
         .into_iter()
         .flatten()
         .find_map(datalib_time::written_offset_secs);
-    item.message_id_header = row
-        .get("message_id")
-        .and_then(message_id_key)
-        .map(String::from);
+    item.message_id_header = row.get("message_id").map(String::from);
     let outlink = beside.outlink;
     item.source_url = outlink.and_then(|to| to.link(row, &beside.mailboxes));
     item.labels = beside.flags;
@@ -428,11 +409,12 @@ mod tests {
 
     #[test]
     fn gmail_is_searched_for_the_message_id() {
+        let id = "abc.123@mail.example.com".to_string();
+        let email = EMAILS.row("E").set("message_id", id);
         assert_eq!(
-            gmail_outlink("<abc.123@mail.example.com>").as_deref(),
+            OutlinkFormat::Gmail.link(&email, &[]).as_deref(),
             Some("https://mail.google.com/mail/u/0/#search/rfc822msgid:abc.123%40mail.example.com")
         );
-        assert!(gmail_outlink("   ").is_none());
     }
 
     /// Fastmail opens an email in a mailbox it is in, the Inbox first.
@@ -447,14 +429,6 @@ mod tests {
         assert_eq!(link(&["Archive", "Inbox"]), format!("{base}/Inbox/T.E"));
         assert_eq!(link(&["Sent Items"]), format!("{base}/Sent%20Items/T.E"));
         assert_eq!(link(&[]), format!("{base}/Inbox/T.E"));
-    }
-
-    #[test]
-    fn a_message_id_key_drops_its_brackets_and_anything_after_the_first() {
-        assert_eq!(message_id_key(" <a@x> <b@x>"), Some("a@x"));
-        assert_eq!(message_id_key("a@x"), Some("a@x"));
-        assert_eq!(message_id_key("<>"), None);
-        assert_eq!(message_id_key(""), None);
     }
 
     /// The three shapes the `accounts` table holds. A JMAP account's

@@ -291,6 +291,28 @@ async fn a_reaction_waits_for_its_message() -> Result<()> {
     Ok(())
 }
 
+/// The store keeps an event whose JSON will not parse, indexed by what is in
+/// that JSON or not, and the render says so on the event.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_that_is_not_json_is_kept_and_is_a_problem() -> Result<()> {
+    let fx = Fixture::new();
+    let torn = |kind: &str| {
+        format!(
+            "UPDATE mx_room_messages SET message = 'not json', type = '{kind}' \
+             WHERE eventID = '{DATA_IMAGE}'"
+        )
+    };
+    let store = fx.followed();
+    for kind in ["TEXT", "REACTION"] {
+        fx.edit_index(&[&torn(kind)]).await?;
+        fx.ingest().await?;
+        store.catch_up().await;
+        let of = format!("undeserializable of mx_room_messages:{DATA_IMAGE}");
+        assert!(store.problems().await.contains(&of), "{kind}");
+    }
+    Ok(())
+}
+
 /// A bridge's own id for a message is what finds it again in a phone's
 /// backup of the same chat, so every bridge's `message` rows are kept.
 #[tokio::test(flavor = "multi_thread")]

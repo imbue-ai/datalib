@@ -1,8 +1,6 @@
 //! Claude Code's transcripts as nodes: each thing a record says, each
 //! transcript, and the project over it.
 
-use std::collections::HashMap;
-
 use anyhow::Context;
 use async_trait::async_trait;
 use datalib_etl_agent_sessions_render::organize::{Sessions, RECORD_BLOBS, SESSIONS};
@@ -12,31 +10,16 @@ use datalib_etl_chat_common::organize::CHATS;
 use datalib_etl_chat_common::render::layout_params;
 use datalib_etl_claude_code::ids;
 use datalib_etl_claude_code::ingest::parse::transcript_id;
-use datalib_etl_organize::{text, Function, Output, Reader, Row, Source, Table, Units};
+use datalib_etl_organize::{Function, Output, Reader, Row, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
 use serde_json::Value;
 
 use crate::raw::{transcript, RECORDS, TRANSCRIPTS};
 use crate::render::{self, Record, RENDER_VERSION};
 
-/// The tool calls a result can name: one row for each.
-static TOOL_CALLS: Table = Table {
-    name: "organize_tool_calls",
-    // The raw row that makes it, then `#` and which of its blocks it is.
-    key: "call",
-    columns: &[
-        // What its result calls it.
-        text("called").indexed(),
-        // The tool's name, which only the call says.
-        text("tool"),
-    ],
-};
-
 static FUNCTIONS: &[Function] = &[
     Function::new("placed", Units::Rows(&TRANSCRIPTS)).writes(&CHATS),
     Function::new("session", Units::Rows(&TRANSCRIPTS)).writes(&SESSIONS),
-    // What a tool's result finds its call by.
-    Function::new("called", Units::Rows(&RECORDS)).writes(&TOOL_CALLS),
     Function::new("record", Units::Rows(&RECORDS)),
     Function::new("transcript", Units::Rows(&TRANSCRIPTS)),
     Function::new("project", Units::Values(&CHATS, "place")),
@@ -91,7 +74,6 @@ impl Source for ClaudeCode {
         match name {
             "placed" => Ok(sessions.place(transcript(&its(&TRANSCRIPTS, unit, read).await?))),
             "session" => Ok(sessions.session(transcript(&its(&TRANSCRIPTS, unit, read).await?))),
-            "called" => called(unit, read).await,
             "record" => self.record(unit, read).await,
             "transcript" => self.transcript(unit, read).await,
             "project" => sessions.project(unit),
@@ -143,14 +125,13 @@ impl ClaudeCode {
         let Some(record) = self.said(&row, &raw, read).await? else {
             return Ok(Output::default());
         };
-        let mut tools = HashMap::new();
-        for call in record.answers() {
-            if let Some(tool) = tool_called(call, read).await? {
-                tools.insert(call, tool);
-            }
-        }
+        let caller = match str_of(&raw, "sourceToolAssistantUUID") {
+            Some(uuid) => read.get(&RECORDS, uuid).await?,
+            None => None,
+        };
+        let caller = caller.and_then(|row| read.json(&row, "payload"));
         let at_ms = record.at_ms.unwrap_or_default();
-        let items = record.items(&tools).into_iter().enumerate();
+        let items = record.items(caller.as_ref()).into_iter().enumerate();
         let items = items.map(|(n, item)| {
             let order = OrderKey::default().number(item.date_ms.unwrap_or_default());
             let order = order.number(at_ms).text(unit).number(n as i64);
@@ -173,18 +154,6 @@ impl ClaudeCode {
     }
 }
 
-async fn called(unit: &str, read: &Reader) -> anyhow::Result<Output> {
-    let row = its(&RECORDS, unit, read).await?;
-    let Some(raw) = read.json(&row, "payload") else {
-        return Ok(Output::default());
-    };
-    Ok(Output::rows(render::calls(&raw).map(|(n, call, tool)| {
-        let row = TOOL_CALLS.row(format!("{unit}#{n}"));
-        row.set("called", call.to_string())
-            .set("tool", tool.map(String::from))
-    })))
-}
-
 /// The transcript a record is part of: the one it names, or the one whose
 /// file it is in where the raw store does not hold that.
 async fn transcript_of(raw: &Value, file: &str, read: &Reader) -> anyhow::Result<String> {
@@ -192,11 +161,4 @@ async fn transcript_of(raw: &Value, file: &str, read: &Reader) -> anyhow::Result
     let named = transcript_id(session, str_of(raw, "agentId"));
     let held = named == file || read.get(&CHATS, &named).await?.is_some();
     Ok(if held { named } else { file.to_string() })
-}
-
-/// The name of the tool that `call` is of.
-async fn tool_called(call: &str, read: &Reader) -> anyhow::Result<Option<String>> {
-    let found = read.list(&TOOL_CALLS, "called", call).await?;
-    let tool = found.first().and_then(|c| c.get("tool"));
-    Ok(tool.map(String::from))
 }

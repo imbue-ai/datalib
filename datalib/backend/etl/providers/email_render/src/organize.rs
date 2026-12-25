@@ -7,14 +7,13 @@ use anyhow::Context;
 use async_trait::async_trait;
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
-use datalib_etl_chat_common::organize::{CHATS, MESSAGES};
+use datalib_etl_chat_common::organize::CHATS;
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_email::ingest::listed::LISTED;
 use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
 use datalib_etl_email::mailbox_labels::{paths_by_id, MailboxNode};
 use datalib_etl_organize::{text, Function, NodeParts, Output, Reader, Row, Source, Table, Units};
 use datalib_etl_render::processor::NodeName;
-use datalib_id::composite_key;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 
@@ -47,8 +46,6 @@ static FUNCTIONS: &[Function] = &[
     Function::new("account", Units::Rows(&ACCOUNTS))
         .and(Units::Values(&MAILBOXES, "account_id"))
         .and(Units::Values(&CHATS, "place")),
-    // What `In-Reply-To` finds an email by.
-    Function::new("named", Units::Rows(&EMAILS)).writes(&MESSAGES),
     Function::new("message", Units::Rows(&EMAILS)),
     Function::new("thread", Units::Rows(&CHATS)),
 ];
@@ -109,7 +106,6 @@ impl Source for Email {
             "filter" => self.filter(read).await,
             "placed" => self.placed(unit, read).await,
             "account" => self.account(unit, read).await,
-            "named" => self.named(unit, read).await,
             "message" => self.message(unit, read).await,
             "thread" => self.thread(unit, read).await,
             other => anyhow::bail!("no function {other}"),
@@ -128,12 +124,6 @@ fn thread_key(email: &Row) -> Option<String> {
     let said = |column| email.get(column).filter(|v| !v.is_empty());
     let (thread, account) = (said("thread_id")?, said("account_id")?);
     Some(format!("{thread}|{account}"))
-}
-
-/// What a reply calls an email in its thread by.
-fn called(email: &Row, message_id: Option<&str>) -> Option<String> {
-    let id = message_id.and_then(render::message_id_key)?;
-    Some(composite_key(&[&thread_key(email)?, id]))
 }
 
 /// The mailboxes each of `emails` is in.
@@ -259,27 +249,18 @@ impl Email {
         Ok(Output::nodes(nodes.collect::<anyhow::Result<Vec<_>>>()?))
     }
 
-    async fn named(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let email = email(unit, read).await?;
-        let row = called(&email, email.get("message_id")).map(|called| {
-            let node = render::identity(&self.source_id, &email).0.uuid;
-            MESSAGES
-                .row(unit)
-                .set("called", called)
-                .set("node_uuid", node)
-        });
-        Ok(Output::rows(row))
-    }
-
-    /// The email that `email` answers. A mailing list's copy and one's own of
-    /// one email share a `Message-ID`: either will do.
+    /// The email in its thread that `email` answers. A mailing list's copy and
+    /// one's own of one email share a `Message-ID`: either will do.
     async fn answered(&self, email: &Row, read: &Reader) -> anyhow::Result<Option<String>> {
-        let Some(called) = called(email, email.get("in_reply_to")) else {
+        let Some(answers) = email.get("in_reply_to") else {
             return Ok(None);
         };
-        let found = read.list(&MESSAGES, "called", &called).await?;
-        let other = found.iter().find(|m| m.key() != email.key());
-        Ok(other.and_then(|m| m.get("node_uuid")).map(String::from))
+        let found = read.list(&EMAILS, "message_id", answers).await?;
+        let others = found.iter().filter(|m| m.key() != email.key());
+        let other = others
+            .into_iter()
+            .find(|m| thread_key(m) == thread_key(email));
+        Ok(other.map(|m| render::identity(&self.source_id, m).0.uuid))
     }
 
     async fn message(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {

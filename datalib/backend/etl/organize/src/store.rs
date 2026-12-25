@@ -306,8 +306,8 @@ pub(crate) async fn diff(
         .map(|c| {
             format!(
                 "{} IS NOT {}",
-                quote_ident(&format!("from_{}", c.name)),
-                quote_ident(&format!("to_{}", c.name))
+                table.sql(c.name, "from_"),
+                table.sql(c.name, "to_")
             )
         })
         .collect();
@@ -326,10 +326,9 @@ pub(crate) async fn diff(
         out.extend(table.columns.iter().map(|c| match c.holds {
             _ if !held(&c) => "NULL".to_string(),
             Holds::Json | Holds::Blob => "NULL".to_string(),
-            Holds::Text => format!(
-                "CAST({} AS TEXT)",
-                quote_ident(&format!("{side}{}", c.name))
-            ),
+            Holds::Text | Holds::Value(..) => {
+                format!("CAST({} AS TEXT)", table.sql(c.name, side))
+            }
         }));
         out.join(", ")
     };
@@ -392,9 +391,12 @@ pub(crate) async fn owe_everything(
         if !own && (!there || lacks.column(table.name, column)) {
             continue;
         }
-        let by = match own && column != table.key {
-            true => format!("INDEXED BY {}", index_by(table, column)),
-            false => String::new(),
+        let by = match table.value(column) {
+            Some((_, Some(index))) => format!("INDEXED BY {}", quote_ident(index)),
+            _ if own && column != table.key => {
+                format!("INDEXED BY {}", index_by(table, column))
+            }
+            _ => String::new(),
         };
         let list = |select: &str, by: &str, order: &str| {
             // Audited: every name is a `Table` constant's or a key column's,
@@ -404,7 +406,7 @@ pub(crate) async fn owe_everything(
                 table.name,
                 format!(
                     "{select} CAST({0} AS TEXT) FROM {1} {by} WHERE {0} IS NOT NULL{order}",
-                    quote_ident(column),
+                    table.sql(column, ""),
                     quote_ident(table.name)
                 ),
             )
@@ -418,7 +420,7 @@ pub(crate) async fn owe_everything(
         let sql = match column == table.key {
             true => {
                 let mut raw = raw.acquire().await?;
-                let by = index_clause(&mut raw, table.name, column).await?;
+                let by = index_clause(&mut raw, table, column).await?;
                 let key = key_of(&mut raw, table.name).await?;
                 list("SELECT", &by, &format!(" ORDER BY {key}"))
             }

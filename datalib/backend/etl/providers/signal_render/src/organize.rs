@@ -4,10 +4,10 @@
 use anyhow::Context;
 use async_trait::async_trait;
 use datalib_etl::blob_cas::BlobBundle;
-use datalib_etl_chat_common::organize::{node_called, who, Who, MESSAGES, PEOPLE};
+use datalib_etl_chat_common::organize::{who, Who, PEOPLE};
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_contact_common::{directory_parts, people_node};
-use datalib_etl_organize::{Function, Known, NodeParts, Output, Reader, Source, Table, Units};
+use datalib_etl_organize::{Function, Known, NodeParts, Output, Reader, Row, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_signal::ingest::schema_raw::chat_item_attachment_id_recipe;
 use datalib_schema::problems::{Problem, Reason, Severity};
@@ -20,8 +20,6 @@ use crate::render::{self, PROVIDER, RENDER_VERSION, SOURCE_LABEL};
 
 static FUNCTIONS: &[Function] = &[
     Function::new("person", Units::Rows(&RECIPIENTS)).writes(&PEOPLE),
-    // What a quote finds its message by.
-    Function::new("called", Units::Rows(&CHAT_ITEMS)).writes(&MESSAGES),
     Function::new("message", Units::Rows(&CHAT_ITEMS)),
     Function::new("chat", Units::Values(&CHAT_ITEMS, "chat_id")),
     // The place every card is in.
@@ -55,7 +53,6 @@ impl Source for Signal {
     async fn build(&self, name: &str, unit: &str, read: &Reader) -> anyhow::Result<Output> {
         match name {
             "person" => self.person(unit, read).await,
-            "called" => self.called(unit, read).await,
             "message" => self.message(unit, read).await,
             "chat" => self.chat(unit, read).await,
             "people" => {
@@ -69,19 +66,16 @@ impl Source for Signal {
     }
 }
 
-/// The message `id`, where it says anything a transcript can show: not a
-/// call, a sticker, a change to the group or a deleted message.
-async fn shown(id: &str, read: &Reader) -> anyhow::Result<Option<Message>> {
-    let Some(row) = read.get(&CHAT_ITEMS, id).await? else {
-        return Ok(None);
-    };
-    let Some(payload) = read.json(&row, "payload") else {
+/// The message of `row`, where it says anything a transcript can show: not
+/// a call, a sticker, a change to the group or a deleted message.
+fn shown(row: &Row, read: &Reader) -> anyhow::Result<Option<Message>> {
+    let Some(payload) = read.json(row, "payload") else {
         return Ok(None);
     };
     let said = match decode(payload) {
         Ok(said) => said,
         Err(e) => {
-            read.report_unread(&CHAT_ITEMS, id, &format!("{e:#}"));
+            read.report_unread(&CHAT_ITEMS, row.key(), &format!("{e:#}"));
             return Ok(None);
         }
     };
@@ -95,12 +89,6 @@ async fn shown(id: &str, read: &Reader) -> anyhow::Result<Option<Message>> {
     let said = &message.said;
     let shows = said.text.is_some() || !said.attachments.is_empty();
     Ok(shows.then_some(message))
-}
-
-/// How a quote names the message it answers: Signal gives when that was
-/// sent, and its author by a number only the phone that wrote it knows.
-fn sent_at(chat_id: &str, date_sent: i64) -> String {
-    format!("{chat_id} {date_sent}")
 }
 
 impl Signal {
@@ -133,14 +121,22 @@ impl Signal {
         Ok(Output::rows(row))
     }
 
-    async fn called(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let row = shown(unit, read).await?.map(|m| {
+    /// The node of the message a quote answers: Signal gives when that was
+    /// sent, and its author by a number only the phone that wrote it knows.
+    /// None where two were sent then, which leaves no way to tell.
+    async fn quoted(&self, chat: &str, sent: i64, read: &Reader) -> anyhow::Result<Option<String>> {
+        let sent = format!("{chat} {sent}");
+        let mut one = None;
+        for row in read.list(&CHAT_ITEMS, "sent", &sent).await? {
+            let Some(m) = shown(&row, read)? else {
+                continue;
+            };
             let node = ids::message(&self.source_id, &m.chat_id, &m.author_id, m.date_sent);
-            let row = MESSAGES.row(unit);
-            row.set("called", sent_at(&m.chat_id, m.date_sent))
-                .set("node_uuid", node.uuid)
-        });
-        Ok(Output::rows(row))
+            if one.replace(node.uuid).is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(one)
     }
 
     /// The bytes of what the message carries, by file. One the blob store
@@ -162,7 +158,9 @@ impl Signal {
     }
 
     async fn message(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let Some(m) = shown(unit, read).await? else {
+        let row = read.get(&CHAT_ITEMS, unit).await?;
+        let row = row.context("a unit is a row that is there")?;
+        let Some(m) = shown(&row, read)? else {
             return Ok(Output::default());
         };
         if read.get(&CHATS, &m.chat_id).await?.is_none() {
@@ -190,7 +188,7 @@ impl Signal {
         let mut item = render::item(&self.source_id, &m, author, &mentioned, &names);
         item.unread = unread && !m.said.outgoing;
         if let Some(quoted) = m.said.quotes_sent {
-            item.reply_to = node_called(read, &sent_at(&m.chat_id, quoted)).await?;
+            item.reply_to = self.quoted(&m.chat_id, quoted, read).await?;
         }
         let chat = ids::chat(&self.source_id, &m.chat_id).uuid;
         let chat = InChat {

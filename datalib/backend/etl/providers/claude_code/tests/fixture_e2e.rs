@@ -430,7 +430,7 @@ async fn a_message_added_to_a_session_is_the_only_one_built() {
     let report = organized(&raw_path, &at, &store).await;
     let built = report.built.iter().filter(|(_, n)| *n > 0);
     let built: Vec<_> = built.copied().collect();
-    let own = ["placed", "session", "called", "record", "transcript"];
+    let own = ["placed", "session", "record", "transcript"];
     assert_eq!(built, own.map(|function| (function, 1)));
     assert!(page(&store, SESSION_2).contains("Earl Grey, hot. Again."));
 }

@@ -3,11 +3,11 @@
 
 use async_trait::async_trait;
 use datalib_etl::blob_cas::CasEdgeRow as _;
-use datalib_etl_chat_common::organize::{files_of, MESSAGES as SAID, PEOPLE};
+use datalib_etl_chat_common::organize::{files_of, PEOPLE};
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_contact_common::directory_parts;
 use datalib_etl_google_chat::ingest::schema_raw::GoogleChatAttachmentRow;
-use datalib_etl_organize::{Function, NodeParts, Output, Reader, Source, Table, Units};
+use datalib_etl_organize::{Function, NodeParts, Output, Reader, Row, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::processor::NodeName;
 use datalib_handle::Handle;
@@ -24,8 +24,6 @@ static FUNCTIONS: &[Function] = &[
         .and(Units::Rows(&USERS))
         .and(Units::Rows(&ACCOUNT))
         .writes(&PEOPLE),
-    // The message that starts each thread, for its replies to find.
-    Function::new("starter", Units::Rows(&MESSAGES)).writes(&SAID),
     Function::new("message", Units::Rows(&MESSAGES)),
     Function::new("space", Units::Values(&MESSAGES, "space")),
     // The place every card is in.
@@ -59,7 +57,6 @@ impl Source for GoogleChat {
     async fn build(&self, name: &str, unit: &str, read: &Reader) -> anyhow::Result<Output> {
         match name {
             "person" => whose(unit, read).await,
-            "starter" => self.starter(unit, read).await,
             "message" => self.message(unit, read).await,
             "space" => self.space(unit, read).await,
             "people" => self.people(),
@@ -116,36 +113,23 @@ async fn on_card(handle: &str, read: &Reader) -> anyhow::Result<Person> {
     Ok(all)
 }
 
-async fn message(key: &str, read: &Reader) -> anyhow::Result<Option<Message>> {
-    let row = read.get(&MESSAGES, key).await?;
-    let raw = row.and_then(|row| read.json(&row, "payload"));
-    raw.map(|raw| Message::of(key, raw)).transpose()
+fn message(row: &Row, read: &Reader) -> anyhow::Result<Option<Message>> {
+    let raw = read.json(row, "payload");
+    raw.map(|raw| Message::of(row.key(), raw)).transpose()
 }
 
 /// The first message of `thread` that is held.
 async fn starter_of(thread: &str, read: &Reader) -> anyhow::Result<Option<Message>> {
-    let found = read.list(&SAID, "called", thread).await?;
-    match found.first() {
-        Some(first) => message(first.key(), read).await,
-        None => Ok(None),
-    }
+    let found = read.list(&MESSAGES, "starts", thread).await?;
+    let first = found.first().map(|first| message(first, read));
+    Ok(first.transpose()?.flatten())
 }
 
 impl GoogleChat {
-    async fn starter(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let Some(m) = message(unit, read).await? else {
-            return Ok(Output::default());
-        };
-        let node = ids::message(&self.source_id, m.name(), m.created_ms()).uuid;
-        let row = m.starts().map(|thread| {
-            let row = SAID.row(unit).set("called", thread.to_string());
-            row.set("node_uuid", node)
-        });
-        Ok(Output::rows(row))
-    }
-
     async fn message(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let Some(m) = message(unit, read).await? else {
+        let row = read.get(&MESSAGES, unit).await?;
+        let m = row.map(|row| message(&row, read)).transpose()?;
+        let Some(m) = m.flatten() else {
             return Ok(Output::default());
         };
         let starter = match m.replies_in() {

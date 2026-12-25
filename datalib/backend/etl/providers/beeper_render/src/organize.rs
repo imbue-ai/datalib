@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use datalib_contact_schema::is_drawable_photo;
 use datalib_etl_beeper::ingest::MediaFileRow;
 use datalib_etl_chat_common::organize::{
-    files_of, who as person_called, Who, CHATS as PLACED, PEOPLE, REACTIONS as REACTED,
+    files_of, who as person_called, Who, CHATS as PLACED, PEOPLE,
 };
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_chat_common::types::{NamedPerson, NormalizedReaction, OrphanReactions};
@@ -33,12 +33,10 @@ static FUNCTIONS: &[Function] = &[
     // Everyone, as each room that is shown has them: one person's handle in
     // a Slack room is another than elsewhere.
     Function::new("person", Units::Rows(&PARTICIPANTS)).writes(&PEOPLE),
-    // The message an event reacts to is only in its JSON.
-    Function::new("reacted", Units::Rows(&EVENTS)).writes(&REACTED),
     Function::new("message", Units::Rows(&EVENTS)),
     // What stands for a message the store lacks and someone reacted to.
     Function::new("absent", Units::Values(&REACTIONS, "eventID"))
-        .and(Units::Values(&REACTED, "on_message")),
+        .and(Units::Values(&EVENTS, "reacts_to")),
     Function::new("room", Units::Rows(&PLACED)),
     // The accounts on a network, which are named to be told apart.
     Function::new("accounts", Units::Values(&PLACED, "place_in")),
@@ -89,18 +87,6 @@ impl Source for Beeper {
         match name {
             "placed" => self.placed(unit, read).await,
             "person" => person(unit, read).await,
-            "reacted" => {
-                let event = event(unit, read).await?;
-                let on = is_reaction(&event).then(|| {
-                    let said = read.json(&event, "message").unwrap_or_default();
-                    let on = str_at(&said, "/extra/partialReactionContent/relatedEventID");
-                    // One that does not say is on no message there is.
-                    on.unwrap_or_else(|| unit.to_string())
-                });
-                Ok(Output::rows(
-                    on.map(|on| REACTED.row(unit).set("on_message", on)),
-                ))
-            }
             "message" => self.message(unit, read).await,
             "absent" => self.absent(unit, read).await,
             "room" => self.room(unit, read).await,
@@ -114,11 +100,6 @@ impl Source for Beeper {
             other => anyhow::bail!("no function {other}"),
         }
     }
-}
-
-async fn event(unit: &str, read: &Reader) -> anyhow::Result<Row> {
-    let row = read.get(&EVENTS, unit).await?;
-    row.context("a unit is a row that is there")
 }
 
 /// Where a room is, for a room that is shown.
@@ -217,7 +198,8 @@ impl Beeper {
     }
 
     async fn message(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let event = event(unit, read).await?;
+        let event = read.get(&EVENTS, unit).await?;
+        let event = event.context("a unit is a row that is there")?;
         if is_reaction(&event) {
             return Ok(Output::default());
         }
@@ -272,8 +254,7 @@ impl Beeper {
             let emoji = row.get("description").map(String::from);
             keep(&row, id, emoji, who(&row, "senderID", read).await?)?;
         }
-        for reacted in read.list(&REACTED, "on_message", on).await? {
-            let row = event(reacted.key(), read).await?;
+        for row in read.list(&EVENTS, "reacts_to", on).await? {
             let said = read.json(&row, "message").unwrap_or_default();
             let emoji = str_at(&said, "/action/reactionKey");
             keep(

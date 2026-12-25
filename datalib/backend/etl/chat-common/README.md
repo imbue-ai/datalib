@@ -13,15 +13,13 @@ its messages add up to.
 A message names other things by their raw ids: its author, the chat it is
 in, the message it answers. Where the raw store can say what those are, the
 message asks it. Where it can't, because the answer has to be worked out,
-a function before it writes the answer down in one of four tables, the
+a function before it writes the answer down in one of two tables, the
 same in every source ([`organize.rs`](src/organize.rs)):
 
 | table | one row for each | holds |
 |---|---|---|
 | `organize_people` | person a raw row names | their `handle`, or a `name` for one with no handle |
 | `organize_chats` | conversation | what names it in every copy of the store, and the place it is in |
-| `organize_messages` | message that is shown | what other messages call it, and its node |
-| `organize_reactions` | reaction that is a raw row of its own | the message it is on |
 
 A source has only the ones it needs. A table no other source would have
 (Facebook's versions of an edited post) is declared in that source, with

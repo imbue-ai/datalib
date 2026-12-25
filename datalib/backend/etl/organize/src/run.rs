@@ -553,11 +553,12 @@ impl Run<'_> {
                 continue;
             };
             for column in *used {
-                if has.contains_key(column.name) {
+                let mut from = column.raw().into_iter();
+                let Some(missing) = from.find(|c| !has.contains_key(*c)) else {
                     continue;
-                }
+                };
                 if !column.optional {
-                    bail!("the raw store's {name} has no column {}", column.name);
+                    bail!("the raw store's {name} has no column {missing}");
                 }
                 lacks.columns.insert((name, column.name));
             }

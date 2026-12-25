@@ -1890,6 +1890,53 @@ mod plans {
         );
     }
 
+    /// Through edits, commits and a merge, an expression index holds what
+    /// the rows say. A row its expression fails on is refused, so one over
+    /// JSON asks `json_valid` first, and leaves out what will not parse.
+    #[tokio::test]
+    async fn an_expression_index_follows_its_rows_and_can_refuse_one() {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        const BARE: &str = "payload ->> '$.g'";
+        const GUARDED: &str = "CASE WHEN json_valid(payload, 10) THEN payload ->> '$.g' END";
+        for (table, value) in [("bare", BARE), ("guarded", GUARDED)] {
+            ok(
+                &mut w,
+                &format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, payload BLOB)"),
+            )
+            .await;
+            let index = format!("CREATE INDEX {table}_by_g ON {table} ({value})");
+            ok(&mut w, &index).await;
+        }
+        let torn = |table: &str| format!("INSERT INTO {table} VALUES ('torn', 'not json')");
+        err_contains(exec(&mut w, &torn("bare")).await, "malformed JSON");
+        ok(&mut w, &torn("guarded")).await;
+        let says = |id: &str, g: &str| {
+            format!("INSERT INTO guarded VALUES ('{id}', jsonb('{{\"g\": \"{g}\"}}'))")
+        };
+        for (id, g) in [("a", "bridge"), ("b", "bridge"), ("c", "bridge")] {
+            ok(&mut w, &says(id, g)).await;
+        }
+        commit(&mut w, "rows").await;
+        ok(&mut w, "SELECT dolt_checkout('-b', 'side')").await;
+        ok(&mut w, &says("d", "bridge")).await;
+        commit(&mut w, "one more").await;
+        ok(&mut w, "SELECT dolt_checkout('main')").await;
+        ok(
+            &mut w,
+            "UPDATE guarded SET payload = jsonb('{\"g\": \"sickbay\"}') WHERE id = 'a'",
+        )
+        .await;
+        ok(&mut w, "DELETE FROM guarded WHERE id = 'b'").await;
+        commit(&mut w, "one moved, one gone").await;
+        ok(&mut w, "SELECT dolt_merge('side')").await;
+        let on_the_bridge =
+            format!("SELECT id FROM guarded INDEXED BY guarded_by_g WHERE {GUARDED} = 'bridge'");
+        assert_eq!(texts(&mut w, &on_the_bridge).await, ["c", "d"]);
+        let p = plan(&mut w, &on_the_bridge).await;
+        assert!(p.contains("guarded_by_g (<expr>=?)"), "{p}");
+    }
+
     #[tokio::test]
     async fn dbstat_is_not_supported() {
         let (s, _) = store_with_rows().await;

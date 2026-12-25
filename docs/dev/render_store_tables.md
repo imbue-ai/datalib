@@ -11,8 +11,8 @@ nodes, as its render step wrote them.
 says how it is written, and [doltlite](doltlite.md) how to open it.
 
 A source may have a few more tables, holding what its nodes look up in one
-another. A chat source has some of `organize_messages`, `organize_people`
-and `organize_chats`, whose columns are described in `chat-common`'s
+another. A chat source has one or both of `organize_people` and
+`organize_chats`, whose columns are described in `chat-common`'s
 `organize.rs`; Calendar has `organize_events`, described in
 `calendar_render`'s.
 

@@ -85,10 +85,19 @@ class Transcript:
         self.last_uuid = rec_uuid
         return rec
 
+    def _caller(self, tool_use_id: str) -> str:
+        for rec in self.lines:
+            if isinstance(rec, dict) and rec["type"] == "assistant":
+                if any(b.get("id") == tool_use_id for b in rec["message"]["content"]):
+                    return rec["uuid"]
+        raise ValueError(f"no record calls {tool_use_id}")
+
     def user(self, content, **extra) -> dict:
         rec = self._base("user")
         rec["message"] = {"role": "user", "content": content}
         rec.update(extra)
+        if isinstance(content, list) and "tool_use_id" in content[0]:
+            rec["sourceToolAssistantUUID"] = self._caller(content[0]["tool_use_id"])
         self.lines.append(rec)
         return rec
 

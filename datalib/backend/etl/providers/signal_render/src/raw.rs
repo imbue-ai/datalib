@@ -1,8 +1,9 @@
 //! The raw rows a render reads, and what it takes from each.
 
 use anyhow::Result;
-use datalib_etl_organize::{json, text, Table};
+use datalib_etl_organize::{json, text, value, Table};
 use datalib_etl_signal::ingest::keys;
+use datalib_etl_signal::ingest::schema_raw::CHAT_ITEMS_BY_SENT;
 use datalib_handle::Handle;
 use datalib_signal_backup::backup;
 use serde_json::Value;
@@ -24,6 +25,7 @@ pub static CHAT_ITEMS: Table = Table {
         text("chat_id"),
         text("author_id"),
         text("date_sent"),
+        value("sent", &CHAT_ITEMS_BY_SENT),
         json("payload"),
     ],
 };

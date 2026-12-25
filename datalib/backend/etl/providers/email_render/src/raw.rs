@@ -1,7 +1,9 @@
 //! The raw tables the functions read. What each holds is
 //! `email/src/ingest/schema_raw.rs`.
 
-use datalib_etl_organize::{text, Table};
+use datalib_etl_email::first_message_id;
+use datalib_etl_email::ingest::schema_raw::EMAILS_BY_MESSAGE_ID;
+use datalib_etl_organize::{text, value, worked_out, Table};
 
 pub static ACCOUNTS: Table = Table {
     name: "accounts",
@@ -25,8 +27,8 @@ pub static EMAILS: Table = Table {
     columns: &[
         text("account_id"),
         text("thread_id"),
-        text("message_id"),
-        text("in_reply_to"),
+        value("message_id", &EMAILS_BY_MESSAGE_ID),
+        worked_out("in_reply_to", first_message_id!("in_reply_to")),
         text("received_at"),
         text("sent_at"),
         text("subject"),

@@ -7,13 +7,12 @@ message.
 
 ## Incrementality
 
-[`organize.rs`](src/organize.rs) is six functions, run by
+[`organize.rs`](src/organize.rs) is five functions, run by
 [`etl/organize`](/datalib/backend/etl/organize/README.md):
 
 | function | once for each | makes |
 |---|---|---|
 | `person` | `user` in `members`, row of `users`, row of `account` | a row of `organize_people`: whose card is theirs |
-| `starter` | row of `messages` | a row of `organize_messages`, for the first message of a thread |
 | `message` | row of `messages` | the message and its reactions |
 | `space` | `space` in `messages` | the document's own node |
 | `people` | one | the place every card is in |

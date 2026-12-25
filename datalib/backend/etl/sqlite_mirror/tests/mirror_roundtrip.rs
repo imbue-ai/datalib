@@ -9,7 +9,8 @@ use sqlx::Row;
 
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::progress::Progress;
-use datalib_etl_sqlite_mirror::{mirror, MirrorIndex, MirrorOptions, MirrorStats, SnapshotBy};
+use datalib_etl::raw_index::RawIndex;
+use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats, SnapshotBy};
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
 /// What `lightroom`'s `skip_xmp` expands to; spelled out here so the
@@ -257,12 +258,11 @@ async fn indexes_and_triggers_are_not_mirrored() -> Result<()> {
     Ok(())
 }
 
-const BY_FILE_FORMAT: MirrorIndex = MirrorIndex {
-    name: "adobe_images_by_file_format",
-    table: "Adobe_images",
-    columns: &["fileFormat"],
-    unique: false,
-};
+const BY_FILE_FORMAT: RawIndex = RawIndex::new(
+    "adobe_images_by_file_format",
+    "Adobe_images",
+    "{fileFormat}",
+);
 
 /// An index a provider names is made on its table, and made again by
 /// the next run, which refills the table; a read by its column uses it.

@@ -7,6 +7,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
+use datalib_etl::doltlite_raw::quote_ident;
+use datalib_etl::raw_index::{self, RawIndex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holds {
@@ -14,6 +16,9 @@ pub(crate) enum Holds {
     Json,
     /// Bytes, as text in hex.
     Blob,
+    /// What SQL over the row's columns comes to, as a [`RawIndex`] writes
+    /// it, and the index that is on it.
+    Value(&'static str, Option<&'static str>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +56,14 @@ impl Column {
             ..self
         }
     }
+
+    /// The raw columns it is read from.
+    pub(crate) fn raw(&self) -> Vec<&'static str> {
+        match self.holds {
+            Holds::Value(value, _) => raw_index::columns(value).collect(),
+            Holds::Text | Holds::Json | Holds::Blob => vec![self.name],
+        }
+    }
 }
 
 pub const fn text(name: &'static str) -> Column {
@@ -64,6 +77,18 @@ pub const fn json(name: &'static str) -> Column {
 /// Of a raw table: read with [`Row::bytes`].
 pub const fn blob(name: &'static str) -> Column {
     Column::new(name, Holds::Blob)
+}
+
+/// Of a raw table: what `index` is on, called `name` here, so that rows can
+/// be listed by it.
+pub const fn value(name: &'static str, index: &'static RawIndex) -> Column {
+    Column::new(name, Holds::Value(index.on, Some(index.name)))
+}
+
+/// Of a raw table: what `value`, written as a [`RawIndex`]'s `on`, comes to.
+/// With no index, rows cannot be listed by it.
+pub const fn worked_out(name: &'static str, value: &'static str) -> Column {
+    Column::new(name, Holds::Value(value, None))
 }
 
 /// A table, the column that names its rows, and the other columns this
@@ -84,6 +109,24 @@ pub struct Table {
 impl Table {
     pub(crate) fn position(&self, column: &str) -> Option<usize> {
         self.columns.iter().position(|c| c.name == column)
+    }
+
+    /// The SQL of a column that is a value worked out from others, and its
+    /// index.
+    pub(crate) fn value(&self, column: &str) -> Option<(&'static str, Option<&'static str>)> {
+        match self.columns[self.position(column)?].holds {
+            Holds::Value(value, index) => Some((value, index)),
+            Holds::Text | Holds::Json | Holds::Blob => None,
+        }
+    }
+
+    /// The SQL of `column`, in a table that has this one's columns behind
+    /// `prefix`.
+    pub(crate) fn sql(&self, column: &str, prefix: &str) -> String {
+        match self.value(column) {
+            Some((value, _)) => format!("({})", raw_index::sql(value, prefix)),
+            None => quote_ident(&format!("{prefix}{column}")),
+        }
     }
 
     /// A row of this table to write, every column null.

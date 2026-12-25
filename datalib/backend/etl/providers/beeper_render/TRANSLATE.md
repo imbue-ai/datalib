@@ -78,7 +78,6 @@ row it read changes.
 | --- | --- | --- |
 | `placed` | room an event is in | its `organize_chats` row: its account and network |
 | `person` | person of `participants` | an `organize_people` row for each room they are in: their handle there, or their name where they have none |
-| `reacted` | `mx_room_messages` row | for a `REACTION`, its `organize_reactions` row, by which the message it is on finds it |
 | `message` | `mx_room_messages` row | the message, with its attachments and the reactions on it |
 | `absent` | message a reaction is on | for one the store lacks, the node that stands for it |
 | `room` | row of `organize_chats` | the room, with what its messages add up to |

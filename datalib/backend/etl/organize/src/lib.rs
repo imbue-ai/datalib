@@ -13,7 +13,7 @@ mod table;
 pub use reader::{Known, Reader};
 pub use run::{Batch, Limits, Observer, Report, Run};
 pub use store::shape_hash;
-pub use table::{blob, json, text, Column, Row, Table};
+pub use table::{blob, json, text, value, worked_out, Column, Row, Table};
 
 use async_trait::async_trait;
 pub use datalib_etl_render::node_parts::NodeParts;

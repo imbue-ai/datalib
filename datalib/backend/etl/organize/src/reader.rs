@@ -655,7 +655,7 @@ impl<'a> Answers<'a> {
                     "SELECT v.value FROM json_each(?) v \
                       WHERE EXISTS (SELECT 1 FROM {} {through} WHERE {} = v.value)",
                     quote_ident(table.name),
-                    quote_ident(column)
+                    table.sql(column, "")
                 ),
             )
             .query_scalar()
@@ -809,7 +809,7 @@ impl<'a> Answers<'a> {
         if let Some(found) = self.indexes.get(&(table.name, column)) {
             return Ok(found.clone());
         }
-        let clause = index_clause(conn, table.name, column).await?;
+        let clause = index_clause(conn, table, column).await?;
         self.indexes.insert((table.name, column), clause.clone());
         Ok(clause)
     }
@@ -819,9 +819,14 @@ impl<'a> Answers<'a> {
 /// leads its key.
 pub(crate) async fn index_clause(
     conn: &mut SqliteConnection,
-    table: &str,
+    table: &Table,
     column: &str,
 ) -> Result<String> {
+    if let Some((_, index)) = table.value(column) {
+        let index = index.with_context(|| format!("{}'s {column} has no index", table.name))?;
+        return Ok(format!("INDEXED BY {}", quote_ident(index)));
+    }
+    let table = table.name;
     let leads_key: bool = sql!(
         "etl.organize.check_key_starts_with",
         "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE pk = 1 AND name = ?2)"
@@ -863,7 +868,7 @@ pub(crate) fn row_columns(table: &Table, prefix: &str, lacks: &Lacks) -> String 
             out.push("NULL".to_string());
             continue;
         }
-        let name = quote_ident(&format!("{prefix}{}", c.name));
+        let name = table.sql(c.name, prefix);
         out.push(match c.holds {
             // One that is not JSON is that row's problem, not the query's:
             // it is handed over as something that will not parse either.
@@ -872,7 +877,7 @@ pub(crate) fn row_columns(table: &Table, prefix: &str, lacks: &Lacks) -> String 
                  WHEN typeof({name}) = 'text' THEN {name} \
                  ELSE 'not JSON: ' || hex(substr({name}, 1, 100)) END"
             ),
-            Holds::Text => format!("CAST({name} AS TEXT)"),
+            Holds::Text | Holds::Value(..) => format!("CAST({name} AS TEXT)"),
             // `hex` of a null is an empty text.
             Holds::Blob => format!("CASE WHEN {name} IS NOT NULL THEN hex({name}) END"),
         });
@@ -977,7 +982,7 @@ async fn rows(
         c => format!(
             "(SELECT value AS organize_asked FROM json_each(?)) \
              CROSS JOIN {name} {through} ON {} = organize_asked",
-            quote_ident(c)
+            table.sql(c, "")
         ),
     };
     // Audited: every name is one a `Table` constant or the store's own

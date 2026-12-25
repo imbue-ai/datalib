@@ -2,7 +2,8 @@
 //! column each is read by. A room, a person and an event are named by their
 //! Matrix ids.
 
-use datalib_etl_organize::{json, text, Table};
+use datalib_etl_beeper::ingest::EVENTS_BY_REACTED_TO;
+use datalib_etl_organize::{json, text, value, Table};
 
 pub static THREADS: Table = Table {
     name: "threads",
@@ -42,6 +43,7 @@ pub static EVENTS: Table = Table {
         text("hsOrder"),
         text("inReplyToID"),
         text("text_content"),
+        value("reacts_to", &EVENTS_BY_REACTED_TO),
         json("message"),
     ],
 };

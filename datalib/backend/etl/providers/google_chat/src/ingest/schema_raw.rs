@@ -10,6 +10,7 @@ use datalib_etl::account::AccountRow;
 pub use datalib_etl::account::TABLE as ACCOUNT;
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_etl_web::history_walk;
 use datalib_sql::{sql_id, Sql};
@@ -82,6 +83,13 @@ pub const MESSAGES_BY_SPACE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_space ON messages(space, id)";
 pub const MESSAGES_BY_NAME_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_name ON messages(name)";
+/// The message that starts each thread, by the thread, for its replies to
+/// find.
+pub const MESSAGES_BY_THREAD_STARTED: RawIndex = RawIndex::new(
+    "messages_by_thread_started",
+    MESSAGES,
+    "CASE WHEN {payload->$.threadReply} IS NOT 1 THEN {payload->$.thread.name} END",
+);
 /// The edges with no bytes, and no others: a page's are found by its
 /// messages, and every one is a walk of what is owed alone.
 pub const ATTACHMENTS_OWED_INDEX_DDL: &str =
@@ -220,6 +228,7 @@ pub fn full_ddl() -> Vec<String> {
         UserRow::ddl(),
         MessageRow::ddl(),
         MESSAGES_BY_SPACE_INDEX_DDL.to_string(),
+        MESSAGES_BY_THREAD_STARTED.create_sql(),
         MESSAGES_BY_NAME_INDEX_DDL.to_string(),
         datalib_etl_web::coverage::DDL.to_string(),
     ];

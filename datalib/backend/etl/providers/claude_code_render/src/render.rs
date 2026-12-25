@@ -1,8 +1,6 @@
 //! What each record of a transcript says, as the page shows it: what was
 //! said, and each tool call and result folded into a collapsed block.
 
-use std::collections::HashMap;
-
 use datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE;
 use datalib_etl_agent_sessions_render::{
     clamp, details, harness_details, item, json_block, str_of, thinking, with_images as attach,
@@ -45,7 +43,7 @@ pub fn profile() -> RenderProfile {
 }
 
 /// One record of a transcript, and all that its nodes are made from but
-/// the names of the tools it answers.
+/// the record whose calls it answers.
 pub struct Record<'a> {
     pub source_id: &'a str,
     pub uuid: &'a str,
@@ -57,17 +55,10 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    /// The ids of the calls it holds the results of.
-    pub fn answers(&self) -> impl Iterator<Item = &'a str> {
-        let results = blocks_of(self.raw).iter();
-        let results = results.filter(|b| is_a(b, "tool_result"));
-        results.filter_map(|b| str_of(b, "tool_use_id"))
-    }
-
-    /// Its items; `tools` names the tool of each call it answers.
-    pub fn items(&self, tools: &HashMap<&str, String>) -> Vec<NormalizedChatItem> {
+    /// Its items; `caller` is the record that made the calls it answers.
+    pub fn items(&self, caller: Option<&Value>) -> Vec<NormalizedChatItem> {
         match str_of(self.raw, "type") {
-            Some("user") => self.by_user(tools),
+            Some("user") => self.by_user(caller),
             Some("assistant") => self.by_model(),
             Some("system") => self.by_system().into_iter().collect(),
             _ => Vec::new(),
@@ -83,7 +74,7 @@ impl<'a> Record<'a> {
         ids::tool_use(self.source_id, self.uuid, call, self.nth_ms(n))
     }
 
-    fn by_user(&self, tools: &HashMap<&str, String>) -> Vec<NormalizedChatItem> {
+    fn by_user(&self, caller: Option<&Value>) -> Vec<NormalizedChatItem> {
         let mut out = Vec::new();
         for b in blocks_of(self.raw)
             .iter()
@@ -91,7 +82,8 @@ impl<'a> Record<'a> {
         {
             let call = str_of(b, "tool_use_id").unwrap_or("");
             let ms = self.nth_ms(out.len());
-            let name = tools.get(call).map_or("tool", String::as_str);
+            let name = caller.and_then(|by| tool_called(by, call));
+            let name = name.unwrap_or("tool");
             let failed = b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
             let error = if failed { " (error)" } else { "" };
             let text = tool_result_text(b.get("content"));
@@ -236,13 +228,11 @@ impl<'a> Record<'a> {
     }
 }
 
-/// Each tool call a record makes that a result can name: which block it is,
-/// its id and the tool's name.
-pub fn calls(raw: &Value) -> impl Iterator<Item = (usize, &str, Option<&str>)> {
-    let calls = blocks_of(raw).iter().enumerate();
-    calls
-        .filter(|(_, b)| is_a(b, "tool_use"))
-        .filter_map(|(n, b)| Some((n, str_of(b, "id")?, str_of(b, "name"))))
+/// The name of the tool that `record` calls in its block `call`.
+fn tool_called<'a>(record: &'a Value, call: &str) -> Option<&'a str> {
+    let calls = blocks_of(record).iter().filter(|b| is_a(b, "tool_use"));
+    let mut calls = calls.filter(|b| str_of(b, "id") == Some(call));
+    str_of(calls.next()?, "name")
 }
 
 fn is_a(block: &Value, kind: &str) -> bool {
@@ -372,7 +362,7 @@ mod tests {
     use datalib_schema::kinds::Kind;
     use serde_json::json;
 
-    /// The items of one record, whose results are all of a tool `tool`.
+    /// The items of one record, which answers the call `t1` of `tool`.
     fn items(raw: Value, tool: &str) -> Vec<NormalizedChatItem> {
         let record = Record {
             source_id: "cc",
@@ -381,8 +371,8 @@ mod tests {
             at_ms: Some(12_443_000_000_000),
             max_bytes: 1024,
         };
-        let tools = record.answers().map(|call| (call, tool.to_string()));
-        record.items(&tools.collect())
+        let call = json!({"type": "tool_use", "id": "t1", "name": tool});
+        record.items(Some(&json!({"message": {"content": [call]}})))
     }
 
     fn said(items: &[NormalizedChatItem]) -> Vec<(&'static str, &str, String)> {

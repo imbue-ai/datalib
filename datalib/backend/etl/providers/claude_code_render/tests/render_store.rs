@@ -80,7 +80,7 @@ fn call(tool: &str) -> Value {
 
 fn result() -> Value {
     let results = json!([{"type": "tool_result", "tool_use_id": "t1", "content": "nominal"}]);
-    json!({"type": "user", "message": {"content": results}})
+    json!({"type": "user", "message": {"content": results}, "sourceToolAssistantUUID": "r2"})
 }
 
 fn page(world: &World<ClaudeCode>, transcript: &str) -> String {

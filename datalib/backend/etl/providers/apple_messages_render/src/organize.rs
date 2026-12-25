@@ -4,8 +4,7 @@
 use anyhow::Context;
 use async_trait::async_trait;
 use datalib_etl::blob_cas::BlobBundle;
-use datalib_etl_chat_common::organize::REACTIONS;
-use datalib_etl_chat_common::organize::{node_called, CHATS as PLACED, MESSAGES as CALLED};
+use datalib_etl_chat_common::organize::CHATS as PLACED;
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_chat_common::types::NormalizedReaction;
 use datalib_etl_organize::{Function, Output, Reader, Row, Source, Table, Units};
@@ -18,9 +17,6 @@ use crate::render::{self, Who, RENDER_VERSION};
 static FUNCTIONS: &[Function] = &[
     // A chat's node is minted from its guid, and a message has its rowid.
     Function::new("placed", Units::Rows(&CHATS)).writes(&PLACED),
-    // What an inline reply finds the message it answers by.
-    Function::new("called", Units::Rows(&MESSAGES)).writes(&CALLED),
-    Function::new("tapback", Units::Rows(&MESSAGES)).writes(&REACTIONS),
     Function::new("message", Units::Rows(&MESSAGES)),
     Function::new("chat", Units::Rows(&CHATS)),
 ];
@@ -57,22 +53,6 @@ impl Source for AppleMessages {
                 let row = PLACED.row(unit).set("called", guid.to_string());
                 Ok(Output::rows([row]))
             }
-            "called" => {
-                let (m, chat) = placed(unit, read).await?;
-                let shown = chat.filter(|_| m.tapback.is_none());
-                Ok(Output::rows(shown.map(|chat| {
-                    let node = render::message_id(&self.source_id, &m);
-                    let row = CALLED.row(unit).set("node_uuid", node.uuid);
-                    row.set("called", in_chat(&chat, &m.guid))
-                })))
-            }
-            "tapback" => {
-                let (m, chat) = placed(unit, read).await?;
-                let on = chat.zip(m.tapback).map(|(c, t)| in_chat(&c, &t.on));
-                Ok(Output::rows(
-                    on.map(|on| REACTIONS.row(unit).set("on_message", on)),
-                ))
-            }
             "message" => self.message(unit, read).await,
             "chat" => self.chat(unit, read).await,
             other => anyhow::bail!("no function {other}"),
@@ -80,25 +60,27 @@ impl Source for AppleMessages {
     }
 }
 
-/// How `organize_messages` has the message `guid` of `chat`.
-fn in_chat(chat: &Row, guid: &str) -> String {
-    format!("{} {guid}", chat.key())
-}
-
-/// The message `rowid`, and the chat it is in. A damaged database may put
+/// The message of `row`, and the chat it is in. A damaged database may put
 /// it in several, and it is in the last, so that no node is in two.
-async fn placed(rowid: &str, read: &Reader) -> anyhow::Result<(Message, Option<Row>)> {
-    let row = read.get(&MESSAGES, rowid).await?;
-    let m = Message::read(&row.context("a unit is a row that is there")?)?;
-    for chat in named_in(&read.list(&IN_CHATS, IN_CHATS.key, rowid).await?, "chat_id")?
-        .iter()
-        .rev()
-    {
+async fn placed(row: &Row, read: &Reader) -> anyhow::Result<(Message, Option<Row>)> {
+    let m = Message::read(row)?;
+    let chats = read.list(&IN_CHATS, IN_CHATS.key, row.key()).await?;
+    for chat in named_in(&chats, "chat_id")?.iter().rev() {
         if let Some(chat) = read.get(&PLACED, &chat.to_string()).await? {
             return Ok((m, Some(chat)));
         }
     }
     Ok((m, None))
+}
+
+/// Those of `chat` that rows of `message` hold.
+async fn of_chat(rows: Vec<Row>, chat: &Row, read: &Reader) -> anyhow::Result<Vec<Message>> {
+    let mut out = Vec::new();
+    for row in &rows {
+        let (m, of) = placed(row, read).await?;
+        out.extend(of.filter(|of| of.key() == chat.key()).map(|_| m));
+    }
+    Ok(out)
 }
 
 /// The rowids `column` of a join table's `rows` name, in order.
@@ -130,19 +112,18 @@ async fn sender(m: &Message, chat: &Row, read: &Reader) -> anyhow::Result<Who> {
 }
 
 impl AppleMessages {
-    /// The tapbacks on the message `called` this.
+    /// The tapbacks on the message `guid` of `chat`.
     async fn tapbacks(
         &self,
-        called: &str,
+        chat: &Row,
+        guid: &str,
         read: &Reader,
     ) -> anyhow::Result<Vec<NormalizedReaction>> {
         let mut said = Vec::new();
-        for on in read.list(&REACTIONS, "on_message", called).await? {
-            let (m, chat) = placed(on.key(), read).await?;
-            let (Some(tapback), Some(chat)) = (&m.tapback, chat) else {
-                continue;
-            };
-            let who = sender(&m, &chat, read).await?;
+        let on_it = read.list(&MESSAGES, "tapback_on", guid).await?;
+        for m in of_chat(on_it, chat, read).await? {
+            let tapback = m.tapback.as_ref().context("only a tapback is on one")?;
+            let who = sender(&m, chat, read).await?;
             let reaction = render::reaction(&self.source_id, &m, tapback, &who);
             said.push(((m.date, m.rowid), (tapback.withdrawn, reaction)));
         }
@@ -151,7 +132,9 @@ impl AppleMessages {
     }
 
     async fn message(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let (m, chat) = placed(unit, read).await?;
+        let row = read.get(&MESSAGES, unit).await?;
+        let row = row.context("a unit is a row that is there")?;
+        let (m, chat) = placed(&row, read).await?;
         let Some(chat) = chat else {
             let named = read.list(&IN_CHATS, IN_CHATS.key, unit).await?;
             let why = match named_in(&named, "chat_id")?.last() {
@@ -177,9 +160,12 @@ impl AppleMessages {
         let other = m.event.as_ref().and_then(|e| e.other.as_ref());
         let other = handle(other, read).await?;
         let mut item = render::item(&self.source_id, &m, &who, other.as_deref(), attachments);
-        item.reactions = self.tapbacks(&in_chat(&chat, &m.guid), read).await?;
+        item.reactions = self.tapbacks(&chat, &m.guid, read).await?;
         if let Some(first) = &m.thread_of {
-            item.reply_to = node_called(read, &in_chat(&chat, first)).await?;
+            let found = read.list(&MESSAGES, "guid", first).await?;
+            let found = of_chat(found, &chat, read).await?;
+            let shown = found.iter().find(|first| first.tapback.is_none());
+            item.reply_to = shown.map(|first| render::message_id(&self.source_id, first).uuid);
         }
         let guid = chat.get("called").context("a chat with no guid")?;
         let document = render::chat_id(&self.source_id, guid).uuid;
