@@ -865,12 +865,18 @@ fn source_ids(checked: &datalib_step_graph::config_check::ConfigCheck) -> Vec<St
 }
 
 /// The applet id that serves the grid, search and the document view.
-const UNIFIED_GRID_AND_SEARCH_INDEX_APPLET: &str = "unified_grid_and_search_index";
+pub(crate) const UNIFIED_GRID_AND_SEARCH_INDEX_APPLET: &str = "unified_grid_and_search_index";
 /// The contacts app's applet id: its mount prefix, and the row whose
 /// Browse opens its table.
 pub(crate) const CONTACTS_APPLET: &str = "datalib_contacts";
 /// The Annotations app, whose rows (labels and what is said) are its own.
 pub(crate) const ANNOTATIONS_APPLET: &str = "datalib_annotations";
+
+fn has_index(cfg: &datalib_config::DagConfig) -> bool {
+    cfg.applets
+        .iter()
+        .any(|a| a.id == UNIFIED_GRID_AND_SEARCH_INDEX_APPLET)
+}
 
 fn configured_source_count(ids: &[String]) -> usize {
     let prefix = format!(
@@ -902,14 +908,16 @@ pub struct ConfigResponse {
     /// renders — inline in the editor by `span`, and per-row in the
     /// pipeline table by the entry's `id`.
     pub diagnostics: Vec<datalib_config::Diagnostic>,
-    /// Whether the app can serve its own views at all. False in three
-    /// cases: the file is not a config, or it declares no usable
-    /// `unified_grid_and_search_index` applet — one screen for both, because they have
-    /// one consequence: that applet serves the grid, search and the
-    /// document view, so without it every view is a 502 — or the root
-    /// was written by a newer datalib (`newer_root` says which stores),
-    /// which gets a screen of its own because there is nothing to edit.
+    /// Whether the app can open on this root at all. False when the file
+    /// is not a config, or when the root was written by a newer datalib
+    /// (`newer_root` says which stores), which gets a screen of its own
+    /// because there is nothing to edit.
     pub app_ready: bool,
+    /// Whether the config declares a usable `unified_grid_and_search_index`
+    /// applet, which serves the Library tree, search and documents. Without
+    /// it the app opens all the same, on what this server answers itself:
+    /// the sources, their syncs, the logs and the config.
+    pub has_index: bool,
     /// Set when this build must not touch the root: the stores a newer
     /// line of datalib wrote, and both versions. The UI shows these
     /// instead of the app.
@@ -994,6 +1002,7 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
     // case and the one the UI acts on.
     let checked = load_dag_config(&path).ok();
     let newer_root = NewerRoot::from_refusals(&s.root, &s.newer_root);
+    let has_index = checked.as_ref().is_some_and(|c| has_index(&c.cfg));
     let (parsed_ok, error, source_count, diagnostics, app_ready) = match &checked {
         Some(c) => (
             !c.is_fatal(),
@@ -1003,12 +1012,7 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
                 .map(|d| d.describe()),
             configured_source_count(&source_ids(c)),
             c.diagnostics.clone(),
-            !c.is_fatal()
-                && c.cfg
-                    .applets
-                    .iter()
-                    .any(|a| a.id == UNIFIED_GRID_AND_SEARCH_INDEX_APPLET)
-                && newer_root.is_none(),
+            !c.is_fatal() && newer_root.is_none(),
         ),
         None => (false, None, 0, Vec::new(), false),
     };
@@ -1032,6 +1036,7 @@ async fn get_config(State(s): State<AppState>) -> Json<ConfigResponse> {
         error,
         diagnostics,
         app_ready,
+        has_index,
         newer_root,
         source_count,
         latchkey_cli: datalib_core::node_runtime::latchkey_cli_hint(),
@@ -1230,6 +1235,7 @@ async fn config_scaffold(State(s): State<AppState>) -> Json<ConfigResponse> {
         // hands the UI *proposed* text, not the state of the root.
         diagnostics: Vec::new(),
         app_ready: true,
+        has_index: true,
         newer_root: None,
         source_count: 0,
         latchkey_cli: datalib_core::node_runtime::latchkey_cli_hint(),
@@ -2602,9 +2608,8 @@ mod tests {
             source_ids(&checked),
             ["unified_grid_and_search_index/unified_grid_and_search_index"]
         );
-        // And it declares the applet without which the app has no
-        // views at all — the thing `app_ready` reports on — and the
-        // contacts and Annotations apps, which a new root gets on by
+        // And it declares the applet that serves the Library tree,
+        // search and documents (`has_index`), and the contacts and Annotations apps, which a new root gets on by
         // default.
         let applets: Vec<&str> = checked.cfg.applets.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(

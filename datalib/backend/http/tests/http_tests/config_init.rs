@@ -72,6 +72,7 @@ async fn init_turns_an_empty_root_into_a_working_library() {
     assert_eq!(cfg["exists"], true);
     assert_eq!(cfg["parsed_ok"], true, "{cfg:?}");
     assert_eq!(cfg["source_count"], 0);
+    assert_eq!(cfg["has_index"], true);
 
     // The point of the whole exercise: the gateway now knows the
     // applet. Whether it can *run* it depends on the host — the
@@ -197,4 +198,31 @@ async fn heard(
     })
     .await
     .unwrap_or_else(|_| panic!("nobody announced {what}"));
+}
+
+/// A config of downloads alone, as `datalib-step examples <type> --append
+/// --ingest-only` writes it, opens in the app: what has no applet to serve
+/// it is one flag, not a reason to refuse the root.
+#[tokio::test]
+async fn a_config_with_no_index_applet_is_ready_and_says_it_has_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(
+        tmp.path().join("config.toml"),
+        "[[groups]]\nid = \"slack\"\ntype = \"slack\"\n\n[[steps]]\nid = \"slack/ingest\"\n\
+         command = \"datalib-step run ingest slack\"\n",
+    )
+    .unwrap();
+    let app = router(state(tmp.path()).await);
+    let (_, cfg) = call(&app, "GET", "/api/config").await;
+    assert_eq!(cfg["parsed_ok"], true, "{cfg:?}");
+    assert_eq!(cfg["app_ready"], true);
+    assert_eq!(cfg["has_index"], false);
+
+    std::fs::write(tmp.path().join("config.toml"), "[[steps]]\nid = = \n").unwrap();
+    let (_, cfg) = call(&app, "GET", "/api/config").await;
+    assert_eq!(
+        cfg["app_ready"], false,
+        "a file that is no config still refuses"
+    );
+    assert_eq!(cfg["has_index"], false);
 }

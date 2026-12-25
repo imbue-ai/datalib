@@ -31,7 +31,8 @@ import type { CardCtx } from "@/cards/types";
 import type { MenuItem } from "@/grid/menu";
 import { crumbPane, readAddress, trailOf, type Crumb } from "@/views/browser";
 import { isBookmarked } from "@/views/bookmarks";
-import { forgetNodes, whereIs, type Where } from "@/views/whereIs";
+import { hasIndex } from "@/indexApplet";
+import { forgetNodes, NOWHERE, whereIs, type Where } from "@/views/whereIs";
 
 const props = defineProps<{
   source: string;
@@ -57,7 +58,6 @@ const emit = defineEmits<{
 
 // ---- where it is ----
 
-const NOWHERE: Where = { name: null, crumbs: [], viewed: null };
 /// Where the card of `of` is. While the pane's card is another, the crumbs
 /// drawn are still these, so they do not blink, but nothing acts on them.
 const found = shallowRef<{ of: string; where: Where }>({ of: "", where: NOWHERE });
@@ -79,6 +79,7 @@ function findAgain() {
   forgetNodes();
   void find(props.source);
 }
+watch(hasIndex, findAgain);
 onBeforeUnmount(
   subscribeLive({
     root: (e) => {

@@ -929,14 +929,14 @@ export type ConfigResponse = {
   error: string | null;
   // Everything wrong with the file. Empty for a clean config.
   diagnostics: Diagnostic[];
-  // Whether the app can serve its own views at all. False when the
-  // file is not a config, or when it loads without a usable
-  // `unified_grid_and_search_index` applet — that applet serves the grid, search and
-  // the document view, so without it every view is a 502 — or when
-  // the root was written by a newer datalib (`newer_root`). A root
-  // with no config is `exists: false` and the first-run screen's
-  // business, not this flag's.
+  // Whether the app can open on this root at all. False when the file
+  // is not a config, or when the root was written by a newer datalib
+  // (`newer_root`). A root with no config is `exists: false` and the
+  // first-run screen's business, not this flag's.
   app_ready: boolean;
+  // Whether the config runs the `unified_grid_and_search_index` applet
+  // (`indexApplet.ts`).
+  has_index: boolean;
   // Set when this build refuses the root: the stores a newer datalib
   // wrote, and the version running. Its own screen, since there is
   // nothing to edit.
