@@ -8,7 +8,7 @@ use crate::blocks::{self, inline, span, Block, Inline};
 use datalib_handle::Handle;
 use datalib_time::IsoOffsetTimestamp;
 
-use crate::html::{escape_name_inline, md_link_dest, without_bidi_controls};
+use crate::html::{escape_name_inline, md_link_dest, md_link_title, without_bidi_controls};
 
 /// A chip: a markdown link naming a person, which datalib draws as a
 /// chip and every other viewer shows as a link with a tooltip
@@ -39,17 +39,6 @@ fn link_with_title(text: &str, href: &str, title: &str) -> String {
         md_link_dest(href),
         md_link_title(&without_bidi_controls(title)),
     )
-}
-
-/// Text inside a link's double-quoted title: the quote and the
-/// backslash escaped, a line break a space, and a pipe escaped, since a
-/// chip may sit in a table cell. markdown-it HTML-escapes the attribute
-/// it makes of it.
-fn md_link_title(s: &str) -> String {
-    s.replace(['\r', '\n'], " ")
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('|', "\\|")
 }
 
 /// One message header, rendered as a `## ` line whose parts are tagged
