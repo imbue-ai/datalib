@@ -1,5 +1,6 @@
-//! The render half of the `yolink` provider: raw store -> markdown
-//! and `datalib_nodes`. The download half is [`datalib_etl_yolink`].
+//! The `yolink` provider's render half: its sensors as one page, a chart
+//! per physical quantity and a part per device, and as time series.
 
 pub mod processor;
-pub mod render;
+pub mod sensors;
+pub mod units;

@@ -1,12 +1,22 @@
 //! One activity as a person reads it: what it was, when, and the
-//! numbers Garmin summarised it with. Pure; `render.rs` writes it.
+//! numbers Garmin summarised it with.
 
 use datalib_etl_render::blocks::{self, text as plain, Block, Inline};
 use datalib_etl_timeseries_render::text::thousands;
 use serde_json::Value;
 
-use super::parse::Activity;
-use super::stamps::{gmt_ms, local_iso, offset_secs};
+use crate::stamps::{gmt_ms, local_iso, offset_secs};
+
+/// The listing's record, the detail's (JSON `null` when Garmin had none),
+/// and its original FIT file.
+#[derive(Debug, Clone)]
+pub struct Activity {
+    pub id: String,
+    pub listing: Value,
+    pub detail: Value,
+    /// The FIT file's key in the blob store, when one is held.
+    pub fit_blake3: Option<String>,
+}
 
 impl Activity {
     /// The listing's value, else the detail's summary's: the listing is

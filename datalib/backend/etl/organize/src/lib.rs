@@ -10,7 +10,7 @@ mod run;
 mod store;
 mod table;
 
-pub use reader::{Known, Reader};
+pub use reader::{rows_by, Known, Reader};
 pub use run::{Batch, Limits, Observer, Report, Run};
 pub use store::shape_hash;
 pub use table::{blob, json, text, value, worked_out, Column, Row, Table};

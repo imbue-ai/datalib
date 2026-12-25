@@ -1,14 +1,14 @@
 //! The account's listings — personal records, badges, gear, workouts,
-//! goals — as one line each. Pure; `render.rs` writes them.
+//! goals — as one line each.
 
+use datalib_etl_organize::Row;
 use datalib_etl_timeseries_render::text::thousands;
 use serde_json::Value;
 
-use super::activities::{hms, humane};
-use super::parse::Item;
+use crate::activities::{hms, humane};
 
 /// The listings in page order: `garmin_items.kind`, the heading, and
-/// the grid's Kind for one of its rows.
+/// the kind of one of its nodes.
 pub const KINDS: &[(&str, &str, datalib_schema::kinds::Kind)] = &[
     (
         "personal_records",
@@ -20,6 +20,15 @@ pub const KINDS: &[(&str, &str, datalib_schema::kinds::Kind)] = &[
     ("workouts", "Workouts", crate::kinds::GARMIN_WORKOUT),
     ("goals", "Goals", crate::kinds::GARMIN_GOAL),
 ];
+
+/// One entry of a listing.
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub id: String,
+    pub kind: String,
+    pub upstream_id: String,
+    pub payload: Value,
+}
 
 enum RecordUnit {
     Time,
@@ -62,8 +71,27 @@ fn plain_number(v: f64) -> String {
 }
 
 impl Item {
+    pub fn of(row: &Row, payload: Value) -> Self {
+        let text = |column| row.get(column).unwrap_or_default().to_string();
+        Item {
+            id: row.key().to_string(),
+            kind: text("kind"),
+            upstream_id: text("upstream_id"),
+            payload,
+        }
+    }
+
+    /// The activity a personal record was set in.
+    pub fn activity_id(&self) -> Option<String> {
+        match &self.payload["activityId"] {
+            Value::Number(n) if self.kind == "personal_records" => Some(n.to_string()),
+            _ => None,
+        }
+    }
+
     /// What the item is called, then what it says: one line of plain text.
-    pub fn line(&self, activity_name: impl Fn(&str) -> Option<String>) -> (String, String) {
+    /// `activity` is what the one it was set in is called.
+    pub fn line(&self, activity: Option<&str>) -> (String, String) {
         let p = &self.payload;
         match self.kind.as_str() {
             "personal_records" => {
@@ -90,10 +118,6 @@ impl Item {
                 if let Some(t) = p["activityType"].as_str() {
                     said = format!("{said} · {}", humane(t));
                 }
-                let activity = match &p["activityId"] {
-                    Value::Number(n) => activity_name(&n.to_string()),
-                    _ => None,
-                };
                 if let Some(a) = activity {
                     said = format!("{said} · in {a}");
                 }
@@ -164,7 +188,7 @@ impl Item {
         let gmt = self.payload["prStartTimeGmt"].as_i64()?;
         let local = self.payload["prStartTimeLocal"].as_i64()?;
         let offset = i32::try_from((local - gmt) / 1000).ok()?;
-        super::stamps::iso_at(jiff::Timestamp::from_millisecond(gmt).ok()?, offset)
+        crate::stamps::iso_at(jiff::Timestamp::from_millisecond(gmt).ok()?, offset)
     }
 }
 
@@ -189,7 +213,8 @@ mod tests {
             json!({"typeId": 3, "value": 1290.0, "activityType": "running", "activityId": 17010413001_i64,
                    "prStartTimeGmt": 12600081000000_i64, "prStartTimeLocal": 12600084600000_i64}),
         );
-        let (name, said) = pr.line(|id| (id == "17010413001").then(|| "Holodeck run".to_string()));
+        let (name, said) = pr.line(Some("Holodeck run"));
+        assert_eq!(pr.activity_id().as_deref(), Some("17010413001"));
         assert_eq!(name, "Fastest 5 km");
         assert_eq!(said, "21:30 · Running · in Holodeck run");
         assert!(
@@ -203,11 +228,11 @@ mod tests {
             json!({"typeId": 99, "value": 223.48699951171875}),
         );
         assert_eq!(
-            odd.line(|_| None),
+            odd.line(None),
             ("Record type 99".to_string(), "value 223.49".to_string())
         );
         let whole = item("personal_records", json!({"typeId": 99, "value": 1000.0}));
-        assert_eq!(whole.line(|_| None).1, "value 1000");
+        assert_eq!(whole.line(None).1, "value 1000");
     }
 
     #[test]
@@ -216,18 +241,18 @@ mod tests {
             "badges",
             json!({"badgeName": "First Marathon", "badgeEarnedDate": "2368-11-02T09:00:00.0", "badgePoints": 8}),
         );
-        assert_eq!(badge.line(|_| None).1, "earned 2368-11-02 · 8 points");
+        assert_eq!(badge.line(None).1, "earned 2368-11-02 · 8 points");
         let shoe = item(
             "gear",
             json!({"displayName": "Starfleet issue trainers", "gearTypeName": "Shoes", "maximumMeters": 800000.0}),
         );
-        assert_eq!(shoe.line(|_| None).1, "Shoes · retire at 800 km");
+        assert_eq!(shoe.line(None).1, "Shoes · retire at 800 km");
         let w = item(
             "workouts",
             json!({"workoutName": "Tempo intervals", "sportType": {"sportTypeKey": "running"}, "estimatedDurationInSecs": 2700}),
         );
         assert_eq!(
-            w.line(|_| None),
+            w.line(None),
             ("Tempo intervals".into(), "Running · about 45:00".into())
         );
     }

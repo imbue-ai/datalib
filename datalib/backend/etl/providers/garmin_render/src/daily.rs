@@ -1,12 +1,15 @@
 //! The per-day metrics as a person reads them: which value comes from
 //! which endpoint's payload, the pages they are grouped into, and how
-//! each is written. Reading them is `parse.rs`; this file is pure.
+//! each is written.
 
 use std::collections::BTreeMap;
 
 use datalib_etl_render::blocks::{text as plain, Block, Inline};
 use datalib_etl_timeseries_render::text::thousands;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::stamps::offset_secs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
@@ -67,19 +70,12 @@ pub enum Show {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub enum Extract {
-    /// A JSON path into the day's payload.
-    Path(&'static str),
-    /// A field of the day's training-readiness entry: see [`pick_readiness`].
-    Readiness(&'static str),
-}
-
-#[derive(Debug, Clone, Copy)]
 pub struct Field {
     pub key: &'static str,
     pub family: Family,
     pub metric: &'static str,
-    pub extract: Extract,
+    /// Where in the day's payload it is (RFC 6901).
+    pub at: &'static str,
     pub label: &'static str,
     pub unit: &'static str,
     pub show: Show,
@@ -89,7 +85,7 @@ const fn field(
     key: &'static str,
     family: Family,
     metric: &'static str,
-    path: &'static str,
+    at: &'static str,
     label: &'static str,
     unit: &'static str,
     show: Show,
@@ -98,7 +94,7 @@ const fn field(
         key,
         family,
         metric,
-        extract: Extract::Path(path),
+        at,
         label,
         unit,
         show,
@@ -114,82 +110,96 @@ use Show::*;
 /// endpoints' minute-by-minute payloads.
 #[rustfmt::skip]
 pub const FIELDS: &[Field] = &[
-    field("sleep_score", Sleep, "sleep", "$.dailySleepDTO.sleepScores.overall.value", "Sleep score", "", Number(0)),
-    field("sleep_total", Sleep, "sleep", "$.dailySleepDTO.sleepTimeSeconds", "Asleep", "", Duration),
-    field("sleep_deep", Sleep, "sleep", "$.dailySleepDTO.deepSleepSeconds", "Deep", "", Duration),
-    field("sleep_light", Sleep, "sleep", "$.dailySleepDTO.lightSleepSeconds", "Light", "", Duration),
-    field("sleep_rem", Sleep, "sleep", "$.dailySleepDTO.remSleepSeconds", "REM", "", Duration),
-    field("sleep_awake", Sleep, "sleep", "$.dailySleepDTO.awakeSleepSeconds", "Awake", "", Duration),
-    field("resting_hr", Heart, "daily_summary", "$.restingHeartRate", "Resting HR", "bpm", Number(0)),
-    field("min_hr", Heart, "daily_summary", "$.minHeartRate", "Min HR", "bpm", Number(0)),
-    field("max_hr", Heart, "daily_summary", "$.maxHeartRate", "Max HR", "bpm", Number(0)),
-    field("hrv_night", Heart, "hrv", "$.hrvSummary.lastNightAvg", "HRV last night", "ms", Number(0)),
-    field("hrv_week", Heart, "hrv", "$.hrvSummary.weeklyAvg", "HRV 7-day avg", "ms", Number(0)),
-    field("hrv_status", Heart, "hrv", "$.hrvSummary.status", "HRV status", "", Text),
-    field("stress_avg", Stress, "daily_summary", "$.averageStressLevel", "Avg stress", "", Number(0)),
-    field("stress_max", Stress, "daily_summary", "$.maxStressLevel", "Max stress", "", Number(0)),
-    field("bb_high", Stress, "daily_summary", "$.bodyBatteryHighestValue", "Body Battery high", "", Number(0)),
-    field("bb_low", Stress, "daily_summary", "$.bodyBatteryLowestValue", "Body Battery low", "", Number(0)),
-    field("bb_charged", Stress, "daily_summary", "$.bodyBatteryChargedValue", "Body Battery charged", "", Number(0)),
-    field("bb_drained", Stress, "daily_summary", "$.bodyBatteryDrainedValue", "Body Battery drained", "", Number(0)),
-    field("steps", Movement, "daily_summary", "$.totalSteps", "Steps", "", Count),
-    field("distance", Movement, "daily_summary", "$.totalDistanceMeters", "Distance", "km", Kilometres),
-    field("floors", Movement, "daily_summary", "$.floorsAscended", "Floors", "", Number(0)),
-    field("active_kcal", Movement, "daily_summary", "$.activeKilocalories", "Active calories", "kcal", Count),
-    field("total_kcal", Movement, "daily_summary", "$.totalKilocalories", "Total calories", "kcal", Count),
-    field("im_moderate", Movement, "daily_summary", "$.moderateIntensityMinutes", "Moderate minutes", "min", Number(0)),
-    field("im_vigorous", Movement, "daily_summary", "$.vigorousIntensityMinutes", "Vigorous minutes", "min", Number(0)),
-    field("resp_waking", Breathing, "daily_summary", "$.avgWakingRespirationValue", "Waking respiration", "brpm", Number(1)),
-    field("resp_sleep", Breathing, "respiration", "$.avgSleepRespirationValue", "Sleep respiration", "brpm", Number(1)),
-    field("spo2_avg", Breathing, "spo2", "$.averageSpO2", "Avg SpO₂", "%", Number(0)),
-    field("spo2_low", Breathing, "spo2", "$.lowestSpO2", "Lowest SpO₂", "%", Number(0)),
-    Field {
-        key: "readiness",
-        family: Fitness,
-        metric: "training_readiness",
-        extract: Extract::Readiness("score"),
-        label: "Training readiness",
-        unit: "",
-        show: Number(0),
-    },
-    Field {
-        key: "readiness_level",
-        family: Fitness,
-        metric: "training_readiness",
-        extract: Extract::Readiness("level"),
-        label: "Readiness level",
-        unit: "",
-        show: Text,
-    },
-    field("vo2max", Fitness, "max_metrics", "$[0].generic.vo2MaxPreciseValue", "VO₂ max", "ml/kg/min", Number(1)),
-    field("fitness_age", Fitness, "fitness_age", "$.fitnessAge", "Fitness age", "years", Number(1)),
+    field("sleep_score", Sleep, "sleep", "/dailySleepDTO/sleepScores/overall/value", "Sleep score", "", Number(0)),
+    field("sleep_total", Sleep, "sleep", "/dailySleepDTO/sleepTimeSeconds", "Asleep", "", Duration),
+    field("sleep_deep", Sleep, "sleep", "/dailySleepDTO/deepSleepSeconds", "Deep", "", Duration),
+    field("sleep_light", Sleep, "sleep", "/dailySleepDTO/lightSleepSeconds", "Light", "", Duration),
+    field("sleep_rem", Sleep, "sleep", "/dailySleepDTO/remSleepSeconds", "REM", "", Duration),
+    field("sleep_awake", Sleep, "sleep", "/dailySleepDTO/awakeSleepSeconds", "Awake", "", Duration),
+    field("resting_hr", Heart, "daily_summary", "/restingHeartRate", "Resting HR", "bpm", Number(0)),
+    field("min_hr", Heart, "daily_summary", "/minHeartRate", "Min HR", "bpm", Number(0)),
+    field("max_hr", Heart, "daily_summary", "/maxHeartRate", "Max HR", "bpm", Number(0)),
+    field("hrv_night", Heart, "hrv", "/hrvSummary/lastNightAvg", "HRV last night", "ms", Number(0)),
+    field("hrv_week", Heart, "hrv", "/hrvSummary/weeklyAvg", "HRV 7-day avg", "ms", Number(0)),
+    field("hrv_status", Heart, "hrv", "/hrvSummary/status", "HRV status", "", Text),
+    field("stress_avg", Stress, "daily_summary", "/averageStressLevel", "Avg stress", "", Number(0)),
+    field("stress_max", Stress, "daily_summary", "/maxStressLevel", "Max stress", "", Number(0)),
+    field("bb_high", Stress, "daily_summary", "/bodyBatteryHighestValue", "Body Battery high", "", Number(0)),
+    field("bb_low", Stress, "daily_summary", "/bodyBatteryLowestValue", "Body Battery low", "", Number(0)),
+    field("bb_charged", Stress, "daily_summary", "/bodyBatteryChargedValue", "Body Battery charged", "", Number(0)),
+    field("bb_drained", Stress, "daily_summary", "/bodyBatteryDrainedValue", "Body Battery drained", "", Number(0)),
+    field("steps", Movement, "daily_summary", "/totalSteps", "Steps", "", Count),
+    field("distance", Movement, "daily_summary", "/totalDistanceMeters", "Distance", "km", Kilometres),
+    field("floors", Movement, "daily_summary", "/floorsAscended", "Floors", "", Number(0)),
+    field("active_kcal", Movement, "daily_summary", "/activeKilocalories", "Active calories", "kcal", Count),
+    field("total_kcal", Movement, "daily_summary", "/totalKilocalories", "Total calories", "kcal", Count),
+    field("im_moderate", Movement, "daily_summary", "/moderateIntensityMinutes", "Moderate minutes", "min", Number(0)),
+    field("im_vigorous", Movement, "daily_summary", "/vigorousIntensityMinutes", "Vigorous minutes", "min", Number(0)),
+    field("resp_waking", Breathing, "daily_summary", "/avgWakingRespirationValue", "Waking respiration", "brpm", Number(1)),
+    field("resp_sleep", Breathing, "respiration", "/avgSleepRespirationValue", "Sleep respiration", "brpm", Number(1)),
+    field("spo2_avg", Breathing, "spo2", "/averageSpO2", "Avg SpO₂", "%", Number(0)),
+    field("spo2_low", Breathing, "spo2", "/lowestSpO2", "Lowest SpO₂", "%", Number(0)),
+    field("readiness", Fitness, "training_readiness", "/score", "Training readiness", "", Number(0)),
+    field("readiness_level", Fitness, "training_readiness", "/level", "Readiness level", "", Text),
+    field("vo2max", Fitness, "max_metrics", "/0/generic/vo2MaxPreciseValue", "VO₂ max", "ml/kg/min", Number(1)),
+    field("fitness_age", Fitness, "fitness_age", "/fitnessAge", "Fitness age", "years", Number(1)),
 ];
 
 /// A day can hold several training-readiness entries — the one Garmin
 /// computes on waking, then updates after exercise and through the
 /// day, in no fixed order. The waking one is the day's score as the
 /// Connect app shows it; failing that, the first.
-pub fn pick_readiness<'v>(payload: &'v Value, key: &str) -> Option<&'v Value> {
+fn waking(payload: &Value) -> Option<&Value> {
     let entries = payload.as_array()?;
-    let entry = entries
-        .iter()
-        .find(|e| e["inputContext"] == "AFTER_WAKEUP_RESET")
-        .or_else(|| entries.first())?;
-    entry.get(key).filter(|v| !v.is_null())
+    let woke = |e: &&Value| e["inputContext"] == "AFTER_WAKEUP_RESET";
+    entries.iter().find(woke).or_else(|| entries.first())
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
 pub enum DayValue {
     Num(f64),
     Text(String),
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Day {
-    pub values: BTreeMap<&'static str, DayValue>,
+    /// By [`Field::key`].
+    pub values: BTreeMap<String, DayValue>,
     /// Seconds east of UTC the day was lived in, from the daily
     /// summary's paired GMT and local stamps; `None` without one.
     pub offset_secs: Option<i32>,
+}
+
+impl Day {
+    /// What `metric` says of a day.
+    pub fn of(metric: &str, payload: &Value) -> Self {
+        let mut day = Day::default();
+        let entry = match metric {
+            "training_readiness" => waking(payload).unwrap_or(&Value::Null),
+            _ => payload,
+        };
+        for f in FIELDS.iter().filter(|f| f.metric == metric) {
+            let value = match (f.show, entry.pointer(f.at)) {
+                (Text, Some(Value::String(s))) if !s.is_empty() => Some(DayValue::Text(s.clone())),
+                (Text, _) | (_, None) => None,
+                (_, Some(v)) => v.as_f64().map(DayValue::Num),
+            };
+            day.values.extend(value.map(|v| (f.key.to_string(), v)));
+        }
+        if metric == "daily_summary" {
+            let gmt = payload["wellnessStartTimeGmt"].as_str();
+            let ends = gmt.zip(payload["wellnessStartTimeLocal"].as_str());
+            day.offset_secs = ends.and_then(|(gmt, local)| offset_secs(gmt, local));
+        }
+        day
+    }
+
+    /// Add what another metric said of it.
+    pub fn add(&mut self, other: Day) {
+        self.values.extend(other.values);
+        self.offset_secs = self.offset_secs.or(other.offset_secs);
+    }
 }
 
 /// Every day with at least one value, by `YYYY-MM-DD`.
@@ -197,11 +207,6 @@ pub type Days = BTreeMap<String, Day>;
 
 fn fields_of(family: Family) -> impl Iterator<Item = &'static Field> {
     FIELDS.iter().filter(move |f| f.family == family)
-}
-
-pub fn has_any(days: &Days, family: Family) -> bool {
-    days.values()
-        .any(|d| fields_of(family).any(|f| d.values.contains_key(f.key)))
 }
 
 /// The value as a table cell: no unit, which the column header carries.
@@ -272,7 +277,7 @@ pub fn headline(day: &Day) -> Option<String> {
         .iter()
         .filter_map(|k| {
             let f = FIELDS.iter().find(|f| f.key == *k)?;
-            day.values.get(k).map(|v| phrase(f, v))
+            day.values.get(*k).map(|v| phrase(f, v))
         })
         .collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -312,7 +317,10 @@ mod tests {
 
     fn day(values: &[(&'static str, DayValue)]) -> Day {
         Day {
-            values: values.iter().cloned().collect(),
+            values: values
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect(),
             offset_secs: None,
         }
     }
@@ -339,10 +347,29 @@ mod tests {
             {"inputContext": "UPDATE_REALTIME_VARIABLES", "score": 40},
             {"inputContext": "AFTER_WAKEUP_RESET", "score": 71, "level": "MODERATE"},
         ]);
-        assert_eq!(pick_readiness(&p, "score"), Some(&json!(71)));
+        let day = |p| Day::of("training_readiness", &p).values;
+        let both = [
+            ("readiness".to_string(), DayValue::Num(71.0)),
+            (
+                "readiness_level".to_string(),
+                DayValue::Text("MODERATE".into()),
+            ),
+        ];
+        assert_eq!(day(p), BTreeMap::from(both));
         let only = json!([{"inputContext": "AFTER_POST_EXERCISE_RESET", "score": 33}]);
-        assert_eq!(pick_readiness(&only, "score"), Some(&json!(33)));
-        assert_eq!(pick_readiness(&json!(null), "score"), None);
+        assert_eq!(day(only)["readiness"], DayValue::Num(33.0));
+        assert!(day(json!(null)).is_empty());
+    }
+
+    #[test]
+    fn a_value_of_the_other_kind_than_its_fields_is_none() {
+        let p = json!({"totalSteps": "oops", "restingHeartRate": 48, "maxHeartRate": null,
+            "wellnessStartTimeGmt": "2369-04-12T23:00:00.0",
+            "wellnessStartTimeLocal": "2369-04-13T00:00:00.0"});
+        let day = Day::of("daily_summary", &p);
+        let held = [("resting_hr".to_string(), DayValue::Num(48.0))];
+        assert_eq!(day.values, BTreeMap::from(held));
+        assert_eq!(day.offset_secs, Some(3600));
     }
 
     #[test]
@@ -382,7 +409,7 @@ mod tests {
                 ("steps", DayValue::Num(9120.0)),
             ]),
         );
-        use crate::render::time_series::{family_charts, time_series_id};
+        use crate::time_series::{family_charts, time_series_id};
         assert_eq!(
             family_charts("g", Family::Sleep, &days),
             [

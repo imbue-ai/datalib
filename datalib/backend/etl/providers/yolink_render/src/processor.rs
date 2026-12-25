@@ -1,57 +1,16 @@
-//! The render step for the yolink source: its planner and the
-//! [`RenderProcessor`] it plans.
+//! The render step for the yolink source, as its planner gives it.
 
-use anyhow::{Context, Result};
-use async_trait::async_trait;
+use anyhow::Result;
 use datalib_etl::processor::PlanContext;
-use datalib_etl_render::processor::{plan_source_render, RenderCtx, RenderProcessor, SourceRender};
-use datalib_etl_timeseries_render::page::skip_if_current;
+use datalib_etl_organize::Source;
+use datalib_etl_timeseries_render::sensors::SensorSource;
 use datalib_etl_yolink_config::YolinkRenderConfig;
-use std::path::Path;
 
-/// Always planned: the driver's reverse lookup says whether the page's
-/// tables moved, so a no-op run costs one `dolt_log()` query.
-pub fn plan_render(
-    ctx: PlanContext,
-    config: YolinkRenderConfig,
-) -> Result<Vec<Box<dyn RenderProcessor>>> {
-    Ok(plan_source_render(
-        ctx,
-        config.common.raw_path(),
-        YolinkRender,
-    ))
-}
+use crate::sensors::SENSORS;
 
-struct YolinkRender;
-
-#[async_trait]
-impl SourceRender for YolinkRender {
-    const PROVIDER: &'static str = "yolink";
-
-    fn render_version(&self) -> u32 {
-        crate::render::RENDER_VERSION
-    }
-
-    async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        use crate::render::parse::{inputs, parse};
-        use crate::render::render::{document_uuid, render_all};
-
-        let page = document_uuid(ctx.name);
-        if let Some(done) = skip_if_current(ctx, Self::PROVIDER, &page) {
-            return Ok(done);
-        }
-        let parsed = parse(raw_path, ctx.raw_range())
-            .with_context(|| format!("yolink parse {}", raw_path.display()))?;
-        ctx.declare_render_unit(&page, &inputs())?;
-        let mut on_doc = |md| ctx.emit_doc(md);
-        let s = render_all(&parsed, ctx.name, ctx.progress, &mut on_doc)
-            .context("yolink render_all")?;
-        if let Some(head) = parsed.head.as_deref() {
-            ctx.consumed(head);
-        }
-        Ok(format!(
-            "devices={} series={} points={} plots={}",
-            s.devices, s.series, s.points, s.plots,
-        ))
-    }
+pub fn plan_render(ctx: PlanContext, _: YolinkRenderConfig) -> Result<Box<dyn Source>> {
+    Ok(Box::new(SensorSource {
+        source_id: ctx.name,
+        sensors: &SENSORS,
+    }))
 }

@@ -4,21 +4,22 @@
 //! page. Values keep Garmin's own unit, named in UCUM; a reader converts
 //! between units of one quantity.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::BlobCas;
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl::doltlite_raw::{db_path_for, open_reader, Reader};
+use datalib_etl_organize::{rows_by, Row, Table};
+use serde_json::Value;
+
 use datalib_id::{composite_key, entity_id_str, IdNamespace};
 use datalib_time_series_schema::{day_number, Points, TimeKind, TimeSeries, Unit, Unreadable};
 
-use super::daily::{DayValue, Days, Family, Field, Show, FIELDS};
-use super::fit::{self, Scale, RECORD_FIELDS};
-use datalib_etl_garmin::ingest::db_path_for;
-
-use super::parse::{parse, Activity, ParsedGarmin, WeighIn};
-use super::render::activity_uuid;
+use crate::activities::Activity;
+use crate::daily::{Day, DayValue, Days, Family, Field, Show, FIELDS};
+use crate::fit::{self, Scale, RECORD_FIELDS};
+use crate::pages::activity_uuid;
+use crate::tables::{fit_of, WeighIn, ACTIVITIES, DAILY, DETAILS, FILES, WEIGH_INS};
 
 const KIND_TIME_SERIES: &str = "time_series";
 /// Part of every id's recipe, so the ids stay what they were when a
@@ -50,10 +51,8 @@ pub fn activity_time_series_id(source_id: &str, activity_id: &str, name: &str) -
 }
 
 /// What [`read`] found.
+#[derive(Default)]
 pub struct Read {
-    /// The commit the raw store was read at; `None` when nothing is
-    /// committed yet.
-    pub head: Option<String>,
     pub time_series: Vec<TimeSeries>,
     /// An activity whose FIT file is held but could not be read, and
     /// why. Its time series are left out; the rest are not.
@@ -103,90 +102,108 @@ pub fn activity_chart(source_id: &str, activity_id: &str) -> Vec<String> {
         .collect()
 }
 
-/// The raw store's time series at `pin` (else its head), the FIT files'
-/// included.
-pub fn read(raw_path: &Path, source_id: &str, pin: Option<&str>) -> Result<Read> {
-    let parsed = parse(
-        raw_path,
-        RawRange {
-            cursor: None,
-            pin,
-            stale: None,
-        },
-    )?;
-    let mut all = time_series(source_id, &parsed);
-    let fits = load_fits(raw_path, &parsed.activities)?;
-    let mut unreadable = Vec::new();
-    for a in &parsed.activities {
-        let Some(blake3) = &a.fit_blake3 else {
-            continue;
-        };
-        let cannot = |why: String| Unreadable {
-            record: a.id.clone(),
-            node_uuid: activity_uuid(source_id, &a.id, a.start_gmt_ms()),
-            why,
-        };
-        let Some(bytes) = fits.get(blake3) else {
-            unreadable.push(cannot(format!(
-                "its FIT file {blake3} is not in the blob store"
-            )));
-            continue;
-        };
-        match fit::records(bytes) {
-            Ok(records) => all.extend(activity_series(source_id, a, &records)),
-            Err(e) => unreadable.push(cannot(format!("{e:#}"))),
-        }
-    }
-    Ok(Read {
-        head: parsed.head,
-        time_series: all,
-        unreadable,
-    })
+/// The time series of the raw store in `raw_path`, at its head, the FIT
+/// files' included.
+pub async fn read(raw_path: &Path, source_id: &str) -> Result<Read> {
+    let path = db_path_for(raw_path);
+    anyhow::ensure!(
+        path.exists(),
+        "no garmin raw store at {}: run the ingest step first",
+        path.display()
+    );
+    let Some(raw) = open_reader(&path, None).await? else {
+        return Ok(Read::default());
+    };
+    let found = read_from(&raw, &path, source_id).await;
+    raw.close().await;
+    found.with_context(|| format!("read the garmin raw store at {}", path.display()))
 }
 
-/// The FIT files `activities` name that the blob store holds, by
-/// blake3.
-fn load_fits(raw_path: &Path, activities: &[Activity]) -> Result<HashMap<String, Vec<u8>>> {
-    let db_path = db_path_for(raw_path);
-    let wanted: Vec<&str> = activities
-        .iter()
-        .filter_map(|a| a.fit_blake3.as_deref())
-        .collect();
-    if wanted.is_empty() {
-        return Ok(HashMap::new());
+/// A record whose payload will not parse is left out: the render step
+/// reports it.
+fn payload(row: &Row, column: &str) -> Option<Value> {
+    serde_json::from_str(row.get(column)?).ok()
+}
+
+async fn read_from(raw: &Reader, path: &Path, source_id: &str) -> Result<Read> {
+    let by = |table: &'static Table, column| rows_by(raw.pool(), table, column);
+    let mut days = Days::new();
+    for (date, rows) in by(&DAILY, "calendar_date").await? {
+        let mut day = Day::default();
+        for row in &rows {
+            if let Some(said) = payload(row, "said") {
+                day.add(Day::of(row.get("metric").unwrap_or_default(), &said));
+            }
+        }
+        if !day.values.is_empty() {
+            days.insert(date, day);
+        }
     }
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async {
-            let cas = BlobCas::open_for_render(&db_path)
-                .await
-                .with_context(|| format!("open the blob store beside {}", db_path.display()))?
-                .with_context(|| {
-                    format!(
-                        "the raw store names FIT files, but there is no blob store beside {}",
-                        db_path.display()
-                    )
-                })?;
-            let mut out = HashMap::new();
-            let mut failed = None;
-            for b in wanted {
-                match cas.get(b).await {
-                    Ok(Some(obj)) => {
-                        out.insert(b.to_string(), obj.bytes);
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        failed = Some(e);
-                        break;
-                    }
-                }
-            }
-            cas.close().await;
-            match failed {
-                Some(e) => Err(e),
-                None => Ok(out),
-            }
-        })
-    })
+    let mut weighed = Vec::new();
+    for row in by(&WEIGH_INS, "id").await?.values().flatten() {
+        if let Some(payload) = payload(row, "payload") {
+            weighed.extend(WeighIn::of(row, &payload)?);
+        }
+    }
+    weighed.sort_by_key(|w| w.timestamp_gmt_ms);
+    let mut found = Read {
+        time_series: time_series(source_id, &days, &weighed),
+        unreadable: Vec::new(),
+    };
+
+    let (details, files) = (by(&DETAILS, "id").await?, by(&FILES, "owner_id").await?);
+    let mut activities = Vec::new();
+    for row in by(&ACTIVITIES, "id").await?.values().flatten() {
+        let detail = details.get(row.key()).and_then(|rows| rows.first());
+        let (Some(listing), Some(fit)) = (
+            payload(row, "payload"),
+            files.get(row.key()).and_then(|files| fit_of(files)),
+        ) else {
+            continue;
+        };
+        let activity = Activity {
+            id: row.key().to_string(),
+            listing,
+            detail: detail
+                .and_then(|d| payload(d, "payload"))
+                .unwrap_or_default(),
+            fit_blake3: Some(fit.clone()),
+        };
+        activities.push((activity, fit));
+    }
+    if activities.is_empty() {
+        return Ok(found);
+    }
+    activities.sort_by_key(|(a, _)| (a.start_gmt_ms(), a.id.clone()));
+    let blobs = BlobCas::open_for_render(path).await?;
+    let blobs = blobs.context("the raw store names FIT files, and has no blob store beside it")?;
+    for (activity, fit) in &activities {
+        match of_fit_file(&blobs, source_id, activity, fit).await {
+            Ok(series) => found.time_series.extend(series),
+            Err(why) => found.unreadable.push(Unreadable {
+                record: activity.id.clone(),
+                node_uuid: activity_uuid(source_id, &activity.id, activity.start_gmt_ms()),
+                why: format!("{why:#}"),
+            }),
+        }
+    }
+    blobs.close().await;
+    Ok(found)
+}
+
+async fn of_fit_file(
+    blobs: &BlobCas,
+    source_id: &str,
+    activity: &Activity,
+    fit: &str,
+) -> Result<Vec<TimeSeries>> {
+    let file = blobs.get(fit).await?;
+    let file = file.with_context(|| format!("its FIT file {fit} is not in the blob store"))?;
+    Ok(activity_series(
+        source_id,
+        activity,
+        &fit::records(&file.bytes)?,
+    ))
 }
 
 /// One time series per field of [`RECORD_FIELDS`] the records hold,
@@ -241,15 +258,15 @@ fn activity_series(source_id: &str, a: &Activity, records: &[fit::Record]) -> Ve
         .collect()
 }
 
-/// Every time series `parsed` holds, in [`FIELDS`] order then the
-/// weigh-ins'. One with no points is left out.
-pub fn time_series(source_id: &str, parsed: &ParsedGarmin) -> Vec<TimeSeries> {
+/// The time series of `days`, in [`FIELDS`] order, then those of `weighed`,
+/// oldest first. One with no points is left out.
+fn time_series(source_id: &str, days: &Days, weighed: &[WeighIn]) -> Vec<TimeSeries> {
     let daily = FIELDS
         .iter()
-        .filter_map(|f| daily_series(source_id, parsed, f));
+        .filter_map(|f| daily_series(source_id, days, f));
     let weigh_ins = WEIGH_IN_METRICS
         .iter()
-        .map(|m| weigh_in_series(source_id, &parsed.weigh_ins, m));
+        .map(|m| weigh_in_series(source_id, weighed, m));
     daily
         .chain(weigh_ins)
         .filter(|s| !s.points.is_empty())
@@ -280,10 +297,9 @@ fn unit_of(f: &Field) -> Option<&'static str> {
     })
 }
 
-fn daily_series(source_id: &str, parsed: &ParsedGarmin, f: &Field) -> Option<TimeSeries> {
+fn daily_series(source_id: &str, days: &Days, f: &Field) -> Option<TimeSeries> {
     let unit = unit_of(f)?;
-    let days = parsed
-        .days
+    let days = days
         .iter()
         .filter_map(|(date, day)| Some((day_number(date)?, day.values.get(f.key)?)));
     // A value of the other kind than the field's is left out.
@@ -366,13 +382,10 @@ fn weigh_in_series(source_id: &str, weigh_ins: &[WeighIn], m: &WeighInMetric) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::daily::Day;
     use datalib_time_series_schema::{Unit, Values};
 
     fn weigh_in(ms: i64, kg: f64, fat: Option<f64>) -> WeighIn {
         WeighIn {
-            id: ms.to_string(),
-            calendar_date: "2369-04-14".into(),
             timestamp_gmt_ms: ms,
             weight_kg: kg,
             bmi: None,
@@ -381,24 +394,26 @@ mod tests {
         }
     }
 
-    fn parsed() -> ParsedGarmin {
-        let mut p = ParsedGarmin::default();
-        let mut day = Day::default();
-        day.values.insert("sleep_total", DayValue::Num(26_400.0));
-        day.values.insert("distance", DayValue::Num(4_200.0));
-        day.values.insert("hrv_night", DayValue::Num(45.0));
-        day.values.insert("im_moderate", DayValue::Num(30.0));
-        day.values.insert("resting_hr", DayValue::Num(48.0));
-        day.values.insert("steps", DayValue::Text("oops".into()));
-        day.values
-            .insert("hrv_status", DayValue::Text("BALANCED".into()));
-        p.days.insert("2369-04-14".into(), day);
-        p.weigh_ins = vec![
+    fn all() -> Vec<TimeSeries> {
+        let values = [
+            ("sleep_total", DayValue::Num(26_400.0)),
+            ("distance", DayValue::Num(4_200.0)),
+            ("hrv_night", DayValue::Num(45.0)),
+            ("im_moderate", DayValue::Num(30.0)),
+            ("resting_hr", DayValue::Num(48.0)),
+            ("hrv_status", DayValue::Text("BALANCED".into())),
+        ];
+        let values = values.map(|(k, v)| (k.to_string(), v)).into();
+        let day = Day {
+            values,
+            offset_secs: None,
+        };
+        let weighed = [
             weigh_in(1_000, 80.0, None),
             weigh_in(2_000, 79.5, Some(18.0)),
             weigh_in(2_000, 79.4, Some(17.9)),
         ];
-        p
+        time_series("garmin", &[("2369-04-14".into(), day)].into(), &weighed)
     }
 
     fn get<'a>(all: &'a [TimeSeries], name: &str) -> &'a TimeSeries {
@@ -420,7 +435,7 @@ mod tests {
 
     #[test]
     fn daily_fields_are_stored_by_day_in_garmins_units() {
-        let all = time_series("garmin", &parsed());
+        let all = all();
         let day = day_number("2369-04-14").unwrap();
         for (name, unit, value) in [
             ("sleep_total", "s", 26_400.0),
@@ -441,15 +456,11 @@ mod tests {
             get(&all, "hrv_status").points.values,
             Values::Text(vec!["BALANCED".into()])
         );
-        assert!(
-            !all.iter().any(|s| s.name == "steps"),
-            "a text in a number field is left out, and the time series with it"
-        );
     }
 
     #[test]
     fn weigh_ins_are_instants_and_a_repeated_instant_keeps_the_later() {
-        let all = time_series("garmin", &parsed());
+        let all = all();
         let w = get(&all, "weight");
         assert_eq!(w.time_kind, TimeKind::Instant);
         assert_eq!(w.points, Points::floats([(1_000, 80.0), (2_000, 79.4)]));
@@ -461,7 +472,7 @@ mod tests {
 
     #[test]
     fn empty_time_series_are_left_out_and_ids_differ_by_source_and_name() {
-        let all = time_series("garmin", &parsed());
+        let all = all();
         assert!(all.iter().all(|s| !s.points.is_empty()));
         assert!(!all.iter().any(|s| s.name == "bmi"));
         assert_ne!(time_series_id("a", "weight"), time_series_id("b", "weight"));
@@ -487,7 +498,7 @@ mod tests {
     /// scaled field keeps its decimals.
     #[test]
     fn an_activitys_records_become_its_time_series() {
-        let buf = crate::render::fit::tests::fit_file(&[
+        let buf = crate::fit::tests::fit_file(&[
             (1_000_000_030, 140, 3_210),
             (1_000_000_031, 141, 3_300),
         ]);

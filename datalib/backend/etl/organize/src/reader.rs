@@ -1020,6 +1020,24 @@ async fn run_of(
         .collect()
 }
 
+/// Every row of `table` in the raw store `raw`, by what its `column` holds:
+/// for whoever reads one whole, outside a run.
+pub async fn rows_by(
+    raw: &SqlitePool,
+    table: &'static Table,
+    column: &str,
+) -> Result<HashMap<String, Vec<Row>>> {
+    let conn = &mut *raw.acquire().await?;
+    let read = row_columns(table, "", &Lacks::default());
+    let all = rows(conn, table, WHOLE, &read, "", "").await?;
+    let mut out: HashMap<String, Vec<Row>> = HashMap::new();
+    for row in all.into_values().flat_map(Arc::unwrap_or_clone) {
+        let by = row.by(column).unwrap_or_default().to_string();
+        out.entry(by).or_default().push(row);
+    }
+    Ok(out)
+}
+
 /// The rows of `table` whose `column` is one of `asked`, a JSON array, by
 /// which.
 async fn rows(
