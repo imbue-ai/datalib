@@ -141,7 +141,7 @@ async fn holders(
 ) -> Result<HashMap<String, (String, String)>> {
     let held: Vec<(String, String, String)> = sql!(
         "etl.organize.read_who_holds",
-        "SELECT uuid, fn, unit FROM organize_nodes \
+        "SELECT uuid, function, unit FROM organize_nodes \
           WHERE uuid IN (SELECT value FROM json_each(?))"
     )
     .query_as()
@@ -159,7 +159,7 @@ async fn nodes_of(
     Ok(sql!(
         "etl.organize.list_nodes_of_units",
         "SELECT uuid FROM organize_nodes INDEXED BY organize_nodes_by_unit \
-          WHERE fn = ? AND unit IN (SELECT value FROM json_each(?))"
+          WHERE function = ? AND unit IN (SELECT value FROM json_each(?))"
     )
     .query_scalar()
     .bind(function)
@@ -203,7 +203,8 @@ async fn own(
         .execute(&mut *conn)
         .await?;
     }
-    let (head, tail) = upsert_where_differs("organize_nodes", &["uuid"], &["uuid", "fn", "unit"]);
+    let (head, tail) =
+        upsert_where_differs("organize_nodes", &["uuid"], &["uuid", "function", "unit"]);
     let id = sql_id!("etl.organize.upsert_nodes_held");
     values(conn, id, &head, 3, &tail, owned, |q, (uuid, unit)| {
         q.bind(*uuid).bind(function).bind(*unit)
@@ -234,8 +235,8 @@ async fn mark_failed(
            FROM organize_nodes o INDEXED BY organize_nodes_by_unit \
            JOIN datalib_nodes n ON n.uuid = o.uuid \
            LEFT JOIN organize_nodes p \
-             ON p.uuid = n.parent_uuid AND p.fn = o.fn AND p.unit = o.unit \
-          WHERE o.fn = ? AND o.unit IN (SELECT value FROM json_each(?)) \
+             ON p.uuid = n.parent_uuid AND p.function = o.function AND p.unit = o.unit \
+          WHERE o.function = ? AND o.unit IN (SELECT value FROM json_each(?)) \
             AND n.document_uuid IS NOT NULL AND p.uuid IS NULL \
           ORDER BY n.uuid DESC"
     )

@@ -14,8 +14,9 @@ use serde::{Deserialize, Serialize};
 pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS node_renders_by_render_unit \
      ON node_renders (render_unit_key)";
 
-/// How each node was made: by which version of Datalib's code, and what is
-/// kept of a document as a whole.
+/// How each document was made, and each node in no document: by which version
+/// of Datalib's code, and what is kept of a document as a whole. A node
+/// inside a document has no row here.
 ///
 /// Nothing here is stamped per run: a re-render that produces the same node
 /// writes the same row, and doltlite's content-addressed tables then carry no
@@ -27,8 +28,8 @@ pub struct RenderedNodeRow {
     #[col(sql = "TEXT")]
     pub uuid: String,
     /// The version of the code that made it, `<Datalib's>.<the source's>`.
-    /// NULL on a node in no document, or one an earlier version made that is
-    /// not made again yet.
+    /// NULL on a problem, and on a node an earlier version made that is not
+    /// made again yet.
     #[col(sql = "TEXT")]
     pub renderer_version: Option<String>,
     /// What it was made from: the conversation, thread or page, by the key

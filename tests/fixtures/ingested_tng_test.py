@@ -1067,24 +1067,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 )
         return sorted(out)
 
-    def _undescribed(self) -> list[str]:
-        """Each table and column of each render store that the store's own
-        `data_dictionary` says nothing about, as `source|table|column`."""
-        return [
-            f"{store.parent.parent.name}|{line}"
-            for store in sorted(
-                self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
-            )
-            for line in self._query(
-                store,
-                "SELECT m.name, '*' FROM sqlite_master m WHERE m.type = 'table' "
-                "UNION ALL SELECT m.name, p.name FROM sqlite_master m, "
-                "pragma_table_info(m.name) p WHERE m.type = 'table' "
-                "EXCEPT SELECT table_name, column_name FROM data_dictionary "
-                "WHERE meaning <> '';",
-            )
-        ]
-
     def _organized_nodes_without_a_row(self) -> list[str]:
         """Each node of a source that is a list of `organize` functions that
         cannot be taken back to the row it is of by what its store says
@@ -1114,7 +1096,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ]
             named: dict[str, set[str]] = {}
             for line in self._query(
-                store, "SELECT fn, tbl, col FROM organize_functions WHERE tbl <> '';"
+                store,
+                "SELECT function, table_name, column_name FROM organize_functions "
+                "WHERE table_name <> '';",
             ):
                 fn, table, column = line.split("|")
                 here = table.startswith("organize_")
@@ -1127,7 +1111,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     )
                 )
             for line in self._query(
-                store, "SELECT fn, uuid, unit FROM organize_nodes ORDER BY fn, uuid;"
+                store,
+                "SELECT function, uuid, unit FROM organize_nodes ORDER BY function, uuid;",
             ):
                 fn, uuid, unit = line.split("|", 2)
                 if fn in named and unit not in named[fn]:
@@ -1159,10 +1144,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
             units, made = (
                 (
                     (
-                        "SELECT DISTINCT fn || ' ' || unit AS k FROM organize_reads "
-                        "WHERE fn IN (SELECT fn FROM organize_nodes)"
+                        "SELECT DISTINCT function || ' ' || unit AS k FROM organize_reads "
+                        "WHERE function IN (SELECT function FROM organize_nodes)"
                     ),
-                    "organize_nodes n WHERE n.fn || ' ' || n.unit = k",
+                    "organize_nodes n WHERE n.function || ' ' || n.unit = k",
                 )
                 if organized
                 else (
@@ -2349,9 +2334,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._render_units_never_emitting(),
             [],
             "render units that emitted nothing in any source of their type",
-        )
-        self.assertEqual(
-            self._undescribed(), [], "a store must say what each of its columns holds"
         )
         self.assertEqual(
             self._organized_nodes_without_a_row(),

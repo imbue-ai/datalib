@@ -1131,7 +1131,7 @@ fn expand_portable_table(
             // silently write NULL.
             let hook = Ident::new(&format!("derived_{dname}"), proc_macro2::Span::call_site());
             columns.push(PortableColumn {
-                says: format!("Worked out from `{name}` when the row is stored."),
+                says: format!("`{name}` in UTC, worked out from it when the row is stored."),
                 decl: format!("{dname} {dsql}"),
                 name: dname,
                 bind: quote! { self.#hook() },

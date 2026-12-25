@@ -15,10 +15,6 @@ pub mod datalib_nodes {
     include!("datalib_nodes_builder.rs");
 }
 
-pub mod data_dictionary {
-    include!("data_dictionary.rs");
-}
-
 pub mod edges {
     include!("edges.rs");
 }
@@ -92,6 +88,8 @@ pub mod kept_documents {
 pub mod row_images {
     include!("row_images.rs");
 }
+
+pub mod organize_tables;
 
 #[cfg(test)]
 mod tests {

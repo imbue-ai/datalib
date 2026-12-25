@@ -841,8 +841,9 @@ class RenderContractTest(unittest.TestCase):
             json.loads(line)
             for line in self._rows(
                 db,
-                "SELECT json_array(fn, writes, json_group_array(json_array(tbl, col))) "
-                "FROM organize_functions GROUP BY fn, writes ORDER BY position;",
+                "SELECT json_array(function, writes, "
+                "json_group_array(json_array(table_name, column_name))) "
+                "FROM organize_functions GROUP BY function, writes ORDER BY position;",
             )
         ]
         pk = self._rows(
@@ -873,7 +874,7 @@ class RenderContractTest(unittest.TestCase):
                 f"SELECT '#render_units'; {units_sql}; "
                 "SELECT '#documents'; SELECT COUNT(DISTINCT g.document_uuid) "
                 "FROM organize_nodes o JOIN datalib_nodes g ON g.uuid = o.uuid "
-                f"WHERE o.fn || ' ' || o.unit IN ({units_sql}); "
+                f"WHERE o.function || ' ' || o.unit IN ({units_sql}); "
                 "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1; "
                 "SELECT '#runs'; SELECT COUNT(*) FROM dolt_log();",
             )
@@ -908,7 +909,9 @@ class RenderContractTest(unittest.TestCase):
         ]
         columns = {column for _, column in named} | set(
             self._rows(
-                db, f"SELECT DISTINCT col FROM organize_reads WHERE tbl = '{table}';"
+                db,
+                "SELECT DISTINCT column_name FROM organize_reads "
+                f"WHERE table_name = '{table}';",
             )
         )
         said = {
@@ -920,12 +923,12 @@ class RenderContractTest(unittest.TestCase):
             )
             if value
         }
-        chosen = [f"(col = '{c}' AND value = '{v}')" for c, v in sorted(said)]
-        chosen = " OR ".join(["col = '*'", *chosen])
+        chosen = [f"(column_name = '{c}' AND value = '{v}')" for c, v in sorted(said)]
+        chosen = " OR ".join(["column_name = '*'", *chosen])
         read = self._rows(
             db,
-            f"SELECT DISTINCT fn || ' ' || unit FROM organize_reads "
-            f"WHERE tbl = '{table}' AND ({chosen});",
+            f"SELECT DISTINCT function || ' ' || unit FROM organize_reads "
+            f"WHERE table_name = '{table}' AND ({chosen});",
         )
         found = {
             f"{name} {v}" for name, column in named for c, v in said if c == column

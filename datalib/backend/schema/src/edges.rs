@@ -73,24 +73,6 @@ pub struct EdgeRow {
 pub const EDGE_KINDS_DDL: &str =
     "CREATE TABLE IF NOT EXISTS edge_kinds (kind INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)";
 
-/// What `edge_kinds` holds, for a store's `data_dictionary`.
-pub const EDGE_KINDS_SAYS: crate::data_dictionary::Says = (
-    "edge_kinds",
-    &[
-        (
-            "*",
-            "The word for each number in `edges.kind`. For whoever reads the store; Datalib knows \
-             the numbers.",
-        ),
-        ("kind", "The number."),
-        (
-            "name",
-            "The word: `link` is one drawn between two places, `reply_to` says the first \
-             answers the second.",
-        ),
-    ],
-);
-
 /// What an edge means. Stored as a number, since an index holds one per
 /// reply: each variant's number is fixed and never reused, and a number
 /// this build does not know parses to `None`.

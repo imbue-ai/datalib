@@ -77,15 +77,7 @@ pub struct Function {
     /// One word: what a unit owns is stored under this and the unit.
     pub name: &'static str,
     units: [Option<Units>; 3],
-    writes: Option<Helper>,
-}
-
-/// A table a function writes, and what it (`*`) and each of its columns
-/// hold, for whoever has the store and not the code.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Helper {
-    pub table: &'static Table,
-    pub says: &'static [(&'static str, &'static str)],
+    writes: Option<&'static Table>,
 }
 
 impl Function {
@@ -107,21 +99,11 @@ impl Function {
         Function { units, ..self }
     }
 
-    /// `says` is what the table (`*`), its key, its `unit` and each of its
-    /// columns hold, in that order.
-    pub const fn writes(
-        self,
-        table: &'static Table,
-        says: &'static [(&'static str, &'static str)],
-    ) -> Self {
+    pub const fn writes(self, table: &'static Table) -> Self {
         Function {
-            writes: Some(Helper { table, says }),
+            writes: Some(table),
             ..self
         }
-    }
-
-    pub(crate) fn helper(&self) -> Option<&'static Table> {
-        self.writes.map(|h| h.table)
     }
 
     pub(crate) fn units(&self) -> impl Iterator<Item = Units> {
@@ -135,7 +117,7 @@ impl Function {
     }
 
     pub(crate) fn writes_to(&self, table: &str) -> bool {
-        self.helper().is_some_and(|t| t.name == table)
+        self.writes.is_some_and(|t| t.name == table)
     }
 }
 

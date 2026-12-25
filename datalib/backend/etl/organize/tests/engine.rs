@@ -69,14 +69,7 @@ const RAW_DDL: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS logs (id TEXT PRIMARY KEY)",
 ];
 
-const TAGGED_SAYS: &[(&str, &str)] = &[
-    ("*", "Which message has which tag."),
-    ("id", "The message and the tag."),
-    ("unit", "The message."),
-    ("tag", "The tag."),
-];
-const MESSAGE: Function =
-    Function::new("message", Units::Rows(&MESSAGES)).writes(&TAGGED, TAGGED_SAYS);
+const MESSAGE: Function = Function::new("message", Units::Rows(&MESSAGES)).writes(&TAGGED);
 const CHAT: Function = Function::new("chat", Units::Values(&MESSAGES, "chat_id"));
 const TAG: Function = Function::new("tag", Units::Values(&TAGGED, "tag"));
 const NAME: Function = Function::new("name", Units::Rows(&USERS)).and(Units::Rows(&CHATS));
@@ -777,7 +770,7 @@ async fn an_unparsable_row_is_one_problem_however_many_read_it() {
         .go(&["UPDATE users SET payload = '{' WHERE id = 'u1'"])
         .await;
     let found = world
-        .rows("SELECT fn, unit FROM organize_problems ORDER BY 1, 2")
+        .rows("SELECT function, unit FROM organize_problems ORDER BY 1, 2")
         .await;
     assert_eq!(
         found,
@@ -1235,17 +1228,12 @@ async fn what_a_function_may_not_do_is_refused() {
             true,
         ),
         (
-            &[Function::new("own table", ONE).writes(&TAGGED, &[("*", "Tags.")])],
-            "own table does not say what each column of organize_tagged holds",
-            true,
-        ),
-        (
             &[Function::new("undeclared column", ONE)],
             "users declares no column email",
             false,
         ),
         (
-            &[Function::new("own table", ONE).writes(&TAGGED, TAGGED_SAYS)],
+            &[Function::new("own table", ONE).writes(&TAGGED)],
             "organize_tagged is written by this function or a later one",
             false,
         ),
@@ -1274,14 +1262,6 @@ async fn what_a_function_may_not_do_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_store_says_where_each_node_came_from() {
     let w = started().await;
-    let undescribed = w
-        .rows(
-            "SELECT m.name, p.name FROM sqlite_master m, pragma_table_info(m.name) p \
-              WHERE m.type = 'table' \
-             EXCEPT SELECT table_name, column_name FROM data_dictionary",
-        )
-        .await;
-    assert_eq!(undescribed, Vec::<Vec<String>>::new());
     let cursor = w
         .rows("SELECT raw_store, raw_commit FROM organize_raw_cursor")
         .await;
@@ -1291,8 +1271,8 @@ async fn a_store_says_where_each_node_came_from() {
 
     let made = w
         .rows(
-            "SELECT n.uuid, n.unit, f.tbl, f.col FROM organize_nodes n \
-               JOIN organize_functions f USING (fn)",
+            "SELECT n.uuid, n.unit, f.table_name, f.column_name FROM organize_nodes n \
+               JOIN organize_functions f USING (function)",
         )
         .await;
     let raw = doltlite_raw::open_reader(&file, Some(&cursor[0][1])).await;

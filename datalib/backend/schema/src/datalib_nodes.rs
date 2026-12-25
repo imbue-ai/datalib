@@ -54,8 +54,9 @@ use serde::{Deserialize, Serialize};
     )
 )]
 pub struct DatalibNode {
-    /// The node's id. It is worked out from `upstream_id` and the columns
-    /// named there, so reading the source again gives the same one.
+    /// The node's id. It is a hash of `provider`, `source_id`,
+    /// `upstream_account`, `upstream_entity_kind`, `upstream_id` and, for some
+    /// kinds, `created_at_utc`, so reading the source again gives the same one.
     #[col(sql = "TEXT")]
     pub uuid: String,
     /// The kind of source it came from: `discord`, `calendar`.
@@ -70,12 +71,13 @@ pub struct DatalibNode {
     /// The service, as a person knows it: `Google Calendar`.
     #[col(sql = "TEXT")]
     pub source_label: String,
-    /// When the thing this row describes came into being, as the source
-    /// wrote it: ISO-8601 with explicit offset. A message's own stamp; for
-    /// a document row (`is_document`) the earliest moment in it — the
-    /// first message of a thread, a PR's `created_at`, a page's
-    /// `created_time`. Synthesized for blocks and messages with no stamp
-    /// of their own by bumping microseconds off the parent, so
+    /// When the thing this row describes came into being, as the source wrote
+    /// it: ISO-8601 with explicit offset.
+    ///
+    /// A message's own stamp; for a document row (`is_document`) the earliest
+    /// moment in it — the first message of a thread, a PR's `created_at`, a
+    /// page's `created_time`. Synthesized for blocks and messages with no
+    /// stamp of their own by bumping microseconds off the parent, so
     /// within-conversation order stays stable.
     ///
     /// Null means the source has no timestamp — some entities aren't
@@ -92,30 +94,33 @@ pub struct DatalibNode {
     #[col(sql = "TEXT", search, sort_by = "created_at_utc")]
     #[derived(name = "created_at_utc", sql = "TEXT")]
     pub created_at: Option<String>,
-    /// When the thing this row describes last changed, as the source wrote
-    /// it. For a document row the latest moment in it — the last message
-    /// of a thread, a PR's `updated_at`, a page's `last_edited_time`. For
-    /// an inner row, the edit stamp where the source keeps one, else null:
-    /// null means "not known to have changed since `created_at`", never a
-    /// copy of it. Same form and the same derived twin as `created_at`.
+    /// When the thing this row describes last changed, as the source wrote it.
+    ///
+    /// For a document row the latest moment in it — the last message of a
+    /// thread, a PR's `updated_at`, a page's `last_edited_time`. For an inner
+    /// row, the edit stamp where the source keeps one, else null: null means
+    /// "not known to have changed since `created_at`", never a copy of it.
+    /// Same form and the same derived twin as `created_at`.
     #[col(sql = "TEXT", search, sort_by = "modified_at_utc")]
     #[derived(name = "modified_at_utc", sql = "TEXT")]
     pub modified_at: Option<String>,
-    /// When the record was last active, as the source wrote it: what the
-    /// grid's newest-first order sorts on and what `before:`/`after:`
-    /// filter on. `modified_at`, else `created_at`, unless the provider
-    /// knows better — a calendar event is active when it happens, so its
-    /// `touched_at` is its start, ahead of now for a meeting to come. Same
-    /// form and derived twin as `created_at`; a null row is excluded by
-    /// `before:`/`after:`.
+    /// When the record was last active, as the source wrote it: what a search
+    /// sorts by, newest first, and what `before:` and `after:` in one filter
+    /// on.
+    ///
+    /// `modified_at`, else `created_at`, unless the provider knows better — a
+    /// calendar event is active when it happens, so its `touched_at` is its
+    /// start, ahead of now for a meeting to come. Same form and derived twin
+    /// as `created_at`; a null row is excluded by `before:`/`after:`.
     #[col(sql = "TEXT", search, sort_by = "touched_at_utc")]
     #[derived(name = "touched_at_utc", sql = "TEXT")]
     pub touched_at: Option<String>,
     /// True on the one row per rendered markdown document that *is* that
-    /// document — the thread, the conversation, the PR, the page, the PDF
-    /// — and false on every other row: exactly the rows whose
-    /// `document_uuid` is their own `uuid`. Opening such a row opens a
-    /// whole document rather than a place in one.
+    /// document — the thread, the conversation, the PR, the page, the PDF —
+    /// and false on every other row: exactly the rows whose `document_uuid` is
+    /// their own `uuid`.
+    ///
+    /// Opening such a row opens a whole document rather than a place in one.
     ///
     /// A Browse of a source starts on these rows (`is:document` in the
     /// search bar), and the render store refuses a document with any
@@ -123,11 +128,12 @@ pub struct DatalibNode {
     #[col(sql = "INTEGER", is = "document")]
     pub is_document: bool,
     /// Display name of the author: the model slug for LLM responses, the
-    /// account for user input, the real name for Slack. Null beside an
-    /// `author_handle` where the record gives no name: the name is then on
-    /// the person's card, and the grid reads it there, their own source's
-    /// card first. Null alone where no one wrote the row: a heading such as
-    /// "Description" or a file's name, a count of reactors, a device.
+    /// account for user input, the real name for Slack.
+    ///
+    /// Null beside an `author_handle` where the record gives no name: the name
+    /// is then on the person's card, and the grid reads it there, their own
+    /// source's card first. Null alone where no one wrote the row: a heading
+    /// such as "Description" or a file's name, a count of reactors, a device.
     ///
     /// Searched through the search terms (`from:`, an `author` term), not by
     /// its own key.
@@ -165,15 +171,18 @@ pub struct DatalibNode {
     #[col(sql = "TEXT")]
     pub name: Option<String>,
     /// The container this row lives in, the uuid of a node's row: the chat,
-    /// thread, page or session that holds it. Null where no container
-    /// holds it. Its siblings are the rows with the same parent.
+    /// thread, page or session that holds it. Null where no container holds
+    /// it.
+    ///
+    /// Its siblings are the rows with the same parent.
     #[col(sql = "TEXT")]
     pub parent_uuid: Option<String>,
-    /// How the row sorts among its parent's children: its
-    /// `created_at_utc` where it has a time, upstream's own order where
-    /// the source orders children without one. Never a position we count,
-    /// so a row that arrives late lands without moving its siblings.
-    /// `""` when it has neither, which sorts first.
+    /// How the row sorts among its parent's children: its `created_at_utc`
+    /// where it has a time, upstream's own order where the source orders
+    /// children without one.
+    ///
+    /// Never a position we count, so a row that arrives late lands without
+    /// moving its siblings. `""` when it has neither, which sorts first.
     ///
     /// Never null: a page of
     /// children is read past a `(sort_key, uuid)` row value, and a
@@ -233,11 +242,13 @@ pub struct DatalibNode {
     /// review comment.
     #[col(sql = "TEXT")]
     pub upstream_entity_kind: Option<String>,
-    /// The account the record itself names, exactly as the upstream wrote
-    /// it: a Slack `team_id`, a JMAP `account_id`. A component of the id,
-    /// so only a value that is on every row the provider writes — never
-    /// one that is sometimes there — and never a secret, since it is
-    /// stored in the clear. NULL when the record names no account.
+    /// The account the record itself names, exactly as the upstream wrote it:
+    /// a Slack `team_id`, a JMAP `account_id`.
+    ///
+    /// A component of the id, so only a value that is on every row the
+    /// provider writes — never one that is sometimes there — and never a
+    /// secret, since it is stored in the clear. NULL when the record names no
+    /// account.
     ///
     /// This is data, and must not be prettified.
     #[col(sql = "TEXT")]
@@ -305,10 +316,11 @@ pub struct DatalibNode {
     /// line per person.
     #[col(sql = "TEXT")]
     pub people: Option<String>,
-    /// The picture this row shows, as a name (`datalib:photo/<uuid>`):
-    /// what the grid draws a thumbnail from. Which server hands out the
-    /// bytes is decided when it is drawn, so moving them moves no row.
-    /// Null on a row with no picture of its own.
+    /// The picture this row shows, as a name (`datalib:photo/<uuid>`): what
+    /// its thumbnail in a list is made from.
+    ///
+    /// Which server hands out the bytes is decided when it is drawn, so moving
+    /// them moves no row. Null on a row with no picture of its own.
     #[col(sql = "TEXT")]
     pub image: Option<String>,
     /// The finest H3 cell holding where the thing was (a photo's GPS fix), as

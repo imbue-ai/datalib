@@ -65,19 +65,11 @@ them:
 | `organize_raw_cursor` | the raw store's file, its commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, and each raw table's shape |
 | `organize_shape` | how all of these were declared. A build that declares them otherwise makes them again: a hash of it is among the source's params (`shape_hash`), so the step's `--prepare` asks for a run |
 
-What each table and column holds is also in the store, in
-`data_dictionary`, so that someone with the file alone can read it. This
-crate says it of its own tables (`SAYS` in [`store.rs`](src/store.rs)), and
-a function says it of the helper table it writes (`Function::writes`),
-which is refused if it leaves out a column.
-
-`data_dictionary` and `edge_kinds` are only for whoever reads the store:
-no code reads them back. A test holds every table and column to having a
-description, but that a description is *true* is **the author's** to keep,
-as with any doc comment. Every other table here is one the engine works
-from. A wrong `organize_functions` or `raw_store` is not a wrong note
-beside a right store: a run that finds either other than its own builds
-everything again.
+What each column holds is said on the structs that declare them
+([`organize_tables.rs`](../../schema/src/organize_tables.rs)) and in the
+page generated from those,
+[`render_store_tables.md`](../../../../docs/dev/render_store_tables.md). A
+helper table's is said where its `Table` is declared.
 
 **From a node to its raw row**, with SQL alone: its `organize_nodes` row
 gives a function and a unit, `organize_functions` the table and column that
@@ -85,14 +77,14 @@ name the unit, and `organize_raw_cursor` the file and commit to look in.
 
 ```sql
 -- in the render store: where to look
-SELECT f.tbl, f.col, n.unit, c.raw_store, c.raw_commit
-  FROM organize_nodes n JOIN organize_functions f USING (fn), organize_raw_cursor c
+SELECT f.table_name, f.column_name, n.unit, c.raw_store, c.raw_commit
+  FROM organize_nodes n JOIN organize_functions f USING (function), organize_raw_cursor c
  WHERE n.uuid = '<node>';
--- there, if `tbl` is a raw table
-SELECT * FROM dolt_at_<tbl>('<raw_commit>') WHERE <col> = '<unit>';
+-- there, if `table_name` is a raw table
+SELECT * FROM dolt_at_<table_name>('<raw_commit>') WHERE <column_name> = '<unit>';
 ```
 
-A `tbl` named `organize_…` is a helper table in the same store, and its
+A `table_name` that starts `organize_…` is a helper table in the same store, and its
 columns say where to go next.
 
 ## A run

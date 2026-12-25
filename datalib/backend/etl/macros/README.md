@@ -167,10 +167,10 @@ as the single source of truth the same way `schema_raw.rs` is.
   computed at load time and so is absent from the struct.
 
 The first paragraph of the struct's doc comment, and of each field's, is
-emitted as `SAYS`: what the table and the column hold. A render store keeps
-those as rows (`data_dictionary`), for someone who has the store and not
-the code, so write that paragraph for them and put what is about the code
-after it.
+emitted as `SAYS`: what the table and the column hold.
+[`render_store_tables.md`](../../../../docs/dev/render_store_tables.md) is
+generated from those, so write that paragraph for someone who has the store
+and not the code, and put what is about the code after it.
 
 Emits module-level `TABLES`, `DDL`, `COLUMNS`, `SAYS` and `INDEXES`, and an enum
 naming every column, the derived ones included: `DatalibNode` gets

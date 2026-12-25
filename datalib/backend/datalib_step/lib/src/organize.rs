@@ -336,8 +336,8 @@ mod tests {
     /// would keep the old ones for good.
     #[test]
     fn a_store_whose_organize_tables_another_build_declared_owes_a_run() {
-        static OLD: &[Function] = &[Function::new("log", Units::Rows(&RAW)).writes(&NARROW, &[])];
-        static NEW: &[Function] = &[Function::new("log", Units::Rows(&RAW)).writes(&WIDE, &[])];
+        static OLD: &[Function] = &[Function::new("log", Units::Rows(&RAW)).writes(&NARROW)];
+        static NEW: &[Function] = &[Function::new("log", Units::Rows(&RAW)).writes(&WIDE)];
         let root = tempfile::tempdir().unwrap();
         let store = IndexedMarkdownStore::open(root.path(), Provider::Test).unwrap();
         store

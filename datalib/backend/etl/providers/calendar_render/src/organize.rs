@@ -67,54 +67,20 @@ static EVENTS: Table = Table {
     name: "organize_events",
     key: "id",
     columns: &[
+        // The table of the raw store the raw row is in; `unit` is its `id`.
         text("raw_table"),
+        // The event's node. NULL for a cancelled occurrence of a series,
+        // which is no node: only a date the series no longer has.
         text("event_uuid").indexed(),
+        // For one occurrence of a series, the series' node, which is
+        // missing where the download did not include the series.
         text("series_uuid").indexed(),
+        // The calendar service's own id for that series.
         text("series_id"),
-        text("status"),
+        // A `calendars.id` of the raw store.
         text("calendar_id").indexed(),
     ],
 };
-const EVENTS_SAY: &[(&str, &str)] = &[
-    (
-        "*",
-        "Which raw row says which event. One row for each event in each raw row: an iCalendar \
-         object holds a series and each occurrence of it that was changed.",
-    ),
-    (
-        "id",
-        "The raw row's `id`, a space, and which of its events this is, from 0000.",
-    ),
-    ("unit", "The raw row, by its `id` in `raw_table`."),
-    (
-        "raw_table",
-        "The table of the raw store it is in: `ics_objects`, `google_events` or \
-         `calendly_events`.",
-    ),
-    (
-        "event_uuid",
-        "The event's node, a `datalib_nodes.uuid`. NULL for a cancelled occurrence of a series, \
-         which is no node: only a date the series no longer has.",
-    ),
-    (
-        "series_uuid",
-        "For one occurrence of a series, the series' node. The node is missing where the \
-         download did not include the series.",
-    ),
-    (
-        "series_id",
-        "The calendar service's own id for that series.",
-    ),
-    (
-        "status",
-        "`confirmed`, `tentative` or `cancelled`; NULL where the raw row does not say.",
-    ),
-    (
-        "calendar_id",
-        "The calendar the raw row is on, a `calendars.id` of the raw store.",
-    ),
-];
-
 /// The tables that hold events.
 static RAW: [&Table; 3] = [&ICS, &GOOGLE, &CALENDLY];
 
@@ -122,7 +88,7 @@ static FUNCTIONS: &[Function] = &[
     Function::new("read", Units::Rows(&ICS))
         .and(Units::Rows(&GOOGLE))
         .and(Units::Rows(&CALENDLY))
-        .writes(&EVENTS, EVENTS_SAY),
+        .writes(&EVENTS),
     Function::new("event", Units::Values(&EVENTS, "event_uuid")),
     // An event can name a calendar the listing lacks.
     Function::new("calendar", Units::Rows(&CALENDARS)).and(Units::Values(&EVENTS, "calendar_id")),
@@ -268,7 +234,6 @@ impl Calendars {
                     .set("event_uuid", (!gone).then(|| self.id_of(e).uuid))
                     .set("series_uuid", series_uuid)
                     .set("series_id", series.map(str::to_string))
-                    .set("status", e.status.clone())
                     .set("calendar_id", calendar.clone())
             }));
         }

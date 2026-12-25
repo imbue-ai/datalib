@@ -17,7 +17,7 @@ use datalib_store_meta::step_of;
 use crate::emitted::{self, NODE};
 use crate::reader::{Answers, SUM};
 use crate::store::{self, Watch};
-use crate::{Function, Helper, Source, Units};
+use crate::{Function, Source, Units};
 
 /// Nodes removed at once.
 const SWEPT_AT_ONCE: usize = 5_000;
@@ -104,12 +104,7 @@ fn check(functions: &[Function]) -> Result<()> {
         if before.iter().any(|g| g.name == name) {
             bail!("two functions are named {name}");
         }
-        if let Some(Helper { table: t, says }) = f.writes {
-            let columns = ["*", t.key, "unit"].into_iter();
-            let columns = columns.chain(t.columns.iter().map(|c| c.name));
-            if !columns.eq(says.iter().map(|(column, _)| *column)) {
-                bail!("{name} does not say what each column of {} holds", t.name);
-            }
+        if let Some(t) = f.writes {
             if !t.name.starts_with(ORGANIZE_PREFIX) {
                 bail!("{} is not named {ORGANIZE_PREFIX}…", t.name);
             }
@@ -177,7 +172,6 @@ impl Run<'_> {
         let lock = self.store.write_lock();
         check(self.source.functions())?;
         store::make_tables(lock.acquire().await?.conn(), self.source).await?;
-        self.store.describe(true, &store::meanings(self.source))?;
         // One transaction from each commit to the next: what a run that
         // stops had done since the last is undone whole, cursor and all.
         lock.begin_transaction().await?;
@@ -255,7 +249,7 @@ impl Run<'_> {
                 let take = left.map_or(at_once, |left| at_once.min(left));
                 let units: Vec<String> = sql!(
                     "etl.organize.list_next_owed",
-                    "SELECT unit FROM organize_owed WHERE fn = ? ORDER BY unit LIMIT ?"
+                    "SELECT unit FROM organize_owed WHERE function = ? ORDER BY unit LIMIT ?"
                 )
                 .query_scalar()
                 .bind(f.name)
@@ -292,7 +286,7 @@ impl Run<'_> {
                 }
                 report.writing_ms += writing.elapsed().as_millis();
             }
-            earlier.extend(f.helper().map(|t| t.name));
+            earlier.extend(f.writes.map(|t| t.name));
         }
         Ok(true)
     }
@@ -363,7 +357,7 @@ impl Run<'_> {
         let mut guard = store.write_lock().acquire().await?;
         let marked = sql!(
             "etl.organize.clear_owed_sweep",
-            "DELETE FROM organize_owed WHERE fn = ?"
+            "DELETE FROM organize_owed WHERE function = ?"
         )
         .query()
         .bind(store::SWEEP)
