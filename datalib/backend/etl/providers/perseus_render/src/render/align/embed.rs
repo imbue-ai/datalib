@@ -1,7 +1,6 @@
 //! Ancient-Greek-BERT sentence embedder via candle-transformers.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use candle_core::{DType, Device, Tensor};
@@ -40,23 +39,16 @@ const WEIGHTS: PinnedModel<'static> = PinnedModel {
 /// for the runner to put in place.
 pub const PINNED_FILES: [PinnedModel<'static>; 3] = [CONFIG, TOKENIZER, WEIGHTS];
 
-#[derive(Clone)]
 pub struct Embedder {
-    inner: Arc<EmbedderInner>,
-}
-
-struct EmbedderInner {
     model: BertModel,
     tokenizer: Tokenizer,
     device: Device,
 }
 
 impl Embedder {
-    pub async fn load() -> Result<Self> {
+    pub fn load() -> Result<Self> {
         let device = Device::Cpu;
-        let [config_path, tokenizer_path, weights_path] = tokio::task::spawn_blocking(provision)
-            .await
-            .context("join the model fetch")??;
+        let [config_path, tokenizer_path, weights_path] = provision()?;
 
         let config: Config =
             serde_json::from_slice(&std::fs::read(&config_path).context("read config.json")?)
@@ -77,26 +69,23 @@ impl Embedder {
         let model = BertModel::load(vb, &config).context("BertModel::load")?;
 
         Ok(Self {
-            inner: Arc::new(EmbedderInner {
-                model,
-                tokenizer,
-                device,
-            }),
+            model,
+            tokenizer,
+            device,
         })
     }
 
     pub fn embed_one(&self, sentence: &str) -> Result<Vec<f32>> {
-        let i = &self.inner;
-        let enc = i
+        let enc = self
             .tokenizer
             .encode(sentence, true)
             .map_err(|e| anyhow::anyhow!("tokenize: {e}"))?;
-        let ids = Tensor::new(enc.get_ids(), &i.device)?.unsqueeze(0)?;
-        let type_ids = Tensor::new(enc.get_type_ids(), &i.device)?.unsqueeze(0)?;
-        let mask = Tensor::new(enc.get_attention_mask(), &i.device)?.unsqueeze(0)?;
+        let ids = Tensor::new(enc.get_ids(), &self.device)?.unsqueeze(0)?;
+        let type_ids = Tensor::new(enc.get_type_ids(), &self.device)?.unsqueeze(0)?;
+        let mask = Tensor::new(enc.get_attention_mask(), &self.device)?.unsqueeze(0)?;
         let mask_f = mask.to_dtype(DType::F32)?;
 
-        let hidden = i.model.forward(&ids, &type_ids, Some(&mask))?; // (1, T, D)
+        let hidden = self.model.forward(&ids, &type_ids, Some(&mask))?; // (1, T, D)
         let h = hidden.squeeze(0)?; // (T, D)
         let m = mask_f.squeeze(0)?.unsqueeze(1)?; // (T, 1)
         let summed = h.broadcast_mul(&m)?.sum(0)?; // (D,)

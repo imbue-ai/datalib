@@ -1,14 +1,13 @@
-//! Within-section sentence-level alignment between a *pair* of editions.
+//! Which sentences of a section say the same in two editions.
 
 pub mod dp;
 pub mod embed;
 pub mod split;
 
-use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 
-use crate::render::parse::ParsedPerseus;
 pub use embed::Embedder;
 pub use split::Sentence;
 
@@ -25,181 +24,54 @@ pub fn needed_files(
     }
 }
 
-/// One aligned grouping inside a section: indices into edition a's
-/// sentence split ↔ indices into edition b's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PairGroup {
-    pub a: Vec<usize>,
-    pub b: Vec<usize>,
-}
+/// Sentences of one text and those of another they say the same as, each by
+/// where it is in its own.
+pub type Group = (Vec<usize>, Vec<usize>);
 
-/// Alignment of one section across one configured edition pair.
-#[derive(Debug, Clone)]
-pub struct SectionPairAlignment {
-    pub a_id: String,
-    pub b_id: String,
-    pub groups: Vec<PairGroup>,
-}
+/// The model, read the first time two texts need it.
+#[derive(Default)]
+pub struct Aligner(OnceLock<Result<Embedder, String>>);
 
-/// All per-section alignments for a work, plus the set of editions that
-/// participate in any pair (so the renderer knows which editions to
-/// wrap in per-sentence anchor spans).
-#[derive(Debug, Default)]
-pub struct PerseusAlignments {
-    by_section: HashMap<(String, String, String), Vec<SectionPairAlignment>>,
-    aligned: HashSet<String>,
-}
-
-impl PerseusAlignments {
-    pub fn for_section(&self, book_n: &str, ch_n: &str, sec_n: &str) -> &[SectionPairAlignment] {
-        self.by_section
-            .get(&(book_n.to_string(), ch_n.to_string(), sec_n.to_string()))
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-    }
-
-    pub fn is_aligned(&self, edition_id: &str) -> bool {
-        self.aligned.contains(edition_id)
-    }
-}
-
-/// Align every configured pair across the work. Loads the embedder once
-/// iff at least one (pair, section) is non-trivial. With `pairs` empty
-/// this is a cheap no-op returning empty alignments.
-pub async fn align_all(
-    parsed: &ParsedPerseus,
-    pairs: &[(String, String)],
-) -> Result<PerseusAlignments> {
-    // Keep only pairs whose editions both exist in this corpus.
-    let valid: Vec<(String, String)> = pairs
-        .iter()
-        .filter(|(a, b)| {
-            parsed.editions.iter().any(|e| &e.id == a) && parsed.editions.iter().any(|e| &e.id == b)
-        })
-        .cloned()
-        .collect();
-    if valid.is_empty() {
-        return Ok(PerseusAlignments::default());
-    }
-
-    let mut aligned: HashSet<String> = HashSet::new();
-    for (a, b) in &valid {
-        aligned.insert(a.clone());
-        aligned.insert(b.clone());
-    }
-
-    // Does any (pair, section) need the model? If not, skip the load.
-    let needs_model = valid.iter().any(|(a, b)| {
-        let (la, lb) = (parsed.lang_of(a), parsed.lang_of(b));
-        parsed.books.iter().any(|book| {
-            book.chapters.iter().any(|ch| {
-                ch.sections.iter().any(|s| {
-                    let (at, bt) = (s.text(a), s.text(b));
-                    !at.is_empty()
-                        && !bt.is_empty()
-                        && (split::split_for(la, at).len() > 1
-                            || split::split_for(lb, bt).len() > 1)
-                })
-            })
-        })
-    });
-    tracing::info!(
-        "perseus alignment: {} pair(s), model {}",
-        valid.len(),
-        if needs_model { "loading" } else { "not needed" }
-    );
-    let emb = if needs_model {
-        Some(Embedder::load().await?)
-    } else {
-        None
-    };
-
-    let mut by_section: HashMap<(String, String, String), Vec<SectionPairAlignment>> =
-        HashMap::new();
-    for (a, b) in &valid {
-        let (la, lb) = (parsed.lang_of(a).to_string(), parsed.lang_of(b).to_string());
-        for book in &parsed.books {
-            for ch in &book.chapters {
-                for sec in &ch.sections {
-                    let (at, bt) = (sec.text(a), sec.text(b));
-                    if at.is_empty() || bt.is_empty() {
-                        continue;
-                    }
-                    let groups = align_pair(emb.as_ref(), at, &la, bt, &lb)?;
-                    by_section
-                        .entry((book.n.clone(), ch.n.clone(), sec.n.clone()))
-                        .or_default()
-                        .push(SectionPairAlignment {
-                            a_id: a.clone(),
-                            b_id: b.clone(),
-                            groups,
-                        });
-                }
-            }
-        }
-    }
-    Ok(PerseusAlignments {
-        by_section,
-        aligned,
-    })
-}
-
-fn align_pair(
-    emb: Option<&Embedder>,
-    a_text: &str,
-    a_lang: &str,
-    b_text: &str,
-    b_lang: &str,
-) -> Result<Vec<PairGroup>> {
-    let a = split::split_for(a_lang, a_text);
-    let b = split::split_for(b_lang, b_text);
-
-    if (a.len() <= 1 && b.len() <= 1) || a.is_empty() || b.is_empty() {
-        let ga: Vec<usize> = (0..a.len()).collect();
-        let gb: Vec<usize> = (0..b.len()).collect();
-        return Ok(if ga.is_empty() && gb.is_empty() {
-            Vec::new()
-        } else {
-            vec![PairGroup { a: ga, b: gb }]
+impl Aligner {
+    fn model(&self) -> Result<&Embedder> {
+        let read = self.0.get_or_init(|| {
+            tracing::info!("perseus alignment: loading the model");
+            Embedder::load().map_err(|e| format!("{e:#}"))
         });
+        read.as_ref().map_err(|e| anyhow!("{e}"))
     }
 
-    let emb = emb.expect("embedder loaded when a section is non-trivial");
-    let a_emb: Vec<Vec<f32>> = a
-        .iter()
-        .map(|s| emb.embed_one(&s.text))
-        .collect::<Result<_>>()?;
-    let b_emb: Vec<Vec<f32>> = b
-        .iter()
-        .map(|s| emb.embed_one(&s.text))
-        .collect::<Result<_>>()?;
-    let a_lens: Vec<usize> = a.iter().map(|s| s.text.chars().count()).collect();
-    let b_lens: Vec<usize> = b.iter().map(|s| s.text.chars().count()).collect();
-    let groups = dp::align(&a_emb, &b_emb, &a_lens, &b_lens)
-        .into_iter()
-        .map(|g| PairGroup { a: g.grc, b: g.eng })
-        .collect();
-    Ok(groups)
+    /// A text and its language, beside another. One sentence each needs no
+    /// model.
+    pub fn align(&self, a: (&str, &str), b: (&str, &str)) -> Result<Vec<Group>> {
+        let [a, b] = [a, b].map(|(lang, text)| split::split_for(lang, text));
+        if a.is_empty() || b.is_empty() {
+            return Ok(Vec::new());
+        }
+        if a.len() == 1 && b.len() == 1 {
+            return Ok(vec![(vec![0], vec![0])]);
+        }
+        let model = self.model()?;
+        let embedded = |of: &[Sentence]| -> Result<Vec<Vec<f32>>> {
+            of.iter().map(|s| model.embed_one(&s.text)).collect()
+        };
+        let lengths =
+            |of: &[Sentence]| -> Vec<usize> { of.iter().map(|s| s.text.chars().count()).collect() };
+        let groups = dp::align(&embedded(&a)?, &embedded(&b)?, &lengths(&a), &lengths(&b));
+        Ok(groups.into_iter().map(|g| (g.grc, g.eng)).collect())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn empty_pairs_is_a_no_op() {
-        let parsed = ParsedPerseus::default();
-        let al = align_all(&parsed, &[]).await.unwrap();
-        assert!(!al.is_aligned("perseus-grc2"));
-        assert!(al.for_section("1", "1", "1").is_empty());
-    }
-
     #[test]
-    fn trivial_pair_needs_no_model() {
-        // One sentence each side → trivial group, emb unused.
-        let groups = align_pair(None, "Μία πρότασις.", "grc", "One sentence.", "eng").unwrap();
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].a, vec![0]);
-        assert_eq!(groups[0].b, vec![0]);
+    fn one_sentence_beside_one_needs_no_model() {
+        let aligner = Aligner::default();
+        let groups = aligner.align(("grc", "Μία πρότασις."), ("eng", "One sentence."));
+        assert_eq!(groups.unwrap(), [(vec![0], vec![0])]);
+        assert!(aligner.0.get().is_none());
+        assert_eq!(aligner.align(("grc", ""), ("eng", "One.")).unwrap(), []);
     }
 }

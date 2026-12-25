@@ -246,6 +246,25 @@ impl<S: Source> Followed<S> {
         found.into_iter().collect()
     }
 
+    /// Every link the store holds: the document it is in and the place in
+    /// it, and the document and place it goes to.
+    pub async fn links(&self) -> BTreeSet<[String; 4]> {
+        let reader = doltlite_raw::open_reader(&path_for(&self.store()), None).await;
+        let reader = reader.expect("the store opens").expect("a store");
+        let found: Vec<(String, String, String, String)> = sql!(
+            "organize_replay.list_links",
+            "SELECT src_document_uuid, coalesce(src_anchor_uuid, ''), \
+                    dst_document_uuid, coalesce(dst_anchor_uuid, '') FROM edges \
+              WHERE kind = (SELECT kind FROM edge_kinds WHERE name = 'link')"
+        )
+        .query_as()
+        .fetch_all(reader.pool())
+        .await
+        .expect("the store reads");
+        reader.close().await;
+        found.into_iter().map(|(a, b, c, d)| [a, b, c, d]).collect()
+    }
+
     /// What the source could not do, each as `reason of what it is about`.
     pub async fn problems(&self) -> BTreeSet<String> {
         let reader = doltlite_raw::open_reader(&path_for(&self.store()), None).await;

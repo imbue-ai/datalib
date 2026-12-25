@@ -1,0 +1,44 @@
+# Greek and Latin texts from a folder of the Perseus Digital Library's TEI
+# files on this machine, with every option set, and searchable. No account
+# and no credentials.
+[[groups]]
+id = "perseus"
+name = "Perseus"
+type = "perseus"
+
+[[steps]]
+id = "perseus/ingest"
+command = "datalib-step run ingest perseus"
+network = "any"
+
+# A JSONL copy of every row written, under ingest/events/, for debugging.
+# Nothing reads it and it grows every run.
+[steps.params.common.event_tape]
+enabled = false
+
+[steps.params.fswalk]
+# Every `.xml` file right in it is read, and none in a folder inside it.
+# Each keeps the name PerseusDL gives it: tlg0003.tlg001.perseus-grc2.xml.
+path = "~/Downloads/perseus-tei"
+
+[[steps]]
+id = "perseus/render_markdown"
+command = "datalib-step run render_markdown perseus"
+network = "any"
+inputs = ["perseus/ingest"]
+reads = "files"
+
+[steps.params]
+# Edition pairs to align sentence by sentence; default none. Aligning
+# fetches a ~450 MB model once, into ~/.cache/datalib/models.
+alignment_pairs = [["perseus-grc2", "perseus-eng4"]]
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "perseus/embed"
+command = "datalib-step run embed perseus"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]

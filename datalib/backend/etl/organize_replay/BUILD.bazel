@@ -33,6 +33,7 @@ rust_binary(
         ":datalib_etl_organize_replay",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/organize:datalib_etl_organize",
+        "//datalib/backend/etl/providers/perseus_render:datalib_etl_perseus_render",
         "//datalib/backend/etl/providers/markdown_render:datalib_etl_markdown_render",
         "//datalib/backend/etl/providers/pdf_render:datalib_etl_pdf_render",
         "//datalib/backend/etl/providers/apple_messages_render:datalib_etl_apple_messages_render",

@@ -37,11 +37,6 @@ reads = "files"
 # fetches a ~450 MB model once, into ~/.cache/datalib/models.
 alignment_pairs = [["perseus-grc2", "perseus-eng4"]]
 
-# A tree of TEI files staged by hand, read instead of what the ingest step
-# fetched. Only for a source with no ingest step, so it stays off here.
-# [steps.params.common]
-# input_path = "~/Downloads/perseus-tei"
-
 # Search by meaning: cuts this source's documents into chunks and embeds
 # them. Leave it out and keyword search still finds it.
 [[steps]]
