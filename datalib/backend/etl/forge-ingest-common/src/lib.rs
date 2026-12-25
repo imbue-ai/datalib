@@ -967,17 +967,6 @@ pub async fn prune_children(
     Ok(gone.len())
 }
 
-/// A loaded row's `payload` column, parsed. Every query that loads one
-/// keeps only rows with a payload, so a `NULL` here, like a payload that
-/// does not parse, is an error naming the row's `id`.
-pub fn row_payload(row: &sqlx::sqlite::SqliteRow) -> Result<Value> {
-    use sqlx::Row as _;
-    let id: String = row.try_get("id").context("id column")?;
-    let payload: Option<String> = row.try_get("payload").context("payload column")?;
-    let payload = payload.with_context(|| format!("row {id}: the payload is NULL"))?;
-    serde_json::from_str(&payload).with_context(|| format!("row {id}: the payload does not parse"))
-}
-
 /// A payload's string field, owned. For the promoted columns of a raw row.
 pub fn opt_str(payload: &Value, key: &str) -> Option<String> {
     payload.get(key).and_then(|v| v.as_str()).map(String::from)
@@ -1243,34 +1232,6 @@ mod tests {
         let ordered = never_fetched_first(&pool, T, owed).await.unwrap();
         let keys: Vec<&str> = ordered.iter().map(|l| l.key.as_str()).collect();
         assert_eq!(keys, ["o/r#4", "o/r#3", "o/r#2"]);
-        pool.close().await;
-    }
-
-    /// A payload SQLite's `json()` accepts and serde_json refuses: the
-    /// number overflows an f64.
-    const UNPARSEABLE: &str = r#"{"login": "picard", "warp": 1e999}"#;
-
-    /// A stored payload that would not parse read as no row at all, so
-    /// the forge renders lost the record without a word.
-    #[tokio::test]
-    async fn a_payload_that_does_not_parse_is_an_error_not_a_missing_row() {
-        let d = tempfile::tempdir().unwrap();
-        let ddl = ["CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY, payload TEXT NULL)"];
-        let pool = datalib_etl::doltlite_raw::open(&d.path().join("f.doltlite_db"), &ddl)
-            .await
-            .unwrap();
-        test_sql!("INSERT INTO t (id, payload) VALUES ('r1', ?)")
-            .query()
-            .bind(UNPARSEABLE)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let row = test_sql!("SELECT id, json(payload) AS payload FROM t")
-            .query()
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert!(row_payload(&row).is_err());
         pool.close().await;
     }
 }

@@ -91,9 +91,8 @@ pub fn people(source_id: &str) -> Identity {
 /// A part of the PR whose own `id` is `id`, named by `part`
 /// (`["reviews"]`, `["inline", path, line]`). The PR has no record of
 /// it, so it is keyed on the PR's `id`, and has no stamp.
-pub fn part(source_id: &str, id: i64, part: &[&str]) -> Identity {
-    let id = id.to_string();
-    let mut key = vec![id.as_str()];
+pub fn part(source_id: &str, id: &str, part: &[&str]) -> Identity {
+    let mut key = vec![id];
     key.extend_from_slice(part);
     Identity::mint(
         ID_NAMESPACE,

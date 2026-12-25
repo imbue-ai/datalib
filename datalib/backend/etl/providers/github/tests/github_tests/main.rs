@@ -2,7 +2,6 @@
 //! behaviour.
 
 mod child_prune;
-mod incremental_render;
 mod interrupt;
 mod live;
 mod playback_roundtrip;

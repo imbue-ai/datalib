@@ -21,7 +21,6 @@ mod kinds;
 use anyhow::{bail, Context, Result};
 use datalib_contact_schema::{ContactKind, Detail, NormalizedContact};
 use datalib_etl::blob_cas::BlobBundle;
-use datalib_etl::progress::Progress;
 use datalib_etl_calendar_common::{Calendar, EventDocument};
 use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::{AuthorKind, OrphanReactions, Recipient, RecipientRole};
@@ -31,8 +30,10 @@ use datalib_etl_chat_common::{
     RecordStampPrecision, RenderProfile,
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
-use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
-use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_forge_render_common::organize::Forge;
+use datalib_etl_forge_render_common::page::whole_page;
+use datalib_etl_forge_render_common::{Author, ChangeRequest, Comment, List};
+use datalib_etl_github_render::raw::GITHUB;
 use datalib_etl_organize::Known;
 use datalib_etl_render::blocks::{draw, typed};
 use datalib_etl_render::event::{
@@ -407,7 +408,7 @@ fn calendar() -> Result<Vec<Document>> {
         calendar,
     };
     let node = document.node("hostile", "Calendar")?;
-    let docs = vec![RenderedDocument::of_parts(&document.id.uuid, 1, [node])?];
+    let docs = vec![RenderedDocument::of_parts(&document.id.uuid, [node])?];
     let expect = [
         "changed occurrence title",
         "event title",
@@ -453,7 +454,6 @@ fn contacts() -> Result<Vec<Document>> {
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     };
     let profile = ContactRenderProfile {
@@ -463,17 +463,8 @@ fn contacts() -> Result<Vec<Document>> {
         contact_entity_kind: "contact",
         render_version: 1,
     };
-    let mut docs = Vec::new();
-    datalib_etl_contact_common::render_all(
-        &profile,
-        &[doc],
-        "hostile",
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-    )?;
+    let node = datalib_etl_contact_common::card(&profile, &doc, "hostile")?;
+    let docs = vec![RenderedDocument::of_parts(&doc.doc_uuid, [node])?];
     let expect = [
         "contact name",
         "contact org",
@@ -495,33 +486,10 @@ fn contacts() -> Result<Vec<Document>> {
 
 fn forge() -> Result<Vec<Document>> {
     let mut f = Fields::default();
-    let profile = ForgeProfile {
-        provider: Provider::Github,
-        tag: "github",
-        source_label: "GitHub",
-        doc_kind: crate::kinds::GITHUB_PR,
-        doc_entity_kind: "pull_request",
-        user_entity_kind: "user",
-        table: "pull_requests",
-        container_key: "repo",
-        number_key: "pr_number",
-        from_ref_key: "head_ref",
-        to_ref_key: "base_ref",
-        number_sigil: '#',
-        reviews: true,
-        hosts: GITHUB.hosts,
-        attachments: GITHUB.attachments,
-        remote_media: GITHUB.remote_media,
-        part_id: GITHUB.part_id,
-        render_version: 1,
-    };
+    let at = || Some("2369-04-15T08:30:00+00:00".to_string());
     let cr = ChangeRequest {
-        uuid: "00000000-0000-8000-8000-000000000101".into(),
-        id: 1,
-        row_id: "r".into(),
-        container: "o/repo".into(),
-        container_node: None,
-        number: 7,
+        id: made_up("00000000-0000-8000-8000-000000000101"),
+        container: None,
         title: f.hostile("change request title"),
         // Authored markdown, shown as markdown.
         body: "**Engage**".into(),
@@ -531,50 +499,33 @@ fn forge() -> Result<Vec<Document>> {
         base_sha: None,
         from_ref: Some(f.hostile("from ref")),
         to_ref: Some(f.hostile("to ref")),
-        author: Some(f.hostile("change request author")),
-        // A chip, whose text is the name as typed.
-        author_handle: datalib_handle::Handle::github("data-soong"),
-        created_at: Some(f.hostile("created at")),
+        author: Author {
+            shown: Some(f.hostile("change request author")),
+            // A chip, whose text is the name as typed.
+            handle: datalib_handle::Handle::github("data-soong"),
+        },
+        created_at: at(),
         updated_at: None,
         merged_at: None,
     };
     let comment = Comment {
-        uuid: "00000000-0000-8000-8000-000000000102".into(),
-        table: "review_comments",
-        row_id: "c1".into(),
-        parent_row_id: "r".into(),
+        id: made_up("00000000-0000-8000-8000-000000000102"),
         kind: crate::kinds::REVIEW_COMMENT,
-        entity_kind: "review_comment",
-        section: datalib_etl_forge_render_common::Section::Inline,
-        external_id: 1,
-        in_reply_to_id: None,
-        author: Some(f.hostile("comment author")),
-        author_handle: None,
+        list: List::Inline,
+        in_reply_to: None,
+        author: Author {
+            shown: Some(f.hostile("comment author")),
+            handle: None,
+        },
         body: "*looks good*".into(),
         url: Some("https://x.test/c".into()),
         path: Some(f.hostile("comment path")),
         line: Some(3),
-        created_at: Some(f.hostile("comment created at")),
+        created_at: at(),
         updated_at: None,
         state: Some(f.hostile("comment state")),
     };
-    let parsed = Parsed {
-        change_requests: vec![cr],
-        comments: vec![comment],
-        ..Default::default()
-    };
-    let mut docs = Vec::new();
-    datalib_etl_forge_render_common::render_all(
-        &profile,
-        &parsed,
-        "hostile",
-        "github/ingest",
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-    )?;
+    let doc = whole_page(&github("hostile"), ("o/repo", 7), &cr, &[comment])?;
     let expect = [
         "change request title",
         "change request state",
@@ -583,10 +534,9 @@ fn forge() -> Result<Vec<Document>> {
         "change request author",
         "comment author",
         "comment path",
-        "comment created at",
         "comment state",
     ];
-    Ok(named(docs, "forge-render-common")
+    Ok(named(vec![doc], "forge-render-common")
         .into_iter()
         .map(|(name, md)| Document {
             name,
@@ -594,6 +544,15 @@ fn forge() -> Result<Vec<Document>> {
             expect: f.expect(&expect),
         })
         .collect())
+}
+
+/// GitHub, as the forge that stands for them all.
+fn github(source_id: &str) -> Forge {
+    Forge {
+        profile: &GITHUB,
+        source_id: source_id.into(),
+        files_in: "github/ingest".into(),
+    }
 }
 
 fn slack() -> Vec<Document> {

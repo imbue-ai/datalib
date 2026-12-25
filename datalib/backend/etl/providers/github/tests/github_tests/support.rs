@@ -10,15 +10,14 @@ use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_forge_ingest_common::Bounds;
 use datalib_etl_github::ingest::{
-    block_on_load_all, db_path_for, fetch, FetchOptions, FetchSummary, RawDb, ENTITY_PR,
-    ENTITY_SELF,
+    db_path_for, fetch, FetchOptions, FetchSummary, RawDb, ENTITY_PR, ENTITY_SELF,
 };
 use datalib_etl_github::synthesize::GithubSynth;
 use datalib_etl_web::http::{fixture_key, HttpRequest, HttpService};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
-use datalib_sql::{test_sql, Sql};
-use serde_json::{json, Map};
+use datalib_sql::{sql_id, test_sql, Sql};
+use serde_json::{json, Map, Value};
 
 pub const REPO: &str = "enterprise-d/holodeck";
 /// The top of what a run at the TNG clock covers, as search takes it:
@@ -128,9 +127,24 @@ pub async fn listed(out: &Path) -> Vec<(String, Option<String>)> {
     rows
 }
 
-pub fn stored_prs(out: &Path) -> Vec<u32> {
-    let raw = block_on_load_all(&db_path_for(out)).unwrap();
-    raw.pull_requests.iter().map(|p| p.pr_number).collect()
+/// What upstream said of each row of `table`, by its id.
+pub async fn payloads(out: &Path, table: &str) -> Vec<Value> {
+    let db = RawDb::open(&db_path_for(out)).await.unwrap();
+    // Audited: `table` is a table name a test wrote.
+    let sql = format!("SELECT json(payload) FROM {table} ORDER BY id");
+    let rows: Vec<String> = Sql::dynamic(sql_id!("github_tests.list_payloads"), sql)
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    let says = rows.iter().map(|row| serde_json::from_str(row).unwrap());
+    says.collect()
+}
+
+pub async fn stored_prs(out: &Path) -> Vec<u64> {
+    let says = payloads(out, "pull_requests").await;
+    says.iter().filter_map(|p| p["number"].as_u64()).collect()
 }
 
 pub fn row(key: &str, severity: &str) -> (String, String) {

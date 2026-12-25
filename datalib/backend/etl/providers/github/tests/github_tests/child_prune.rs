@@ -12,8 +12,7 @@ use std::time::Duration;
 use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_github::ingest::{
-    block_on_load_all, db_path_for, fetch, FetchOptions, RawDb, ENTITY_ISSUE_COMMENT, ENTITY_PR,
-    ENTITY_SELF,
+    db_path_for, fetch, FetchOptions, RawDb, ENTITY_ISSUE_COMMENT, ENTITY_PR, ENTITY_SELF,
 };
 use datalib_etl_github::synthesize::GithubSynth;
 use datalib_etl_web::http::{fixture_key, HttpRequest, HttpService};
@@ -22,6 +21,8 @@ use datalib_etl_web::synthesize::Synthesizer;
 use datalib_sql::test_sql;
 use serde_json::{json, Map, Value};
 use tempfile::tempdir;
+
+use crate::support::payloads;
 
 const REPO: &str = "octocat/hello";
 const NUM: u64 = 7;
@@ -91,15 +92,9 @@ async fn run(playback: &Path, out_db: &Path) -> usize {
     out.unwrap().pruned
 }
 
-fn stored_comment_ids(out_db: &Path) -> Vec<i64> {
-    let raw = block_on_load_all(&db_path_for(out_db)).expect("load db");
-    let mut ids: Vec<i64> = raw
-        .issue_comments
-        .iter()
-        .filter_map(|c| c.payload.get("id").and_then(|v| v.as_i64()))
-        .collect();
-    ids.sort();
-    ids
+async fn stored_comment_ids(out_db: &Path) -> Vec<i64> {
+    let says = payloads(out_db, "issue_comments").await;
+    says.iter().filter_map(|c| c["id"].as_i64()).collect()
 }
 
 /// A comment GitHub stops listing is a comment its author deleted.
@@ -113,7 +108,11 @@ async fn a_comment_dropped_from_the_listing_is_deleted() {
     build_events(&api1, &[101, 102]);
     GithubSynth::new(&api1).synthesize(&pb1).unwrap();
     run(&pb1, &out_db).await;
-    assert_eq!(stored_comment_ids(&out_db), vec![101, 102], "both mirrored");
+    assert_eq!(
+        stored_comment_ids(&out_db).await,
+        vec![101, 102],
+        "both mirrored"
+    );
 
     // Second tape: comment 102 is gone from the PR's listing.
     let api2 = d.path().join("events2");
@@ -124,7 +123,7 @@ async fn a_comment_dropped_from_the_listing_is_deleted() {
 
     assert_eq!(pruned, 1, "the run must report the deletion it acted on");
     assert_eq!(
-        stored_comment_ids(&out_db),
+        stored_comment_ids(&out_db).await,
         vec![101],
         "GitHub served this PR's whole comment list and 102 was not in it",
     );
@@ -156,7 +155,7 @@ async fn a_failed_listing_prunes_nothing() {
     build_events(&api, &[101, 102]);
     GithubSynth::new(&api).synthesize(&pb).unwrap();
     run(&pb, &out_db).await;
-    assert_eq!(stored_comment_ids(&out_db), vec![101, 102]);
+    assert_eq!(stored_comment_ids(&out_db).await, vec![101, 102]);
 
     // Same tape, minus the comments listing.
     let url = format!("https://api.github.com/repos/{REPO}/issues/{NUM}/comments?per_page=100");
@@ -175,7 +174,7 @@ async fn a_failed_listing_prunes_nothing() {
 
     assert_eq!(pruned, 0, "a request that failed licenses no deletion");
     assert_eq!(
-        stored_comment_ids(&out_db),
+        stored_comment_ids(&out_db).await,
         vec![101, 102],
         "both comments must survive a listing we could not read",
     );
