@@ -385,7 +385,6 @@ pub fn card(source_id: &str, user: &User, team_id: &str, me: Option<&str>) -> Op
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: Some(user.team_id.clone()),
-        inputs: Vec::new(),
         problems: Vec::new(),
     })
 }

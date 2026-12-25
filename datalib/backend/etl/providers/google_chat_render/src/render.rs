@@ -244,7 +244,6 @@ pub fn card(source_id: &str, key: &str, person: Person, is_me: bool) -> ContactD
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     }
 }

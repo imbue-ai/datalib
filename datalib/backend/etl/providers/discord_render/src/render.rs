@@ -72,7 +72,6 @@ pub fn build_chat(source_id: &str, names: Names<'_>, channel_id: &str) -> Normal
     let guild = channel.as_ref().and_then(|c| c.guild_id.as_deref());
     NormalizedChat {
         named_after,
-        id: channel_id.to_string(),
         containers: containers.unwrap_or_default(),
         filed_under: Vec::new(),
         kind: None,
@@ -83,11 +82,9 @@ pub fn build_chat(source_id: &str, names: Names<'_>, channel_id: &str) -> Normal
         external_id: Some(conversation.natural_key),
         source_url: Some(link(guild, channel_id, None)),
         upstream_account: None,
-        render_units: Vec::new(),
         // Each user's profile is their card under `People` ([`card`]), not
         // a copy in every conversation.
         account_handles: Vec::new(),
-        inputs: Vec::new(),
     }
 }
 
@@ -404,7 +401,6 @@ pub fn card(
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     })
 }

@@ -21,13 +21,15 @@ use std::collections::HashMap;
 
 use anyhow::{bail, Context, Result};
 use datalib_contact_schema::{ContactKind, Detail, NormalizedContact};
+use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
 use datalib_etl_calendar_common::{Calendar, EventDocument};
 use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::{AuthorKind, OrphanReactions, Recipient, RecipientRole};
+use datalib_etl_chat_common::whole::{made_up, WholeChat};
 use datalib_etl_chat_common::{
-    ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    NormalizedReaction, RecordStampPrecision, RenderProfile,
+    ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedReaction,
+    RecordStampPrecision, RenderProfile,
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
@@ -39,6 +41,7 @@ use datalib_etl_render::event::{
 };
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
+use datalib_etl_render::indexed_markdown::DocumentSum;
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::title::Title;
 use datalib_etl_slack_render::{mrkdwn, raw, raw::Names};
@@ -221,33 +224,10 @@ fn chat_common() -> Result<Vec<Document>> {
         remote_media: None,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
-        carries: Vec::new(),
-        place: None,
-        reply_to: None,
-        message_uuid: uuid.to_string(),
-        author_handle: None,
         author_kind: AuthorKind::Named,
         author_display: author,
-        date_ms: Some(12_602_794_200_000),
-        date_offset_secs: None,
         text: typed(&text.unwrap_or_default()),
-        kind: ItemKind::Text,
-        attachments: vec![],
-        reactions: vec![],
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
-        kind_label: None,
-        source_ref: None,
-        is_aside: false,
-        message_id_header: None,
-        branch: Vec::new(),
-        unread: false,
-        read_with: None,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
+        ..NormalizedChatItem::new(made_up(uuid), Some(12_602_794_200_000))
     };
     let reaction = |uuid: &str, emoji: String, who: String| NormalizedReaction {
         count: 1,
@@ -300,49 +280,30 @@ fn chat_common() -> Result<Vec<Document>> {
             Some(f.hostile("unfetched attachment url")),
         ),
     ];
-    let chat = NormalizedChat {
-        named_after: Vec::new(),
-        account_handles: Vec::new(),
-        inputs: Vec::new(),
-        id: "hostile-chat".into(),
-        containers: Vec::new(),
-        filed_under: Vec::new(),
-        kind: None,
-        chat_uuid: "00000000-0000-8000-8000-0000000000c1".into(),
-        display: f.hostile("chat display"),
-        title: Some(f.hostile("chat title")),
-        author: None,
-        external_id: Some(f.hostile("chat external id")),
-        upstream_account: None,
-        source_url: None,
-        render_units: vec![NormalizedDoc {
-            document_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
-            source_ref: None,
-            items: vec![said, system, files],
-            orphan_reactions: vec![OrphanReactions {
-                target_native_id: f.hostile("orphan target id"),
-                target_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
-                reactions: vec![reaction(
-                    "r2",
-                    f.hostile("orphan reaction emoji"),
-                    f.hostile("orphan reactor"),
-                )],
-            }],
+    let id = made_up("00000000-0000-8000-8000-0000000000d1");
+    let mut head = NormalizedChat::new(id, f.hostile("chat display"));
+    head.title = Some(f.hostile("chat title"));
+    head.external_id = Some(f.hostile("chat external id"));
+    let chat = WholeChat {
+        chat: head,
+        items: vec![said, system, files],
+        absent: vec![OrphanReactions {
+            target_native_id: f.hostile("orphan target id"),
+            target_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
+            reactions: vec![reaction(
+                "r2",
+                f.hostile("orphan reaction emoji"),
+                f.hostile("orphan reactor"),
+            )],
         }],
     };
-    let mut docs = Vec::new();
-    datalib_etl_chat_common::render_all(
+    let said = chat.said(
         &profile,
-        &[chat],
         "hostile",
         "hostile/ingest",
-        &HashMap::new(),
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
+        &BlobBundle::default(),
     )?;
+    let docs = vec![chat.document(&profile, "hostile", said, DocumentSum::default())?];
     let expect = [
         "item author",
         "item text (plain)",

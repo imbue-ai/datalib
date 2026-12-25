@@ -24,8 +24,6 @@ rust_library(
         "@datalib_crates//:regex",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sqlx",
-        "@datalib_crates//:tokio",
     ],
 )
 
@@ -34,6 +32,7 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_chat_common",
     edition = "2021",
+    deps = ["@datalib_crates//:tempfile"],
 )
 
 # Renders the `samples` corpus to `.md` for `//datalib/ui:chat_preview`

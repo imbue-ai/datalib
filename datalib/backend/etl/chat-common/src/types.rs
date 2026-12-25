@@ -1,8 +1,7 @@
-//! Normalized chat types. Each provider populates these from its own
-//! row model before handing off to [`crate::render::render_all`].
+//! A message and a chat as every chat source hands them over, whatever its
+//! own rows look like ([`crate::render`]).
 
 use datalib_etl_render::blocks::Block;
-use datalib_etl_render::inputs::Input;
 use datalib_id::Identity;
 use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::sections::ReadWith;
@@ -453,27 +452,11 @@ pub struct OrphanReactions {
     pub reactions: Vec<NormalizedReaction>,
 }
 
-/// One rendered document of a chat: the whole chat, or a part of it
-/// that is a document of its own.
-#[derive(Debug, Clone, Serialize)]
-pub struct NormalizedDoc {
-    /// The chat's own uuid for the whole chat.
-    pub document_uuid: String,
-    /// What this document is upstream, for the document row's backpointer
-    /// columns, when it is not simply the chat: a subagent's transcript. `None` means the row
-    /// takes the chat's (`external_id`, `RenderProfile::chat_entity_kind`).
-    pub source_ref: Option<UpstreamRef>,
-    pub items: Vec<NormalizedChatItem>,
-    /// Empty unless a reaction's target is not in the store.
-    pub orphan_reactions: Vec<OrphanReactions>,
-}
-
 impl NormalizedChat {
     /// The conversation `id` names, under nothing, called `display`: a
     /// source sets what else its record gives.
     pub fn new(id: Identity, display: String) -> Self {
         NormalizedChat {
-            id: id.natural_key.clone(),
             chat_uuid: id.uuid,
             external_id: Some(id.natural_key),
             display,
@@ -484,24 +467,16 @@ impl NormalizedChat {
             author: None,
             upstream_account: None,
             source_url: None,
-            render_units: Vec::new(),
             named_after: Vec::new(),
             account_handles: Vec::new(),
-            inputs: Vec::new(),
         }
     }
 }
 
-/// A complete chat as exposed to chat-common's renderer.
+/// A chat, all but what is said in it.
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedChat {
-    /// The chat's key in the provider's raw store, as its diff names it:
-    /// the render unit the chat is declared under, which the driver hands
-    /// back when something the chat read changed. Unique among the render
-    /// units of the source's store.
-    pub id: String,
-    /// Stable per-chat UUID minted by the provider. Same value across
-    /// every render unit of this chat.
+    /// Its node's and its document's, minted by the provider.
     pub chat_uuid: String,
     /// Its documents' kind, where it is not `RenderProfile::chat_kind`: a
     /// named Google Chat space, which `channel:` finds, beside the direct
@@ -509,7 +484,7 @@ pub struct NormalizedChat {
     pub kind: Option<datalib_schema::kinds::Kind>,
     /// The nodes above the chat, top first: a Slack thread's workspace and
     /// channel. They only say where the chat sits; the source emits each
-    /// on its own (`RenderCtx::emit_node`). Empty for a chat with nothing
+    /// on its own. Empty for a chat with nothing
     /// above it.
     pub containers: Vec<datalib_schema::data_nodes::DataNodeRow>,
     /// What the chat is filed under besides its containers: an email
@@ -548,8 +523,6 @@ pub struct NormalizedChat {
     /// `None` for backup-based providers with no public per-chat URL —
     /// the default for anything that doesn't set it.
     pub source_url: Option<String>,
-    /// Its documents: one for most chats.
-    pub render_units: Vec<NormalizedDoc>,
     /// Who `display` names, when the chat has no title of its own and is
     /// called by its people instead: a direct message's other party, a
     /// group's members. Empty for a chat with a title. Each document's own
@@ -563,10 +536,4 @@ pub struct NormalizedChat {
     /// know them.
     #[serde(skip)]
     pub account_handles: Vec<datalib_handle::Handle>,
-    /// Every raw row this chat was built from, found or not — what the
-    /// processor declares through `RenderCtx::declare_render_unit` so a
-    /// change to any of them renders this chat again. Empty only for a
-    /// provider that has not declared its inputs yet.
-    #[serde(skip)]
-    pub inputs: Vec<Input>,
 }

@@ -10,7 +10,8 @@ use datalib_handle::{Handle, HandleKind};
 use datalib_schema::row_people::{decode_people, PersonRole};
 use datalib_sql::{sql, Sql};
 
-use super::IndexedMarkdownStore;
+use super::{blocking, IndexedMarkdownStore};
+use crate::node_parts::NodeParts;
 
 /// A document's messages are the nodes right under it that count as one
 /// (`item_count`): not a reaction, a tool call or a note that someone
@@ -119,6 +120,15 @@ impl IndexedMarkdownStore {
             out.entry(document).or_default().words = words.unwrap_or_default();
         }
         Ok(out)
+    }
+
+    /// What `document` adds up to once `said` is put in it: for a test or
+    /// a sample, whose nodes no source organized.
+    pub fn sum_with(&self, document: &str, said: &[NodeParts]) -> Result<DocumentSum> {
+        let said = said.iter().cloned().map(NodeParts::checked);
+        self.put_parts(1, &said.collect::<Result<Vec<_>>>()?, &[])?;
+        let mut sums = blocking(self.sums_of(&[document]))?;
+        Ok(sums.remove(document).unwrap_or_default())
     }
 }
 
