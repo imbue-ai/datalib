@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use datalib_etl::{blob_cas, doltlite_raw};
 use datalib_etl_organize::{Batch, Limits, Observer, Report, Run, Source};
 use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql, sql_id, Sql};
 use futures::TryStreamExt as _;
@@ -117,6 +118,46 @@ pub async fn organize(
     }
     raw.close().await;
     report.with_context(|| format!("organize at {at}"))
+}
+
+/// What a source makes of a whole raw store: each document as its page
+/// reads, by uuid, and every node.
+pub struct Rendered {
+    pub pages: BTreeMap<String, String>,
+    pub nodes: Vec<DatalibNode>,
+}
+
+impl Rendered {
+    /// The node of `kind` of the record upstream calls `id`.
+    pub fn node(&self, kind: &str, id: &str) -> &DatalibNode {
+        let mut found = self.nodes.iter();
+        let found = found.find(|n| n.kind == kind && n.upstream_id.as_deref() == Some(id));
+        found.unwrap_or_else(|| panic!("no {kind} of {id}"))
+    }
+}
+
+/// What `source` makes of the raw store under `raw`, a step's directory.
+pub async fn rendered(source: &dyn Source, raw: &Path) -> Result<Rendered> {
+    let raw = doltlite_raw::db_path_for(raw);
+    let reader = doltlite_raw::open_reader(&raw, None).await?;
+    let reader = reader.context("the raw store holds nothing")?;
+    let at = reader.pin().commit().to_string();
+    reader.close().await;
+    let out = tempfile::tempdir()?;
+    organize(source, &raw, &at, out.path(), Limits::default()).await?;
+    let store = IndexedMarkdownStore::open_for_reading(out.path(), None)?;
+    let store = store.context("no store was made")?;
+    let pages = store.document_texts()?;
+    store.close();
+    let reader = doltlite_raw::open_reader(&path_for(out.path()), None).await?;
+    let reader = reader.context("no store was made")?;
+    let nodes = sql!(
+        "organize_replay.list_nodes",
+        "SELECT * FROM datalib_nodes ORDER BY document_uuid, uuid"
+    );
+    let nodes = nodes.query_as().fetch_all(reader.pool()).await?;
+    reader.close().await;
+    Ok(Rendered { pages, nodes })
 }
 
 /// A source, a raw store a test fills, and the store organized from it.

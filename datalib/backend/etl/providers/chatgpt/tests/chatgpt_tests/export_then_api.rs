@@ -4,25 +4,23 @@
 //! fixture's account in the shape a real export has, read here as the
 //! `.zip` ChatGPT sends.
 
-use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use datalib_etl::store_handle::RawStoreHandle;
-use datalib_etl_chatgpt::ingest::db::block_on_load_all;
 use datalib_etl_chatgpt::ingest::export::{self, IngestOptions, IngestSummary, Reading};
 use datalib_etl_chatgpt::ingest::schema_raw::ATTACHMENTS;
 use datalib_etl_chatgpt::ingest::{db_path_for, fetch, FetchOptions, FetchSummary, RawDb};
 use datalib_etl_chatgpt::synthesize::ChatgptSynth;
-use datalib_etl_chatgpt_render::render::parse::parse_loaded;
-use datalib_etl_chatgpt_render::render::render::render_all;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_web::owed;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 use datalib_sql::test_sql;
 use serde_json::Value;
+
+use crate::support::rendered;
 
 fn fixture(var: &str, rel: &str) -> PathBuf {
     if let Ok(d) = std::env::var(var) {
@@ -113,26 +111,6 @@ async fn ingest_export(
     .unwrap();
     db.commit_all("export").await.unwrap();
     s
-}
-
-/// Every document render makes from the store at `raw`, its markdown by
-/// its uuid.
-fn rendered(raw: &Path) -> BTreeMap<String, String> {
-    let parsed = parse_loaded(block_on_load_all(&db_path_for(raw)).unwrap());
-    let mut md = BTreeMap::new();
-    render_all(
-        &parsed,
-        "chatgpt",
-        "chatgpt/ingest",
-        &datalib_etl::progress::Progress::noop(),
-        &mut |doc| {
-            md.insert(doc.document_uuid.clone(), doc.markdown());
-            Ok(())
-        },
-        1,
-    )
-    .unwrap();
-    md
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -399,7 +377,10 @@ async fn an_export_renders_every_message_but_tool_and_system_ones() {
     ingest_export(&db, &zip, Reading::Snapshot, d.path()).await;
     db.close().await;
 
-    let (api_md, export_md) = (rendered(&from_api), rendered(&from_export));
+    let (api_md, export_md) = (
+        rendered(&from_api).await.pages,
+        rendered(&from_export).await.pages,
+    );
     assert_eq!(api_md.len(), 7);
     assert_eq!(
         api_md.keys().collect::<Vec<_>>(),

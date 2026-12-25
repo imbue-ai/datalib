@@ -102,8 +102,8 @@
     ]
   },
   "chatgpt": {
-    "schema_hash": "113d74be812c1677c392f82e1207d0868df59938649c394ad9f4ed8f0d677380",
-    "schema_version": 4,
+    "schema_hash": "0c617ec15586e6cc25fbd6d69a73dda76171d7385d5ee952ac91848606685356",
+    "schema_version": 5,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE account( id TEXT PRIMARY KEY, payload BLOB NULL)",
@@ -118,7 +118,6 @@
       "CREATE INDEX chatgpt_remote_media_by_owner_id ON chatgpt_remote_media(owner_id)",
       "CREATE TABLE conversations( id TEXT PRIMARY KEY, payload BLOB NULL, title TEXT NULL, update_time TEXT NULL)",
       "CREATE TABLE conversations_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
-      "CREATE INDEX conversations_by_gizmo ON conversations(json_extract(payload, '$.gizmo_id'))",
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
@@ -127,8 +126,8 @@
     ]
   },
   "claude": {
-    "schema_hash": "ac2308a11a698422caea9b392fb661a4cd7c321eb751f54d80f620bc3217f42b",
-    "schema_version": 5,
+    "schema_hash": "e1d9b2ea79233b7eeb426c4d5fb20f91e9aa327f868c58e9c1865057efbe0911",
+    "schema_version": 6,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE claude_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
@@ -141,7 +140,6 @@
       "CREATE INDEX claude_remote_media_by_owner_id ON claude_remote_media(owner_id)",
       "CREATE TABLE conversations( id TEXT PRIMARY KEY, payload BLOB NULL, org_uuid TEXT NULL, org_name TEXT NULL, name TEXT NULL, updated_at TEXT NULL)",
       "CREATE TABLE conversations_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
-      "CREATE INDEX conversations_by_project ON conversations(json_extract(payload, '$.project.uuid'))",
       "CREATE INDEX conversations_org ON conversations(org_uuid)",
       "CREATE TABLE cowork_events( id TEXT NOT NULL, payload BLOB NULL, session_id TEXT NOT NULL, sequence_num INTEGER NULL, PRIMARY KEY(session_id, id))",
       "CREATE UNIQUE INDEX cowork_events_by_id ON cowork_events(id)",
@@ -158,6 +156,7 @@
       "CREATE TABLE project_docs_listings_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE projects( id TEXT PRIMARY KEY, payload BLOB NULL, org_uuid TEXT NULL, org_name TEXT NULL, name TEXT NULL, updated_at TEXT NULL)",
       "CREATE TABLE projects_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX projects_by_org ON projects(org_uuid)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
       "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE users( id TEXT PRIMARY KEY, payload BLOB NULL, email TEXT NULL, full_name TEXT NULL)",

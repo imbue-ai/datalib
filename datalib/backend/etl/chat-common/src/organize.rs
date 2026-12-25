@@ -4,7 +4,10 @@
 //! those its raw store cannot answer for itself.
 
 use anyhow::Result;
-use datalib_etl_organize::{text, Reader, Table};
+use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow};
+use datalib_etl_organize::{text, Known, Reader, Table};
+
+use crate::types::NormalizedChatItem;
 
 /// What a message can be asked by another: one row for each message that
 /// is shown.
@@ -59,4 +62,29 @@ pub async fn node_called(read: &Reader, called: &str) -> Result<Option<String>> 
         _ => None,
     };
     Ok(node)
+}
+
+/// The bytes of what `items` carry, by file: `edges` says which blob each
+/// file of `owner` is. One not fetched yet is left out, and one the blob
+/// store has lost is said to be missing.
+pub fn files_of<E: CasEdgeRow>(
+    items: &[NormalizedChatItem],
+    edges: &'static Table,
+    owner: &str,
+    files_in: &str,
+    known: &Known,
+) -> BlobBundle {
+    let mut out = BlobBundle::default();
+    let carried = items.iter().flat_map(|item| &item.attachments);
+    for file in carried.filter_map(|a| a.ref_id.as_deref()) {
+        let edge = known.get(edges, &E::pk_recipe(owner, file));
+        let Some(hash) = edge.and_then(|e| e.get("blake3")) else {
+            continue;
+        };
+        match known.blob(hash) {
+            Some(blob) => out.add_stored(file, files_in, blob, None),
+            None => out.mark_missing(file),
+        }
+    }
+    out
 }

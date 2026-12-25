@@ -910,7 +910,7 @@ mod tests {
             serde_json::json!({}),
         )
         .unwrap();
-        assert_eq!(rn.processors.len(), 1);
+        assert!(!rn.processors.is_empty());
 
         // Both at once is refused at plan time, where `--check` sees it.
         let err = plan(

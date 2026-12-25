@@ -24,10 +24,10 @@ use jiff::SignedDuration;
 
 use super::schema_raw::{
     full_ddl, ClaudeRemoteMediaRow, ConversationAttachmentRow, ConversationRow, CoworkEventRow,
-    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, CONVERSATIONS_BY_ORG, COWORK_EVENTS,
+    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, CONVERSATIONS_BY_ORG,
     COWORK_SESSIONS, COWORK_SESSIONS_BY_ORG, LADDER, PROJECTS, REMOTE_MEDIA,
 };
-use datalib_sql::{sql, Sql};
+use datalib_sql::sql;
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
@@ -212,14 +212,6 @@ impl RawDb {
         .await
         .with_context(|| format!("list the docs of {project_uuid}"))?;
         Ok(rows.len())
-    }
-
-    pub async fn load_projects(&self) -> Result<Vec<LoadedProject>> {
-        load_projects_from(self.pool()).await
-    }
-
-    pub async fn load_project_docs(&self) -> Result<Vec<LoadedProjectDoc>> {
-        load_project_docs_from(self.pool()).await
     }
 
     // ── conversations ──────────────────────────────────────────────
@@ -668,78 +660,6 @@ pub struct CoworkSession {
     pub events: Vec<Value>,
 }
 
-/// One Cowork task as it sits between download and render: the session
-/// and its log in order.
-#[derive(Debug, Clone)]
-pub struct LoadedCoworkSession {
-    pub id: String,
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
-    pub session: Value,
-    pub events: Vec<Value>,
-}
-
-/// Every stored Cowork task, without its log: [`load_cowork_events_into`]
-/// reads the log of the ones a render wants.
-pub async fn load_cowork_sessions_from(pool: &SqlitePool) -> Result<Vec<LoadedCoworkSession>> {
-    let rows = sql!(
-        "claude.load_cowork_sessions",
-        "SELECT id, org_uuid, org_name, json(payload) AS payload FROM cowork_sessions \
-          WHERE payload IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load cowork sessions")?;
-    let mut sessions = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let session = row_payload(r, COWORK_SESSIONS)?;
-        sessions.push(LoadedCoworkSession {
-            id: r.try_get("id")?,
-            org_uuid: r.try_get("org_uuid")?,
-            org_name: r.try_get("org_name")?,
-            session,
-            events: Vec::new(),
-        });
-    }
-    Ok(sessions)
-}
-
-/// The logs of `sessions`, in order. `session_id` leads the table's key,
-/// so each session's events are one range of the store.
-pub const LOAD_COWORK_EVENTS_SQL: Sql = sql!(
-    "claude.load_cowork_events_for_sessions",
-    "SELECT id, session_id, json(payload) AS payload FROM cowork_events \
-      WHERE session_id IN (SELECT value FROM json_each(?1)) AND payload IS NOT NULL \
-      ORDER BY session_id, sequence_num, id"
-);
-
-pub async fn load_cowork_events_into(
-    pool: &SqlitePool,
-    sessions: &mut [LoadedCoworkSession],
-) -> Result<()> {
-    let ids: Vec<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
-    let events = LOAD_COWORK_EVENTS_SQL
-        .query()
-        .bind(serde_json::to_string(&ids)?)
-        .fetch_all(pool)
-        .await
-        .context("load cowork events")?;
-    let at: HashMap<String, usize> = sessions
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.id.clone(), i))
-        .collect();
-    for r in &events {
-        let session_id: String = r.try_get("session_id")?;
-        let Some(&i) = at.get(&session_id) else {
-            continue;
-        };
-        sessions[i].events.push(row_payload(r, COWORK_EVENTS)?);
-    }
-    Ok(())
-}
-
 pub(crate) async fn record_sweep_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     key: &str,
@@ -774,24 +694,6 @@ pub fn files_of(conv: &Value) -> Vec<Value> {
         }
     }
     out
-}
-
-/// One project as it sits between download and render.
-#[derive(Debug, Clone)]
-pub struct LoadedProject {
-    pub id: String,
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
-    pub payload: Value,
-}
-
-/// One knowledge document, with its owning project surfaced out of the
-/// payload so render can group docs into render units without re-parsing every one.
-#[derive(Debug, Clone)]
-pub struct LoadedProjectDoc {
-    pub id: String,
-    pub project_uuid: String,
-    pub payload: Value,
 }
 
 pub async fn load_conversations_from(pool: &SqlitePool) -> Result<Vec<LoadedConversation>> {
@@ -829,52 +731,6 @@ pub async fn first_user_uuid_from(pool: &SqlitePool) -> Result<Option<String>> {
     row.map(|r| r.try_get::<String, _>("id"))
         .transpose()
         .context("users id")
-}
-
-pub async fn load_projects_from(pool: &SqlitePool) -> Result<Vec<LoadedProject>> {
-    let rows = sql!(
-        "claude.load_projects",
-        "SELECT id, org_uuid, org_name, json(payload) AS payload FROM projects \
-          WHERE payload IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load_projects")?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let payload = row_payload(r, "projects")?;
-        out.push(LoadedProject {
-            id: r.try_get("id")?,
-            org_uuid: r.try_get("org_uuid")?,
-            org_name: r.try_get("org_name")?,
-            payload,
-        });
-    }
-    Ok(out)
-}
-
-pub async fn load_project_docs_from(pool: &SqlitePool) -> Result<Vec<LoadedProjectDoc>> {
-    let rows = sql!(
-        "claude.load_project_docs",
-        "SELECT id, project_uuid, json(payload) AS payload FROM project_docs \
-          WHERE payload IS NOT NULL AND project_uuid IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load_project_docs")?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let payload = row_payload(r, "project_docs")?;
-        let project_uuid: String = r.try_get("project_uuid")?;
-        out.push(LoadedProjectDoc {
-            id: r.try_get("id")?,
-            project_uuid,
-            payload,
-        });
-    }
-    Ok(out)
 }
 
 /// `None` only for a SQL `NULL`; a payload that does not parse is an

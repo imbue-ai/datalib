@@ -500,7 +500,7 @@ Look up the Klingon greeting "nuqneH" and propose a respectful opening line for 
 </div>
 
 <details class="tool-group">
-<summary>🛠 1 tool step</summary>
+<summary>🛠 2 tool steps</summary>
 
 <div id="m-0b75b541-4200-8abc-b9a3-3edad069d109" data-section-uuid="0b75b541-4200-8abc-b9a3-3edad069d109" class="msg msg--claude">
 
@@ -519,19 +519,6 @@ Look up the Klingon greeting "nuqneH" and propose a respectful opening line for 
 </details>
 
 </div>
-
-</details>
-
-<div id="m-0b75b541-af60-8133-840a-94a11a820014" data-section-uuid="0b75b541-af60-8133-840a-94a11a820014" class="msg msg--claude">
-
-## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-04-14T10:01:00Z" title="2369-04-14 10:01:00 UTC">Mon Apr 14th, 2369 at 10:01</time>
-
-For a dispatch to Chancellor K'mpec, open with "qaleghneS, Chancellor — nuqneH?" ("I am honored to see you — what do you want?"). The honorific softens the bluntness of nuqneH; together they read as warm-but-direct, which Klingons respect.
-
-</div>
-
-<details class="tool-group">
-<summary>🛠 1 tool step</summary>
 
 <div id="m-0b75b541-af60-82f7-81e2-1e2ddb2e59d8" data-section-uuid="0b75b541-af60-82f7-81e2-1e2ddb2e59d8" class="msg msg--claude">
 
@@ -559,6 +546,14 @@ For a dispatch to Chancellor K'mpec, open with "qaleghneS, Chancellor — nuqneH
 </div>
 
 </details>
+
+<div id="m-0b75b541-af60-8133-840a-94a11a820014" data-section-uuid="0b75b541-af60-8133-840a-94a11a820014" class="msg msg--claude">
+
+## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-04-14T10:01:00Z" title="2369-04-14 10:01:00 UTC">Mon Apr 14th, 2369 at 10:01</time>
+
+For a dispatch to Chancellor K'mpec, open with "qaleghneS, Chancellor — nuqneH?" ("I am honored to see you — what do you want?"). The honorific softens the bluntness of nuqneH; together they read as warm-but-direct, which Klingons respect.
+
+</div>
 
 <div id="m-0b75b542-99c0-8ce5-a073-36e7fde35cde" data-section-uuid="0b75b542-99c0-8ce5-a073-36e7fde35cde" class="msg msg--claude">
 
@@ -834,7 +829,7 @@ Look up the Borg adaptive-shield signature 7-of-9-alpha and tell me if we have a
 </div>
 
 <details class="tool-group">
-<summary>🛠 2 tool steps</summary>
+<summary>🛠 4 tool steps</summary>
 
 <div id="m-0b75bf56-b590-8b25-9363-cf22e1614c34" data-section-uuid="0b75bf56-b590-8b25-9363-cf22e1614c34" class="msg msg--claude">
 
@@ -849,6 +844,22 @@ Look up the Borg adaptive-shield signature 7-of-9-alpha and tell me if we have a
   "signature": "7-of-9-alpha",
   "table": "borg_shield_signatures"
 }
+```
+
+</details>
+
+</div>
+
+<div id="m-0b75bf57-ee10-858a-8e3e-f9340282d61b" data-section-uuid="0b75bf57-ee10-858a-8e3e-f9340282d61b" class="msg msg--claude">
+
+## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time>
+
+<details>
+
+<summary>Tool result: starfleet_db_query (error)</summary>
+
+```
+ERROR: connection to tactical-db.sf.test refused (subspace relay 4 offline)
 ```
 
 </details>
@@ -875,35 +886,6 @@ Look up the Borg adaptive-shield signature 7-of-9-alpha and tell me if we have a
 
 </div>
 
-</details>
-
-<div id="m-0b75bf57-ee10-8817-80c1-39e86d09a4c8" data-section-uuid="0b75bf57-ee10-8817-80c1-39e86d09a4c8" class="msg msg--claude">
-
-## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time>
-
-Yes — we have a counter on file. Rotating phaser modulation at 257.4 MHz (±0.6) gives roughly two effective rounds before the Borg re-adapt. Recommend pre-loading the rotation pattern before engagement.
-
-</div>
-
-<details class="tool-group">
-<summary>🛠 2 tool steps</summary>
-
-<div id="m-0b75bf57-ee10-858a-8e3e-f9340282d61b" data-section-uuid="0b75bf57-ee10-858a-8e3e-f9340282d61b" class="msg msg--claude">
-
-## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time>
-
-<details>
-
-<summary>Tool result: starfleet_db_query (error)</summary>
-
-```
-ERROR: connection to tactical-db.sf.test refused (subspace relay 4 offline)
-```
-
-</details>
-
-</div>
-
 <div id="m-0b75bf57-ee10-8544-980b-3dc7c47ea618" data-section-uuid="0b75bf57-ee10-8544-980b-3dc7c47ea618" class="msg msg--claude">
 
 ## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time>
@@ -921,6 +903,14 @@ Signature 7-of-9-alpha registered 2368-11-02. Counter: rotating phaser modulatio
 </div>
 
 </details>
+
+<div id="m-0b75bf57-ee10-8817-80c1-39e86d09a4c8" data-section-uuid="0b75bf57-ee10-8817-80c1-39e86d09a4c8" class="msg msg--claude">
+
+## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time>
+
+Yes — we have a counter on file. Rotating phaser modulation at 257.4 MHz (±0.6) gives roughly two effective rounds before the Borg re-adapt. Recommend pre-loading the rotation pattern before engagement.
+
+</div>
 
 
 === 00000000-0000-8b06-828d-f59d39f6190d ===
