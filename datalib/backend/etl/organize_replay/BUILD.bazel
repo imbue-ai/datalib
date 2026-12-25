@@ -35,6 +35,7 @@ rust_binary(
         "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/providers/pdf_render:datalib_etl_pdf_render",
         "//datalib/backend/etl/providers/apple_messages_render:datalib_etl_apple_messages_render",
+        "//datalib/backend/etl/providers/apple_photos_render:datalib_etl_apple_photos_render",
         "//datalib/backend/etl/providers/beeper_render:datalib_etl_beeper_render",
         "//datalib/backend/etl/providers/calendar_render:datalib_etl_calendar_render",
         "//datalib/backend/etl/providers/chatgpt_render:datalib_etl_chatgpt_render",

@@ -1,17 +1,16 @@
 //! `datalib-etl-photo-common` — the one place a `NormalizedPhoto` becomes
-//! a document: its node, search terms and text, and the places of a
-//! photo library it sits in, for every source of photos (Lightroom, Apple
-//! Photos). A source's render crate reads its raw store into a
-//! [`PhotoDoc`] and its containers into [`Places`]; what they become is
-//! decided here (README.md).
+//! a node, for every source of photos (Lightroom, Apple Photos): its row,
+//! search terms and text, and the places of a photo library it sits in. A
+//! source's render crate reads its raw rows into a [`PhotoDoc`]; what that
+//! becomes is decided here (README.md).
 
 pub mod document;
 pub mod geo;
 pub mod kinds;
-pub mod pass;
 pub mod places;
 pub mod problems;
+pub mod rows;
 pub mod time;
 
-pub use document::{build, document, terms, Built, PhotoDoc, PhotoSource, PATH_SEPARATOR};
-pub use places::Places;
+pub use document::{terms, PhotoDoc, PATH_SEPARATOR};
+pub use places::{PhotoSource, Section};

@@ -3,19 +3,20 @@
 //! `NormalizedPhoto` say, checked against what the fixture holds
 //! (`tests/fixtures/make_apple_photos_library.py`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::progress::Progress;
 use datalib_etl_apple_photos::ingest::mirror;
+use datalib_etl_apple_photos::joins::index_albums_by_photo;
 use datalib_etl_apple_photos::processor::mirror_options;
 use datalib_etl_apple_photos_config::ApplePhotosConfig;
-use datalib_etl_apple_photos_render::photo::{self, Built, Context};
-use datalib_etl_apple_photos_render::read::{self, Library};
-use datalib_etl_apple_photos_render::tree;
-use datalib_etl_render::pages::RenderUnitPages;
-use datalib_photo_schema::{MediaKind, OffsetFrom, Pictures};
+use datalib_etl_apple_photos_render::organize::ApplePhotos;
+use datalib_etl_organize::{Limits, NodeParts};
+use datalib_etl_organize_replay::organize;
+use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
+use datalib_photo_schema::{MediaKind, NormalizedPhoto, OffsetFrom, Pictures};
 use datalib_schema::search_terms::SearchTermKind;
 use datalib_source_common::LocalPath;
 
@@ -29,72 +30,57 @@ fn fixture_db() -> PathBuf {
     p
 }
 
-/// The fixture, mirrored and read back at the commit the mirror made.
-async fn load() -> Library {
+/// Every photo's node and every place, of the fixture as the ingest step
+/// mirrors it.
+async fn nodes() -> Vec<NodeParts> {
     let dir = tempfile::tempdir().unwrap();
-    let store = dir.path().join("entities.doltlite_db");
+    let raw = dir.path().join("entities.doltlite_db");
     let config = ApplePhotosConfig {
         library: Some(LocalPath { path: fixture_db() }),
         ..ApplePhotosConfig::default()
     };
-    let pool = datalib_etl_apple_photos::schema_raw::open(&store)
+    let pool = datalib_etl_apple_photos::schema_raw::open(&raw)
         .await
         .unwrap();
     mirror::run(&pool, &mirror_options(&config).unwrap(), &Progress::noop())
         .await
         .unwrap();
-    dr::commit_run(&pool, "apple_photos: tng").await.unwrap();
-    pool.close().await;
-    let reader = dr::open_reader(&store, None)
+    index_albums_by_photo(&mut pool.acquire().await.unwrap())
         .await
-        .unwrap()
-        .expect("a commit");
-    let pool = reader.pool();
-    let mut lib = read::load_library(pool).await.unwrap();
-    let mut uuids = Vec::new();
-    let mut pages = RenderUnitPages::walk(read::ASSET_KEY, 1000);
-    while let Some(page) = pages.next(pool).await.unwrap() {
-        uuids.extend(page);
-    }
-    read::load_page(pool, &mut lib, &uuids).await.unwrap();
-    reader.close().await;
-    lib
+        .unwrap();
+    let at = dr::commit_run(&pool, "apple_photos: tng").await.unwrap();
+    let at = at.expect("a commit");
+    pool.close().await;
+    let source = ApplePhotos::of_store("ap".into(), Some(BUNDLE.into()), &raw).unwrap();
+    let out = dir.path().join("rendered");
+    let report = organize(&source, &raw, &at, &out, Limits::default());
+    assert_eq!(report.await.unwrap().failed, 0);
+    let store = IndexedMarkdownStore::open_for_reading(&out, None).unwrap();
+    let store = store.unwrap();
+    let nodes = store.nodes_after("").unwrap();
+    store.close();
+    nodes
 }
 
 /// Every photo shown, by the name it was imported under.
-fn photos(lib: &Library) -> BTreeMap<String, Built> {
-    let ctx = Context {
-        source_id: "ap",
-        library: Some(BUNDLE),
-    };
-    lib.assets
-        .values()
-        .map(|a| {
-            let built = photo::build(a, lib, &ctx);
-            (built.photo.file_name.clone(), built)
-        })
-        .collect()
+async fn photos() -> BTreeMap<String, NodeParts> {
+    let nodes = nodes().await.into_iter().filter(|n| n.document.is_some());
+    nodes.map(|n| (photo(&n).file_name.clone(), n)).collect()
 }
 
-fn terms(b: &Built, kind: SearchTermKind) -> Vec<String> {
-    let mut v: Vec<String> = b
-        .row
-        .as_ref()
-        .expect("a row")
-        .supplied_terms()
-        .unwrap()
-        .into_iter()
-        .filter(|t| t.kind == kind)
-        .map(|t| t.value)
-        .collect();
-    v.sort();
-    v.dedup();
-    v
+fn photo(node: &NodeParts) -> &NormalizedPhoto {
+    &node.document.as_ref().expect("a document").photos[0]
+}
+
+fn terms(node: &NodeParts, kind: SearchTermKind) -> Vec<String> {
+    let terms = node.row.supplied_terms().unwrap().into_iter();
+    let of_kind: BTreeSet<String> = terms.filter(|t| t.kind == kind).map(|t| t.value).collect();
+    of_kind.into_iter().collect()
 }
 
 /// The terms the people on the row give it.
-fn pictured(b: &Built) -> Vec<String> {
-    let people = b.row.as_ref().expect("a row").people().unwrap();
+fn pictured(b: &NodeParts) -> Vec<String> {
+    let people = b.row.people().unwrap();
     let mut out: Vec<String> = people
         .iter()
         .filter_map(|p| p.term())
@@ -105,11 +91,10 @@ fn pictured(b: &Built) -> Vec<String> {
     out
 }
 
-/// The trashed photo is not shown, and is counted; the video is a video.
+/// The trashed photo is not shown; the video is a video.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_photo_not_in_the_trash_is_shown() {
-    let lib = load().await;
-    let photos = photos(&lib);
+    let photos = photos().await;
     assert_eq!(
         photos.keys().collect::<Vec<_>>(),
         [
@@ -122,11 +107,10 @@ async fn every_photo_not_in_the_trash_is_shown() {
             "MOV_0015.mov"
         ]
     );
-    assert_eq!(lib.in_trash.len(), 1);
-    let video = &photos["MOV_0015.mov"].photo;
+    let video = photo(&photos["MOV_0015.mov"]);
     assert_eq!(video.kind, MediaKind::Video);
     assert_eq!(video.duration_seconds, Some(42.5));
-    assert_eq!(photos["MOV_0015.mov"].row.as_ref().unwrap().kind, "Video");
+    assert_eq!(photos["MOV_0015.mov"].row.kind, "Video");
 }
 
 /// A photo from before standard time is on the clock Photos recorded for
@@ -138,10 +122,9 @@ async fn every_photo_not_in_the_trash_is_shown() {
 /// and the instant it names is 21 seconds after Photos' (11:50:39 UTC).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_photo_older_than_standard_time_is_on_the_clock_photos_recorded() {
-    let lib = load().await;
-    let photos = photos(&lib);
+    let photos = photos().await;
     let taken = |file: &str| {
-        let p = &photos[file].photo;
+        let p = photo(&photos[file]);
         assert_eq!(p.offset_from, Some(OffsetFrom::Library), "{file}");
         p.captured_at.clone().unwrap()
     };
@@ -154,10 +137,9 @@ async fn a_photo_older_than_standard_time_is_on_the_clock_photos_recorded() {
 /// the clock Photos recorded; the import it came in is no album.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_photo_says_what_the_library_holds() {
-    let lib = load().await;
-    let photos = photos(&lib);
+    let photos = photos().await;
     let b = &photos["IMG_0011.jpeg"];
-    let p = &b.photo;
+    let p = photo(b);
     assert_eq!(p.title.as_deref(), Some("Picard, ready room"));
     assert_eq!(
         p.caption.as_deref(),
@@ -210,10 +192,9 @@ async fn a_photo_says_what_the_library_holds() {
 /// picture Photos shows: Picard's is a landscape, Data's a portrait.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_named_face_has_its_box() {
-    let lib = load().await;
-    let photos = photos(&lib);
+    let photos = photos().await;
     let pixels = |file: &str, width: f64, height: f64| {
-        let [person] = photos[file].photo.people.as_slice() else {
+        let [person] = photo(&photos[file]).people.as_slice() else {
             panic!("one person is in {file}");
         };
         let r = person.face.expect("a face");
@@ -239,15 +220,14 @@ async fn a_named_face_has_its_box() {
 /// a person nobody named names no one.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_nested_album_has_its_path_and_an_unnamed_face_no_person() {
-    let lib = load().await;
-    let photos = photos(&lib);
+    let photos = photos().await;
     let troi = &photos["IMG_0013.heic"];
-    assert_eq!(troi.photo.albums, ["Off duty › Ten Forward"]);
+    assert_eq!(photo(troi).albums, ["Off duty › Ten Forward"]);
     assert_eq!(
         terms(troi, SearchTermKind::Collection),
         ["Off duty", "Off duty › Ten Forward", "Ten Forward"]
     );
-    assert!(troi.photo.people.is_empty());
+    assert!(photo(troi).people.is_empty());
     let worf = &photos["IMG_0014.jpeg"];
     assert_eq!(
         terms(worf, SearchTermKind::Keyword),
@@ -255,34 +235,39 @@ async fn a_nested_album_has_its_path_and_an_unnamed_face_no_person() {
     );
 }
 
-/// Every photo's row is its node, sitting in the library, and every
-/// album, keyword and person it is filed under is a container the library
-/// lists, the empty folder among them.
+/// Every photo sits in the library, and every album, keyword and person it
+/// is filed under is a place the library lists, the empty folder among them.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_filing_points_at_a_listed_container() {
-    let lib = load().await;
-    let nodes = tree::containers("ap", &lib, Some("Tng"));
-    let named = |kind: &str| -> Vec<String> {
-        let mut v: Vec<String> = nodes
-            .iter()
-            .filter(|n| n.kind == kind)
-            .filter_map(|n| n.name.clone())
-            .collect();
-        v.sort();
-        v
+    let nodes = nodes().await;
+    let named = |kind: &str| -> BTreeSet<&str> {
+        let of_kind = nodes.iter().filter(|n| n.row.kind == kind);
+        of_kind.filter_map(|n| n.row.name.as_deref()).collect()
     };
-    assert_eq!(named("Apple Photos Album"), ["Bridge crew", "Ten Forward"]);
-    assert_eq!(named("Apple Photos Folder"), ["Away missions", "Off duty"]);
-    assert_eq!(named("Apple Photos Keyword"), ["Bridge", "Red alert"]);
-    assert_eq!(named("Apple Photos Person"), ["Data", "Jean-Luc Picard"]);
-    for asset in lib.assets.values() {
-        let t = tree::of("ap", asset, &lib);
-        assert_eq!(t.own.place_uuid, Some(tree::library_uuid("ap")));
-        for f in &t.filings {
+    let set = |names: [&'static str; 2]| BTreeSet::from(names);
+    assert_eq!(
+        named("Apple Photos Album"),
+        set(["Bridge crew", "Ten Forward"])
+    );
+    assert_eq!(
+        named("Apple Photos Folder"),
+        set(["Away missions", "Off duty"])
+    );
+    assert_eq!(named("Apple Photos Keyword"), set(["Bridge", "Red alert"]));
+    assert_eq!(
+        named("Apple Photos Person"),
+        set(["Data", "Jean-Luc Picard"])
+    );
+    let library = nodes.iter().find(|n| n.row.kind == "Apple Photos Library");
+    let library = library.expect("the library");
+    assert_eq!(library.row.name.as_deref(), Some("Tng"));
+    for photo in nodes.iter().filter(|n| n.document.is_some()) {
+        assert_eq!(photo.row.place_uuid.as_deref(), Some(library.uuid()));
+        for f in &photo.filings {
             assert!(
-                nodes.iter().any(|n| n.uuid == f.under_uuid),
-                "{} files under an unlisted container",
-                asset.uuid
+                nodes.iter().any(|n| n.uuid() == f.under_uuid),
+                "{:?} is filed under an unlisted place",
+                photo.row.name
             );
         }
     }
