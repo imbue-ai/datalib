@@ -384,6 +384,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 message_id_header: None,
                 branch: Vec::new(),
                 unread: false,
+                read_with: None,
                 replies: None,
                 recipients: Vec::new(),
                 mentions: Vec::new(),
@@ -467,6 +468,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 branch: Vec::new(),
                 // Only an explicit `read="0"` on a message someone else
                 // sent: a backup that says nothing leaves no mark.
+                read_with: None,
                 unread: is_unread(
                     row_id,
                     is_me,

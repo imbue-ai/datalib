@@ -69,6 +69,7 @@ fn message(uuid: &str, author: &str, handle: Handle, at: i64, text: &str) -> Nor
         message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        read_with: None,
         replies: None,
         problems: Vec::new(),
     }

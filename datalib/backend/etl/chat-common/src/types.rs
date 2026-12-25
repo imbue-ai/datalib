@@ -5,6 +5,7 @@ use datalib_etl_render::blocks::Block;
 use datalib_etl_render::inputs::Input;
 use datalib_id::Identity;
 use datalib_schema::problems::{Problem, Reason};
+use datalib_schema::sections::ReadWith;
 use serde::Serialize;
 
 /// What kind of item this is. Collapses each provider's richer event
@@ -133,6 +134,17 @@ pub struct NormalizedReaction {
     /// columns. Every provider sets it; a `None` row cannot be taken
     /// back upstream and fails the fixture's round-trip check.
     pub source_ref: Option<UpstreamRef>,
+}
+
+/// What to call `n` who reacted and whom the source does not name, after
+/// those it does, if there are any.
+pub fn unnamed_reactors(n: u64, after_others: bool) -> String {
+    match (n, after_others) {
+        (1, true) => "1 other".to_string(),
+        (n, true) => format!("{n} others"),
+        (1, false) => "1 person".to_string(),
+        (n, false) => format!("{n} people"),
+    }
 }
 
 /// Someone a chat with no title of its own is named after.
@@ -287,18 +299,22 @@ pub struct NormalizedChatItem {
     /// an aside, such an item keeps its anchor and datalib_node and is left
     /// out of its document row's text.
     pub branch: Vec<String>,
-    /// The account has not read this item upstream, by the provider's
-    /// own reckoning — past a conversation's read marker, a mail
-    /// without `$seen`. `false` covers both "read" and "the provider
-    /// cannot tell". Layout only: the item's wrapper gets an `unread`
-    /// class, and the first unread item of a document `first-unread`,
-    /// which the UI draws a "New" line above.
+    /// Upstream says of this item that the account has not read it, as a
+    /// mail without `$seen` does. `false` covers both "read" and "the
+    /// provider cannot tell". An unread item's box has the class `unread`,
+    /// and a document's first `first-unread`, which the UI draws a "New"
+    /// line above.
     pub unread: bool,
-    /// The thread this item heads, where upstream keeps a count of its
-    /// replies apart from the replies themselves (a Slack thread root).
-    /// Drawn as one line under the item. `None` for an item that heads
-    /// no thread, and for every provider without such a count.
-    pub replies: Option<Replies>,
+    /// Whose mark of how far the account has read covers this item, where
+    /// upstream keeps one for a conversation. The mark itself goes on that
+    /// node (`NodeParts::read_through`), so a message is not built again
+    /// when the account reads it. `None` for the account's own.
+    pub read_with: Option<ReadWith>,
+    /// How many replies upstream says the thread this item heads has (a
+    /// Slack thread root), so that a reader can tell "no replies" from
+    /// "replies not mirrored yet". `None` for an item that heads no
+    /// thread, and for every provider without such a count.
+    pub replies: Option<u64>,
     /// A place the item shares (a pinned location, a live location), drawn
     /// after its text as a `geo:` link and kept on its row, so the map and
     /// `near:` find it. `None` for an item that shares none.
@@ -338,6 +354,7 @@ impl NormalizedChatItem {
             message_id_header: None,
             branch: Vec::new(),
             unread: false,
+            read_with: None,
             replies: None,
             place: None,
             problems: Vec::new(),
@@ -362,27 +379,6 @@ pub struct SharedPlace {
     /// A live location, at where its sharing ended where the source
     /// keeps that, else where it began.
     pub live: bool,
-}
-
-/// How many replies a thread has upstream, against how many the mirror
-/// holds. A thread whose replies are still to be fetched shows the
-/// difference, so a reader can tell "no replies" from "replies not
-/// mirrored yet".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Replies {
-    /// What upstream says the thread has.
-    pub upstream: u64,
-    /// How many of those the mirror holds.
-    pub held: u64,
-}
-
-impl Replies {
-    /// The ones upstream counts and the mirror does not hold. A reply
-    /// held after upstream deleted it makes `held` the larger, which is
-    /// none missing.
-    pub fn missing(self) -> u64 {
-        self.upstream.saturating_sub(self.held)
-    }
 }
 
 /// A record's own stamp, or `None` — with the difference between the

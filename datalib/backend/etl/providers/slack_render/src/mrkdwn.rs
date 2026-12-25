@@ -3,16 +3,15 @@
 //! `<@U…>`, `<#C…>`, `<!subteam^…>`, `<!here>` — and its emoji.
 
 use datalib_html_entities::decode;
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use datalib_etl_chat_common::mrkdwn::{self, Dialect};
 use datalib_etl_render::blocks::{self, Block, Inline};
-use datalib_etl_render::inputs::Lookup;
 use datalib_handle::Handle;
 use regex::{Captures, Regex};
 
-use super::emoji::{self, emojize, CustomEmoji};
+use crate::emoji::{self, emojize};
+use crate::raw::Names;
 
 // What is between a construct's brackets.
 static USER_REF: LazyLock<Regex> =
@@ -25,75 +24,71 @@ static SUBTEAM_REF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^!subteam\^[A-Z0-9_]+(?:\|(.+))?$").unwrap());
 static SPECIAL_REF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^!(here|channel|everyone)(?:\|.+)?$").unwrap());
-/// What a mention resolves to: `user_id` → real name, `channel_id` →
-/// channel name. An id with no entry falls back to the id itself
-/// (`@U…`, `#C…`), so a mention is never silently dropped. Both are
-/// recording lookups: every id asked for is declared as an input of
-/// the thread being rendered.
-#[derive(Clone, Copy)]
-pub struct Labels<'a> {
-    pub users: Lookup<'a, BTreeMap<String, String>>,
-    pub channels: Lookup<'a, BTreeMap<String, String>>,
-    /// The workspace the text is from: a user mention's handle is
-    /// scoped to it.
-    pub team_id: &'a str,
-    /// The workspace's custom emoji, drawn as images in a message's text;
-    /// `None` draws the standard ones alone.
-    pub emoji: Option<CustomEmoji<'a>>,
-}
 
-impl Dialect for Labels<'_> {
-    fn named(&self, inner: &str) -> Option<Inline> {
+impl Dialect for Names<'_> {
+    fn named(&self, inner: &str) -> Option<Vec<Inline>> {
+        let named = |shown: String| Some(vec![blocks::name(shown)]);
         if let Some(caps) = USER_REF.captures(inner) {
-            let shown = format!("@{}", self.label(&caps, self.users));
-            return Some(match Handle::slack(self.team_id, &caps[1]) {
-                Some(handle) => blocks::chip(&shown, &handle),
-                None => blocks::name(shown),
-            });
+            return Some(self.mention(&caps[1], label(&caps)));
         }
         if let Some(caps) = CHANNEL_REF.captures(inner) {
-            let label = self.label(&caps, self.channels);
-            return Some(blocks::name(format!("#{label}")));
+            let label = label(&caps).or_else(|| self.channel(&caps[1]));
+            let label = label.unwrap_or_else(|| caps[1].to_string());
+            return named(format!("#{}", emojize(&label)));
         }
         if let Some(caps) = SUBTEAM_REF.captures(inner) {
             let name = decode(caps.get(1).map_or("group", |m| m.as_str()));
-            return Some(blocks::name(format!("@{}", emojize(&name))));
+            return named(format!("@{}", emojize(&name)));
         }
         let caps = SPECIAL_REF.captures(inner)?;
-        Some(blocks::text(format!("@{}", &caps[1])))
+        Some(vec![blocks::text(format!("@{}", &caps[1]))])
+    }
+
+    fn called(&self, handle: &str) -> String {
+        let id = handle.rsplit('/').next().unwrap_or(handle);
+        emojize(&self.user(id).unwrap_or_else(|| id.to_string()))
     }
 
     fn text(&self, text: &str) -> Vec<Inline> {
-        emoji::shown(text, self.emoji)
+        emoji::shown(text, Some(*self))
     }
 }
 
-impl Labels<'_> {
-    /// What a `<@U…>` or a `<#C…>` shows: the label inside it, which is
-    /// message text, entities and all; else the id's name, else the id.
-    fn label(&self, caps: &Captures<'_>, names: Lookup<'_, BTreeMap<String, String>>) -> String {
-        let label = caps.get(2).map(|m| m.as_str()).filter(|l| !l.is_empty());
-        emojize(&match label {
-            Some(label) => decode(label).into_owned(),
-            None => names.get(&caps[1]).unwrap_or(&caps[1].to_string()).clone(),
-        })
+impl Names<'_> {
+    /// Someone mentioned: by what the message calls them, else by their
+    /// card, else by their id.
+    fn mention(&self, id: &str, label: Option<String>) -> Vec<Inline> {
+        let card = self.card_of(id).filter(|_| !self.spelled);
+        if let (None, Some(card)) = (&label, card) {
+            return vec![blocks::text("@"), blocks::by_handle(&card)];
+        }
+        let shown = label.or_else(|| self.user(id).filter(|_| self.spelled));
+        let shown = format!("@{}", emojize(shown.as_deref().unwrap_or(id)));
+        vec![blocks::person(&shown, self.handle(id).as_ref())]
     }
+}
+
+/// The label inside a `<@U…|label>` or a `<#C…|label>`, which is message
+/// text, entities and all.
+fn label(caps: &Captures<'_>) -> Option<String> {
+    let label = caps.get(2).map(|m| m.as_str()).filter(|l| !l.is_empty());
+    label.map(|l| decode(l).into_owned())
 }
 
 /// What Slack mrkdwn `text` says.
-pub fn read(text: &str, labels: Labels<'_>) -> Vec<Block> {
-    mrkdwn::read(text, &labels)
+pub fn read(text: &str, names: Names<'_>) -> Vec<Block> {
+    mrkdwn::read(text, &names)
 }
 
 /// The people a message's text mentions (`<@U…>`), each once, in the
-/// order first mentioned, as handles in `team_id`'s workspace.
-pub fn mentioned_users(text: &str, team_id: &str) -> Vec<Handle> {
+/// order first mentioned.
+pub fn mentioned_users(text: &str, names: Names<'_>) -> Vec<Handle> {
     let mut out: Vec<Handle> = Vec::new();
     for inner in mrkdwn::constructs(text) {
         let Some(caps) = USER_REF.captures(inner) else {
             continue;
         };
-        if let Some(handle) = Handle::slack(team_id, &caps[1]) {
+        if let Some(handle) = names.handle(&caps[1]) {
             if !out.contains(&handle) {
                 out.push(handle);
             }
@@ -106,45 +101,81 @@ pub fn mentioned_users(text: &str, team_id: &str) -> Vec<Handle> {
 mod tests {
     use super::*;
 
-    use datalib_etl_render::inputs::Inputs;
+    use crate::raw::{CHANNELS, USERS};
+    use datalib_etl_chat_common::organize::PEOPLE;
+    use datalib_etl_organize::{Known, Row};
 
-    static USERS: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
-        let mut m = BTreeMap::new();
-        m.insert("U_PICARD".to_string(), "Jean-Luc Picard".to_string());
-        m.insert("U_DATA".to_string(), "Lt. Cmdr. Data".to_string());
-        m
-    });
-    static CHANNELS: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
-        let mut m = BTreeMap::new();
-        m.insert("C_BRIDGE".to_string(), "bridge".to_string());
-        m
-    });
-    static NONE: LazyLock<BTreeMap<String, String>> = LazyLock::new(BTreeMap::new);
-    static INPUTS: LazyLock<Inputs> = LazyLock::new(Inputs::default);
+    fn user(id: &str, name: &str) -> [Row; 2] {
+        let said = serde_json::json!({ "real_name": name }).to_string();
+        let handle = Handle::slack("T01", id).unwrap();
+        [
+            USERS
+                .row(id)
+                .set("team_id", "T01".to_string())
+                .set("payload", said),
+            PEOPLE.row(id).set("handle", handle.as_str().to_string()),
+        ]
+    }
 
-    fn labels() -> Labels<'static> {
-        Labels {
-            users: INPUTS.lookup("users", &USERS),
-            channels: INPUTS.lookup("channels", &CHANNELS),
+    static KNOWN: LazyLock<Known> = LazyLock::new(|| {
+        let picard = user("U_PICARD", "Jean-Luc Picard");
+        let data = user("U_DATA", "Lt. Cmdr. Data");
+        let bridge = CHANNELS.row("C_BRIDGE").set("name", "bridge".to_string());
+        Known::holding(picard.into_iter().chain(data).chain([bridge]))
+    });
+    static NOTHING: LazyLock<Known> = LazyLock::new(Known::default);
+
+    /// As a thread's name says who someone is.
+    fn spelled(known: &'static Known) -> Names<'static> {
+        Names {
+            known,
             team_id: "T01",
-            emoji: None,
+            files_in: "slack/ingest",
+            spelled: true,
         }
     }
 
-    fn no_labels() -> Labels<'static> {
-        Labels {
-            users: INPUTS.lookup("users", &NONE),
-            channels: INPUTS.lookup("channels", &NONE),
-            team_id: "T01",
-            emoji: None,
-        }
+    fn labels() -> Names<'static> {
+        spelled(&KNOWN)
     }
 
-    fn md(text: &str, labels: Labels<'_>) -> String {
+    fn no_labels() -> Names<'static> {
+        spelled(&NOTHING)
+    }
+
+    /// A message names someone by the handle their card has, in whichever
+    /// workspace they are of, so that renaming them builds no message
+    /// again; in code, which holds no chip, by what they are called.
+    #[test]
+    fn a_message_mentions_someone_by_their_card() {
+        let [tomalak, card] = user("U_TOMALAK", "Tomalak");
+        let card = card.set("handle", "slack:T_ROMULAN/U_TOMALAK".to_string());
+        let known = Known::holding([tomalak, card]);
+        let names = Names {
+            known: &known,
+            team_id: "T01",
+            files_in: "slack/ingest",
+            spelled: false,
+        };
+        let tomalak = Handle::slack("T_ROMULAN", "U_TOMALAK").unwrap();
+        let line = vec![
+            blocks::text("hail "),
+            blocks::text("@"),
+            blocks::by_handle(&tomalak),
+        ];
+        assert_eq!(read("hail <@U_TOMALAK>", names), [Block::Para(line)]);
+        assert_eq!(mentioned_users("<@U_TOMALAK>", names), [tomalak]);
+        assert_eq!(
+            blocks::draw(&read("`<@U_TOMALAK>`", names)).trim_end(),
+            "`@Tomalak`"
+        );
+    }
+
+    fn md(text: &str, labels: Names<'_>) -> String {
         blocks::draw(&read(text, labels)).trim_end().to_string()
     }
 
-    fn said(text: &str, labels: Labels<'_>) -> String {
+    fn said(text: &str, labels: Names<'_>) -> String {
         blocks::words(&read(text, labels)).text
     }
 
@@ -274,15 +305,9 @@ mod tests {
     /// is text on a markdown line (#992).
     #[test]
     fn a_name_in_markdown_renders_as_typed() {
-        static ODD: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
-            BTreeMap::from([("U_Q".to_string(), "[Q](https://e.test) *".to_string())])
-        });
-        let lbl = Labels {
-            users: INPUTS.lookup("users", &ODD),
-            channels: INPUTS.lookup("channels", &ODD),
-            team_id: "T01",
-            emoji: None,
-        };
+        static ODD: LazyLock<Known> =
+            LazyLock::new(|| Known::holding(user("U_Q", "[Q](https://e.test) *")));
+        let lbl = spelled(&ODD);
         assert_eq!(
             md("hi <@U_Q> and <@U_X|`b`&lt;i&gt;>", lbl),
             "hi [@\\[Q\\](https://e.test) \\*](slack://user?team=T01&id=U_Q \
@@ -304,14 +329,18 @@ mod tests {
     fn a_messages_mentions_are_its_users_each_once() {
         let named: Vec<String> = mentioned_users(
             "<@U_DATA|Data> and <@W_WORF>, then <@U_DATA> again; not <#C1|bridge> or <!here>",
-            "T01",
+            labels(),
         )
         .iter()
         .map(|h| h.as_str().to_string())
         .collect();
         assert_eq!(named, ["slack:T01/U_DATA", "slack:T01/W_WORF"]);
+        let no_team = Names {
+            team_id: "",
+            ..no_labels()
+        };
         assert!(
-            mentioned_users("<@U_DATA>", "").is_empty(),
+            mentioned_users("<@U_DATA>", no_team).is_empty(),
             "no workspace, no handle"
         );
     }
@@ -332,15 +361,13 @@ mod tests {
             "an id with no profile is still the person"
         );
         assert_eq!(said("<@U_DATA>, report", lbl), "@Lt. Cmdr. Data, report");
-        let no_team = Labels {
-            users: INPUTS.lookup("users", &USERS),
-            channels: INPUTS.lookup("channels", &CHANNELS),
+        let no_team = Names {
             team_id: "",
-            emoji: None,
+            ..no_labels()
         };
         assert_eq!(
             md("<@U_DATA> there?", no_team),
-            "@Lt. Cmdr. Data there?",
+            "@U_DATA there?",
             "no workspace, no handle: plain text"
         );
     }

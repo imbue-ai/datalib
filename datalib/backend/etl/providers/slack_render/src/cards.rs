@@ -9,8 +9,9 @@ use datalib_handle::Handle;
 use datalib_html_entities::decode;
 use serde_json::Value;
 
-use super::emoji::{self, emojize, CustomEmoji};
-use super::mrkdwn::{read, Labels};
+use crate::emoji::{self, emojize};
+use crate::mrkdwn::read;
+use crate::raw::{said as str_of, Names};
 
 /// A link preview's description longer than this is left out: Slack cuts
 /// it short too, and the page it describes is a click away.
@@ -19,22 +20,22 @@ const PREVIEW_TEXT_MAX: usize = 300;
 /// What a message says: its text, unless its blocks replace it, then the
 /// blocks, then the attachments. With it, a line for each part nothing
 /// draws, such as `call block`.
-pub fn says(raw: &Value, message: &str, labels: Labels<'_>) -> (Vec<Block>, Vec<String>) {
+pub fn says(raw: &Value, message: &str, names: Names<'_>) -> (Vec<Block>, Vec<String>) {
     let mut not_shown = Vec::new();
     let layout = list(raw, "blocks");
     // Rich text is left out: it repeats `text`.
-    let drawn = draw_blocks(layout, labels, &mut not_shown);
+    let drawn = draw_blocks(layout, names, &mut not_shown);
     let has_rich_text = layout.iter().any(|b| block_type(b) == Some("rich_text"));
     // Slack shows the blocks and keeps `text` for the notification. Where
     // a block cannot be drawn, `text` is the only account of it left.
     let replaces_text = !drawn.is_empty() && !has_rich_text && not_shown.is_empty();
     let mut out = match replaces_text {
         true => Vec::new(),
-        false => read(message, labels),
+        false => read(message, names),
     };
     out.extend(drawn);
     for a in list(raw, "attachments") {
-        out.extend(draw_attachment(a, labels, &mut not_shown));
+        out.extend(draw_attachment(a, names, &mut not_shown));
     }
     (out, not_shown)
 }
@@ -50,17 +51,10 @@ fn block_type(b: &Value) -> Option<&str> {
     b.get("type").and_then(Value::as_str)
 }
 
-fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-}
-
-fn draw_blocks(layout: &[Value], labels: Labels<'_>, not_shown: &mut Vec<String>) -> Vec<Block> {
+fn draw_blocks(layout: &[Value], names: Names<'_>, not_shown: &mut Vec<String>) -> Vec<Block> {
     let mut out = Vec::new();
     for b in layout {
-        match draw_block(b, labels) {
+        match draw_block(b, names) {
             Ok(drawn) => out.extend(drawn),
             Err(kind) => not_shown.push(format!("{kind} block")),
         }
@@ -70,12 +64,12 @@ fn draw_blocks(layout: &[Value], labels: Labels<'_>, not_shown: &mut Vec<String>
 
 /// Nothing for a block that says nothing to draw; `Err` with its type
 /// for one that says something this cannot draw.
-fn draw_block(b: &Value, labels: Labels<'_>) -> Result<Vec<Block>, String> {
+fn draw_block(b: &Value, names: Names<'_>) -> Result<Vec<Block>, String> {
     let Some(kind) = block_type(b) else {
         return Err("untyped".to_string());
     };
-    let texts = |key| list(b, key).iter().map(|t| text_object(t, labels));
-    let own_text = || b.get("text").map(|t| text_object(t, labels));
+    let texts = |key| list(b, key).iter().map(|t| text_object(t, names));
+    let own_text = || b.get("text").map(|t| text_object(t, names));
     Ok(match kind {
         "rich_text" | "divider" | "actions" => Vec::new(),
         "header" => para(Inline::Strong(one_line(own_text().unwrap_or_default()))),
@@ -125,21 +119,21 @@ fn bulleted(items: Vec<Vec<Block>>) -> Option<Block> {
 
 /// A block's text object: `mrkdwn` read as a message's text is,
 /// `plain_text` as typed.
-fn text_object(t: &Value, labels: Labels<'_>) -> Vec<Block> {
+fn text_object(t: &Value, names: Names<'_>) -> Vec<Block> {
     match str_of(t, "text") {
         None => Vec::new(),
         Some(text) if t.get("type").and_then(Value::as_str) == Some("plain_text") => {
-            vec![Block::Para(plain(text, labels.emoji))]
+            vec![Block::Para(plain(text, Some(names)))]
         }
-        Some(text) => read(text, labels),
+        Some(text) => read(text, names),
     }
 }
 
 /// Plain text Slack wrote, entities and all.
-fn plain(text: &str, custom: Option<CustomEmoji<'_>>) -> Vec<Inline> {
+fn plain(text: &str, names: Option<Names<'_>>) -> Vec<Inline> {
     let lines = decode(text);
     joined(
-        lines.lines().map(|line| emoji::shown(line, custom)),
+        lines.lines().map(|line| emoji::shown(line, names)),
         Inline::Break,
     )
 }
@@ -164,7 +158,7 @@ fn linked(label: &str, url: Option<&str>) -> Inline {
 
 /// One attachment: its pretext, then the rest quoted, as Slack sets an
 /// attachment off with a bar. Nothing once it is noted in `not_shown`.
-fn draw_attachment(a: &Value, labels: Labels<'_>, not_shown: &mut Vec<String>) -> Vec<Block> {
+fn draw_attachment(a: &Value, names: Names<'_>, not_shown: &mut Vec<String>) -> Vec<Block> {
     let flag = |key| a.get(key).and_then(Value::as_bool).unwrap_or(false);
     let forwarded = flag("is_share") || flag("is_msg_unfurl");
     let has = |key| a.get(key).is_some_and(|v| !v.is_null());
@@ -179,8 +173,8 @@ fn draw_attachment(a: &Value, labels: Labels<'_>, not_shown: &mut Vec<String>) -
 
     let mut head: Vec<Vec<Inline>> = Vec::new();
     head.extend(str_of(a, "service_name").map(|s| plain(s, None)));
-    head.extend(author(a, labels));
-    let title = str_of(a, "title").map(|t| one_line(read(t, labels)));
+    head.extend(author(a, names));
+    let title = str_of(a, "title").map(|t| one_line(read(t, names)));
     let title_url = str_of(a, "title_link").and_then(safe_url);
     head.extend(
         match (title, title_url, original) {
@@ -199,10 +193,10 @@ fn draw_attachment(a: &Value, labels: Labels<'_>, not_shown: &mut Vec<String>) -
         parts.push(Block::Para(joined(head, text(" · "))));
     }
     let said = str_of(a, "text").filter(|t| !preview || t.chars().count() <= PREVIEW_TEXT_MAX);
-    parts.extend(said.map(|t| read(t, labels)).unwrap_or_default());
-    let fields = list(a, "fields").iter().map(|f| field(f, labels));
+    parts.extend(said.map(|t| read(t, names)).unwrap_or_default());
+    let fields = list(a, "fields").iter().map(|f| field(f, names));
     parts.extend(bulleted(fields.filter(|f| !f.is_empty()).collect()));
-    parts.extend(draw_blocks(list(a, "blocks"), labels, not_shown));
+    parts.extend(draw_blocks(list(a, "blocks"), names, not_shown));
     let files = list(a, "files")
         .iter()
         .filter_map(|f| str_of(f, "title").or_else(|| str_of(f, "name")))
@@ -215,7 +209,7 @@ fn draw_attachment(a: &Value, labels: Labels<'_>, not_shown: &mut Vec<String>) -
     if parts.is_empty() {
         parts.extend(
             str_of(a, "fallback")
-                .map(|f| read(f, labels))
+                .map(|f| read(f, names))
                 .unwrap_or_default(),
         );
     }
@@ -223,7 +217,7 @@ fn draw_attachment(a: &Value, labels: Labels<'_>, not_shown: &mut Vec<String>) -
         not_shown.push("attachment with nothing to show".to_string());
         return Vec::new();
     }
-    let pretext = str_of(a, "pretext").map(|p| read(p, labels));
+    let pretext = str_of(a, "pretext").map(|p| read(p, names));
     let mut out = pretext.unwrap_or_default();
     out.push(Block::Quote(parts));
     out
@@ -231,16 +225,16 @@ fn draw_attachment(a: &Value, labels: Labels<'_>, not_shown: &mut Vec<String>) -
 
 /// Who wrote what an attachment carries: a person the viewer can resolve
 /// when Slack names their user id, else the name Slack showed.
-fn author(a: &Value, labels: Labels<'_>) -> Option<Vec<Inline>> {
+fn author(a: &Value, names: Names<'_>) -> Option<Vec<Inline>> {
     let name = str_of(a, "author_name").or_else(|| str_of(a, "author_subname"));
     let user = str_of(a, "author_id").filter(|id| id.starts_with(['U', 'W']));
     // A message forwarded from another workspace names its author there.
-    let team = str_of(a, "channel_team").unwrap_or(labels.team_id);
+    let team = str_of(a, "channel_team").unwrap_or(names.team_id);
     match user.and_then(|u| Handle::slack(team, u).map(|h| (u, h))) {
         Some((user, handle)) => {
             let shown = name
                 .map(|n| decode(n).into_owned())
-                .or_else(|| labels.users.get(user).cloned())
+                .or_else(|| names.user(user))
                 .unwrap_or_else(|| user.to_string());
             Some(vec![blocks::chip(&emojize(&shown), &handle)])
         }
@@ -249,9 +243,9 @@ fn author(a: &Value, labels: Labels<'_>) -> Option<Vec<Inline>> {
 }
 
 /// A card's field, `title: value`.
-fn field(f: &Value, labels: Labels<'_>) -> Vec<Block> {
+fn field(f: &Value, names: Names<'_>) -> Vec<Block> {
     let value = str_of(f, "value")
-        .map(|v| read(v, labels))
+        .map(|v| read(v, names))
         .unwrap_or_default();
     match str_of(f, "title").map(decode) {
         Some(title) if value.is_empty() => vec![Block::Para(vec![strong(title)])],
@@ -262,29 +256,28 @@ fn field(f: &Value, labels: Labels<'_>) -> Vec<Block> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::sync::LazyLock;
 
-    use datalib_etl_render::inputs::Inputs;
+    use datalib_etl_organize::Known;
     use serde_json::json;
 
     use super::*;
+    use crate::raw::USERS;
 
-    static USERS: LazyLock<BTreeMap<String, String>> = LazyLock::new(|| {
-        BTreeMap::from([
-            ("U_DATA".to_string(), "Lt. Cmdr. Data".to_string()),
-            ("U_WORF".to_string(), "Worf".to_string()),
-        ])
+    static KNOWN: LazyLock<Known> = LazyLock::new(|| {
+        let user = |id: &str, name: &str| {
+            let said = json!({ "real_name": name }).to_string();
+            USERS.row(id).set("payload", said)
+        };
+        Known::holding([user("U_DATA", "Lt. Cmdr. Data"), user("U_WORF", "Worf")])
     });
-    static NONE: LazyLock<BTreeMap<String, String>> = LazyLock::new(BTreeMap::new);
-    static INPUTS: LazyLock<Inputs> = LazyLock::new(Inputs::default);
 
-    fn labels() -> Labels<'static> {
-        Labels {
-            users: INPUTS.lookup("users", &USERS),
-            channels: INPUTS.lookup("channels", &NONE),
+    fn labels() -> Names<'static> {
+        Names {
+            known: &KNOWN,
             team_id: "T01",
-            emoji: None,
+            files_in: "slack/ingest",
+            spelled: true,
         }
     }
 

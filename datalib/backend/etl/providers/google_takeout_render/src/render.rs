@@ -652,6 +652,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 message_id_header: None,
                 branch: Vec::new(),
                 unread: false,
+                read_with: None,
                 replies: None,
                 recipients: (!is_me).then(Recipient::the_account).into_iter().collect(),
                 mentions: Vec::new(),
@@ -698,6 +699,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 message_id_header: None,
                 branch: Vec::new(),
                 unread: false,
+                read_with: None,
                 replies: None,
                 recipients: (kind == "voicemail")
                     .then(Recipient::the_account)
@@ -744,6 +746,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 message_id_header: None,
                 branch: Vec::new(),
                 unread: false,
+                read_with: None,
                 replies: None,
                 recipients: Vec::new(),
                 mentions: Vec::new(),

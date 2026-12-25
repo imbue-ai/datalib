@@ -4,16 +4,13 @@
 //! (`custom_emoji`, `custom_emoji_images`). A name in neither, or whose
 //! image is not held, stays `:name:`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl_render::blocks::{self, Inline};
-use datalib_etl_render::inputs::Lookup;
-use datalib_etl_slack::ingest::schema_raw::{
-    CustomEmojiImageRow, CUSTOM_EMOJI, CUSTOM_EMOJI_IMAGES,
-};
 use regex::{Captures, Regex};
+
+use crate::raw::{Listed, Names};
 
 static TABLE: LazyLock<HashMap<&'static str, String>> = LazyLock::new(|| {
     include_str!(env!("SLACK_SHORTCODES_TSV"))
@@ -58,74 +55,31 @@ pub fn emojize(text: &str) -> String {
         .into_owned()
 }
 
-/// What `emoji.list` says a custom emoji is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Listed {
-    /// An image, fetched from this address.
-    Image(String),
-    /// Another name, custom or standard.
-    Alias(String),
+/// The address of the image the custom emoji `name` shows, where the
+/// workspace lists it and its image is held. An alias is followed once.
+fn image(name: &str, names: Names<'_>) -> Option<String> {
+    match names.emoji(name)? {
+        Listed::Image(url) => names.emoji_image(name, &url),
+        Listed::Alias(target) => match names.emoji(&target)? {
+            Listed::Image(url) => names.emoji_image(&target, &url),
+            Listed::Alias(_) => None,
+        },
+    }
 }
 
-/// A workspace's custom emoji as one thread reads them. Both are
-/// recording lookups, so a thread that names an emoji renders again
-/// when it is listed or its image arrives.
-#[derive(Clone, Copy)]
-pub struct CustomEmoji<'a> {
-    /// `custom_emoji`, by name.
-    pub listed: Lookup<'a, BTreeMap<String, Listed>>,
-    /// The `custom_emoji_images` edges whose image is held, by edge id.
-    pub held: Lookup<'a, BTreeMap<String, String>>,
-    /// The step whose blob store holds the images.
-    pub blob_step: &'a str,
-}
-
-impl CustomEmoji<'_> {
-    pub fn new<'a>(
-        inputs: &'a datalib_etl_render::inputs::Inputs,
-        listed: &'a BTreeMap<String, Listed>,
-        held: &'a BTreeMap<String, String>,
-        blob_step: &'a str,
-    ) -> CustomEmoji<'a> {
-        CustomEmoji {
-            listed: inputs.lookup(CUSTOM_EMOJI, listed),
-            held: inputs.lookup(CUSTOM_EMOJI_IMAGES, held),
-            blob_step,
-        }
-    }
-
-    /// The address of the image `name` shows, when the workspace lists it
-    /// and its image is held. An alias is followed once.
-    pub fn image(&self, name: &str) -> Option<String> {
-        match self.listed.get(name)? {
-            Listed::Image(url) => self.held_image(name, url),
-            Listed::Alias(target) => match self.listed.get(target)? {
-                Listed::Image(url) => self.held_image(target, url),
-                Listed::Alias(_) => None,
-            },
-        }
-    }
-
-    fn held_image(&self, name: &str, url: &str) -> Option<String> {
-        self.held
-            .get(&CustomEmojiImageRow::pk_recipe(name, url))
-            .map(|_| datalib_blob_store::ref_address(self.blob_step, CUSTOM_EMOJI_IMAGES, url))
-    }
-
-    /// The standard emoji a custom alias names, as [`lookup`] gives it.
-    fn aliased_standard(&self, name: &str) -> Option<String> {
-        let (base, tone) = match name.split_once("::") {
-            Some((base, tone)) => (base, Some(tone)),
-            None => (name, None),
-        };
-        let Listed::Alias(target) = self.listed.get(base)? else {
-            return None;
-        };
-        lookup(&match tone {
-            Some(tone) => format!("{target}::{tone}"),
-            None => target.clone(),
-        })
-    }
+/// The standard emoji a custom alias names, as [`lookup`] gives it.
+fn aliased_standard(name: &str, names: Names<'_>) -> Option<String> {
+    let (base, tone) = match name.split_once("::") {
+        Some((base, tone)) => (base, Some(tone)),
+        None => (name, None),
+    };
+    let Listed::Alias(target) = names.emoji(base)? else {
+        return None;
+    };
+    lookup(&match tone {
+        Some(tone) => format!("{target}::{tone}"),
+        None => target,
+    })
 }
 
 /// How one shortcode is drawn.
@@ -140,21 +94,21 @@ enum Drawn {
     },
 }
 
-fn draw(name: &str, written: &str, custom: Option<CustomEmoji<'_>>) -> Drawn {
+fn draw(name: &str, written: &str, names: Option<Names<'_>>) -> Drawn {
     if let Some(e) = lookup(name) {
         return Drawn::Text(e);
     }
-    let Some(custom) = custom else {
+    let Some(names) = names else {
         return Drawn::Text(written.to_string());
     };
-    if let Some(e) = custom.aliased_standard(name) {
+    if let Some(e) = aliased_standard(name, names) {
         return Drawn::Text(e);
     }
     let (base, tone) = match name.split_once("::") {
         Some((base, tone)) => (base, TABLE.get(tone).map(String::as_str)),
         None => (name, None),
     };
-    match custom.image(base) {
+    match image(base, names) {
         Some(src) => Drawn::Image {
             name: format!(":{base}:"),
             src,
@@ -164,9 +118,9 @@ fn draw(name: &str, written: &str, custom: Option<CustomEmoji<'_>>) -> Drawn {
     }
 }
 
-/// `text` with its emoji drawn: [`emojize`], and with `custom` each of
+/// `text` with its emoji drawn: [`emojize`], and with `names` each of
 /// the workspace's emoji whose image is held as that image.
-pub fn shown(text: &str, custom: Option<CustomEmoji<'_>>) -> Vec<Inline> {
+pub fn shown(text: &str, names: Option<Names<'_>>) -> Vec<Inline> {
     let mut out = Vec::new();
     let mut pending = String::new();
     let said = |t: String| (!t.is_empty()).then(|| blocks::text(t));
@@ -174,7 +128,7 @@ pub fn shown(text: &str, custom: Option<CustomEmoji<'_>>) -> Vec<Inline> {
     for caps in SHORTCODE.captures_iter(text) {
         let whole = caps.get(0).expect("a match has a whole");
         pending.push_str(&text[last..whole.start()]);
-        match draw(&caps[1], whole.as_str(), custom) {
+        match draw(&caps[1], whole.as_str(), names) {
             Drawn::Text(t) => pending.push_str(&t),
             Drawn::Image { name, src, tone } => {
                 out.extend(said(std::mem::replace(&mut pending, tone.to_string())));
@@ -190,9 +144,9 @@ pub fn shown(text: &str, custom: Option<CustomEmoji<'_>>) -> Vec<Inline> {
 
 /// A reaction's emoji: what it shows as text, and the address of its
 /// image when it is one of the workspace's own and held.
-pub fn reaction(name: &str, custom: Option<CustomEmoji<'_>>) -> (String, Option<String>) {
+pub fn reaction(name: &str, names: Option<Names<'_>>) -> (String, Option<String>) {
     let written = format!(":{name}:");
-    match draw(name, &written, custom) {
+    match draw(name, &written, names) {
         Drawn::Text(t) => (t, None),
         Drawn::Image { name, src, .. } => (name, Some(src)),
     }
@@ -201,7 +155,10 @@ pub fn reaction(name: &str, custom: Option<CustomEmoji<'_>>) -> (String, Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_render::inputs::Inputs;
+    use crate::raw::{CUSTOM_EMOJI, CUSTOM_EMOJI_IMAGES};
+    use datalib_etl::blob_cas::CasEdgeRow;
+    use datalib_etl_organize::Known;
+    use datalib_etl_slack::ingest::schema_raw::CustomEmojiImageRow;
 
     /// The regression: these are Slack's names, and GitHub's table
     /// (the `emojis` crate we used) knows none of them.
@@ -251,24 +208,27 @@ mod tests {
 
     /// The workspace's emoji: one held, one whose image is not, one
     /// alias to each kind.
-    fn workspace() -> (BTreeMap<String, Listed>, BTreeMap<String, String>) {
-        let listed = [
-            ("ferengi-dance", Listed::Image(DANCE.into())),
-            (
-                "tribble",
-                Listed::Image("https://emoji.example.com/tribble.png".into()),
-            ),
-            ("latinum", Listed::Alias("ferengi-dance".into())),
-            ("qapla", Listed::Alias("muscle".into())),
-        ]
-        .map(|(n, l)| (n.to_string(), l))
-        .into();
-        let held = [(
-            CustomEmojiImageRow::pk_recipe("ferengi-dance", DANCE),
-            "ab".repeat(32),
-        )]
-        .into();
-        (listed, held)
+    fn workspace() -> Known {
+        let listed = |name: &str| CUSTOM_EMOJI.row(name);
+        let image = |name: &str, url: &str| listed(name).set("url", url.to_string());
+        let alias = |name: &str, of: &str| listed(name).set("alias_for", of.to_string());
+        let edge = CustomEmojiImageRow::pk_recipe("ferengi-dance", DANCE);
+        Known::holding([
+            image("ferengi-dance", DANCE),
+            image("tribble", "https://emoji.example.com/tribble.png"),
+            alias("latinum", "ferengi-dance"),
+            alias("qapla", "muscle"),
+            CUSTOM_EMOJI_IMAGES.row(edge).set("blake3", "ab".repeat(32)),
+        ])
+    }
+
+    fn names(known: &Known) -> Option<Names<'_>> {
+        Some(Names {
+            known,
+            team_id: "T1",
+            files_in: "slack/ingest",
+            spelled: false,
+        })
     }
 
     /// The held image, labelled with the name a message wrote.
@@ -284,40 +244,21 @@ mod tests {
     /// `:name:` where Slack shows its image.
     #[test]
     fn a_held_custom_emoji_is_its_image_and_one_not_held_its_name() {
-        let (listed, held) = workspace();
-        let inputs = Inputs::default();
-        let custom = CustomEmoji::new(&inputs, &listed, &held, "slack/ingest");
+        let known = workspace();
         let drawn = blocks::inline(&shown(
             ":ferengi-dance: :latinum: :tribble: :qapla: :nog: :+1:",
-            Some(custom),
+            names(&known),
         ));
         let (dance, latinum) = (dance_img("ferengi-dance"), dance_img("latinum"));
         assert_eq!(drawn, format!("{dance} {latinum} :tribble: 💪 :nog: 👍"));
-        let declared: Vec<(String, String)> = inputs
-            .declared()
-            .into_iter()
-            .map(|i| (i.table, i.id))
-            .collect();
-        for want in [
-            (CUSTOM_EMOJI, "ferengi-dance".to_string()),
-            (CUSTOM_EMOJI, "nog".to_string()),
-            (
-                CUSTOM_EMOJI_IMAGES,
-                CustomEmojiImageRow::pk_recipe("ferengi-dance", DANCE),
-            ),
-        ] {
-            let want = (want.0.to_string(), want.1);
-            assert!(declared.contains(&want), "{want:?} not declared");
-        }
     }
 
     /// Plain text is escaped around an image, never inside it, and a
     /// tone after a custom emoji keeps its swatch.
     #[test]
     fn escaping_skips_the_image() {
-        let (listed, held) = workspace();
-        let inputs = Inputs::default();
-        let custom = Some(CustomEmoji::new(&inputs, &listed, &held, "slack/ingest"));
+        let known = workspace();
+        let custom = names(&known);
         let drawn = blocks::inline(&shown("*a* :ferengi-dance::skin-tone-2: _b_", custom));
         assert_eq!(
             drawn,
@@ -327,9 +268,8 @@ mod tests {
 
     #[test]
     fn a_reaction_names_its_image() {
-        let (listed, held) = workspace();
-        let inputs = Inputs::default();
-        let custom = Some(CustomEmoji::new(&inputs, &listed, &held, "slack/ingest"));
+        let known = workspace();
+        let custom = names(&known);
         let address = format!(
             "/data/slack/ingest/ref/custom_emoji_images/{}",
             urlencoding::encode(DANCE)

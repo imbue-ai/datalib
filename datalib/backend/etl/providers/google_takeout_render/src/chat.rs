@@ -543,6 +543,7 @@ fn message_items(
         message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        read_with: None,
         replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),

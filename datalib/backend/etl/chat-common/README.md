@@ -123,25 +123,24 @@ not drawn), so `to:me` finds it; that is no participant either.
 
 ## Unread messages
 
-A provider that knows the account has not read a message upstream sets
-`unread` on its item. The message's box then carries an `unread` class, and
-the first unread one in the document also `first-unread`. The text is the
-same either way. `false` means read *or* unknown; a provider that cannot
-tell leaves it there.
+What the store keeps is what upstream says, and the page works out what is
+unread from it when it is drawn. Upstream says it in one of two ways:
 
-Read state has one shape, `ReadMark` (`datalib_etl::read_marks`):
-`Through(item)` on a conversation or thread, everything up to that item
-read; `Read(bool)` on one item. A source whose raw store is a straight
-mirror of an app's database keeps the app's columns as they are, and its
-render builds the marks from them. `unread::is_unread` turns marks into
-`unread`: never for the account's own message, else by the item's own
-mark, else past its conversation's `Through` in the source's order of
-keys.
+- **of one message**: the item's `unread`.
+- **up to a point**, in a channel, a chat or a thread: the item's
+  `read_with` says which node's mark covers it, its document or the place
+  that is in, and that node's `NodeParts::read_through` is the last
+  message read, by its order key. A mark that moves builds one node again,
+  and no message.
+
+An unread message's box carries an `unread` class, and the first one in
+the document also `first-unread`. A message nothing says is unread is
+drawn plain: it may be read, or upstream may not say.
 
 Who sets it, always only on a message someone else sent:
 
-- Slack: past the conversation's `last_read` for a top-level message,
-  past a followed thread's own `last_read` for a reply.
+- Slack: with its channel for a top-level message, whose mark is
+  `last_read`, and with its thread for a reply.
 - Email: a `Read(false)` mark on the email, from its own
   `read_marks` row (no `$seen` upstream). Mail the account sent is not
   exempted: it is unread only when upstream says so.
@@ -161,16 +160,11 @@ and what they say on a real `index.db` has not been checked. LinkedIn,
 Facebook and Google Takeout carry no read state we store; the assistant
 transcripts have none to carry.
 
-A read mark moves while the message does not, so a provider that renders it
-must render again the documents a moved mark crossed, and only those. A
-source that keeps its marks in a `read_marks` table (Slack, Email, SMS,
-Signal) asks `read_marks::moved` for them in its diff scan.
-
 ## Replies not mirrored yet
 
 Where upstream keeps a count of a thread's replies apart from the
-replies themselves, a provider sets `replies` on the thread's first
-item: what upstream counts and how many the mirror holds. The item
+replies themselves, a provider sets `replies`, that count, on the thread's
+first item. How many are held is counted when the page is drawn. The item
 then ends with one line, `<span class="msg-replies">12 replies · 9 not
 mirrored yet</span>`, the second half only while some are missing, so a
 reader can tell a thread nobody answered from one whose answers are

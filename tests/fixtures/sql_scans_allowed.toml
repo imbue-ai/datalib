@@ -371,11 +371,6 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Suspect: every seal of a render counts the whole store (`holdings`), so a full render of a large source reads all of `node_renders`, and each node's row by its key, once per checkpoint. The totals could be kept as documents are written."
 
 [[scan]]
-statement = "/* sql:slack_render.count_threads */ SELECT COUNT(DISTINCT thread_key) FROM messages WHERE payload IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render pass, the source's Items count for Manage: it reads every message's thread."
-
-[[scan]]
 statement = "/* sql:notion.list_users_named_by_pages */ SELECT DISTINCT id FROM (SELECT j.value AS id FROM pages p, json_tree(p.payload) j WHERE p.payload IS NOT NULL AND j.key = 'id' AND j.type = 'text' AND (j.path IN ('$.created_by', '$.\"created_by\"', '$.last_edited_by', '$.\"last_edited_by\"') OR j.path LIKE '$.properties.%people[%]') UNION ALL SELECT json_extract(c.payload, '$.created_by.id') AS id FROM comments c WHERE c.payload IS NOT NULL) WHERE id IS NOT NULL AND id <> '' ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Suspect: once per run the download walks the JSON of every stored page to find the users it names (`users_named_in_store`); on a large workspace that is every page's payload. Users could be recorded as pages are stored."
@@ -948,19 +943,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per workspace member, few beside the documents."
 
 [[scan]]
-statement = "/* sql:slack_render.list_conversations */ WITH RECURSIVE c(id) AS ( SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts UNION ALL SELECT (SELECT min(channel_id) FROM messages INDEXED BY messages_by_channel_ts WHERE channel_id > c.id) FROM c WHERE c.id IS NOT NULL) SELECT (SELECT team_id FROM messages INDEXED BY messages_by_channel_ts WHERE channel_id = c.id LIMIT 1), id FROM c WHERE id IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "What is walked is the recursion's own rows, one per channel; each is found by a seek past the one before it, and its team by a seek into it. Runs when the workspaces-and-channels render unit is stale."
-
-[[scan]]
 statement = "/* sql:contacts.list_addressbooks_with_label */ SELECT id, COALESCE(display_name, href) FROM addressbooks ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: every address book is a place in the tree, empty or not. One row per address book, a handful per account."
-
-[[scan]]
-statement = "/* sql:slack_render.load_channels */ SELECT id, name, is_dm, dm_user_ids FROM channels"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:slack.list_channels_to_fetch */ SELECT id, name, is_dm, dm_user_ids, is_archived FROM channels WHERE payload IS NOT NULL AND (is_dm = 1 OR is_member = 1) AND (is_archived IS NULL OR is_archived = 0) ORDER BY id"
@@ -1026,11 +1011,6 @@ why = "A render reads this table whole, payloads included, on every pass and the
 statement = "/* sql:beeper_render.list_participant_rooms */ SELECT id, room_id FROM participants"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:slack_render.load_users */ SELECT id, team_id, json(payload) AS payload FROM users WHERE payload IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per workspace member, few beside the documents."
 
 [[scan]]
 statement = "/* sql:notion.list_database_titles */ SELECT id, title FROM tree WHERE kind = ?"
@@ -1201,16 +1181,6 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:claude.has_any_user */ SELECT 1 FROM users LIMIT 1"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:slack_render.load_custom_emoji */ SELECT id, url, alias_for FROM custom_emoji"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render, by design: every thread looks its emoji up in the whole table, held in memory, as it does the users. A row per custom emoji the workspace lists: a few thousand at most."
-
-[[scan]]
-statement = "/* sql:slack_render.load_custom_emoji_images */ SELECT id, blake3 FROM custom_emoji_images WHERE blake3 IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render, by design: which emoji images are held, read whole into memory beside `custom_emoji`. A row per custom emoji the workspace lists: a few thousand at most."
 
 [[scan]]
 statement = "/* sql:whatsapp.list_cas_blake3s */ SELECT blake3 FROM cas_objects"
@@ -1398,11 +1368,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
 
 [[scan]]
-statement = "/* sql:slack_render.load_workspace */ SELECT id, json(payload) AS payload FROM workspaces ORDER BY id LIMIT 1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_groups_your_comments_in_groups WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
@@ -1426,11 +1391,6 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:notion.list_pages_in_trash */ SELECT id, last_edited_time FROM pages WHERE in_trash = 1 AND payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every page in Notion's trash to work out what it owes (`datalib_etl_web::owed`)."
-
-[[scan]]
-statement = "/* sql:slack_render.load_bots */ SELECT id, name FROM bots WHERE name IS NOT NULL AND name != ''"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per bot, few beside the documents."
 
 [[scan]]
 statement = "/* sql:claude.load_cowork_sessions */ SELECT id, org_uuid, org_name, json(payload) AS payload FROM cowork_sessions WHERE payload IS NOT NULL ORDER BY id"

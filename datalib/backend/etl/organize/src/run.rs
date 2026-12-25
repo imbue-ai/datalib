@@ -17,7 +17,7 @@ use datalib_store_meta::step_of;
 use crate::emitted::{self, NODE};
 use crate::reader::{Answers, SUM};
 use crate::store::{self, Watch};
-use crate::{Function, Source, Units};
+use crate::{Function, Source, Table, Units};
 
 /// Nodes removed at once.
 const SWEPT_AT_ONCE: usize = 5_000;
@@ -186,9 +186,13 @@ impl Run<'_> {
     async fn batches(&self, observer: &mut dyn Observer, owing: Owing<'_>) -> Result<Report> {
         let mut report = Report::default();
         let started = Instant::now();
+        let shapes = self.raw_shapes().await?;
+        let raw = self.source.raw();
+        let (held, lacks): (Vec<_>, Vec<_>) =
+            raw.into_iter().partition(|t| shapes.contains_key(t.name));
         match owing {
-            Owing::SinceLast => self.owe(&mut report).await,
-            Owing::ChangedSince(since) => self.owe_named(since, &mut report).await,
+            Owing::SinceLast => self.owe(&shapes, &held, &mut report).await,
+            Owing::ChangedSince(since) => self.owe_named(since, &held, &mut report).await,
         }
         .context("work out what is owed")?;
         report.owing_ms = started.elapsed().as_millis();
@@ -199,7 +203,8 @@ impl Run<'_> {
             blobs: self.blobs,
             organized: self.store,
             written: store::written(self.source).iter().map(|t| t.name).collect(),
-            raw_tables: self.source.raw().iter().map(|t| t.name).collect(),
+            raw_tables: held.iter().map(|t| t.name).collect(),
+            lacks: lacks.iter().map(|t| t.name).collect(),
             indexes: HashMap::new(),
             bytes: 0,
             statements: 0,
@@ -395,10 +400,15 @@ impl Run<'_> {
     /// Move the cursor to `raw`'s commit and owe, in the same transaction,
     /// every unit that move could change. Where it could change none the
     /// cursor stays, so that a sync that fetched nothing writes nothing.
-    async fn owe(&self, report: &mut Report) -> Result<()> {
+    async fn owe(
+        &self,
+        shapes: &BTreeMap<String, String>,
+        held: &[&'static Table],
+        report: &mut Report,
+    ) -> Result<()> {
         let (source, raw) = (self.source, self.raw);
         let to = raw.pin().commit().to_string();
-        let stamp = self.stamp().await?;
+        let stamp = self.stamp(shapes);
         let (step, file) = (step_of(self.raw_db), self.raw_db.file_name());
         let raw_store = step.zip(file.and_then(|f| f.to_str()));
         let raw_store = raw_store.map(|(step, file)| format!("{step}/{file}"));
@@ -429,13 +439,13 @@ impl Run<'_> {
                 report.moved = true;
                 store::forget_all_but(conn, source.functions()).await?;
                 for f in source.functions() {
-                    store::owe_everything(raw.pool(), conn, source, f).await?;
+                    store::owe_everything(raw.pool(), conn, source, held, f).await?;
                 }
                 store::owe(conn, store::SWEEP, &[String::new()]).await?;
             }
             Some(from) if from != to => {
-                let mut watch = Watch::new(conn, source, source.raw()).await?;
-                for table in source.raw() {
+                let mut watch = Watch::new(conn, source, held.to_vec()).await?;
+                for table in held {
                     report.raw_changes +=
                         store::diff(raw.pool(), conn, &mut watch, table, &from, &to).await?;
                 }
@@ -465,9 +475,18 @@ impl Run<'_> {
     /// functions `organize_functions` lists: the source's version, the
     /// settings, and the raw tables' shapes, since a row diff across a
     /// change to one is not to be relied on.
-    async fn stamp(&self) -> Result<String> {
-        let source = self.source;
-        let raw: Vec<&str> = source.raw().iter().map(|t| t.name).collect();
+    fn stamp(&self, shapes: &BTreeMap<String, String>) -> String {
+        serde_json::json!({
+            "version": self.source.version(),
+            "params": self.params,
+            "raw": shapes,
+        })
+        .to_string()
+    }
+
+    /// How each raw table the store has is declared.
+    async fn raw_shapes(&self) -> Result<BTreeMap<String, String>> {
+        let raw: Vec<&str> = self.source.raw().iter().map(|t| t.name).collect();
         let shapes: BTreeMap<String, String> = sql!(
             "etl.organize.read_table_shapes",
             "SELECT name, sql FROM sqlite_master \
@@ -479,20 +498,22 @@ impl Run<'_> {
         .await?
         .into_iter()
         .collect();
-        if let Some(table) = raw.iter().find(|t| !shapes.contains_key(**t)) {
+        let optional: Vec<&str> = self.source.optional().iter().map(|t| t.name).collect();
+        let missing = |t: &&&str| !shapes.contains_key(**t) && !optional.contains(*t);
+        if let Some(table) = raw.iter().find(missing) {
             bail!("the raw store has no table {table}");
         }
-        Ok(serde_json::json!({
-            "version": source.version(),
-            "params": self.params,
-            "raw": shapes,
-        })
-        .to_string())
+        Ok(shapes)
     }
 
     /// Owe the units named by a row that differs between the commit `since`
     /// and the raw store's.
-    async fn owe_named(&self, since: &str, report: &mut Report) -> Result<()> {
+    async fn owe_named(
+        &self,
+        since: &str,
+        held: &[&'static Table],
+        report: &mut Report,
+    ) -> Result<()> {
         let (source, raw) = (self.source, self.raw);
         let to = raw.pin().commit().to_string();
         let mut guard = self.store.write_lock().acquire().await?;
@@ -504,8 +525,8 @@ impl Run<'_> {
                 }
             }
         }
-        let mut watch = Watch::new(conn, source, source.raw()).await?;
-        for table in source.raw() {
+        let mut watch = Watch::new(conn, source, held.to_vec()).await?;
+        for table in held {
             report.raw_changes +=
                 store::diff(raw.pool(), conn, &mut watch, table, since, &to).await?;
         }

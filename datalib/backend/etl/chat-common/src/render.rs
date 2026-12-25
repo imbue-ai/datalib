@@ -58,7 +58,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::Text;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::indexed_markdown::DocumentSum;
-use datalib_etl_render::item::{self, Item};
+use datalib_etl_render::item::Item;
 use datalib_etl_render::node_parts::{DocumentFacts, NodeParts};
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::section::{msg_class, ChatFacts, Section};
@@ -788,21 +788,19 @@ fn orphan_reactions(group: &OrphanReactions) -> Vec<Block> {
     ]
 }
 
-/// One message, in its box: its class says what it is (a chat's message,
-/// unread); what its place adds is its reader's.
+/// One message, in its box: its class says what it is (a chat's message);
+/// what its place and the account's reading add is its reader's.
 fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
     let chat = profile.layout == Layout::Chat;
     let mut classes: Vec<&str> = Vec::new();
     if chat {
         classes.push("msg--chat");
     }
-    if item.unread {
-        classes.push("unread");
-    }
     let facts = ChatFacts {
         aside: item.is_aside,
         branch: item.branch.clone(),
         unread: item.unread,
+        read_with: item.read_with,
         author_named: matches!(
             item.author_kind,
             AuthorKind::Named | AuthorKind::ByHandle | AuthorKind::Account
@@ -867,10 +865,7 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
                 image: r.image.clone(),
             })
             .collect(),
-        replies: item.replies.map(|r| item::Replies {
-            upstream: r.upstream,
-            held: r.held,
-        }),
+        replies: item.replies,
         ..Item::new(
             if chat {
                 ItemForm::Chat
@@ -1687,6 +1682,7 @@ mod tests {
                     message_id_header: None,
                     branch: Vec::new(),
                     unread: false,
+                    read_with: None,
                     replies: None,
                     recipients: Vec::new(),
                     mentions: Vec::new(),
@@ -2431,6 +2427,7 @@ mod tests {
             message_id_header: None,
             branch: Vec::new(),
             unread: false,
+            read_with: None,
             replies: None,
             recipients: Vec::new(),
             mentions: Vec::new(),
@@ -2829,6 +2826,7 @@ mod tests {
             message_id_header: None,
             branch: Vec::new(),
             unread: false,
+            read_with: None,
             replies: None,
             recipients: Vec::new(),
             mentions: Vec::new(),
@@ -3021,9 +3019,17 @@ mod tests {
     /// are, and how many the mirror does not hold yet.
     #[test]
     fn a_thread_says_how_many_replies_it_has_and_how_many_are_not_mirrored() {
-        let line_of = |replies: Option<crate::types::Replies>| {
+        let line_of = |replies: Option<u64>, held: usize| {
             let mut chat = mk_chat();
-            chat.render_units[0].items[0].replies = replies;
+            let items = &mut chat.render_units[0].items;
+            items[0].replies = replies;
+            let root = items[0].clone();
+            items.truncate(1);
+            items.extend((0..held).map(|i| NormalizedChatItem {
+                message_uuid: format!("reply-{i}"),
+                replies: None,
+                ..root.clone()
+            }));
             let md = page(
                 &test_profile(),
                 &chat,
@@ -3034,22 +3040,21 @@ mod tests {
                 .find(|l| l.contains("msg-replies"))
                 .map(str::to_string)
         };
-        let replies = |upstream, held| Some(crate::types::Replies { upstream, held });
         assert_eq!(
-            line_of(replies(12, 3)).as_deref(),
+            line_of(Some(12), 3).as_deref(),
             Some("<span class=\"msg-replies\">12 replies · 9 not mirrored yet</span>")
         );
         assert_eq!(
-            line_of(replies(1, 1)).as_deref(),
+            line_of(Some(1), 1).as_deref(),
             Some("<span class=\"msg-replies\">1 reply</span>")
         );
         assert_eq!(
-            line_of(replies(2, 3)).as_deref(),
+            line_of(Some(2), 3).as_deref(),
             Some("<span class=\"msg-replies\">2 replies</span>"),
             "a reply held after upstream deleted it is none missing"
         );
-        assert_eq!(line_of(replies(0, 0)), None);
-        assert_eq!(line_of(None), None);
+        assert_eq!(line_of(Some(0), 0), None);
+        assert_eq!(line_of(None, 0), None);
     }
 
     /// A chat is read as its heading, then one piece per item, each keyed
@@ -3934,7 +3939,7 @@ mod tests {
             handle: datalib_handle::Handle::email(addr),
             drawn: true,
         };
-        let line = item::recipients_line(&addressed(&[
+        let line = datalib_etl_render::item::recipients_line(&addressed(&[
             r(RecipientRole::Cc, "<Q>", "q@continuum.org"),
             r(RecipientRole::To, "Will Riker", "riker@enterprise.org"),
             r(RecipientRole::To, "Deanna Troi", "not an address"),
@@ -3948,7 +3953,7 @@ mod tests {
              <span class=\"msg-recipients-role\">Cc</span> \
              [&lt;Q&gt;](mailto:q@continuum.org \"<Q> <q@continuum.org>\")</span>"
         );
-        assert_eq!(item::recipients_line(&[]), None);
+        assert_eq!(datalib_etl_render::item::recipients_line(&[]), None);
     }
 
     /// A text's recipient is the thread's other side: it reaches the
@@ -4007,7 +4012,7 @@ mod tests {
     #[test]
     fn a_recipient_with_a_blank_line_in_the_name_stays_in_the_line() {
         use crate::types::{Recipient, RecipientRole};
-        let line = item::recipients_line(&addressed(&[Recipient {
+        let line = datalib_etl_render::item::recipients_line(&addressed(&[Recipient {
             role: RecipientRole::To,
             display: "Worf\n\n[x](https://e.test)".to_string(),
             handle: None,

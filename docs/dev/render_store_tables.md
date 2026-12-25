@@ -76,11 +76,11 @@ What a document says, piece by piece: one row for each node with text of its own
 | `heading` | What the header shows in place of an author, for a piece no one wrote: "Description", a file's name. Null where the header names the node's `author`. |
 | `link` | The piece's own page at its source. |
 | `reactions` | The reactions to it, in the order they are drawn: a JSON list, each with its emoji and the `uuid` of its own node, which says who reacted or how many. Null for none. |
-| `replies` | How many replies the thread this item opens has upstream; null where the source does not say. |
-| `replies_held` | How many of those replies the mirror holds. |
+| `replies` | How many replies the thread this item opens has upstream; null where the source does not say. Those held are the document's other pieces. |
 | `aside` | A message that is machinery rather than conversation, an assistant's tool call or its result: a chat folds each run of them. |
 | `branch` | The versions of the conversation the message sits in where the account edited or regenerated it, outermost first, as a JSON list of each version's first message id: a chat folds each run of messages on a version it left. Null on the version the account last saw. |
-| `unread` | The account has not read the message. |
+| `unread` | The source itself says of this message that the account has not read it. |
+| `read_with` | Where the source instead keeps how far the account has read: whose `node_renders.read_through` says so for this message, its `document`'s or that of the `place` the document is in. It is unread where its `order_key` is past that. Null for the account's own message, and where the source keeps no such mark. |
 | `author_named` | The item's node's `author` names who wrote it: a person, or the account. False where it stands in for an author the source does not name ("Unknown", one of several deleted accounts), whom no two messages are known to share. |
 | `addressed` | Who it was addressed to where it says so itself, as an email's To and Cc do: a JSON list of `role`, `name` and `handle`. Null for none. |
 | `labels` | Where the item is filed upstream, as it names them: an email's labels and mailboxes. A JSON list of strings; null for none. |
@@ -194,6 +194,7 @@ How each document was made, and each node in no document: by which version of Da
 | `text_hash_blake3` | A hash of all that a document says and of who and when: it changes when anything shown in the document does. `<how it was worked out>:<BLAKE3 in hex>`. NULL on a node in no document. |
 | `front` | A document's front matter, the facts listed above its text, as JSON: its keys in order, each with its value. NULL on a node in no document. |
 | `heading` | The title drawn above a document that keeps its nodes' text apart, as a chat does. NULL on a document whose own text starts with its title, and on a node in no document. |
+| `read_through` | How far the account has read here, where the source keeps that: a `sections.order_key`, or the start of one. What comes after it is unread. NULL where the source does not say. |
 
 ### `kept_documents`
 

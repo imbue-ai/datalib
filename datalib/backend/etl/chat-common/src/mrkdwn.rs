@@ -18,7 +18,12 @@ use crate::marks::{Emphasis, Runs};
 pub trait Dialect {
     /// What the `<…>` whose inside is `inner` names, or `None` for a link
     /// or anything else the source does not name with it.
-    fn named(&self, inner: &str) -> Option<Inline>;
+    fn named(&self, inner: &str) -> Option<Vec<Inline>>;
+    /// What to call someone named by `handle` alone inside code, which
+    /// holds no chip.
+    fn called(&self, handle: &str) -> String {
+        handle.to_string()
+    }
     /// What a run of text outside code shows, its entities decoded.
     fn text(&self, text: &str) -> Vec<Inline>;
 }
@@ -116,30 +121,34 @@ impl Reader<'_> {
     fn constructs(&mut self, text: &str) -> String {
         CONSTRUCT
             .replace_all(text, |caps: &Captures<'_>| {
-                let run = self.construct(&caps[1]);
-                self.runs.hold(run)
+                let runs = self.construct(&caps[1]);
+                runs.into_iter()
+                    .map(|r| self.runs.hold(r))
+                    .collect::<String>()
             })
             .into_owned()
     }
 
     /// A `<…>`: what the source names with it, a link, or else its label,
     /// as `<!date^…|2:00 PM>` has one.
-    fn construct(&self, inner: &str) -> Inline {
+    fn construct(&self, inner: &str) -> Vec<Inline> {
         if let Some(named) = self.dialect.named(inner) {
             return named;
         }
         let Some(caps) = LINK.captures(inner) else {
             let label = inner.rsplit_once('|').map(|(_, label)| label.to_string());
-            return blocks::text(decode(&label.unwrap_or_else(|| format!("<{inner}>"))));
+            return vec![blocks::text(decode(
+                &label.unwrap_or_else(|| format!("<{inner}>")),
+            ))];
         };
         let url = decode(&caps[1]);
-        match caps.get(2).map(|m| m.as_str()) {
+        vec![match caps.get(2).map(|m| m.as_str()) {
             Some(label) if !label.is_empty() && label != &caps[1] => {
                 let label = label.replace(['\r', '\n'], " ");
                 blocks::link(&url, self.dialect.text(&decode(&label)))
             }
             _ => blocks::url(&url),
-        }
+        }]
     }
 
     /// Code as it shows: a name is the name it shows, a link its URL, an
@@ -147,6 +156,10 @@ impl Reader<'_> {
     fn code(&self, code: &str) -> String {
         self.runs.put_back(&decode(code), |run| match run {
             Inline::Link { href, .. } => href.clone(),
+            Inline::Chip {
+                shown: None,
+                handle,
+            } => self.dialect.called(handle),
             run => blocks::words(&[Block::Para(vec![run.clone()])]).text,
         })
     }
@@ -223,7 +236,7 @@ mod tests {
     struct Plain;
 
     impl Dialect for Plain {
-        fn named(&self, _: &str) -> Option<Inline> {
+        fn named(&self, _: &str) -> Option<Vec<Inline>> {
             None
         }
         fn text(&self, text: &str) -> Vec<Inline> {

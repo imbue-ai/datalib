@@ -227,6 +227,7 @@ fn build_chat(
             message_id_header: None,
             branch: branch.clone(),
             unread: false,
+            read_with: None,
             replies: None,
             recipients: Vec::new(),
             mentions: Vec::new(),

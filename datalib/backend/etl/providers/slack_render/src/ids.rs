@@ -23,12 +23,6 @@ pub fn ts_micros(ts: &str) -> Option<i64> {
     secs.checked_mul(1_000_000)?.checked_add(micros)
 }
 
-/// Two `ts`es in time order, as a decimal; `None` when either will not
-/// parse. The order `datalib_etl_chat_common::unread::is_unread` asks for.
-pub fn ts_order(a: &str, b: &str) -> Option<std::cmp::Ordering> {
-    Some(ts_micros(a)?.cmp(&ts_micros(b)?))
-}
-
 /// Parse a Slack `ts` — unix seconds with a fractional part, always UTC
 /// (`"1728499573.123456"`) — into an offsetted instant. `None` on a
 /// shape we do not recognize; the message's caller records that.

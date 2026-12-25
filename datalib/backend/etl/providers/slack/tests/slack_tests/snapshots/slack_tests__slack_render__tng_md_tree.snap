@@ -105,7 +105,7 @@ item_count: 1
 
 ## [Worf](slack://user?team=T_NCC1701D&id=U_WORF "Worf (slack:T_NCC1701D/U_WORF)") <time class="msg-ts" datetime="2369-05-28T15:21:43Z" title="2369-05-28 15:21:43 UTC">Wed May 28th, 2369 at 15:21</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/G_AWAYTEAM/p12604000903000903" target="_blank" rel="noopener noreferrer">↗</a>
 
-[@Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "@Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)"), I must object to beaming down unarmed.
+@[Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)"), I must object to beaming down unarmed.
 
 > Phaser inventory: 6 type-2 phasers checked out
 
@@ -167,7 +167,7 @@ item_count: 1
 
 **Long-range sensor sweep 🛰️ \*complete\***
 
-Sweep requested by [@Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "@Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)"). Contact at **bearing 271 mark 4**.
+Sweep requested by @[Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)"). Contact at **bearing 271 mark 4**.
 
 - **Range**<br>4.2 light-years
 - Class: D'deridex \[cloaked\]
@@ -202,7 +202,7 @@ item_count: 1
 Warp core efficiency at 99.7%.
 
 - **Antimatter flow**<br>0.97 cochranes
-- **Checked by**<br>[@Lt. Cmdr. Data](slack://user?team=T_NCC1701D&id=U_DATA "@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)")
+- **Checked by**<br>@[Lt. Cmdr. Data](slack://user?team=T_NCC1701D&id=U_DATA "Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)")
 
 Main Engineering · Stardate 47988.1
 
@@ -283,7 +283,7 @@ item_count: 1
 
 Thank you, Number One. Make it so.
 
-> **Away team 47988**<br>[@William T. Riker](slack://user?team=T_NCC1701D&id=U_RIKER "@William T. Riker (slack:T_NCC1701D/U_RIKER)"), [@Worf](slack://user?team=T_NCC1701D&id=U_WORF "@Worf (slack:T_NCC1701D/U_WORF)"), [@Lt. Cmdr. Data](slack://user?team=T_NCC1701D&id=U_DATA "@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)")
+> **Away team 47988**<br>@[William T. Riker](slack://user?team=T_NCC1701D&id=U_RIKER "William T. Riker (slack:T_NCC1701D/U_RIKER)"), @[Worf](slack://user?team=T_NCC1701D&id=U_WORF "Worf (slack:T_NCC1701D/U_WORF)"), @[Lt. Cmdr. Data](slack://user?team=T_NCC1701D&id=U_DATA "Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)")
 >
 > Beam-down at 0900
 

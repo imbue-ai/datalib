@@ -798,6 +798,7 @@ fn build_item(
         message_id_header: None,
         branch: Vec::new(),
         unread,
+        read_with: None,
         replies: None,
         recipients: (key.from_me != 1)
             .then(Recipient::the_account)

@@ -588,8 +588,8 @@ code.hljs {
   color: inherit;
   background: var(--datalib-hover, #f0f0f0);
 }
-/* A message the account had not read upstream when it was rendered
-   (chat-common's `unread`). The first one in a document opens with a
+/* A message the account has not read upstream, as far as the last sync
+   knows. The first one in a document opens with a
    "New" rule, the way the upstream apps mark where you left off. The
    rule is drawn inside the card, not above it: a clamped card is
    clipped and would cut off anything outside its box. Declared
@@ -8443,7 +8443,7 @@ Bring tea, Earl Grey, hot.</p>
 </div>
 <div id="m-0b50e816-3a20-8818-ae4c-7286a584c36d" data-section-uuid="0b50e816-3a20-8818-ae4c-7286a584c36d" class="msg msg--signal msg--chat">
 <h2><span class="msg-author">Guinan</span> <time class="msg-ts" datetime="2364-04-11T00:11:00Z" title="2364-04-11 00:11:00 UTC">Sat Apr 11th, 2364 at 00:11</time></h2>
-<p><a href="tel:+17015550101" title="@Will Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">@Will Riker</a>, Ten Forward is open, if you need it.</p>
+<p>@<a href="tel:+17015550101" title="Will Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">Will Riker</a>, Ten Forward is open, if you need it.</p>
 </div>
 <div id="m-0b50ed26-4f00-88fd-9c49-7189285819ff" data-section-uuid="0b50ed26-4f00-88fd-9c49-7189285819ff" class="msg msg--signal msg--chat">
 <h2><a href="tel:+17015550101" title="Will Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">Will Riker</a> <time class="msg-ts" datetime="2364-04-11T23:46:40Z" title="2364-04-11 23:46:40 UTC">Sat Apr 11th, 2364 at 23:46</time></h2>
@@ -8487,23 +8487,14 @@ Bring tea, Earl Grey, hot.</p>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8209-b9a9-5e8e8a2f0239">Mr. Data, status report. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000100000100" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-0b7698f2-dea0-80a4-9df7-8e06bc0e78b6" data-section-uuid="0b7698f2-dea0-80a4-9df7-8e06bc0e78b6" class="msg msg--slack msg--chat">
 <div class="diff-modified">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a> <time class="msg-ts" datetime="2369-05-28T15:08:20Z" title="2369-05-28 15:08:20 UTC">Wed May 28th, 2369 at 15:08</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000100000100" target="_blank" rel="noopener noreferrer">↗</a></h2>
+<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="U_PICARD (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">U_PICARD</a> <time class="msg-ts" datetime="2369-05-28T15:08:20Z" title="2369-05-28 15:08:20 UTC">Wed May 28th, 2369 at 15:08</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000100000100" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Mr. Data, status report.</p>
 <p><span class="msg-replies"><del>2</del><ins>3</ins> replies</span></p>
 </div>
 </div>
-<div id="m-0b7698f4-6540-876f-bf97-b10f5b2e219b" data-section-uuid="0b7698f4-6540-876f-bf97-b10f5b2e219b" class="msg msg--slack msg--chat">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">Lt. Cmdr. Data</a> <time class="msg-ts" datetime="2369-05-28T15:10:00Z" title="2369-05-28 15:10:00 UTC">Wed May 28th, 2369 at 15:10</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000200000200?thread_ts=12604000100.000100&amp;cid=C_BRIDGE" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p>All systems nominal, Captain. Long-range sensors detect a Class M planet bearing 042 mark 7.</p>
-<p><span class="msg-reaction">👍 2<span class="msg-reactors"> <span id="m-0b7698f4-6540-8e01-8a06-1d3acbd13530" data-section-uuid="0b7698f4-6540-8e01-8a06-1d3acbd13530"><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a></span>, <span id="m-0b7698f4-6540-81cc-82d8-f2e8d9ecdbf1" data-section-uuid="0b7698f4-6540-81cc-82d8-f2e8d9ecdbf1"><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">William T. Riker</a></span></span></span> <span class="msg-reaction">🤖 1<span class="msg-reactors"> <span id="m-0b7698f4-6540-82e1-b8cb-ab9692be4027" data-section-uuid="0b7698f4-6540-82e1-b8cb-ab9692be4027"><a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">Lt. Cmdr. Data</a></span></span></span></p>
-</div>
-<div id="m-0b7698f5-ebe0-8854-9dea-f0305886ccd8" data-section-uuid="0b7698f5-ebe0-8854-9dea-f0305886ccd8" class="msg msg--slack msg--chat">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">William T. Riker</a> <time class="msg-ts" datetime="2369-05-28T15:11:40Z" title="2369-05-28 15:11:40 UTC">Wed May 28th, 2369 at 15:11</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000300000300?thread_ts=12604000100.000100&amp;cid=C_BRIDGE" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p>Set a course, Mr. Data. Warp factor five.</p>
-</div>
 <div id="m-0b769902-20e0-8688-8f6a-e4f4ec4bf796" data-section-uuid="0b769902-20e0-8688-8f6a-e4f4ec4bf796" class="msg msg--slack msg--chat">
 <div class="diff-added">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">Worf</a> <time class="msg-ts" datetime="2369-05-28T15:25:00Z" title="2369-05-28 15:25:00 UTC">Wed May 28th, 2369 at 15:25</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001100001100?thread_ts=12604000100.000100&amp;cid=C_BRIDGE" target="_blank" rel="noopener noreferrer">↗</a></h2>
+<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="U_WORF (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">U_WORF</a> <time class="msg-ts" datetime="2369-05-28T15:25:00Z" title="2369-05-28 15:25:00 UTC">Wed May 28th, 2369 at 15:25</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001100001100?thread_ts=12604000100.000100&amp;cid=C_BRIDGE" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Long-range sensors confirm it, Captain: a Warbird, decloaking.</p>
 </div>
 </div>
@@ -8514,9 +8505,9 @@ Bring tea, Earl Grey, hot.</p>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8827-877d-5fdc4dc4394b">I recommend raising shields now, Captain. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000400000400" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-0b7698f7-7280-8270-9f6a-d2006be91a93" data-section-uuid="0b7698f7-7280-8270-9f6a-d2006be91a93" class="msg msg--slack msg--chat">
 <div class="diff-modified">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">Worf</a> <time class="msg-ts" datetime="2369-05-28T15:13:20Z" title="2369-05-28 15:13:20 UTC">Wed May 28th, 2369 at 15:13</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000400000400" target="_blank" rel="noopener noreferrer">↗</a></h2>
+<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="U_WORF (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">U_WORF</a> <time class="msg-ts" datetime="2369-05-28T15:13:20Z" title="2369-05-28 15:13:20 UTC">Wed May 28th, 2369 at 15:13</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000400000400" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>I recommend raising <del>shields,</del><ins>shields <strong>now</strong>,</ins> Captain.</p>
-<p><span class="msg-reaction"><ins>🛡️ 1</ins><span class="msg-reactors"> <span id="m-0b7698f7-7280-8aef-a980-fc3c5f4bf06a" data-section-uuid="0b7698f7-7280-8aef-a980-fc3c5f4bf06a"><ins><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a></ins></span></span></span></p>
+<p><span class="msg-reaction"><ins>🛡️ 1</ins><span class="msg-reactors"> <span id="m-0b7698f7-7280-8aef-a980-fc3c5f4bf06a" data-section-uuid="0b7698f7-7280-8aef-a980-fc3c5f4bf06a"><ins><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="U_PICARD (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">U_PICARD</a></ins></span></span></span></p>
 </div>
 </div>
 </div>
@@ -8524,9 +8515,9 @@ Bring tea, Earl Grey, hot.</p>
 <div class="preview-doc">
 <h3 class="preview-name">slack-diff/00000000-0000-8c02-a5c8-c13c049e1e6d.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8c02-a5c8-c13c049e1e6d">Shields up. Red alert. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001200001200" target="_blank" rel="noopener noreferrer">↗</a></h1>
-<div id="m-0b769903-a780-8ace-afc7-445f6377a51b" data-section-uuid="0b769903-a780-8ace-afc7-445f6377a51b" class="msg msg--slack msg--chat unread">
+<div id="m-0b769903-a780-8ace-afc7-445f6377a51b" data-section-uuid="0b769903-a780-8ace-afc7-445f6377a51b" class="msg msg--slack msg--chat">
 <div class="diff-added">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">William T. Riker</a> <time class="msg-ts" datetime="2369-05-28T15:26:40Z" title="2369-05-28 15:26:40 UTC">Wed May 28th, 2369 at 15:26</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001200001200" target="_blank" rel="noopener noreferrer">↗</a></h2>
+<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="U_RIKER (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">U_RIKER</a> <time class="msg-ts" datetime="2369-05-28T15:26:40Z" title="2369-05-28 15:26:40 UTC">Wed May 28th, 2369 at 15:26</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001200001200" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Shields up. Red alert.</p>
 </div>
 </div>
@@ -8599,7 +8590,7 @@ Bring tea, Earl Grey, hot.</p>
 <p>Warp core efficiency at 99.7%.</p>
 <ul>
 <li><strong>Antimatter flow</strong><br>0.97 cochranes</li>
-<li><strong>Checked by</strong><br><a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">@Lt. Cmdr. Data</a></li>
+<li><strong>Checked by</strong><br>@<a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">Lt. Cmdr. Data</a></li>
 </ul>
 <p>Main Engineering · Stardate 47988.1</p>
 </div>
@@ -8674,7 +8665,7 @@ Bring tea, Earl Grey, hot.</p>
 <div id="m-0b7698f8-35d0-8d5d-ba67-8fae742572ae" data-section-uuid="0b7698f8-35d0-8d5d-ba67-8fae742572ae" class="msg msg--slack msg--chat">
 <h2><span class="msg-author">Sensor Array</span> <time class="msg-ts" datetime="2369-05-28T15:14:10Z" title="2369-05-28 15:14:10 UTC">Wed May 28th, 2369 at 15:14</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_ENG/p12604000450000450" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p><strong>Long-range sensor sweep 🛰️ *complete*</strong></p>
-<p>Sweep requested by <a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="@Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">@Jean-Luc Picard</a>. Contact at <strong>bearing 271 mark 4</strong>.</p>
+<p>Sweep requested by @<a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a>. Contact at <strong>bearing 271 mark 4</strong>.</p>
 <ul>
 <li><strong>Range</strong><br>4.2 light-years</li>
 <li>Class: D'deridex [cloaked]</li>
@@ -8735,7 +8726,7 @@ Bring tea, Earl Grey, hot.</p>
 <h2><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a> <time class="msg-ts" datetime="2369-05-28T15:21:41Z" title="2369-05-28 15:21:41 UTC">Wed May 28th, 2369 at 15:21</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/D_RIKER/p12604000901000901" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Thank you, Number One. Make it so.</p>
 <blockquote>
-<p><strong>Away team 47988</strong><br><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="@William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">@William T. Riker</a>, <a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="@Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">@Worf</a>, <a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">@Lt. Cmdr. Data</a></p>
+<p><strong>Away team 47988</strong><br>@<a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">William T. Riker</a>, @<a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">Worf</a>, @<a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">Lt. Cmdr. Data</a></p>
 <p>Beam-down at 0900</p>
 </blockquote>
 <p><em>Not shown here: input block.</em></p>
@@ -8778,7 +8769,7 @@ Bring tea, Earl Grey, hot.</p>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8d9c-9316-43944fcd9e60">@Jean-Luc Picard, I must object to beaming down unarmed. <a class="source-link" href="https://enterprise-d.slack.com/archives/G_AWAYTEAM/p12604000903000903" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-0b7698ff-1f58-8154-ac8f-29f1f51d27f8" data-section-uuid="0b7698ff-1f58-8154-ac8f-29f1f51d27f8" class="msg msg--slack msg--chat">
 <h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">Worf</a> <time class="msg-ts" datetime="2369-05-28T15:21:43Z" title="2369-05-28 15:21:43 UTC">Wed May 28th, 2369 at 15:21</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/G_AWAYTEAM/p12604000903000903" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="@Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">@Jean-Luc Picard</a>, I must object to beaming down unarmed.</p>
+<p>@<a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a>, I must object to beaming down unarmed.</p>
 <blockquote>
 <p>Phaser inventory: 6 type-2 phasers checked out</p>
 </blockquote>
@@ -10845,7 +10836,7 @@ plasma flow:      nominal
 <li><span id="m-s2-react-2" data-section-uuid="s2-react-2">👍 Deanna Troi</span></li>
 <li><span id="m-s2-react-1" data-section-uuid="s2-react-1">🫡 <a href="mailto:riker@enterprise.org" title="Will Riker &lt;riker@enterprise.org&gt;" class="chip" data-handle="email:riker@enterprise.org">Will Riker</a></span></li>
 </ul>
-<p><span class="msg-replies">4 replies · 3 not mirrored yet</span></p>
+<p><span class="msg-replies">4 replies · 1 not mirrored yet</span></p>
 </div>
 <div id="m-s2-riker" data-section-uuid="s2-riker" class="msg msg--claude">
 <h2><span class="msg-author">Will Riker</span> <time class="msg-ts" datetime="2369-05-14T16:40:00Z" title="2369-05-14 16:40:00 UTC">Wed May 14th, 2369 at 16:40</time></h2>

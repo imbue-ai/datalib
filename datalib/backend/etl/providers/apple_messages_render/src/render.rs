@@ -786,6 +786,7 @@ impl ChatBuild {
             message_id_header: None,
             branch: Vec::new(),
             unread,
+            read_with: None,
             replies: None,
             recipients: (from_me == 0)
                 .then(Recipient::the_account)

@@ -73,16 +73,14 @@ fn drawn(tag: &Captures<'_>, dialect: &dyn Dialect) -> Option<String> {
         "u" if attrs.is_empty() => Some("<u>".to_string()),
         "/u" => Some("</u>".to_string()),
         "chat-user" => Some(markdown(dialect.named(&attr("data-user")?)?)),
-        "chat-emoji" => Some(markdown(Inline::Text(attr("data-emoji-name")?))),
+        "chat-emoji" => Some(markdown(vec![Inline::Text(attr("data-emoji-name")?)])),
         "chat-citation" | "/chat-user" | "/chat-emoji" | "/chat-citation" => Some(String::new()),
         _ => None,
     }
 }
 
-fn markdown(inline: Inline) -> String {
-    blocks::draw(&[Block::Para(vec![inline])])
-        .trim_end()
-        .to_string()
+fn markdown(line: Vec<Inline>) -> String {
+    blocks::draw(&[Block::Para(line)]).trim_end().to_string()
 }
 
 /// Chat's markup as Slack's:
@@ -120,8 +118,8 @@ mod tests {
     struct Riker;
 
     impl Dialect for Riker {
-        fn named(&self, inner: &str) -> Option<Inline> {
-            (mentioned_user(inner)? == "users/1702").then(|| Inline::Text("@William Riker".into()))
+        fn named(&self, inner: &str) -> Option<Vec<Inline>> {
+            (mentioned_user(inner)? == "users/1702").then(|| vec![blocks::text("@William Riker")])
         }
         fn text(&self, text: &str) -> Vec<Inline> {
             vec![blocks::text(text)]

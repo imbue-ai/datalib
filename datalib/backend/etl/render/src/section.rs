@@ -4,7 +4,7 @@
 
 use datalib_schema::folds::FoldRow;
 use datalib_schema::providers::Provider;
-use datalib_schema::sections::{SectionRow, TextForm};
+use datalib_schema::sections::{ReadWith, SectionRow, TextForm};
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -54,8 +54,11 @@ pub struct ChatFacts {
     /// message's id: each run on a version the account left is folded.
     /// Empty on the version the account last saw.
     pub branch: Vec<String>,
-    /// The account has not read it.
+    /// The source says of it that the account has not read it.
     pub unread: bool,
+    /// Whose mark of how far the account has read covers it, where the
+    /// source keeps one (`sections.read_with`).
+    pub read_with: Option<ReadWith>,
     /// Its row's `author` names who wrote it, rather than standing in for
     /// an author the source does not name; only a named author's messages
     /// are drawn under one header.
@@ -144,7 +147,7 @@ impl Section {
     /// from its facts.
     pub fn md(&self) -> String {
         match &self.kept {
-            Kept::Item(item) => item.draw(false),
+            Kept::Item(item) => item.draw(false, None),
             Kept::Whole | Kept::Event(_) => crate::blocks::draw(&self.body()),
         }
     }
@@ -288,6 +291,7 @@ impl Section {
             branch: (!self.chat.branch.is_empty())
                 .then(|| serde_json::to_string(&self.chat.branch).expect("a list of strings")),
             unread: self.chat.unread,
+            read_with: self.chat.read_with.map(|w| w.as_str().to_string()),
             author_named: self.chat.author_named,
             ..row
         }

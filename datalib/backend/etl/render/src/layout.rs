@@ -1,6 +1,6 @@
 //! A document laid out as it is read. The render store keeps what each
 //! piece says, and of a chat the facts its layout reads of each message
-//! (`sections.aside`, `branch`, `unread`, `author_named`) and the heading
+//! (`sections.aside`, `branch`, `unread`, `read_with`, `author_named`) and the heading
 //! drawn over it (`node_renders.heading`). What is drawn between a chat's
 //! messages is worked out here each time it is read: its heading, a fold
 //! around each run of tool steps and around each version of the
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use anyhow::Context as _;
 use datalib_schema::folds::FoldRow;
-use datalib_schema::sections::{ItemForm, SectionRow};
+use datalib_schema::sections::{ItemForm, ReadWith, SectionRow};
 
 use crate::item::{Item, RowFacts};
 use crate::section::{draw_box, draw_fold_open, ChatFacts, Fold, Section, FOLD_CLOSE};
@@ -51,6 +51,25 @@ impl Heading {
     }
 }
 
+/// How far the account has read in a document, and in the place it is in
+/// (`node_renders.read_through`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReadThrough {
+    pub document: Option<String>,
+    pub place: Option<String>,
+}
+
+impl ReadThrough {
+    fn unread(&self, order_key: &str, with: ReadWith) -> bool {
+        let through = match with {
+            ReadWith::Document => &self.document,
+            ReadWith::Place => &self.place,
+        };
+        let past = |t: &String| order_key > t.as_str() && !order_key.starts_with(t.as_str());
+        through.as_ref().is_some_and(past)
+    }
+}
+
 /// What the layout reads of one stored piece.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
@@ -58,14 +77,19 @@ pub struct Placed {
     pub chat: ChatFacts,
     /// Its place in a fold its page draws, where it is in one.
     pub fold: Option<Fold>,
+    pub unread: bool,
 }
 
 impl Placed {
-    /// The piece `row` keeps, with its place in a fold from `folds`.
-    pub fn of(row: &SectionRow, folds: &HashMap<String, Fold>) -> Self {
+    /// The piece `row` keeps, with its place in a fold from `folds`, read
+    /// or not as `read` says.
+    pub fn of(row: &SectionRow, folds: &HashMap<String, Fold>, read: &ReadThrough) -> Self {
+        let chat = chat_facts(row);
+        let past = |with| read.unread(&row.order_key, with);
         Self {
             order_key: row.order_key.clone(),
-            chat: chat_facts(row),
+            unread: chat.unread || chat.read_with.is_some_and(past),
+            chat,
             fold: folds.get(&row.order_key).cloned(),
         }
     }
@@ -82,6 +106,7 @@ pub fn chat_facts(row: &SectionRow) -> ChatFacts {
             .and_then(|b| serde_json::from_str(b).ok())
             .unwrap_or_default(),
         unread: row.unread,
+        read_with: row.read_with.as_deref().and_then(ReadWith::parse),
         author_named: row.author_named,
     }
 }
@@ -173,6 +198,7 @@ pub enum Laid {
     /// run.
     Piece {
         order_key: String,
+        unread: bool,
         first_unread: bool,
         after: Option<String>,
     },
@@ -226,6 +252,7 @@ pub enum Ask {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Outline {
     chat: bool,
+    pieces: usize,
     nodes: Vec<Laid>,
 }
 
@@ -237,6 +264,8 @@ pub struct Page<'a> {
     /// Whether the chat's heading is drawn over it: the page starts the
     /// chat.
     pub heading: bool,
+    /// How many pieces the whole document has.
+    pub pieces: usize,
     pub nodes: &'a [Laid],
     pub before: Option<String>,
     pub after: Option<String>,
@@ -262,7 +291,11 @@ impl Outline {
         } else {
             page_nodes(pieces)
         };
-        Self { chat, nodes }
+        Self {
+            chat,
+            pieces: pieces.len(),
+            nodes,
+        }
     }
 
     pub fn nodes(&self) -> &[Laid] {
@@ -273,6 +306,7 @@ impl Outline {
     pub fn whole(&self) -> Page<'_> {
         Page {
             heading: self.chat,
+            pieces: self.pieces,
             nodes: &self.nodes,
             before: None,
             after: None,
@@ -313,6 +347,7 @@ impl Outline {
         };
         Some(Page {
             heading: self.chat && lo == 0,
+            pieces: self.pieces,
             nodes: &nodes[lo..=hi],
             before: if lo > 0 {
                 nodes[lo].first().map(str::to_string)
@@ -372,6 +407,7 @@ fn page_nodes(pieces: &[Placed]) -> Vec<Laid> {
         }
         let piece = Laid::Piece {
             order_key: p.order_key.clone(),
+            unread: p.unread,
             first_unread: false,
             after: None,
         };
@@ -384,9 +420,10 @@ fn page_nodes(pieces: &[Placed]) -> Vec<Laid> {
 /// A chat's nodes: each message, a run of tool steps and each run on a
 /// version the account left folded.
 fn chat_nodes(pieces: &[Placed]) -> Vec<Laid> {
-    let first_unread = pieces.iter().position(|p| p.chat.unread);
+    let first_unread = pieces.iter().position(|p| p.unread);
     let piece = |p: &Placed, i: usize, after: Option<String>| Laid::Piece {
         order_key: p.order_key.clone(),
+        unread: p.unread,
         first_unread: first_unread == Some(i),
         after,
     };
@@ -467,7 +504,11 @@ pub fn lay_out(
     let keys = crate::section::order_keys(document_uuid, sections)?;
     let kept = crate::section::stored(document_uuid, sections, &keys);
     let folds = folds_at(&crate::section::folds(document_uuid, sections, &keys));
-    let pieces: Vec<Placed> = kept.iter().map(|row| Placed::of(row, &folds)).collect();
+    let read = ReadThrough::default();
+    let pieces: Vec<Placed> = kept
+        .iter()
+        .map(|row| Placed::of(row, &folds, &read))
+        .collect();
     let outline = Outline::new(heading.is_some(), &pieces);
     let rows = crate::section::rows_of(sections);
     let kept = kept
@@ -492,18 +533,27 @@ pub fn draw(
         class: None,
         md: h.draw(page.nodes.is_empty()),
     });
+    let from = Held {
+        others: u64::try_from(page.pieces.saturating_sub(1))?,
+        sections,
+        rows,
+    };
     let drawn = page
         .nodes
         .iter()
-        .filter_map(|l| draw_laid(l, sections, rows).transpose());
+        .filter_map(|l| draw_laid(l, &from).transpose());
     heading.into_iter().map(Ok).chain(drawn).collect()
 }
 
-fn draw_laid(
-    laid: &Laid,
-    sections: &HashMap<String, SectionRow>,
-    rows: &HashMap<String, RowFacts>,
-) -> anyhow::Result<Option<Node>> {
+/// What a document's pieces are drawn from.
+struct Held<'a> {
+    /// How many pieces a document has beside the one drawn.
+    others: u64,
+    sections: &'a HashMap<String, SectionRow>,
+    rows: &'a HashMap<String, RowFacts>,
+}
+
+fn draw_laid(laid: &Laid, from: &Held) -> anyhow::Result<Option<Node>> {
     match laid {
         Laid::Fold {
             class,
@@ -514,19 +564,20 @@ fn draw_laid(
             summary: summary.clone(),
             pieces: inside
                 .iter()
-                .filter_map(|l| draw_laid(l, sections, rows).transpose())
+                .filter_map(|l| draw_laid(l, from).transpose())
                 .collect::<anyhow::Result<_>>()?,
         })),
         Laid::Piece {
             order_key,
+            unread,
             first_unread,
             after,
         } => {
-            let Some(row) = sections.get(order_key) else {
+            let Some(row) = from.sections.get(order_key) else {
                 return Ok(None);
             };
-            let before = after.as_ref().and_then(|a| sections.get(a));
-            draw_piece(row, before, *first_unread, rows).map(Some)
+            let before = after.as_ref().and_then(|a| from.sections.get(a));
+            draw_piece(row, before, (*unread, *first_unread), from).map(Some)
         }
     }
 }
@@ -536,10 +587,10 @@ fn draw_laid(
 fn draw_piece(
     row: &SectionRow,
     before: Option<&SectionRow>,
-    first_unread: bool,
-    rows: &HashMap<String, RowFacts>,
+    (unread, first_unread): (bool, bool),
+    from: &Held,
 ) -> anyhow::Result<Node> {
-    let Some(item) = Item::of_row(row, rows) else {
+    let Some(item) = Item::of_row(row, from.rows) else {
         if let Some(form) = &row.form {
             tracing::warn!(%form, order_key = row.order_key, "an item in a form this build does not know; drawn as its body");
         }
@@ -551,21 +602,21 @@ fn draw_piece(
             md: crate::blocks::draw(&says),
         });
     };
-    let continues = before.is_some_and(|b| continues_run(b, row, rows));
+    let continues = before.is_some_and(|b| continues_run(b, row, from.rows));
     Ok(Node::Piece {
         uuid: row.uuid.clone(),
         class: row
             .class
             .as_deref()
-            .map(|c| class_drawn(c, continues, first_unread)),
-        md: item.draw(continues),
+            .map(|c| class_drawn(c, continues, unread, first_unread)),
+        md: item.draw(continues, Some(from.others)),
     })
 }
 
 /// An item's box class with what its place in the chat adds: `msg--cont`
-/// after `msg--chat` where it continues a run, `first-unread` last on the
-/// first message the account has not read.
-fn class_drawn(class: &str, continues: bool, first_unread: bool) -> String {
+/// after `msg--chat` where it continues a run, `unread` where the account
+/// has not read it, and `first-unread` on the first of those.
+fn class_drawn(class: &str, continues: bool, unread: bool, first_unread: bool) -> String {
     let mut parts: Vec<&str> = class.split(' ').collect();
     if continues {
         let at = parts
@@ -573,6 +624,9 @@ fn class_drawn(class: &str, continues: bool, first_unread: bool) -> String {
             .position(|c| *c == "msg--chat")
             .map_or(parts.len(), |i| i + 1);
         parts.insert(at, "msg--cont");
+    }
+    if unread {
+        parts.push("unread");
     }
     if first_unread {
         parts.push("first-unread");

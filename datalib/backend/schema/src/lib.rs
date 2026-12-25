@@ -142,6 +142,7 @@ mod tests {
     text_hash_blake3 TEXT,
     front TEXT,
     heading TEXT,
+    read_through TEXT,
     PRIMARY KEY (uuid)
 )"#;
         let derived = super::node_renders::DDL[0].1;

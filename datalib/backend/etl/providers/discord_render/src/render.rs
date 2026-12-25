@@ -4,8 +4,8 @@
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact, Photo};
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedReaction, UpstreamRef,
+    unnamed_reactors, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_chat_common::FileKey;
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
@@ -244,6 +244,7 @@ impl Building<'_> {
             message_id_header: None,
             branch: Vec::new(),
             unread: false,
+            read_with: None,
             replies: None,
             problems,
         }
@@ -337,12 +338,7 @@ impl Building<'_> {
             }
             let others = count.saturating_sub(u64::from(mine));
             if others > 0 {
-                let display = match (mine, others) {
-                    (true, 1) => "1 other".to_string(),
-                    (true, n) => format!("{n} others"),
-                    (false, 1) => "1 person".to_string(),
-                    (false, n) => format!("{n} people"),
-                };
+                let display = unnamed_reactors(others, mine);
                 push("", display, AuthorKind::NoAuthor, None, others);
             }
         }

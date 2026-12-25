@@ -135,6 +135,12 @@ pub trait Source: Send + Sync {
     }
     /// Every raw table a function reads.
     fn raw(&self) -> Vec<&'static Table>;
+    /// Those of [`Source::raw`] a raw store may be without, such as a table
+    /// only some versions of an app have: one that is not there is read as
+    /// holding nothing. Any other missing is an error.
+    fn optional(&self) -> Vec<&'static Table> {
+        Vec::new()
+    }
     /// In order: one may read the tables of those before it.
     fn functions(&self) -> &'static [Function];
     /// What `unit` of the function `name` owns. A function of the unit, the

@@ -4,25 +4,24 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use datalib_etl::progress::Progress;
+use datalib_etl::doltlite_raw as dr;
 use datalib_etl::stop::StopFlag;
 use datalib_etl::store_handle::RawStoreHandle;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::pages::PageSize;
+use datalib_etl_organize::{Limits, Report};
+use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
 use datalib_etl_slack::ingest::{
     block_on_load_all, db_path_for, fetch, FetchOptions, FetchSummary, RawDb,
 };
 use datalib_etl_slack::recorded::{record_auth, record_conversations, record_users, CHANNEL_TYPES};
 use datalib_etl_slack::synthesize::SlackSynth;
-use datalib_etl_slack_render::render::render::render_store;
-use datalib_etl_slack_render::render::{open, Shared};
+use datalib_etl_slack_render::organize::Slack;
 use datalib_etl_web::download_params::DownloadParams;
 use datalib_etl_web::playback;
 use datalib_etl_web::retry::{self, RetryGuard};
 use datalib_etl_web::synthesize::Synthesizer;
 use datalib_sql::test_sql;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use sqlx::{Column as _, Row as _};
 use tempfile::TempDir;
 
 /// Recorded calls go under `api`, are synthesized into `playback`, and
@@ -147,10 +146,84 @@ pub fn first_capture() -> PathBuf {
     }
 }
 
+/// The nodes of a raw store, kept beside it.
+pub struct Organized {
+    out: PathBuf,
+    source: Slack,
+}
+
+impl Organized {
+    /// Of the store a download wrote under `out`, as source `source_id`.
+    pub fn of(out: &Path, source_id: &str) -> Self {
+        Self {
+            out: out.to_path_buf(),
+            source: Slack {
+                source_id: source_id.to_string(),
+                files_in: format!("{source_id}/ingest"),
+            },
+        }
+    }
+
+    fn store(&self) -> PathBuf {
+        self.out.with_file_name("nodes")
+    }
+
+    /// Bring the nodes to what the raw store last committed.
+    pub async fn bring_up_to_date(&self) -> Report {
+        let raw = db_path_for(&self.out);
+        let db = RawDb::open(&raw).await.unwrap();
+        let head = dr::head_commit(db.pool()).await.unwrap().expect("a commit");
+        db.close().await;
+        let report = datalib_etl_organize_replay::organize(
+            &self.source,
+            &raw,
+            &head,
+            &self.store(),
+            Limits::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.failed, 0, "{report:?}");
+        report
+    }
+
+    pub fn page(&self, document_uuid: &str) -> String {
+        let store = IndexedMarkdownStore::open_for_reading(&self.store(), None);
+        let store = store.unwrap().expect("a committed store");
+        let page = store.document_text(document_uuid).unwrap();
+        store.close();
+        page.unwrap_or_else(|| panic!("no document {document_uuid}"))
+    }
+
+    /// Every node, as the columns it has a value in.
+    pub async fn nodes(&self) -> Vec<Value> {
+        let reader = dr::open_reader(&path_for(&self.store()), None).await;
+        let reader = reader.unwrap().expect("a committed store");
+        let rows = test_sql!("SELECT * FROM datalib_nodes ORDER BY kind, created_at, uuid")
+            .query()
+            .fetch_all(reader.pool())
+            .await
+            .unwrap();
+        reader.close().await;
+        let node = |row: &sqlx::sqlite::SqliteRow| {
+            let columns = row.columns().iter().enumerate();
+            let held = columns.filter_map(|(i, column)| {
+                let text = row
+                    .try_get::<Option<String>, _>(i)
+                    .map(|v| v.map(Value::from));
+                let value =
+                    text.or_else(|_| row.try_get::<Option<i64>, _>(i).map(|v| v.map(Value::from)));
+                Some((column.name().to_string(), value.unwrap()?))
+            });
+            Value::Object(held.collect::<Map<_, _>>())
+        };
+        rows.iter().map(node).collect()
+    }
+}
+
 /// [`first_capture`] downloaded into a store as the repo's fixture
-/// pipeline downloads it, then rendered from that store in one page, as
-/// source `slack_api`: every document, and what every thread looked up.
-pub async fn render_first_capture() -> (Vec<RenderedDocument>, Shared) {
+/// pipeline downloads it, and its nodes, as source `slack_api`.
+pub async fn organize_first_capture() -> (Tree, Organized) {
     let mut tree = Tree::new();
     // The render names a file by the step whose store holds it, which it
     // reads from the store's path: `<group>/<step>`.
@@ -163,23 +236,7 @@ pub async fn render_first_capture() -> (Vec<RenderedDocument>, Shared) {
     })
     .await
     .unwrap();
-    let store = open(&tree.out, RawRange::cold())
-        .unwrap()
-        .expect("a committed store");
-    let mut docs = Vec::new();
-    render_store(
-        &store,
-        "slack_api",
-        PageSize::DEFAULT,
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-        &mut |_| Ok(()),
-    )
-    .unwrap();
-    let shared = store.shared.clone();
-    store.close();
-    (docs, shared)
+    let nodes = Organized::of(&tree.out, "slack_api");
+    nodes.bring_up_to_date().await;
+    (tree, nodes)
 }

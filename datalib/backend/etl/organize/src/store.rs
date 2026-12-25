@@ -367,6 +367,7 @@ pub(crate) async fn owe_everything(
     raw: &SqlitePool,
     conn: &mut SqliteConnection,
     source: &dyn Source,
+    held: &[&'static Table],
     function: &Function,
 ) -> Result<()> {
     let name = function.name;
@@ -393,6 +394,9 @@ pub(crate) async fn owe_everything(
     }
     for (table, column) in named_by {
         let own = written.iter().any(|t| t.name == table.name);
+        if !own && !held.iter().any(|t| t.name == table.name) {
+            continue;
+        }
         let by = match own && column != table.key {
             true => format!(" INDEXED BY {}", index_by(table, column)),
             false => String::new(),

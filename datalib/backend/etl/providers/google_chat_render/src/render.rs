@@ -11,8 +11,8 @@ use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::mrkdwn::Dialect;
 use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, NormalizedReaction, UpstreamRef,
+    unnamed_reactors, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedDoc, NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats};
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
@@ -351,6 +351,7 @@ impl Building<'_> {
             message_id_header: None,
             branch: Vec::new(),
             unread: false,
+            read_with: None,
             replies: None,
             problems: Vec::new(),
         }
@@ -395,10 +396,7 @@ impl Building<'_> {
                 Some(NormalizedReaction {
                     reaction_uuid: id.uuid,
                     reactor_handle: None,
-                    reactor_display: match count {
-                        1 => "1 person".to_string(),
-                        n => format!("{n} people"),
-                    },
+                    reactor_display: unnamed_reactors(count, false),
                     reactor_kind: AuthorKind::NoAuthor,
                     count: u32::try_from(count).unwrap_or(u32::MAX),
                     emoji,
@@ -415,17 +413,17 @@ impl Building<'_> {
 /// account's id; Google draws a custom emoji's `:name:` as an image this
 /// source does not hold, so it stays text.
 impl Dialect for Building<'_> {
-    fn named(&self, inner: &str) -> Option<Inline> {
+    fn named(&self, inner: &str) -> Option<Vec<Inline>> {
         let user = mentioned_user(inner)?;
         let (name, handle) = match user {
             "users/all" => ("all".to_string(), None),
             _ => self.person(user),
         };
         let shown = format!("@{name}");
-        Some(match &handle {
+        Some(vec![match &handle {
             Some(handle) => blocks::chip(&shown, handle),
             None => blocks::name(shown),
-        })
+        }])
     }
 
     fn text(&self, text: &str) -> Vec<Inline> {

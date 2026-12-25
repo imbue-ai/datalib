@@ -15,12 +15,12 @@ use datalib_etl_chat_common::{
 };
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
 use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_organize::Known;
 use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::layout::{joined, Node};
 use datalib_etl_render::section;
-use datalib_etl_slack_render::render::mrkdwn::{self, Labels};
+use datalib_etl_slack_render::{mrkdwn, raw::Names};
 use datalib_schema::providers::Provider;
 use serde::{Deserialize, Serialize};
 
@@ -161,15 +161,13 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
     let (file, sections, grid_text, document_uuid) = match enters {
         Enters::Markdown => chat(Provider::Claude, blocks::markdown(text))?,
         Enters::Slack => {
-            let inputs = Inputs::default();
-            let none = BTreeMap::new();
-            let labels = Labels {
-                users: inputs.lookup("users", &none),
-                channels: inputs.lookup("channels", &none),
+            let names = Names {
+                known: &Known::default(),
                 team_id: "T1701",
-                emoji: None,
+                files_in: "slack/ingest",
+                spelled: false,
             };
-            chat(Provider::Slack, mrkdwn::read(text, labels))?
+            chat(Provider::Slack, mrkdwn::read(text, names))?
         }
         Enters::EmailHtml => chat(
             Provider::Email,
@@ -238,6 +236,7 @@ fn chat(provider: Provider, text: Vec<Block>) -> Result<Read> {
         message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        read_with: None,
         replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),

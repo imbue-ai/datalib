@@ -465,6 +465,8 @@ async fn renders_after<'m>(
             key.heading(row.heading.as_deref());
             let front = facts.map(|f| &f.front).filter(|f| !f.is_empty());
             row.front = front.map(|f| f.to_json());
+            let read = owner.and_then(|p| p.read_through.as_ref());
+            row.read_through = read.map(|key| key.to_string());
             let maker = owner.and_then(|_| maker(uuid));
             row.renderer_version =
                 maker.map(|m| format!("{RENDERER_VERSION}.{}", m.render_version));
@@ -489,6 +491,7 @@ fn only_named(uuid: &str) -> RenderedNodeRow {
         text_hash_blake3: None,
         front: None,
         heading: None,
+        read_through: None,
     }
 }
 

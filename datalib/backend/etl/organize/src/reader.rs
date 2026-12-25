@@ -351,6 +351,9 @@ pub(crate) struct Answers<'a> {
     pub written: Vec<&'static str>,
     /// Every raw table whose changes are followed.
     pub raw_tables: Vec<&'static str>,
+    /// Those the source reads that this store is without
+    /// ([`Source::optional`]).
+    pub lacks: Vec<&'static str>,
     /// The index each (table, column) is read through.
     pub indexes: HashMap<(&'static str, &'static str), String>,
     pub bytes: usize,
@@ -481,6 +484,9 @@ impl<'a> Answers<'a> {
                 Units::Rows(t) => (t, t.key),
                 Units::Values(t, c) => (t, c),
             };
+            if self.lacks.contains(&table.name) {
+                continue;
+            }
             let mut conn = self.conn(table.name).await?;
             let through = self.index(conn.get(), table, column).await?;
             self.statements += 1;
@@ -516,6 +522,12 @@ impl<'a> Answers<'a> {
         }
         for (table, questions) in groups.into_values() {
             let (name, column) = (table.name, questions[0].column);
+            if self.lacks.contains(&name) {
+                for q in questions {
+                    let _ = q.answer.send(Rows::default());
+                }
+                continue;
+            }
             let organized = self.written.contains(&name);
             if !organized && !self.raw_tables.contains(&name) {
                 bail!("{name} is read, and the source does not list it, so its changes would go unseen");

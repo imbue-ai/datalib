@@ -89,13 +89,13 @@ const SECTION_COLUMNS: [&str; 18] = [
     "link",
     "reactions",
     "replies",
-    "replies_held",
     "addressed",
     "labels",
     "class",
     "aside",
     "branch",
     "unread",
+    "read_with",
     "author_named",
 ];
 
@@ -315,13 +315,13 @@ async fn upsert_sections(
                 .bind(&row.link)
                 .bind(&row.reactions)
                 .bind(row.replies)
-                .bind(row.replies_held)
                 .bind(&row.addressed)
                 .bind(&row.labels)
                 .bind(&row.class)
                 .bind(row.aside)
                 .bind(&row.branch)
                 .bind(row.unread)
+                .bind(&row.read_with)
                 .bind(row.author_named)
         },
     )
@@ -361,7 +361,17 @@ struct PlacedRow {
     aside: bool,
     branch: Option<String>,
     unread: bool,
+    read_with: Option<String>,
     author_named: bool,
+}
+
+/// What a document's layout reads of its own row and its place's.
+#[derive(sqlx::FromRow)]
+struct DocumentRow {
+    heading: Option<String>,
+    source_url: Option<String>,
+    read_through: Option<String>,
+    place_read_through: Option<String>,
 }
 
 /// A document as it is laid out ([`crate::layout`]): the heading its
@@ -372,27 +382,33 @@ async fn outline_of(
     pool: &SqlitePool,
     document_uuid: &str,
 ) -> Result<Option<(Option<crate::layout::Heading>, crate::layout::Outline)>> {
-    let heading: Option<(Option<String>, Option<String>)> = sql!(
+    let own: Option<DocumentRow> = sql!(
         "etl.render.store.read_document_heading",
-        "SELECT r.heading, g.source_url FROM node_renders r \
-         JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid \
-         WHERE r.uuid = ?"
+        "SELECT r.heading, g.source_url, r.read_through, \
+                p.read_through AS place_read_through \
+           FROM node_renders r \
+           JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid \
+           LEFT JOIN node_renders p ON p.uuid = g.parent_uuid \
+          WHERE r.uuid = ?"
     )
     .query_as()
     .bind(document_uuid)
     .fetch_optional(pool)
     .await
     .context("read a document's heading")?;
-    let heading = heading.and_then(|(text, source_url)| {
+    let mut read = crate::layout::ReadThrough::default();
+    let heading = own.and_then(|own| {
+        read.document = own.read_through;
+        read.place = own.place_read_through;
         Some(crate::layout::Heading {
-            text: text?,
+            text: own.heading?,
             document_uuid: document_uuid.to_string(),
-            source_url,
+            source_url: own.source_url,
         })
     });
     let placed: Vec<PlacedRow> = sql!(
         "etl.render.store.read_document_placement",
-        "SELECT order_key, aside, branch, unread, author_named FROM sections \
+        "SELECT order_key, aside, branch, unread, read_with, author_named FROM sections \
          WHERE document_uuid = ? ORDER BY order_key"
     )
     .query_as()
@@ -422,10 +438,11 @@ async fn outline_of(
                 aside: p.aside,
                 branch: p.branch,
                 unread: p.unread,
+                read_with: p.read_with,
                 author_named: p.author_named,
                 ..Default::default()
             };
-            crate::layout::Placed::of(&row, &folds)
+            crate::layout::Placed::of(&row, &folds, &read)
         })
         .collect();
     let outline = crate::layout::Outline::new(heading.is_some(), &pieces);
@@ -557,9 +574,15 @@ const RESHAPED: &[(u32, &str, &str)] = &[
     (5, "folds", FOLDS_KEYED_BY_POSITION),
     (6, "datalib_nodes", NODES_WITH_MESSAGE_INDEX),
     (8, "datalib_nodes", NODES_WITH_BODY_HASH),
+    (11, "sections", SECTIONS_WITH_REPLIES_HELD),
+    (11, "node_renders", RENDERS_WITH_NO_READ_THROUGH),
 ];
 
 const SECTIONS_KEYED_BY_POSITION: &str = "CREATE TABLE IF NOT EXISTS sections (\n    document_uuid TEXT NOT NULL,\n    seq INTEGER NOT NULL,\n    uuid TEXT,\n    text TEXT NOT NULL,\n    text_form TEXT NOT NULL,\n    form TEXT,\n    heading TEXT,\n    link TEXT,\n    reactions TEXT,\n    replies INTEGER,\n    replies_held INTEGER,\n    aside INTEGER NOT NULL,\n    branch TEXT,\n    unread INTEGER NOT NULL,\n    author_named INTEGER NOT NULL,\n    addressed TEXT,\n    labels TEXT,\n    class TEXT,\n    PRIMARY KEY (document_uuid, seq)\n)";
+
+const SECTIONS_WITH_REPLIES_HELD: &str = "CREATE TABLE IF NOT EXISTS sections (\n    document_uuid TEXT NOT NULL,\n    order_key TEXT NOT NULL,\n    uuid TEXT,\n    text TEXT NOT NULL,\n    text_form TEXT NOT NULL,\n    form TEXT,\n    heading TEXT,\n    link TEXT,\n    reactions TEXT,\n    replies INTEGER,\n    replies_held INTEGER,\n    aside INTEGER NOT NULL,\n    branch TEXT,\n    unread INTEGER NOT NULL,\n    author_named INTEGER NOT NULL,\n    addressed TEXT,\n    labels TEXT,\n    class TEXT,\n    PRIMARY KEY (document_uuid, order_key)\n)";
+
+const RENDERS_WITH_NO_READ_THROUGH: &str = "CREATE TABLE IF NOT EXISTS node_renders (\n    uuid TEXT NOT NULL,\n    renderer_version TEXT,\n    render_unit_key TEXT,\n    text_hash_blake3 TEXT,\n    front TEXT,\n    heading TEXT,\n    PRIMARY KEY (uuid)\n)";
 
 const NODES_WITH_MESSAGE_INDEX: &str = "CREATE TABLE IF NOT EXISTS datalib_nodes (\n    uuid TEXT NOT NULL,\n    provider TEXT NOT NULL,\n    kind TEXT NOT NULL,\n    source_label TEXT NOT NULL,\n    created_at TEXT,\n    created_at_utc TEXT,\n    modified_at TEXT,\n    modified_at_utc TEXT,\n    touched_at TEXT,\n    touched_at_utc TEXT,\n    is_document INTEGER NOT NULL,\n    author TEXT,\n    author_handle TEXT,\n    email TEXT,\n    phone TEXT,\n    name TEXT,\n    parent_uuid TEXT,\n    sort_key TEXT NOT NULL,\n    place_uuid TEXT,\n    message_index INTEGER,\n    preview TEXT NOT NULL,\n    body_hash_blake3 TEXT NOT NULL,\n    source_id TEXT,\n    source_url TEXT,\n    upstream_id TEXT,\n    upstream_entity_kind TEXT,\n    upstream_account TEXT,\n    document_uuid TEXT,\n    size_bytes INTEGER,\n    item_count INTEGER,\n    diff_status TEXT,\n    diff_changed_columns TEXT,\n    supplied_terms TEXT,\n    people TEXT,\n    image TEXT,\n    h3 INTEGER,\n    search_key TEXT,\n    is_place INTEGER DEFAULT 0 NOT NULL,\n    PRIMARY KEY (uuid)\n)";
 
@@ -658,7 +681,7 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
                     ),
                     Sql::ddl(
                         sql_id!("etl.render.store.create_sections_keyed_by_order_key"),
-                        datalib_schema::sections::DDL[0].1,
+                        SECTIONS_WITH_REPLIES_HELD,
                     ),
                     sql!(
                         "etl.render.store.key_sections_by_order_key",
@@ -787,6 +810,37 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
             Box::pin(async move {
                 let id = sql_id!("etl.render.store.create_edge_kinds");
                 Sql::ddl(id, EDGE_KINDS_DDL).query().execute(conn).await?;
+                Ok(())
+            })
+        },
+    },
+    datalib_store_meta::Migration {
+        version: 11,
+        name: "how far the account has read is kept once, and replies held are counted when drawn",
+        apply: |conn| {
+            Box::pin(async move {
+                for step in [
+                    sql!(
+                        "etl.render.store.drop_replies_held",
+                        "ALTER TABLE sections DROP COLUMN replies_held"
+                    ),
+                    sql!(
+                        "etl.render.store.add_read_with",
+                        "ALTER TABLE sections ADD COLUMN read_with TEXT"
+                    ),
+                    // A page's reader adds it from `unread`.
+                    sql!(
+                        "etl.render.store.drop_unread_from_class",
+                        "UPDATE sections SET class = replace(class, ' unread', '') \
+                          WHERE unread = 1 AND class IS NOT NULL"
+                    ),
+                    sql!(
+                        "etl.render.store.add_read_through",
+                        "ALTER TABLE node_renders ADD COLUMN read_through TEXT"
+                    ),
+                ] {
+                    step.query().execute(&mut *conn).await?;
+                }
                 Ok(())
             })
         },
@@ -4138,6 +4192,69 @@ mod tests {
         rd.close();
     }
 
+    /// What an older build worked out of a message, how many replies were
+    /// held and that its box is an unread one's, is left to whoever draws
+    /// it; that upstream says it is unread is kept.
+    #[test]
+    fn a_store_whose_messages_hold_what_is_worked_out_climbs_without_it() {
+        let td = tempfile::tempdir().unwrap();
+        let indexes: Vec<&str> = lookup_indexes().collect();
+        blocking(async {
+            let pool = datalib_etl::doltlite_raw::open_derived_indexed(
+                &path_for(td.path()),
+                &store_ddl_at(10),
+                &indexes,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+            )
+            .await
+            .unwrap();
+            for held in [
+                test_sql!(
+                    "INSERT INTO sections (document_uuid, order_key, uuid, text, text_form, \
+                         replies, replies_held, aside, unread, author_named, class) \
+                     VALUES ('d', '1', 'm1', 'Engage.', 'plain', 3, 1, 0, 1, 1, 'msg unread'), \
+                            ('d', '2', 'm2', 'Aye.', 'plain', NULL, NULL, 0, 0, 1, 'msg')"
+                ),
+                test_sql!("INSERT INTO node_renders (uuid, heading) VALUES ('d', 'Bridge')"),
+                test_sql!(
+                    "INSERT INTO datalib_nodes \
+                     (uuid, provider, kind, source_label, is_document, sort_key, preview) \
+                     VALUES ('d', 'test', 'Test Chat', 'Test', 1, '', '')"
+                ),
+            ] {
+                held.query().execute(&pool).await.unwrap();
+            }
+            datalib_store_meta::write(
+                &pool,
+                datalib_etl::doltlite_raw::StoreKind::Render,
+                &shape_at(10),
+            )
+            .await
+            .unwrap();
+            datalib_etl::doltlite_raw::commit_run(&pool, "as rung 10 wrote it")
+                .await
+                .unwrap();
+            pool.close().await;
+        });
+
+        store(td.path()).close();
+        let rd = IndexedMarkdownStore::open_for_reading(td.path(), None)
+            .unwrap()
+            .expect("the climbed store is in this build's shape");
+        let sections: Vec<(String, i64, String, Option<i64>)> = blocking(
+            test_sql!("SELECT uuid, unread, class, replies FROM sections ORDER BY uuid")
+                .query_as()
+                .fetch_all(&rd.pool),
+        )
+        .unwrap();
+        let unread = ("m1".to_string(), 1, "msg".to_string(), Some(3));
+        assert_eq!(
+            sections,
+            [unread, ("m2".to_string(), 0, "msg".to_string(), None)]
+        );
+        rd.close();
+    }
+
     /// A rung reads the shape it was written for: a store from before
     /// `sections` keyed its rows by `document_uuid` would fail it, and the
     /// render step with it. A store in any other shape skips the ladder and
@@ -4229,7 +4346,7 @@ mod tests {
             )
         );
         assert_eq!(
-            datalib_schema::sections::DDL[0].1,
+            SECTIONS_WITH_REPLIES_HELD,
             SECTIONS_KEYED_BY_POSITION
                 .replace("seq INTEGER", "order_key TEXT")
                 .replace("(document_uuid, seq)", "(document_uuid, order_key)")
@@ -4241,6 +4358,17 @@ mod tests {
                 .replace("(document_uuid, seq)", "(document_uuid, order_key)")
         );
         assert_eq!(
+            datalib_schema::sections::DDL[0].1,
+            SECTIONS_WITH_REPLIES_HELD
+                .replace("    replies_held INTEGER,\n", "")
+                .replace("    author_named", "    read_with TEXT,\n    author_named")
+        );
+        assert_eq!(
+            datalib_schema::node_renders::DDL[0].1,
+            RENDERS_WITH_NO_READ_THROUGH
+                .replace("    PRIMARY", "    read_through TEXT,\n    PRIMARY")
+        );
+        assert_eq!(
             NODES_WITH_BODY_HASH,
             NODES_WITH_MESSAGE_INDEX.replace("    message_index INTEGER,\n", "")
         );
@@ -4248,7 +4376,7 @@ mod tests {
             DATALIB_NODES_DDL[0].1,
             NODES_WITH_BODY_HASH.replace("    body_hash_blake3 TEXT NOT NULL,\n", "")
         );
-        assert_eq!(datalib_store_meta::ladder::top(LADDER), 10);
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 11);
         assert_ne!(schema_hash(), shape().tables);
     }
 
@@ -5195,6 +5323,7 @@ mod tests {
                 test_sql!(
                     "ALTER TABLE datalib_nodes ADD COLUMN body_hash_blake3 TEXT NOT NULL DEFAULT ''"
                 ),
+                test_sql!("ALTER TABLE node_renders DROP COLUMN read_through"),
             ] {
                 column.query().execute(pool).await.unwrap();
             }
@@ -5203,7 +5332,7 @@ mod tests {
                     "sections",
                     SECTIONS_KEYED_BY_POSITION,
                     "uuid, text, text_form, form, heading, link, reactions, replies, \
-                     replies_held, aside, branch, unread, author_named, addressed, labels, class",
+                     aside, branch, unread, author_named, addressed, labels, class",
                 ),
                 ("folds", FOLDS_KEYED_BY_POSITION, "class, summary"),
             ] {

@@ -20,7 +20,7 @@ use datalib_time::RecordStampPrecision;
 use crate::render::{render_all, RenderProfile, ENTITY_KIND_CONVERSATION};
 use crate::types::{
     AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    NormalizedReaction, Recipient, RecipientRole, Replies,
+    NormalizedReaction, Recipient, RecipientRole,
 };
 use datalib_etl_render::blocks::Block;
 
@@ -96,6 +96,7 @@ fn text(uuid: &str, author: &str, at: i64, body: &str) -> NormalizedChatItem {
         message_id_header: None,
         branch: Vec::new(),
         unread: false,
+        read_with: None,
         replies: None,
         recipients: Vec::new(),
         mentions: Vec::new(),
@@ -239,10 +240,7 @@ fn group_chat() -> NormalizedChat {
         },
     ];
     picard.source_url = Some("https://example.invalid/archive/s2-picard".to_string());
-    picard.replies = Some(Replies {
-        upstream: 4,
-        held: 1,
-    });
+    picard.replies = Some(4);
 
     let mut data = NormalizedChatItem {
         kind: ItemKind::Attachment,

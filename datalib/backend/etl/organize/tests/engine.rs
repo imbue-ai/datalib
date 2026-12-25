@@ -350,9 +350,35 @@ impl World {
         self.to(&SHIP, &at, small()).await
     }
 
-    /// Whether the store is the one a run from nothing makes, where no
-    /// unit failed: one that did keeps what a new store never had.
+    /// Whether the store is the one a run from nothing makes, and holds what
+    /// the ship's rows say it should.
     async fn check(&self, source: &dyn Source, commit: &str, context: &str) -> bool {
+        let whole = self.is_the_one_from_nothing(source, commit, context).await;
+        if let (true, Some((nodes, filings))) = (whole, self.expected(commit).await) {
+            let held = self
+                .rows(
+                    "SELECT uuid, name, parent_uuid FROM datalib_nodes \
+                  WHERE uuid NOT IN (SELECT uuid FROM problem_nodes) ORDER BY uuid",
+                )
+                .await;
+            assert_eq!(held, nodes, "{context}, at {commit}");
+            let held = self
+                .rows("SELECT node_uuid, under_uuid FROM node_filings ORDER BY 1, 2")
+                .await;
+            assert_eq!(held, filings, "{context}, at {commit}");
+        }
+        whole
+    }
+
+    /// Checks the store against the one a run from nothing makes, and says
+    /// whether every unit was built: one that was not keeps what a new
+    /// store never had.
+    async fn is_the_one_from_nothing(
+        &self,
+        source: &dyn Source,
+        commit: &str,
+        context: &str,
+    ) -> bool {
         let n = self.fresh.fetch_add(1, Ordering::Relaxed);
         let tree = self.dir.path().join(format!("fresh{n}/render_markdown"));
         let limits = Limits::default();
@@ -374,19 +400,6 @@ impl World {
             }
         }
         assert!(wrong.is_empty(), "{context}, at {commit}{wrong}");
-        if let (0, Some((nodes, filings))) = (failed, self.expected(commit).await) {
-            let held = self
-                .rows(
-                    "SELECT uuid, name, parent_uuid FROM datalib_nodes \
-                  WHERE uuid NOT IN (SELECT uuid FROM problem_nodes) ORDER BY uuid",
-                )
-                .await;
-            assert_eq!(held, nodes, "{context}, at {commit}");
-            let held = self
-                .rows("SELECT node_uuid, under_uuid FROM node_filings ORDER BY 1, 2")
-                .await;
-            assert_eq!(held, filings, "{context}, at {commit}");
-        }
         failed == 0
     }
 
@@ -1159,6 +1172,78 @@ async fn a_reshaped_table_is_read_again_whole() {
         .await;
     assert_eq!(world.to(&SHIP, &wider, small()).await.units(), 11);
     world.check(&SHIP, &wider, "reshaped").await;
+}
+
+static BADGES: Table = Table {
+    name: "badges",
+    key: "id",
+    columns: &[text("says")],
+};
+
+/// Everyone's badge, in a table only some stores have.
+struct Badges {
+    optional: bool,
+}
+
+#[async_trait]
+impl Source for Badges {
+    fn id(&self) -> &str {
+        "enterprise"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn raw(&self) -> Vec<&'static Table> {
+        vec![&USERS, &BADGES]
+    }
+    fn optional(&self) -> Vec<&'static Table> {
+        Vec::from_iter(self.optional.then_some(&BADGES))
+    }
+    fn functions(&self) -> &'static [Function] {
+        const WORN: Function = Function::new("worn", Units::Rows(&USERS));
+        const BADGE: Function = Function::new("badge", Units::Rows(&BADGES));
+        &[WORN, BADGE]
+    }
+    async fn build(&self, name: &str, unit: &str, read: &Reader) -> Result<Output> {
+        let badge = read.get(&BADGES, unit).await?;
+        let says = badge.and_then(|b| b.get("says").map(str::to_string));
+        let says = says.unwrap_or_else(|| "none".to_string());
+        Ok(Output::nodes([place(&format!("{name}:{unit}"), &says)]))
+    }
+}
+
+/// A table some stores lack holds nothing there, and is read once it is
+/// there; one the source does not say may be missing stops the run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_some_stores_lack_holds_nothing() {
+    let world = World::new().await;
+    let without = world.commit(&[&user("u1", "Picard")]).await;
+    let source = Badges { optional: true };
+    let named = "SELECT uuid, name FROM datalib_nodes ORDER BY uuid";
+    world.to(&source, &without, small()).await;
+    assert_eq!(world.rows(named).await, [["worn:u1", "none"]]);
+
+    let with = world
+        .commit(&[
+            "CREATE TABLE badges (id TEXT PRIMARY KEY, says TEXT)",
+            "INSERT INTO badges VALUES ('u1', 'captain')",
+        ])
+        .await;
+    world.to(&source, &with, small()).await;
+    let held = [["badge:u1", "captain"], ["worn:u1", "captain"]];
+    assert_eq!(world.rows(named).await, held);
+    let context = "a table came to be";
+    world.is_the_one_from_nothing(&source, &with, context).await;
+
+    let gone = world.commit(&["DROP TABLE badges"]).await;
+    world.to(&source, &gone, small()).await;
+    assert_eq!(world.rows(named).await, [["worn:u1", "none"]]);
+
+    let strict = Badges { optional: false };
+    let tree = world.tree();
+    let ran = world.run_into(&tree, &strict, "", &gone, small());
+    let said = format!("{:#}", ran.await.unwrap_err());
+    assert!(said.contains("the raw store has no table badges"), "{said}");
 }
 
 /// A node may pass from one unit to another in one change, whichever is
