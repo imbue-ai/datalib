@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::CasEdgeRow as _;
@@ -16,9 +16,8 @@ use datalib_etl_facebook::ingest::schema_raw::{
 };
 use datalib_etl_facebook::ingest::{self, db_path_for, FetchOptions, RawDb};
 use datalib_etl_facebook_render::ids;
-use datalib_etl_facebook_render::processor::{render_source, Source};
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_facebook_render::organize::Facebook;
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
 fn fixture() -> PathBuf {
@@ -29,6 +28,54 @@ fn fixture() -> PathBuf {
     }
     // Under `cargo test` the cwd is the crate root.
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/facebook_tng")
+}
+
+/// A document: its page, and its nodes, itself among them.
+struct Doc {
+    uuid: String,
+    page: String,
+    nodes: Vec<DatalibNode>,
+}
+
+impl Doc {
+    fn itself(&self) -> &DatalibNode {
+        let mut nodes = self.nodes.iter();
+        nodes.find(|n| n.uuid == self.uuid).expect("its own node")
+    }
+
+    /// The kind and the name of each thing in it, as its page has them.
+    fn in_order(&self) -> Vec<(&str, Option<&str>)> {
+        let at = |n: &DatalibNode| self.page.find(&format!("data-section-uuid=\"{}\"", n.uuid));
+        let mut found: Vec<_> = self
+            .nodes
+            .iter()
+            .filter_map(|n| Some((at(n)?, n)))
+            .collect();
+        found.sort_by_key(|(at, _)| *at);
+        found
+            .into_iter()
+            .map(|(_, n)| (n.kind.as_str(), n.name.as_deref()))
+            .collect()
+    }
+}
+
+async fn rendered(raw_dir: &Path) -> Result<Vec<Doc>> {
+    let files_in = "facebook/ingest".into();
+    let source = Facebook::of_store("facebook".into(), files_in, &db_path_for(raw_dir))?;
+    let made = datalib_etl_organize_replay::rendered(&source, raw_dir).await?;
+    let pages = made.pages.into_iter();
+    Ok(pages
+        .map(|(uuid, page)| Doc {
+            nodes: made
+                .nodes
+                .iter()
+                .filter(|n| n.document_uuid.as_deref() == Some(uuid.as_str()))
+                .cloned()
+                .collect(),
+            uuid,
+            page,
+        })
+        .collect())
 }
 
 async fn rows(db: &RawDb, table: &str) -> Vec<serde_json::Value> {
@@ -128,55 +175,41 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         assert_eq!(rows(&db, POSTS_TABLE).await.len(), 4);
 
         // ── render ───────────────────────────────────────────────
-        // `render_source` opens the store itself, so hand the file over
-        // first: one doltlite file takes one connection at a time.
+        // Rendering opens the store itself, so hand the file over first:
+        // one doltlite file takes one connection at a time.
         db.close().await;
-        let source = Source {
-            raw_dir: &raw_dir,
-            name: "facebook",
-            range: RawRange::cold(),
-            // One chat's media a batch, so each loads apart.
-            blob_bytes: 1,
-        };
-        let mut docs: Vec<RenderedDocument> = Vec::new();
-        {
-            let mut on_doc = |d: RenderedDocument| {
-                docs.push(d);
-                Ok(())
-            };
-            render_source(&source, &Progress::noop(), &mut on_doc).context("render")?;
-        }
+        let docs = rendered(&raw_dir).await.context("render")?;
 
         // 5 posts (4 timeline + 1 on another page) + 1 album + the
         // comments + the reactions + 3 friends + 7 Messenger conversations
         // + the edit of a post deleted since + 3 group posts + a page for
         // each of 12 files.
         assert_eq!(docs.len(), 5 + 1 + 1 + 1 + 3 + 7 + 1 + 3 + 12, "documents rendered");
-        let all_rows: Vec<_> = docs.iter().flat_map(|d| d.rows.iter()).collect();
-        assert!(all_rows.iter().all(|r| r.provider == "facebook"));
+        let mut all_nodes = docs.iter().flat_map(|d| &d.nodes);
+        assert!(all_nodes.all(|n| n.kind == "Problem" || n.provider == "facebook"));
 
         // The check-in post: text, the place with its page link, and the
         // ☕ that the export had mangled.
         let check_in = docs
             .iter()
-            .find(|d| d.rows.iter().any(|r| r.preview.contains("Tea, Earl Grey, hot.")))
+            .find(|d| d.nodes.iter().any(|r| r.preview.contains("Tea, Earl Grey, hot.")))
             .expect("check-in post rendered");
-        let md = check_in.body();
+        let md = &check_in.page;
         assert!(md.contains("Tea, Earl Grey, hot. ☕"), "{md}");
         assert!(
             md.contains("📍 [Ten Forward](https://www.facebook.com/pages/Ten-Forward/300000000000001) — Deck 10, USS Enterprise"),
             "one place line, with the page URL: {md}"
         );
-        assert!(check_in.rows.iter().any(|r| r.kind == "Facebook Post"));
-        assert!(check_in.rows.iter().any(|r| r.kind == "Facebook Post Message"));
+        assert!(check_in.nodes.iter().any(|r| r.kind == "Facebook Post"));
+        assert!(check_in.nodes.iter().any(|r| r.kind == "Facebook Post Message"));
 
         // The photo post: its two images were CAS'd at ingest, and the
         // markdown embeds them at their addresses in the blob store.
         let photo_post = docs
             .iter()
-            .find(|d| d.rows.iter().any(|r| r.preview.contains("Two views of the bridge")))
+            .find(|d| d.nodes.iter().any(|r| r.preview.contains("Two views of the bridge")))
             .expect("photo post rendered");
-        let md = photo_post.body();
+        let md = &photo_post.page;
         assert_eq!(
             md.matches("](/data/").count(),
             2,
@@ -188,13 +221,13 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // The album: description then two photos, one captioned.
         let album = docs
             .iter()
-            .find(|d| d.rows.iter().any(|r| r.kind == "Facebook Album"))
+            .find(|d| d.nodes.iter().any(|r| r.kind == "Facebook Album"))
             .expect("album rendered");
-        let md = album.body();
+        let md = &album.page;
         assert!(md.contains("Off-duty evenings on Deck 10."), "{md}");
         assert!(md.contains("Guinan behind the bar."), "{md}");
         assert_eq!(
-            album.rows.iter().filter(|r| r.kind == "Facebook Photo").count(),
+            album.nodes.iter().filter(|r| r.kind == "Facebook Photo").count(),
             2
         );
 
@@ -202,17 +235,17 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // folded in, the mojibake'd 🍸 restored.
         let comments: Vec<_> = docs
             .iter()
-            .filter(|d| d.rows.iter().any(|r| r.kind == "Facebook Comment"))
+            .filter(|d| d.nodes.iter().any(|r| r.kind == "Facebook Comment"))
             .collect();
         let [comments_doc] = comments.as_slice() else {
-            let uuids: Vec<_> = comments.iter().map(|d| &d.document_uuid).collect();
+            let uuids: Vec<_> = comments.iter().map(|d| &d.uuid).collect();
             panic!("two months of comments are one document: {uuids:?}")
         };
         assert!(
-            comments_doc.rows.iter().all(|r| r.document_uuid.as_deref() == Some(comments_doc.document_uuid.as_str())),
+            comments_doc.itself().kind == "Facebook Comments",
             "the document is the feed's own"
         );
-        let md = comments_doc.body();
+        let md = &comments_doc.page;
         assert!(md.contains("Guinan's synthehol never disappoints. 🍸"), "{md}");
         assert!(md.contains("*Jean-Luc Picard commented on his own album.*"), "{md}");
 
@@ -220,13 +253,13 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // Messenger conversation has reactions too; this is the feed.
         let reactions: Vec<_> = docs
             .iter()
-            .filter(|d| d.rows.iter().any(|r| r.kind == "Facebook Reaction"))
-            .filter(|d| d.rows.iter().all(|r| r.kind != "Facebook Conversation"))
+            .filter(|d| d.nodes.iter().any(|r| r.kind == "Facebook Reaction"))
+            .filter(|d| d.nodes.iter().all(|r| r.kind != "Facebook Conversation"))
             .collect();
         assert_eq!(reactions.len(), 1, "two months of reactions, one document");
         let reaction_rows: Vec<_> = reactions
             .iter()
-            .flat_map(|d| d.rows.iter())
+            .flat_map(|d| d.nodes.iter())
             .filter(|r| r.kind == "Facebook Reaction")
             .collect();
         assert_eq!(reaction_rows.len(), 2, "one row per reaction, not per file");
@@ -236,12 +269,12 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         // Friends: three contacts.
         let friends: Vec<_> = docs
             .iter()
-            .filter(|d| d.rows.iter().any(|r| r.kind == "Contact"))
+            .filter(|d| d.nodes.iter().any(|r| r.kind == "Contact"))
             .collect();
         assert_eq!(friends.len(), 3);
         // A friend is their chip, by name; the handle's spelling is not
         // in their Contents.
-        for r in friends.iter().flat_map(|d| &d.rows) {
+        for r in friends.iter().flat_map(|d| &d.nodes) {
             assert!(!r.preview.contains("name/"), "{}", r.preview);
         }
 
@@ -250,13 +283,13 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             let d = docs
                 .iter()
                 .find(|d| {
-                    d.rows.iter().any(|r| {
+                    d.nodes.iter().any(|r| {
                         r.kind == "Facebook Conversation"
                             && r.name.as_deref() == Some(name)
                     })
                 })
                 .unwrap_or_else(|| panic!("conversation {name} rendered"));
-            (d, d.markdown())
+            (d, d.page.clone())
         };
         let (riker, md) = conversation("William Riker");
         assert!(
@@ -268,30 +301,25 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         assert!(md.contains("Unsent"), "the unsent message: {md}");
         assert_eq!(md.matches("](/data/").count(), 3, "the photos and the sticker: {md}");
         assert!(md.find("Engage.") < md.find("Now."), "the older first: {md}");
-        assert!(riker.rows.iter().any(|r| r.kind == "Facebook Reaction"));
+        assert!(riker.nodes.iter().any(|r| r.kind == "Facebook Reaction"));
         assert!(
-            riker.rows.iter().all(|r| r.document_uuid.as_deref() == Some(riker.document_uuid.as_str())),
+            riker.itself().kind == "Facebook Conversation",
             "the document is the conversation's own"
         );
 
-        // What render could not use is a problem row on the document,
-        // at the message's own section, and says what it was by its
-        // shape alone, never by what it said.
-        let call = riker
-            .problems
-            .iter()
-            .find(|p| p.field.as_deref() == Some("call_duration"))
-            .unwrap_or_else(|| panic!("the unread field is a problem: {:?}", riker.problems));
-        assert_eq!(call.scope_key, riker.document_uuid);
-        assert_eq!(call.sample, "int");
-        assert_eq!(call.path.as_deref(), Some("/message/call_duration"));
-        let section = call.item_uuid.as_deref().expect("a message's own section");
-        let call_row = riker
-            .rows
-            .iter()
-            .find(|r| r.uuid == section)
-            .expect("the section is a row of the document");
-        assert!(call_row.preview.contains("started a video chat"));
+        // What render could not use is a problem under the message, and
+        // says what it was by its shape alone, never by what it said.
+        let named = |n: &&DatalibNode, what: &str| {
+            n.name.as_deref().is_some_and(|name| name.contains(what))
+        };
+        let mut nodes = riker.nodes.iter();
+        let call = nodes.find(|n| named(n, "call_duration"));
+        let call = call.expect("the unread field is a problem");
+        let section = call.parent_uuid.as_deref().expect("the message's own");
+        let mut nodes = riker.nodes.iter();
+        let message = nodes.find(|n| n.uuid == section);
+        let message = message.expect("the message is a node of the document");
+        assert!(message.preview.contains("started a video chat"));
         assert!(md.contains(&format!("data-section-uuid=\"{section}\"")));
 
         let (_, md) = conversation("Facebook user · 1000000002");
@@ -315,12 +343,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             md.contains("(datalib:handle/facebook/name/Wesley%20Crusher"),
             "one who left is still named: {md}"
         );
-        let parent = |d: &RenderedDocument| {
-            d.nodes()
-                .into_iter()
-                .find(|n| n.uuid == d.document_uuid)
-                .and_then(|n| n.parent_uuid.clone())
-        };
+        let parent = |d: &Doc| d.itself().parent_uuid.clone();
         assert_eq!(parent(ten_forward), Some(ids::inbox("facebook", "inbox").uuid));
         let (requests, _) = conversation("Lwaxana Troi");
         assert_eq!(
@@ -330,40 +353,33 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
 
         // Every field render leaves unread is a problem, by its shape
         // alone, so a run over a real export says what it left out.
-        let mut found: Vec<String> = docs
+        let mut found: Vec<&str> = docs
             .iter()
-            .flat_map(|d| &d.problems)
-            .map(|p| {
-                format!(
-                    "{} {} {} = {}",
-                    p.severity.as_str(),
-                    p.field.as_deref().unwrap_or("-"),
-                    p.path.as_deref().unwrap_or("-"),
-                    p.sample
-                )
-            })
+            .flat_map(|d| &d.nodes)
+            .filter(|n| n.kind == "Problem")
+            .filter_map(|n| n.name.as_deref())
             .collect();
         found.sort();
         assert_eq!(
             found,
             [
-                "warning backup_uri /message/photos/0/backup_uri = string(44 chars)",
-                "warning backup_uri /message/photos/1/backup_uri = string(44 chars)",
-                "warning call_duration /message/call_duration = int",
-                "warning group - = the post names a group the export's list of groups lacks, \
-                 so it is in no group here",
+                "backup_uri has a type Datalib does not read and was left empty: \
+                 string(44 chars)",
+                "call_duration has a type Datalib does not read and was left empty: int",
+                "group is not there upstream: the post names a group the export's list of \
+                 groups lacks, so it is in no group here",
             ]
         );
         // A post on another page edited after it was posted says so.
         assert!(
             docs.iter()
-                .any(|d| d.markdown().contains("*Edited <time datetime=\"2369-")),
+                .any(|d| d.page.contains("*Edited <time datetime=\"2369-")),
             "the edited post carries its note"
         );
 
         // Edits: an earlier version folds in above the text it became;
         // the version that is the text now is not shown twice.
-        let page = check_in.body();
+        let page = &check_in.page;
         // Past the front matter and the heading, which repeat the title.
         let md = page.split_once("</h1>").map_or(page.as_str(), |(_, body)| body);
         let original = "Evening in Ten Forward with the senior staff\n";
@@ -372,27 +388,27 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         assert!(md.find(original) < md.find("senior staff."), "above it: {md}");
         assert_eq!(md.matches("senior staff.").count(), 1, "{md}");
         assert!(check_in
-            .rows
+            .nodes
             .iter()
             .any(|r| r.kind == "Facebook Post Version"));
         let gone = docs
             .iter()
-            .find(|d| d.markdown().contains("Away team to Risa"))
+            .find(|d| d.page.contains("Away team to Risa"))
             .expect("the edit of a deleted post is a post of its own");
-        let md = gone.body();
+        let md = &gone.page;
         assert!(md.contains("a post the export no longer has"), "{md}");
         // A life event's words are its description: its two edit records,
         // the words it has now with and without the mention's markup, are
         // its versions and show nothing it does not.
         let life_event = docs
             .iter()
-            .find(|d| d.rows.iter().any(|r| r.preview.contains("a new ship, a new crew")))
+            .find(|d| d.nodes.iter().any(|r| r.preview.contains("a new ship, a new crew")))
             .expect("life event rendered");
-        let md = life_event.body();
+        let md = &life_event.page;
         assert!(md.contains("William Riker"), "{md}");
         assert!(!md.contains("Another version"), "{md}");
         assert!(!md.contains("@["), "{md}");
-        let md = comments_doc.body();
+        let md = &comments_doc.page;
         assert!(
             md.find("Enjoy the chair, Number One.") < md.find("Enjoy the chair, Will."),
             "a comment's first version above it: {md}"
@@ -405,7 +421,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         let group_of = |needle: &str| {
             docs.iter()
                 .find(|d| {
-                    d.rows
+                    d.nodes
                         .iter()
                         .any(|r| r.kind == "Facebook Post" && r.preview.contains(needle))
                 })
@@ -419,14 +435,9 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             group_of("Saurian brandy"),
             Some(ids::group("facebook", "Ten Forward Regulars").uuid)
         );
-        let comments_md = comments_doc.body();
+        let comments_md = &comments_doc.page;
         assert!(comments_md.contains("Proud of you, Ensign."), "{comments_md}");
 
-        // Every document declares the rows it read, so a change to any of
-        // them renders it again; every one includes the profile row.
-        for d in &docs {
-            assert!(d.render_unit_key.is_some(), "{} has a render unit", d.document_uuid);
-        }
         Ok::<(), anyhow::Error>(())
     })?;
     Ok(())
@@ -434,7 +445,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
 
 // ── what a run could not read ──────────────────────────────────────
 
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+fn copy_tree(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -711,32 +722,21 @@ impl Export {
         let docs = self.rendered().await;
         let albums = docs
             .iter()
-            .filter(|d| d.rows.iter().any(|r| r.kind == "Facebook Album"));
+            .filter(|d| d.nodes.iter().any(|r| r.kind == "Facebook Album"));
         albums
-            .flat_map(|d| &d.rows)
+            .flat_map(|d| &d.nodes)
             .map(|r| (r.kind.clone(), r.uuid.clone()))
             .collect()
     }
 
-    async fn rendered(&mut self) -> Vec<RenderedDocument> {
+    async fn rendered(&mut self) -> Vec<Doc> {
         datalib_etl::store_handle::RawStoreHandle::commit_all(&self.db, "test")
             .await
             .unwrap();
         // The render opens the file itself, and it takes one connection.
         self.db.clone().close().await;
         let raw_dir = self._tmp.path().join("raw");
-        let source = Source {
-            raw_dir: &raw_dir,
-            name: "facebook",
-            range: RawRange::cold(),
-            blob_bytes: 1,
-        };
-        let mut docs = Vec::new();
-        render_source(&source, &Progress::noop(), &mut |d: RenderedDocument| {
-            docs.push(d);
-            Ok(())
-        })
-        .unwrap();
+        let docs = rendered(&raw_dir).await.unwrap();
         self.db = RawDb::open(&db_path_for(&raw_dir)).await.unwrap();
         docs
     }
@@ -749,8 +749,8 @@ impl Export {
 async fn a_later_export_in_the_newer_format_keeps_the_ids_of_what_it_still_holds() {
     let mut e = Export::new().await;
     e.sync().await;
-    let nodes = |docs: &[RenderedDocument]| -> BTreeSet<(String, String)> {
-        let rows = docs.iter().flat_map(|d| &d.rows);
+    let nodes = |docs: &[Doc]| -> BTreeSet<(String, String)> {
+        let rows = docs.iter().flat_map(|d| &d.nodes);
         rows.map(|r| (r.kind.clone(), r.uuid.clone())).collect()
     };
     let first = nodes(&e.rendered().await);
@@ -776,7 +776,6 @@ async fn a_later_export_in_the_newer_format_keeps_the_ids_of_what_it_still_holds
          and the comment said before their edits"
     );
 
-    let bodies: Vec<String> = docs.iter().map(|d| d.body()).collect();
     for said in [
         "Data won at poker.",
         "Mind the armrests.",
@@ -784,14 +783,14 @@ async fn a_later_export_in_the_newer_format_keeps_the_ids_of_what_it_still_holds
         "| barclay |",
     ] {
         assert_eq!(
-            bodies.iter().filter(|b| b.contains(said)).count(),
+            docs.iter().filter(|d| d.page.contains(said)).count(),
             1,
             "{said}"
         );
     }
     let names = docs
         .iter()
-        .flat_map(|d| &d.rows)
+        .flat_map(|d| &d.nodes)
         .filter_map(|r| r.name.as_deref());
     assert!(names.clone().any(|n| n == "Beverly Howard"));
     assert!(names.clone().all(|n| n != "Beverly Crusher"));
@@ -882,15 +881,11 @@ async fn a_file_no_feed_draws_is_a_page_and_its_records_are_nodes() {
     let docs = e.rendered().await;
     let page = |name: &str| {
         let page = docs.iter().find(|d| {
-            let itself = &d.rows[0];
+            let itself = d.itself();
             itself.kind == "Facebook Export Page" && itself.name.as_deref() == Some(name)
         });
         let page = page.unwrap_or_else(|| panic!("no page {name}"));
-        let records: Vec<(&str, Option<&str>)> = page.rows[1..]
-            .iter()
-            .map(|r| (r.kind.as_str(), r.name.as_deref()))
-            .collect();
-        (page.body(), records)
+        (&page.page, page.in_order())
     };
 
     let (body, records) = page("Notifications");
@@ -977,17 +972,18 @@ async fn a_browsers_cookie_reaches_no_page() {
     assert_eq!(rows(&e.db, TABLE).await.len(), 1, "stored as it came");
     let docs = e.rendered().await;
     for d in &docs {
-        let said = d.markdown();
+        let said = &d.page;
         assert!(!said.contains("tng-browser-cookie"), "{said}");
         assert!(!said.contains("tngc****"), "{said}");
-        assert_ne!(d.rows[0].name.as_deref(), Some("Device login cookies"));
+        assert_ne!(d.itself().name.as_deref(), Some("Device login cookies"));
     }
     let activity = docs
         .iter()
-        .find(|d| d.rows[0].name.as_deref() == Some("Account activity"));
+        .find(|d| d.itself().name.as_deref() == Some("Account activity"));
     let body = activity
         .expect("the other files of the folder have pages")
-        .body();
+        .page
+        .as_str();
     assert!(
         body.contains("| Datr cookie | kept in the raw store, not shown here |"),
         "{body}"

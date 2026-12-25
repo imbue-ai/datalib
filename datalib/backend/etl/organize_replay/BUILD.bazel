@@ -39,6 +39,7 @@ rust_binary(
         "//datalib/backend/etl/providers/claude_render:datalib_etl_claude_render",
         "//datalib/backend/etl/providers/codex_render:datalib_etl_codex_render",
         "//datalib/backend/etl/providers/discord_render:datalib_etl_discord_render",
+        "//datalib/backend/etl/providers/facebook_render:datalib_etl_facebook_render",
         "//datalib/backend/etl/providers/granola_render:datalib_etl_granola_render",
         "//datalib/backend/etl/providers/signal_render:datalib_etl_signal_render",
         "//datalib/backend/etl/providers/slack_render:datalib_etl_slack_render",

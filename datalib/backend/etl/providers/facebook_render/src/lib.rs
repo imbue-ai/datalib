@@ -1,15 +1,19 @@
 //! The render half of the `facebook` provider: raw store -> markdown
 //! and `datalib_nodes`. The ingest half is [`datalib_etl_facebook`].
 
-pub mod activity;
-pub mod albums;
-pub mod common;
-pub mod edits;
+mod activity;
+mod albums;
+mod common;
+mod edits;
 mod facts;
-pub mod friends;
+mod friends;
 pub mod ids;
 pub mod kinds;
-pub mod messenger;
-pub mod pages;
-pub mod posts;
+mod messenger;
+pub mod organize;
+mod owner;
+mod pages;
+mod places;
+mod posts;
 pub mod processor;
+pub mod raw;
