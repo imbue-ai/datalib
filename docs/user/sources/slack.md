@@ -36,9 +36,11 @@ public and private, over the whole history. The options in `api`:
   and their pictures; off, a message shows one as its `:name:`, and
   what an earlier sync downloaded stays.
 - `refresh_window_days` (30 unless set; `0` turns it off) and
-  `refresh_every_minutes` (60 unless set; `0` is every sync): re-read
-  that many trailing days of each conversation, at most that often, for
-  edits, reactions and deletions. It never narrows what a sync fetches;
+  `refresh_every_minutes` (1380, which is 23 hours, unless set; `0` is
+  every sync): re-read that many trailing days of each conversation, at
+  most that often, for edits, reactions and deletions. Lower it to see
+  those sooner, at the cost of at least one more request per
+  conversation each time. It never narrows what a sync fetches;
   `since` does.
 - `list_every_hours` (6 unless set; `0` is every sync): how often the
   user list, the bookmarks and the custom emoji list are read again.
@@ -81,10 +83,10 @@ public and private, over the whole history. The options in `api`:
   `client.counts`. Nothing changes it but mirroring fewer channels, or
   `scope = "involves_me"`.
 - **The refresh window re-reads the last 30 days of every mirrored
-  conversation once an hour, so a wide scope costs requests every hour.**
-  Cause: Datalib's implementation; Slack has no "what changed" call.
-  `refresh_window_days` and `refresh_every_minutes` set the size and
-  how often.
+  conversation about once a day, so with a wide scope one sync a day
+  takes much longer than the rest.** Cause: Datalib's implementation;
+  Slack has no "what changed" call. `refresh_window_days` and
+  `refresh_every_minutes` set the size and how often.
 - **An edit or a new reaction on a reply in a thread is not seen until
   someone posts a new reply in that thread.** Cause: the API, plus
   Datalib's implementation. `conversations.history` lists only a
@@ -98,7 +100,7 @@ public and private, over the whole history. The options in `api`:
   is listed in the channel's history, so its edits are seen inside the
   refresh window. Nothing else changes it.
 - **An edit or a new reaction on a top-level message is seen only if the
-  message was posted within the last 30 days, and up to an hour late.**
+  message was posted within the last 30 days, and up to a day late.**
   Cause: Datalib's implementation (the refresh window). The window is
   counted back from the sync's own time by when the message was posted,
   not when it was edited. Older top-level messages are read again only
@@ -143,8 +145,9 @@ public and private, over the whole history. The options in `api`:
   with Slack's `search.messages`, which Datalib asks only for replies
   posted more than 30 minutes before the sync (Slack indexes a reply a
   little after it is posted). A token that may not search gets a
-  `listing:search.messages` problem, and then new replies to roots
-  older than the refresh window are not found at all.
+  `listing:search.messages` problem, and then a new reply to a root
+  inside the refresh window is found only when the window is re-read
+  (`refresh_every_minutes`), and one to an older root not at all.
 - **Nothing older than `since` is read.** Cause: Datalib's
   implementation. Unset, `since` is the whole history, and a first sync
   of a big workspace then takes hours. Moving `since` earlier later reads
