@@ -7,7 +7,7 @@ use datalib_blob_store::ref_address;
 use datalib_etl::remote_media::{self, Text};
 use datalib_etl_email::ingest::schema_raw::REMOTE_MEDIA;
 use datalib_etl_render::blocks::{self, Block};
-use datalib_etl_render::html::{code_span_parts, md_code_block};
+use datalib_etl_render::html::md_code_block;
 use datalib_etl_render::words::of_markdown;
 use datalib_schema::problems::Problem;
 
@@ -216,75 +216,14 @@ pub fn folded(quoted: &[Said]) -> Option<Block> {
 }
 
 /// An HTML body as markdown, its text reading as the sender wrote it.
-/// Three of htmd's outputs need help: a link around blocks (see
-/// [`link_on_one_line`]); a `<pre>` with no `<code>` comes out
-/// as its decoded text, so a `&lt;div&gt;` in it became a tag, and text
-/// holding `&amp;lt;` comes out as `&lt;`, which markdown reads as `<`.
+/// htmd leaves a `<pre>` with no `<code>` as its decoded text, so a
+/// `&lt;div&gt;` in it became a tag; its `bare_pre_as_code_block` still
+/// does inside a `<b>` or a table cell.
 pub fn html_markdown(html: &str) -> Result<String, datalib_etl_chat_common::html::TooDeep> {
-    let converter = htmd::HtmlToMarkdown::builder()
+    let builder = htmd::HtmlToMarkdown::builder()
         .skip_tags(vec!["script", "style", "head"])
-        .add_handler(vec!["pre"], pre_as_code_block)
-        .add_handler(vec!["a"], link_on_one_line)
-        .build();
-    let md = datalib_etl_chat_common::html::markdown(&converter, html)?;
-    Ok(entity_ampersands_escaped(&md))
-}
-
-thread_local! {
-    /// Whether the `<a>` being walked has written a link inside it.
-    static LINK_INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// A mail's button is often a table or paragraphs inside an `<a>`, some
-/// inside a tracking `<a>` too. htmd writes such a link across several
-/// lines, and markdown ends a link's text at a blank line, so the page
-/// showed the brackets and both addresses. A link around another link
-/// gives way to it; a link around blocks is written on one line.
-fn link_on_one_line(
-    handlers: &dyn htmd::element_handler::Handlers,
-    element: htmd::Element,
-) -> Option<htmd::element_handler::HandlerResult> {
-    let is_link = element.attrs.iter().any(|a| &*a.name.local == "href");
-    let outer = LINK_INSIDE.replace(false);
-    let children = handlers.walk_children(element.node);
-    let wraps_a_link = LINK_INSIDE.get();
-    LINK_INSIDE.set(outer || wraps_a_link || is_link);
-    if wraps_a_link {
-        return Some(children);
-    }
-    let mut link = handlers.fallback(element)?;
-    let body = link.content.trim();
-    if body.contains('\n') {
-        let start = link.content.len() - link.content.trim_start().len();
-        let on_one_line = newline_runs_as_spaces(body);
-        link.content = format!(
-            "{}{on_one_line}{}",
-            &link.content[..start],
-            &link.content[start + body.len()..]
-        );
-    }
-    Some(link)
-}
-
-/// Each run of whitespace holding a line break as one space.
-fn newline_runs_as_spaces(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut run = String::new();
-    for c in text.chars() {
-        if c.is_whitespace() {
-            run.push(c);
-            continue;
-        }
-        if run.contains('\n') {
-            out.push(' ');
-        } else {
-            out.push_str(&run);
-        }
-        run.clear();
-        out.push(c);
-    }
-    out.push_str(&run);
-    out
+        .add_handler(vec!["pre"], pre_as_code_block);
+    datalib_etl_chat_common::html::markdown(builder, html)
 }
 
 /// A `<pre>` as a code block. One holding a `<code>` already comes out
@@ -293,9 +232,13 @@ fn newline_runs_as_spaces(text: &str) -> String {
 /// show it.
 fn pre_as_code_block(
     handlers: &dyn htmd::element_handler::Handlers,
-    element: htmd::Element,
+    element: &htmd::Element,
 ) -> Option<htmd::element_handler::HandlerResult> {
-    let inner = handlers.walk_children(element.node).content;
+    let literal = htmd::element_handler::Context {
+        literal: true,
+        ..element.context
+    };
+    let inner = handlers.walk_children_content(element.node, literal);
     let inner = inner.trim_matches('\n');
     if inner.starts_with("```") || inner.starts_with("~~~") {
         return Some(format!("\n\n{inner}\n\n").into());
@@ -305,57 +248,6 @@ fn pre_as_code_block(
         .filter(|t| t.starts_with(['`', '~']))
         .unwrap_or(inner);
     Some(format!("\n\n{}\n\n", md_code_block("", text)).into())
-}
-
-/// htmd writes no character reference of its own, so one in its output
-/// outside code is text the sender wrote (`&amp;lt;` in the HTML). Its
-/// `&` is escaped, or markdown would read the reference as the character.
-fn entity_ampersands_escaped(md: &str) -> String {
-    let mut out = String::with_capacity(md.len());
-    let mut fence: Option<(char, usize)> = None;
-    for line in md.split_inclusive('\n') {
-        let trimmed = line.trim();
-        let marker = ['`', '~']
-            .into_iter()
-            .map(|c| (c, trimmed.chars().take_while(|&x| x == c).count()))
-            .find(|&(_, n)| n >= 3);
-        match (fence, marker) {
-            (Some((c, n)), Some((m, k))) if m == c && k >= n && trimmed.len() == k => {
-                fence = None;
-                out.push_str(line);
-            }
-            (Some(_), _) => out.push_str(line),
-            (None, Some(open)) => {
-                fence = Some(open);
-                out.push_str(line);
-            }
-            (None, None) => {
-                for (part, is_code) in code_span_parts(line) {
-                    if is_code {
-                        out.push_str(part);
-                    } else {
-                        push_entity_ampersands_escaped(&mut out, part);
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-fn push_entity_ampersands_escaped(out: &mut String, text: &str) {
-    let mut rest = text;
-    while let Some(at) = rest.find('&') {
-        out.push_str(&rest[..at]);
-        let after = &rest[at + 1..];
-        let name_len = after
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
-            .unwrap_or(after.len());
-        let is_reference = name_len > 0 && after[name_len..].starts_with(';');
-        out.push_str(if is_reference { "&amp;" } else { "&" });
-        rest = after;
-    }
-    out.push_str(rest);
 }
 
 fn rewrite_cid_srcs(html: &str, linked: &HashMap<&str, String>) -> String {
@@ -504,7 +396,7 @@ mod tests {
                 "<p>See <a href=\"https://e.invalid/a\" title=\"A\">the  <b>log</b></a>.</p>"
             ),
             "See [the **log**](https://e.invalid/a \"A\").",
-            "a link on one line is htmd's"
+            "a link on one line"
         );
         assert_eq!(
             markdown_of("<a name=\"top\"><p>Top</p></a>"),
@@ -523,7 +415,7 @@ mod tests {
         );
         assert_eq!(
             markdown_of("<p>Type &amp;lt; or &amp;#60; for it. Tea &amp; biscuits.</p>"),
-            "Type &amp;lt; or &amp;#60; for it. Tea & biscuits."
+            "Type \\&lt; or \\&#60; for it. Tea & biscuits."
         );
         assert_eq!(
             markdown_of("<p><code>&amp;lt;</code></p>"),

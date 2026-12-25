@@ -24,7 +24,7 @@ use crate::raw::Record;
 use crate::{ids, kinds};
 
 /// Bump when what this crate writes for a row changes.
-pub const RENDER_VERSION: u32 = 25;
+pub const RENDER_VERSION: u32 = 26;
 
 /// What a product's own node is labelled with.
 pub const SOURCE_LABEL: &str = "Google Takeout";
@@ -376,10 +376,8 @@ pub fn marked_link(mark: &str, url: &str, title: &str) -> Block {
 /// are left to the attachments that carry them. HTML nested too deep to
 /// convert is left out, and said in `problems`.
 pub fn html(html: &str, problems: &mut Vec<Problem>) -> Vec<Block> {
-    let converter = htmd::HtmlToMarkdown::builder()
-        .skip_tags(vec!["script", "style", "img"])
-        .build();
-    match datalib_etl_chat_common::html::markdown(&converter, html) {
+    let builder = htmd::HtmlToMarkdown::builder().skip_tags(vec!["script", "style", "img"]);
+    match datalib_etl_chat_common::html::markdown(builder, html) {
         Ok(md) => blocks::markdown(md.trim()),
         Err(too_deep) => {
             problems.push(Problem::lossy_explained(

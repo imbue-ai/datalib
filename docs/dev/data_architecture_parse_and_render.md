@@ -613,9 +613,10 @@ How the step gets there (`datalib_step/lib/src/render_diff.rs`):
   added row only the pass at `to`. Each pass is handed an empty stale set,
   so the provider's forward scan alone decides.
 - **A source organized node by node gives only the nodes that changed.**
-  For Discord a chat in a diff holds its own node and the messages added,
-  removed or changed, without the messages around them, and its count and
-  dates are of those. Each side is built in a store of its own, which is
+  A chat in a diff holds its own node and the messages added, removed or
+  changed, without the messages around them, and its count and dates are
+  of those. Someone whose card did not change is named by their handle's
+  id in the stored page. Each side is built in a store of its own, which is
   thrown away.
   **A diff of a calendar is incomplete for the same reason**: an event
   whose series, changed occurrences or Calendly guests are in other rows

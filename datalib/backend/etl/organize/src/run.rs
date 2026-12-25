@@ -365,7 +365,7 @@ impl Run<'_> {
         let mut guard = store.write_lock().acquire().await?;
         let marked = sql!(
             "etl.organize.clear_owed_sweep",
-            "DELETE FROM organize_owed WHERE function = ?"
+            "DELETE FROM organize_owed INDEXED BY organize_owed_in_turn WHERE function = ?"
         )
         .query()
         .bind(store::SWEEP)

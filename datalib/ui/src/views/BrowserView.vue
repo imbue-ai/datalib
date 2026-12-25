@@ -45,6 +45,7 @@ import { TOPIC_LIBRARY_REVEAL, type CardCtx, type HostCommands } from "@/cards/t
 import { decodeColumns } from "@/router/columns";
 import { registerSurface } from "@/surface";
 import { pushToast } from "@/toasts";
+import { hasIndex } from "@/indexApplet";
 import { isMainWindow } from "@/views/mainWindow";
 import {
   activeTab,
@@ -306,8 +307,9 @@ function cardTypeOf(source: string): string {
 const nodeTitles = reactive(new Map<string, string>());
 const nodeAsked = new Set<string>();
 watch(
-  cards,
-  (live) => {
+  [cards, hasIndex],
+  ([live, asks]) => {
+    if (!asks) return;
     for (const { source } of live.values()) {
       if (nodeAsked.has(source)) continue;
       nodeAsked.add(source);
@@ -471,6 +473,10 @@ function toggleSidebar() {
 }
 
 function locate(name: string) {
+  if (!hasIndex.value) {
+    pushToast("There is no Library tree to show that in: this library is not indexed.", "info");
+    return;
+  }
   if (!b.value.sidebarShown) set({ ...b.value, sidebarShown: true });
   bus.publish(TOPIC_LIBRARY_REVEAL, { name });
 }
@@ -517,7 +523,7 @@ function onKey(e: KeyboardEvent) {
   if (key === "[") return act(() => set(go(b.value, tab.value.id, -1)));
   if (key === "]") return act(() => set(go(b.value, tab.value.id, 1)));
   if (key === "l") return act(() => headers.get(inUse.value)?.editAddress());
-  if (key === "b") return act(toggleSidebar);
+  if (key === "b" && hasIndex.value) return act(toggleSidebar);
   const n = Number(key);
   if (n >= 1 && n <= 9) {
     const to = n === 9 ? b.value.tabs.at(-1) : b.value.tabs[n - 1];
@@ -569,6 +575,7 @@ const canForward = computed(() => tab.value.at < tab.value.steps.length - 1);
   <div v-if="ready" class="br" :data-testid="'browser'">
     <nav class="br-tabs" role="tablist" aria-label="Tabs">
       <button
+        v-if="hasIndex"
         class="br-icon"
         :aria-pressed="b.sidebarShown"
         title="Show or hide the sidebar (⌘B)"
@@ -625,12 +632,19 @@ const canForward = computed(() => tab.value.at < tab.value.steps.length - 1);
     </nav>
 
     <div class="br-body">
-      <aside v-show="b.sidebarShown" class="br-sidebar" :style="{ width: `${b.sidebarWidth}px` }">
+      <!-- The Library tree is the index's to answer: no index, no sidebar. -->
+      <aside
+        v-if="hasIndex"
+        v-show="b.sidebarShown"
+        class="br-sidebar"
+        :style="{ width: `${b.sidebarWidth}px` }"
+      >
         <div class="br-tree">
           <ShadowCard :source="b.tree.source" :ctx="ctxFor(b.tree)" />
         </div>
       </aside>
       <div
+        v-if="hasIndex"
         v-show="b.sidebarShown"
         class="br-resize"
         role="separator"

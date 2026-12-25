@@ -6,6 +6,7 @@
 use std::sync::LazyLock;
 
 use datalib_etl_render::message::chip_link;
+use datalib_etl_render::words::of_markdown;
 use datalib_handle::Handle;
 use regex::{Captures, Regex};
 
@@ -22,7 +23,7 @@ pub fn mention_chips(markdown: &mut String) -> Vec<Handle> {
             let Some(handle) = Handle::email(&caps[2]) else {
                 return caps[0].to_string();
             };
-            let chip = chip_link(&caps[1], &handle);
+            let chip = chip_link(&of_markdown(&caps[1]).text, &handle);
             if !mentioned.contains(&handle) {
                 mentioned.push(handle);
             }
@@ -69,6 +70,19 @@ mod tests {
              [+Deanna](mailto:troi@enterprise.example \"+Deanna <troi@enterprise.example>\") and \
              [@Will](mailto:riker@enterprise.example \"@Will <riker@enterprise.example>\"); write to \
              [sickbay](mailto:crusher@enterprise.example)."
+        );
+    }
+
+    /// The label is markdown already: escaped a second time, `Q&A` showed
+    /// as `Q\\&A`.
+    #[test]
+    fn a_mention_is_named_as_the_sender_wrote_it() {
+        let html = "<a href=\"mailto:qa@enterprise.example\">@Q&amp;A_team</a>";
+        let mut markdown = crate::body::html_markdown(html).unwrap();
+        mention_chips(&mut markdown);
+        assert_eq!(
+            of_markdown(&markdown).text,
+            "@Q&A_team <qa@enterprise.example>"
         );
     }
 

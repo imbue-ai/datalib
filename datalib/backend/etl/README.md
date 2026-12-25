@@ -218,7 +218,9 @@ last time the index ran: a problem a download finds is counted once its
 render, and then the index, have read it. A mute is a commit to a store
 under `datalib_curated/`, which the app's watch reports as `curated`;
 that, and the index moving, make the counts and every open search read
-again.
+again. A config that runs no index applet shows no count: a source's
+status and its log say how its sync went, and what one record could not
+be fetched for is in its raw store's `problems` table.
 
 What is no problem is in neither. A step's process that failed and was
 started again in the same run is a grey number beside them, counted from

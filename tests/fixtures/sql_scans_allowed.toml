@@ -101,6 +101,11 @@ why = "Read by the Photos render's scan of what changed (apple_photos_render.lis
 
 [[index_unread]]
 store = "\\*/ingest/entities\\.doltlite_db"
+index = "calendly_events_by_calendar"
+why = "Read when an account no longer has a calendar (calendar.delete_events_of_calendar), which the fixture's never loses."
+
+[[index_unread]]
+store = "\\*/ingest/entities\\.doltlite_db"
 index = "thread_members_by_thread"
 why = "Read by the Gmail API download's thread counts (email.listed.*), which the fixture does not run: its email is an mbox."
 
@@ -763,11 +768,6 @@ why = "A render reads this table whole, payloads included, on every pass and the
 statement = "/* sql:gitlab.load_merge_requests */ SELECT id, project_full_path, mr_iid, json(payload) AS payload FROM merge_requests WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.read_marks.list_marks */ SELECT id, read_through, read FROM read_marks"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:github.load_pull_request_children */ SELECT id, repo_full_name, pr_number, json(payload) AS payload FROM issue_comments WHERE payload IS NOT NULL ORDER BY id"
@@ -1510,6 +1510,16 @@ why = "One row per signed-in account."
 statement = "/* sql:etl.organize.read_rows[accounts] */ SELECT CAST(\"id\" AS TEXT), CAST(\"method\" AS TEXT), CAST(\"server_url\" AS TEXT), CAST(\"principal_href\" AS TEXT), CAST(\"login\" AS TEXT) FROM \"accounts\""
 files = ["*/ingest/entities.doltlite_db"]
 why = "One row per signed-in account."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[organize_kept_mailboxes] */ SELECT CAST(\"mailbox\" AS TEXT), CAST(\"path\" AS TEXT) FROM \"organize_kept_mailboxes\""
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row per mailbox, read when a mailbox comes, goes or is renamed."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[workspaces] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"workspaces\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row per Slack workspace."
 
 [[scan]]
 statement = "/* sql:etl.organize.read_shape */ SELECT ddl FROM organize_shape LIMIT 1"

@@ -615,7 +615,8 @@ pub(crate) async fn write(
     wrote.problems_in = write_problems(conn, name, built, &bound).await?;
     sql!(
         "etl.organize.clear_owed",
-        "DELETE FROM organize_owed WHERE function = ? AND unit IN (SELECT value FROM json_each(?))"
+        "DELETE FROM organize_owed INDEXED BY organize_owed_by_unit \
+         WHERE function = ? AND unit IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(name)
