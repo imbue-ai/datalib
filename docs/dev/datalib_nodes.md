@@ -245,8 +245,16 @@ a clock that really was UTC, and lose that the clock is unknown.
 
 The name of whoever wrote the row, as the source showed it (the model's
 slug on an assistant's reply), and their identifier (`email:…`, `tel:…`,
-`slack:T/U`; [`contacts.md`](contacts.md)) where the source has one. Null
-where nobody wrote it: a heading, a device, a contact's card.
+`slack:T/U`; [`contacts.md`](contacts.md)) where the source has one. Both
+null where nobody wrote it: a heading, a device, a contact's card.
+
+**A name goes in `author` only where the record itself carries one**: an
+email's `From`, the name a webhook posted under. A Discord message has only
+its writer's id, so its `author` is null and the name is on the person's
+card, which a rename changes and no message. The grid reads it there, for
+showing, sorting and grouping alike (`read` on the column in
+`datalib_nodes.rs`): the row's own source's card first, then any other. Slack's
+and most other chats' rows still hold a name their render looked up.
 
 ### `email` and `phone`
 
@@ -384,7 +392,9 @@ one (`at_node.rs`).
 
 A producer hands the builder the node's whole text as plain words
 (`.words(…)`), and the builder keeps the first 240 characters of it on
-one line (`PREVIEW_CHARS`). The text itself is in its document's
+one line (`PREVIEW_CHARS`). Someone the record names by handle alone is
+`<datalib:handle/discord/1702>` there (`Handle::in_text`), which the grid
+shows as the name on their card. The text itself is in its document's
 `sections`, which is what free text searches. A diff names `text` among
 a node's changed columns when its piece of the document changed, so an
 edit past the preview is still a change.

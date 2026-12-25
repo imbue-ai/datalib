@@ -949,6 +949,12 @@ async fn quote(
     let started = std::time::Instant::now();
     let documents: Vec<String> = todo.iter().map(|hit| hit.document.clone()).collect();
     let kept_in = s.repo.document_stores(&documents).await.map_err(index)?;
+    let sources = kept_in.values().map(|kept| kept.source_id.as_str());
+    let names = s
+        .repo
+        .indexed_names(&sources.collect())
+        .await
+        .map_err(index)?;
     let quoter = Quoter::new(&parsed.free_text);
     let quoting = todo.len();
     let root = (*s.root).clone();
@@ -958,7 +964,7 @@ async fn quote(
             .map(|hit| (hit.document.clone(), hit.quote.clone()))
             .collect();
         // A store that will not read leaves the hits unquoted, not lost.
-        let texts = stored_text::quoted_texts(&root, &kept_in, &wanted).unwrap_or_else(|e| {
+        let texts = stored_text::quoted_texts(&root, &kept_in, names, &wanted).unwrap_or_else(|e| {
             tracing::warn!(error = %format!("{e:#}"), "could not read what a page quotes; quoting none");
             Default::default()
         });
@@ -2243,7 +2249,6 @@ mod tests {
             .unwrap_or_else(|| "enterprise".to_string());
         datalib_etl_render::grid_index::RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: row.uuid.clone(),
             source_id: source,
             render_unit_key: None,
@@ -2367,12 +2372,11 @@ mod tests {
         let uuid = "00000000-0000-4000-8000-0000000000d1";
         let class = || "msg msg--claude".to_string();
         let opening = "00000000-0000-4000-8000-0000000000a1";
-        let sections = vec![
+        let mut sections = vec![
             Section::says(
                 Some(opening),
                 datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
             ),
-            Section::fold_open("tool-group", "🛠 1 tool step"),
             Section::in_box(
                 "m1",
                 class(),
@@ -2380,13 +2384,13 @@ mod tests {
                     "Tea, Earl Grey 🫖 <div style=\"display:none\">\n\n",
                 ),
             ),
-            Section::fold_close(),
             Section::in_box(
                 "m2",
                 class(),
                 datalib_etl_render::blocks::markdown("Make it so.\n\n"),
             ),
         ];
+        datalib_etl_render::section::fold("tool-group", "🛠 1 tool step", &mut sections[1..2]);
         let body = Some(datalib_etl_render::section::join(&sections));
         let mut doc = own_document(
             document_row(uuid, "2026-01-01T00:00:00Z", "Chat")
@@ -2590,23 +2594,20 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        with_pieces(
-            &mut doc,
-            vec![
-                Section::says(
-                    Some("00000000-0000-4000-8000-0000000000a2"),
-                    datalib_etl_render::blocks::markdown(
-                        "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
-                    ),
+        let mut pieces = vec![
+            Section::says(
+                Some("00000000-0000-4000-8000-0000000000a2"),
+                datalib_etl_render::blocks::markdown(
+                    "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
                 ),
-                boxed("m1"),
-                Section::fold_open("tool-group", "🛠 2 tool steps"),
-                boxed("m2"),
-                boxed("m3"),
-                Section::fold_close(),
-                boxed("m4"),
-            ],
-        );
+            ),
+            boxed("m1"),
+            boxed("m2"),
+            boxed("m3"),
+            boxed("m4"),
+        ];
+        datalib_etl_render::section::fold("tool-group", "🛠 2 tool steps", &mut pieces[2..4]);
+        with_pieces(&mut doc, pieces);
         render_and_index(root, vec![doc]).await;
         let s = index_over(root).await;
         let ask = |params: DocumentParams| {
@@ -2744,7 +2745,9 @@ mod tests {
                 context: String::new(),
                 sections: sections
                     .iter()
-                    .map(|s| IndexSection {
+                    .enumerate()
+                    .map(|(i, s)| IndexSection {
+                        order_key: format!("{i:06}"),
                         parts: Vec::new(),
                         uuid: s.uuid.clone(),
                         text: s.md(),
@@ -2904,7 +2907,9 @@ mod tests {
                     .rows
                     .iter()
                     .filter(|r| !r.is_document)
-                    .map(|r| IndexSection {
+                    .enumerate()
+                    .map(|(i, r)| IndexSection {
+                        order_key: format!("{i:06}"),
                         parts: Vec::new(),
                         uuid: Some(r.uuid.clone()),
                         text: text.to_string(),
@@ -2913,6 +2918,7 @@ mod tests {
                     .collect();
                 let sections = if messages.is_empty() {
                     vec![IndexSection {
+                        order_key: "0".into(),
                         parts: Vec::new(),
                         uuid: None,
                         text: text.to_string(),

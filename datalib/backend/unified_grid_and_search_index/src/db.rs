@@ -9,6 +9,7 @@ use crate::terms_keys::{self, Cells, Handed, TermsKey, TermsValue};
 use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNodeColumn, INDEXES as DATALIB_NODES_INDEXES};
 use datalib_schema::search_terms::{SearchTermKind, FROM_THE_DOCUMENT};
+use datalib_search_index::without_symbols;
 
 /// Per-conversation header data read from `datalib_nodes`. The chat preview
 /// renders the markdown body verbatim and pulls the page header from here —
@@ -505,7 +506,7 @@ pub fn fts5_word(word: &str) -> String {
 
 /// `text` as an FTS5 phrase: its words in order, each whole.
 pub fn phrase(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "\"\""))
+    format!("\"{}\"", without_symbols(text).replace('"', "\"\""))
 }
 
 /// `term`'s words in order as an FTS5 query: a pull request unquoted, in
@@ -520,22 +521,19 @@ fn words_of<C>(term: &FilterTerm<C>) -> String {
 
 /// The row ids of the rows that say a text term's words themselves: a row a
 /// message is when its message holds them, a document's own row (whose uuid
-/// is its document's) when its title or any piece of it does. The index
-/// files the title with the first message's text, so a message is asked for
-/// its body alone. A row the search index does not hold holds no words.
+/// is its document's) when its title or any piece of it does. A row the
+/// search index does not hold holds no words.
 const SAYS_IT: &str = "SELECT said.row_id FROM search_fts f \
-     JOIN search_sections s ON s.section_id = f.rowid \
-     JOIN rows said ON said.uuid = s.uuid WHERE search_fts MATCH ? \
+     JOIN search_nodes n ON n.node_id = f.rowid \
+     JOIN rows said ON said.uuid = n.uuid WHERE search_fts MATCH ? \
      UNION SELECT said.row_id FROM search_fts f \
-     JOIN search_sections s ON s.section_id = f.rowid \
-     JOIN search_nodes n ON n.node_id = s.node_id \
+     JOIN search_nodes n ON n.node_id = f.rowid \
      JOIN search_documents d ON d.doc_id = n.doc_id \
      JOIN rows said ON said.uuid = d.document_uuid WHERE search_fts MATCH ?";
 
 /// The row ids of the documents whose title holds a text term's words.
 const TITLED: &str = "SELECT titled.row_id FROM search_fts f \
-     JOIN search_sections s ON s.section_id = f.rowid \
-     JOIN search_nodes n ON n.node_id = s.node_id \
+     JOIN search_nodes n ON n.node_id = f.rowid \
      JOIN search_documents d ON d.doc_id = n.doc_id \
      JOIN rows titled ON titled.uuid = d.document_uuid WHERE search_fts MATCH ?";
 

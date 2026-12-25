@@ -9,16 +9,19 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{Context, Result};
+use datalib_contacts::read::ContactsReader;
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
 use datalib_etl_render::grid_index::{
     build_grid_index_for, config_nodes, open_index, IndexProgress,
 };
+use datalib_search_index::Names;
 use datalib_step_protocol::ConfigEntries;
 use serde::Deserialize;
 
 use crate::events::{Emitter, OutputClaim};
 use crate::function::Function;
+use crate::search_index::Naming;
 use crate::source::StepEnv;
 
 /// The one tree this step writes, `unified_grid_and_search_index/unified_grid_and_search_index`, as the
@@ -44,6 +47,24 @@ pub struct Params {
     /// searched.
     #[serde(default)]
     pub not_searched: Vec<String>,
+    #[serde(default)]
+    pub resolve_names: ResolveNames,
+}
+
+/// The name a message is indexed and embedded under where its record names
+/// someone by handle alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolveNames {
+    /// None: words find what was said, `from:` finds who said it, and a
+    /// name that changes moves nothing here.
+    #[default]
+    Off,
+    /// The one on their card in that source. Words find them too, and a
+    /// name that changes files its source's documents again.
+    Source,
+    /// The one of the contact a person linked them to, else as `Source`.
+    Contact,
 }
 
 impl Params {
@@ -52,6 +73,22 @@ impl Params {
             return Ok(Params::default());
         }
         serde_json::from_value(params).context("read unified_grid_and_search_index's params")
+    }
+
+    async fn naming(&self, data_root: &Path) -> Result<Naming> {
+        Ok(match self.resolve_names {
+            ResolveNames::Off => Naming::Nobody,
+            ResolveNames::Source => Naming::BySource,
+            ResolveNames::Contact => {
+                let mut names = Names::default();
+                if let Some(contacts) = ContactsReader::open(data_root).await? {
+                    let named = contacts.names().await;
+                    contacts.close().await;
+                    names = named?.into_iter().collect();
+                }
+                Naming::ByContact(names)
+            }
+        })
     }
 
     /// `sources` less the ones kept out of search.
@@ -183,7 +220,6 @@ pub(crate) async fn run_with_config(
         // it is how many documents were pulled out of the per-source
         // stores at all, and on a steady-state run it should be 0.
         read = summary.documents_read,
-        loaded = summary.documents_loaded,
         removed = summary.documents_removed,
         rows = summary.rows_inserted,
         problem_groups_read = summary.problems.groups_read,
@@ -196,7 +232,6 @@ pub(crate) async fn run_with_config(
     // its own, so each is a gauge, and its name says which pass.
     for (name, n) in [
         ("last_pass_documents_read", summary.documents_read),
-        ("last_pass_documents_loaded", summary.documents_loaded),
         ("last_pass_documents_removed", summary.documents_removed),
         ("last_pass_rows_inserted", summary.rows_inserted),
         ("last_pass_search_terms_written", summary.terms_written),
@@ -231,6 +266,16 @@ pub(crate) async fn run_with_config(
     datalib_etl_render::grid_index::close_index(pool).await?;
 
     let searched = params.searched(&sources);
+    if params.resolve_names == ResolveNames::Contact {
+        let contacts = datalib_contacts::store_path(Path::new(""));
+        emitter
+            .will_read_file(data_root, &contacts)
+            .context("hash the contacts store")?;
+    }
+    let naming = params
+        .naming(data_root)
+        .await
+        .context("read the contacts' names, for `params.resolve_names`")?;
     if !stop.requested() && crate::search_index::empty_if_all_owed(data_root, &searched).await? {
         tracing::info!("another version drew every document; emptied the keyword index");
     }
@@ -247,20 +292,15 @@ pub(crate) async fn run_with_config(
         {
             continue;
         }
-        let done = crate::search_index::update_keywords(data_root, source, &progress, stop)
-            .await
-            .with_context(|| format!("keyword-index {source}"))?;
-        progress.metric(
-            "search_index_unsettled",
-            &[("source", source.as_str())],
-            done.left_for_next_pass as i64,
-        );
+        let done =
+            crate::search_index::update_keywords(data_root, source, &naming, &progress, stop)
+                .await
+                .with_context(|| format!("keyword-index {source}"))?;
         if done != crate::search_index::Done::default() {
             tracing::info!(
                 source = %source,
                 put = done.put,
                 removed = done.removed,
-                unsettled = done.left_for_next_pass,
                 "the source's keywords are done"
             );
         }
@@ -362,6 +402,7 @@ pub async fn version(data_root: &Path) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Default)]
@@ -375,6 +416,41 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    /// The setting as a config spells it, and the names each spelling asks
+    /// for: a contact's by any handle it holds.
+    #[tokio::test]
+    async fn the_config_says_whose_names_the_index_holds() {
+        let td = tempfile::tempdir().unwrap();
+        let said = |spelled: serde_json::Value| async {
+            let params: Params = serde_json::from_value(spelled)?;
+            params.naming(td.path()).await
+        };
+        assert!(matches!(said(json!({})).await, Ok(Naming::Nobody)));
+        let by = |spelled: &str| said(json!({ "resolve_names": spelled }));
+        assert!(matches!(by("off").await, Ok(Naming::Nobody)));
+        assert!(matches!(by("source").await, Ok(Naming::BySource)));
+        let refused = by("contacts").await.unwrap_err().to_string();
+        assert!(refused.contains("`contact`"), "{refused}");
+        // No contact was ever made: nobody is linked to one.
+        let Naming::ByContact(names) = by("contact").await.unwrap() else {
+            panic!("not by contact");
+        };
+        assert!(names.is_empty());
+
+        let path = datalib_contacts::store_path(td.path());
+        let contacts = datalib_contacts::Store::open(&path).await.unwrap();
+        let riker = datalib_handle::Handle::discord("1702").unwrap();
+        let made = contacts
+            .create("Will Riker", std::slice::from_ref(&riker))
+            .await;
+        made.unwrap();
+        contacts.close().await;
+        let Naming::ByContact(names) = by("contact").await.unwrap() else {
+            panic!("not by contact");
+        };
+        assert_eq!(names.get(riker.as_str()).unwrap(), "Will Riker");
     }
 
     /// Guards an upgrade whose sweep ran for half an hour under the status
@@ -421,5 +497,44 @@ mod tests {
             said[keywords + 1..],
             [REMOVING, SWEEPING, "0 documents in 2 searched sources"]
         );
+    }
+
+    /// The runner starts the step again for a contact only if it is told
+    /// the step reads them, and before there is any.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_step_says_it_reads_the_contacts_when_it_does() {
+        for (resolve_names, read) in [
+            (ResolveNames::Source, json!(null)),
+            (
+                ResolveNames::Contact,
+                json!({"datalib_curated/datalib_contacts/contacts.doltlite_db": null}),
+            ),
+        ] {
+            let td = tempfile::tempdir().unwrap();
+            let printed = Printed::default();
+            let env = StepEnv {
+                step: out_rel(),
+                group: datalib_core::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR.into(),
+                group_type: None,
+                diff_source_type: None,
+                function: Function::UnifiedGridAndSearchIndex,
+                inputs: Vec::new(),
+            };
+            let params = Params {
+                resolve_names,
+                ..Params::default()
+            };
+            let (emitter, stop) = (
+                Emitter::to_writer("test".into(), printed.clone()),
+                StopFlag::new(),
+            );
+            let run = run_with_config(td.path(), &env, &params, None, None, &emitter, &stop);
+            emitter.outcome(&run.await.unwrap(), None);
+            let printed = String::from_utf8(printed.0.lock().unwrap().clone()).unwrap();
+            let last: serde_json::Value =
+                serde_json::from_str(printed.lines().last().unwrap()).unwrap();
+            assert_eq!(last["event"], "outcome");
+            assert_eq!(last["read_files"], read);
+        }
     }
 }

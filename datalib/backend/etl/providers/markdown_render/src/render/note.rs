@@ -424,7 +424,6 @@ pub fn render_note(
 
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         render_unit_key: Some(note.id.clone()),

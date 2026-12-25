@@ -4,6 +4,7 @@
 //! the events are the ones the run store and the server read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use tokio::sync::watch;
@@ -808,7 +809,7 @@ impl Runner {
                 turned_off: off.keys().chain(wiping.keys()).copied().collect(),
             };
             let low = disk.look(&self.data_root, graph.disk_floor);
-            let mut facts = facts_of(graph, &state, &slots);
+            let mut facts = facts_of(graph, &state, &slots, &self.data_root);
             facts.low_disk = low.is_some();
             if let Some(pass) = &prepare {
                 for (f, waits) in facts.steps.iter_mut().zip(pass.waiting_on_prepare(graph)) {
@@ -1955,6 +1956,7 @@ impl Runner {
                 entry.succeeded = true;
                 entry.fingerprint = fingerprint.clone();
                 entry.needs_rerun = false;
+                entry.read_files = outcome.read_files;
                 Ended {
                     outcome: RunState::Succeeded,
                     failure: None,
@@ -2326,7 +2328,7 @@ fn shape_of(graph: &Graph, slots: &BTreeMap<String, usize>, retry: &RetryPolicy)
 
 /// The `LoopState`'s facts, with what only the loop's slots have laid over
 /// them.
-fn facts_of(graph: &Graph, state: &LoopState, slots: &Slots) -> Facts {
+fn facts_of(graph: &Graph, state: &LoopState, slots: &Slots, data_root: &Path) -> Facts {
     let recorded = |i: usize| state.steps.get(&graph.steps[i].id);
     let sinks: Vec<Option<String>> = (0..graph.steps.len())
         .map(|i| {
@@ -2366,6 +2368,8 @@ fn facts_of(graph: &Graph, state: &LoopState, slots: &Slots) -> Facts {
                 .and_then(|s| s.streams_output)
                 .unwrap_or(graph.steps[i].streams_output),
             needs_rerun: recorded(i).is_some_and(|s| s.needs_rerun),
+            read_file_moved: recorded(i)
+                .is_some_and(|s| datalib_step_protocol::any_moved(data_root, &s.read_files)),
             preparing: false,
         })
         .collect();
@@ -2609,6 +2613,71 @@ mod tests {
             );
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
+    }
+
+    /// A step names a file no step writes that it read. It runs again when
+    /// the file moves, once more when that was while it ran, and otherwise
+    /// is up to date.
+    #[tokio::test]
+    async fn a_step_runs_again_when_a_file_it_read_moves() {
+        const NOTES: &str = "app/notes";
+        let root = tempfile::tempdir().unwrap();
+        let notes = root.path().join(NOTES);
+        std::fs::create_dir(notes.parent().unwrap()).unwrap();
+        let runs = Arc::new(AtomicU32::new(0));
+        let edits_while_it_runs = Arc::new(AtomicBool::new(false));
+        let source = StepRun::in_process(|ctx: StepCtx| async move {
+            let output = datalib_step_graph::ArtifactPath::parse(&ctx.step_id).unwrap();
+            Ok(StepOutcome {
+                outputs: vec![crate::ArtifactState::versioned(&output, "v1")],
+                ..Default::default()
+            })
+        });
+        let reader = {
+            let (runs, edit, notes) = (runs.clone(), edits_while_it_runs.clone(), notes.clone());
+            StepRun::in_process(move |_| {
+                runs.fetch_add(1, Ordering::SeqCst);
+                let read = datalib_step_protocol::file_hash(&notes).unwrap();
+                if edit.swap(false, Ordering::SeqCst) {
+                    std::fs::write(&notes, "an edit as it runs").unwrap();
+                }
+                async move {
+                    Ok(StepOutcome {
+                        read_files: [(NOTES.into(), read)].into(),
+                        ..Default::default()
+                    })
+                }
+            })
+        };
+        let graph = Graph::build(vec![
+            StepSpec::new("a/raw", source),
+            StepSpec::new("b/index", reader).input("a/raw"),
+        ])
+        .unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        let ran = || async {
+            let before = runs.load(Ordering::SeqCst);
+            store.open_request(&["a/raw".into()], "cli").await.unwrap();
+            Runner::new(root.path())
+                .serve(&graph, &store)
+                .await
+                .unwrap();
+            runs.load(Ordering::SeqCst) - before
+        };
+
+        assert_eq!(ran().await, 1, "it had never run");
+        assert_eq!(ran().await, 0, "the file is still not there");
+        std::fs::write(&notes, "an edit").unwrap();
+        assert_eq!(ran().await, 1, "the file came to be");
+        assert_eq!(ran().await, 0);
+        edits_while_it_runs.store(true, Ordering::SeqCst);
+        std::fs::write(&notes, "another edit").unwrap();
+        assert_eq!(
+            ran().await,
+            2,
+            "the second is for the edit during the first"
+        );
+        assert_eq!(ran().await, 0);
     }
 
     /// A request another process writes to the store while the loop runs

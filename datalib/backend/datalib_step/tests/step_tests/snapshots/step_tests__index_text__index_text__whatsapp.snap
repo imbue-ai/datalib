@@ -145,7 +145,7 @@ Location: Starfleet Academy, Presidio, San Francisco
 --- chunk 4
 title: Data | text: Me — Sat 11 Apr 2364 00:27
 
-Voice call to Data, not answered
+Voice call to Data <+17015550102>, not answered
 
 
 --- chunk 5
@@ -218,25 +218,25 @@ holodeck-poker-night.jpg
 --- chunk 3
 title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00:18
 
-Missed voice call from William Riker
+Missed voice call from William Riker <+17015550101>
 
 
 --- chunk 4
 title: William Riker | text: Me — Sat 11 Apr 2364 00:19
 
-Video call to William Riker, 4:12
+Video call to William Riker <+17015550101>, 4:12
 
 
 --- chunk 5
 title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00:20
 
-William Riker deleted a message
+William Riker <+17015550101> deleted a message
 
 
 --- chunk 6
 title: William Riker | text: William Riker <+17015550101> — Sat 11 Apr 2364 00:26
 
-William Riker sent an album
+William Riker <+17015550101> sent an album
 
 
 === whatsapp 00000000-0000-8fd1-a5d1-576e1cc4df4e Worf

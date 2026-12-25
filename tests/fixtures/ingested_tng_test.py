@@ -1081,11 +1081,29 @@ class IngestedTngPipelineTest(unittest.TestCase):
             source = store.parent.parent.name
             if source in DIFF_GROUPS:
                 continue
+            # A source that is a list of `organize` functions keeps what
+            # each of their units read in a table of its own.
+            organized = self._query(
+                store, "SELECT name FROM sqlite_master WHERE name = 'organize_reads';"
+            )
+            # One of them may write only rows for a later one.
+            units, made = (
+                (
+                    (
+                        "SELECT DISTINCT fn || ' ' || unit AS k FROM organize_reads "
+                        "WHERE fn IN (SELECT fn FROM organize_nodes)"
+                    ),
+                    "organize_nodes n WHERE n.fn || ' ' || n.unit = k",
+                )
+                if organized
+                else (
+                    "SELECT DISTINCT render_unit_key AS k FROM render_inputs",
+                    "node_renders n WHERE n.render_unit_key = k",
+                )
+            )
             for line in self._query(
                 store,
-                "SELECT k || '|' || EXISTS (SELECT 1 FROM node_renders n "
-                "WHERE n.render_unit_key = k) "
-                "FROM (SELECT DISTINCT render_unit_key AS k FROM render_inputs);",
+                f"SELECT k || '|' || EXISTS (SELECT 1 FROM {made}) FROM ({units});",
             ):
                 unit, did = line.rsplit("|", 1)
                 key = (types[source], unit)
@@ -1583,6 +1601,17 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ),
             ["google-takeout", "sms-backup-restore"],
             "the sources whose rows show Picard's number, written as digits",
+        )
+        # A phone logs some outgoing calls as they were dialled, with no
+        # country code: a person all the same, of their own kind.
+        self.assertEqual(
+            self._query(
+                self._index_db,
+                "SELECT source_id || '|' || author_handle || '|' || author "
+                "FROM datalib_nodes WHERE author_handle LIKE 'tel_local:%';",
+            ),
+            ["sms-backup-restore|tel_local:2025550103|Deanna Troi"],
+            "the call to a number with no country code",
         )
         self.assertEqual(
             self._query(
@@ -2587,11 +2616,6 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # And the payoff: a steady-state run reads nothing out of those
         # stores at all.
         #
-        # `documents_read`, not `documents_loaded` — loaded was already
-        # 0 before the cursors existed, because the fingerprint compare
-        # happened *after* paying to read every document from every
-        # store. Asserting on it would pass either way and prove
-        # nothing.
         # Every pass, not one pass: since `render` streams, a producer
         # finishing can dispatch `unified_grid_and_search_index` before its siblings are done,
         # so a run has one pass per source whose version moved plus the

@@ -13,10 +13,12 @@ mod file;
 pub mod half;
 pub mod holdings;
 mod images;
+mod names;
 pub mod owed;
 pub mod prompt;
 pub mod read;
 mod store;
+mod symbols;
 pub mod text;
 pub mod vector_file;
 
@@ -24,12 +26,14 @@ pub use cache::InferenceCache;
 pub use chunked::{ChunkedDoc, FiledChunk, OwedChunk};
 pub use holdings::{holdings, Holding};
 pub use images::{FiledImage, PictureKey, OWN_PICTURE};
+pub use names::{names_of, Names, DDL as NAMES_DDL};
 pub use owed::{owed, Owed};
 pub use read::{
     Held, HeldChunk, HeldDoc, HeldPassage, Kept, KeptDocuments, MessageHit, Passage, Reader,
     WordsQuery,
 };
 pub use store::{Index, ReadAt, DDL as KEYWORD_DDL};
+pub use symbols::without_symbols;
 
 /// What every table of the index starts with. The index shares the grid
 /// index's file as one of its parts, and the grid index's writer knows its
@@ -110,8 +114,10 @@ impl IndexKey {
     /// (`State: open`) come from its front matter or its name, and every
     /// section's context names its title and where it sits (`Bridge`), so a
     /// pull request closed, a document renamed, or one moved, is drawn
-    /// again though its pieces did not change.
+    /// again though its pieces did not change; and by the names it is
+    /// drawn with, where there are any.
     pub fn drawn_now_of(
+        names: &Names,
         text_hash_blake3: &str,
         front: Option<&str>,
         name: Option<&str>,
@@ -131,6 +137,9 @@ impl IndexKey {
             }
             hash.update(place.kind.as_bytes());
         }
+        if let Some(names) = names.hash() {
+            hash.update(names.as_bytes());
+        }
         Self::drawn_now(hash.finalize().to_hex().to_string())
     }
 }
@@ -149,7 +158,7 @@ pub struct IndexDoc {
     /// What every chunk of it says first, as its title frames it: a
     /// page's facts line ([`text::head`]). The first chunk has it in its
     /// text already.
-    pub head: Option<String>,
+    pub head: Option<text::Head>,
     /// What every section is found by besides its own words
     /// ([`text::context`]): the keyword index's `context` column. It is
     /// in no prompt, so it moves no vector.
@@ -157,11 +166,24 @@ pub struct IndexDoc {
     pub sections: Vec<IndexSection>,
 }
 
+/// Those of a document's pieces that changed, for a document whose
+/// [`IndexDoc::frame`] did not.
+#[derive(Debug, Clone)]
+pub struct ChangedNodes {
+    /// The document, with the sections of the pieces that changed and no
+    /// others.
+    pub doc: IndexDoc,
+    /// The pieces that changed, by uuid, the ones that are gone included.
+    pub uuids: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub struct IndexSection {
     /// The message's `data-section-uuid`; `None` for text above the first
     /// message, or a document that has no messages.
     pub uuid: Option<String>,
+    /// Its place among the document's sections, which sort by it.
+    pub order_key: String,
     pub text: String,
     /// Where in `text` each heading of the top two levels starts, as its
     /// renderer or the reader of its markup said: a chunk may start there.
@@ -176,6 +198,7 @@ pub struct IndexSection {
 /// has no text at all: one empty section, so the title is still indexed.
 static ONE_EMPTY: [IndexSection; 1] = [IndexSection {
     uuid: None,
+    order_key: String::new(),
     text: String::new(),
     parts: Vec::new(),
     lead: None,
@@ -198,10 +221,9 @@ pub struct IndexNode<'a> {
 }
 
 impl IndexNode<'_> {
-    /// blake3 of everything its keyword rows and its chunks' prompts are
-    /// made from, as hex: its sections, where it sits in its document, the
-    /// document's title, head and context, and the drawing. Equal hashes,
-    /// equal rows and prompts.
+    /// blake3 of everything its chunks' prompts are made from, as hex: its
+    /// sections, where it sits in its document, the document's title, head
+    /// and context, and the drawing. Equal hashes, equal prompts.
     pub fn hash(&self) -> String {
         let mut hash = blake3::Hasher::new();
         let mut field = |bytes: &[u8]| {
@@ -243,10 +265,21 @@ impl IndexNode<'_> {
 }
 
 impl IndexDoc {
-    /// Whether its pieces are messages (items drawn with an envelope),
-    /// rather than the parts of one page.
-    pub fn is_conversation(&self) -> bool {
-        self.sections.iter().any(|s| s.lead.is_some())
+    /// blake3 of what every one of its keyword rows is made from beside
+    /// its own piece, as hex. While it stands, a piece that changed is
+    /// filed again alone.
+    pub fn frame(&self) -> String {
+        let (line, on) = match &self.head {
+            Some(head) => (head.line.as_str(), head.on.as_deref()),
+            None => ("", None),
+        };
+        let mut hash = blake3::Hasher::new();
+        hash.update(&self.key.text_version.to_le_bytes());
+        for part in [&self.title, &self.context, line, on.unwrap_or_default()] {
+            hash.update(&(part.len() as u64).to_le_bytes());
+            hash.update(part.as_bytes());
+        }
+        hash.finalize().to_hex().to_string()
     }
 
     /// Its nodes in order ([`IndexNode`]). A node starts at each item with
@@ -276,7 +309,7 @@ impl IndexDoc {
         }
         let frame = chunk::Frame {
             title: &self.title,
-            head: self.head.as_deref(),
+            head: self.head.as_ref().map(|h| h.line.as_str()),
             opens: false,
             crowded: false,
         };
@@ -321,6 +354,7 @@ mod tests {
 
     fn section(uuid: Option<&str>, text: &str, lead: Option<&str>) -> IndexSection {
         IndexSection {
+            order_key: String::new(),
             parts: Vec::new(),
             uuid: uuid.map(str::to_string),
             text: text.to_string(),
@@ -334,7 +368,10 @@ mod tests {
             document_uuid: "d".into(),
             key: IndexKey::drawn_now("h"),
             title: "Warp core".into(),
-            head: head.map(str::to_string),
+            head: head.map(|line| text::Head {
+                line: line.into(),
+                on: Some("d".into()),
+            }),
             context: "Warp core\nEngineering".into(),
             sections,
         }
@@ -415,7 +452,7 @@ mod tests {
                 doc.sections.clone()
             };
             let whole = chunk::prompted(
-                Frame::whole(&doc.title, doc.head.as_deref()),
+                Frame::whole(&doc.title, doc.head.as_ref().map(|h| h.line.as_str())),
                 &sections,
                 &four_bytes_a_token,
             )

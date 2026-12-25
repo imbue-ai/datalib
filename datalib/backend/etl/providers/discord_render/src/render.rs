@@ -1,27 +1,17 @@
-//! A Discord conversation as the shared chat model: one document per
-//! channel, thread, forum post or direct message.
+//! A Discord message, and the conversation it is in, as the shared chat
+//! model: one document per channel, thread, forum post or direct message.
 
-use std::collections::{BTreeMap, HashMap};
-
-use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact, Photo};
-use datalib_etl::blob_cas::BlobBundle;
-use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedDoc, NormalizedReaction, UpstreamRef,
+    NormalizedReaction, UpstreamRef,
 };
-use datalib_etl_chat_common::{render_paged, FileKey, Page, PageEnd, PagedChats};
+use datalib_etl_chat_common::FileKey;
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
 use datalib_etl_discord::ingest::db::files_of;
-use datalib_etl_discord::ingest::schema_raw::{
-    is_webhook, DiscordAttachmentRow, CHANNELS, GUILDS, MESSAGES, ROLES, USERS,
-};
+use datalib_etl_discord::ingest::schema_raw::{is_webhook, DiscordAttachmentRow};
 use datalib_etl_render::blocks::{self, Block, Inline};
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::{Inputs, Lookup};
-use datalib_etl_render::pages::{PageSize, RenderUnitPages};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::problems::{Problem, Reason};
@@ -30,16 +20,12 @@ use serde_json::Value;
 
 use crate::embeds;
 use crate::ids;
-use crate::markdown::{mentioned, read, Labels};
-use crate::store::{Channel, Conversation, Message, Shared, Store};
+use crate::markdown::{mentioned, read};
+use crate::raw::{said as text, Channel, Message, Names, User};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 6;
-
-/// Conversations read at once: a busy channel is a great many messages,
-/// so far fewer than the shared page of render units.
-const CONVERSATIONS_PER_PAGE: usize = 20;
+pub const RENDER_VERSION: u32 = 10;
 
 /// How much of the message a reply answers is quoted above it.
 const REPLY_QUOTE_MAX: usize = 120;
@@ -61,71 +47,6 @@ pub fn profile() -> RenderProfile {
     }
 }
 
-/// Renders every conversation `store` hands out, a page at a time;
-/// `on_page` is called with how each page ended before the next is read.
-pub fn render_store(
-    store: &Store,
-    source_id: &str,
-    size: PageSize,
-    progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
-    on_page: &mut dyn FnMut(PageEnd) -> Result<()>,
-) -> Result<()> {
-    tracing::info!(
-        source = source_id,
-        conversations = store.conversations,
-        cold_start = store.render.is_none(),
-        "[render] discord dolt_diff scan"
-    );
-    let profile = profile();
-    let mut renderer = ChatRenderer::new(
-        &profile,
-        source_id,
-        &store.blob_step,
-        store.conversations,
-        progress,
-        on_doc_complete,
-    );
-    let pages = store.pages(size.render_units.min(CONVERSATIONS_PER_PAGE));
-    let chats = Chats { store, source_id };
-    render_paged(&chats, pages, size.bytes, &mut renderer, on_page).context("discord render")
-}
-
-struct Chats<'a> {
-    store: &'a Store,
-    source_id: &'a str,
-}
-
-impl PagedChats for Chats<'_> {
-    type Conversation = Conversation;
-
-    fn next_page(&self, pages: &mut RenderUnitPages) -> Result<Option<Page<Conversation>>> {
-        self.store.next_page(pages)
-    }
-
-    fn attachment_bytes(&self, c: &Conversation) -> u64 {
-        c.attachment_bytes()
-    }
-
-    fn load_blobs(&self, batch: &[&Conversation]) -> Result<Vec<Conversation>> {
-        self.store.load_blobs(batch)
-    }
-
-    fn chat(&self, c: &Conversation) -> NormalizedChat {
-        build_chat(&self.store.shared, c, self.source_id)
-    }
-
-    fn blobs<'c>(&self, c: &'c Conversation) -> &'c BlobBundle {
-        &c.blobs
-    }
-}
-
-fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-}
-
 fn link(guild: Option<&str>, channel: &str, message: Option<&str>) -> String {
     let guild = guild.unwrap_or("@me");
     match message {
@@ -134,45 +55,25 @@ fn link(guild: Option<&str>, channel: &str, message: Option<&str>) -> String {
     }
 }
 
-/// What building one conversation's messages looks up.
-struct Building<'a> {
-    source_id: &'a str,
-    shared: &'a Shared,
-    labels: Labels<'a>,
-    channel: Option<&'a Channel>,
-    channel_id: &'a str,
-    /// The conversation's messages by their ids: what a reply can quote.
-    held: HashMap<&'a str, &'a Message>,
-}
-
-fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedChat {
-    let channels = c.inputs.lookup(CHANNELS, &shared.channels);
-    let guilds = c.inputs.lookup(GUILDS, &shared.guilds);
-    let labels = Labels {
-        users: c.inputs.lookup(USERS, &shared.labels),
-        channels: c.inputs.lookup(CHANNELS, &shared.channel_names),
-        roles: c.inputs.lookup(ROLES, &shared.roles),
-    };
-    let channel = channels.get(&c.channel_id);
-    let guild_id = channel.and_then(|ch| ch.guild_id.as_deref());
-    let b = Building {
-        source_id,
-        shared,
-        labels,
-        channel,
-        channel_id: &c.channel_id,
-        held: c.messages.iter().map(|m| (m.id.as_str(), m)).collect(),
-    };
-    let named_after = match channel {
-        Some(ch) if ch.guild_id.is_none() && ch.name.is_none() => b.recipients(ch),
+/// A conversation, all but what is said in it.
+pub fn build_chat(source_id: &str, names: Names<'_>, channel_id: &str) -> NormalizedChat {
+    let channel = names.channel(channel_id);
+    let named_after = match &channel {
+        Some(ch) if ch.guild_id.is_none() && ch.name.is_none() => recipients(names, ch),
         _ => Vec::new(),
     };
-    let display = b.display(&named_after);
-    let conversation = ids::conversation(source_id, &c.channel_id);
+    let display = display(channel.as_ref(), channel_id, &named_after);
+    let conversation = ids::conversation(source_id, channel_id);
+    let containers = place_of(names, channel_id).map(|p| {
+        let server = server_node(source_id, &p.guild_id, names.guild(&p.guild_id));
+        let channel = channel_node(source_id, &p.channel.id, &p.guild_id, p.channel.name);
+        vec![server, channel]
+    });
+    let guild = channel.as_ref().and_then(|c| c.guild_id.as_deref());
     NormalizedChat {
         named_after,
-        id: c.channel_id.clone(),
-        containers: containers_of(source_id, channels, guilds, &c.channel_id),
+        id: channel_id.to_string(),
+        containers: containers.unwrap_or_default(),
         filed_under: Vec::new(),
         kind: None,
         chat_uuid: conversation.uuid.clone(),
@@ -180,122 +81,112 @@ fn build_chat(shared: &Shared, c: &Conversation, source_id: &str) -> NormalizedC
         title: None,
         author: None,
         external_id: Some(conversation.natural_key),
-        source_url: Some(link(guild_id, &c.channel_id, None)),
+        source_url: Some(link(guild, channel_id, None)),
         upstream_account: None,
-        render_units: vec![NormalizedDoc {
-            orphan_reactions: Vec::new(),
-            document_uuid: conversation.uuid,
-            source_ref: None,
-            items: c.messages.iter().map(|m| b.item(m)).collect(),
-        }],
-        // Each user's profile is their card under `People`
-        // ([`directory`]), not a copy in every conversation.
+        render_units: Vec::new(),
+        // Each user's profile is their card under `People` ([`card`]), not
+        // a copy in every conversation.
         account_handles: Vec::new(),
-        inputs: c.inputs.declared(),
+        inputs: Vec::new(),
     }
 }
 
-/// The server, then the channel: both places a person browses. A thread
-/// is in its channel. A direct message is in neither. Each is emitted
-/// once ([`containers`]), and a conversation only says where it sits.
-fn containers_of(
-    source_id: &str,
-    channels: Lookup<'_, BTreeMap<String, Channel>>,
-    guilds: Lookup<'_, BTreeMap<String, String>>,
-    channel_id: &str,
-) -> Vec<DataNodeRow> {
-    let channel = channels.get(channel_id);
-    let parent = channel
-        .and_then(|ch| ch.parent_id.as_deref())
-        .and_then(|id| channels.get(id));
-    let place = match (channel, parent) {
-        (Some(ch), Some(parent)) if ch.is_thread => Some(parent),
-        _ => channel,
-    };
-    let guild_id = channel.and_then(|ch| ch.guild_id.as_deref());
-    let (Some(guild_id), Some(channel)) = (guild_id, place) else {
-        return Vec::new();
-    };
-    let server = ids::server(source_id, guild_id);
-    let place = ids::channel(source_id, &channel.id);
-    let name = channel.name.clone();
-    let server = DataNodeRow::new(server.uuid, source_id, crate::kinds::DISCORD_SERVER)
-        .named(guilds.get(guild_id).cloned())
-        .upstream(server.entity_kind, server.natural_key, None)
-        .place();
-    let channel = DataNodeRow::new(place.uuid, source_id, crate::kinds::DISCORD_CHANNEL)
-        .named(name)
-        .upstream(place.entity_kind, place.natural_key, None)
-        .place()
-        .under(&Lineage::top().below(&server));
-    vec![server, channel]
+fn recipients(names: Names<'_>, channel: &Channel) -> Vec<NamedPerson> {
+    let named = channel.recipients.iter().map(|id| NamedPerson {
+        shown: label(names, id),
+        handle: Handle::discord(id),
+    });
+    named.collect()
 }
 
-/// The render unit every server and channel is emitted under. Which
-/// channels hold a message comes from `messages`, so a change to any of
-/// these names it.
-pub const CONTAINERS_RENDER_UNIT: &str = "servers and channels";
-pub const CONTAINERS_READ: &[&str] = &[CHANNELS, GUILDS, MESSAGES];
-
-/// Each server and channel a held conversation is in (`held`, by channel
-/// id), each once. A channel the store holds no message of is left out,
-/// as a server none of whose channels it holds is.
-pub fn containers(source_id: &str, shared: &Shared, held: &[String]) -> Vec<DataNodeRow> {
-    let inputs = Inputs::default();
-    let channels = inputs.lookup(CHANNELS, &shared.channels);
-    let guilds = inputs.lookup(GUILDS, &shared.guilds);
-    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
-    for channel_id in held {
-        for node in containers_of(source_id, channels, guilds, channel_id) {
-            out.insert(node.uuid.clone(), node);
+/// A channel's, a thread's or a group's own name, the people of a direct
+/// message with none, and the channel's id when its row never arrived.
+fn display(channel: Option<&Channel>, channel_id: &str, named_after: &[NamedPerson]) -> String {
+    match channel.and_then(|c| c.name.as_deref()) {
+        Some(name) => name.to_string(),
+        None if !named_after.is_empty() => {
+            let names: Vec<&str> = named_after.iter().map(|p| p.shown.as_str()).collect();
+            names.join(", ")
         }
+        None => channel_id.to_string(),
     }
-    out.into_values().collect()
+}
+
+fn label(names: Names<'_>, user_id: &str) -> String {
+    let named = names.user(user_id);
+    named.unwrap_or_else(|| user_id.to_string())
+}
+
+/// Where a conversation in a server is: the channel, and for a thread the
+/// one it was started in. A direct message is in neither.
+pub struct Place {
+    pub guild_id: String,
+    pub channel: Channel,
+}
+
+pub fn place_of(names: Names<'_>, channel_id: &str) -> Option<Place> {
+    let channel = names.channel(channel_id)?;
+    let guild_id = channel.guild_id.clone()?;
+    let parent = match &channel.parent_id {
+        Some(parent) if channel.is_thread => names.channel(parent),
+        _ => None,
+    };
+    let channel = parent.unwrap_or(channel);
+    Some(Place { guild_id, channel })
+}
+
+pub fn server_node(source_id: &str, guild_id: &str, name: Option<String>) -> DataNodeRow {
+    let server = ids::server(source_id, guild_id);
+    DataNodeRow::new(server.uuid, source_id, crate::kinds::DISCORD_SERVER)
+        .named(name)
+        .upstream(server.entity_kind, server.natural_key, None)
+        .place()
+}
+
+pub fn channel_node(
+    source_id: &str,
+    channel_id: &str,
+    guild_id: &str,
+    name: Option<String>,
+) -> DataNodeRow {
+    let channel = ids::channel(source_id, channel_id);
+    let server = server_node(source_id, guild_id, None);
+    DataNodeRow::new(channel.uuid, source_id, crate::kinds::DISCORD_CHANNEL)
+        .named(name)
+        .upstream(channel.entity_kind, channel.natural_key, None)
+        .place()
+        .under(&Lineage::top().below(&server))
+}
+
+/// What building one message looks up.
+pub struct Building<'a> {
+    pub source_id: &'a str,
+    pub names: Names<'a>,
+    /// The account's own id, where the message has a reaction of its own.
+    pub me: Option<&'a str>,
+    pub channel_id: &'a str,
+    /// The server the message's conversation is in.
+    pub guild_id: Option<&'a str>,
 }
 
 impl Building<'_> {
-    fn label(&self, user_id: &str) -> String {
-        self.labels
-            .users
-            .get(user_id)
-            .cloned()
-            .unwrap_or_else(|| user_id.to_string())
-    }
-
-    fn recipients(&self, channel: &Channel) -> Vec<NamedPerson> {
-        channel
-            .recipients
-            .iter()
-            .map(|id| NamedPerson {
-                shown: self.label(id),
-                handle: Handle::discord(id),
-            })
-            .collect()
-    }
-
-    /// A channel's, a thread's or a group's own name, the people of a
-    /// direct message with none, and the channel's id when its row never
-    /// arrived.
-    fn display(&self, named_after: &[NamedPerson]) -> String {
-        match self.channel.and_then(|c| c.name.as_deref()) {
-            Some(name) => name.to_string(),
-            None if !named_after.is_empty() => {
-                let names: Vec<&str> = named_after.iter().map(|p| p.shown.as_str()).collect();
-                names.join(", ")
-            }
-            None => self.channel_id.to_string(),
-        }
-    }
-
-    fn item(&self, m: &Message) -> NormalizedChatItem {
+    pub fn item(&self, m: &Message) -> NormalizedChatItem {
         let raw = &m.raw;
         let id = ids::message(self.source_id, &m.id);
         let (author_display, author_kind, author_handle) = self.author(raw);
         let kind = raw.get("type").and_then(Value::as_i64).unwrap_or(0);
         let mut problems = Vec::new();
-        let note = match system_note(kind, raw, self) {
+        let note: Option<Vec<Inline>> = match system_note(kind, raw) {
             System::Said => None,
-            System::Note(note) => Some(format!("{author_display} {note}")),
+            System::Note(note) => {
+                let who = person(&author_display, author_handle.as_ref());
+                Some(
+                    vec![who, blocks::text(" ")]
+                        .into_iter()
+                        .chain(note)
+                        .collect(),
+                )
+            }
             System::Unknown => {
                 problems.push(Problem::explained(
                     Reason::UncoveredType,
@@ -307,26 +198,33 @@ impl Building<'_> {
         };
         let content = text(raw, "content").unwrap_or("");
         let reply = self.replied_to(raw, kind);
+        let mut mentions = mentioned(content);
+        if note.is_some() {
+            mentions.extend(moved(kind, raw).and_then(Handle::discord));
+        }
+        let is_event = note.is_some();
         let mut said: Vec<Block> = Vec::new();
-        if note.is_none() {
-            said.extend(reply.map(|r| self.reply_quote(r)));
-            said.extend(read(content, self.labels));
-            said.extend(embeds::draw(raw, self.labels));
+        match note {
+            Some(line) => said.push(Block::Para(line)),
+            None => {
+                said.extend(reply.as_ref().map(|r| self.reply_quote(r)));
+                said.extend(read(content, self.names));
+                said.extend(embeds::draw(raw, self.names));
+            }
         }
         let attachments: Vec<NormalizedAttachment> =
             files_of(raw).into_iter().map(attachment).collect();
-        let item_kind = match (&note, attachments.is_empty()) {
-            (Some(_), _) => ItemKind::System,
-            (None, true) => ItemKind::Text,
-            (None, false) => ItemKind::Attachment,
+        let item_kind = match (is_event, attachments.is_empty()) {
+            (true, _) => ItemKind::System,
+            (false, true) => ItemKind::Text,
+            (false, false) => ItemKind::Attachment,
         };
-        let guild = self.channel.and_then(|c| c.guild_id.as_deref());
         NormalizedChatItem {
             place: None,
             message_uuid: id.uuid.clone(),
             reply_to: reply.map(|r| ids::message(self.source_id, &r.id).uuid),
             recipients: Vec::new(),
-            mentions: mentioned(content),
+            mentions,
             author_handle,
             author_display,
             author_kind,
@@ -338,8 +236,8 @@ impl Building<'_> {
             attachments,
             reactions: self.reactions(m),
             labels: Vec::new(),
-            system_note: note,
-            source_url: Some(link(guild, self.channel_id, Some(&m.id))),
+            system_note: None,
+            source_url: Some(link(self.guild_id, self.channel_id, Some(&m.id))),
             kind_label: None,
             source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
             is_aside: false,
@@ -352,7 +250,7 @@ impl Building<'_> {
     }
 
     /// A webhook posts under a name of its own; anyone else is their
-    /// profile.
+    /// handle, and what they are called is on their card ([`card`]).
     fn author(&self, raw: &Value) -> (String, AuthorKind, Option<Handle>) {
         let author = raw.get("author").unwrap_or(&Value::Null);
         if is_webhook(raw) {
@@ -361,14 +259,14 @@ impl Building<'_> {
                 None => ("Unknown".to_string(), AuthorKind::Unknown, None),
             };
         }
-        match text(author, "id") {
-            Some(id) => (self.label(id), AuthorKind::Named, Handle::discord(id)),
+        match text(author, "id").and_then(Handle::discord) {
+            Some(handle) => (String::new(), AuthorKind::ByHandle, Some(handle)),
             None => ("Unknown".to_string(), AuthorKind::Unknown, None),
         }
     }
 
-    /// The message a reply answers, where this conversation holds it.
-    fn replied_to(&self, raw: &Value, kind: i64) -> Option<&Message> {
+    /// The message a reply answers, where its conversation holds it.
+    fn replied_to(&self, raw: &Value, kind: i64) -> Option<Message> {
         if !matches!(kind, 19 | 23) {
             return None;
         }
@@ -376,16 +274,14 @@ impl Building<'_> {
         if text(reference, "channel_id").is_some_and(|c| c != self.channel_id) {
             return None;
         }
-        self.held.get(text(reference, "message_id")?).copied()
+        let id = text(reference, "message_id")?;
+        self.names.message(self.channel_id, id)
     }
 
     /// One line of what a reply answers, as Discord shows it above.
     fn reply_quote(&self, replied: &Message) -> Block {
         let (author, _, handle) = self.author(&replied.raw);
-        let who = match handle {
-            Some(h) => blocks::chip(&author, &h),
-            None => blocks::name(author),
-        };
+        let who = person(&author, handle.as_ref());
         let content = text(&replied.raw, "content").unwrap_or("");
         let first = content.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
         let mut said: String = first.chars().take(REPLY_QUOTE_MAX).collect();
@@ -393,11 +289,13 @@ impl Building<'_> {
             said.push('…');
         }
         let mut line = vec![blocks::text("↪ "), who, blocks::text(" ")];
-        match read(&said, self.labels).into_iter().next() {
-            Some(Block::Para(said)) => line.extend(said),
-            Some(other) => line.push(Inline::Text(blocks::words(&[other]).text)),
-            None => {}
-        }
+        line.extend(
+            read(&said, self.names)
+                .into_iter()
+                .next()
+                .map(first_runs)
+                .unwrap_or_default(),
+        );
         Block::Quote(vec![Block::Para(line)])
     }
 
@@ -430,12 +328,10 @@ impl Building<'_> {
                 });
             };
             if mine {
-                let me = self.shared.account.as_ref().map(|(id, _)| id.as_str());
-                let display = me.map_or_else(|| "Me".to_string(), |id| self.label(id));
-                let handle = me.and_then(Handle::discord);
-                let kind = match handle {
-                    Some(_) => AuthorKind::Named,
-                    None => AuthorKind::Account,
+                let handle = self.me.and_then(Handle::discord);
+                let (display, kind) = match handle {
+                    Some(_) => (String::new(), AuthorKind::ByHandle),
+                    None => ("Me".to_string(), AuthorKind::Account),
                 };
                 push("me", display, kind, handle, 1);
             }
@@ -454,59 +350,66 @@ impl Building<'_> {
     }
 }
 
-/// What the directory reads, whole.
-pub const PEOPLE_READ: &[&str] = &[USERS, "account"];
+/// Whoever wrote or did something: their handle, or for a webhook the name
+/// it posted under.
+fn person(shown: &str, handle: Option<&Handle>) -> Inline {
+    handle.map_or_else(|| blocks::name(shown), blocks::by_handle)
+}
 
-/// The source's `People`, and a card there for every user the store
-/// holds: their names, their avatar's address, and for the account its
-/// own email, which Discord tells an account and nobody else.
-pub fn directory(source_id: &str, shared: &Shared) -> (Vec<DataNodeRow>, Vec<ContactDoc>) {
-    let me = shared.account.as_ref().map(|(id, _)| id.as_str());
-    let my_address = shared
-        .account
-        .as_ref()
-        .and_then(|(_, label)| label.as_deref())
-        .and_then(Handle::email);
-    let people = people_node(source_id, ids::people(source_id).uuid);
-    let cards = shared
-        .users
-        .iter()
-        .filter_map(|(id, user)| {
-            let handle = Handle::discord(id)?;
-            let mut contact =
-                NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
-            for name in [&user.global_name, &user.username].into_iter().flatten() {
-                if !contact.names.contains(name) {
-                    contact.names.push(name.clone());
-                }
-            }
-            contact.handles.push(ContactHandle::of(handle));
-            contact.photo = user.avatar.as_ref().map(|hash| {
-                Photo::Url(format!(
-                    "https://cdn.discordapp.com/avatars/{id}/{hash}.png"
-                ))
-            });
-            contact.account = Some(id.as_str()) == me;
-            if contact.account {
-                contact
-                    .handles
-                    .extend(my_address.clone().map(ContactHandle::of));
-            }
-            Some(ContactDoc {
-                differs_in: Vec::new(),
-                doc_uuid: ids::user(source_id, &contact.key).uuid,
-                contact,
-                group_label: "People".to_string(),
-                address_book: Some(people.clone()),
-                groups: Vec::new(),
-                member_handles: Vec::new(),
-                upstream_account: None,
-                inputs: Vec::new(),
-                problems: Vec::new(),
-            })
-        })
-        .collect();
-    (vec![people], cards)
+/// What the one line a block was read from says, apart from its quote or
+/// its list.
+fn first_runs(block: Block) -> Vec<Inline> {
+    match block {
+        Block::Para(runs) => Some(runs),
+        Block::Quote(inside) => inside.into_iter().next().map(first_runs),
+        Block::List { items, .. } => {
+            let first = items.into_iter().flatten().next();
+            first.map(first_runs)
+        }
+        other => Some(vec![Inline::Text(blocks::words(&[other]).text)]),
+    }
+    .unwrap_or_default()
+}
+
+/// A user's card under `People`: their names and their avatar's address.
+/// Keyed by their handle, which is all their messages say of them, so it
+/// is where a reader finds what to call them.
+/// `account` is there for the account's own, with the email Discord tells
+/// an account and nobody else.
+pub fn card(
+    source_id: &str,
+    id: &str,
+    user: &User,
+    account: Option<Option<String>>,
+) -> Option<ContactDoc> {
+    let handle = Handle::discord(id)?;
+    let mut contact = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
+    for name in [&user.global_name, &user.username].into_iter().flatten() {
+        if !contact.names.contains(name) {
+            contact.names.push(name.clone());
+        }
+    }
+    contact.handles.push(ContactHandle::of(handle));
+    contact.photo = user.avatar.as_ref().map(|hash| {
+        Photo::Url(format!(
+            "https://cdn.discordapp.com/avatars/{id}/{hash}.png"
+        ))
+    });
+    contact.account = account.is_some();
+    let address = account.flatten().and_then(|email| Handle::email(&email));
+    contact.handles.extend(address.map(ContactHandle::of));
+    Some(ContactDoc {
+        differs_in: Vec::new(),
+        doc_uuid: ids::user(source_id, &contact.key).uuid,
+        contact,
+        group_label: "People".to_string(),
+        address_book: Some(people_node(source_id, ids::people(source_id).uuid)),
+        groups: Vec::new(),
+        member_handles: Vec::new(),
+        upstream_account: None,
+        inputs: Vec::new(),
+        problems: Vec::new(),
+    })
 }
 
 pub fn people_profile() -> ContactRenderProfile {
@@ -517,6 +420,12 @@ pub fn people_profile() -> ContactRenderProfile {
         contact_entity_kind: ids::KIND_USER,
         render_version: RENDER_VERSION,
     }
+}
+
+/// Whether the account reacted to the message `raw`.
+pub fn reacted(raw: &Value) -> bool {
+    let listed = raw.get("reactions").and_then(Value::as_array);
+    listed.into_iter().flatten().any(is_mine)
 }
 
 /// Whether the account is among who reacted.
@@ -543,30 +452,32 @@ enum System {
     /// Something a person or an app said.
     Said,
     /// What happened, after the name of who did it.
-    Note(String),
+    Note(Vec<Inline>),
     Unknown,
+}
+
+/// Who a message of `kind` says was added to a group or removed from it by
+/// someone else.
+fn moved(kind: i64, raw: &Value) -> Option<&str> {
+    let first = raw.get("mentions").and_then(Value::as_array)?.first()?;
+    let who = text(first, "id")?;
+    let author = raw.get("author").and_then(|a| text(a, "id"));
+    (kind == 1 || (kind == 2 && author != Some(who))).then_some(who)
 }
 
 /// What each of Discord's message types is (its API reference, "Message
 /// Types").
-fn system_note(kind: i64, raw: &Value, b: &Building<'_>) -> System {
+fn system_note(kind: i64, raw: &Value) -> System {
     let content = text(raw, "content").unwrap_or("");
-    let named = |id: Option<&str>| id.map(|id| b.label(id)).unwrap_or_default();
-    let mention = || {
-        let first = raw.get("mentions").and_then(Value::as_array)?.first()?;
-        text(first, "id")
+    let did = |what: &str| match moved(kind, raw) {
+        Some(id) => vec![blocks::text(what), person(id, Handle::discord(id).as_ref())],
+        None => vec![blocks::text(format!("{what}someone"))],
     };
     let note = match kind {
         0 | 19 | 20 | 23 | 24 | 46 => return System::Said,
-        1 => format!("added {}", named(mention())),
-        2 => {
-            let who = mention();
-            let author = raw.get("author").and_then(|a| text(a, "id"));
-            match who == author {
-                true => "left".to_string(),
-                false => format!("removed {}", named(who)),
-            }
-        }
+        1 => return System::Note(did("added ")),
+        2 if moved(kind, raw).is_some() => return System::Note(did("removed ")),
+        2 => "left".to_string(),
         3 => "started a call".to_string(),
         4 => format!("renamed the conversation to {content}"),
         5 => "changed the conversation's icon".to_string(),
@@ -588,124 +499,89 @@ fn system_note(kind: i64, raw: &Value, b: &Building<'_>) -> System {
         44 => "noted a purchase".to_string(),
         _ => return System::Unknown,
     };
-    System::Note(note)
+    System::Note(vec![blocks::text(note)])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::User;
-    use datalib_etl_render::inputs::Inputs;
+    use crate::raw::{CHANNELS, GUILDS, MESSAGES, USERS};
+    use datalib_etl_discord::ingest::schema_raw::message_key;
+    use datalib_etl_organize::Known;
     use serde_json::json;
 
     const PICARD: &str = "1701";
     const RIKER: &str = "1702";
 
-    fn user(name: &str) -> User {
-        User {
-            username: Some(name.to_lowercase()),
-            global_name: Some(name.to_string()),
-            avatar: Some("a1b2".to_string()),
-            bot: false,
-        }
-    }
-
-    fn shared() -> Shared {
-        let channel = |id: &str, name: Option<&str>, guild: Option<&str>| Channel {
-            id: id.to_string(),
-            name: name.map(String::from),
-            guild_id: guild.map(String::from),
-            ..Default::default()
+    fn known() -> Known {
+        let user = |id: &str, name: &str| {
+            let raw = json!({"id": id, "username": name.to_lowercase(), "global_name": name,
+                "avatar": "a1b2"});
+            USERS.row(id).set("payload", raw.to_string())
         };
-        let mut thread = channel("73", Some("Warp core"), Some("70"));
-        thread.parent_id = Some("71".into());
-        thread.is_thread = true;
-        let mut dm = channel("90", None, None);
-        dm.recipients = vec![RIKER.to_string()];
-        let mut s = Shared {
-            account: Some((PICARD.into(), Some("picard@enterprise.starfleet".into()))),
-            guilds: [("70".to_string(), "USS Enterprise".to_string())].into(),
-            ..Default::default()
-        };
-        for c in [channel("71", Some("bridge"), Some("70")), thread, dm] {
-            s.channels.insert(c.id.clone(), c);
-        }
-        for (id, name) in [(PICARD, "Jean-Luc Picard"), (RIKER, "Will Riker")] {
-            s.users.insert(id.to_string(), user(name));
-            s.labels.insert(id.to_string(), name.to_string());
-        }
-        s
+        let channel = |id: &str, raw: Value| CHANNELS.row(id).set("payload", raw.to_string());
+        let enterprise = json!({"name": "USS Enterprise"}).to_string();
+        Known::holding([
+            GUILDS.row("70").set("payload", enterprise),
+            channel("71", json!({"type": 0, "name": "bridge", "guild_id": "70"})),
+            channel(
+                "73",
+                json!({"type": 11, "name": "Warp core", "guild_id": "70", "parent_id": "71"}),
+            ),
+            channel("90", json!({"type": 1, "recipients": [{"id": RIKER}]})),
+            user(PICARD, "Jean-Luc Picard"),
+            user(RIKER, "Will Riker"),
+        ])
     }
 
     fn message(id: &str, author: &str, content: &str) -> Value {
         json!({"id": id, "type": 0, "content": content, "author": {"id": author}})
     }
 
-    fn chat(channel: &str, messages: Vec<Value>) -> NormalizedChat {
-        let messages = messages
-            .into_iter()
-            .map(|raw| Message {
-                key: format!("{channel}#{}", raw["id"].as_str().unwrap()),
-                id: raw["id"].as_str().unwrap().to_string(),
-                raw,
-            })
-            .collect();
-        let c = Conversation {
-            channel_id: channel.to_string(),
-            messages,
-            blobs: BlobBundle::default(),
-            inputs: Inputs::default(),
-        };
-        build_chat(&shared(), &c, "src")
+    fn chat(channel: &str) -> NormalizedChat {
+        build_chat("src", Names(&known()), channel)
     }
 
+    /// Each of `messages` built, all of them held.
     fn items(channel: &str, messages: Vec<Value>) -> Vec<NormalizedChatItem> {
-        chat(channel, messages).render_units.remove(0).items
+        let row = |raw: &Value| {
+            let id = raw["id"].as_str().unwrap();
+            let key = message_key(channel, id.parse().unwrap());
+            let message = MESSAGES.row(&key).set("payload", raw.to_string());
+            message.set("channel_id", channel.to_string())
+        };
+        let known = known().and(messages.iter().map(row));
+        let names = Names(&known);
+        let b = Building {
+            source_id: "src",
+            names,
+            me: Some(PICARD),
+            channel_id: channel,
+            guild_id: place_of(names, channel).map(|_| "70"),
+        };
+        let ids = messages.iter().map(|m| m["id"].as_str().unwrap());
+        ids.map(|id| b.item(&names.message(channel, id).unwrap()))
+            .collect()
     }
 
     #[test]
     fn a_channel_is_in_its_server_and_a_thread_in_its_channel() {
-        let bridge = chat("71", vec![message("1", RIKER, "Report.")]);
+        let bridge = chat("71");
         assert_eq!(bridge.display, "bridge");
         let names: Vec<_> = bridge.containers.iter().map(|c| c.name.clone()).collect();
         assert_eq!(
             names,
             [Some("USS Enterprise".to_string()), Some("bridge".into())]
         );
-        let thread = chat("73", vec![message("2", RIKER, "Breach.")]);
+        let thread = chat("73");
         assert_eq!(thread.display, "Warp core");
         assert_eq!(thread.containers[1].uuid, bridge.containers[1].uuid);
         assert_ne!(thread.chat_uuid, bridge.chat_uuid);
-        // Both the channel and its parent are read, so a rename renders it.
-        let read: Vec<String> = thread.inputs.iter().map(|i| format!("{i:?}")).collect();
-        assert!(read.iter().any(|i| i.contains("\"71\"")), "{read:?}");
-    }
-
-    /// Each server and channel a held conversation is in is emitted
-    /// once, owning itself, and a conversation's containers own themselves,
-    /// so its document carries none of them.
-    #[test]
-    fn each_server_and_channel_is_emitted_once() {
-        let held = ["71", "73", "90"].map(String::from);
-        let nodes = containers("src", &shared(), &held);
-        let server = ids::server("src", "70").uuid;
-        let bridge = ids::channel("src", "71").uuid;
-        let mut want = vec![
-            (server.clone(), None, Some("USS Enterprise".to_string())),
-            (bridge.clone(), Some(server), Some("bridge".into())),
-        ];
-        want.sort();
-        let got: Vec<_> = nodes
-            .iter()
-            .map(|n| (n.uuid.clone(), n.parent_uuid.clone(), n.name.clone()))
-            .collect();
-        assert_eq!(got, want);
-        assert!(nodes.iter().all(|n| n.is_place));
     }
 
     #[test]
     fn a_direct_message_is_named_after_who_is_in_it() {
-        let dm = chat("90", vec![message("1", RIKER, "Poker?")]);
+        let dm = chat("90");
         assert_eq!(dm.display, "Will Riker");
         assert_eq!(dm.named_after.len(), 1);
         assert!(dm.containers.is_empty());
@@ -713,7 +589,7 @@ mod tests {
             dm.source_url.as_deref(),
             Some("https://discord.com/channels/@me/90")
         );
-        let item = &dm.render_units[0].items[0];
+        let item = items("90", vec![message("1", RIKER, "Poker?")]).remove(0);
         assert_eq!(
             item.source_url.as_deref(),
             Some("https://discord.com/channels/@me/90/1")
@@ -733,7 +609,7 @@ mod tests {
         );
         let body = datalib_etl_render::blocks::draw(&got[1].text);
         assert!(
-            body.starts_with("> ↪ [Will Riker](datalib:handle/discord/1702"),
+            body.starts_with("> ↪ [1702](datalib:handle/discord/1702"),
             "{body}"
         );
         assert!(body.contains("Shall we?\n\nMake it so."), "{body}");
@@ -762,11 +638,13 @@ mod tests {
         assert_eq!(
             shown,
             [
-                ("🖖", "Jean-Luc Picard", 1),
+                ("🖖", "", 1),
                 ("🖖", "3 others", 3),
                 (":borg:", "1 person", 1)
             ]
         );
+        assert_eq!(got[0].reactor_kind, AuthorKind::ByHandle);
+        assert_eq!(got[0].reactor_handle, Handle::discord(PICARD));
         assert_eq!(got[1].reactor_kind, AuthorKind::NoAuthor);
     }
 
@@ -778,16 +656,29 @@ mod tests {
         thread["type"] = json!(18);
         let mut new = message("3", RIKER, "from the future");
         new["type"] = json!(99);
-        let got = items("71", vec![joined, thread, new]);
+        let mut added = message("4", RIKER, "");
+        added["type"] = json!(1);
+        added["mentions"] = json!([{"id": PICARD}]);
+        let mut left = message("5", RIKER, "");
+        left["type"] = json!(2);
+        left["mentions"] = json!([{"id": RIKER}]);
+        let got = items("71", vec![joined, thread, new, added, left]);
+        let line = |i: usize| {
+            datalib_etl_render::blocks::draw(&got[i].text)
+                .trim_end()
+                .to_string()
+        };
+        let chip =
+            |id: &str| datalib_etl_render::message::chip_link("", &Handle::discord(id).unwrap());
+        let riker = chip(RIKER);
         assert_eq!(got[0].kind, ItemKind::System);
-        assert_eq!(
-            got[0].system_note.as_deref(),
-            Some("Will Riker joined the server")
-        );
-        assert_eq!(
-            got[1].system_note.as_deref(),
-            Some("Will Riker started a thread: Warp core")
-        );
+        assert_eq!(line(0), format!("{riker} joined the server"));
+        assert_eq!(line(1), format!("{riker} started a thread: Warp core"));
+        let picard = chip(PICARD);
+        assert_eq!(line(3), format!("{riker} added {picard}"));
+        assert_eq!(got[3].mentions, [Handle::discord(PICARD).unwrap()]);
+        assert_eq!(line(4), format!("{riker} left"));
+        assert!(got[4].mentions.is_empty());
         assert_eq!(
             datalib_etl_render::blocks::draw(&got[2].text).trim_end(),
             "from the future"
@@ -800,52 +691,34 @@ mod tests {
         let mut m = message("1", "55", "Deck 7 clear.");
         m["author"]["username"] = json!("Ship's computer");
         m["webhook_id"] = json!("55");
-        let c = chat("71", vec![m]);
-        let item = &c.render_units[0].items[0];
+        let item = items("71", vec![m]).remove(0);
         assert_eq!(item.author_display, "Ship's computer");
         assert_eq!(item.author_handle, None);
     }
 
-    /// Everyone the store holds gets a card under the source's one
-    /// `People`, and only the account's card is the account, tied to its
-    /// address.
+    /// Everyone's card is under the source's one `People`, and only the
+    /// account's is the account, tied to its address.
     #[test]
-    fn everyone_has_a_card_under_people_and_the_account_has_its_address() {
-        let (places, cards) = directory("src", &shared());
-        let people = ids::people("src").uuid;
-        assert_eq!(
-            places.iter().map(|p| p.uuid.as_str()).collect::<Vec<_>>(),
-            [people.as_str()]
-        );
+    fn a_card_is_under_people_and_the_accounts_has_its_address() {
+        let picard = User {
+            username: Some("jlpicard".into()),
+            global_name: Some("Jean-Luc Picard".into()),
+            avatar: None,
+        };
         let of = |h: &ContactHandle| h.handle.as_ref().unwrap().as_str().to_string();
-        let seen: Vec<(Option<&str>, bool, Vec<String>)> = cards
-            .iter()
-            .map(|c| {
-                (
-                    c.address_book.as_ref().map(|b| b.uuid.as_str()),
-                    c.contact.account,
-                    c.contact.handles.iter().map(of).collect(),
-                )
-            })
-            .collect();
+        let handles = |c: &ContactDoc| c.contact.handles.iter().map(of).collect::<Vec<_>>();
+        let address = Some("picard@enterprise.starfleet".to_string());
+        let account = card("src", PICARD, &picard, Some(address)).unwrap();
+        let people = account.address_book.as_ref().unwrap();
+        assert_eq!(people.uuid, ids::people("src").uuid);
+        assert!(account.contact.account);
         assert_eq!(
-            seen,
-            [
-                (
-                    Some(people.as_str()),
-                    true,
-                    vec![
-                        "discord:1701".to_string(),
-                        "email:picard@enterprise.starfleet".to_string()
-                    ]
-                ),
-                (
-                    Some(people.as_str()),
-                    false,
-                    vec!["discord:1702".to_string()]
-                ),
-            ]
+            handles(&account),
+            ["discord:1701", "email:picard@enterprise.starfleet"]
         );
+        let other = card("src", PICARD, &picard, None).unwrap();
+        assert!(!other.contact.account);
+        assert_eq!(handles(&other), ["discord:1701"]);
     }
 
     #[test]

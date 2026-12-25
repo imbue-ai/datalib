@@ -66,20 +66,19 @@ pub fn authors(rows: Vec<AuthorRow>) -> Vec<Author> {
 }
 
 /// `authors`, and everyone in `named` (a handle and a name for it) who
-/// wrote nothing.
+/// wrote nothing. One whose rows show no name takes the one in `named`.
 pub fn with_named(mut authors: Vec<Author>, named: Vec<(String, String)>) -> Vec<Author> {
-    let wrote: BTreeSet<String> = authors.iter().map(|a| a.handle.clone()).collect();
-    authors.extend(
-        named
-            .into_iter()
-            .filter(|(handle, _)| !wrote.contains(handle))
-            .map(|(handle, name)| Author {
-                handle,
-                name: Some(name),
-                items: 0,
-                last_at: None,
-            }),
-    );
+    let mut named: BTreeMap<String, String> = named.into_iter().collect();
+    for author in &mut authors {
+        let name = named.remove(&author.handle);
+        author.name = author.name.take().or(name);
+    }
+    authors.extend(named.into_iter().map(|(handle, name)| Author {
+        handle,
+        name: Some(name),
+        items: 0,
+        last_at: None,
+    }));
     authors
 }
 

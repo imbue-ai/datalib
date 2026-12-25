@@ -155,7 +155,10 @@ starts** in a tick, visited in topological order, iff:
    version differs from the one it read at its last success, its
    fingerprint differs from the one recorded then
    ([`step_protocol.md`](../../../docs/dev/step_protocol.md#the-config-entry)
-   lists what it covers), or its `--prepare` run at the loop's start
+   lists what it covers), a file it said it read beside its inputs has
+   moved since then
+   ([`step_protocol.md`](../../../docs/dev/step_protocol.md#files-you-read-that-no-step-writes)),
+   or its `--prepare` run at the loop's start
    reported `needs_rerun` and it has not succeeded since), or it
    declares no inputs and has not run since the request opened, since
    a source's real input is outside the graph. A fan-in whose `inputs`
@@ -942,7 +945,7 @@ header says rollback-journal:
 
 | table | one row per | what it holds |
 |---|---|---|
-| `steps` | step | its state now (`state`, `waiting_for`, `state_detail`, `turned_off_by`, and `requests`, the open requests it still has work in: a JSON array, NULL once it has none), what it read at its last success (`reads`), under which definition (`fingerprint`), and what happened the last time a request reached it (`last_*`: its last invocation's id, the requests that invocation served in `last_requests`, how and when it ended) |
+| `steps` | step | its state now (`state`, `waiting_for`, `state_detail`, `turned_off_by`, and `requests`, the open requests it still has work in: a JSON array, NULL once it has none), what it read at its last success (`reads`, and `read_files` for the files no step writes), under which definition (`fingerprint`), and what happened the last time a request reached it (`last_*`: its last invocation's id, the requests that invocation served in `last_requests`, how and when it ended) |
 | `sinks` | tree a step writes | the version it last published |
 | `invocations` | process the loop started | its step, when, and how it ended (`outcome` is NULL while it runs); the run store's `invocations` has the same id and what it did |
 | `request_steps` | step a closed request reached | how the step ended for that request, written as the request closes (§"What the loop runs, and what makes a step stale") |

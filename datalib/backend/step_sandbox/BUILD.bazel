@@ -12,6 +12,7 @@ rust_library(
     deps = [
         "//datalib/backend/config:datalib_config",
         "//datalib/backend/env:datalib_env",
+        "//datalib/backend/runtime:datalib_runtime",
     ] + select({
         "@platforms//os:linux": ["@datalib_crates//:libc"],
         "@platforms//os:macos": ["@datalib_crates//:serde_json"],
@@ -26,6 +27,7 @@ rust_test(
     size = "small",
     crate = ":datalib_step_sandbox",
     edition = "2021",
+    deps = ["@datalib_crates//:tempfile"],
     tags = [
         "no-remote-exec",
         "no-sandbox",

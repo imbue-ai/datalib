@@ -252,7 +252,7 @@ is ambiguous without it.
 its backpointer, its source and its stamp and compares
 (`_roundtrip_failures`), and asserts that `datalib_nodes.uuid` is unique and
 that every primary key is a uuid. Beside it, the store refuses two documents
-written in one run that mint the same id (`grid_index::apply_page`), naming
+written in one run that mint the same id (`grid_index::page::each_named_once`), naming
 the document already holding it. (A row whose id an *earlier* run's document
 holds has moved, and the incoming document takes it over.)
 

@@ -7,7 +7,6 @@
 //! has the measurements.
 
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
@@ -149,37 +148,9 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS fingerprints (
 const SCHEMA_VERSION: i64 = 3;
 
 pub fn default_cache_path() -> Result<PathBuf> {
-    cache_path_from_env(|key| std::env::var_os(key), cfg!(target_os = "macos"))
-}
-
-fn cache_path_from_env(var: impl Fn(&str) -> Option<OsString>, macos: bool) -> Result<PathBuf> {
-    if let Some(dir) = var("DATALIB_CACHE_DIR") {
-        return Ok(PathBuf::from(dir).join("fingerprints.sqlite"));
-    }
-    // Bazel sets TEST_TMPDIR for every test and the processes it spawns.
-    // What follows is the developer's real cache, where every sandbox path
-    // a test scans would stay as a dead row.
-    if var("TEST_TMPDIR").is_some() {
-        bail!(
-            "DATALIB_CACHE_DIR is not set under a bazel test (TEST_TMPDIR is): \
-             point it at a directory under $TEST_TMPDIR rather than writing \
-             sandbox paths into this host's fingerprint cache"
-        );
-    }
-    if let Some(dir) = var("XDG_CACHE_HOME") {
-        return Ok(PathBuf::from(dir)
-            .join("datalib")
-            .join("fingerprints.sqlite"));
-    }
-    let home = var("HOME")
-        .map(PathBuf::from)
-        .context("neither DATALIB_CACHE_DIR, XDG_CACHE_HOME nor HOME is set")?;
-    let base = if macos {
-        home.join("Library").join("Caches")
-    } else {
-        home.join(".cache")
-    };
-    Ok(base.join("datalib").join("fingerprints.sqlite"))
+    datalib_runtime::cache::fingerprint_cache_dir()
+        .map(|dir| dir.join("fingerprints.sqlite"))
+        .map_err(anyhow::Error::msg)
 }
 
 /// A host-local fingerprint cache.
@@ -915,59 +886,5 @@ mod tests {
         // A deleted root simply finds nothing; it must not panic.
         let p = Path::new("/definitely/not/here/at/all");
         assert_eq!(canonical_root(p), p.to_path_buf());
-    }
-
-    fn env<'a>(pairs: &'a [(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
-        |key| {
-            pairs
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map(|(_, v)| OsString::from(v))
-        }
-    }
-
-    #[test]
-    fn the_default_path_is_a_cache_dir_not_a_data_root() {
-        // Host state must not land somewhere that gets synced or copied.
-        let resolve = |pairs: &[(&str, &str)], macos| cache_path_from_env(env(pairs), macos);
-        assert_eq!(
-            resolve(
-                &[("DATALIB_CACHE_DIR", "/tmp/explicit"), ("HOME", "/h")],
-                true
-            )
-            .unwrap(),
-            PathBuf::from("/tmp/explicit/fingerprints.sqlite")
-        );
-        assert_eq!(
-            resolve(&[("XDG_CACHE_HOME", "/tmp/xdg"), ("HOME", "/h")], true).unwrap(),
-            PathBuf::from("/tmp/xdg/datalib/fingerprints.sqlite")
-        );
-        assert_eq!(
-            resolve(&[("HOME", "/h")], true).unwrap(),
-            PathBuf::from("/h/Library/Caches/datalib/fingerprints.sqlite")
-        );
-        assert_eq!(
-            resolve(&[("HOME", "/h")], false).unwrap(),
-            PathBuf::from("/h/.cache/datalib/fingerprints.sqlite")
-        );
-    }
-
-    /// Guards the leak that left ~190k dead sandbox rows in a developer's
-    /// real cache: a bazel test must name its own cache directory.
-    #[test]
-    fn a_bazel_test_must_name_its_cache_dir() {
-        let under_test = [
-            ("TEST_TMPDIR", "/t"),
-            ("HOME", "/h"),
-            ("XDG_CACHE_HOME", "/x"),
-        ];
-        let err = cache_path_from_env(env(&under_test), true).unwrap_err();
-        assert!(err.to_string().contains("DATALIB_CACHE_DIR"), "{err}");
-
-        let named = [("TEST_TMPDIR", "/t"), ("DATALIB_CACHE_DIR", "/t/cache")];
-        assert_eq!(
-            cache_path_from_env(env(&named), true).unwrap(),
-            PathBuf::from("/t/cache/fingerprints.sqlite")
-        );
     }
 }

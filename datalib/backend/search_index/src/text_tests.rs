@@ -151,7 +151,12 @@ fn drawn_golden() -> String {
 #[test]
 fn a_passage_is_its_chunks_words_alone() {
     let mut said = item("Worf", "", "Set **phasers** to naïve stun");
-    said.marks = vec![4..6, 13..15];
+    said.marks = [4..6, 13..15]
+        .map(|at| Mark {
+            at,
+            reads: String::new(),
+        })
+        .into();
     let pieces = [said, item("Data", "", "Aye.")];
     let drawn = draw(&pieces, &Facts::default());
     let node = format!("{}{}", drawn[0].text, drawn[1].text);
@@ -168,6 +173,36 @@ fn a_passage_is_its_chunks_words_alone() {
     assert_eq!(of("asers", "stun"), " to naïve stun");
     assert_eq!(of("naïve", "naïve"), "naïve");
     assert_eq!(of("Worf", "Worf"), "", "the envelope alone");
+}
+
+/// Someone the source names by handle alone is no word in the index, and
+/// their name where the passage is read.
+#[test]
+fn a_passage_names_who_the_index_does_not() {
+    let mut said = item("", "", "Hail @ and @ now");
+    said.marks = [(6, "Worf"), (12, "Data")]
+        .map(|(at, who)| Mark {
+            at: at..at,
+            reads: who.into(),
+        })
+        .into();
+    let drawn = draw(std::slice::from_ref(&said), &Facts::default());
+    let at = drawn[0].text.find("Hail").unwrap();
+    let of = |from: usize, to: usize| {
+        let chunk = Chunk {
+            start: at + from,
+            end: at + to,
+            first_section: 0,
+            last_section: 0,
+        };
+        passage(std::slice::from_ref(&said), &drawn, &chunk)
+    };
+    assert_eq!(of(0, 16), "Hail @Worf and @Data now");
+    assert_eq!(
+        of(7, 16),
+        "and @Data now",
+        "one before the passage is not in it"
+    );
 }
 
 /// A page is drawn after a line of the facts worth searching for, each
@@ -222,13 +257,12 @@ fn the_facts_open_the_first_piece_with_words() {
 #[test]
 fn a_page_has_a_head_and_a_conversation_does_not() {
     let (page, facts) = golden_page();
+    let drawn = head(&page, &facts).unwrap();
     assert_eq!(
-        head(&page, &facts).as_deref(),
-        Some("Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event")
+        drawn.line,
+        "Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event"
     );
-    assert!(draw(&page, &facts)[0]
-        .text
-        .starts_with(&head(&page, &facts).unwrap()));
+    assert!(draw(&page, &facts)[0].text.starts_with(&drawn.line));
     assert_eq!(head(&golden(), &facts), None);
 }
 
@@ -383,6 +417,11 @@ const DRAWN: &[(u32, &str)] = &[
     // The same drawing, each section indexed with its context beside it.
     (
         13,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
+    // The same drawing, its symbols left out of the keyword index.
+    (
+        14,
         "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
     ),
 ];

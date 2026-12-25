@@ -1,7 +1,7 @@
 //! Render the SMS/MMS texts and calls into markdown via the shared chat
 //! renderer.
 
-use datalib_etl_render::blocks::typed;
+use datalib_etl_render::blocks::{self, typed, Block, Inline};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -29,7 +29,7 @@ use datalib_schema::providers::Provider;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 11;
+pub const RENDER_VERSION: u32 = 12;
 
 fn profile() -> RenderProfile {
     RenderProfile {
@@ -185,12 +185,14 @@ async fn marked_since(
         .collect())
 }
 
+const CHAT_ID_PREFIX: &str = "sms:";
+
 fn chat_id(v: &Value) -> String {
     let key = v
         .get("conversation_key")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    format!("sms:{key}")
+    format!("{CHAT_ID_PREFIX}{key}")
 }
 
 fn attachment_refs(v: &Value) -> Vec<String> {
@@ -251,16 +253,31 @@ fn build_chats(
             })
             .unwrap_or(&id)
             .to_string();
+        let key = id.strip_prefix(CHAT_ID_PREFIX).unwrap_or(&id);
+        let group = rows.iter().map(|v| numbers(v)).find(|n| n.len() > 1);
+        // A group no contact names shows as its key, which runs its
+        // members' numbers together.
+        let unnamed_group = group.as_ref().filter(|_| display == key);
+        let display = unnamed_group.map_or(display, |m| m.join(", "));
         let mut items: Vec<NormalizedChatItem> =
             rows.iter().map(|v| item(source_id, v, marks)).collect();
         items.sort_by_key(|i| i.date_ms);
 
         // A text conversation has no title: it is named after whoever is
         // on the other end, by number where its key is one.
-        let named_after = vec![NamedPerson {
-            shown: display.clone(),
-            handle: Handle::tel(&id),
-        }];
+        let named = |shown: &str, number: &str| NamedPerson {
+            shown: shown.to_string(),
+            handle: Handle::phone(number),
+        };
+        let named_after = match (unnamed_group, group.is_some()) {
+            (Some(members), _) => members.iter().map(|n| named(n, n)).collect(),
+            // A group's key is no one's number, whatever its digits.
+            (None, true) => vec![NamedPerson {
+                shown: display.clone(),
+                handle: None,
+            }],
+            (None, false) => vec![named(&display, key)],
+        };
         let conversation = ids::conversation(source_id, &id);
         let whole = NormalizedDoc {
             document_uuid: conversation.uuid.clone(),
@@ -290,14 +307,13 @@ fn build_chats(
 }
 
 /// The number an MMS records as its sender. Android's
-/// `insert-address-token`, and a number without its country code, name
-/// no one.
+/// `insert-address-token` names no one.
 fn mms_sender(v: &Value) -> Option<Handle> {
     let addrs = v.get("addrs").and_then(Value::as_array)?;
     let from = addrs
         .iter()
         .find(|a| a.get("type").and_then(Value::as_i64) == Some(PDU_FROM))?;
-    Handle::tel(from.get("address")?.as_str()?)
+    Handle::phone(from.get("address")?.as_str()?)
 }
 
 /// The account, by the numbers it sent an MMS from: the sender of an MMS
@@ -344,21 +360,23 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
             let call_type = v.get("call_type").and_then(Value::as_str).unwrap_or("call");
             let duration = v.get("duration").and_then(Value::as_i64).unwrap_or(0);
             let number = v.get("number").and_then(Value::as_str).unwrap_or("");
+            let handle = Handle::phone(number);
+            let line = call_line(call_type, duration, display, handle.as_ref());
             NormalizedChatItem {
                 place: None,
                 reply_to: None,
                 message_uuid,
-                author_handle: Handle::tel(number),
+                author_handle: handle,
                 author_kind: AuthorKind::Named,
                 author_display: display.to_string(),
                 date_ms,
                 date_offset_secs: None,
-                text: Vec::new(),
+                text: vec![Block::Para(line)],
                 kind: ItemKind::System,
                 attachments: Vec::new(),
                 reactions: Vec::new(),
                 labels: Vec::new(),
-                system_note: Some(call_note(call_type, duration, display)),
+                system_note: None,
                 source_url: None,
                 kind_label: None,
                 source_ref: source_ref.clone(),
@@ -381,11 +399,11 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 .unwrap_or("Unknown");
             let sent_from = mms_sender(v);
             let address = v.get("address").and_then(Value::as_str).unwrap_or("");
-            let (author_handle, author_display) = match (is_me, Handle::tel(address)) {
+            let (author_handle, author_display) = match (is_me, Handle::phone(address)) {
                 (true, _) => (sent_from, "Me".to_string()),
                 (false, Some(theirs)) => (Some(theirs), display.to_string()),
-                // A group MMS joins its numbers with `~`, which `tel`
-                // refuses; its `addrs` say which one sent it.
+                // A group MMS joins its numbers with `~`, which is
+                // no number; its `addrs` say which one sent it.
                 (false, None) => match sent_from {
                     Some(sender) => {
                         let shown = sender.value().to_string();
@@ -471,30 +489,42 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
     }
 }
 
-/// Whom a text the account sent went to: the thread's other side, by
-/// number. Drawn on no message, since the conversation already says who.
-fn sent_to(v: &Value, display: &str) -> Vec<Recipient> {
+/// The other side's numbers: a group MMS joins its members' with `~`.
+fn numbers(v: &Value) -> Vec<&str> {
     let address = v.get("address").and_then(Value::as_str).unwrap_or("");
-    let numbers: Vec<&str> = address
+    address
         .split('~')
         .map(str::trim)
         .filter(|n| !n.is_empty())
-        .collect();
-    // A group MMS joins its numbers with `~`, and its contact name is
-    // theirs together, so each number shows as itself.
+        .collect()
+}
+
+/// Whom a text the account sent went to: the thread's other side, by
+/// number. Drawn on no message, since the conversation already says who.
+fn sent_to(v: &Value, display: &str) -> Vec<Recipient> {
+    let numbers = numbers(v);
+    // A group's contact name is its members' together, so each number
+    // shows as itself.
     let shown = |number: &str| if numbers.len() == 1 { display } else { number }.to_string();
     numbers
         .iter()
         .map(|number| Recipient {
             role: RecipientRole::To,
             display: shown(number),
-            handle: Handle::tel(number),
+            handle: Handle::phone(number),
             drawn: false,
         })
         .collect()
 }
 
-fn call_note(call_type: &str, duration_s: i64, display: &str) -> String {
+/// `Outgoing call — Worf (0:42)`, the other side a chip where their number
+/// is a handle.
+fn call_line(
+    call_type: &str,
+    duration_s: i64,
+    display: &str,
+    handle: Option<&Handle>,
+) -> Vec<Inline> {
     let label = match call_type {
         "incoming" => "Incoming call",
         "outgoing" => "Outgoing call",
@@ -504,11 +534,14 @@ fn call_note(call_type: &str, duration_s: i64, display: &str) -> String {
         "blocked" => "Blocked call",
         _ => "Call",
     };
+    let mut line = vec![
+        blocks::text(format!("{label} — ")),
+        blocks::person(display, handle),
+    ];
     if duration_s > 0 {
-        format!("{label} — {display} ({})", fmt_duration(duration_s))
-    } else {
-        format!("{label} — {display}")
+        line.push(blocks::text(format!(" ({})", fmt_duration(duration_s))));
     }
+    line
 }
 
 fn fmt_duration(s: i64) -> String {
@@ -651,8 +684,9 @@ mod tests {
     }
 
     /// An incoming text names its sender's number as a `tel:` handle, so
-    /// a contact linked in WhatsApp or Messages reaches it too. Mine, a
-    /// number without its country code and a group MMS name nobody.
+    /// a contact linked in WhatsApp or Messages reaches it too. Mine and
+    /// a group MMS name nobody; a number without its country code is a
+    /// handle that says so.
     #[test]
     fn an_incoming_message_carries_its_senders_number() {
         let row = |id: &str, kind: &str, address: &str, is_me: bool| {
@@ -679,13 +713,14 @@ mod tests {
         };
         assert_eq!(handle_of("theirs").as_deref(), Some("tel:+15550123456"));
         assert_eq!(handle_of("mine"), None);
-        assert_eq!(handle_of("local"), None);
+        assert_eq!(handle_of("local").as_deref(), Some("tel_local:5550123456"));
         assert_eq!(handle_of("group"), None);
     }
 
     /// A call log names the other side's number as a `tel:` handle, so
-    /// `with:` them finds it as it finds their texts. A number without
-    /// its country code names nobody.
+    /// `with:` them finds it as it finds their texts. A number the
+    /// phone logged as it was dialled, without its country code, was no
+    /// handle at all.
     #[test]
     fn a_call_carries_the_other_sides_number() {
         let call = |id: &str, number: &str| {
@@ -709,7 +744,7 @@ mod tests {
                 .map(|h| h.as_str().to_string())
         };
         assert_eq!(handle_of("intl").as_deref(), Some("tel:+12025550103"));
-        assert_eq!(handle_of("local"), None);
+        assert_eq!(handle_of("local").as_deref(), Some("tel_local:2025550103"));
     }
 
     /// The account is every number it sent an MMS from, tied to its "Me";
@@ -833,7 +868,10 @@ mod tests {
             [to("Geordi La Forge", Some("tel:+12025550104"))]
         );
         assert_eq!(recipients_of("received"), [to("Me", Some("me:self"))]);
-        assert_eq!(recipients_of("local"), [to("Geordi La Forge", None)]);
+        assert_eq!(
+            recipients_of("local"),
+            [to("Geordi La Forge", Some("tel_local:2025550104"))]
+        );
         assert_eq!(
             recipients_of("group"),
             [
@@ -905,26 +943,94 @@ mod tests {
         );
     }
 
+    fn call(id: &str, number: &str, shown: &str, call_type: &str, duration: i64) -> Value {
+        json!({"id":id,"kind":"call","conversation_key":number,"conversation_display":shown,
+               "date":1778277000000i64,"call_type":call_type,"number":number,"duration":duration})
+    }
+
+    /// The line a call is drawn as is the only place its page names the
+    /// other side, so their chip is in it.
     #[test]
-    fn missed_call_is_system_note() {
-        let calls = vec![json!({
-            "id":"c9","kind":"call","conversation_key":"+1999","conversation_display":"Q",
-            "date":1778277000000i64,"call_type":"missed","duration":0
-        })];
-        let chats = build_chats("sms", &[], &with_ids(&calls), &BTreeMap::new());
-        let it = &chats[0].render_units[0].items[0];
-        assert_eq!(it.kind, ItemKind::System);
-        assert_eq!(it.system_note.as_deref(), Some("Missed call — Q"));
+    fn a_calls_line_names_the_other_side_as_a_chip() {
+        let drawn = |row: Value| {
+            let chats = build_chats("sms", &[], &with_ids(&[row]), &BTreeMap::new());
+            let it = &chats[0].render_units[0].items[0];
+            assert_eq!(it.kind, ItemKind::System);
+            blocks::draw(&it.text).trim_end().to_string()
+        };
+        assert_eq!(
+            drawn(call("c1", "+12025550103", "Deanna Troi", "outgoing", 240)),
+            "Outgoing call — [Deanna Troi](tel:+12025550103 \"Deanna Troi (+12025550103)\") (4:00)"
+        );
+        assert_eq!(
+            drawn(call("c2", "+12025550103", "+12025550103", "missed", 0)),
+            "Missed call — [+12025550103](tel:+12025550103 \"+12025550103\")"
+        );
+        assert_eq!(
+            drawn(call("c3", "2025550103", "2025550103", "outgoing", 0)),
+            "Outgoing call — [2025550103](datalib:handle/tel_local/2025550103 \"2025550103\")",
+        );
+    }
+
+    /// The conversation's name is the other side, by number: a chat's id
+    /// is `sms:` before the number, which is no part of it.
+    #[test]
+    fn a_conversation_is_named_after_its_number() {
+        let named = |number: &str| {
+            let row = call("c1", number, "Deanna Troi", "outgoing", 240);
+            let chats = build_chats("sms", &[], &with_ids(&[row]), &BTreeMap::new());
+            chats[0].named_after.clone()
+        };
+        assert_eq!(
+            named("+12025550103"),
+            [NamedPerson {
+                shown: "Deanna Troi".to_string(),
+                handle: Handle::tel("+12025550103"),
+            }]
+        );
+        assert!(Handle::tel("+12025550103").is_some());
+        assert_eq!(
+            named("2025550103")[0].handle,
+            Handle::tel_local("2025550103")
+        );
+        assert_eq!(named("VERIZON")[0].handle, None);
+    }
+
+    /// A group no contact names was called by its members' digits run
+    /// together, and by nobody.
+    #[test]
+    fn a_group_text_is_named_after_its_members() {
+        let group = |shown: &str| {
+            let row = json!({"id": "g", "kind": "mms", "conversation_key": "+1202555010412025550105",
+                   "conversation_display": shown, "date": 1778277198761i64, "is_me": true,
+                   "address": "+12025550104~+12025550105", "text": "Report", "attachments": []});
+            build_chats("sms", &with_ids(&[row]), &[], &BTreeMap::new()).remove(0)
+        };
+        let unnamed = group("+1202555010412025550105");
+        assert_eq!(unnamed.display, "+12025550104, +12025550105");
+        let handles: Vec<_> = unnamed
+            .named_after
+            .iter()
+            .map(|p| p.handle.as_ref().map(|h| h.as_str()))
+            .collect();
+        assert_eq!(
+            handles,
+            [Some("tel:+12025550104"), Some("tel:+12025550105")]
+        );
+        assert_eq!(group("Geordi, Data").display, "Geordi, Data");
+
+        // Two seven-digit numbers run together read as one long number.
+        let short = json!({"id": "g", "kind": "mms", "conversation_key": "55501045550105",
+               "conversation_display": "Geordi, Data", "date": 1778277198761i64, "is_me": true,
+               "address": "5550104~5550105", "text": "Report", "attachments": []});
+        let chats = build_chats("sms", &with_ids(&[short]), &[], &BTreeMap::new());
+        assert_eq!(chats[0].named_after[0].handle, None);
     }
 
     #[test]
-    fn outgoing_call_note_has_duration() {
+    fn a_calls_length_is_minutes_and_seconds() {
         assert_eq!(fmt_duration(42), "0:42");
         assert_eq!(fmt_duration(125), "2:05");
         assert_eq!(fmt_duration(3661), "1:01:01");
-        assert_eq!(
-            call_note("outgoing", 42, "Worf"),
-            "Outgoing call — Worf (0:42)"
-        );
     }
 }

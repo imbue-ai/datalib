@@ -12,13 +12,13 @@ use datalib_etl::progress::Progress;
 use datalib_etl_render::pages::PageSize;
 use datalib_etl_render::problem::Severity;
 use datalib_etl_render::processor::{
-    Emitted, Input, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd,
+    Emitted, Input, NodeName, ReadScope, RenderCtx, RenderProcessor, RenderUnitEnd,
 };
 use datalib_schema::problems::{ProblemRow, Stage};
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
-use crate::planned_source::{PlannedSource, Processors};
+use crate::planned_source::{PlannedSource, Processors, Renders};
 use crate::source::StepEnv;
 use datalib_etl_render::emitted_page::EmittedPage;
 use datalib_etl_render::indexed_markdown::{blocking, Holdings, IndexedMarkdownStore, WHOLE_TABLE};
@@ -62,7 +62,7 @@ async fn run_unboxed(
         raw_path,
         ..
     } = planned;
-    let Processors::Render(processors) = processors else {
+    let Processors::Render(renders) = processors else {
         anyhow::bail!("the render driver was handed source {name:?}'s download processors");
     };
     let progress = emitter.progress();
@@ -99,9 +99,12 @@ async fn run_unboxed(
     // Render is synchronous work driven by `futures`' executor (NOT
     // tokio's — providers block_on their own internal futures); run it
     // on a blocking thread.
-    let report = tokio::task::spawn_blocking(move || render_source(&processors, source))
-        .await
-        .context("render task panicked")??;
+    let report = tokio::task::spawn_blocking(move || match renders {
+        Renders::Processors(processors) => render_source(&processors, source),
+        Renders::Organize(organized) => crate::organize::organize_source(&*organized, source),
+    })
+    .await
+    .context("render task panicked")??;
 
     tracing::info!(
         docs = report.docs,
@@ -346,9 +349,7 @@ pub fn render_source(
     // markdown and problems together — so a commit landing between
     // two documents never publishes a fraction of one. They are written
     // a page at a time (`EmittedPage`), and the page is written before
-    // each seal, so a seal never splits one. The providers hand us a
-    // `RenderedDocument` through `ctx.emit_doc`, the same value
-    // `grid_index::apply_page` consumes.
+    // each seal, so a seal never splits one.
     let page = Mutex::new(EmittedPage::default());
     store.begin_batch()?;
     let mut on_doc = |out: Emitted| -> Result<()> {
@@ -602,7 +603,10 @@ pub fn render_source(
     if let Some((raw_db, found)) = &found_by_download {
         let step_id = datalib_store_meta::step_of(raw_db)
             .with_context(|| format!("{} is in no step's tree", raw_db.display()))?;
-        file_download_problems(&store, processors, &name, &step_id, found)
+        store
+            .file_download_problems(&step_id, found, |table, id| {
+                nodes_of_record(processors, &name, table, id)
+            })
             .with_context(|| format!("file the problems of {name}'s download"))?;
     }
     if !endings.is_empty() {
@@ -1138,7 +1142,7 @@ fn emptied_table_evidence(
 /// What the raw store says its download could not do, at `commit` (HEAD
 /// when the run consumed none). Empty when there is no store or nothing
 /// committed.
-fn download_problems(raw_db: &Path, commit: Option<&str>) -> Result<Vec<ProblemRow>> {
+pub(crate) fn download_problems(raw_db: &Path, commit: Option<&str>) -> Result<Vec<ProblemRow>> {
     if !raw_db.exists() {
         return Ok(Vec::new());
     }
@@ -1165,20 +1169,16 @@ fn download_problems(raw_db: &Path, commit: Option<&str>) -> Result<Vec<ProblemR
     result
 }
 
-/// File what the download `step_id` could not do as nodes.
-fn file_download_problems(
-    store: &IndexedMarkdownStore,
+pub(crate) fn nodes_of_record(
     processors: &[Box<dyn RenderProcessor>],
     source_id: &str,
-    step_id: &str,
-    found: &[ProblemRow],
-) -> Result<()> {
-    store.file_download_problems(step_id, found, |table, id| {
-        processors
-            .iter()
-            .flat_map(|p| p.nodes_of_record(source_id, table, id))
-            .collect()
-    })
+    table: &str,
+    id: &str,
+) -> Vec<NodeName> {
+    let nodes = processors.iter();
+    nodes
+        .flat_map(|p| p.nodes_of_record(source_id, table, id))
+        .collect()
 }
 
 /// How many of a render unit's keys one lookup at the cursor tries: the first
@@ -1256,7 +1256,12 @@ const HANDLE_RULES_PARAM: &str = "_handle_rules";
 const SHARED_RULES_PARAM: &str = "_shared_render_rules";
 
 /// The params a new build changes, rather than a person.
-const OF_THE_BUILD: &[&str] = &[STORE_SCHEMA_PARAM, HANDLE_RULES_PARAM, SHARED_RULES_PARAM];
+const OF_THE_BUILD: &[&str] = &[
+    STORE_SCHEMA_PARAM,
+    HANDLE_RULES_PARAM,
+    SHARED_RULES_PARAM,
+    crate::organize::VERSION_PARAM,
+];
 
 /// Every processor's params under its id, plus the render store's DDL
 /// hash, the handle rules and the shared render rules, so one source's
@@ -1264,25 +1269,29 @@ const OF_THE_BUILD: &[&str] = &[STORE_SCHEMA_PARAM, HANDLE_RULES_PARAM, SHARED_R
 /// knob, the shape of the store, what a handle normalizes to, what every
 /// page's shared parts say — re-renders the source.
 pub fn declared_render_params(processors: &[Box<dyn RenderProcessor>]) -> serde_json::Value {
-    processors
-        .iter()
-        .map(|p| (p.id().to_string(), p.render_params()))
-        .chain([
-            (
-                STORE_SCHEMA_PARAM.to_string(),
-                serde_json::Value::String(datalib_etl_render::indexed_markdown::schema_hash()),
-            ),
-            (
-                HANDLE_RULES_PARAM.to_string(),
-                serde_json::Value::from(datalib_handle::RULES_VERSION),
-            ),
-            (
-                SHARED_RULES_PARAM.to_string(),
-                serde_json::Value::from(datalib_etl_render::SHARED_RULES_VERSION),
-            ),
-        ])
-        .collect::<serde_json::Map<String, serde_json::Value>>()
-        .into()
+    let own = processors.iter();
+    with_the_builds(own.map(|p| (p.id().to_string(), p.render_params()))).into()
+}
+
+/// A source's `own` params, with what a build changes for every source.
+pub(crate) fn with_the_builds(
+    own: impl Iterator<Item = (String, serde_json::Value)>,
+) -> serde_json::Map<String, serde_json::Value> {
+    own.chain([
+        (
+            STORE_SCHEMA_PARAM.to_string(),
+            serde_json::Value::String(datalib_etl_render::indexed_markdown::schema_hash()),
+        ),
+        (
+            HANDLE_RULES_PARAM.to_string(),
+            serde_json::Value::from(datalib_handle::RULES_VERSION),
+        ),
+        (
+            SHARED_RULES_PARAM.to_string(),
+            serde_json::Value::from(datalib_etl_render::SHARED_RULES_VERSION),
+        ),
+    ])
+    .collect()
 }
 
 /// The one raw commit this run rendered from. Every processor of a source
@@ -1309,10 +1318,7 @@ fn one_consumed_commit(source: &str, consumed: &[Option<String>]) -> Option<Stri
 /// renderer shares, made what is under `rendered_root`: the next run renders
 /// all of it, and nothing else would say one is owed. A param a person
 /// changed is the runner's to notice.
-pub fn another_version_rendered(
-    rendered_root: &Path,
-    processors: &[Box<dyn RenderProcessor>],
-) -> Result<bool> {
+pub fn another_version_rendered(rendered_root: &Path, renders: &Renders) -> Result<bool> {
     let Some(store) = IndexedMarkdownStore::open_for_reading(rendered_root, None)? else {
         return Ok(false);
     };
@@ -1323,10 +1329,19 @@ pub fn another_version_rendered(
     })();
     store.close();
     let (versions, rules) = read?;
-    let declared = declared_render_versions(processors);
-    Ok(tree_is_from_an_older_renderer(&versions, declared.as_ref())
+    let older = match renders {
+        Renders::Processors(processors) => {
+            let declared = declared_render_versions(processors);
+            tree_is_from_an_older_renderer(&versions, declared.as_ref())
+        }
+        // Its version is among its params: a document a failed build kept
+        // says the version that made it, and owes nothing.
+        Renders::Organize(_) => false,
+    };
+    let declared = renders.declared_params();
+    Ok(older
         || rules.is_some_and(|stored| {
-            changed_params(&stored, &declared_render_params(processors))
+            changed_params(&stored, &declared)
                 .iter()
                 .any(|key| OF_THE_BUILD.contains(&key.as_str()))
         }))
@@ -1533,7 +1548,6 @@ mod plan_tests {
             .unwrap();
         RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: "src".into(),
             render_unit_key: render_unit_key.map(String::from),
@@ -1708,7 +1722,11 @@ mod plan_tests {
         .to_vec();
         let processors: Vec<Box<dyn RenderProcessor>> =
             vec![Box::new(Resolves("users")), Box::new(Resolves("things"))];
-        file_download_problems(&store, &processors, "src", "src/ingest", &found).unwrap();
+        store
+            .file_download_problems("src/ingest", &found, |table, id| {
+                nodes_of_record(&processors, "src", table, id)
+            })
+            .unwrap();
         let alone = store.all_owners().unwrap();
         let filed = store.problem_nodes(None).unwrap();
         store.close();
@@ -1982,7 +2000,6 @@ mod stale_tree_tests {
         store
             .put_document(&RenderedDocument {
                 heading: None,
-                text_hash_blake3: None,
                 document_uuid: chat_uuid.to_string(),
                 source_id: "claude_web".into(),
                 render_unit_key: None,

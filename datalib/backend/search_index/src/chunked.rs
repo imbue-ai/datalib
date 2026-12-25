@@ -838,7 +838,9 @@ mod tests {
             context: String::new(),
             sections: sections
                 .iter()
-                .map(|(uuid, text)| IndexSection {
+                .enumerate()
+                .map(|(i, (uuid, text))| IndexSection {
+                    order_key: format!("{i:06}"),
                     parts: Vec::new(),
                     uuid: uuid.map(str::to_string),
                     text: text.to_string(),

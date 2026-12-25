@@ -6,16 +6,37 @@
 use datalib_time::{IsoOffsetTimestamp, NamedZone};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::Offset;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventTime {
     /// An all-day event's day. No zone: the 13th is the 13th everywhere.
-    Date(Date),
+    Date(#[serde(with = "as_text")] Date),
     /// A wall-clock time and what it is relative to.
-    At { local: DateTime, zone: Zone },
+    At {
+        #[serde(with = "as_text")]
+        local: DateTime,
+        zone: Zone,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// jiff's own `serde` feature is off.
+mod as_text {
+    use serde::{de::Error, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(t: &impl std::fmt::Display, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(t)
+    }
+
+    pub fn deserialize<'de, T, D: Deserializer<'de>>(d: D) -> Result<T, D::Error>
+    where
+        T: std::str::FromStr<Err: std::fmt::Display>,
+    {
+        String::deserialize(d)?.parse().map_err(D::Error::custom)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Zone {
     Utc,
     /// A `TZID`'s name, resolved by `NamedZone::get`.
@@ -200,12 +221,12 @@ fn in_named_zone(local: &DateTime, name: &str) -> Result<IsoOffsetTimestamp, Unr
 /// The instant `local` is in `tz`. A time the clocks skip does not exist;
 /// RFC 5545 §3.3.5 reads it on the offset before the gap, which moves it
 /// past the gap by the gap's length. A time they pass twice is the first.
-pub(crate) fn in_zone(tz: &NamedZone, local: DateTime) -> Option<IsoOffsetTimestamp> {
+pub fn in_zone(tz: &NamedZone, local: DateTime) -> Option<IsoOffsetTimestamp> {
     tz.from_local(local).compatible().ok().map(|at| tz.at(at))
 }
 
 /// A clock `seconds` east of UTC; `None` for a day or more.
-pub(crate) fn fixed_offset(seconds: i32) -> Option<Offset> {
+pub fn fixed_offset(seconds: i32) -> Option<Offset> {
     if seconds.unsigned_abs() >= 86_400 {
         return None;
     }

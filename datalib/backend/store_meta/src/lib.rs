@@ -49,6 +49,9 @@ pub enum StoreKind {
     Raw,
     /// A source's render store (`<group>/render_markdown`).
     Render,
+    /// A source's nodes, as its raw rows are sorted into them
+    /// (`etl/organize`).
+    Organized,
     /// A source's time series (`<group>/render_time_series`).
     TimeSeries,
     /// A calendar source's occurrences in a window of time

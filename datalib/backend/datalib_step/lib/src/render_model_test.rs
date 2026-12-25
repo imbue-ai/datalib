@@ -402,7 +402,6 @@ fn to_rendered(id: &str, doc: &Doc, version: u32) -> RenderedDocument {
         .collect();
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: id.to_string(),
         source_id: SOURCE.into(),
         render_unit_key: Some(id.to_string()),
@@ -662,9 +661,12 @@ fn render_store_at(data_root: &Path, commit: Option<&str>) -> StoreView {
 fn try_render_store_at(data_root: &Path, commit: Option<&str>) -> Option<StoreView> {
     let root = datalib_etl::layout::render_markdown_root(data_root, SOURCE);
     let store = IndexedMarkdownStore::open_for_reading(&root, commit).expect("open for reading")?;
-    let pin = store.pin().unwrap().clone();
-    let rendered = store.documents(&pin).expect("documents");
-    let versions = rendered.iter().map(|d| d.render_version).collect();
+    let rendered = store.documents().expect("documents");
+    let versions = store
+        .render_versions()
+        .expect("versions")
+        .into_iter()
+        .collect();
     let texts = store.document_texts().expect("document texts");
     store.close();
     Some((docs_of(&rendered), texts, versions))

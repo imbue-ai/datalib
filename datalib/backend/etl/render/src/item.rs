@@ -107,8 +107,11 @@ impl Item {
 
     /// What it says under who said it and when.
     pub fn headed(&self) -> Vec<Block> {
-        let who = self.author.as_deref().or(self.heading.as_deref());
-        let who = blocks::name(who.unwrap_or_default());
+        let handle = self.author_handle.as_deref().and_then(Handle::parse);
+        let who = match (self.author.as_deref().or(self.heading.as_deref()), handle) {
+            (None, Some(handle)) => blocks::by_handle(&handle),
+            (who, _) => blocks::name(who.unwrap_or_default()),
+        };
         let mut out = vec![Block::Para(vec![who, blocks::text(" "), self.stamp()])];
         out.extend(self.body.iter().cloned());
         out
@@ -163,7 +166,7 @@ impl Item {
             order_key,
             uuid,
             text,
-            text_form: text_form.to_string(),
+            text_form: text_form.as_str().to_string(),
             form: Some(self.form.as_str().to_string()),
             heading: self.heading.clone(),
             link: self.link.clone(),
@@ -183,7 +186,7 @@ impl Item {
     /// is not drawn.
     pub fn of_row(row: &SectionRow, rows: &HashMap<String, RowFacts>) -> Option<Self> {
         let form = ItemForm::parse(row.form.as_deref()?)?;
-        let body = crate::blocks::read(&row.text_form, &row.text).ok()?;
+        let body = crate::blocks::read(&row.text_form, &row.text, row.uuid.as_deref()).ok()?;
         let count = |n: Option<i64>| u64::try_from(n.unwrap_or(0)).unwrap_or(0);
         let own = row.uuid.as_ref().and_then(|uuid| rows.get(uuid));
         let reactions = row

@@ -2,7 +2,7 @@
 //! on Monday and Thursday". What the sentence cannot say is appended
 //! verbatim, so nothing in a rule is silently dropped.
 
-use crate::when::EventTime;
+use super::when::EventTime;
 
 /// `rule` is an `RRULE` value; `tz` is the zone the series starts in,
 /// so an `UNTIL` in UTC is shown as the date it falls on there.

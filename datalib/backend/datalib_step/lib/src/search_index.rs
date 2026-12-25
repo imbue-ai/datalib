@@ -6,7 +6,7 @@
 //! opens the tokenizer only when a document needs cutting, and the model
 //! only when a chunk needs a vector.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -19,12 +19,13 @@ use datalib_embedder::{Device, Embedder};
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::stop::StopFlag;
 use datalib_etl_render::grid_index;
-use datalib_etl_render::indexed_markdown::{self, Changes, IndexedMarkdownStore};
+use datalib_etl_render::indexed_markdown::{self, Changed, Changes, IndexedMarkdownStore};
 use datalib_runtime::layout;
 #[cfg(test)]
 use datalib_search_index::text::{self, Piece};
 use datalib_search_index::{
-    ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, OwedChunk, ReadAt,
+    ChangedNodes, ChunkedDoc, FiledChunk, Index, IndexDoc, IndexKey, InferenceCache, Names,
+    OwedChunk, ReadAt,
 };
 use sqlx::SqlitePool;
 
@@ -87,21 +88,49 @@ struct Embedded {
     took: Duration,
 }
 
+/// What the index calls whoever a source's records name by handle alone.
+#[derive(Debug, Clone, Default)]
+pub(crate) enum Naming {
+    /// Nothing: it holds what the record says.
+    #[default]
+    Nobody,
+    /// What the source's own card calls them.
+    BySource,
+    /// What the contact a person linked them to is called, else their card.
+    ByContact(Names),
+}
+
+impl Naming {
+    fn names(&self, store: &IndexedMarkdownStore) -> Result<Names> {
+        Ok(match self {
+            Naming::Nobody => Names::default(),
+            Naming::BySource => store.names_on_cards()?,
+            Naming::ByContact(contacts) => store.names_on_cards()?.or_as(contacts),
+        })
+    }
+}
+
 /// `IndexedMarkdownStore::index_docs` off the runtime, opening the store at
-/// its head.
-async fn draw_batch(root: &Path, group: &str, uuids: Vec<String>) -> Result<Vec<IndexDoc>> {
+/// its head and drawing with the `names` the index has.
+async fn draw_batch(
+    root: &Path,
+    group: &str,
+    names: &Names,
+    uuids: Vec<String>,
+) -> Result<Vec<IndexDoc>> {
     let render_root = datalib_etl::layout::render_markdown_root(root, group);
     let group = group.to_string();
-    tokio::task::spawn_blocking(move || {
+    let names = names.clone();
+    off_the_runtime(move || {
         let Some(store) = IndexedMarkdownStore::open_for_reading(&render_root, None)? else {
             return Ok(Vec::new());
         };
+        let store = store.drawn_with(names);
         let out = store.index_docs(&group, &uuids);
         store.close();
         out
     })
     .await
-    .context("render store read panicked")?
 }
 
 /// A source's render store, as a keyword pass finds it.
@@ -119,7 +148,12 @@ enum Rendered {
     NotCopied,
 }
 
-async fn open_rendered(root: &Path, group: &str, grid: &SqlitePool) -> Result<Rendered> {
+async fn open_rendered(
+    root: &Path,
+    group: &str,
+    naming: &Naming,
+    grid: &SqlitePool,
+) -> Result<Rendered> {
     let render_root = datalib_etl::layout::render_markdown_root(root, group);
     if !indexed_markdown::path_for(&render_root).is_file() {
         return Ok(Rendered::NotYet);
@@ -127,12 +161,23 @@ async fn open_rendered(root: &Path, group: &str, grid: &SqlitePool) -> Result<Re
     let Some(cursor) = grid_index::load_source_cursors(grid).await?.remove(group) else {
         return Ok(Rendered::NotCopied);
     };
+    let naming = naming.clone();
     let opened = tokio::task::spawn_blocking(move || {
-        IndexedMarkdownStore::open_at_index_cursor(
+        let Some(store) = IndexedMarkdownStore::open_at_index_cursor(
             &render_root,
             &cursor.commit,
             cursor.tree.as_deref(),
-        )
+        )?
+        else {
+            return Ok(None);
+        };
+        match naming.names(&store) {
+            Ok(names) => Ok(Some(store.drawn_with(names))),
+            Err(e) => {
+                store.close();
+                Err(e)
+            }
+        }
     })
     .await
     .context("render store open panicked")?;
@@ -176,7 +221,7 @@ pub(crate) async fn empty_if_all_owed(root: &Path, searched: &[String]) -> Resul
             return Ok(false);
         }
         for source in searched {
-            match open_rendered(root, source, &grid).await? {
+            match open_rendered(root, source, &Naming::Nobody, &grid).await? {
                 Rendered::NotYet => {}
                 Rendered::Store(store) => close_rendered(store).await?,
                 Rendered::InAnotherShape(_) | Rendered::NotCopied => return Ok(false),
@@ -196,18 +241,20 @@ pub(crate) async fn empty_if_all_owed(root: &Path, searched: &[String]) -> Resul
 /// once per searched source, after the grid pass. The store is read at the
 /// commit the grid pass copied for the whole pass, and a source whose
 /// store and text version are where its last finished pass left them is
-/// not read at all. A source not rendered yet has no store, and nothing
-/// of it is indexed.
+/// not read at all, unless `naming` calls someone by another name than it
+/// did. A source not rendered yet has no store, and nothing of it is
+/// indexed.
 pub(crate) async fn update_keywords(
     root: &Path,
     group: &str,
+    naming: &Naming,
     progress: &Progress,
     stop: &StopFlag,
 ) -> Result<Done> {
     let Some(grid) = grid_index::open_for_reading(&layout::grid_index_db(root)).await? else {
         return Ok(Done::default());
     };
-    let out = update_keywords_beside(&grid, root, group, progress, stop).await;
+    let out = update_keywords_beside(&grid, root, group, naming, progress, stop).await;
     grid.close().await;
     out
 }
@@ -216,10 +263,11 @@ async fn update_keywords_beside(
     grid: &SqlitePool,
     root: &Path,
     group: &str,
+    naming: &Naming,
     progress: &Progress,
     stop: &StopFlag,
 ) -> Result<Done> {
-    let store = match open_rendered(root, group, grid).await? {
+    let store = match open_rendered(root, group, naming, grid).await? {
         Rendered::NotYet => None,
         Rendered::Store(store) => Some(store),
         // The grid pass files it as the source's problem, saying what
@@ -263,32 +311,94 @@ fn read_at(store: Option<&IndexedMarkdownStore>) -> Result<Option<ReadAt>> {
     }))
 }
 
-/// The documents whose words may not be what they were at `since`: the
-/// ones the store's change list names, and every one under a node whose
-/// name or place its own words are found by ([`grid_index::nodes_under`]).
-/// Some are not documents, or are gone. `None` for all of them, with no
-/// commit to read from.
-async fn named_since(
+/// What a source's keyword pass has to do to the index.
+#[derive(Default)]
+struct Work {
+    /// Documents to file whole: new, or something every one of their rows
+    /// says changed.
+    whole: Vec<String>,
+    /// Documents of which only these pieces changed.
+    changed: Vec<ChangedNodes>,
+    remove: Vec<String>,
+}
+
+/// Everything the index holds of `group` that is not what `store` says,
+/// found by reading both whole.
+async fn owed_of_all(
+    index: &Index,
+    store: Option<&Arc<IndexedMarkdownStore>>,
+    group: &str,
+) -> Result<Work> {
+    let rendered = match store {
+        None => BTreeMap::new(),
+        Some(store) => {
+            let store = Arc::clone(store);
+            off_the_runtime(move || store.index_keys()).await?
+        }
+    };
+    let owed = datalib_search_index::owed(&rendered, &index.indexed(group).await?);
+    Ok(Work {
+        whole: owed.put,
+        remove: owed.remove,
+        ..Work::default()
+    })
+}
+
+/// The same, of what the store's change list names: each piece that
+/// changed, and each document under a node whose name or place its own
+/// words are found by ([`grid_index::nodes_under`]).
+async fn owed_since(
+    index: &Index,
     store: &Arc<IndexedMarkdownStore>,
     grid: &SqlitePool,
-    since: Option<ReadAt>,
-) -> Result<Option<BTreeSet<String>>> {
-    let store = Arc::clone(store);
-    let changes = tokio::task::spawn_blocking(move || {
-        store.changes_since(
-            since
-                .as_ref()
-                .map(|at| (at.commit.as_str(), at.tree.as_deref())),
-        )
-    })
-    .await
-    .context("render store read panicked")??;
-    let Changes::Since(changed) = changes else {
-        return Ok(None);
+    group: &str,
+    changed: &Changed,
+) -> Result<Work> {
+    let mut touched = changed.documents_touched();
+    touched.extend(grid_index::nodes_under(grid, &changed.look_under()).await?);
+    let touched: Vec<String> = touched.into_iter().collect();
+    let held = index.indexed_in(group, &touched).await?;
+    let frames = {
+        let (store, source) = (Arc::clone(store), group.to_string());
+        off_the_runtime(move || store.index_frames(&source, &touched)).await?
     };
-    let mut named = changed.documents_touched();
-    named.extend(grid_index::nodes_under(grid, &changed.look_under()).await?);
-    Ok(Some(named))
+    let mut pieces: HashMap<&str, Vec<String>> = HashMap::new();
+    for (uuid, change) in &changed.nodes {
+        for document in &change.documents {
+            pieces.entry(document).or_default().push(uuid.clone());
+        }
+    }
+    let rendered: HashSet<&str> = frames.iter().map(|d| d.document_uuid.as_str()).collect();
+    let mut work = Work {
+        remove: held
+            .keys()
+            .filter(|uuid| !rendered.contains(uuid.as_str()))
+            .cloned()
+            .collect(),
+        ..Work::default()
+    };
+    for doc in frames {
+        match held.get(&doc.document_uuid) {
+            Some((key, _)) if *key == doc.key => {}
+            Some((_, frame)) if *frame == doc.frame() => {
+                let uuids = pieces.remove(doc.document_uuid.as_str());
+                work.changed.push(ChangedNodes {
+                    uuids: uuids.unwrap_or_default(),
+                    doc,
+                });
+            }
+            _ => work.whole.push(doc.document_uuid),
+        }
+    }
+    Ok(work)
+}
+
+async fn off_the_runtime<T: Send + 'static>(
+    read: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(read)
+        .await
+        .context("render store read panicked")?
 }
 
 async fn keyword_pass(
@@ -304,76 +414,84 @@ async fn keyword_pass(
         None => None,
         Some(store) => {
             let store = Arc::clone(store);
-            tokio::task::spawn_blocking(move || read_at(Some(&store)))
-                .await
-                .context("render store read panicked")??
+            off_the_runtime(move || read_at(Some(&store))).await?
         }
     };
     let last = index.read_at(group).await?;
-    if reading.is_some() && last == reading {
+    let names = store.as_ref().map(|s| s.index_names().clone());
+    let names = names.unwrap_or_default();
+    let named_as_before = index.names(group).await? == names;
+    if reading.is_some() && last == reading && named_as_before {
         return Ok(done);
     }
     // From the commit the last finished pass read, when it drew the text
-    // as this build does: only the documents the diff since names.
-    let since = last.filter(|at| at.text_version == datalib_search_index::text::INDEX_TEXT_VERSION);
-    let named = match &store {
-        None => None,
-        Some(store) => named_since(store, grid, since).await?,
-    };
-    let keys = match &store {
-        None => BTreeMap::new(),
+    // as this build does, with the same names. Any document may name
+    // someone, so another name is every document's to look at; one whose
+    // chunks come out the same keeps their vectors.
+    let since = last.filter(|at| {
+        named_as_before && at.text_version == datalib_search_index::text::INDEX_TEXT_VERSION
+    });
+    let changes = match &store {
+        None => Changes::Whole,
         Some(store) => {
-            let (store, named) = (Arc::clone(store), named.clone());
-            tokio::task::spawn_blocking(move || match named {
-                None => store.index_keys(),
-                Some(named) => store.index_keys_in(&named),
+            let store = Arc::clone(store);
+            off_the_runtime(move || {
+                store.changes_since(
+                    since
+                        .as_ref()
+                        .map(|at| (at.commit.as_str(), at.tree.as_deref())),
+                )
             })
-            .await
-            .context("render store read panicked")??
+            .await?
         }
     };
     // The commit the last pass read is cleared first, so a pass cut short
     // is never taken for a finished one.
     index.set_read_at(group, None).await?;
-    let indexed = match &named {
-        None => index.indexed(group).await?,
-        Some(named) => {
-            let named: Vec<String> = named.iter().cloned().collect();
-            index.indexed_in(group, &named).await?
+    if !named_as_before {
+        index.set_names(group, &names).await?;
+    }
+    let work = match (&changes, &store) {
+        (Changes::Since(changed), Some(store)) => {
+            owed_since(index, store, grid, group, changed).await?
         }
+        _ => owed_of_all(index, store.as_ref(), group).await?,
     };
-    let mut current: BTreeMap<String, IndexKey> = BTreeMap::new();
-    for (uuid, key) in keys {
-        match key {
-            Some(key) => {
-                current.insert(uuid, key);
-            }
-            None => done.left_for_next_pass += 1,
-        }
-    }
-    let owed = datalib_search_index::owed(&current, &indexed);
     progress.set_message(&format!("search index: keywords for {group}"));
-    progress.set_length(Some(owed.put.len() as u64));
+    progress.set_length(Some((work.whole.len() + work.changed.len()) as u64));
     let mut cut_short = false;
-    for batch in owed.put.chunks(DOCUMENT_BATCH) {
-        if stop.requested() {
-            cut_short = true;
-            break;
+    if let Some(store) = &store {
+        for uuids in work.whole.chunks(DOCUMENT_BATCH) {
+            if stop.requested() {
+                cut_short = true;
+                break;
+            }
+            let (store, source) = (Arc::clone(store), group.to_string());
+            let uuids = uuids.to_vec();
+            let docs = off_the_runtime(move || store.index_docs(&source, &uuids)).await?;
+            index.put(&docs).await?;
+            done.put += docs.len();
+            progress.inc(docs.len() as u64);
         }
-        let Some(store) = &store else { break };
-        let store = Arc::clone(store);
-        let (source, uuids) = (group.to_string(), batch.to_vec());
-        let docs = tokio::task::spawn_blocking(move || store.index_docs(&source, &uuids))
-            .await
-            .context("render store read panicked")??;
-        done.left_for_next_pass += batch.len() - docs.len();
-        index.put(&docs).await?;
-        done.put += docs.len();
-        progress.inc(batch.len() as u64);
+        for changed in work.changed.chunks(DOCUMENT_BATCH) {
+            if stop.requested() {
+                cut_short = true;
+                break;
+            }
+            let (store, mut changed) = (Arc::clone(store), changed.to_vec());
+            let changed = off_the_runtime(move || {
+                store.draw_changed(&mut changed)?;
+                Ok(changed)
+            })
+            .await?;
+            index.put_nodes(&changed).await?;
+            done.put += changed.len();
+            progress.inc(changed.len() as u64);
+        }
     }
-    index.remove(&owed.remove).await?;
-    done.removed = owed.remove.len();
-    if !cut_short && done.left_for_next_pass == 0 {
+    index.remove(&work.remove).await?;
+    done.removed = work.remove.len();
+    if !cut_short {
         index.set_read_at(group, reading.as_ref()).await?;
     }
     Ok(done)
@@ -443,22 +561,25 @@ async fn embed_with<E: EmbedPrompt>(
     };
     let indexed = reader.documents_of(group).await;
     let finished = reader.pass_finished(group).await;
+    let names = reader.names(group).await;
     reader.close().await;
-    let (indexed, finished) = (indexed?, finished?);
+    let (indexed, finished, names) = (indexed?, finished?, names?);
     let cache = InferenceCache::open(&layout::inference_cache_db(root)).await?;
     // Documents cut and chunks embedded on one bar: the runner keeps one
     // total and one count per step (`dag/README.md` § "One bar per step").
     let bar = RunBar::new(progress, 0);
     let out = async {
         let cut = cut_owed(
-            &cache, root, group, &indexed, finished, cutter, progress, &bar, stop,
+            &cache, root, group, &names, &indexed, finished, cutter, progress, &bar, stop,
         )
         .await?;
         if stop.requested() {
             return Ok(cut);
         }
-        let embedded =
-            embed_into(&cache, root, group, open, on_modal, progress, &bar, stop).await?;
+        let embedded = embed_into(
+            &cache, root, group, &names, open, on_modal, progress, &bar, stop,
+        )
+        .await?;
         Ok(Done {
             cut: cut.cut,
             removed: cut.removed,
@@ -483,6 +604,7 @@ async fn cut_owed(
     cache: &InferenceCache,
     root: &Path,
     group: &str,
+    names: &Names,
     indexed: &BTreeMap<String, IndexKey>,
     finished: bool,
     cutter: impl FnOnce() -> Result<Cutter> + Send + 'static,
@@ -517,7 +639,7 @@ async fn cut_owed(
         if stop.requested() {
             break;
         }
-        let drawn = draw_batch(root, group, batch.to_vec()).await?;
+        let drawn = draw_batch(root, group, names, batch.to_vec()).await?;
         // A document drawn from another rendering than the index holds is
         // cut once the keyword pass has taken that rendering.
         let in_indexed_rendering: Vec<IndexDoc> = drawn
@@ -594,6 +716,7 @@ async fn embed_into<E: EmbedPrompt>(
     cache: &InferenceCache,
     root: &Path,
     group: &str,
+    names: &Names,
     open: impl FnOnce() -> Result<E> + Send + 'static,
     on_modal: Option<Modal>,
     progress: &Progress,
@@ -624,6 +747,7 @@ async fn embed_into<E: EmbedPrompt>(
                 cache,
                 root,
                 group,
+                names,
                 &by_doc,
                 queued.len(),
                 on_modal,
@@ -645,7 +769,7 @@ async fn embed_into<E: EmbedPrompt>(
     let mut result = Ok(());
     let owing: Vec<String> = by_doc.keys().cloned().collect();
     'docs: for uuids in owing.chunks(DOCUMENT_BATCH) {
-        for doc in draw_batch(root, group, uuids.to_vec()).await? {
+        for doc in draw_batch(root, group, names, uuids.to_vec()).await? {
             let Some(prompts) = prompts_for(&doc, &by_doc[doc.document_uuid.as_str()])? else {
                 done.left_for_next_pass += 1;
                 continue;
@@ -694,6 +818,7 @@ async fn embed_on_modal(
     cache: &InferenceCache,
     root: &Path,
     group: &str,
+    names: &Names,
     by_doc: &OwedByDoc,
     owed: usize,
     on_modal: Modal,
@@ -721,7 +846,7 @@ async fn embed_on_modal(
         let mut prompt_bytes = 0;
         let owing: Vec<String> = by_doc.keys().cloned().collect();
         'docs: for uuids in owing.chunks(DOCUMENT_BATCH) {
-            for doc in draw_batch(root, group, uuids.to_vec()).await? {
+            for doc in draw_batch(root, group, names, uuids.to_vec()).await? {
                 if stop.requested() {
                     break 'docs;
                 }
@@ -937,7 +1062,6 @@ mod tests {
         );
         RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: group.to_string(),
             render_unit_key: None,
@@ -1004,9 +1128,15 @@ mod tests {
     /// The grid pass, then the keyword pass, as the step runs them.
     async fn update_of(root: &Path, group: &str) -> Done {
         copy_to_the_grid(root).await;
-        update_keywords(root, group, &Progress::noop(), &StopFlag::new())
-            .await
-            .unwrap()
+        update_keywords(
+            root,
+            group,
+            &Naming::Nobody,
+            &Progress::noop(),
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap()
     }
 
     async fn indexed(root: &Path) -> BTreeMap<String, IndexKey> {
@@ -1024,6 +1154,124 @@ mod tests {
     fn one_doc(root: &Path, group: &str, uuid: &str, text: &str) {
         let doc = rendered_doc_of(group, uuid, thread(uuid, text));
         commit_of(root, group, &[doc], &[]);
+    }
+
+    /// The card a source keeps for the person `handle` names.
+    fn card(handle: &str, name: &str) -> RenderedDocument {
+        use datalib_contact_schema::{ContactKind, NormalizedContact};
+        let uuid = format!("card-{handle}");
+        let mut contact = NormalizedContact::new(GROUP, handle, ContactKind::Person);
+        contact.names = vec![name.to_string()];
+        RenderedDocument {
+            contact: Some(Box::new(contact)),
+            ..rendered_doc(
+                &uuid,
+                vec![Section::says(Some(&uuid), blocks::markdown(name))],
+            )
+        }
+    }
+
+    /// A message by `discord:1702` that names `discord:1701`, each by
+    /// handle alone.
+    fn a_hail() -> RenderedDocument {
+        use datalib_etl_render::item::Item;
+        let picard = datalib_handle::Handle::discord("1701").unwrap();
+        let says = blocks::Block::Para(vec![
+            blocks::text("Hail @"),
+            blocks::by_handle(&picard),
+            blocks::text(" at once"),
+        ]);
+        let item = Item {
+            author_handle: Some("discord:1702".into()),
+            ..Item::new(datalib_schema::sections::ItemForm::Message, vec![says])
+        };
+        let mut doc = rendered_doc("hail", vec![Section::item("hail-m1", "msg".into(), item)]);
+        doc.rows[1].author_handle = Some("discord:1702".into());
+        doc
+    }
+
+    /// What the index holds of `uuid`, drawn again as an embed draws it.
+    async fn drawn(root: &Path, uuid: &str) -> (IndexDoc, String) {
+        let index = Index::open(&layout::grid_index_db(root)).await.unwrap();
+        let names = index.names(GROUP).await.unwrap();
+        index.close().await;
+        let docs = draw_batch(root, GROUP, &names, vec![uuid.into()]).await;
+        let doc = docs.unwrap().remove(0);
+        assert_eq!(indexed(root).await.get(uuid), Some(&doc.key));
+        let text = doc.sections.iter().map(|s| s.text.as_str()).collect();
+        (doc, text)
+    }
+
+    /// Someone a message names by handle alone: the index holds no name for
+    /// them, and one that changes files only their card; asked to, it holds
+    /// their card's or their contact's, and one that changes files the
+    /// message again. Either way a passage of it reads as their name.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_name_is_in_the_index_only_when_asked_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let run = |naming: Naming| async move {
+            copy_to_the_grid(root).await;
+            let (progress, stop) = (Progress::noop(), StopFlag::new());
+            let done = update_keywords(root, GROUP, &naming, &progress, &stop);
+            done.await.unwrap().put
+        };
+        let picard = card("discord:1701", "Jean-Luc Picard");
+        let riker = card("discord:1702", "Will Riker");
+        commit(root, &[a_hail(), picard, riker], &[]);
+        assert_eq!(run(Naming::Nobody).await, 3);
+        let (doc, text) = drawn(root, "hail").await;
+        assert!(text.contains("Hail @ at once"), "{text}");
+        assert!(!text.contains("Riker"), "{text}");
+
+        let node = doc.nodes().into_iter().next().unwrap();
+        let cut = node.prompted(&four_bytes_a_token).unwrap();
+        let passage = datalib_search_index::Passage {
+            key: doc.key.clone(),
+            node: node.uuid.to_string(),
+            chunk: cut[0].chunk,
+        };
+        let render = render_root(root);
+        let said = off_the_runtime(move || {
+            let store = IndexedMarkdownStore::open_for_reading(&render, None)?.unwrap();
+            let said = store.passages(&[("hail".to_string(), passage)]);
+            store.close();
+            said
+        });
+        let said = said.await.unwrap();
+        assert_eq!(said["hail"].trim(), "Hail @Jean-Luc Picard at once");
+
+        commit(root, &[card("discord:1702", "Number One")], &[]);
+        assert_eq!(run(Naming::Nobody).await, 1, "the card alone");
+        assert_eq!(drawn(root, "hail").await.0.key, doc.key);
+
+        assert_eq!(run(Naming::BySource).await, 3, "each may name someone");
+        let (_, text) = drawn(root, "hail").await;
+        assert!(text.contains("Number One"), "{text}");
+        assert!(text.contains("Hail @Jean-Luc Picard at once"), "{text}");
+        assert_eq!(run(Naming::BySource).await, 0);
+
+        commit(root, &[card("discord:1701", "Locutus")], &[]);
+        assert_eq!(run(Naming::BySource).await, 3);
+        assert!(drawn(root, "hail")
+            .await
+            .1
+            .contains("Hail @Locutus at once"));
+
+        // No render moved: the contact alone did.
+        let linked = |name: &str| {
+            let linked = ("discord:1702".to_string(), name.to_string());
+            Naming::ByContact([linked].into_iter().collect())
+        };
+        assert_eq!(run(linked("Will")).await, 3);
+        let (_, text) = drawn(root, "hail").await;
+        assert!(text.contains("Will"), "{text}");
+        assert!(text.contains("Hail @Locutus at once"), "{text}");
+        assert_eq!(run(linked("Bill")).await, 3);
+        assert!(drawn(root, "hail").await.1.contains("Bill"));
+
+        assert_eq!(run(Naming::Nobody).await, 3, "and back");
+        assert_eq!(drawn(root, "hail").await.0.key, doc.key);
     }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1130,7 +1378,7 @@ mod tests {
         copy_to_the_grid(root).await;
         let stop = StopFlag::new();
         stop.request();
-        let done = update_keywords(root, GROUP, &Progress::noop(), &stop)
+        let done = update_keywords(root, GROUP, &Naming::Nobody, &Progress::noop(), &stop)
             .await
             .unwrap();
         assert_eq!(done.put, 0);
@@ -1154,7 +1402,7 @@ mod tests {
         let bar = Recorder::default();
         let stop = StopFlag::new();
         copy_to_the_grid(root).await;
-        update_keywords(root, GROUP, &bar.progress(), &stop)
+        update_keywords(root, GROUP, &Naming::Nobody, &bar.progress(), &stop)
             .await
             .unwrap();
         let events = bar.take();
@@ -1169,14 +1417,14 @@ mod tests {
         assert_eq!(filled, 2, "{events:?}");
 
         copy_to_the_grid(root).await;
-        update_keywords(root, GROUP, &bar.progress(), &stop)
+        update_keywords(root, GROUP, &Naming::Nobody, &bar.progress(), &stop)
             .await
             .unwrap();
         assert_eq!(bar.take(), [], "the store has not moved");
 
         one_doc(root, GROUP, "d-quarters", "Captain's quarters");
         copy_to_the_grid(root).await;
-        update_keywords(root, GROUP, &bar.progress(), &stop)
+        update_keywords(root, GROUP, &Naming::Nobody, &bar.progress(), &stop)
             .await
             .unwrap();
         assert_eq!(bar.take().first(), Some(&Ev::Length(Some(1))));
@@ -1209,7 +1457,10 @@ mod tests {
                 crate::unified_grid_and_search_index::run(
                     root,
                     env,
-                    &crate::unified_grid_and_search_index::Params { not_searched },
+                    &crate::unified_grid_and_search_index::Params {
+                        not_searched,
+                        ..Default::default()
+                    },
                     Some("2026-01-01T00:00:00+00:00"),
                     &crate::events::Emitter::new("test".into()),
                     &StopFlag::new(),
@@ -1464,15 +1715,12 @@ mod tests {
             }
         );
         let held = indexed(root).await;
-        assert_eq!(
-            held["d-tea"],
-            IndexKey::drawn_now_of(
-                &datalib_etl_render::section::text_hash_blake3(None, &tea.sections),
-                None,
-                Some("Ten Forward"),
-                &[],
-            )
-        );
+        let store = IndexedMarkdownStore::open_for_reading(&render_root(root), None)
+            .unwrap()
+            .expect("a rendered source");
+        let rendered = store.index_keys().unwrap();
+        store.close();
+        assert_eq!(held, rendered);
 
         assert_eq!(update(root).await, Done::default(), "nothing changed");
 
@@ -1489,9 +1737,8 @@ mod tests {
         assert_eq!(indexed(root).await.keys().collect::<Vec<_>>(), ["d-tea"]);
     }
 
-    /// A pass after the first reads the keys of the documents the render
-    /// store's diff since names, not every document's: one changed thread
-    /// of many costs one key and one place lookup.
+    /// A pass after the first reads what the render store's diff since
+    /// names, not every document: one changed message is that message.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_later_pass_reads_only_the_documents_that_changed() {
         let td = tempfile::tempdir().unwrap();
@@ -1529,10 +1776,25 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let named = named_since(&store, &grid, Some(last)).await.unwrap();
+        let at = (last.commit.as_str(), last.tree.as_deref());
+        let Changes::Since(changed) = store.changes_since(Some(at)).unwrap() else {
+            panic!("the commit the last pass read is one it can diff from");
+        };
+        let index = Index::open(&layout::grid_index_db(root)).await.unwrap();
+        let work = owed_since(&index, &store, &grid, GROUP, &changed)
+            .await
+            .unwrap();
+        index.close().await;
         grid.close().await;
         close_rendered(store).await.unwrap();
-        assert_eq!(named, Some(["d3", "d7"].map(String::from).into()));
+        assert_eq!(work.remove, ["d3"]);
+        assert_eq!(work.whole, Vec::<String>::new());
+        let pieces: Vec<_> = work
+            .changed
+            .iter()
+            .map(|c| (c.doc.document_uuid.as_str(), c.uuids.as_slice()))
+            .collect();
+        assert_eq!(pieces, [("d7", ["d7-m1".to_string()].as_slice())]);
         assert_eq!(
             update(root).await,
             Done {
@@ -1542,6 +1804,126 @@ mod tests {
             }
         );
         assert_eq!(indexed(root).await.len(), 19);
+    }
+
+    /// Everything the index holds, by what its numbers stand for: the
+    /// documents, their rows, and every word with where it sits.
+    async fn all_of(root: &Path) -> Vec<String> {
+        use sqlx::ConnectOptions as _;
+        let mut conn = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(layout::grid_index_db(root))
+            .connect()
+            .await
+            .unwrap();
+        test_sql!(
+            "CREATE VIRTUAL TABLE temp.words USING fts5vocab('main', 'search_fts', 'instance')"
+        )
+        .query()
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        let held = test_sql!(
+            "SELECT json_array(document_uuid, text_hash_blake3, frame, conversation) \
+               FROM search_documents \
+              UNION ALL \
+             SELECT json_array(d.document_uuid, n.uuid, n.order_key, n.message) \
+               FROM search_nodes n JOIN search_documents d USING (doc_id) \
+              UNION ALL \
+             SELECT json_array(d.document_uuid, n.uuid, n.order_key, w.term, w.col, w.offset) \
+               FROM temp.words w JOIN search_nodes n ON n.node_id = w.doc \
+               JOIN search_documents d USING (doc_id) \
+              ORDER BY 1"
+        )
+        .query_scalar()
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+        sqlx::Connection::close(conn).await.unwrap();
+        held
+    }
+
+    /// After any history of changes, an index that followed each one holds
+    /// what one filled from the render store as it now stands does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_index_that_followed_every_change_is_one_filled_from_nothing() {
+        const WORDS: [&str; 6] = ["tea", "earl", "grey", "hot", "warp", ""];
+        const DOCUMENTS: [&str; 3] = ["d-chat", "d-page", "d-log"];
+        for history in 0..6_u32 {
+            let mut drawn = 0_u32;
+            let mut pick = |n: usize| {
+                drawn += 1;
+                let of = blake3::hash(format!("{history}/{drawn}").as_bytes());
+                of.as_bytes()[0] as usize % n
+            };
+            // Each document's name and its pieces: whether a message, and
+            // what it says. Piece 0 of a page is its own body.
+            type Piece = (String, bool, String);
+            let mut library: BTreeMap<&str, (String, Vec<Piece>)> = BTreeMap::new();
+            let td = tempfile::tempdir().unwrap();
+            let root = td.path();
+            for step in 0..14 {
+                let uuid = DOCUMENTS[pick(3)];
+                let says = format!("{} {}", WORDS[pick(6)], WORDS[pick(6)]);
+                let mut removed = Vec::new();
+                let (name, pieces) = library.entry(uuid).or_default();
+                match pick(8) {
+                    0 => *name = says,
+                    1 if !pieces.is_empty() => {
+                        pieces.remove(pick(pieces.len()));
+                    }
+                    2 | 3 if !pieces.is_empty() => {
+                        let at = pick(pieces.len());
+                        pieces[at].2 = says;
+                    }
+                    4 if !pieces.iter().any(|p| p.0 == uuid) => {
+                        pieces.insert(0, (uuid.to_string(), false, says));
+                    }
+                    5 => {
+                        library.remove(uuid);
+                        removed.push(uuid.to_string());
+                    }
+                    6 if pieces.last().is_some_and(|p| p.0 != uuid) => {
+                        let moved = pieces.pop().unwrap();
+                        let to = DOCUMENTS[pick(3)];
+                        library.entry(to).or_default().1.push(moved);
+                    }
+                    n => {
+                        let body = pieces.iter().filter(|p| p.0 == uuid).count();
+                        let at = body + pick(pieces.len() + 1 - body);
+                        pieces.insert(at, (format!("n-{step}"), n % 2 == 0, says));
+                    }
+                }
+                let docs: Vec<RenderedDocument> = library
+                    .iter()
+                    .map(|(uuid, (name, pieces))| {
+                        let sections = pieces.iter().map(|(piece, message, says)| {
+                            if !message {
+                                return Section::says(Some(piece), blocks::markdown(says));
+                            }
+                            let item = datalib_etl_render::item::Item::new(
+                                datalib_schema::sections::ItemForm::Message,
+                                blocks::markdown(says),
+                            );
+                            Section::item(piece, "msg".into(), item)
+                        });
+                        let mut doc = rendered_doc(uuid, sections.collect());
+                        doc.rows[0].name = Some(name.clone()).filter(|n| !n.trim().is_empty());
+                        doc
+                    })
+                    .collect();
+                commit(root, &docs, &removed);
+                update(root).await;
+
+                let fresh = tempfile::tempdir().unwrap();
+                commit(fresh.path(), &docs, &[]);
+                update(fresh.path()).await;
+                assert_eq!(
+                    all_of(root).await,
+                    all_of(fresh.path()).await,
+                    "history {history}, step {step}: {library:#?}"
+                );
+            }
+        }
     }
 
     /// The index files each piece's text under the node it is the body
@@ -1587,7 +1969,7 @@ mod tests {
             )
             .unwrap();
             store
-                .put_nodes(&[datalib_etl_render::grid_index::RenderedNode::new(
+                .put_nodes(vec![datalib_etl_render::grid_index::RenderedNode::new(
                     datalib_schema::data_nodes::DataNodeRow::new(
                         "bridge",
                         GROUP,
@@ -1650,7 +2032,7 @@ mod tests {
         row.parent_uuid = parent.map(str::to_string);
         row.place_uuid = parent.map(str::to_string);
         store
-            .put_nodes(&[datalib_etl_render::grid_index::RenderedNode::new(
+            .put_nodes(vec![datalib_etl_render::grid_index::RenderedNode::new(
                 row,
                 Provider::Test,
                 "Test",
@@ -1691,9 +2073,15 @@ mod tests {
         put_place(root, "bridge", "Battle bridge", None);
         copy_to_the_grid(root).await;
         recording.take();
-        let done = update_keywords(root, GROUP, &Progress::noop(), &StopFlag::new())
-            .await
-            .unwrap();
+        let done = update_keywords(
+            root,
+            GROUP,
+            &Naming::Nobody,
+            &Progress::noop(),
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
         assert_eq!(done.put, 2, "the two documents in the folder");
         let mut by_name = BTreeMap::new();
         for ran in recording.take() {
@@ -1784,8 +2172,7 @@ mod tests {
 
     /// The statements of the index step that walk an index entry for each
     /// document of the library, to find which sources have any.
-    const WALK_THE_DOCUMENTS: [&str; 4] = [
-        "etl.render.grid.list_documents_by_source",
+    const WALK_THE_DOCUMENTS: [&str; 3] = [
         "search_index.chunks.find_unkept_model",
         "search_index.chunks.list_cut_of_dropped_sources",
         "search_index.store.list_documents_of_dropped_sources",
@@ -1952,7 +2339,7 @@ mod tests {
 
         let store = IndexedMarkdownStore::open(&render_root(root), Provider::Test).unwrap();
         store
-            .put_nodes(&[datalib_etl_render::grid_index::RenderedNode::new(
+            .put_nodes(vec![datalib_etl_render::grid_index::RenderedNode::new(
                 datalib_schema::data_nodes::DataNodeRow::new(
                     "l-away",
                     GROUP,
@@ -2054,9 +2441,15 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let root = td.path();
         let keywords = || async {
-            update_keywords(root, GROUP, &Progress::noop(), &StopFlag::new())
-                .await
-                .unwrap()
+            update_keywords(
+                root,
+                GROUP,
+                &Naming::Nobody,
+                &Progress::noop(),
+                &StopFlag::new(),
+            )
+            .await
+            .unwrap()
         };
         one_doc(root, GROUP, "d-tea", "Tea, Earl Grey");
         update(root).await;
@@ -2093,7 +2486,6 @@ mod tests {
         for sql in [
             test_sql!("UPDATE search_documents SET text_version = text_version - 1"),
             test_sql!("UPDATE search_sources SET text_version = text_version - 1"),
-            test_sql!("UPDATE search_nodes SET hash = 'older ' || hash"),
         ] {
             sql.query().execute(&pool).await.unwrap();
         }
@@ -2229,7 +2621,7 @@ mod tests {
         assert!(empty_if_all_owed(root, &searched).await.unwrap());
         let stop = StopFlag::new();
         let stopping = Progress::new(Arc::new(StopAtFirstInc(stop.clone())));
-        let done = update_keywords(root, GROUP, &stopping, &stop)
+        let done = update_keywords(root, GROUP, &Naming::Nobody, &stopping, &stop)
             .await
             .unwrap();
         assert_eq!(done.put, DOCUMENT_BATCH, "stopped after one batch");
@@ -2321,7 +2713,9 @@ mod tests {
         tea.rows.push(page);
         commit(root, &[tea], &[]);
 
-        let docs = draw_batch(root, GROUP, vec!["d-tea".into()]).await.unwrap();
+        let docs = draw_batch(root, GROUP, &Names::default(), vec!["d-tea".into()])
+            .await
+            .unwrap();
         let texts: Vec<&str> = docs[0].sections.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(
             texts,

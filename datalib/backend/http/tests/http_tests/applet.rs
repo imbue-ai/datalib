@@ -73,14 +73,18 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     let store =
         IndexedMarkdownStore::open(tree, datalib_schema::providers::Provider::Test).unwrap();
     store
-        .put_nodes(&[
-            RenderedNode::new(channel_node, Provider::Slack, "Slack", "channels", 1).into(),
-        ])
+        .put_nodes(vec![RenderedNode::new(
+            channel_node,
+            Provider::Slack,
+            "Slack",
+            "channels",
+            1,
+        )
+        .into()])
         .unwrap();
     store
         .put_document(&RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: md.to_string(),
             source_id: "slack".into(),
             render_unit_key: None,

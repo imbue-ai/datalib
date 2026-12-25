@@ -30,9 +30,15 @@ the library. So **anything that can change the files in a library's
 folder can run a program as you**, with access to everything else on
 your computer, the next time you open it in Datalib:
 
-- **A library you downloaded or were sent.** The desktop app asks before
-  it opens one it has not opened before. Open only one you trust whoever
-  made it.
+- **A library you downloaded or were sent.** The desktop app asks
+  whether you trust a library before it opens it, unless you made it
+  there. It asks about a copy or a move of your own library too. The
+  question lists every program the library's settings name: commands
+  that start with `datalib-step` or `datalib-applet` run Datalib's own
+  programs, which cover the built-in sources, and any other command
+  runs something Datalib didn't ship. Trust only a library whose
+  maker you trust. Once you have, Datalib doesn't ask again when its
+  settings change.
 - **A library in a shared or synced folder**, such as Dropbox: anyone
   else who can change that folder.
 - **An AI agent or a tool you gave the library's folder to.** Letting it
@@ -112,8 +118,10 @@ Datalib. A build of Datalib from source is asked too, or refused.
   in, and would stay in.
 - **Everything the app runs can read the protected folder**, whichever
   library it has open, so once you have a protected library:
-  1. A library outside the folder asks before it opens, from Finder
-     too, and says so.
+  1. A library outside the folder opens only once you've said you trust
+     it, and the question says that it can read your protected
+     libraries. The libraries you had before you made the folder are
+     asked about once more.
   2. Steps find programs only in the system's folders. A custom step
      that runs a program from Homebrew names its full path, such as
      `/opt/homebrew/bin/uv`.

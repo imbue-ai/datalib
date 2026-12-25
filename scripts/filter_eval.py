@@ -382,9 +382,18 @@ class Facts:
         for node, under in db.execute("SELECT node_uuid, under_uuid FROM node_filings"):
             if node in self.id and under in self.id:
                 self.filed[self.id[under]].append(self.id[node])
-        for (contact,) in db.execute("SELECT contact_json FROM contact_records"):
+        # What a row shows as its author where it holds only their handle:
+        # the name on a card of its own source's, else on the first of any.
+        self.cards: dict[str, list[tuple[str, int, str]]] = collections.defaultdict(
+            list
+        )
+        for contact, source, record in db.execute(
+            "SELECT contact_json, source_id, record_id FROM contact_records"
+        ):
             card = json.loads(contact)
             handles = [h["handle"] for h in card["handles"] if h.get("handle")]
+            for handle in handles if card["names"] else []:
+                self.cards[handle].append((source, record, card["names"][0]))
             for handle in handles:
                 for name in card["names"]:
                     self.call(handle, name)
@@ -414,6 +423,10 @@ class Facts:
 
     def say(self, i: int, said: str, value: str) -> None:
         self.said[said][value.casefold()].append(i)
+
+    def on_card(self, source: str | None, handle: str) -> str | None:
+        cards = [(s != source, record, name) for s, record, name in self.cards[handle]]
+        return min(cards)[2] if cards else None
 
     def say_person(self, i: int, person: dict[str, str]) -> None:
         role, handle, name = person["role"], person.get("handle"), person.get("name")
@@ -1264,13 +1277,22 @@ class View:
     def __init__(self, asker: Asker, oracle: Oracle, q: str):
         self.asker, self.q = asker, q
         self.ids = oracle.rows(parse(q))
-        names = [*dict.fromkeys(BEHIND.values()), "uuid", "is_document"]
+        names = [
+            *dict.fromkeys(BEHIND.values()),
+            *["uuid", "is_document", "source_id", "author_handle"],
+        ]
+        names = [*dict.fromkeys(names)]
         rows = oracle.grid.execute(
             f"SELECT {', '.join(names)} FROM datalib_nodes "
             "WHERE rowid IN (SELECT value FROM json_each(?))",
             (json.dumps(sorted(self.ids)),),
         )
         self.rows = [dict(zip(names, r, strict=True)) for r in rows]
+        for row in self.rows:
+            if row["author"] is None and row["author_handle"]:
+                row["author"] = oracle.facts.on_card(
+                    row["source_id"], row["author_handle"]
+                )
 
     def in_order(self, sort: str, rows: list[dict[str, Any]]) -> list[str]:
         """The uuids of `rows` in the order `sort` asks for: a row with

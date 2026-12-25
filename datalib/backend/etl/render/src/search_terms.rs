@@ -593,6 +593,7 @@ mod tests {
             .kind(datalib_schema::kinds::Kind::new("Chat"))
             .source_label("Claude")
             .is_document(true)
+            .item_count(Some(1))
             .created_at(Some("2026-01-01T09:00:00+00:00".to_string()))
             .name(Some(title.to_string()))
             .author_handle(Some(handle.to_string()))
@@ -602,7 +603,6 @@ mod tests {
             .unwrap();
         RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: "enterprise".into(),
             render_unit_key: None,

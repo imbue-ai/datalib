@@ -350,7 +350,6 @@ pub fn render_all(
             datalib_nodes::rows_for(profile, cr, &comments, stanza, &tree, &parts, &mut problems);
         on_doc_complete(RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
             render_unit_key: Some(cr.row_id.clone()),

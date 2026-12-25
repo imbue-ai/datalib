@@ -309,10 +309,18 @@ pub fn value_of(key: &TermsKey, value: &str, quoted: bool, any: &str) -> TermsVa
     }
 }
 
-/// A phone number's handle as a card may write it, without its country
-/// code, in the spelling contact-common files such a number under.
+/// How a phone number is filed where a source wrote it without its country
+/// code: by its digits for a card, by their handle for whoever wrote or
+/// was called.
 pub fn spelled_at_home(handle: &str) -> Vec<String> {
-    Handle::parse(handle).map_or_else(Vec::new, |h| h.dialled_at_home())
+    let digits = Handle::parse(handle).map_or_else(Vec::new, |h| h.dialled_at_home());
+    let handles: Vec<String> = digits
+        .iter()
+        .filter_map(|d| Handle::tel_local(d))
+        .map(|h| h.as_str().to_string())
+        .filter(|h| h != handle)
+        .collect();
+    digits.into_iter().chain(handles).collect()
 }
 
 /// The whole numbers in `lo..=hi` that `value` names: `3`, `=3`, `>=3`,
@@ -400,7 +408,12 @@ mod tests {
         assert_eq!(
             value_of(from, "+1 (202) 555-0101", true, "*"),
             exact(
-                &["tel:+12025550101", "+1 (202) 555-0101", "2025550101"],
+                &[
+                    "tel:+12025550101",
+                    "+1 (202) 555-0101",
+                    "2025550101",
+                    "tel_local:2025550101"
+                ],
                 None
             )
         );

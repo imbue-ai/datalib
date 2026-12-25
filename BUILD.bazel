@@ -207,6 +207,19 @@ py_test(
     main = "scripts/upgrade_timing_test.py",
 )
 
+# What `delta_replay.py` rests its report on: which commits it renders in
+# full, which differences it excuses, what it asks of an index's shape.
+py_test(
+    name = "delta_replay_test",
+    size = "small",
+    srcs = [
+        "scripts/delta_replay.py",
+        "scripts/delta_replay_test.py",
+    ],
+    imports = ["scripts"],
+    main = "scripts/delta_replay_test.py",
+)
+
 # What `loc_photo_corpus.py` reads from a Library of Congress record: the
 # photos it keeps, the date and place it writes, the queries it expects.
 py_test(

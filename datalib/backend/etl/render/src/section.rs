@@ -4,11 +4,13 @@
 
 use datalib_schema::folds::FoldRow;
 use datalib_schema::providers::Provider;
-use datalib_schema::sections::SectionRow;
+use datalib_schema::sections::{SectionRow, TextForm};
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::blocks::Block;
+use crate::event::EventPage;
 use crate::item::{Item, RowFacts};
 use crate::order_key::OrderKey;
 
@@ -31,8 +33,7 @@ pub struct Section {
     /// The class of the box `md` is drawn in ([`Section::in_box`]); `None`
     /// for a section in no box.
     pub class: Option<String>,
-    /// The fold it opens or closes ([`Section::fold_open`]); `None` for a
-    /// section that does neither.
+    /// Its place in a fold ([`fold`]); `None` for a section in none.
     pub fold: Option<Fold>,
     /// What a chat's reader lays it out by, where it is a chat's message.
     pub chat: ChatFacts,
@@ -61,14 +62,28 @@ pub struct ChatFacts {
     pub author_named: bool,
 }
 
-/// A `<details>` a renderer opens around a run of sections, or closes,
-/// drawn when the document is read ([`draw_fold_open`], [`FOLD_CLOSE`]).
+/// A section's place in a `<details>` drawn around a run of them when the
+/// document is read ([`draw_fold_open`], [`FOLD_CLOSE`]): a fold runs from
+/// its first section over the ones after it that say they are in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fold {
-    /// Opens a fold drawn with `class` and `summary`, plain text.
-    Open { class: String, summary: String },
-    /// Closes the fold it is in.
-    Close,
+    /// The first in a fold drawn with `class` and `summary`, plain text.
+    First { class: String, summary: String },
+    /// In the fold the section before it is in.
+    Rest,
+}
+
+/// Puts `sections` in one fold.
+pub fn fold(class: &str, summary: &str, sections: &mut [Section]) {
+    for (i, section) in sections.iter_mut().enumerate() {
+        section.fold = Some(match i {
+            0 => Fold::First {
+                class: class.to_string(),
+                summary: summary.to_string(),
+            },
+            _ => Fold::Rest,
+        });
+    }
 }
 
 /// What of a section the render store keeps in `sections`, for whatever
@@ -81,6 +96,8 @@ pub enum Kept {
     Whole,
     /// An item, as the facts its piece is drawn from.
     Item(Box<Item>),
+    /// A calendar event, likewise.
+    Event(Box<EventPage>),
 }
 
 impl Section {
@@ -115,25 +132,11 @@ impl Section {
         }
     }
 
-    /// Opens a fold around the sections after it, up to the
-    /// [`Section::fold_close`] that ends it: a `<details>` of `class`, its
-    /// `<summary>` saying `summary`, plain text. What [`Section::then`]
-    /// adds is the fold's first piece.
-    pub fn fold_open(class: &str, summary: &str) -> Self {
+    /// The node `uuid`, an event, kept as its facts.
+    pub fn event(uuid: &str, event: EventPage) -> Self {
         Self {
-            fold: Some(Fold::Open {
-                class: class.to_string(),
-                summary: summary.to_string(),
-            }),
-            ..Self::says(None, Vec::new())
-        }
-    }
-
-    /// Closes the fold it is in.
-    pub fn fold_close() -> Self {
-        Self {
-            fold: Some(Fold::Close),
-            ..Self::says(None, Vec::new())
+            kept: Kept::Event(Box::new(event)),
+            ..Self::says(Some(uuid), Vec::new())
         }
     }
 
@@ -142,34 +145,17 @@ impl Section {
     pub fn md(&self) -> String {
         match &self.kept {
             Kept::Item(item) => item.draw(false),
-            Kept::Whole => crate::blocks::draw(&self.says),
+            Kept::Whole | Kept::Event(_) => crate::blocks::draw(&self.body()),
         }
     }
 
     /// What the piece says, without what is drawn around it: an item's
     /// body.
-    pub fn body(&self) -> &[Block] {
+    pub fn body(&self) -> Cow<'_, [Block]> {
         match &self.kept {
-            Kept::Item(item) => &item.body,
-            Kept::Whole => &self.says,
-        }
-    }
-
-    /// The section as markdown, its box and its fold drawn as its reader
-    /// draws them.
-    pub fn draw(&self, out: &mut String) {
-        match &self.fold {
-            Some(Fold::Open { class, summary }) => out.push_str(&draw_fold_open(class, summary)),
-            Some(Fold::Close) => {
-                out.push_str(&self.md());
-                out.push_str(FOLD_CLOSE);
-                return;
-            }
-            None => {}
-        }
-        match (&self.uuid, &self.class) {
-            (Some(uuid), Some(class)) => out.push_str(&draw_box(uuid, class, &self.md())),
-            _ => out.push_str(&self.md()),
+            Kept::Item(item) => Cow::Borrowed(&item.body),
+            Kept::Whole => Cow::Borrowed(&self.says),
+            Kept::Event(event) => Cow::Owned(event.blocks(self.uuid.as_deref())),
         }
     }
 
@@ -191,8 +177,7 @@ impl Section {
         }
     }
 
-    /// The section saying `more` after what it says: inside its box, or
-    /// after a fold's summary as the fold's first piece.
+    /// The section saying `more` after what it says, inside its box.
     pub fn then(mut self, more: Vec<Block>) -> Self {
         self.says.extend(more);
         self
@@ -202,21 +187,19 @@ impl Section {
 /// The key each of `sections` is kept at: the ones the renderer named, in
 /// the order it handed them, or each one's position where it named none.
 /// Fails where it named some but not all, or names them out of order.
-pub fn order_keys(document_uuid: &str, sections: &[Section]) -> anyhow::Result<Vec<String>> {
+pub fn order_keys(document_uuid: &str, sections: &[Section]) -> anyhow::Result<Vec<OrderKey>> {
     let named = sections.iter().filter(|s| s.order_key.is_some()).count();
     if named == 0 {
-        return Ok((0..sections.len())
-            .map(|i| OrderKey::position(i).into_string())
-            .collect());
+        return Ok((0..sections.len()).map(OrderKey::position).collect());
     }
     anyhow::ensure!(
         named == sections.len(),
         "{named} of the {} pieces of {document_uuid} name an order key; a document's pieces name all or none",
         sections.len()
     );
-    let keys: Vec<String> = sections
+    let keys: Vec<OrderKey> = sections
         .iter()
-        .filter_map(|s| s.order_key.clone().map(OrderKey::into_string))
+        .filter_map(|s| s.order_key.clone())
         .collect();
     if let Some(w) = keys.windows(2).find(|w| w[0] >= w[1]) {
         anyhow::bail!(
@@ -231,47 +214,30 @@ pub fn order_keys(document_uuid: &str, sections: &[Section]) -> anyhow::Result<V
 /// What in `sections` is not the body of one of the document's nodes,
 /// `nodes` being their uuids: a piece names a node of its document, no
 /// node has two pieces, and a piece names the document itself only where
-/// it is the document's first piece, its own text above its parts. A
-/// fold's opening or close that says nothing and names no node is a mark
-/// of where the fold is, not a piece.
+/// it is the document's first piece, its own text above its parts.
 pub fn not_node_bodies(document_uuid: &str, sections: &[Section], nodes: &[&str]) -> Vec<String> {
     let nodes: HashSet<&str> = nodes.iter().copied().collect();
-    let is_mark = |s: &Section| s.fold.is_some() && s.uuid.is_none() && s.says.is_empty();
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut out = Vec::new();
-    if let Some(i) = sections
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| !is_mark(s))
-        .skip(1)
-        .find(|(_, s)| s.uuid.as_deref() == Some(document_uuid))
-        .map(|(i, _)| i)
-    {
-        out.push(format!(
-            "the piece at {i} names the document, which only its first piece may"
-        ));
-    }
     for (i, s) in sections.iter().enumerate() {
-        if is_mark(s) {
+        let Some(uuid) = s.uuid.as_deref() else {
+            out.push(format!("the piece at {i} names no node: {:?}", s.md()));
             continue;
-        }
-        let what = match (&s.fold, &s.uuid) {
-            (Some(Fold::Open { .. }), _) => "a fold's opening",
-            (Some(Fold::Close), _) => "a fold's close",
-            _ => "a piece",
         };
-        match s.uuid.as_deref() {
-            None => out.push(format!("{what} at {i} names no node: {:?}", s.md())),
-            Some(uuid) if !nodes.contains(uuid) => out.push(format!(
-                "{what} at {i} names {uuid}, no node of the document"
-            )),
-            Some(uuid) => {
-                if let Some(first) = seen.insert(uuid, i) {
-                    out.push(format!(
-                        "{what} at {i} names {uuid}, as the piece at {first} does"
-                    ));
-                }
-            }
+        if !nodes.contains(uuid) {
+            out.push(format!(
+                "the piece at {i} names {uuid}, no node of the document"
+            ));
+        }
+        if i > 0 && uuid == document_uuid {
+            out.push(format!(
+                "the piece at {i} names the document, which only its first piece may"
+            ));
+        }
+        if let Some(first) = seen.insert(uuid, i) {
+            out.push(format!(
+                "the piece at {i} names {uuid}, as the piece at {first} does"
+            ));
         }
     }
     out
@@ -279,90 +245,92 @@ pub fn not_node_bodies(document_uuid: &str, sections: &[Section], nodes: &[&str]
 
 /// The rows the render store keeps of a document's sections, each at its
 /// key in `keys` ([`order_keys`]).
-pub fn stored(document_uuid: &str, sections: &[Section], keys: &[String]) -> Vec<SectionRow> {
+pub fn stored(document_uuid: &str, sections: &[Section], keys: &[OrderKey]) -> Vec<SectionRow> {
     sections
         .iter()
         .zip(keys)
-        .map(|(s, key)| {
-            let row = match &s.kept {
-                Kept::Whole => {
-                    let (form, text) = crate::blocks::stored(&s.says);
-                    SectionRow {
-                        document_uuid: document_uuid.to_string(),
-                        order_key: key.clone(),
-                        uuid: s.uuid.clone(),
-                        text,
-                        text_form: form.to_string(),
-                        ..SectionRow::default()
-                    }
-                }
-                Kept::Item(item) => item.row(document_uuid, key.clone(), s.uuid.clone()),
-            };
-            SectionRow {
-                class: s.class.clone(),
-                aside: s.chat.aside,
-                branch: (!s.chat.branch.is_empty())
-                    .then(|| serde_json::to_string(&s.chat.branch).expect("a list of strings")),
-                unread: s.chat.unread,
-                author_named: s.chat.author_named,
-                ..row
-            }
-        })
+        .map(|(s, key)| s.stored_at(document_uuid, key.as_str()))
         .collect()
 }
 
-/// The folds the store keeps of a document's sections, each at the key in
-/// `keys` of the piece it marks.
-pub fn folds(document_uuid: &str, sections: &[Section], keys: &[String]) -> Vec<FoldRow> {
+/// What the store keeps of the folds a document's sections are in, each
+/// row at its section's key in `keys`.
+pub fn folds(document_uuid: &str, sections: &[Section], keys: &[OrderKey]) -> Vec<FoldRow> {
     sections
         .iter()
         .zip(keys)
-        .filter_map(|(s, key)| {
-            let (class, summary) = match s.fold.as_ref()? {
-                Fold::Open { class, summary } => (Some(class.clone()), Some(summary.clone())),
-                Fold::Close => (None, None),
-            };
-            Some(FoldRow {
-                document_uuid: document_uuid.to_string(),
-                order_key: key.clone(),
-                class,
-                summary,
-            })
-        })
+        .filter_map(|(s, key)| s.fold_at(document_uuid, key.as_str()))
         .collect()
 }
 
-/// The `.md` a list of sections spells, each drawn ([`Section::draw`]).
+impl Section {
+    /// The row the render store keeps of the piece, at `key`.
+    pub(crate) fn stored_at(&self, document_uuid: &str, key: &str) -> SectionRow {
+        let whole = |(form, text): (TextForm, String)| SectionRow {
+            document_uuid: document_uuid.to_string(),
+            order_key: key.to_string(),
+            uuid: self.uuid.clone(),
+            text,
+            text_form: form.as_str().to_string(),
+            ..SectionRow::default()
+        };
+        let row = match &self.kept {
+            Kept::Whole => whole(crate::blocks::stored(&self.says)),
+            Kept::Event(event) => whole((
+                TextForm::Event,
+                serde_json::to_string(event).expect("an event serializes"),
+            )),
+            Kept::Item(item) => item.row(document_uuid, key.to_string(), self.uuid.clone()),
+        };
+        SectionRow {
+            class: self.class.clone(),
+            aside: self.chat.aside,
+            branch: (!self.chat.branch.is_empty())
+                .then(|| serde_json::to_string(&self.chat.branch).expect("a list of strings")),
+            unread: self.chat.unread,
+            author_named: self.chat.author_named,
+            ..row
+        }
+    }
+
+    /// Its row of `folds`, where it is in one.
+    pub(crate) fn fold_at(&self, document_uuid: &str, key: &str) -> Option<FoldRow> {
+        let (class, summary) = match self.fold.as_ref()? {
+            Fold::First { class, summary } => (Some(class.clone()), Some(summary.clone())),
+            Fold::Rest => (None, None),
+        };
+        Some(FoldRow {
+            document_uuid: document_uuid.to_string(),
+            order_key: key.to_string(),
+            class,
+            summary,
+        })
+    }
+}
+
+/// The `.md` a list of sections spells, each drawn in its box and the
+/// folds around them.
 pub fn join(sections: &[Section]) -> String {
     let mut out = String::new();
+    let mut in_fold = false;
     for s in sections {
-        s.draw(&mut out);
+        if in_fold && s.fold != Some(Fold::Rest) {
+            out.push_str(FOLD_CLOSE);
+            in_fold = false;
+        }
+        if let Some(Fold::First { class, summary }) = &s.fold {
+            out.push_str(&draw_fold_open(class, summary));
+            in_fold = true;
+        }
+        match (&s.uuid, &s.class) {
+            (Some(uuid), Some(class)) => out.push_str(&draw_box(uuid, class, &s.md())),
+            _ => out.push_str(&s.md()),
+        }
+    }
+    if in_fold {
+        out.push_str(FOLD_CLOSE);
     }
     out
-}
-
-/// blake3 of what a renderer handed of a document, as hex:
-/// `node_renders.text_hash_blake3`. The heading its reader draws, where it
-/// has one, then each section: the node it is the body of, and what it
-/// draws. The search index puts a document again only when this changes,
-/// and it keeps each piece's node beside its text, so a piece handed to
-/// another node with the same text must change it.
-pub fn text_hash_blake3(heading: Option<&str>, sections: &[Section]) -> String {
-    let mut hasher = blake3::Hasher::new();
-    if let Some(heading) = heading {
-        hasher.update(heading.as_bytes());
-        hasher.update(b"\0");
-    }
-    let mut drawn = String::new();
-    for s in sections {
-        drawn.clear();
-        s.draw(&mut drawn);
-        hasher.update(s.uuid.as_deref().unwrap_or("").as_bytes());
-        hasher.update(b"\0");
-        hasher.update(&(drawn.len() as u64).to_le_bytes());
-        hasher.update(drawn.as_bytes());
-    }
-    hasher.finalize().to_hex().to_string()
 }
 
 /// HTML attribute fragment that anchors a navigable section.
@@ -405,7 +373,7 @@ pub fn draw_box(uuid: &str, class: &str, inside: &str) -> String {
     format!("{}\n\n{inside}{BOX_CLOSE}", box_open(uuid, class))
 }
 
-/// How a fold opens ([`Section::fold_open`]).
+/// How a fold opens ([`fold`]).
 pub fn draw_fold_open(class: &str, summary: &str) -> String {
     format!(
         "<details class=\"{class}\">\n<summary>{}</summary>\n\n",
@@ -460,17 +428,8 @@ mod tests {
         assert!(check(&[says(Some("d"), "the whole page\n")]).is_empty());
         assert!(check(&[
             says(Some("d"), "# Ten Forward\n"),
-            Section::fold_open("tool-group", "2 steps"),
             Section::in_box("m1", "msg".into(), markdown("Tea\n")),
-            Section::fold_close(),
             Section::in_box("m2", "msg".into(), markdown("Earl Grey\n")),
-        ])
-        .is_empty());
-        // Fold marks are not pieces: the document's first piece may name it.
-        assert!(check(&[
-            Section::fold_open("tool-group", "1 step"),
-            says(Some("d"), "the whole page\n"),
-            Section::fold_close(),
         ])
         .is_empty());
 
@@ -491,10 +450,6 @@ mod tests {
         refused(
             &[says(Some("d"), "a\n"), says(Some("d"), "b\n")],
             "the piece at 1 names the document",
-        );
-        refused(
-            &[Section::fold_open("tool-group", "2 steps").then(markdown("more\n"))],
-            "a fold's opening at 0 names no node",
         );
     }
 
@@ -591,10 +546,7 @@ mod tests {
             Section::says(Some("a"), markdown("a")).at(key(10)),
             Section::says(Some("b"), markdown("b")).at(key(20)),
         ];
-        assert_eq!(
-            order_keys("doc", &keyed).unwrap(),
-            [key(10).into_string(), key(20).into_string()]
-        );
+        assert_eq!(order_keys("doc", &keyed).unwrap(), [key(10), key(20)]);
         let backwards = vec![keyed[1].clone(), keyed[0].clone()];
         assert!(order_keys("doc", &backwards).is_err());
         let some = vec![keyed[0].clone(), Section::says(Some("c"), markdown("c"))];
@@ -664,20 +616,30 @@ mod tests {
         assert_eq!(crate::layout::joined(&nodes), join(&sections));
     }
 
-    /// A fold is kept as its marks, not as text: what search reads of it
-    /// is its summary, from the fold, and what follows it.
+    /// A fold is kept beside the pieces in it, not in their text.
     #[test]
-    fn a_fold_is_kept_as_its_marks() {
-        let sections = vec![
-            Section::fold_open("comment-thread", "💬 2 comments")
-                .then(markdown("> Captain&#39;s log\n\n")),
-            Section::in_box("a", "msg".into(), markdown("Noted.\n")),
-            Section::fold_close(),
-        ];
+    fn a_fold_is_kept_beside_its_pieces() {
+        let said = |uuid: &str| Section::in_box(uuid, "msg".into(), markdown("Noted.\n"));
+        let mut sections = vec![said("a"), said("b"), said("c")];
+        fold("comment-thread", "💬 2 comments", &mut sections[..2]);
         let rows = stored_here("doc", &sections);
-        let texts: Vec<&str> = rows.iter().map(|r| r.text.as_str()).collect();
-        assert_eq!(texts, ["> Captain&#39;s log\n\n", "Noted.\n", ""]);
-        assert_eq!(folds_here("doc", &sections).len(), 2);
+        assert!(rows.iter().all(|r| r.text == "Noted.\n"));
+        let folds = folds_here("doc", &sections);
+        let kept: Vec<_> = folds
+            .iter()
+            .map(|f| (f.class.as_deref(), f.summary.as_deref()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                (Some("comment-thread"), Some("💬 2 comments")),
+                (None, None)
+            ]
+        );
+        assert_eq!(
+            crate::layout::joined(&self::kept(&sections)),
+            join(&sections)
+        );
     }
 
     /// A page of `sections` as its reader lays it out from what the store
