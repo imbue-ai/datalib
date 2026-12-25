@@ -125,6 +125,7 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
+        "todoist" => Box::new(datalib_etl_todoist_render::organize::Todoist { source_id }),
         "whatsapp" => Box::new(datalib_etl_whatsapp_render::organize::Whatsapp {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),

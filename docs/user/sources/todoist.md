@@ -126,12 +126,15 @@ after the first reads only what changed.
 Each Todoist **project** is one document: its comments, then each
 section in Todoist's order, each section's open tasks as a tree
 (subtasks under their parent), each task's comments after it, then the
-section's completed tasks, newest first, folded under "✓ N completed".
+section's completed tasks, newest first, folded under "✓ Completed".
 Tasks in no section, or in a deleted section, come first, under no
 heading. A subtask whose parent is completed, deleted or in another
 project is shown at the top level. Nodes have the kinds
 `Todoist Project` (the document), `Todoist Task` and `Todoist Comment`;
-the project's own comments sit in a `Part` "Comments on the project".
+the project's own comments sit in a `Part` "Comments on the project",
+and what completed tasks are folded under is a `Part` "Completed".
+Whoever wrote or added one is named by their address, which has a
+contact, with their name, under `People`.
 A task in a section sits under the section, a node of kind `Todoist
 section`; a project sits under the project above it; `project:` finds a
 project by name, with everything under it. Nothing is rendered as a
