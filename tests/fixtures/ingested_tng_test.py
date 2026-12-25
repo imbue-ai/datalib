@@ -441,6 +441,7 @@ FUNCTIONS_MAKING_NOTHING = {
     ("beeper", "absent"): "every reaction's message is mirrored",
     ("claude_code", "lost_session"): "every session's own row is held",
     ("codex", "lost_thread"): "every thread's own row is held",
+    ("contacts", "category"): "no card of the fixture is in a category",
     ("email", "filter"): "it only reports a label filter that names no mailbox",
     ("facebook", "unshown"): "it only reports what no page shows",
     ("linkedin", "not_shown"): "it only reports what no page shows",

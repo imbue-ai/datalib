@@ -3,7 +3,10 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: text
 ---
 People "People"  00000000-0000-806a-900d-88ea9826bbb8 [place]
+  Contact "Beverly Crusher"  00000000-0000-84d0-923c-a734c8001237 [document]
+  Contact "Geordi La Forge"  00000000-0000-85a8-a3dd-b8c27dfc88dd [document]
   Contact "Jean-Luc Picard"  00000000-0000-875a-b2eb-6bcaed4c1ef2 [document]
+  Contact "Data"  00000000-0000-898e-b0d0-5a291d17c6d5 [document]
 Notion Page "Bridge Operations Handbook"  0b75b842-ba60-8131-881b-f4b981d5c44a [document] [place]
   Notion Database "Crew Manifest"  00000000-0000-891a-a72d-9c6e0397ee97 [place]
     Notion Page "Data"  0b75b842-ba60-8762-85f7-b824beed758c [document] [place]

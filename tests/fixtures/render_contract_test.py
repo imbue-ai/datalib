@@ -117,6 +117,11 @@ def _quote(column: str) -> str:
     return '"' + column.replace('"', '""') + '"'
 
 
+def quoted(value: str) -> str:
+    """`value` as a SQL string."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 class _Hung(subprocess.TimeoutExpired):
     def __init__(
         self, cmd: list[str], timeout: float, out: str, err: str, threads: str
@@ -493,7 +498,7 @@ class RenderContractTest(unittest.TestCase):
             new_literal = new_key
         else:
             new_key = f"{row_id}~new"
-            new_literal = f"'{new_key}'"
+            new_literal = quoted(new_key)
         payload_only = any(name == "payload" for name, _, _ in cols)
         exprs = []
         for name, _typ, pk in cols:
@@ -512,7 +517,7 @@ class RenderContractTest(unittest.TestCase):
         names = ", ".join(name for name, _, _ in cols)
         sql = (
             f"INSERT INTO {table} ({names}) SELECT {', '.join(exprs)} FROM {table} "
-            f"WHERE CAST({pk_col} AS TEXT) = '{row_id}';"
+            f"WHERE CAST({pk_col} AS TEXT) = {quoted(row_id)};"
         )
         return sql, new_key
 
@@ -535,7 +540,7 @@ class RenderContractTest(unittest.TestCase):
         raw = self._rows(
             db,
             f"SELECT typeof(payload) || '|' || json(payload) FROM {table} "
-            f"WHERE CAST({pk_col} AS TEXT) = '{row_id}';",
+            f"WHERE CAST({pk_col} AS TEXT) = {quoted(row_id)};",
         )[0]
         kind, text = raw.split("|", 1)
         try:
@@ -544,8 +549,8 @@ class RenderContractTest(unittest.TestCase):
             return "payload"
         if not isinstance(doc, dict):
             return "payload"
-        fresh = json.dumps(self._fresh_payload(doc, row_id, new_key)).replace("'", "''")
-        return f"jsonb('{fresh}')" if kind == "blob" else f"'{fresh}'"
+        fresh = quoted(json.dumps(self._fresh_payload(doc, row_id, new_key)))
+        return f"jsonb({fresh})" if kind == "blob" else fresh
 
     # A payload key that is the row's own identity rather than a
     # reference to another row's: its `id`, and the send time several
@@ -797,7 +802,7 @@ class RenderContractTest(unittest.TestCase):
             raws[0], f"SELECT name FROM pragma_table_info('{table}') WHERE pk;"
         )[0]
         units: set[str] = set()
-        rows = [(table, raws, f"{pk} = '{row_id}'")]
+        rows = [(table, raws, f"{pk} = {quoted(row_id)}")]
         asked: set[str] = set()
         while rows:
             table, stores, where = rows.pop()
@@ -810,10 +815,10 @@ class RenderContractTest(unittest.TestCase):
                     if u.startswith(f"{name} ")
                 )
                 if writes and mine:
-                    listed = ", ".join(f"'{u}'" for u in mine)
+                    listed = ", ".join(quoted(u) for u in mine)
                     rows.append((writes, [db], f"unit IN ({listed})"))
             units |= found
-        listed = ", ".join(f"('{u}')" for u in sorted(units)) or "(NULL)"
+        listed = ", ".join(f"({quoted(u)})" for u in sorted(units)) or "(NULL)"
         units_sql = f"SELECT column1 AS k FROM (VALUES {listed}) WHERE k IS NOT NULL"
         got = self._split_by_sentinel(
             self._rows(
@@ -878,7 +883,9 @@ class RenderContractTest(unittest.TestCase):
             )
             if value
         }
-        chosen = [f"(column_name = '{c}' AND value = '{v}')" for c, v in sorted(said)]
+        chosen = [
+            f"(column_name = '{c}' AND value = {quoted(v)})" for c, v in sorted(said)
+        ]
         chosen = " OR ".join(["column_name = '*'", *chosen])
         read = self._rows(
             db,
@@ -1065,7 +1072,7 @@ class RenderContractTest(unittest.TestCase):
                     row_id = self._rows(
                         db, f"SELECT CAST(MIN({pks[0]}) AS TEXT) FROM {table};"
                     )[0]
-                    where = f"WHERE CAST({pks[0]} AS TEXT) = '{row_id}';"
+                    where = f"WHERE CAST({pks[0]} AS TEXT) = {quoted(row_id)};"
                     if tweaks:
                         checked += self._check(
                             source,

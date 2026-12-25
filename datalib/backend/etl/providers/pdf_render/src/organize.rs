@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl_doc_common::in_folders::{self, FOLDERS, IN_FOLDERS};
 use datalib_etl_organize::{text, Function, Output, Reader, Source, Table, Units};
@@ -102,15 +102,15 @@ impl Pdf {
         }
         let paths = read.list(&PATHS, "blake3", blake3).await?;
         let roots = read.whole(&ROOT).await?;
-        let Some(first) = paths.first() else {
+        let root = roots.first().and_then(|row| row.get("root"));
+        // With no root, no scan has run yet.
+        let (Some(first), Some(root)) = (paths.first(), root) else {
             return Ok(Output::default());
         };
-        let root = roots.first().and_then(|row| row.get("root"));
-        let file = PathBuf::from(root.context("no scan says where the files are")?);
         let found = Found {
             source_id: &self.source_id,
             row: &row,
-            file: file.join(first.key()),
+            file: PathBuf::from(root).join(first.key()),
             paths: paths.iter().map(|row| row.key()).collect(),
         };
         // Its bytes stay in the person's folder, and are asked for last.

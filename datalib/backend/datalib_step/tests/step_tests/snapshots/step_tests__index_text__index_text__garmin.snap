@@ -100,36 +100,6 @@ title: Garmin — Jean-Luc Picard | text: Source: Garmin
 ### Forerunner 265
 
 *device 3654926501 · last synced 2369-04-15T05:12:44.0*
-## Store
-
-| Weigh-ins | 4 |
-| Activities | 2 |
-| Activity FIT files | 2 |
-| Account listings (records, gear, badges, workouts, goals) | 4 |
-
-### Per-day metrics
-
-| Metric | Days walked | Days with data |
-| `body_battery` | 15 | 0 |
-| `body_battery_events` | 15 | 0 |
-| `daily_events` | 15 | 0 |
-| `daily_summary` | 15 | 2 |
-| `endurance_score` | 15 | 0 |
-| `fitness_age` | 15 | 0 |
-| `floors` | 15 | 0 |
-| `heart_rate` | 15 | 1 |
-| `hill_score` | 15 | 0 |
-| `hrv` | 15 | 1 |
-| `hydration` | 15 | 0 |
-| `intensity_minutes` | 15 | 0 |
-| `max_metrics` | 15 | 0 |
-| `respiration` | 15 | 0 |
-| `sleep` | 15 | 1 |
-| `spo2` | 15 | 0 |
-| `steps_chart` | 15 | 0 |
-| `stress` | 15 | 0 |
-| `training_readiness` | 15 | 0 |
-| `training_status` | 15 | 0 |
 
 === garmin 00000000-0000-8f72-b9b8-d48cd967b0a8 Sleep — Jean-Luc Picard
 --- chunk 0

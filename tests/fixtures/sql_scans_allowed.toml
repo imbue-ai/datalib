@@ -95,6 +95,11 @@ index = "addressbooks_by_account|listed_dav_resources_by_collection"
 why = "Read by the CardDAV and CalDAV downloads (contacts.list_account_addressbook_ids, etl.web.dav.*), which the fixture does not run: its contacts are .vcf files."
 
 [[index_unread]]
+store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
+index = "organize_files_by_note_id"
+why = "Read for the notes that give one `id:`, to say which of them a link goes to. No note of the fixture gives one."
+
+[[index_unread]]
 store = "\\*/ingest/entities\\.doltlite_db"
 index = "calendly_events_by_calendar"
 why = "Read when an account no longer has a calendar (calendar.delete_events_of_calendar), which the fixture's never loses."
@@ -1187,11 +1192,6 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once a store: the first time the engine writes it, or when a source drops a function, to take away what an earlier writer left."
 
 [[scan]]
-statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree FROM organize_raw_cursor WHERE stamp = ? AND raw_store = ?"
-files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "One row."
-
-[[scan]]
 statement = "/* sql:etl.organize.read_every_problem */ SELECT problem FROM organize_problems ORDER BY problem_uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "What units found wrong with raw rows, listed whole to work out which problem stands for each row: a handful in a healthy source."
@@ -1380,3 +1380,103 @@ why = "A file of the export is one page, made as a whole when a record of it cha
 statement = "/* sql:etl.organize.read_rows[your_facebook_activity_posts_your_videos] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_posts_your_videos\""
 files = ["*/ingest/entities.doltlite_db"]
 why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:datalib_step.organize.read_download_problems */ SELECT * FROM problems ORDER BY problem_uuid"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per run, to file each as a node. Every one is asked again: what would hold a record may have been built, or gone, since the last run, which no change to the problem itself shows."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree, stamp, raw_store FROM organize_raw_cursor"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[airvisual_clock_changes] */ SELECT CAST(\"device_id\" AS TEXT), CAST(\"archive\" AS TEXT), CAST(\"previous_wall_s\" AS TEXT), CAST(\"after_wall_s\" AS TEXT), CAST(\"after_timezone\" AS TEXT) FROM \"airvisual_clock_changes\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A device's few clock changes. The time-series step reads the store whole, since it writes every series."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[airvisual_devices] */ SELECT CAST(\"id\" AS TEXT), CAST(\"name\" AS TEXT), CAST(\"model\" AS TEXT), CAST(\"app_version\" AS TEXT), CAST(\"system_version\" AS TEXT), CAST(\"timezone\" AS TEXT) FROM \"airvisual_devices\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row per device. The time-series step reads the store whole, since it writes every series."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[airvisual_samples] */ SELECT CAST(\"device_id\" AS TEXT), CAST(\"wall_ms\" AS TEXT), CAST(\"source_file\" AS TEXT), CAST(\"pm25_ugm3\" AS TEXT), CAST(\"pm10_ugm3\" AS TEXT), CAST(\"pm1_ugm3\" AS TEXT), CAST(\"aqi_us\" AS TEXT), CAST(\"aqi_cn\" AS TEXT), CAST(\"outdoor_aqi_us\" AS TEXT), CAST(\"outdoor_aqi_cn\" AS TEXT), CAST(\"temperature_c\" AS TEXT), CAST(\"humidity_pct\" AS TEXT), CAST(\"co2_ppm\" AS TEXT), CAST(\"voc_ppb\" AS TEXT) FROM \"airvisual_samples\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The time-series step reads the store whole, since it writes every series."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[garmin_activities] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"garmin_activities\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The time-series step reads the store whole, since it writes every series."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[garmin_activity_details] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"garmin_activity_details\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The time-series step reads the store whole, since it writes every series."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[garmin_activity_files] */ SELECT CAST(\"id\" AS TEXT), CAST(\"owner_id\" AS TEXT), CAST(\"blake3\" AS TEXT) FROM \"garmin_activity_files\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The time-series step reads the store whole, since it writes every series."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[garmin_daily] */ SELECT CAST(\"id\" AS TEXT), CAST(\"metric\" AS TEXT), CAST(\"calendar_date\" AS TEXT), CAST((CASE WHEN \"metric\" IN ('daily_summary', 'fitness_age', 'hrv', 'max_metrics', 'respiration', 'sleep', 'spo2', 'training_readiness') THEN CASE WHEN json_valid(\"payload\", 10) THEN json(\"payload\") ELSE 'not JSON' END END) AS TEXT) FROM \"garmin_daily\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The time-series step reads the store whole, since it writes every series."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[garmin_items] */ SELECT CAST(\"id\" AS TEXT), CAST(\"kind\" AS TEXT), CAST(\"upstream_id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"garmin_items\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The account's gear, badges, workouts and goals, a few hundred rows: the page of them all counts each kind."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[garmin_weigh_ins] */ SELECT CAST(\"id\" AS TEXT), CAST(\"timestamp_gmt\" AS TEXT), CAST(\"weight_g\" AS TEXT), CAST(\"source_type\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"garmin_weigh_ins\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The overview charts every weigh-in, and is built again when one is added."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[markdown_scan_meta] */ SELECT CAST(\"id\" AS TEXT), CAST(\"root\" AS TEXT) FROM \"markdown_scan_meta\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row: the folder the last scan walked."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[organize_account] */ SELECT CAST(\"id\" AS TEXT), CAST(\"handle\" AS TEXT), CAST(\"name\" AS TEXT) FROM \"organize_account\""
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row: the signed-in account."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[organize_measured] */ SELECT CAST(\"id\" AS TEXT), CAST(\"day\" AS TEXT), CAST(\"offset_secs\" AS TEXT), CAST(\"measured\" AS TEXT) FROM \"organize_measured\""
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "A row for each day and metric: the calendar of days names every day, and is built again when one is added."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[organize_people] */ SELECT CAST(\"person\" AS TEXT), CAST(\"handle\" AS TEXT) FROM \"organize_people\""
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row per person: whether there is anyone to make the People place for."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[organize_series] */ SELECT CAST(\"id\" AS TEXT), CAST(\"metric\" AS TEXT), CAST(\"label\" AS TEXT), CAST(\"time_series_id\" AS TEXT), CAST(\"points\" AS TEXT), CAST(\"first_at\" AS TEXT), CAST(\"last_at\" AS TEXT) FROM \"organize_series\""
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "One row per time series: the page of a sensor source charts each."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[pdf_scan_meta] */ SELECT CAST(\"id\" AS TEXT), CAST(\"root\" AS TEXT) FROM \"pdf_scan_meta\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row: the folder the last scan walked."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[yolink_devices] */ SELECT CAST(\"id\" AS TEXT), CAST(\"kind\" AS TEXT), CAST(\"start_ms\" AS TEXT) FROM \"yolink_devices\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row per device. The time-series step reads the store whole, since it writes every series."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[yolink_readings] */ SELECT CAST(\"id\" AS TEXT), CAST(\"device_name\" AS TEXT), CAST(\"metric\" AS TEXT), CAST(\"ts_ms\" AS TEXT), CAST(\"value\" AS TEXT) FROM \"yolink_readings\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "The time-series step reads the store whole, since it writes every series."
+
+[[scan]]
+statement = "/* sql:etl.render.store.list_documents_rows */ SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, r.text_hash_blake3, r.front, r.heading, g.name FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1 ORDER BY r.uuid"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "Reads every row by design: the statement has no WHERE."

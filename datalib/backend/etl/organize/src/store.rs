@@ -859,7 +859,8 @@ async fn write_reads(
     for chunk in gone.chunks(CHUNK) {
         sql!(
             "etl.organize.delete_reads",
-            "DELETE FROM organize_reads WHERE (function, unit, table_name, column_name, value) IN (\
+            "DELETE FROM organize_reads INDEXED BY sqlite_autoindex_organize_reads_1 \
+              WHERE (function, unit, table_name, column_name, value) IN (\
              SELECT ?1, value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each(?2))"
         )
         .query()
