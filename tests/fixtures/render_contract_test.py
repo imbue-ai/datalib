@@ -885,6 +885,16 @@ class RenderContractTest(unittest.TestCase):
             at_least=0,
         )
 
+    def _said(self, store: Path, column: str) -> str:
+        """The SQL for `column`: its name, or what the index of that name
+        is on."""
+        on = self._rows(
+            store,
+            "SELECT substr(sql, instr(sql, '(')) FROM sqlite_master "
+            f"WHERE type = 'index' AND name = '{column}';",
+        )
+        return on[0] if on else column
+
     def _units_of_rows(
         self, db: Path, functions: list, table: str, stores: list[Path], where: str
     ) -> tuple[set[str], set[str]]:
@@ -909,7 +919,7 @@ class RenderContractTest(unittest.TestCase):
             for column in columns - {"*"}
             for store in stores
             for value in self._rows(
-                store, f"SELECT {column} FROM {table} WHERE {where};"
+                store, f"SELECT {self._said(store, column)} FROM {table} WHERE {where};"
             )
             if value
         }

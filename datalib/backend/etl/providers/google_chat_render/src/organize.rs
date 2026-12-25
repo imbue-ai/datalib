@@ -7,6 +7,7 @@ use datalib_etl_chat_common::organize::{files_of, PEOPLE};
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_contact_common::directory_parts;
 use datalib_etl_google_chat::ingest::schema_raw::GoogleChatAttachmentRow;
+use datalib_etl_google_chat::ingest::schema_raw::MESSAGES_BY_THREAD_STARTED;
 use datalib_etl_organize::{Function, NodeParts, Output, Reader, Row, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::processor::NodeName;
@@ -120,7 +121,9 @@ fn message(row: &Row, read: &Reader) -> anyhow::Result<Option<Message>> {
 
 /// The first message of `thread` that is held.
 async fn starter_of(thread: &str, read: &Reader) -> anyhow::Result<Option<Message>> {
-    let found = read.list(&MESSAGES, "starts", thread).await?;
+    let found = read
+        .list(&MESSAGES, MESSAGES_BY_THREAD_STARTED.name, thread)
+        .await?;
     let first = found.first().map(|first| message(first, read));
     Ok(first.transpose()?.flatten())
 }

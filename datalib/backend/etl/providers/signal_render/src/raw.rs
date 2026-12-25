@@ -25,7 +25,7 @@ pub static CHAT_ITEMS: Table = Table {
         text("chat_id"),
         text("author_id"),
         text("date_sent"),
-        value("sent", &CHAT_ITEMS_BY_SENT),
+        value(&CHAT_ITEMS_BY_SENT),
         json("payload"),
     ],
 };

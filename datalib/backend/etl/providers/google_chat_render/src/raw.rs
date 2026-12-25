@@ -38,7 +38,7 @@ pub static MESSAGES: Table = Table {
     key: "id",
     columns: &[
         text("space"),
-        value("starts", &schema_raw::MESSAGES_BY_THREAD_STARTED),
+        value(&schema_raw::MESSAGES_BY_THREAD_STARTED),
         json("payload"),
     ],
 };

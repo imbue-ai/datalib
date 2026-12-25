@@ -27,7 +27,8 @@ pub static EMAILS: Table = Table {
     columns: &[
         text("account_id"),
         text("thread_id"),
-        value("message_id", &EMAILS_BY_MESSAGE_ID),
+        value(&EMAILS_BY_MESSAGE_ID),
+        worked_out("message_id", first_message_id!("message_id")),
         worked_out("in_reply_to", first_message_id!("in_reply_to")),
         text("received_at"),
         text("sent_at"),

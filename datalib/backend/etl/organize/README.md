@@ -55,8 +55,13 @@ only some stores have, such as a kind of file an export left out, the
 source names in `Source::optional`: it holds nothing where it is missing,
 and its rows are read once it is there.
 A column only some have is `text("…").optional()`, and is null where it is
-missing. A join table, keyed by two columns, is declared with the one it is
-read by as its key, and `Reader::list` gives every row that key names.
+missing. What a row says only in its JSON, or in two columns together, is
+`value(&THE_INDEX)`: a
+[`RawIndex`](/datalib/backend/etl/src/raw_index.rs) that the ingest declares
+and makes. Look something up that way before you write a function that
+copies it into a helper table. A join table, keyed by two columns, is
+declared with the one it is read by as its key, and `Reader::list` gives
+every row that key names.
 
 ## What the store records
 
@@ -92,6 +97,14 @@ SELECT f.table_name, f.column_name, n.unit, c.raw_store, c.raw_commit
  WHERE n.uuid = '<node>';
 -- there, if `table_name` is a raw table
 SELECT * FROM dolt_at_<table_name>('<raw_commit>') WHERE <column_name> = '<unit>';
+```
+
+A `column_name` that is no column is an index of that table, on what a row
+says some other way. The `WHERE` then takes its expression, which this
+gives, in place of the name:
+
+```sql
+SELECT substr(sql, instr(sql, '(')) FROM sqlite_master WHERE name = '<column_name>';
 ```
 
 A `table_name` that starts `organize_…` is a helper table in the same store, and its

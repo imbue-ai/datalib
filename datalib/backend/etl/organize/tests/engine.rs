@@ -46,7 +46,7 @@ static MESSAGES: Table = Table {
         text("chat_id"),
         text("author"),
         json("payload"),
-        value("reply_to", &MESSAGES_BY_ANSWERED),
+        value(&MESSAGES_BY_ANSWERED),
     ],
 };
 /// Which message each answers, which only its payload says.
@@ -84,7 +84,10 @@ const MESSAGE: Function = Function::new("message", Units::Rows(&MESSAGES)).write
 const CHAT: Function = Function::new("chat", Units::Values(&MESSAGES, "chat_id"));
 const TAG: Function = Function::new("tag", Units::Values(&TAGGED, "tag"));
 /// A message others answer, whether or not it is held.
-const ANSWERED: Function = Function::new("answered", Units::Values(&MESSAGES, "reply_to"));
+const ANSWERED: Function = Function::new(
+    "answered",
+    Units::Values(&MESSAGES, MESSAGES_BY_ANSWERED.name),
+);
 const NAME: Function = Function::new("name", Units::Rows(&USERS)).and(Units::Rows(&CHATS));
 const PART: Function = Function::new("part", Units::Rows(&MESSAGES));
 
@@ -130,7 +133,9 @@ impl Source for Enterprise {
                 Ok(Output::nodes([place(&format!("tag:{unit}"), &name)]))
             }
             "answered" => {
-                let answers = read.list(&MESSAGES, "reply_to", unit).await?;
+                let answers = read
+                    .list(&MESSAGES, MESSAGES_BY_ANSWERED.name, unit)
+                    .await?;
                 let name = format!("{} answers", answers.len());
                 Ok(Output::nodes([place(&format!("answered:{unit}"), &name)]))
             }
@@ -1708,6 +1713,9 @@ async fn a_store_says_where_each_node_came_from() {
         let [uuid, unit, table, column] = &made[..] else {
             unreachable!()
         };
+        let on = "SELECT substr(sql, instr(sql, '(')) FROM sqlite_master WHERE type = 'index' AND name = ";
+        let on = rows(raw.pool(), &format!("{on}'{column}'")).await;
+        let column = on.first().map_or(column, |on| &on[0]);
         let sql = format!("SELECT 1 FROM {table} WHERE {column} = '{unit}'");
         let named = match table.starts_with("organize_") {
             true => w.rows(&sql).await,

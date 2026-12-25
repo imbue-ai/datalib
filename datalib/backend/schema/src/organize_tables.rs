@@ -78,7 +78,8 @@ pub mod functions {
         /// function that is always run just once.
         #[col(sql = "TEXT")]
         pub table_name: String,
-        /// The column of `table_name` that holds them; where `table_name` is empty, the one
+        /// The column of `table_name` that holds them, or an index of it whose expression
+        /// gives them, which is in the `sqlite_master` of the store it is in; where `table_name` is empty, the one
         /// unit itself.
         #[col(sql = "TEXT")]
         pub column_name: String,
@@ -172,7 +173,7 @@ pub mod reads {
         /// who, how it starts.
         #[col(sql = "TEXT")]
         pub table_name: String,
-        /// The column, or `*` where the unit read the whole table.
+        /// The column, or the index of a raw table, or `*` where the unit read the whole table.
         #[col(sql = "TEXT")]
         pub column_name: String,
         /// The value looked for; empty where `column_name` is `*`.

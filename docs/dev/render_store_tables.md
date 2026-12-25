@@ -247,7 +247,7 @@ The functions that turn raw rows into nodes. Each is run once for each of its un
 |---|---|
 | `function` | The function's name. |
 | `table_name` | The table its units are named in: one of this store where the name starts with `organize_`, else one of the raw store. Empty for a function that is always run just once. |
-| `column_name` | The column of `table_name` that holds them; where `table_name` is empty, the one unit itself. |
+| `column_name` | The column of `table_name` that holds them, or an index of it whose expression gives them, which is in the `sqlite_master` of the store it is in; where `table_name` is empty, the one unit itself. |
 | `position` | The order they are run in, from 0. |
 | `writes` | The table of this store it writes rows to, for the functions after it. NULL for one that makes only nodes. |
 
@@ -270,7 +270,7 @@ What each unit looked up besides the rows that name it, which `organize_function
 | `function` | The function. |
 | `unit` | The unit. |
 | `table_name` | The table: one of this store where the name starts with `organize_` or is `datalib_nodes`, else one of the raw store. For `datalib_nodes` and `document_uuid`, the unit read only what the document's other nodes add up to: how many, from when to when, who, how it starts. |
-| `column_name` | The column, or `*` where the unit read the whole table. |
+| `column_name` | The column, or the index of a raw table, or `*` where the unit read the whole table. |
 | `value` | The value looked for; empty where `column_name` is `*`. |
 
 ### `organize_raw_cursor`

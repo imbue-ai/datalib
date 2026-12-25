@@ -10,6 +10,7 @@ use datalib_etl_contact_common::{directory_parts, people_node};
 use datalib_etl_organize::{Function, Known, NodeParts, Output, Reader, Row, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_signal::ingest::schema_raw::chat_item_attachment_id_recipe;
+use datalib_etl_signal::ingest::schema_raw::CHAT_ITEMS_BY_SENT;
 use datalib_schema::problems::{Problem, Reason, Severity};
 
 use crate::ids;
@@ -127,7 +128,10 @@ impl Signal {
     async fn quoted(&self, chat: &str, sent: i64, read: &Reader) -> anyhow::Result<Option<String>> {
         let sent = format!("{chat} {sent}");
         let mut one = None;
-        for row in read.list(&CHAT_ITEMS, "sent", &sent).await? {
+        for row in read
+            .list(&CHAT_ITEMS, CHAT_ITEMS_BY_SENT.name, &sent)
+            .await?
+        {
             let Some(m) = shown(&row, read)? else {
                 continue;
             };

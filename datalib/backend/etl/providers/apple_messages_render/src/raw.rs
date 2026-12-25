@@ -52,7 +52,7 @@ pub static MESSAGES: Table = Table {
         text("other_handle"),
         text("group_action_type"),
         text("group_title"),
-        value("tapback_on", &TAPBACKS_BY_TARGET),
+        value(&TAPBACKS_BY_TARGET),
         text("associated_message_type"),
         text("associated_message_emoji"),
         // Not in a database from before inline replies.

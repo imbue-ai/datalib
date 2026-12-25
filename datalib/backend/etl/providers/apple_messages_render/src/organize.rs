@@ -4,6 +4,7 @@
 use anyhow::Context;
 use async_trait::async_trait;
 use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl_apple_messages::schema_raw::TAPBACKS_BY_TARGET;
 use datalib_etl_chat_common::organize::CHATS as PLACED;
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_chat_common::types::NormalizedReaction;
@@ -120,7 +121,7 @@ impl AppleMessages {
         read: &Reader,
     ) -> anyhow::Result<Vec<NormalizedReaction>> {
         let mut said = Vec::new();
-        let on_it = read.list(&MESSAGES, "tapback_on", guid).await?;
+        let on_it = read.list(&MESSAGES, TAPBACKS_BY_TARGET.name, guid).await?;
         for m in of_chat(on_it, chat, read).await? {
             let tapback = m.tapback.as_ref().context("only a tapback is on one")?;
             let who = sender(&m, chat, read).await?;

@@ -7,6 +7,7 @@ use anyhow::Context;
 use async_trait::async_trait;
 use datalib_contact_schema::is_drawable_photo;
 use datalib_etl_beeper::ingest::MediaFileRow;
+use datalib_etl_beeper::ingest::EVENTS_BY_REACTED_TO;
 use datalib_etl_chat_common::organize::{
     files_of, who as person_called, Who, CHATS as PLACED, PEOPLE,
 };
@@ -36,7 +37,7 @@ static FUNCTIONS: &[Function] = &[
     Function::new("message", Units::Rows(&EVENTS)),
     // What stands for a message the store lacks and someone reacted to.
     Function::new("absent", Units::Values(&REACTIONS, "eventID"))
-        .and(Units::Values(&EVENTS, "reacts_to")),
+        .and(Units::Values(&EVENTS, EVENTS_BY_REACTED_TO.name)),
     Function::new("room", Units::Rows(&PLACED)),
     // The accounts on a network, which are named to be told apart.
     Function::new("accounts", Units::Values(&PLACED, "place_in")),
@@ -254,7 +255,7 @@ impl Beeper {
             let emoji = row.get("description").map(String::from);
             keep(&row, id, emoji, who(&row, "senderID", read).await?)?;
         }
-        for row in read.list(&EVENTS, "reacts_to", on).await? {
+        for row in read.list(&EVENTS, EVENTS_BY_REACTED_TO.name, on).await? {
             let said = read.json(&row, "message").unwrap_or_default();
             let emoji = str_at(&said, "/action/reactionKey");
             keep(

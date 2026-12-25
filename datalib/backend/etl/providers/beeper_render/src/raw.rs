@@ -43,7 +43,7 @@ pub static EVENTS: Table = Table {
         text("hsOrder"),
         text("inReplyToID"),
         text("text_content"),
-        value("reacts_to", &EVENTS_BY_REACTED_TO),
+        value(&EVENTS_BY_REACTED_TO),
         json("message"),
     ],
 };

@@ -87,9 +87,9 @@ class Transcript:
 
     def _caller(self, tool_use_id: str) -> str:
         for rec in self.lines:
-            if isinstance(rec, dict) and rec["type"] == "assistant":
-                if any(b.get("id") == tool_use_id for b in rec["message"]["content"]):
-                    return rec["uuid"]
+            blocks = rec["message"]["content"] if "message" in rec else []
+            if any(isinstance(b, dict) and b.get("id") == tool_use_id for b in blocks):
+                return rec["uuid"]
         raise ValueError(f"no record calls {tool_use_id}")
 
     def user(self, content, **extra) -> dict:

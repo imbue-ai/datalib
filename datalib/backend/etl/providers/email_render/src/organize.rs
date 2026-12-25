@@ -10,6 +10,7 @@ use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl_chat_common::organize::CHATS;
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_email::ingest::listed::LISTED;
+use datalib_etl_email::ingest::schema_raw::EMAILS_BY_MESSAGE_ID;
 use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
 use datalib_etl_email::mailbox_labels::{paths_by_id, MailboxNode};
 use datalib_etl_organize::{text, Function, NodeParts, Output, Reader, Row, Source, Table, Units};
@@ -255,7 +256,9 @@ impl Email {
         let Some(answers) = email.get("in_reply_to") else {
             return Ok(None);
         };
-        let found = read.list(&EMAILS, "message_id", answers).await?;
+        let found = read
+            .list(&EMAILS, EMAILS_BY_MESSAGE_ID.name, answers)
+            .await?;
         let others = found.iter().filter(|m| m.key() != email.key());
         let other = others
             .into_iter()

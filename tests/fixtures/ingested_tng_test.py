@@ -1123,6 +1123,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 # A file this export left out.
                 if not here and table not in held:
                     continue
+                if not here:
+                    # An index's name stands for what the index is on.
+                    on = self._query(
+                        self.workspace / raw,
+                        "SELECT substr(sql, instr(sql, '(')) FROM sqlite_master "
+                        f"WHERE type = 'index' AND name = '{column}';",
+                    )
+                    column = on[0] if on else column
                 named.setdefault(fn, set()).update(
                     self._query(
                         store if here else self.workspace / raw,

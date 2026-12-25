@@ -79,10 +79,10 @@ pub const fn blob(name: &'static str) -> Column {
     Column::new(name, Holds::Blob)
 }
 
-/// Of a raw table: what `index` is on, called `name` here, so that rows can
-/// be listed by it.
-pub const fn value(name: &'static str, index: &'static RawIndex) -> Column {
-    Column::new(name, Holds::Value(index.on, Some(index.name)))
+/// Of a raw table: what `index` is on, and called what it is, so that rows
+/// can be listed by it. The raw store's own schema says what that name means.
+pub const fn value(index: &'static RawIndex) -> Column {
+    Column::new(index.name, Holds::Value(index.on, Some(index.name)))
 }
 
 /// Of a raw table: what `value`, written as a [`RawIndex`]'s `on`, comes to.
