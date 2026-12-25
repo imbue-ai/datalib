@@ -1946,8 +1946,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 f"FROM {ROWS_PEOPLE} p "
                 "WHERE p.handle = 'google:id/110000000000000001708' ORDER BY 1;",
             ),
-            ["author|Guinan", "mentioned|", "subject|Guinan"],
-            "a Google Chat member with no address, by her account's id",
+            ["author|", "mentioned|", "subject|Guinan"],
+            "a Google Chat member with no address, by her account's id; "
+            "only her card holds her name",
         )
         # The Signal fixture is two phones: the backup the account moved
         # from, holding the PNG's bytes, and the one it moved to, which

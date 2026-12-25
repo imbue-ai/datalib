@@ -74,6 +74,9 @@ pub struct GoogleChatAttachmentRow {
 
 pub const MEMBERS_BY_SPACE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS members_by_space ON members(space)";
+/// A person's memberships, which render finds their name and address by.
+pub const MEMBERS_BY_USER_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS members_by_user ON members(user)";
 /// A space's messages, which render reads a space at a time.
 pub const MESSAGES_BY_SPACE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_space ON messages(space, id)";
@@ -213,6 +216,7 @@ pub fn full_ddl() -> Vec<String> {
         SpaceRow::ddl(),
         MemberRow::ddl(),
         MEMBERS_BY_SPACE_INDEX_DDL.to_string(),
+        MEMBERS_BY_USER_INDEX_DDL.to_string(),
         UserRow::ddl(),
         MessageRow::ddl(),
         MESSAGES_BY_SPACE_INDEX_DDL.to_string(),

@@ -20,6 +20,8 @@ static TAG: LazyLock<Regex> =
 static ATTR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\s(data-[a-z-]+)="([^"]*)""#).unwrap());
 
+static USER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"users/[A-Za-z0-9_-]+").unwrap());
+
 /// The user the `<…>` whose inside is `inner` names: `<users/{id}>`,
 /// or `<users/all>` for everyone in the space.
 pub fn mentioned_user(inner: &str) -> Option<&str> {
@@ -29,6 +31,11 @@ pub fn mentioned_user(inner: &str) -> Option<&str> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     plain.then_some(inner)
+}
+
+/// Every user `formatted` may name, in either syntax.
+pub fn users_in(formatted: &str) -> impl Iterator<Item = &str> {
+    USER.find_iter(formatted).map(|m| m.as_str())
 }
 
 /// What `formatted` says, in the syntax its message's `markupSyntax`

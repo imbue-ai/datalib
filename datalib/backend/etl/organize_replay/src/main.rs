@@ -89,6 +89,10 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
+        "google_chat" => Box::new(datalib_etl_google_chat_render::organize::GoogleChat {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
         "granola" => Box::new(datalib_etl_granola_render::organize::Granola {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),

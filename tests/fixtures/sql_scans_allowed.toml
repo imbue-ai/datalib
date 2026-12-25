@@ -1753,11 +1753,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass: every image's path, which a link inside a note is resolved against, and the hash a note records for each image it names, read in the order of the index on `path`."
 
 [[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT space FROM messages INDEXED BY messages_by_space WHERE space IS NOT NULL ORDER BY space LIMIT ?1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A full render pages through every space, by design; a narrowed pass names its spaces."
-
-[[scan]]
 statement = "/* sql:google_chat.list_held_files */ SELECT name, MAX(blake3) FROM google_chat_attachments WHERE blake3 IS NOT NULL GROUP BY name"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download loads every hash it holds at its start, so asking whether it already has a file's bytes is a lookup in memory, not a statement per file."
@@ -1766,26 +1761,6 @@ why = "Once per run, by design: the download loads every hash it holds at its st
 statement = "/* sql:google_chat.list_owed_files */ SELECT a.id, a.name, json(m.payload) AS payload FROM google_chat_attachments a INDEXED BY google_chat_attachments_owed LEFT JOIN messages m ON m.id = a.owner_id WHERE a.blake3 IS NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run: it walks a partial index holding the owed edges alone, and it wants every one of them."
-
-[[scan]]
-statement = "/* sql:google_chat_render.count_spaces */ WITH RECURSIVE c(id) AS ( SELECT min(space) FROM messages INDEXED BY messages_by_space UNION ALL SELECT (SELECT min(space) FROM messages INDEXED BY messages_by_space WHERE space > c.id) FROM c WHERE c.id IS NOT NULL) SELECT count(*) FROM c WHERE id IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "What is walked is the recursion's own rows, one per space; each is found by a seek past the one before it."
-
-[[scan]]
-statement = "/* sql:google_chat_render.list_payloads */ SELECT id, json(payload) FROM members WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name who wrote what it draws: one row per member of each space copied, few beside the messages."
-
-[[scan]]
-statement = "/* sql:google_chat_render.list_payloads */ SELECT id, json(payload) FROM spaces WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per space copied, few beside the messages."
-
-[[scan]]
-statement = "/* sql:google_chat_render.list_payloads */ SELECT id, json(payload) FROM users WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per person a message names, few beside the messages."
 
 [[scan]]
 statement = "/* sql:etl.render.grid.list_groups_with_problems */ SELECT r.group_id, c.source_id IS NOT NULL FROM step_problem_reads r LEFT JOIN source_cursors c ON c.source_id = r.group_id"
@@ -1868,6 +1843,11 @@ why = "What units found wrong with raw rows, listed whole to work out which prob
 statement = "/* sql:etl.organize.read_functions */ SELECT function, table_name, column_name, position, writes FROM organize_functions"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "A row or two per function of the source."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[account] */ SELECT CAST(\"id\" AS TEXT) FROM \"account\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row per signed-in account."
 
 [[scan]]
 statement = "/* sql:etl.organize.read_rows[account] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"account\""
