@@ -1,7 +1,8 @@
 //! `system/open_street_map_cache.sqlite`: each tile the places map drew, its bytes and
 //! what upstream said about them, in plain SQLite that only this server
-//! writes. It is a cache: a file in another shape is emptied, not
-//! migrated, and deleting it loses nothing that cannot be fetched again.
+//! writes. Its tiles are what a map draws with no network, so a change to
+//! its tables is a rung on `LADDER` that carries them forward; a store in
+//! a shape no rung leads from is refused, never emptied.
 
 use std::path::Path;
 use std::time::Duration;
@@ -9,7 +10,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use datalib_remote_fetch::Validators;
 use datalib_sql::{sql, sql_id, Sql};
-use datalib_store_meta::{Shape, StoreKind};
+use datalib_store_meta::ladder::{AheadOfLadder, Migration};
+use datalib_store_meta::{Shape, StoreKind, Versions};
 use datalib_time::IsoOffsetTimestamp;
 use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
@@ -41,10 +43,18 @@ const BUSY: Duration = Duration::from_secs(10);
 /// Tiles moved from an older build's files per transaction.
 const IMPORT_BATCH: usize = 200;
 
+/// How a store an older build wrote reaches `TABLE` and `BY_USE`. Each
+/// rung runs over the store one below it and keeps every tile.
+const LADDER: &[Migration] = &[];
+
 fn shape() -> Shape {
     Shape {
+        tables: datalib_store_meta::schema_hash([TABLE]),
         indexes: Some(datalib_store_meta::schema_hash([BY_USE])),
-        ..Shape::of_tables(datalib_store_meta::schema_hash([TABLE]))
+        versions: Versions {
+            schema: datalib_store_meta::ladder::top(LADDER),
+            shared: 0,
+        },
     }
 }
 
@@ -400,36 +410,47 @@ fn files_of(dir: &Path) -> Vec<(Tile, std::path::PathBuf, std::time::SystemTime)
     out
 }
 
-/// The store in this build's shape, under the write lock. One a newer
-/// line of Datalib wrote is refused before anything is touched; one in
-/// any other shape, or recording none, loses its tiles.
+/// The store in this build's shape, under the write lock.
 async fn keep_in_shape(pool: &SqlitePool, path: &Path) -> Result<()> {
-    let shape = shape();
+    climb(pool, path, LADDER, &shape()).await
+}
+
+/// Bring the store to `shape` up `ladder`: a new file is made in it, one
+/// lower on the ladder runs the rungs above it, in the one transaction
+/// that records the shape. One a newer line of Datalib wrote, one above
+/// the ladder's top, and one whose shape differs with no rung to run are
+/// refused before anything is touched.
+async fn climb(pool: &SqlitePool, path: &Path, ladder: &[Migration], shape: &Shape) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let meta = datalib_store_meta::read_in(&mut tx).await?;
     if let Err(newer) = datalib_store_meta::refuse_if_newer(path, meta.as_ref()) {
         tx.rollback().await?;
         return Err(anyhow::Error::new(newer));
     }
-    let had = meta.map(|m| m.shape());
-    if had.as_ref() != Some(&shape) {
-        if had.is_some() {
-            tracing::info!(store = %path.display(), "map tiles kept in another shape; emptying it");
+    if let Some(had) = meta.map(|m| m.shape()) {
+        let top = shape.versions.schema;
+        if had.versions.schema > top {
+            tx.rollback().await?;
+            return Err(anyhow::Error::new(AheadOfLadder {
+                stored: had.versions.schema,
+                top,
+            }));
         }
-        sql!(
-            "map_tiles.drop_index_of_another_shape",
-            "DROP INDEX IF EXISTS map_tiles_by_use"
-        )
-        .query()
-        .execute(&mut *tx)
-        .await?;
-        sql!(
-            "map_tiles.drop_table_of_another_shape",
-            "DROP TABLE IF EXISTS map_tiles"
-        )
-        .query()
-        .execute(&mut *tx)
-        .await?;
+        let rungs = datalib_store_meta::ladder::pending(ladder, had.versions.schema)?;
+        if rungs.is_empty() && had != *shape {
+            tx.rollback().await?;
+            anyhow::bail!(
+                "{} is at version {top} of its ladder in another shape than this build's; \
+                 a change to its tables or indexes needs a rung on map_tiles::store::LADDER",
+                path.display()
+            );
+        }
+        for rung in rungs {
+            tracing::info!(store = %path.display(), version = rung.version, name = rung.name, "migrating the map tile store");
+            (rung.apply)(&mut tx)
+                .await
+                .with_context(|| format!("map tile store rung {} ({})", rung.version, rung.name))?;
+        }
     }
     for ddl in [TABLE, BY_USE] {
         Sql::ddl(sql_id!("map_tiles.create_on_open"), ddl)
@@ -437,7 +458,7 @@ async fn keep_in_shape(pool: &SqlitePool, path: &Path) -> Result<()> {
             .execute(&mut *tx)
             .await?;
     }
-    datalib_store_meta::write_in(&mut tx, StoreKind::OpenStreetMapCache, &shape).await?;
+    datalib_store_meta::write_in(&mut tx, StoreKind::OpenStreetMapCache, shape).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -497,29 +518,144 @@ mod tests {
         assert!(store.read(tiles[3]).await.unwrap().is_some());
     }
 
-    /// A store written in another shape is emptied rather than refused:
-    /// what it held can be fetched again.
+    fn raw_pool(path: &Path) -> SqlitePool {
+        SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_lazy_with(
+                SqliteConnectOptions::new()
+                    .filename(path)
+                    .create_if_missing(true),
+            )
+    }
+
+    async fn tiles_in(pool: &SqlitePool) -> i64 {
+        datalib_sql::test_sql!("SELECT COUNT(*) FROM map_tiles")
+            .query_scalar()
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    }
+
+    /// A store one rung below this build's keeps every tile through the
+    /// rung: this table before it had a `cache_control` column.
     #[tokio::test]
-    async fn a_store_in_another_shape_is_emptied() {
+    async fn a_store_a_rung_below_keeps_its_tiles() {
+        const OLDER_TABLE: &str = "CREATE TABLE IF NOT EXISTS map_tiles (\
+             z INTEGER NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, \
+             size_bytes INTEGER NOT NULL, etag TEXT, last_modified TEXT, \
+             stale_at_utc TEXT NOT NULL, used_at_utc TEXT NOT NULL, \
+             tz_offset TEXT NOT NULL, png BLOB NOT NULL, PRIMARY KEY (z, x, y))";
+        const ADD_CACHE_CONTROL: &[Migration] = &[Migration {
+            version: 1,
+            name: "keep each tile's Cache-Control",
+            apply: |c| {
+                Box::pin(async move {
+                    datalib_sql::test_sql!("ALTER TABLE map_tiles ADD COLUMN cache_control TEXT")
+                        .query()
+                        .execute(&mut *c)
+                        .await?;
+                    Ok(())
+                })
+            },
+        }];
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("open_street_map_cache.sqlite");
+        let pool = raw_pool(&path);
+        Sql::ddl(datalib_sql::test_sql_id!(), OLDER_TABLE)
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        datalib_sql::test_sql!(
+            "INSERT INTO map_tiles VALUES (0, 0, 0, 3, NULL, NULL, \
+             '2026-12-08T00:00:00+00:00', '2026-12-01T00:00:00+00:00', '+00:00', x'706e67')"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        let older = Shape {
+            tables: datalib_store_meta::schema_hash([OLDER_TABLE]),
+            ..shape()
+        };
+        datalib_store_meta::write(&pool, StoreKind::OpenStreetMapCache, &older)
+            .await
+            .unwrap();
+
+        let this = Shape {
+            versions: Versions {
+                schema: 1,
+                shared: 0,
+            },
+            ..shape()
+        };
+        climb(&pool, &path, ADD_CACHE_CONTROL, &this).await.unwrap();
+        let (png, cache_control): (Vec<u8>, Option<String>) =
+            datalib_sql::test_sql!("SELECT png, cache_control FROM map_tiles")
+                .query_as()
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((png.as_slice(), cache_control), (&b"png"[..], None));
+        assert_eq!(
+            datalib_store_meta::read(&pool)
+                .await
+                .unwrap()
+                .unwrap()
+                .shape(),
+            this
+        );
+    }
+
+    /// A store in a shape no rung leads from is refused, and its tiles
+    /// stay: a map drawn offline needs them more than this build needs the
+    /// file.
+    #[tokio::test]
+    async fn a_store_in_another_shape_with_no_rung_is_refused_and_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("open_street_map_cache.sqlite");
         let store = TileStore::open(&path).await.unwrap();
         let tile = Tile::new(0, 0, 0).unwrap();
         let now = at("2026-12-01T00:00:00Z");
         store
-            .write(tile, b"png", &said_forever(), &now, Some(10_000))
+            .write(tile, b"png", &said_forever(), &now, None)
             .await
             .unwrap();
         datalib_store_meta::write(
             &store.pool,
             StoreKind::OpenStreetMapCache,
-            &Shape::of_tables("an older shape".into()),
+            &Shape {
+                tables: "another shape".into(),
+                ..shape()
+            },
         )
         .await
         .unwrap();
         store.pool.close().await;
 
-        let store = TileStore::open(&path).await.unwrap();
-        assert_eq!(store.held().await.unwrap(), Held { tiles: 0, bytes: 0 });
+        let refused = TileStore::open(&path).await.err().expect("refused");
+        assert!(
+            format!("{refused:#}").contains("needs a rung"),
+            "{refused:#}"
+        );
+        assert_eq!(tiles_in(&raw_pool(&path)).await, 1);
+    }
+
+    /// The store's DDL changes only with a rung that carries the tiles a
+    /// store in the old DDL holds: add one to `LADDER`, then the hashes here.
+    #[test]
+    fn the_tables_change_only_with_a_rung() {
+        assert_eq!(
+            (
+                datalib_store_meta::ladder::top(LADDER),
+                datalib_store_meta::schema_hash([TABLE]),
+                datalib_store_meta::schema_hash([BY_USE]),
+            ),
+            (
+                0,
+                "d0aca69bfe79e62ecffda4d72905a426ab43f11051794987b3cca1d9112b98a6".to_string(),
+                "418d349f7b8c13c4ba6a05ccefb798c00f80e0a1c0cf96ae74d39be643129909".to_string(),
+            )
+        );
     }
 }

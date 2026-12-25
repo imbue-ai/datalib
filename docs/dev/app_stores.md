@@ -80,9 +80,13 @@
                                                   Cache-Control and lifetime upstream
                                                   sent; past the limit the least
                                                   recently used go. Plain
-                                                  SQLite, written only by `datalib-http`;
-                                                  a cache, emptied when an older shape
-                                                  is opened, and safe to delete. An older
+                                                  SQLite, written only by `datalib-http`.
+                                                  A map with no network draws from it, so
+                                                  an older shape climbs its ladder
+                                                  (`map_tiles/store.rs`) and keeps its
+                                                  tiles; one no rung leads from is refused,
+                                                  not emptied. Deleting it loses only what
+                                                  can be fetched again online. An older
                                                   build's `system/map_tiles/<z>/<x>/<y>.png`
                                                   files are moved into it at boot
 <data_root>/system/runs/runs.sqlite               every invocation, log line and metric, and
