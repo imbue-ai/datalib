@@ -1692,7 +1692,8 @@ async fn what_a_function_may_not_do_is_refused() {
 /// cursor which file and commit to look in.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_store_says_where_each_node_came_from() {
-    let w = started().await;
+    let w = World::new().await;
+    w.go(START).await;
     let cursor = w
         .rows("SELECT raw_store, raw_commit FROM organize_raw_cursor")
         .await;
