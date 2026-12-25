@@ -42,6 +42,7 @@ rust_binary(
         "//datalib/backend/etl/providers/granola_render:datalib_etl_granola_render",
         "//datalib/backend/etl/providers/signal_render:datalib_etl_signal_render",
         "//datalib/backend/etl/providers/slack_render:datalib_etl_slack_render",
+        "//datalib/backend/etl/providers/sms_backup_restore_render:datalib_etl_sms_backup_restore_render",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",
         "@datalib_crates//:clap",
