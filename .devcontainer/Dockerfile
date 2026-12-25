@@ -24,8 +24,8 @@
 # on pull, the way the uv binary below already arrives. The tag is
 # documentation; the digest is what is fetched. A bump moves both, and
 # the version check after each COPY fails the build if only one moved.
-ARG NODE_VERSION=22.23.4
-ARG NODE_IMAGE_DIGEST=sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
+ARG NODE_VERSION=22.24.0
+ARG NODE_IMAGE_DIGEST=sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 FROM node:${NODE_VERSION}-bookworm-slim@${NODE_IMAGE_DIGEST} AS node_dist
 
 # The Playwright version the UI's lockfile resolves, read out in a stage
@@ -127,9 +127,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.20 /uv /uvx /bin/
 # release assets come from the same place as the assets, so they only
 # catch a bad download, not a substituted one. A bump moves the version
 # and both digests together, or the build fails on the mismatch.
-ARG BAZELISK_VERSION=1.30.0
-ARG BAZELISK_SHA256_AMD64=a248ae2b2b62b5baebb748f6fba7203bff1a27e5d01b55399a8406744cb539e8
-ARG BAZELISK_SHA256_ARM64=b2bcc040c213b44586b121bda6d983c35df121b917c3a7a66fb16f2fa0df1a4f
+ARG BAZELISK_VERSION=1.31.0
+ARG BAZELISK_SHA256_AMD64=37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
+ARG BAZELISK_SHA256_ARM64=202bd85dfd6b427187ffa0cf4892dbae7796ddd37a66f69c75519260492c4aaf
 ARG TARGETARCH
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
     && case "$ARCH" in \
