@@ -490,7 +490,7 @@
     ]
   },
   "google_drive": {
-    "schema_hash": "ad4db7658101f2d5ceaaca1c18718414a24e259019565bceb6a244a4063f3b25",
+    "schema_hash": "fc1a72dfe75591f3213ba8537b12b329c3693c66bcb77c573934c708fde1e86f",
     "schema_version": 4,
     "shared_schema_version": 7,
     "sql": [
@@ -503,12 +503,14 @@
       "CREATE INDEX captures_by_file ON captures(file_id)",
       "CREATE TABLE comments( id TEXT PRIMARY KEY, payload BLOB NULL, file_id TEXT NOT NULL)",
       "CREATE TABLE comments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX comments_by_file ON comments(file_id)",
       "CREATE TABLE drives( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE drives_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE file_parents( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE file_parents_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE files( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE files_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX files_by_account ON \"files\"(CASE WHEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.owners[0].me' END THEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.owners[0].emailAddress' END || ' ' || coalesce(CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.owners[0].displayName' END, '') WHEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.lastModifyingUser.me' END THEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.lastModifyingUser.emailAddress' END || ' ' || coalesce(CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.lastModifyingUser.displayName' END, '') WHEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.sharingUser.me' END THEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.sharingUser.emailAddress' END || ' ' || coalesce(CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.sharingUser.displayName' END, '') END)",
       "CREATE TABLE folders( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE folders_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",

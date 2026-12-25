@@ -112,6 +112,10 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             blob_cas::step_of_store(&args.raw),
             &args.raw,
         )?),
+        "google_drive" => Box::new(datalib_etl_google_drive_render::organize::GoogleDrive {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
         "google_takeout" => Box::new(datalib_etl_google_takeout_render::organize::Takeout {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
