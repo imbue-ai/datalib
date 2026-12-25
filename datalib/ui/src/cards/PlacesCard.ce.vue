@@ -83,7 +83,8 @@ need no network.</p>
 <p>With <b>OpenStreetMap</b> on, the map underneath is OpenStreetMap's:
 the app fetches the tiles for what you look at from tile.openstreetmap.org,
 which sees that area, and keeps each for as long as OpenStreetMap says it
-is current. Turn it off and the app fetches nothing; the switch holds for
+is current. With no network, an area you looked at before draws from the
+tiles kept. Turn it off and the app fetches nothing; the switch holds for
 every map in this library. <b>Manage › Settings</b> sets how much the app
 keeps, and empties it.</p>
 <p>Drag to pan, scroll or pinch to zoom, <b>Fit</b> to see everything.

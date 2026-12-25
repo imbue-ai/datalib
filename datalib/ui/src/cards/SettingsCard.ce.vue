@@ -26,10 +26,12 @@ tile.openstreetmap.org, which sees that area and this machine's address,
 and keeps each tile for as long as OpenStreetMap says it is current. A
 map you looked at recently draws from what is kept, without asking
 again.</p>
-<p>OpenStreetMap does not allow its tiles to be used offline or fetched
-ahead of time, so the app keeps only tiles a map has shown, and fetches a
-tile again once OpenStreetMap says it is out of date. When the kept tiles
-pass the size you pick, those used longest ago are deleted.</p>
+<p>Once OpenStreetMap says a tile is out of date, the app asks for it
+again. With no network, it draws the tile it kept, however old, so a map
+you looked at before still works on a plane. OpenStreetMap does not allow
+fetching tiles ahead of time for offline use, so the app keeps only tiles
+a map has shown. When the kept tiles pass the size you pick, those used
+longest ago are deleted.</p>
 `);
 
 async function run(action: () => Promise<MapTiles>) {
@@ -111,8 +113,8 @@ function empty() {
           </button>
         </div>
         <p class="settings-note">
-          OpenStreetMap does not allow its tiles to be used offline or fetched ahead of time, so the
-          app keeps only tiles a map has shown, for as long as OpenStreetMap says each is current.
+          With no network, a map draws from the tiles kept here. OpenStreetMap does not allow
+          fetching tiles ahead of time, so only tiles a map has shown are kept.
         </p>
         <p v-if="tiles.error" class="settings-error">{{ tiles.error }}</p>
       </template>

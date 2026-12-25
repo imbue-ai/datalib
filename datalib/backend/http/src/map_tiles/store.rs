@@ -25,6 +25,7 @@ const TABLE: &str = "CREATE TABLE IF NOT EXISTS map_tiles (\
      size_bytes INTEGER NOT NULL, \
      etag TEXT, \
      last_modified TEXT, \
+     cache_control TEXT, \
      stale_at_utc TEXT NOT NULL, \
      used_at_utc TEXT NOT NULL, \
      tz_offset TEXT NOT NULL, \
@@ -51,9 +52,17 @@ fn shape() -> Shape {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
     pub png: Vec<u8>,
-    pub stale_at: Timestamp,
     pub used_at: Timestamp,
+    pub said: Said,
+}
+
+/// What upstream said about a kept tile: how to ask whether it changed,
+/// its `Cache-Control`, and when it stops being current.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
     pub validators: Validators,
+    pub cache_control: Option<String>,
+    pub stale_at: Timestamp,
 }
 
 /// What the store holds, as the settings show it.
@@ -112,7 +121,7 @@ impl TileStore {
     pub async fn read(&self, tile: Tile) -> Result<Option<Kept>> {
         let row = sql!(
             "map_tiles.read_tile",
-            "SELECT png, stale_at_utc, used_at_utc, etag, last_modified \
+            "SELECT png, stale_at_utc, used_at_utc, etag, last_modified, cache_control \
              FROM map_tiles INDEXED BY sqlite_autoindex_map_tiles_1 \
              WHERE z = ? AND x = ? AND y = ?"
         )
@@ -125,11 +134,14 @@ impl TileStore {
         let Some(row) = row else { return Ok(None) };
         Ok(Some(Kept {
             png: row.try_get("png")?,
-            stale_at: instant(row.try_get("stale_at_utc")?)?,
             used_at: instant(row.try_get("used_at_utc")?)?,
-            validators: Validators {
-                etag: row.try_get("etag")?,
-                last_modified: row.try_get("last_modified")?,
+            said: Said {
+                validators: Validators {
+                    etag: row.try_get("etag")?,
+                    last_modified: row.try_get("last_modified")?,
+                },
+                cache_control: row.try_get("cache_control")?,
+                stale_at: instant(row.try_get("stale_at_utc")?)?,
             },
         }))
     }
@@ -152,14 +164,13 @@ impl TileStore {
         Ok(())
     }
 
-    /// Keep `png` for `tile`, current until `stale_at`, then shed the
-    /// least recently used tiles past `limit_bytes`.
+    /// Keep `png` for `tile` as upstream `said`, then shed the least
+    /// recently used tiles past `limit_bytes`.
     pub async fn write(
         &self,
         tile: Tile,
         png: &[u8],
-        validators: &Validators,
-        stale_at: Timestamp,
+        said: &Said,
         now: &IsoOffsetTimestamp,
         limit_bytes: u64,
     ) -> Result<()> {
@@ -167,11 +178,13 @@ impl TileStore {
         sql!(
             "map_tiles.write_tile",
             "INSERT INTO map_tiles \
-               (z, x, y, size_bytes, etag, last_modified, stale_at_utc, used_at_utc, tz_offset, png) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+               (z, x, y, size_bytes, etag, last_modified, cache_control, stale_at_utc, \
+                used_at_utc, tz_offset, png) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
              ON CONFLICT (z, x, y) DO UPDATE SET \
                size_bytes = excluded.size_bytes, etag = excluded.etag, \
-               last_modified = excluded.last_modified, stale_at_utc = excluded.stale_at_utc, \
+               last_modified = excluded.last_modified, cache_control = excluded.cache_control, \
+               stale_at_utc = excluded.stale_at_utc, \
                used_at_utc = excluded.used_at_utc, tz_offset = excluded.tz_offset, \
                png = excluded.png"
         )
@@ -180,9 +193,10 @@ impl TileStore {
         .bind(tile.x)
         .bind(tile.y)
         .bind(png.len() as i64)
-        .bind(&validators.etag)
-        .bind(&validators.last_modified)
-        .bind(stamp(stale_at))
+        .bind(&said.validators.etag)
+        .bind(&said.validators.last_modified)
+        .bind(&said.cache_control)
+        .bind(stamp(said.stale_at))
         .bind(used_at)
         .bind(tz_offset)
         .bind(png)
@@ -192,25 +206,21 @@ impl TileStore {
         Ok(())
     }
 
-    /// Upstream said the kept copy is current until `stale_at`: a 304.
-    pub async fn confirm(
-        &self,
-        tile: Tile,
-        validators: &Validators,
-        stale_at: Timestamp,
-        now: &IsoOffsetTimestamp,
-    ) -> Result<()> {
+    /// Upstream answered 304: the kept copy stands, as it now `said`.
+    pub async fn confirm(&self, tile: Tile, said: &Said, now: &IsoOffsetTimestamp) -> Result<()> {
         let (used_at, tz_offset) = now.to_utc_and_offset();
         sql!(
             "map_tiles.confirm_tile",
             "UPDATE map_tiles INDEXED BY sqlite_autoindex_map_tiles_1 \
-             SET etag = ?, last_modified = ?, stale_at_utc = ?, used_at_utc = ?, tz_offset = ? \
+             SET etag = ?, last_modified = ?, cache_control = ?, stale_at_utc = ?, \
+                 used_at_utc = ?, tz_offset = ? \
              WHERE z = ? AND x = ? AND y = ?"
         )
         .query()
-        .bind(&validators.etag)
-        .bind(&validators.last_modified)
-        .bind(stamp(stale_at))
+        .bind(&said.validators.etag)
+        .bind(&said.validators.last_modified)
+        .bind(&said.cache_control)
+        .bind(stamp(said.stale_at))
         .bind(used_at)
         .bind(tz_offset)
         .bind(tile.z)
@@ -436,6 +446,14 @@ mod tests {
         IsoOffsetTimestamp::utc(s.parse().unwrap())
     }
 
+    fn said_forever() -> Said {
+        Said {
+            validators: Validators::default(),
+            cache_control: None,
+            stale_at: Timestamp::MAX,
+        }
+    }
+
     /// Past its limit the store drops the tiles used longest ago, and a
     /// tile read since it was written counts as used then.
     #[tokio::test]
@@ -446,11 +464,10 @@ mod tests {
             .unwrap();
         let tiles: Vec<Tile> = (0..4).map(|x| Tile::new(2, x, 0).unwrap()).collect();
         let png = [0u8; 100];
-        let later = Timestamp::MAX;
         for (tile, when) in tiles.iter().zip(["01", "02", "03", "04"]) {
             let now = at(&format!("2026-12-{when}T00:00:00Z"));
             store
-                .write(*tile, &png, &Validators::default(), later, &now, 10_000)
+                .write(*tile, &png, &said_forever(), &now, 10_000)
                 .await
                 .unwrap();
         }
@@ -486,14 +503,7 @@ mod tests {
         let tile = Tile::new(0, 0, 0).unwrap();
         let now = at("2026-12-01T00:00:00Z");
         store
-            .write(
-                tile,
-                b"png",
-                &Validators::default(),
-                Timestamp::MAX,
-                &now,
-                10_000,
-            )
+            .write(tile, b"png", &said_forever(), &now, 10_000)
             .await
             .unwrap();
         datalib_store_meta::write(

@@ -1,12 +1,13 @@
 //! What the cache decides about a tile, as functions over values: how
 //! long a copy is current from the headers upstream sent (RFC 9111 §4.2,
 //! which OpenStreetMap's tile policy asks a client to honour), whether it
-//! may be kept at all, how long the browser may keep it, and which tiles
-//! go when the cache is past its size.
+//! may be kept at all, whether it may still be shown while upstream cannot
+//! be reached, how long the browser may keep it, and which tiles go when
+//! the cache is past its size.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use datalib_remote_fetch::CacheHeaders;
+use datalib_remote_fetch::{CacheHeaders, Refusal};
 use jiff::{SignedDuration, Timestamp};
 
 /// How long a copy is current when upstream names no lifetime: the
@@ -21,6 +22,10 @@ pub const TOUCH_AFTER: Duration = Duration::from_secs(60 * 60);
 /// A cache past its limit sheds down to this share of it, so that a full
 /// cache does not evict on every tile it fetches.
 const EVICT_TO_PERCENT: u64 = 90;
+/// How long after upstream could not be reached the server answers from
+/// what it keeps without asking again. Offline, every request would
+/// otherwise wait out a connection timeout, two at a time.
+pub const RETRY_UNREACHABLE_AFTER: Duration = Duration::from_secs(30);
 
 /// Whether a fetched tile may be kept, and until when it is current.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +41,7 @@ pub enum Keep {
 struct Directives {
     no_store: bool,
     no_cache: bool,
+    must_revalidate: bool,
     max_age: Option<u64>,
 }
 
@@ -49,6 +55,7 @@ fn directives(cache_control: Option<&str>) -> Directives {
         match name.trim().to_ascii_lowercase().as_str() {
             "no-store" => out.no_store = true,
             "no-cache" => out.no_cache = true,
+            "must-revalidate" => out.must_revalidate = true,
             // RFC 9111 §4.2.1: an invalid max-age makes the response stale.
             "max-age" => out.max_age = Some(value.and_then(|v| v.parse().ok()).unwrap_or(0)),
             _ => {}
@@ -93,6 +100,37 @@ pub fn keep(headers: &CacheHeaders, received: Timestamp) -> Keep {
 
 pub fn is_current(stale_at: Timestamp, now: Timestamp) -> bool {
     now < stale_at
+}
+
+/// Whether a copy that is no longer current may be shown while upstream
+/// cannot be reached (RFC 9111 §4.2.4): not when it was served with
+/// `no-cache` or `must-revalidate`. OpenStreetMap's policy forbids fetching
+/// tiles ahead for offline use; showing one already fetched sends it
+/// nothing.
+pub fn may_serve_stale(cache_control: Option<&str>) -> bool {
+    let d = directives(cache_control);
+    !(d.no_cache || d.must_revalidate)
+}
+
+/// Whether a refusal means the tile server could not be reached or could
+/// not answer just now, rather than that it answered and said no. A
+/// private address or a page that is not a tile is a network's login
+/// page standing in the way.
+pub fn is_unreachable(refusal: &Refusal) -> bool {
+    match refusal {
+        Refusal::Transport(_)
+        | Refusal::Unresolvable(_)
+        | Refusal::PrivateAddress(_)
+        | Refusal::NotMedia(_) => true,
+        Refusal::UpstreamStatus(status) => *status == 429 || (500..600).contains(status),
+        _ => false,
+    }
+}
+
+/// Whether to ask upstream at `now`, when it could last not be reached at
+/// `unreachable_at`.
+pub fn worth_asking(unreachable_at: Option<Instant>, now: Instant) -> bool {
+    unreachable_at.is_none_or(|at| now.duration_since(at) >= RETRY_UNREACHABLE_AFTER)
 }
 
 /// How long the browser may keep the tile: what is left of its freshness,
@@ -218,6 +256,46 @@ mod tests {
         assert_eq!(browser_max_age(at("2026-12-16T09:00:00Z"), now), 0);
         assert!(is_current(at("2026-12-16T10:00:01Z"), now));
         assert!(!is_current(now, now));
+    }
+
+    #[test]
+    fn a_stale_copy_may_be_shown_unless_its_headers_forbid_it() {
+        assert!(may_serve_stale(None));
+        assert!(may_serve_stale(Some("max-age=86400, public")));
+        assert!(!may_serve_stale(Some("max-age=60, Must-Revalidate")));
+        assert!(!may_serve_stale(Some("no-cache")));
+    }
+
+    #[test]
+    fn only_a_failure_to_reach_the_tile_server_counts_as_unreachable() {
+        for r in [
+            Refusal::Transport("timed out".into()),
+            Refusal::Unresolvable("tile.openstreetmap.org".into()),
+            Refusal::PrivateAddress("10.0.0.1".parse().unwrap()),
+            Refusal::UpstreamStatus(503),
+            Refusal::UpstreamStatus(429),
+            Refusal::NotMedia("text/html".into()),
+        ] {
+            assert!(is_unreachable(&r), "{r}");
+        }
+        for r in [
+            Refusal::UpstreamStatus(403),
+            Refusal::UpstreamStatus(404),
+            Refusal::TooLarge,
+        ] {
+            assert!(!is_unreachable(&r), "{r}");
+        }
+    }
+
+    #[test]
+    fn upstream_is_asked_again_thirty_seconds_after_it_failed() {
+        let failed = Instant::now();
+        assert!(worth_asking(None, failed));
+        assert!(!worth_asking(
+            Some(failed),
+            failed + Duration::from_secs(29)
+        ));
+        assert!(worth_asking(Some(failed), failed + RETRY_UNREACHABLE_AFTER));
     }
 
     #[test]

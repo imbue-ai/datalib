@@ -2,9 +2,10 @@
 //! places map, unless the library's switch is off. A tile is served from
 //! `system/open_street_map_cache.sqlite` while upstream's headers say it is current
 //! (`freshness.rs`); once it is not, it is asked for again with its
-//! validators, and a 304 keeps the copy. The address is built here from
-//! three numbers, never taken from a page, so this reaches one host and
-//! nothing a stranger names.
+//! validators, and a 304 keeps the copy. When upstream cannot be reached,
+//! the kept copy is served however old, so a map drawn before works on a
+//! plane. The address is built here from three numbers, never taken from
+//! a page, so this reaches one host and nothing a stranger names.
 //!
 //! `GET`/`PUT /api/map_tiles` read and change the settings, kept in
 //! `system/map_tiles.json`: the switch, and how many bytes of tiles the
@@ -14,16 +15,16 @@
 //! OpenStreetMap's tile usage policy
 //! (<https://operations.osmfoundation.org/policies/tiles/>) asks a client
 //! to honour its caching headers, fetch only what a person is looking at,
-//! and show the attribution, which the card draws. It does not permit
-//! offline use or fetching ahead, so a tile that is no longer current is
-//! not served when upstream cannot be reached, and nothing here fetches a
-//! tile no map asked for.
+//! and show the attribution, which the card draws. It forbids fetching
+//! ahead for offline use, so nothing here fetches a tile no map asked
+//! for. Showing a tile already fetched sends it nothing.
 
 mod freshness;
 mod store;
 
 use std::path::Path as FsPath;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -37,7 +38,7 @@ use tokio::sync::Semaphore;
 use crate::embed::set_data_headers;
 use crate::AppState;
 use freshness::Keep;
-use store::{Held, TileStore};
+use store::{Held, Kept, Said, TileStore};
 
 const TILE_HOST: &str = "https://tile.openstreetmap.org";
 /// The finest zoom OpenStreetMap's standard layer draws.
@@ -114,6 +115,19 @@ struct Cache {
     store: TileStore,
     origin: String,
     policy: RemotePolicy,
+    /// When upstream last could not be reached; `None` once it answers.
+    unreachable_at: Mutex<Option<Instant>>,
+}
+
+impl Cache {
+    fn worth_asking(&self) -> bool {
+        let at = *self.unreachable_at.lock().expect("never poisoned");
+        freshness::worth_asking(at, Instant::now())
+    }
+
+    fn note_reached(&self, reached: bool) {
+        *self.unreachable_at.lock().expect("never poisoned") = (!reached).then(Instant::now);
+    }
 }
 
 /// The tile store this server opened, or why it could not.
@@ -141,6 +155,7 @@ impl MapTiles {
                 store,
                 origin: origin.to_string(),
                 policy,
+                unreachable_at: Mutex::new(None),
             }))),
             Err(e) => {
                 let e = format!("{e:#}");
@@ -294,30 +309,40 @@ pub async fn get_tile(
         Err(refused) => return refused,
     };
     let now = IsoOffsetTimestamp::now_local();
-    match serve_kept(cache, tile, &now).await {
-        Ok(Some(served)) => return served,
-        Ok(None) => {}
+    let kept = match cache.store.read(tile).await {
+        Ok(kept) => kept,
         Err(e) => return internal("read a map tile", e),
+    };
+    if let Some(served) = serve_current(cache, tile, &kept, &now).await {
+        return served;
+    }
+    if !cache.worth_asking() {
+        return serve_stale(cache, tile, kept, &now)
+            .await
+            .unwrap_or_else(not_asked);
     }
     let _turn = FETCHING
         .acquire()
         .await
         .expect("the semaphore is never closed");
-    // Another request may have fetched it while this one waited.
+    // Another request may have fetched it, or found upstream gone, while
+    // this one waited.
     let now = IsoOffsetTimestamp::now_local();
     let kept = match cache.store.read(tile).await {
         Ok(kept) => kept,
         Err(e) => return internal("read a map tile", e),
     };
-    if let Some(k) = kept
-        .as_ref()
-        .filter(|k| freshness::is_current(k.stale_at, now.timestamp()))
-    {
-        return png(k.png.clone(), k.stale_at, &now);
+    if let Some(served) = serve_current(cache, tile, &kept, &now).await {
+        return served;
+    }
+    if !cache.worth_asking() {
+        return serve_stale(cache, tile, kept, &now)
+            .await
+            .unwrap_or_else(not_asked);
     }
     let held = kept
         .as_ref()
-        .map_or_else(Validators::default, |k| k.validators.clone());
+        .map_or_else(Validators::default, |k| k.said.validators.clone());
     let answer = datalib_remote_fetch::fetch_revalidating(
         &tile.url(&cache.origin),
         &cache.policy,
@@ -325,66 +350,79 @@ pub async fn get_tile(
         &held,
     )
     .await;
-    match answer {
-        Ok(Revalidated::Unchanged(headers)) => {
-            let Some(kept) = kept else {
-                return refused(Refusal::UpstreamStatus(304));
-            };
-            let validators = Validators {
-                etag: headers.etag.clone().or(kept.validators.etag),
-                last_modified: headers
-                    .last_modified
-                    .clone()
-                    .or(kept.validators.last_modified),
-            };
-            keep_answer(cache, tile, kept.png, &validators, &headers, &now, None).await
+    let refusal = match (answer, kept.as_ref()) {
+        (Ok(Revalidated::Unchanged(headers)), Some(k)) => {
+            cache.note_reached(true);
+            let headers = still_said(headers, &k.said);
+            return keep_answer(cache, tile, k.png.clone(), &headers, &now, None).await;
         }
-        Ok(Revalidated::Changed(fetched, headers)) if fetched.content_type == "image/png" => {
-            let validators = Validators {
-                etag: headers.etag.clone(),
-                last_modified: headers.last_modified.clone(),
-            };
+        (Ok(Revalidated::Changed(fetched, headers)), _) if fetched.content_type == "image/png" => {
+            cache.note_reached(true);
             let limit = Some(settings.limit_bytes);
-            keep_answer(
-                cache,
-                tile,
-                fetched.body,
-                &validators,
-                &headers,
-                &now,
-                limit,
-            )
-            .await
+            return keep_answer(cache, tile, fetched.body, &headers, &now, limit).await;
         }
-        Ok(Revalidated::Changed(fetched, _)) => (
-            StatusCode::BAD_GATEWAY,
-            format!(
-                "the tile server answered {}, not a PNG",
-                fetched.content_type
-            ),
-        )
-            .into_response(),
-        Err(refusal) => refused(refusal),
+        (Ok(Revalidated::Unchanged(_)), None) => Refusal::UpstreamStatus(304),
+        (Ok(Revalidated::Changed(fetched, _)), _) => Refusal::NotMedia(fetched.content_type),
+        (Err(refusal), _) => refusal,
+    };
+    cache.note_reached(!freshness::is_unreachable(&refusal));
+    serve_stale(cache, tile, kept, &now)
+        .await
+        .unwrap_or_else(|| refused(refusal))
+}
+
+/// A 304's headers over what the kept copy was served with: RFC 9111
+/// §4.3.4 has the ones it sends replace the stored ones, and the rest
+/// stand.
+fn still_said(headers: CacheHeaders, said: &Said) -> CacheHeaders {
+    CacheHeaders {
+        cache_control: headers.cache_control.or(said.cache_control.clone()),
+        etag: headers.etag.or(said.validators.etag.clone()),
+        last_modified: headers
+            .last_modified
+            .or(said.validators.last_modified.clone()),
+        ..headers
     }
 }
 
-/// The kept copy while it is current, its use written down at most
-/// hourly; `None` when there is none or it has gone stale.
-async fn serve_kept(
+/// The kept copy while it is current.
+async fn serve_current(
     cache: &Cache,
     tile: Tile,
+    kept: &Option<Kept>,
     now: &IsoOffsetTimestamp,
-) -> anyhow::Result<Option<Response<Body>>> {
-    let Some(kept) = cache.store.read(tile).await? else {
-        return Ok(None);
-    };
-    if !freshness::is_current(kept.stale_at, now.timestamp()) {
-        return Ok(None);
+) -> Option<Response<Body>> {
+    let kept = kept
+        .as_ref()
+        .filter(|k| freshness::is_current(k.said.stale_at, now.timestamp()))?;
+    note_use(cache, tile, kept, now).await;
+    Some(png(kept.png.clone(), kept.said.stale_at, now))
+}
+
+/// The kept copy past its lifetime, when upstream gave no tile and the
+/// copy's headers allow it (`freshness::may_serve_stale`). The browser is
+/// told not to keep it, so that it asks again and gets the current tile
+/// once upstream answers.
+async fn serve_stale(
+    cache: &Cache,
+    tile: Tile,
+    kept: Option<Kept>,
+    now: &IsoOffsetTimestamp,
+) -> Option<Response<Body>> {
+    let kept = kept.filter(|k| freshness::may_serve_stale(k.said.cache_control.as_deref()))?;
+    note_use(cache, tile, &kept, now).await;
+    Some(png_no_store(kept.png))
+}
+
+/// Write down that `kept` was drawn, at most hourly. A store that cannot
+/// be written is logged and the tile served regardless.
+async fn note_use(cache: &Cache, tile: Tile, kept: &Kept, now: &IsoOffsetTimestamp) {
+    if !freshness::needs_touch(kept.used_at, now.timestamp()) {
+        return;
     }
-    if freshness::needs_touch(kept.used_at, now.timestamp()) {
-        cache.store.touch(tile, now).await?;
+    if let Err(e) = cache.store.touch(tile, now).await {
+        tracing::error!(error = %format!("{e:#}"), "note a map tile's use");
     }
-    Ok(Some(png(kept.png, kept.stale_at, now)))
 }
 
 /// Serve `bytes` and keep them as upstream's `headers` allow: written
@@ -395,38 +433,51 @@ async fn keep_answer(
     cache: &Cache,
     tile: Tile,
     bytes: Vec<u8>,
-    validators: &Validators,
     headers: &CacheHeaders,
     now: &IsoOffsetTimestamp,
     limit: Option<u64>,
 ) -> Response<Body> {
     let kept = match freshness::keep(headers, now.timestamp()) {
         Keep::No => cache.store.forget(tile).await.map(|()| None),
-        Keep::Until(stale_at) => match limit {
-            Some(limit) => cache
-                .store
-                .write(tile, &bytes, validators, stale_at, now, limit)
-                .await
-                .map(|()| Some(stale_at)),
-            None => cache
-                .store
-                .confirm(tile, validators, stale_at, now)
-                .await
-                .map(|()| Some(stale_at)),
-        },
+        Keep::Until(stale_at) => {
+            let said = Said {
+                validators: Validators {
+                    etag: headers.etag.clone(),
+                    last_modified: headers.last_modified.clone(),
+                },
+                cache_control: headers.cache_control.clone(),
+                stale_at,
+            };
+            match limit {
+                Some(limit) => cache.store.write(tile, &bytes, &said, now, limit).await,
+                None => cache.store.confirm(tile, &said, now).await,
+            }
+            .map(|()| Some(stale_at))
+        }
     };
     match kept {
         Ok(Some(stale_at)) => png(bytes, stale_at, now),
-        Ok(None) => png_not_kept(bytes),
+        Ok(None) => png_no_store(bytes),
         Err(e) => {
             tracing::error!(error = %format!("{e:#}"), "keep a map tile");
-            png_not_kept(bytes)
+            png_no_store(bytes)
         }
     }
 }
 
 fn refused(refusal: Refusal) -> Response<Body> {
     (StatusCode::BAD_GATEWAY, refusal.logged()).into_response()
+}
+
+fn not_asked() -> Response<Body> {
+    (
+        StatusCode::BAD_GATEWAY,
+        format!(
+            "the tile server could not be reached in the last {} seconds, and no copy of this tile may be shown",
+            freshness::RETRY_UNREACHABLE_AFTER.as_secs()
+        ),
+    )
+        .into_response()
 }
 
 fn png(bytes: Vec<u8>, stale_at: jiff::Timestamp, now: &IsoOffsetTimestamp) -> Response<Body> {
@@ -438,7 +489,7 @@ fn png(bytes: Vec<u8>, stale_at: jiff::Timestamp, now: &IsoOffsetTimestamp) -> R
     )
 }
 
-fn png_not_kept(bytes: Vec<u8>) -> Response<Body> {
+fn png_no_store(bytes: Vec<u8>) -> Response<Body> {
     png_with(bytes, HeaderValue::from_static("no-store"))
 }
 

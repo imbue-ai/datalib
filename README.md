@@ -143,7 +143,8 @@ as you. The Places map draws OpenStreetMap under your data, so opening it
 fetches the map tiles for the area you look at from tile.openstreetmap.org,
 which learns that area and your address. The app keeps each tile for as long
 as OpenStreetMap says it is current, up to the size set in *Manage ›
-Settings*. The **OpenStreetMap** switch, on the map or in Settings, turns
+Settings*, and with no network draws an area you looked at before from what
+it kept. The **OpenStreetMap** switch, on the map or in Settings, turns
 that off for the library, and the map then draws the outlines it carries. The one exception is opt-in: a source you set to embed on Modal sends
 its text to your own Modal account, to be embedded there
 ([what leaves the machine for Modal](docs/dev/security_posture.md#what-leaves-the-machine-for-modal)).

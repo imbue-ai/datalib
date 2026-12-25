@@ -73,9 +73,10 @@
                                                   "limit_bytes": n}`, on and 500 MB when
                                                   absent (`http/src/map_tiles/`)
 <data_root>/system/open_street_map_cache.sqlite   the OpenStreetMap tiles the places map
-                                                  drew, each with the validators and
-                                                  lifetime upstream sent; past the limit
-                                                  the least recently used go. Plain
+                                                  drew, each with the validators,
+                                                  Cache-Control and lifetime upstream
+                                                  sent; past the limit the least
+                                                  recently used go. Plain
                                                   SQLite, written only by `datalib-http`;
                                                   a cache, emptied when an older shape
                                                   is opened, and safe to delete. An older

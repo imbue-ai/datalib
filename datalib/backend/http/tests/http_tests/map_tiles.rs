@@ -20,14 +20,15 @@ use crate::support::{state, TEST_TOKEN};
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nthe world at zoom 0";
 const ETAG: &str = "\"world-v1\"";
 
-/// What the stand-in host answers, and how often it sent the bytes and
-/// how often a 304.
+/// What the stand-in host answers, and how often it sent the bytes, a
+/// 304 and a 503.
 #[derive(Default)]
 struct Upstream {
     cache_control: Mutex<&'static str>,
     failing: Mutex<bool>,
     bytes_sent: AtomicUsize,
     unchanged_sent: AtomicUsize,
+    failures_sent: AtomicUsize,
 }
 
 impl Upstream {
@@ -47,6 +48,7 @@ impl Upstream {
 
 async fn tile(State(up): State<Arc<Upstream>>, headers: HeaderMap) -> axum::response::Response {
     if *up.failing.lock().unwrap() {
+        up.failures_sent.fetch_add(1, Ordering::SeqCst);
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let cache = [
@@ -105,6 +107,29 @@ async fn call(app: &axum::Router, method: &str, uri: &str, body: &str) -> (Statu
     (status, bytes.to_vec())
 }
 
+/// A tile's status, the `Cache-Control` it was served with, and its bytes.
+async fn tile_at(app: &axum::Router, tile: &str) -> (StatusCode, String, Vec<u8>) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/api/map_tiles/{tile}"))
+                .header("x-datalib-token", TEST_TOKEN)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resp.status();
+    let cache_control = resp
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .map_or_else(String::new, |v| v.to_str().unwrap().to_string());
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, cache_control, bytes.to_vec())
+}
+
 async fn settings(app: &axum::Router) -> serde_json::Value {
     let (status, body) = call(app, "GET", "/api/map_tiles", "").await;
     assert_eq!(status, StatusCode::OK);
@@ -143,17 +168,40 @@ async fn a_stale_tile_is_revalidated_not_fetched_again() {
     assert_eq!(up.sent(), (1, 2));
 }
 
-/// OpenStreetMap's policy does not permit offline use: a copy that is no
-/// longer current is not served when upstream cannot be asked.
+/// With upstream gone, a kept copy past its lifetime is served, marked
+/// for the browser not to keep, so that a map drawn before works offline.
+/// Upstream is then not asked again for a while, and a tile not kept is
+/// refused without asking.
 #[tokio::test]
-async fn a_stale_tile_is_not_served_when_upstream_fails() {
+async fn a_stale_tile_is_served_while_upstream_cannot_be_reached() {
     let tmp = tempfile::tempdir().unwrap();
     let (app, up) = server(tmp.path()).await;
     up.answer_with("max-age=0");
-    let (status, _) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+    let (status, _, _) = tile_at(&app, "0/0/0").await;
     assert_eq!(status, StatusCode::OK);
     up.fail();
-    let (status, _) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+    for _ in 0..3 {
+        let (status, cache_control, body) = tile_at(&app, "0/0/0").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cache_control, "no-store");
+        assert_eq!(body, PNG);
+    }
+    let (status, _, _) = tile_at(&app, "5/3/9").await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(up.failures_sent.load(Ordering::SeqCst), 1);
+}
+
+/// `must-revalidate` forbids showing a copy past its lifetime, offline
+/// or not.
+#[tokio::test]
+async fn a_stale_tile_upstream_said_to_revalidate_is_not_served_offline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (app, up) = server(tmp.path()).await;
+    up.answer_with("max-age=0, must-revalidate");
+    let (status, _, _) = tile_at(&app, "0/0/0").await;
+    assert_eq!(status, StatusCode::OK);
+    up.fail();
+    let (status, _, _) = tile_at(&app, "0/0/0").await;
     assert_eq!(status, StatusCode::BAD_GATEWAY);
 }
 
