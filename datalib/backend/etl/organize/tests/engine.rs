@@ -24,7 +24,7 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql_id, Sql};
 use serde_json::Value;
@@ -909,6 +909,16 @@ async fn a_store_another_writer_filled_is_taken_over() {
     ] {
         store.put_document(&md).unwrap();
     }
+    // About a document that stays, and not found by this build.
+    let old = ProblemRow::new(
+        "enterprise",
+        Stage::Render,
+        Scope::Markdown("talk:c1"),
+        None,
+        Severity::Warning,
+        Problem::record(Reason::UncoveredType, "an older build said so"),
+    );
+    store.put_problems_in(&["talk:c1"], &[old]).unwrap();
     store.commit("an older build's").unwrap();
     store.close();
     let at = world
@@ -919,6 +929,7 @@ async fn a_store_another_writer_filled_is_taken_over() {
         ..small()
     };
     world.to(&SHIP, &at, stopped).await;
+    assert_eq!(world.problems().await.len(), 1);
     assert_eq!(
         world.nodes().await.len(),
         6,
@@ -929,6 +940,7 @@ async fn a_store_another_writer_filled_is_taken_over() {
         world.nodes().await,
         ["message:m1", "name:Picard", "talk:c1"]
     );
+    assert_eq!(world.problems().await, Vec::<Vec<String>>::new());
     world.check(&SHIP, &at, "taken over").await;
 }
 
@@ -1248,6 +1260,25 @@ async fn a_reshaped_table_is_read_again_whole() {
         .await;
     assert_eq!(world.to(&SHIP, &wider, small()).await.units(), 11);
     world.check(&SHIP, &wider, "reshaped").await;
+}
+
+/// A migration may leave a table's declaration worded otherwise, and its
+/// columns in another order, than a new store's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_declared_in_other_words_is_the_same_table() {
+    let world = World::new().await;
+    world.go(START).await;
+    let reworded = world
+        .commit(&[
+            "CREATE TABLE anew (kind TEXT, seen TEXT, name TEXT, id TEXT PRIMARY KEY)",
+            "INSERT INTO anew (id, name, kind, seen) SELECT id, name, kind, seen FROM chats",
+            "DROP TABLE chats",
+            "ALTER TABLE anew RENAME TO chats",
+        ])
+        .await;
+    let ran = world.to(&SHIP, &reworded, small()).await;
+    assert!(ran.units() < 11, "{:?}", ran.built);
+    world.check(&SHIP, &reworded, "reworded").await;
 }
 
 static BADGES: Table = Table {

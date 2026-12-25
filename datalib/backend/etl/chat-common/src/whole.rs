@@ -9,7 +9,7 @@ use datalib_etl_render::node_parts::NodeParts;
 use datalib_etl_render::order_key::OrderKey;
 use datalib_id::Identity;
 
-use crate::render::{chat_part, InChat, RenderProfile};
+use crate::render::{chat_node, chat_part, InChat, RenderProfile};
 use crate::types::{NormalizedChat, NormalizedChatItem, OrphanReactions};
 
 #[derive(Debug, Clone)]
@@ -30,8 +30,12 @@ impl WholeChat {
         files_in: &str,
         bundle: &BlobBundle,
     ) -> Result<Vec<NodeParts>> {
-        let place = self.chat.containers.iter().rfind(|c| c.is_place);
-        let place = place.map_or(&self.chat.chat_uuid, |c| &c.uuid);
+        let own = chat_node(profile, source_id, &self.chat);
+        let above = self.chat.containers.iter().rfind(|c| c.is_place);
+        let place = match above {
+            Some(above) if !own.is_place => &above.uuid,
+            _ => &self.chat.chat_uuid,
+        };
         let chat = InChat {
             profile,
             source_id,

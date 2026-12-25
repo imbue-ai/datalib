@@ -162,8 +162,10 @@ pub fn starter(id: &str, m: &Value) -> Option<String> {
     (starter != id).then_some(starter)
 }
 
-pub fn has_reactions(m: &Value) -> bool {
-    list(m, "reactions").next().is_some()
+/// Whether the conversation `group` is a named space, which is a place;
+/// a direct message has no name.
+pub fn is_space(group: &Value) -> bool {
+    crate::render::str_at(group, "/name").is_some()
 }
 
 struct Ctx<'a> {
@@ -826,7 +828,6 @@ mod tests {
         let m = msg(
             json!({"reactions": [{"emoji": {"unicode": "🖖"}, "reactor_emails": ["picard@enterprise.starfleet", "q@continuum.example"]}]}),
         );
-        assert!(has_reactions(&m));
         let group = group();
         let around = Around {
             group: Some(&group),

@@ -149,11 +149,14 @@ slack:T_NCC1701D/U_DATA	Lt. Cmdr. Data
 slack:T_NCC1701D/U_DATA	data
 slack:T_NCC1701D/U_PICARD	Captain Picard
 slack:T_NCC1701D/U_PICARD	Jean-Luc Picard
+slack:T_NCC1701D/U_PICARD	U_PICARD
 slack:T_NCC1701D/U_PICARD	picard
 slack:T_NCC1701D/U_RIKER	Number One
+slack:T_NCC1701D/U_RIKER	U_RIKER
 slack:T_NCC1701D/U_RIKER	William T. Riker
 slack:T_NCC1701D/U_RIKER	riker
 slack:T_NCC1701D/U_TROI	U_TROI
+slack:T_NCC1701D/U_WORF	U_WORF
 slack:T_NCC1701D/U_WORF	Worf
 slack:T_NCC1701D/U_WORF	worf
 slack:T_UTOPIA_PLANITIA/U_BRAHMS	Dr. Brahms
@@ -181,7 +184,7 @@ tel:+17015550102	Data Soong
 tel:+17015550103	Geordi La Forge
 tel:+17015550104	Worf
 tel:+17015550104	Worf Rozhenko
-tel:+17015550105	+17015550105
+tel:+17015550104	Worf, Son of Mogh
 tel:+17015550105	Deanna Troi
 tel:+17015550106	Beverly Crusher
 tel:+17015550107	Reginald Barclay

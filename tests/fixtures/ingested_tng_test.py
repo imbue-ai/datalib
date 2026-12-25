@@ -1109,9 +1109,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "EXCEPT SELECT uuid FROM problem_nodes;",
                 )
             ]
-            held = self._query(
-                self.workspace / raw, "SELECT name FROM sqlite_master;"
-            )
+            held = self._query(self.workspace / raw, "SELECT name FROM sqlite_master;")
             named: dict[str, set[str]] = {}
             for line in self._query(
                 store,
@@ -1160,7 +1158,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             if source in DIFF_GROUPS:
                 continue
             organized = self._query(
-                store, "SELECT name FROM sqlite_master WHERE name = 'organize_functions';"
+                store,
+                "SELECT name FROM sqlite_master WHERE name = 'organize_functions';",
             )
             units, made = (
                 (

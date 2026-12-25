@@ -20,6 +20,10 @@ use crate::store::{self, Watch};
 use crate::table::Lacks;
 use crate::{Function, Source, Table, Units};
 
+/// Of each raw table, its columns, each with its type and its place in the
+/// key.
+type Shapes = BTreeMap<String, BTreeMap<String, (String, i64)>>;
+
 /// Nodes removed at once.
 const SWEPT_AT_ONCE: usize = 5_000;
 
@@ -393,7 +397,7 @@ impl Run<'_> {
         }
         store.keep_inputs_of_only(&[])?;
         let scopes: BTreeSet<String> = found.into_iter().map(|p| p.scope_key).collect();
-        store.drop_problems_in_no(&scopes)?;
+        store.keep_problems_in_only(&scopes)?;
         let changed: Vec<String> = changed.into_iter().collect();
         let conn = &mut store.write_lock().acquire().await?;
         store::owe_askers(conn.conn(), SUM, &changed).await?;
@@ -405,7 +409,7 @@ impl Run<'_> {
     /// cursor stays, so that a sync that fetched nothing writes nothing.
     async fn owe(
         &self,
-        shapes: &BTreeMap<String, String>,
+        shapes: &Shapes,
         held: &[&'static Table],
         lacks: &Lacks,
         report: &mut Report,
@@ -480,7 +484,7 @@ impl Run<'_> {
     /// functions `organize_functions` lists: the source's version, the
     /// settings, and the raw tables' shapes, since a row diff across a
     /// change to one is not to be relied on.
-    fn stamp(&self, shapes: &BTreeMap<String, String>) -> String {
+    fn stamp(&self, shapes: &Shapes) -> String {
         serde_json::json!({
             "version": self.source.version(),
             "params": self.params,
@@ -489,34 +493,26 @@ impl Run<'_> {
         .to_string()
     }
 
-    /// How each raw table the store has is declared, and which of the rest
-    /// it is without.
-    async fn raw_shapes(&self) -> Result<(BTreeMap<String, String>, Lacks)> {
+    /// The columns of each raw table the store has, and which tables and
+    /// columns it is without. Never the `CREATE` statement: a migrated table's is worded otherwise.
+    async fn raw_shapes(&self) -> Result<(Shapes, Lacks)> {
         let raw = self.source.raw();
         let names: Vec<&str> = raw.iter().map(|t| t.name).collect();
-        let names = serde_json::to_string(&names)?;
-        let shapes: BTreeMap<String, String> = sql!(
-            "etl.organize.read_table_shapes",
-            "SELECT name, sql FROM sqlite_master \
-          WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))"
-        )
-        .query_as::<(String, String)>()
-        .bind(&names)
-        .fetch_all(self.raw.pool())
-        .await?
-        .into_iter()
-        .collect();
-        let optional: Vec<&str> = self.source.optional().iter().map(|t| t.name).collect();
-        let columns: BTreeSet<(String, String)> = sql!(
+        let found: Vec<(String, String, String, i64)> = sql!(
             "etl.organize.list_raw_columns",
-            "SELECT t.value, c.name FROM json_each(?) t, pragma_table_info(t.value) c"
+            "SELECT t.value, c.name, c.type, c.pk \
+               FROM json_each(?) t, pragma_table_info(t.value) c"
         )
         .query_as()
-        .bind(&names)
+        .bind(serde_json::to_string(&names)?)
         .fetch_all(self.raw.pool())
-        .await?
-        .into_iter()
-        .collect();
+        .await?;
+        let mut shapes = Shapes::new();
+        for (table, column, kind, in_key) in found {
+            let columns = shapes.entry(table).or_default();
+            columns.insert(column, (kind, in_key));
+        }
+        let optional: Vec<&str> = self.source.optional().iter().map(|t| t.name).collect();
         // One the download has never filled has none of them, and holds nothing.
         let mut needed = raw.iter().filter(|t| !optional.contains(&t.name));
         let never_filled = needed.all(|t| !shapes.contains_key(t.name));
@@ -527,15 +523,15 @@ impl Run<'_> {
             ..
         } in raw
         {
-            if !shapes.contains_key(*name) {
+            let Some(has) = shapes.get(*name) else {
                 if !optional.contains(name) && !never_filled {
                     bail!("the raw store has no table {name}");
                 }
                 lacks.tables.insert(name);
                 continue;
-            }
+            };
             for column in *used {
-                if columns.contains(&(name.to_string(), column.name.to_string())) {
+                if has.contains_key(column.name) {
                     continue;
                 }
                 if !column.optional {

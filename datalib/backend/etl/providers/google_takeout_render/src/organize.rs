@@ -270,19 +270,13 @@ impl Takeout {
         let none = Value::Null;
         let dated = |item: NormalizedChatItem| vec![(by_date(item.date_ms, id), item)];
         let made = match table.name {
-            "chat_messages" => {
-                let page = format!("{}{}", render::SPACE, chat::space_of(id));
-                let about = json!({ "group": record.group() });
-                let items = self.chat_message(record, read).await?;
-                self.on_chat(&page, about, items, Some(&CHAT_FILES), read)
-                    .await?
-            }
+            "chat_messages" => self.chat_message(record, read).await?,
             "voice_messages" => {
                 let item = voice::item(source, record);
                 let at = item.date_ms.unwrap_or(i64::MIN);
                 let items = vec![(OrderKey::default().number(at).text(id), item)];
                 let (page, about) = (voice::page(says), voice::about(says));
-                self.on_chat(&page, about, items, Some(&VOICE_FILES), read)
+                self.on_chat(&page, false, about, items, Some(&VOICE_FILES), read)
                     .await?
             }
             "gemini_activity" => {
@@ -292,35 +286,49 @@ impl Takeout {
                     (order, item)
                 });
                 let files = Some(&GEMINI_FILES);
-                self.on_chat(render::GEMINI, none, items.collect(), files, read)
+                self.on_chat(render::GEMINI, false, none, items.collect(), files, read)
                     .await?
             }
             "youtube_watch_history" => {
                 let items = dated(youtube::watch(source, record));
-                self.on_chat(render::YOUTUBE_HISTORY, none, items, None, read)
+                self.on_chat(render::YOUTUBE_HISTORY, false, none, items, None, read)
                     .await?
             }
             "youtube_subscriptions" => {
                 let items = vec![youtube::subscription(source, record)];
-                self.on_chat(render::YOUTUBE_SUBSCRIPTIONS, none, items, None, read)
-                    .await?
+                self.on_chat(
+                    render::YOUTUBE_SUBSCRIPTIONS,
+                    false,
+                    none,
+                    items,
+                    None,
+                    read,
+                )
+                .await?
             }
             "maps_photos" => {
                 let items = dated(maps_photos::photo(source, record));
-                self.on_chat(render::PHOTOS, none, items, Some(&PHOTO_FILES), read)
+                self.on_chat(render::PHOTOS, false, none, items, Some(&PHOTO_FILES), read)
                     .await?
             }
             "my_maps_placemarks" => {
                 let page = format!("{}{}", render::MY_MAP, record.file());
                 let items = vec![pages::placemark(source, record)];
-                self.on_chat(&page, json!({"map": says["map"]}), items, None, read)
+                self.on_chat(&page, false, json!({"map": says["map"]}), items, None, read)
                     .await?
             }
             "play_books_annotations" => {
                 let page = format!("{}{}", render::PLAY_BOOK, record.file());
                 let items = vec![pages::book_entry(source, record)];
-                self.on_chat(&page, json!({"book": says["book"]}), items, None, read)
-                    .await?
+                self.on_chat(
+                    &page,
+                    false,
+                    json!({"book": says["book"]}),
+                    items,
+                    None,
+                    read,
+                )
+                .await?
             }
             "maps_reviews" => self.whole(render::MAPS, maps::review(source, record), Vec::new())?,
             "maps_saved_places" => {
@@ -361,43 +369,42 @@ impl Takeout {
         Ok(Some(made))
     }
 
-    async fn chat_message(
-        &self,
-        record: &Record,
-        read: &Reader,
-    ) -> anyhow::Result<Vec<(OrderKey, NormalizedChatItem)>> {
+    async fn chat_message(&self, record: &Record, read: &Reader) -> anyhow::Result<Made> {
         let (id, m) = (record.id(), &record.payload);
         let stars = read.list(&STARRED, "message", id).await?;
         let starter = chat::starter(id, m);
         let said = read.settle(|known| {
             let starter = starter.as_deref();
             let first = starter.and_then(|id| known.json(&CHAT_MESSAGES, id, "payload"));
-            let group = match chat::has_reactions(m) {
-                true => known.json(&CHAT_GROUPS, record.group(), "payload"),
-                false => None,
-            };
-            Ok((first, group))
+            Ok((first, known.json(&CHAT_GROUPS, record.group(), "payload")))
         });
         let (first, group) = said.await?;
+        let group = group.as_deref();
         let around = chat::Around {
             starred: !stars.is_empty(),
             starter: starter.as_deref().zip(first.as_deref()),
-            group: group.as_deref(),
+            group,
         };
-        Ok(chat::message(&self.source_id, id, m, &around))
+        let items = chat::message(&self.source_id, id, m, &around);
+        let page = format!("{}{}", render::SPACE, chat::space_of(id));
+        let is_place = group.is_some_and(chat::is_space);
+        let about = json!({ "group": record.group() });
+        self.on_chat(&page, is_place, about, items, Some(&CHAT_FILES), read)
+            .await
     }
 
     /// Messages on `page`, whose files are rows of `files`.
     async fn on_chat(
         &self,
         page: &str,
+        is_place: bool,
         about: Value,
         items: Vec<(OrderKey, NormalizedChatItem)>,
         files: Option<&'static Table>,
         read: &Reader,
     ) -> anyhow::Result<Made> {
         let (kind, profile) = chat_kind(page)?;
-        let chat = self.in_chat(page, kind, &profile);
+        let chat = self.in_chat(page, kind, &profile, is_place);
         let mut nodes = Vec::new();
         for (order, item) in items {
             let carried = std::slice::from_ref(&item);
@@ -419,13 +426,19 @@ impl Takeout {
         page: &str,
         kind: &PageKind,
         profile: &'a RenderProfile,
+        is_place: bool,
     ) -> InChat<'a> {
+        let document_uuid = kind.identity(&self.source_id, page).uuid;
+        let place_uuid = match is_place {
+            true => document_uuid.clone(),
+            false => ids::product(&self.source_id, kind.product).uuid,
+        };
         InChat {
             profile,
             source_id: &self.source_id,
             files_in: &self.files_in,
-            document_uuid: kind.identity(&self.source_id, page).uuid,
-            place_uuid: ids::product(&self.source_id, kind.product).uuid,
+            document_uuid,
+            place_uuid,
             upstream_account: None,
         }
     }
@@ -496,7 +509,7 @@ impl Takeout {
         if let Some(page) = says["page"].as_str() {
             if let Some((order, note)) = pages::note(&self.source_id, page, &says["about"]) {
                 let (kind, profile) = chat_kind(page)?;
-                let chat = self.in_chat(page, kind, &profile);
+                let chat = self.in_chat(page, kind, &profile, false);
                 nodes = chat.message(note, order, &BlobBundle::default())?;
             }
         }

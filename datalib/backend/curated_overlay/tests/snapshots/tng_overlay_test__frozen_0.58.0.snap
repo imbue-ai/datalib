@@ -42,7 +42,6 @@ expression: named.apply(&overlay)
         "linkedin",
         "signal",
         "slack",
-        "slack-diff",
         "tng_contacts-diff",
         "whatsapp"
       ],
@@ -66,8 +65,7 @@ expression: named.apply(&overlay)
         "signal"
       ],
       "slack:T_NCC1701D/U_DATA": [
-        "slack",
-        "slack-diff"
+        "slack"
       ],
       "tel:+15551234001": [
         "beeper"

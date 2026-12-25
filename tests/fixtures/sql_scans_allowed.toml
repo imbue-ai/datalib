@@ -1527,14 +1527,9 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "One row."
 
 [[scan]]
-statement = "/* sql:etl.organize.read_table_shapes */ SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))"
-files = ["*/ingest/entities.doltlite_db"]
-why = "The catalog, a few rows per table, once a run."
-
-[[scan]]
-statement = "/* sql:etl.render.store.list_problems_in_nothing_held */ SELECT uuid, scope_key FROM problem_nodes WHERE step_id = ? AND scope_key NOT IN (SELECT uuid FROM node_renders)"
+statement = "/* sql:etl.render.store.list_problems_of_step */ SELECT uuid, scope_key FROM problem_nodes WHERE step_id = ?"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "One row per problem the source has, each looked up by its key: a handful in a healthy source."
+why = "One row per problem the source has: a handful in a healthy source."
 
 [[scan]]
 statement = "/* sql:etl.render.grid.count_rows_before_load */ SELECT count(*) FROM (SELECT 1 FROM datalib_nodes LIMIT ?)"

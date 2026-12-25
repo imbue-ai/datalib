@@ -2662,22 +2662,20 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// Drop the problems this step filed that are in none of `scopes` and
-    /// in no document or node the store holds.
-    pub fn drop_problems_in_no(&self, scopes: &BTreeSet<String>) -> Result<()> {
+    /// Drop the problems this step filed that are in none of `scopes`.
+    pub fn keep_problems_in_only(&self, scopes: &BTreeSet<String>) -> Result<()> {
         blocking(async {
             let mut guard = self.write_lock.acquire().await?;
             let conn = guard.conn();
             let gone: Vec<(String, String)> = sql!(
-                "etl.render.store.list_problems_in_nothing_held",
-                "SELECT uuid, scope_key FROM problem_nodes \
-                  WHERE step_id = ? AND scope_key NOT IN (SELECT uuid FROM node_renders)"
+                "etl.render.store.list_problems_of_step",
+                "SELECT uuid, scope_key FROM problem_nodes WHERE step_id = ?"
             )
             .query_as()
             .bind(&self.finder()?.step_id)
             .fetch_all(&mut **conn)
             .await
-            .context("list the problems in nothing the store holds")?;
+            .context("list the problems this step filed")?;
             let gone = gone
                 .into_iter()
                 .filter(|(_, scope)| !scopes.contains(scope))

@@ -350,7 +350,11 @@ pub fn chat_part(
 /// The chat under its containers. It is a place when nothing above it is
 /// one, and when a key finds its kind by name: a Claude project's page, in
 /// its organization.
-fn chat_node(profile: &RenderProfile, source_id: &str, chat: &NormalizedChat) -> DataNodeRow {
+pub(crate) fn chat_node(
+    profile: &RenderProfile,
+    source_id: &str,
+    chat: &NormalizedChat,
+) -> DataNodeRow {
     let kind = chat.kind.unwrap_or(profile.chat_kind);
     let mut node = DataNodeRow::new(&chat.chat_uuid, source_id, kind).named(Some(chat_name(chat)));
     if kind.key().is_some() || !chat.containers.iter().any(|c| c.is_place) {
