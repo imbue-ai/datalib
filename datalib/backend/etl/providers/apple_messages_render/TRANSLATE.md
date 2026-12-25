@@ -6,6 +6,20 @@ everything that reads meaning into it is here. Each `chat` row is one
 document (kind `Messages Chat`) through
 [chat-common](../../chat-common/README.md), its messages under it.
 
+## Incrementality
+
+`src/organize.rs` is a list of functions for the
+[organize engine](../../organize/README.md), which runs each again when a
+row it read changes.
+
+| function | one for each | makes |
+| --- | --- | --- |
+| `placed` | `chat` row | its `organize_chats` row: the node its guid names |
+| `called` | `message` row | its `organize_messages` row, by which an inline reply finds it |
+| `tapback` | `message` row that is one | its `organize_reactions` row, by which the message it is on finds it |
+| `message` | `message` row | the message, with its attachments and the tapbacks on it |
+| `chat` | `chat` row | the chat, with its members and what its messages add up to |
+
 ## The body is not in `message.text`
 
 Since macOS Ventura the `text` column is usually NULL and the body is in
