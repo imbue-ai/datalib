@@ -59,7 +59,7 @@ is generated from those:
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
 | `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |
 | `render_inputs`, `render_cursor`, `kept_documents` | how the next run decides what to do (§5) |
-| `organize_*` | the same for a source that is a list of functions, which Calendar, Claude, Discord, Granola and Signal are ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
+| `organize_*` | the same for a source that is a list of functions, which Calendar, ChatGPT, Claude, Discord, Granola and Signal are ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
 
 What the store promises whoever reads it:
 
