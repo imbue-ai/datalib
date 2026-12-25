@@ -13,7 +13,7 @@ mod table;
 pub use reader::{Known, Reader};
 pub use run::{Batch, Limits, Observer, Report, Run};
 pub use store::shape_hash;
-pub use table::{json, text, Column, Row, Table};
+pub use table::{blob, json, text, Column, Row, Table};
 
 use async_trait::async_trait;
 pub use datalib_etl_render::node_parts::NodeParts;
@@ -137,7 +137,8 @@ pub trait Source: Send + Sync {
     fn raw(&self) -> Vec<&'static Table>;
     /// Those of [`Source::raw`] a raw store may be without, such as a table
     /// only some versions of an app have: one that is not there is read as
-    /// holding nothing. Any other missing is an error.
+    /// holding nothing. Any other missing is an error, as is a column that
+    /// is not [`Column::optional`].
     fn optional(&self) -> Vec<&'static Table> {
         Vec::new()
     }

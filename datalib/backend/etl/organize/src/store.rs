@@ -14,7 +14,7 @@ use futures::TryStreamExt as _;
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::reader::{row_at, row_columns, Built, Read, WHOLE};
-use crate::table::{Holds, Row, Table};
+use crate::table::{Column, Holds, Lacks, Row, Table};
 use crate::{Function, Source, Units};
 
 /// Values bound in one JSON array.
@@ -294,12 +294,14 @@ pub(crate) async fn diff(
     conn: &mut SqliteConnection,
     watch: &mut Watch<'_>,
     table: &'static Table,
-    from: &str,
-    to: &str,
+    lacks: &Lacks,
+    (from, to): (&str, &str),
 ) -> Result<usize> {
+    let held = |c: &&Column| !lacks.column(table.name, c.name);
     let moved: Vec<String> = table
         .columns
         .iter()
+        .filter(held)
         .map(|c| {
             format!(
                 "{} IS NOT {}",
@@ -321,8 +323,9 @@ pub(crate) async fn diff(
             quote_ident(&format!("{side}{}", table.key))
         )];
         out.extend(table.columns.iter().map(|c| match c.holds {
-            Holds::Json => "NULL".to_string(),
-            _ => format!(
+            _ if !held(&c) => "NULL".to_string(),
+            Holds::Json | Holds::Blob => "NULL".to_string(),
+            Holds::Text => format!(
                 "CAST({} AS TEXT)",
                 quote_ident(&format!("{side}{}", c.name))
             ),
@@ -368,6 +371,7 @@ pub(crate) async fn owe_everything(
     conn: &mut SqliteConnection,
     source: &dyn Source,
     held: &[&'static Table],
+    lacks: &Lacks,
     function: &Function,
 ) -> Result<()> {
     let name = function.name;
@@ -394,7 +398,8 @@ pub(crate) async fn owe_everything(
     }
     for (table, column) in named_by {
         let own = written.iter().any(|t| t.name == table.name);
-        if !own && !held.iter().any(|t| t.name == table.name) {
+        let there = held.iter().any(|t| t.name == table.name);
+        if !own && (!there || lacks.column(table.name, column)) {
             continue;
         }
         let by = match own && column != table.key {
@@ -504,7 +509,7 @@ async fn held(
         table.name,
         format!(
             "SELECT {} FROM {} INDEXED BY {} WHERE unit IN (SELECT value FROM json_each(?))",
-            row_columns(table, ""),
+            row_columns(table, "", &Lacks::default()),
             quote_ident(table.name),
             index_by(table, "unit")
         ),

@@ -2,12 +2,15 @@
 //! row is read with are the columns a change is looked for in, so a
 //! function cannot be handed a field whose changes nobody follows.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holds {
     Text,
     Json,
+    /// Bytes, as text in hex.
+    Blob,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +18,7 @@ pub struct Column {
     pub(crate) name: &'static str,
     pub(crate) holds: Holds,
     pub(crate) indexed: bool,
+    pub(crate) optional: bool,
 }
 
 impl Column {
@@ -23,6 +27,7 @@ impl Column {
             name,
             holds,
             indexed: false,
+            optional: false,
         }
     }
 
@@ -31,6 +36,15 @@ impl Column {
     pub const fn indexed(self) -> Self {
         Column {
             indexed: true,
+            ..self
+        }
+    }
+
+    /// Of a raw table: one some stores lack, such as one a later version of
+    /// an app added. It is null where it is not there.
+    pub const fn optional(self) -> Self {
+        Column {
+            optional: true,
             ..self
         }
     }
@@ -44,8 +58,19 @@ pub const fn json(name: &'static str) -> Column {
     Column::new(name, Holds::Json)
 }
 
+/// Of a raw table: read with [`Row::bytes`].
+pub const fn blob(name: &'static str) -> Column {
+    Column::new(name, Holds::Blob)
+}
+
 /// A table, the column that names its rows, and the other columns this
 /// source uses. A raw column left out is one it does not depend on.
+///
+/// The key of a table this crate writes names one row. A raw table that is
+/// itself keyed by several columns, as a join table is, is declared with the
+/// one it is read by, which must lead its primary key or an index: a key
+/// then names several rows, and [`Reader::list`](crate::Reader::list) gives
+/// them all.
 #[derive(Debug)]
 pub struct Table {
     pub name: &'static str,
@@ -96,6 +121,12 @@ impl Row {
         self.values[self.at(column)].as_deref()
     }
 
+    /// What a [`blob`] column holds.
+    pub fn bytes(&self, column: &str) -> Option<Vec<u8>> {
+        let hex = self.get(column)?;
+        Some(hex::decode(hex).expect("what SQLite's hex() gives"))
+    }
+
     pub fn set(mut self, column: &str, value: impl Into<Option<String>>) -> Self {
         let at = self.at(column);
         self.values[at] = value.into().map(Arc::from);
@@ -111,7 +142,29 @@ impl Row {
         }
     }
 
-    pub(crate) fn bytes(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         self.key.len() + self.values.iter().flatten().map(|v| v.len()).sum::<usize>()
+    }
+}
+
+/// What a source reads that this raw store is without: a table
+/// ([`Source::optional`](crate::Source::optional)) or a column
+/// ([`Column::optional`]).
+#[derive(Debug, Default)]
+pub(crate) struct Lacks {
+    pub tables: BTreeSet<&'static str>,
+    pub columns: BTreeSet<(&'static str, &'static str)>,
+}
+
+impl Lacks {
+    /// Whether no row can be found by `column` of `table`.
+    pub fn any(&self, table: &str, column: &str) -> bool {
+        self.tables.contains(table) || self.column(table, column)
+    }
+
+    pub fn column(&self, table: &str, column: &str) -> bool {
+        self.columns
+            .iter()
+            .any(|(t, c)| *t == table && *c == column)
     }
 }

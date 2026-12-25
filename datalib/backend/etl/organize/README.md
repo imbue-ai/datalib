@@ -52,6 +52,9 @@ A run stops when the raw store lacks a table the source reads. One that
 only some stores have, such as a kind of file an export left out, the
 source names in `Source::optional`: it holds nothing where it is missing,
 and its rows are read once it is there.
+A column only some have is `text("…").optional()`, and is null where it is
+missing. A join table, keyed by two columns, is declared with the one it is
+read by as its key, and `Reader::list` gives every row that key names.
 
 ## What the store records
 

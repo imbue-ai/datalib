@@ -19,7 +19,7 @@ use futures::channel::oneshot;
 use serde_json::Value;
 use sqlx::{Row as _, SqliteConnection, SqlitePool};
 
-use crate::table::{Holds, Row, Table};
+use crate::table::{Holds, Lacks, Row, Table};
 use crate::{Function, Output, Source, Units};
 
 /// The column a read of a whole table is recorded under.
@@ -78,7 +78,8 @@ impl Reader {
         Ok(self.list(table, table.key, key).await?.into_iter().next())
     }
 
-    /// Every row whose `column` is `value`, by key. The table must have an
+    /// Every row whose `column` is `value`, by key, then by what it holds.
+    /// The table must have an
     /// index that starts with the column.
     pub async fn list(
         &self,
@@ -351,9 +352,7 @@ pub(crate) struct Answers<'a> {
     pub written: Vec<&'static str>,
     /// Every raw table whose changes are followed.
     pub raw_tables: Vec<&'static str>,
-    /// Those the source reads that this store is without
-    /// ([`Source::optional`]).
-    pub lacks: Vec<&'static str>,
+    pub lacks: Lacks,
     /// The index each (table, column) is read through.
     pub indexes: HashMap<(&'static str, &'static str), String>,
     pub bytes: usize,
@@ -484,7 +483,7 @@ impl<'a> Answers<'a> {
                 Units::Rows(t) => (t, t.key),
                 Units::Values(t, c) => (t, c),
             };
-            if self.lacks.contains(&table.name) {
+            if self.lacks.any(table.name, column) {
                 continue;
             }
             let mut conn = self.conn(table.name).await?;
@@ -522,7 +521,7 @@ impl<'a> Answers<'a> {
         }
         for (table, questions) in groups.into_values() {
             let (name, column) = (table.name, questions[0].column);
-            if self.lacks.contains(&name) {
+            if self.lacks.any(name, column) {
                 for q in questions {
                     let _ = q.answer.send(Rows::default());
                 }
@@ -536,8 +535,9 @@ impl<'a> Answers<'a> {
             let conn = conn.get();
             let through = self.index(conn, table, column).await?;
             self.statements += 1;
-            let mut found = rows(conn, table, column, &through, &questions).await?;
-            self.bytes += found.values().flatten().map(Row::bytes).sum::<usize>();
+            let read = row_columns(table, "", &self.lacks);
+            let mut found = rows(conn, table, column, &read, &through, &questions).await?;
+            self.bytes += found.values().flatten().map(Row::size).sum::<usize>();
             let mut answers: HashMap<String, Rows> = HashMap::new();
             for q in questions {
                 let rows = answers
@@ -638,12 +638,16 @@ async fn index_clause(conn: &mut SqliteConnection, table: &str, column: &str) ->
 }
 
 /// The columns of a [`Row`], each as text, behind `prefix`.
-pub(crate) fn row_columns(table: &Table, prefix: &str) -> String {
+pub(crate) fn row_columns(table: &Table, prefix: &str, lacks: &Lacks) -> String {
     let mut out = vec![format!(
         "CAST({} AS TEXT)",
         quote_ident(&format!("{prefix}{}", table.key))
     )];
     for c in table.columns {
+        if lacks.column(table.name, c.name) {
+            out.push("NULL".to_string());
+            continue;
+        }
         let name = quote_ident(&format!("{prefix}{}", c.name));
         out.push(match c.holds {
             // One that is not JSON is that row's problem, not the query's:
@@ -654,6 +658,8 @@ pub(crate) fn row_columns(table: &Table, prefix: &str) -> String {
                  ELSE 'not JSON: ' || hex(substr({name}, 1, 100)) END"
             ),
             Holds::Text => format!("CAST({name} AS TEXT)"),
+            // `hex` of a null is an empty text.
+            Holds::Blob => format!("CASE WHEN {name} IS NOT NULL THEN hex({name}) END"),
         });
     }
     out.join(", ")
@@ -683,6 +689,7 @@ async fn rows(
     conn: &mut SqliteConnection,
     table: &'static Table,
     column: &'static str,
+    read: &str,
     through: &str,
     questions: &[Question],
 ) -> Result<HashMap<String, Vec<Row>>> {
@@ -698,11 +705,7 @@ async fn rows(
     let sql = Sql::dynamic_on(
         sql_id!("etl.organize.read_rows"),
         table.name,
-        format!(
-            "SELECT {} FROM {} {which}",
-            row_columns(table, ""),
-            quote_ident(table.name)
-        ),
+        format!("SELECT {read} FROM {} {which}", quote_ident(table.name)),
     );
     let mut query = sql.query();
     if column != WHOLE {
@@ -724,7 +727,8 @@ async fn rows(
         out.entry(by).or_default().push(row);
     }
     for rows in out.values_mut() {
-        rows.sort_by(|a, b| a.key.cmp(&b.key));
+        // By what they hold too, where the key names several.
+        rows.sort_by(|a, b| (&a.key, &a.values).cmp(&(&b.key, &b.values)));
     }
     Ok(out)
 }
