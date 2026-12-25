@@ -1,14 +1,15 @@
 //! HTML someone else wrote, as markdown, through htmd. htmd walks the
 //! parsed tree by recursing once per element, and a stack overflow aborts
 //! the process rather than panicking: a stranger's email nesting a few
-//! thousand `<div>`s stopped every render of its source. So the tree is
-//! measured first, without recursing, and one nested past [`MAX_DEPTH`]
-//! is refused for its caller to report.
+//! thousand `<div>`s stopped every render of its source. So htmd is told
+//! to measure the tree first, and one nested past [`MAX_DEPTH`] is refused
+//! for its caller to report.
 
 use std::fmt;
-use std::rc::Rc;
+use std::io::ErrorKind;
 
-use htmd::{HtmlToMarkdown, Node};
+use htmd::options::{NestingDepthLimit, Options};
+use htmd::HtmlToMarkdownBuilder;
 
 /// Deeper than any mail or page a person writes or a template makes,
 /// whose tables nest a few dozen deep, and a quarter of what htmd walked
@@ -33,32 +34,19 @@ impl fmt::Display for TooDeep {
 
 impl std::error::Error for TooDeep {}
 
-/// `html` as `converter` writes it, unless its elements nest past
-/// [`MAX_DEPTH`].
-pub fn markdown(converter: &HtmlToMarkdown, html: &str) -> Result<String, TooDeep> {
-    let tree = converter
-        .html_to_tree(html)
-        .expect("htmd parses a string without reading anything");
-    if nests_deeper_than(&tree, MAX_DEPTH) {
-        return Err(TooDeep);
-    }
-    Ok(converter.tree_to_markdown(&tree))
-}
-
-fn nests_deeper_than(root: &Rc<Node>, limit: usize) -> bool {
-    let mut stack = vec![(Rc::clone(root), 0usize)];
-    while let Some((node, depth)) = stack.pop() {
-        if depth > limit {
-            return true;
-        }
-        stack.extend(
-            node.children
-                .borrow()
-                .iter()
-                .map(|child| (Rc::clone(child), depth + 1)),
-        );
-    }
-    false
+/// `html` as the converter `builder` makes writes it, with htmd's default
+/// options, unless its elements nest past [`MAX_DEPTH`].
+pub fn markdown(builder: HtmlToMarkdownBuilder, html: &str) -> Result<String, TooDeep> {
+    let converter = builder
+        .options(Options {
+            nesting_depth_limit: NestingDepthLimit::Error(MAX_DEPTH),
+            ..Options::default()
+        })
+        .build();
+    converter.convert(html).map_err(|e| match e.kind() {
+        ErrorKind::InvalidData => TooDeep,
+        _ => panic!("htmd parses a string without reading anything: {e}"),
+    })
 }
 
 #[cfg(test)]
@@ -83,7 +71,7 @@ mod tests {
     #[test]
     fn html_nested_thousands_deep_is_refused_without_overflowing() {
         let refused = on_a_worker_stack(|| {
-            markdown(&HtmlToMarkdown::new(), &nested(20_000)).map(|md| md.len())
+            markdown(HtmlToMarkdownBuilder::new(), &nested(20_000)).map(|md| md.len())
         });
         assert_eq!(refused, Err(TooDeep));
     }
@@ -91,7 +79,7 @@ mod tests {
     #[test]
     fn html_nested_to_the_limit_converts() {
         let html = nested(MAX_DEPTH - 3);
-        let md = on_a_worker_stack(move || markdown(&HtmlToMarkdown::new(), &html));
+        let md = on_a_worker_stack(move || markdown(HtmlToMarkdownBuilder::new(), &html));
         assert_eq!(md.as_deref(), Ok("deep"));
     }
 }

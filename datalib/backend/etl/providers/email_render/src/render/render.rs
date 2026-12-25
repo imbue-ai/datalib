@@ -1492,12 +1492,11 @@ fn body_list(
 /// as its decoded text, so a `&lt;div&gt;` in it became a tag, and text
 /// holding `&amp;lt;` comes out as `&lt;`, which markdown reads as `<`.
 pub fn html_markdown(html: &str) -> Result<String, datalib_etl_chat_common::html::TooDeep> {
-    let converter = htmd::HtmlToMarkdown::builder()
+    let builder = htmd::HtmlToMarkdown::builder()
         .skip_tags(vec!["script", "style", "head"])
         .add_handler(vec!["pre"], pre_as_code_block)
-        .add_handler(vec!["a"], link_on_one_line)
-        .build();
-    let md = datalib_etl_chat_common::html::markdown(&converter, html)?;
+        .add_handler(vec!["a"], link_on_one_line);
+    let md = datalib_etl_chat_common::html::markdown(builder, html)?;
     Ok(entity_ampersands_escaped(&md))
 }
 
@@ -1513,11 +1512,11 @@ thread_local! {
 /// gives way to it; a link around blocks is written on one line.
 fn link_on_one_line(
     handlers: &dyn htmd::element_handler::Handlers,
-    element: htmd::Element,
+    element: &htmd::Element,
 ) -> Option<htmd::element_handler::HandlerResult> {
-    let is_link = element.attrs.iter().any(|a| &*a.name.local == "href");
+    let is_link = element.node.attr("href").is_some();
     let outer = LINK_INSIDE.replace(false);
-    let children = handlers.walk_children(element.node);
+    let children = handlers.walk_children(element.node, element.context);
     let wraps_a_link = LINK_INSIDE.get();
     LINK_INSIDE.set(outer || wraps_a_link || is_link);
     if wraps_a_link {
@@ -1564,9 +1563,13 @@ fn newline_runs_as_spaces(text: &str) -> String {
 /// show it.
 fn pre_as_code_block(
     handlers: &dyn htmd::element_handler::Handlers,
-    element: htmd::Element,
+    element: &htmd::Element,
 ) -> Option<htmd::element_handler::HandlerResult> {
-    let inner = handlers.walk_children(element.node).content;
+    let literal = htmd::element_handler::Context {
+        literal: true,
+        ..element.context
+    };
+    let inner = handlers.walk_children_content(element.node, literal);
     let inner = inner.trim_matches('\n');
     if inner.starts_with("```") || inner.starts_with("~~~") {
         return Some(format!("\n\n{inner}\n\n").into());
