@@ -3,7 +3,6 @@
 //! and the server its applets'.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Once;
 
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 
@@ -48,14 +47,9 @@ pub struct TreeMemory {
 
 impl Default for TreeMemory {
     fn default() -> Self {
-        // On Linux sysinfo otherwise keeps a `/proc` file open for every
-        // process it has read, up to half the descriptor limit, and the
-        // process shares that limit with every store it opens.
-        static NO_HELD_FILES: Once = Once::new();
-        NO_HELD_FILES.call_once(|| {
-            sysinfo::set_open_files_limit(0);
-        });
-        Self { sys: System::new() }
+        Self {
+            sys: System::new().expect("sysinfo reads processes on macOS and Linux"),
+        }
     }
 }
 

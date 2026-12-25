@@ -18,7 +18,7 @@ the UI takes the built file (`datalib/ui/BUILD.bazel`, `vendor_vs_tree`).
 ## Where the code comes from
 
 The tree's code is **not checked in**. It is VS Code's own TypeScript
-(MIT, Microsoft), fetched by Bazel at the commit of the 1.145.0 release
+(MIT, Microsoft), fetched by Bazel at the commit of the 1.151.0 release
 (`vscode_source` in `MODULE.bazel`; `vscode_source.BUILD.bazel` names
 the files read: the `vs/base` layer and `vs/nls.ts`). Bazel fetches it
 with git rather than as GitHub's tarball, because a cloud session's
@@ -119,7 +119,7 @@ or set `DATALIB_TEST_CHROMIUM` to a Chromium binary.
 ## Facts
 
 **The facts are tests**: one each in `tests/facts.test.mjs`, under the
-name given here. Checked against VS Code 1.145.0. After a bump,
+name given here. Checked against VS Code 1.151.0. After a bump,
 run the test: a fact that moved fails by name. Fix it here, then the
 test, then whatever in `src/vs-tree.js` leaned on it.
 
