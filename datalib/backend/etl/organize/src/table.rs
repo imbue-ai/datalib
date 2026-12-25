@@ -3,7 +3,10 @@
 //! function cannot be handed a field whose changes nobody follows.
 
 use std::collections::BTreeSet;
+use std::str::FromStr;
 use std::sync::Arc;
+
+use anyhow::{Context, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holds {
@@ -119,6 +122,15 @@ impl Row {
 
     pub fn get(&self, column: &str) -> Option<&str> {
         self.values[self.at(column)].as_deref()
+    }
+
+    /// A column that holds a number.
+    pub fn number<T: FromStr>(&self, column: &str) -> Result<Option<T>>
+    where
+        T::Err: std::error::Error + Send + Sync + 'static,
+    {
+        let value = self.get(column).map(str::parse).transpose();
+        value.with_context(|| format!("{column} is no number"))
     }
 
     /// What a [`blob`] column holds.

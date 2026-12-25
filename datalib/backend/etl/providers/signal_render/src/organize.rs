@@ -4,7 +4,7 @@
 use anyhow::Context;
 use async_trait::async_trait;
 use datalib_etl::blob_cas::BlobBundle;
-use datalib_etl_chat_common::organize::{node_called, MESSAGES, PEOPLE};
+use datalib_etl_chat_common::organize::{node_called, who, Who, MESSAGES, PEOPLE};
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_contact_common::{directory_parts, people_node};
 use datalib_etl_organize::{Function, Known, NodeParts, Output, Reader, Source, Table, Units};
@@ -16,7 +16,7 @@ use crate::ids;
 use crate::raw::{
     aci_of, decode, Message, Recipient, ATTACHMENTS, CHATS, CHAT_ITEMS, READ_MARKS, RECIPIENTS,
 };
-use crate::render::{self, Who, PROVIDER, RENDER_VERSION, SOURCE_LABEL};
+use crate::render::{self, PROVIDER, RENDER_VERSION, SOURCE_LABEL};
 
 static FUNCTIONS: &[Function] = &[
     Function::new("person", Units::Rows(&RECIPIENTS)).writes(&PEOPLE),
@@ -103,13 +103,6 @@ fn sent_at(chat_id: &str, date_sent: i64) -> String {
     format!("{chat_id} {date_sent}")
 }
 
-/// Whoever `id` is, by what a message needs of them.
-async fn who(id: &str, read: &Reader) -> anyhow::Result<Option<Who>> {
-    let row = read.get(&PEOPLE, id).await?;
-    row.map(|r| Who::read(r.get("handle"), r.get("name")))
-        .transpose()
-}
-
 impl Signal {
     async fn recipient(&self, id: &str, read: &Reader) -> anyhow::Result<Option<Recipient>> {
         let Some(row) = read.get(&RECIPIENTS, id).await? else {
@@ -186,7 +179,7 @@ impl Signal {
                 continue;
             };
             let person = who(&format!("aci:{}", aci.replace('-', "")), read).await?;
-            mentioned.push(Some(person.unwrap_or_else(|| Who::by_aci(aci))));
+            mentioned.push(Some(person.unwrap_or_else(|| render::by_aci(aci))));
         }
         let slots = m.said.attachments.len();
         let (names, files) = read

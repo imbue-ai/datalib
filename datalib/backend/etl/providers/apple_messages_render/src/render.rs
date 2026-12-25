@@ -126,12 +126,11 @@ pub fn attachment(row: &Row) -> Result<NormalizedAttachment> {
     let own = |column| row.get(column).map(String::from);
     let path = own("filename");
     let base = path.as_deref().and_then(|p| p.rsplit('/').next());
-    let size = row.get("total_bytes").map(str::parse).transpose()?;
     Ok(NormalizedAttachment {
         href: None,
         file_name: own("transfer_name").or_else(|| base.map(String::from)),
         mime_type: own("mime_type"),
-        byte_len: size.filter(|n| *n > 0),
+        byte_len: row.number("total_bytes")?.filter(|n| *n > 0),
         source_url: path,
         ref_id: None,
         key: None,

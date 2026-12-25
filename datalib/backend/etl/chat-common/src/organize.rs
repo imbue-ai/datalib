@@ -6,8 +6,10 @@
 use anyhow::Result;
 use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow};
 use datalib_etl_organize::{text, Known, Reader, Table};
+use datalib_etl_render::blocks::{self, Inline};
+use datalib_handle::Handle;
 
-use crate::types::NormalizedChatItem;
+use crate::types::{AuthorKind, NormalizedChatItem};
 
 /// What a message can be asked by another: one row for each message that
 /// is shown.
@@ -44,7 +46,7 @@ pub static PEOPLE: Table = Table {
     columns: &[
         // What a contact is linked by; their card, which holds it too, says
         // what they are called.
-        text("handle"),
+        text("handle").indexed(),
         // What to show for one with no handle. NULL beside a handle, so that
         // renaming someone builds none of their messages again.
         text("name"),
@@ -58,14 +60,67 @@ pub static CHATS: Table = Table {
     // The raw store's id of the conversation.
     key: "chat",
     columns: &[
-        // Its node, where the raw store's id of it is not what names that.
-        text("node_uuid"),
+        // What names it in every copy of the store, where the raw store's id
+        // of it is a row number.
+        text("called"),
         // The raw store's id of the place it is in: a channel.
         text("place").indexed(),
         // The raw store's id of what that place is in: a server.
         text("place_in").indexed(),
     ],
 };
+
+/// All a message says of someone it names: what their card is found by, or
+/// for someone with no such thing what to show.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Who {
+    Account,
+    Handle(Handle),
+    Named(String),
+}
+
+impl Who {
+    pub fn new(handle: Option<Handle>, name: impl FnOnce() -> String) -> Self {
+        handle.map_or_else(|| Who::Named(name()), Who::Handle)
+    }
+
+    pub fn handle(&self) -> Option<&Handle> {
+        match self {
+            Who::Handle(handle) => Some(handle),
+            Who::Account | Who::Named(_) => None,
+        }
+    }
+
+    /// Named in what is said.
+    pub fn drawn(&self) -> Inline {
+        match self {
+            Who::Account => blocks::name("Me"),
+            Who::Handle(handle) => blocks::by_handle(handle),
+            Who::Named(name) => blocks::name(name),
+        }
+    }
+
+    /// As an author or a reactor is given: handle, label and kind.
+    pub fn signed(self) -> (Option<Handle>, String, AuthorKind) {
+        match self {
+            Who::Account => (None, "Me".to_string(), AuthorKind::Account),
+            Who::Handle(handle) => (Some(handle), String::new(), AuthorKind::ByHandle),
+            Who::Named(name) => (None, name, AuthorKind::Named),
+        }
+    }
+}
+
+/// Whoever `id` is in `organize_people`.
+pub async fn who(id: &str, read: &Reader) -> Result<Option<Who>> {
+    let Some(row) = read.get(&PEOPLE, id).await? else {
+        return Ok(None);
+    };
+    match (row.get("handle").map(Handle::rebuild), row.get("name")) {
+        (Some(Some(handle)), _) => Ok(Some(Who::Handle(handle))),
+        (None, Some(name)) => Ok(Some(Who::Named(name.to_string()))),
+        (handle, name) => anyhow::bail!("{id} has handle {handle:?} and name {name:?}"),
+    }
+}
 
 /// The node of the one message `called` this; none where no message is, or
 /// more than one, which leaves no way to tell which was meant.

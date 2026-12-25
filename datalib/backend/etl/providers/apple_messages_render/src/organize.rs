@@ -16,7 +16,7 @@ use crate::raw::{Message, ATTACHED, CHATS, FILES, HANDLES, IN_CHATS, MEMBERS, ME
 use crate::render::{self, Who, RENDER_VERSION};
 
 static FUNCTIONS: &[Function] = &[
-    // A chat's node is named by its guid, and a message has its rowid.
+    // A chat's node is minted from its guid, and a message has its rowid.
     Function::new("placed", Units::Rows(&CHATS)).writes(&PLACED),
     // What an inline reply finds the message it answers by.
     Function::new("called", Units::Rows(&MESSAGES)).writes(&CALLED),
@@ -54,8 +54,8 @@ impl Source for AppleMessages {
                 let row = read.get(&CHATS, unit).await?;
                 let row = row.context("a unit is a row that is there")?;
                 let guid = row.get("guid").context("no guid")?;
-                let node = render::chat_id(&self.source_id, guid).uuid;
-                Ok(Output::rows([PLACED.row(unit).set("node_uuid", node)]))
+                let row = PLACED.row(unit).set("called", guid.to_string());
+                Ok(Output::rows([row]))
             }
             "called" => {
                 let (m, chat) = placed(unit, read).await?;
@@ -181,7 +181,8 @@ impl AppleMessages {
         if let Some(first) = &m.thread_of {
             item.reply_to = node_called(read, &in_chat(&chat, first)).await?;
         }
-        let document = chat.get("node_uuid").context("no node_uuid")?.to_string();
+        let guid = chat.get("called").context("a chat with no guid")?;
+        let document = render::chat_id(&self.source_id, guid).uuid;
         let order = OrderKey::default()
             .number(item.date_ms.unwrap_or_default())
             .number(m.rowid);

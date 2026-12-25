@@ -2,6 +2,7 @@
 //! shared chat and contact models.
 
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
+use datalib_etl_chat_common::organize::Who;
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
@@ -40,36 +41,9 @@ pub fn profile() -> RenderProfile {
     }
 }
 
-/// All a message says of a person: what their card is found by, or for
-/// someone with no such thing what to show.
-#[derive(Debug, Clone)]
-pub enum Who {
-    Account,
-    Handle(Handle),
-    Named(String),
-}
-
-impl Who {
-    pub fn read(handle: Option<&str>, name: Option<&str>) -> anyhow::Result<Self> {
-        match (handle.map(Handle::rebuild), name) {
-            (Some(Some(handle)), _) => Ok(Who::Handle(handle)),
-            (None, Some(name)) => Ok(Who::Named(name.to_string())),
-            _ => anyhow::bail!("a person with handle {handle:?} and name {name:?}"),
-        }
-    }
-
-    /// Someone only a message names.
-    pub fn by_aci(aci: &str) -> Self {
-        Handle::signal_aci(aci).map_or_else(|| Who::Named(aci.to_string()), Who::Handle)
-    }
-
-    fn drawn(&self) -> Inline {
-        match self {
-            Who::Account => blocks::name("Me"),
-            Who::Handle(handle) => blocks::by_handle(handle),
-            Who::Named(name) => blocks::name(name),
-        }
-    }
+/// Someone only a message names.
+pub fn by_aci(aci: &str) -> Who {
+    Who::new(Handle::signal_aci(aci), || aci.to_string())
 }
 
 /// `m` by `author`, `files` being the media name of each of its attachment
@@ -83,13 +57,11 @@ pub fn item(
 ) -> NormalizedChatItem {
     let id = ids::message(source_id, &m.chat_id, &m.author_id, m.date_sent);
     let mut item = NormalizedChatItem::new(id, Some(m.date_sent));
-    (item.author_display, item.author_kind, item.author_handle) = match author {
-        Some(Who::Account) => ("Me".to_string(), AuthorKind::Account, None),
-        Some(Who::Handle(handle)) => (String::new(), AuthorKind::ByHandle, Some(handle)),
-        Some(Who::Named(name)) => (name, AuthorKind::Named, None),
+    (item.author_handle, item.author_display, item.author_kind) = match author {
+        Some(who) => who.signed(),
         None => {
             let shown = format!("recipient_{}", m.author_id);
-            (shown, AuthorKind::Unknown, None)
+            (None, shown, AuthorKind::Unknown)
         }
     };
     if let Some(text) = &m.said.text {
@@ -214,7 +186,7 @@ mod tests {
             "\u{FFFC} and \u{FFFC}, then \u{FFFC}, \u{FFFC} and again \u{FFFC}",
             &[
                 Some(Who::Handle(worf.clone())),
-                Some(Who::by_aci(data)),
+                Some(by_aci(data)),
                 None,
                 Some(Who::Named("Q".into())),
                 Some(Who::Handle(worf.clone())),

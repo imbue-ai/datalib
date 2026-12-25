@@ -111,15 +111,10 @@ pub struct Tapback {
     pub withdrawn: bool,
 }
 
-fn number(row: &Row, column: &str) -> Result<Option<i64>> {
-    let value = row.get(column).map(str::parse).transpose();
-    value.with_context(|| format!("{column} is no number"))
-}
-
 impl Message {
     pub fn read(row: &Row) -> Result<Self> {
         let own = |column| row.get(column).map(String::from);
-        let or_0 = |column| Ok::<_, anyhow::Error>(number(row, column)?.unwrap_or(0));
+        let or_0 = |column| Ok::<_, anyhow::Error>(row.number(column)?.unwrap_or(0));
         // Messages writes 0 for nobody.
         let handle = |column| own(column).filter(|id| id != "0");
         let from_me = or_0("is_from_me")? != 0;
@@ -129,9 +124,9 @@ impl Message {
         Ok(Message {
             rowid: row.key().parse().context("a rowid is a number")?,
             guid: own("guid").context("no guid")?,
-            date: number(row, "date")?,
+            date: row.number("date")?,
             from_me,
-            unread: !from_me && number(row, "is_read")? == Some(0),
+            unread: !from_me && row.number("is_read")? == Some(0),
             handle: handle("handle_id"),
             text: own("text"),
             body: row.bytes("attributedBody"),
