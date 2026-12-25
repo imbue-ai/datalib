@@ -6,13 +6,24 @@
 // it: a click left the focus on a cell of the row clicked before, and once
 // that row scrolled away or was drawn again the arrows and Enter went
 // nowhere. The grid also has an element of its own that takes keys and is
-// never removed, so a focused cell hands the focus to that.
+// never removed. The focus goes there, and the keys still act on the
+// grid's active cell.
+//
+// Not on `focusin`: a press on a cell focuses it too, and moving the focus
+// during a press stops the drag it may be starting (`dragRows.ts`).
 import type { SlickGrid } from "@slickgrid-universal/common";
 
-/// The keys act on the grid's active cell, not on the focused element. An
-/// editor, or a chip, inside a cell keeps the focus.
 export function keepKeyboard(grid: SlickGrid) {
-  grid.getContainerNode().addEventListener("focusin", (e) => {
-    if ((e.target as Element).classList.contains("slick-cell")) grid.focus("internal");
+  const box = grid.getContainerNode();
+  const focused = (): Element | null => {
+    const at = (box.getRootNode() as Document | ShadowRoot).activeElement;
+    return at && box.contains(at) ? at : null;
+  };
+  grid.onActiveCellChanged.subscribe(() => {
+    if (focused()?.classList.contains("slick-cell")) grid.focus("internal");
+  });
+  grid.onBeforeRemoveCachedRow.subscribe((_e, { row }) => {
+    const on = focused()?.closest<HTMLElement>(".slick-row");
+    if (on && Number(on.dataset.row) === row) grid.focus("internal");
   });
 }
