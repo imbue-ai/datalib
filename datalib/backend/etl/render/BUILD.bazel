@@ -52,7 +52,9 @@ rust_library(
 
 rust_test(
     name = "etl_render_unittests",
-    size = "small",
+    # Ten seconds on a Mac, but 25 to 40 on CI, and now and then the whole
+    # minute a small test may take.
+    size = "medium",
     crate = ":datalib_etl_render",
     edition = "2021",
     deps = [
