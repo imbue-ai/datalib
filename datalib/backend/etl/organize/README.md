@@ -15,8 +15,9 @@ A [`Source`](src/lib.rs):
   several places, and is there for as long as one of them names it.
 - **`build(function, unit, reader)`**: returns the nodes and helper rows
   that unit owns. It sees no data but what it asks the reader for: raw
-  rows, helper rows, whether the bytes of a file are held, and what a
-  document's nodes add up to.
+  rows, helper rows, whether the bytes of a file are held and what they
+  are, and what a document's nodes add up to. The bytes come last: a batch
+  is handed only so many at once (`Reader::bytes`).
 - **`version`**: one number for the source. Bump it when `build` would
   answer differently for the same rows; every unit is built again.
 
@@ -48,10 +49,14 @@ its status, which is why a cancelled occurrence has no node:
 | `calendar` | each row of `calendars`, each `calendar_id` in `organize_events` | the calendar |
 | `account` | one | whose account it is |
 
-A run stops when the raw store lacks a table the source reads. One that
+A run stops when the raw store lacks a table the source reads, unless it
+lacks them all: no download has filled it yet, and it holds nothing. One that
 only some stores have, such as a kind of file an export left out, the
 source names in `Source::optional`: it holds nothing where it is missing,
 and its rows are read once it is there.
+A column only some have is `text("…").optional()`, and is null where it is
+missing. A join table, keyed by two columns, is declared with the one it is
+read by as its key, and `Reader::list` gives every row that key names.
 
 ## What the store records
 

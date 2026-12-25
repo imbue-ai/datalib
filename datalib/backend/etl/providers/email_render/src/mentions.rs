@@ -53,7 +53,7 @@ mod tests {
                     <a class=\"gmail_plusreply\" href=\"mailto:troi@enterprise.example\">+Deanna</a> and \
                     <a href=\"mailto:riker@enterprise.example\">@Will</a>; write to \
                     <a href=\"mailto:crusher@enterprise.example\">sickbay</a>.</p>";
-        let mut markdown = crate::render::render::html_markdown(html).unwrap();
+        let mut markdown = crate::body::html_markdown(html).unwrap();
         assert_eq!(
             named(&markdown),
             [

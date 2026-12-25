@@ -363,6 +363,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
             let handle = Handle::phone(number);
             let line = call_line(call_type, duration, display, handle.as_ref());
             NormalizedChatItem {
+                carries: Vec::new(),
                 place: None,
                 reply_to: None,
                 message_uuid,
@@ -438,6 +439,7 @@ fn item(source_id: &str, v: &Value, marks: &BTreeMap<String, ReadMark>) -> Norma
                 .collect();
 
             NormalizedChatItem {
+                carries: Vec::new(),
                 place: None,
                 reply_to: None,
                 message_uuid,

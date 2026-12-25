@@ -35,7 +35,7 @@ use serde_json::{json, Value};
 use sqlx::{Sqlite, Transaction};
 use tracing::{debug, info, warn};
 
-pub use db::{block_on_load_all, db_path_for, LoadedRaw, RawDb};
+pub use db::{db_path_for, RawDb};
 
 use api::call;
 use datalib_etl::doltlite_raw as dr;

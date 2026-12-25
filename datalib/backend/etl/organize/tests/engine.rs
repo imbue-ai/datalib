@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use datalib_etl::blob_cas::{blake3_hex, cas_path_for, open_cas_for_render, BlobCas};
 use datalib_etl::doltlite_raw;
 use datalib_etl_organize::{
-    json, text, Function, Limits, Output, Reader, Report, Row, Run, Source, Table, Units,
+    blob, json, text, Function, Limits, Output, Reader, Report, Row, Run, Source, Table, Units,
 };
 use datalib_etl_organize_replay::commit;
 use datalib_etl_render::blocks::Block;
@@ -222,6 +222,14 @@ async fn message(unit: &str, read: &Reader) -> Result<Output> {
     if let Some(file) = said["file"].as_str() {
         let held = read.settle(|known| Ok(known.blob(file).is_some())).await?;
         let mut file = row(&chat, &format!("file:{id}"), &format!("held: {held}"));
+        file.parent_uuid = Some(uuid.clone());
+        nodes.push(NodeParts::of(file));
+    }
+    if let Some(file) = said["reads"].as_str() {
+        let bytes = read.bytes(file).await?;
+        let words = bytes.map(|b| String::from_utf8_lossy(&b).into_owned());
+        let words = format!("reads {}", words.as_deref().unwrap_or("nothing"));
+        let mut file = row(&chat, &format!("file:{id}"), &words);
         file.parent_uuid = Some(uuid.clone());
         nodes.push(NodeParts::of(file));
     }
@@ -700,6 +708,58 @@ async fn a_unit_asks_what_the_blob_store_holds() {
         let said = "SELECT preview FROM datalib_nodes WHERE uuid = 'file:m2'";
         assert_eq!(world.rows(said).await, [[says]]);
     }
+}
+
+/// Units that want more bytes than a batch may hold are handed theirs a file
+/// at a time, and two that want the same file read it once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_is_handed_only_so_many_bytes_at_once() {
+    let mut statements = Vec::new();
+    for bytes in [1 << 20, 1] {
+        let world = started().await;
+        let files = BlobCas::open(&cas_path_for(&world.raw)).await.unwrap();
+        let engage = files.put(b"Engage.", None).await.unwrap();
+        let energize = files.put(b"Energize.", None).await.unwrap();
+        files.close().await;
+        let lost = blake3_hex(b"Belay that.");
+        let messages: Vec<String> = [&engage, &energize, &engage, &lost]
+            .iter()
+            .enumerate()
+            .map(|(i, file)| {
+                let reading = format!("{{\"reads\":\"{file}\"}}");
+                sent(&format!("m{}", i + 5), "c1", "u2", &reading)
+            })
+            .collect();
+        let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+        let at = world.commit(&messages).await;
+        let limits = Limits {
+            bytes,
+            ..Limits::default()
+        };
+        statements.push(world.to(&SHIP, &at, limits).await.statements);
+        let said = "SELECT preview FROM datalib_nodes WHERE uuid GLOB 'file:*' ORDER BY uuid";
+        let [engage, energize] = ["reads Engage.", "reads Energize."];
+        assert_eq!(
+            world.rows(said).await,
+            [[engage], [energize], [engage], ["reads nothing"]]
+        );
+        // Nothing else to answer in the whole batch.
+        let at = world
+            .commit(&[&sent(
+                "m9",
+                "c1",
+                "u2",
+                &format!("{{\"reads\":\"{lost}\"}}"),
+            )])
+            .await;
+        assert!(world.to(&SHIP, &at, limits).await.finished);
+        assert_eq!(world.rows(said).await.len(), 5);
+    }
+    assert_eq!(
+        statements[1] - statements[0],
+        1,
+        "one more for one more file"
+    );
 }
 
 /// A unit that fails keeps its nodes, but not one that was taken from it.
@@ -1262,6 +1322,101 @@ async fn a_table_some_stores_lack_holds_nothing() {
     let ran = world.run_into(&tree, &strict, "", &gone, small());
     let said = format!("{:#}", ran.await.unwrap_err());
     assert!(said.contains("the raw store has no table badges"), "{said}");
+}
+
+/// Who is in each crew: keyed by both, and read by either.
+static CREW: Table = Table {
+    name: "crew",
+    key: "ship",
+    columns: &[text("officer"), blob("patch"), text("rank").optional()],
+};
+
+/// Each ship with its crew, and each officer with their ships.
+struct Crews;
+
+#[async_trait]
+impl Source for Crews {
+    fn id(&self) -> &str {
+        "enterprise"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn raw(&self) -> Vec<&'static Table> {
+        vec![&CREW]
+    }
+    fn functions(&self) -> &'static [Function] {
+        const SHIP: Function = Function::new("ship", Units::Rows(&CREW));
+        const OFFICER: Function = Function::new("officer", Units::Values(&CREW, "officer"));
+        const RANK: Function = Function::new("rank", Units::Values(&CREW, "rank"));
+        &[SHIP, OFFICER, RANK]
+    }
+    async fn build(&self, name: &str, unit: &str, read: &Reader) -> Result<Output> {
+        let by = match name {
+            "ship" => CREW.key,
+            "officer" => "officer",
+            _ => "rank",
+        };
+        let rows = read.list(&CREW, by, unit).await?;
+        let said = rows.iter().map(|r| {
+            let patch = r.bytes("patch").map(|b| String::from_utf8(b).unwrap());
+            let rank = r.get("rank").unwrap_or("-");
+            let officer = r.get("officer").unwrap();
+            format!("{} {officer} {rank} {patch:?}", r.key())
+        });
+        let said = said.collect::<Vec<_>>().join(", ");
+        Ok(Output::nodes([place(&format!("{name}:{unit}"), &said)]))
+    }
+}
+
+/// A join table is read by either side, a blob as its bytes, and a column
+/// only a later version of an app has is null until it is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_that_share_a_key_and_a_column_some_stores_lack_are_read() {
+    let world = World::new().await;
+    let named = "SELECT uuid, name FROM datalib_nodes ORDER BY uuid";
+    let before = world
+        .commit(&[
+            "CREATE TABLE crew (ship TEXT, officer TEXT, patch BLOB, PRIMARY KEY (ship, officer))",
+            "CREATE INDEX crew_by_officer ON crew (officer)",
+            "INSERT INTO crew VALUES ('d', 'riker', x'4e4343'), ('d', 'data', NULL), \
+             ('titan', 'riker', x'')",
+        ])
+        .await;
+    world.to(&Crews, &before, small()).await;
+    let held = [
+        ["officer:data", "d data - None"],
+        [
+            "officer:riker",
+            "d riker - Some(\"NCC\"), titan riker - Some(\"\")",
+        ],
+        ["ship:d", "d data - None, d riker - Some(\"NCC\")"],
+        ["ship:titan", "titan riker - Some(\"\")"],
+    ];
+    assert_eq!(world.rows(named).await, held);
+
+    let patched = world
+        .commit(&["UPDATE crew SET patch = x'31' WHERE ship = 'd' AND officer = 'data'"])
+        .await;
+    let report = world.to(&Crews, &patched, small()).await;
+    assert_eq!(report.built, [("ship", 1), ("officer", 1), ("rank", 0)]);
+    world
+        .is_the_one_from_nothing(&Crews, &patched, "a blob moved")
+        .await;
+
+    let after = world
+        .commit(&[
+            "ALTER TABLE crew ADD COLUMN rank TEXT",
+            "CREATE INDEX crew_by_rank ON crew (rank)",
+            "UPDATE crew SET rank = 'captain' WHERE ship = 'titan'",
+        ])
+        .await;
+    world.to(&Crews, &after, small()).await;
+    let captain = world.rows("SELECT name FROM datalib_nodes WHERE uuid = 'rank:captain'");
+    assert_eq!(captain.await, [["titan riker captain Some(\"\")"]]);
+    world
+        .is_the_one_from_nothing(&Crews, &after, "a column came to be")
+        .await;
 }
 
 /// A node may pass from one unit to another in one change, whichever is

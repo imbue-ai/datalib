@@ -516,6 +516,7 @@ fn message_items(
 
     let id = ids::message(ctx.source_id, ctx.message_id, date_ms);
     let mut item = NormalizedChatItem {
+        carries: Vec::new(),
         place: None,
         reply_to: None,
         message_uuid: id.uuid.clone(),

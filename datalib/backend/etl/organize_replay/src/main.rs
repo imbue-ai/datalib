@@ -5,7 +5,7 @@
 // Its report on stdout is what it is for.
 #![allow(clippy::disallowed_macros)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -61,7 +61,21 @@ const MAX_TOOL_RESULT_BYTES: usize = 16 * 1024;
 fn source(args: &Args) -> Result<Box<dyn Source>> {
     let source_id = args.source_id.clone();
     Ok(match args.kind.as_str() {
+        "apple_messages" => {
+            Box::new(datalib_etl_apple_messages_render::organize::AppleMessages { source_id })
+        }
         "calendar" => Box::new(datalib_etl_calendar_render::organize::Calendars { source_id }),
+        "beeper" => Box::new(datalib_etl_beeper_render::organize::Beeper {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+            networks: None,
+        }),
+        "email" => Box::new(datalib_etl_email_render::organize::Email {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+            outlink: None,
+            only_labels: BTreeSet::new(),
+        }),
         "chatgpt" => Box::new(datalib_etl_chatgpt_render::organize::Chatgpt {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
@@ -99,6 +113,10 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
         }),
         "linkedin" => Box::new(datalib_etl_linkedin_render::organize::Linkedin { source_id }),
         "signal" => Box::new(datalib_etl_signal_render::organize::Signal {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "whatsapp" => Box::new(datalib_etl_whatsapp_render::organize::Whatsapp {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),

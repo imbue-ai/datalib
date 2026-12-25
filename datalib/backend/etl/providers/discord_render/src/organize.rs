@@ -3,13 +3,12 @@
 //! user's card.
 
 use async_trait::async_trait;
-use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow};
-use datalib_etl_chat_common::organize::CHATS;
+use datalib_etl::blob_cas::CasEdgeRow as _;
+use datalib_etl_chat_common::organize::{files_of, CHATS};
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_contact_common::{directory_parts, people_node};
-use datalib_etl_discord::ingest::db::{files_of, id_of};
 use datalib_etl_discord::ingest::schema_raw::{split_message_key, DiscordAttachmentRow};
-use datalib_etl_organize::{Function, Known, NodeParts, Output, Reader, Source, Table, Units};
+use datalib_etl_organize::{Function, NodeParts, Output, Reader, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::processor::NodeName;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -18,7 +17,7 @@ use datalib_schema::providers::Provider;
 use crate::ids;
 use crate::processor::nodes_of_record;
 use crate::raw::{
-    said, Message, Names, User, ACCOUNT, ATTACHMENTS, CHANNELS, GUILDS, MESSAGES, ROLES, USERS,
+    said, Names, User, ACCOUNT, ATTACHMENTS, CHANNELS, GUILDS, MESSAGES, ROLES, USERS,
 };
 use crate::render::{self, RENDER_VERSION, SOURCE_LABEL};
 
@@ -102,24 +101,6 @@ impl Discord {
         Ok(Output::rows(row))
     }
 
-    /// The bytes of what `m` carries, by file. One not fetched yet is left
-    /// out, and one the blob store has lost is said to be missing.
-    fn files(&self, m: &Message, known: &Known) -> BlobBundle {
-        let mut out = BlobBundle::default();
-        for file in files_of(&m.raw).into_iter().filter_map(id_of) {
-            let edge = DiscordAttachmentRow::pk_recipe(&m.key, file);
-            let row = known.get(&ATTACHMENTS, &edge);
-            let Some(hash) = row.and_then(|r| r.get("blake3")) else {
-                continue;
-            };
-            match known.blob(hash) {
-                Some(blob) => out.add_stored(file, &self.files_in, blob, None),
-                None => out.mark_missing(file),
-            }
-        }
-        out
-    }
-
     async fn message(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
         let Some((channel_id, id)) = split_message_key(unit) else {
             anyhow::bail!("{unit:?} is no message's key");
@@ -147,7 +128,11 @@ impl Discord {
                     channel_id,
                     guild_id: of("place_in"),
                 };
-                Ok((message.item(&m), self.files(&m, known)))
+                let item = message.item(&m);
+                let id_of = |file: &str| DiscordAttachmentRow::pk_recipe(&m.key, file);
+                let items = std::slice::from_ref(&item);
+                let files = files_of(items, &ATTACHMENTS, id_of, &self.files_in, known);
+                Ok((item, files))
             })
             .await?;
         let conversation = ids::conversation(&self.source_id, channel_id).uuid;

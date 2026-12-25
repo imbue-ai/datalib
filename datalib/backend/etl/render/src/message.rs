@@ -102,11 +102,10 @@ impl MessageHeader<'_> {
     }
 
     fn line(&self) -> Vec<Inline> {
-        // An empty author is an event upstream attributed to nobody (a
-        // room-creation notice, say). Say nothing rather than drawing an
-        // empty name.
+        // With neither a name nor a handle, upstream attributes it to nobody
+        // (a room-creation notice, say).
         let author = match self.handle {
-            _ if self.author.is_empty() => None,
+            None if self.author.is_empty() => None,
             Some(h) => Some(blocks::chip(self.author, h)),
             None => Some(span("msg-author", vec![blocks::name(self.author)])),
         };
@@ -405,6 +404,9 @@ mod tests {
             "{}",
             h.render()
         );
+        let unnamed = MessageHeader { author: "", ..h };
+        let shown = "## [riker@enterprise.org](mailto:riker@enterprise.org ";
+        assert!(unnamed.render().starts_with(shown), "{}", unnamed.render());
     }
 
     /// The link text is escaped as any header author is, and the title

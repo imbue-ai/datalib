@@ -4,8 +4,8 @@
 
 use anyhow::Context;
 use async_trait::async_trait;
-use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow};
-use datalib_etl_chat_common::organize::{CHATS, PEOPLE};
+use datalib_etl::blob_cas::CasEdgeRow as _;
+use datalib_etl_chat_common::organize::{files_of, CHATS, PEOPLE};
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_contact_common::directory_parts;
 use datalib_etl_organize::{Function, Known, NodeParts, Output, Reader, Source, Table, Units};
@@ -166,26 +166,6 @@ impl Slack {
         }
     }
 
-    /// The bytes of what `m` carries, by file. One not fetched yet is left
-    /// out, and one the blob store has lost is said to be missing.
-    fn files(&self, m: &Message, known: &Known) -> BlobBundle {
-        let mut out = BlobBundle::default();
-        let files = m.raw.get("files").and_then(Value::as_array);
-        let ids = files.into_iter().flatten().filter_map(|f| f.get("id"));
-        for file in ids.filter_map(Value::as_str) {
-            let edge = SlackAttachmentRow::pk_recipe(&m.key, file);
-            let row = known.get(&ATTACHMENTS, &edge);
-            let Some(hash) = row.and_then(|r| r.get("blake3")) else {
-                continue;
-            };
-            match known.blob(hash) {
-                Some(blob) => out.add_stored(file, &self.files_in, blob, None),
-                None => out.mark_missing(file),
-            }
-        }
-        out
-    }
-
     async fn message(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
         let Some(m) = message(unit, read).await? else {
             return Ok(Output::default());
@@ -195,7 +175,10 @@ impl Slack {
             .settle(|known| {
                 let names = self.names(known, &m.team_id, false);
                 let item = render::item(&self.source_id, &m, names, &login);
-                Ok((item, self.files(&m, known)))
+                let id_of = |file: &str| SlackAttachmentRow::pk_recipe(&m.key, file);
+                let items = std::slice::from_ref(&item);
+                let files = files_of(items, &ATTACHMENTS, id_of, &self.files_in, known);
+                Ok((item, files))
             })
             .await?;
         let (team, channel) = (&m.team_id, &m.channel_id);

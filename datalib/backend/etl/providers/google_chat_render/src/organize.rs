@@ -2,6 +2,7 @@
 //! as its document, and a card for each person.
 
 use async_trait::async_trait;
+use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl_chat_common::organize::{files_of, MESSAGES as SAID, PEOPLE};
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_contact_common::directory_parts;
@@ -168,8 +169,8 @@ impl GoogleChat {
         let items = std::slice::from_ref(&item);
         let files = read
             .settle(|known| {
-                let of = files_of::<GoogleChatAttachmentRow>;
-                Ok(of(items, &ATTACHMENTS, unit, &self.files_in, known))
+                let id = |file: &str| GoogleChatAttachmentRow::pk_recipe(unit, file);
+                Ok(files_of(items, &ATTACHMENTS, id, &self.files_in, known))
             })
             .await?;
         let space = ids::space(&self.source_id, &m.space).uuid;

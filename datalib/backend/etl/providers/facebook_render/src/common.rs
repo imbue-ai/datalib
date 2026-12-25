@@ -158,6 +158,7 @@ pub fn chat_item(
     attachments: Vec<NormalizedAttachment>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
+        carries: Vec::new(),
         place: None,
         reply_to: None,
         message_uuid: item_id.uuid,

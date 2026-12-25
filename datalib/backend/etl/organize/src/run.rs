@@ -17,6 +17,7 @@ use datalib_store_meta::step_of;
 use crate::emitted::{self, NODE};
 use crate::reader::{Answers, SUM};
 use crate::store::{self, Watch};
+use crate::table::Lacks;
 use crate::{Function, Source, Table, Units};
 
 /// Nodes removed at once.
@@ -25,7 +26,8 @@ const SWEPT_AT_ONCE: usize = 5_000;
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// The most units built at once. A batch that reads more than `bytes`
-    /// makes the next smaller, and one well under it makes it larger.
+    /// makes the next smaller, and one well under it makes it larger. The
+    /// files it is handed are never more than that at once.
     pub units: usize,
     pub bytes: usize,
     /// End, as a kill would, once this many are built.
@@ -186,13 +188,12 @@ impl Run<'_> {
     async fn batches(&self, observer: &mut dyn Observer, owing: Owing<'_>) -> Result<Report> {
         let mut report = Report::default();
         let started = Instant::now();
-        let shapes = self.raw_shapes().await?;
-        let raw = self.source.raw();
-        let (held, lacks): (Vec<_>, Vec<_>) =
-            raw.into_iter().partition(|t| shapes.contains_key(t.name));
+        let (shapes, lacks) = self.raw_shapes().await?;
+        let raw = self.source.raw().into_iter();
+        let held: Vec<_> = raw.filter(|t| shapes.contains_key(t.name)).collect();
         match owing {
-            Owing::SinceLast => self.owe(&shapes, &held, &mut report).await,
-            Owing::ChangedSince(since) => self.owe_named(since, &held, &mut report).await,
+            Owing::SinceLast => self.owe(&shapes, &held, &lacks, &mut report).await,
+            Owing::ChangedSince(since) => self.owe_named(since, &held, &lacks, &mut report).await,
         }
         .context("work out what is owed")?;
         report.owing_ms = started.elapsed().as_millis();
@@ -201,10 +202,11 @@ impl Run<'_> {
             source_id: self.source.id().into(),
             raw: self.raw.pool(),
             blobs: self.blobs,
+            files_at_once: self.limits.bytes,
             organized: self.store,
             written: store::written(self.source).iter().map(|t| t.name).collect(),
             raw_tables: held.iter().map(|t| t.name).collect(),
-            lacks: lacks.iter().map(|t| t.name).collect(),
+            lacks,
             indexes: HashMap::new(),
             bytes: 0,
             statements: 0,
@@ -404,6 +406,7 @@ impl Run<'_> {
         &self,
         shapes: &BTreeMap<String, String>,
         held: &[&'static Table],
+        lacks: &Lacks,
         report: &mut Report,
     ) -> Result<()> {
         let (source, raw) = (self.source, self.raw);
@@ -439,15 +442,16 @@ impl Run<'_> {
                 report.moved = true;
                 store::forget_all_but(conn, source.functions()).await?;
                 for f in source.functions() {
-                    store::owe_everything(raw.pool(), conn, source, held, f).await?;
+                    store::owe_everything(raw.pool(), conn, source, held, lacks, f).await?;
                 }
                 store::owe(conn, store::SWEEP, &[String::new()]).await?;
             }
             Some(from) if from != to => {
                 let mut watch = Watch::new(conn, source, held.to_vec()).await?;
                 for table in held {
+                    let range = (from.as_str(), to.as_str());
                     report.raw_changes +=
-                        store::diff(raw.pool(), conn, &mut watch, table, &from, &to).await?;
+                        store::diff(raw.pool(), conn, &mut watch, table, lacks, range).await?;
                 }
             }
             Some(_) => {}
@@ -484,26 +488,62 @@ impl Run<'_> {
         .to_string()
     }
 
-    /// How each raw table the store has is declared.
-    async fn raw_shapes(&self) -> Result<BTreeMap<String, String>> {
-        let raw: Vec<&str> = self.source.raw().iter().map(|t| t.name).collect();
+    /// How each raw table the store has is declared, and which of the rest
+    /// it is without.
+    async fn raw_shapes(&self) -> Result<(BTreeMap<String, String>, Lacks)> {
+        let raw = self.source.raw();
+        let names: Vec<&str> = raw.iter().map(|t| t.name).collect();
+        let names = serde_json::to_string(&names)?;
         let shapes: BTreeMap<String, String> = sql!(
             "etl.organize.read_table_shapes",
             "SELECT name, sql FROM sqlite_master \
           WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))"
         )
         .query_as::<(String, String)>()
-        .bind(serde_json::to_string(&raw)?)
+        .bind(&names)
         .fetch_all(self.raw.pool())
         .await?
         .into_iter()
         .collect();
         let optional: Vec<&str> = self.source.optional().iter().map(|t| t.name).collect();
-        let missing = |t: &&&str| !shapes.contains_key(**t) && !optional.contains(*t);
-        if let Some(table) = raw.iter().find(missing) {
-            bail!("the raw store has no table {table}");
+        let columns: BTreeSet<(String, String)> = sql!(
+            "etl.organize.list_raw_columns",
+            "SELECT t.value, c.name FROM json_each(?) t, pragma_table_info(t.value) c"
+        )
+        .query_as()
+        .bind(&names)
+        .fetch_all(self.raw.pool())
+        .await?
+        .into_iter()
+        .collect();
+        // One the download has never filled has none of them, and holds nothing.
+        let mut needed = raw.iter().filter(|t| !optional.contains(&t.name));
+        let never_filled = needed.all(|t| !shapes.contains_key(t.name));
+        let mut lacks = Lacks::default();
+        for Table {
+            name,
+            columns: used,
+            ..
+        } in raw
+        {
+            if !shapes.contains_key(*name) {
+                if !optional.contains(name) && !never_filled {
+                    bail!("the raw store has no table {name}");
+                }
+                lacks.tables.insert(name);
+                continue;
+            }
+            for column in *used {
+                if columns.contains(&(name.to_string(), column.name.to_string())) {
+                    continue;
+                }
+                if !column.optional {
+                    bail!("the raw store's {name} has no column {}", column.name);
+                }
+                lacks.columns.insert((name, column.name));
+            }
         }
-        Ok(shapes)
+        Ok((shapes, lacks))
     }
 
     /// Owe the units named by a row that differs between the commit `since`
@@ -512,6 +552,7 @@ impl Run<'_> {
         &self,
         since: &str,
         held: &[&'static Table],
+        lacks: &Lacks,
         report: &mut Report,
     ) -> Result<()> {
         let (source, raw) = (self.source, self.raw);
@@ -527,8 +568,9 @@ impl Run<'_> {
         }
         let mut watch = Watch::new(conn, source, held.to_vec()).await?;
         for table in held {
+            let range = (since, to.as_str());
             report.raw_changes +=
-                store::diff(raw.pool(), conn, &mut watch, table, since, &to).await?;
+                store::diff(raw.pool(), conn, &mut watch, table, lacks, range).await?;
         }
         Ok(())
     }

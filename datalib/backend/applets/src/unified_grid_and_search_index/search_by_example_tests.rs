@@ -46,6 +46,7 @@ fn slack_user(user_id: &str) -> Handle {
 
 fn message(uuid: &str, author: &str, handle: Handle, at: i64, text: &str) -> NormalizedChatItem {
     NormalizedChatItem {
+        carries: Vec::new(),
         place: None,
         reply_to: None,
         message_uuid: uuid.into(),

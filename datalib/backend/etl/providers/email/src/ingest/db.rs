@@ -2,7 +2,6 @@
 //! download mode writes.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -88,8 +87,7 @@ impl RawDb {
         let rows = sql!(
             "email.load_all_emails",
             "SELECT id, account_id, thread_id, payload ->> '$.blobId' AS blob_id, message_id, in_reply_to,
-                    references_header, received_at, sent_at, size_bytes, subject,
-                    from_json, to_json, cc_json, has_attachment
+                    received_at, sent_at, size_bytes, subject, has_attachment
              FROM emails
              ORDER BY thread_id, received_at, id"
         )
@@ -106,14 +104,10 @@ impl RawDb {
                 blob_id: r.try_get("blob_id")?,
                 message_id: r.try_get::<Option<String>, _>("message_id")?,
                 in_reply_to: r.try_get::<Option<String>, _>("in_reply_to")?,
-                references: r.try_get::<Option<String>, _>("references_header")?,
                 received_at: r.try_get::<Option<String>, _>("received_at")?,
                 sent_at: r.try_get::<Option<String>, _>("sent_at")?,
                 size_bytes: r.try_get::<Option<i64>, _>("size_bytes")?,
                 subject: r.try_get::<Option<String>, _>("subject")?,
-                from_json: r.try_get::<Option<String>, _>("from_json")?,
-                to_json: r.try_get::<Option<String>, _>("to_json")?,
-                cc_json: r.try_get::<Option<String>, _>("cc_json")?,
                 has_attachment: r.try_get::<Option<i64>, _>("has_attachment")?.unwrap_or(0) != 0,
             });
         }
@@ -156,7 +150,6 @@ impl RawDb {
         Ok(EmailJoins {
             mailboxes,
             keywords,
-            attachments: HashMap::new(),
         })
     }
 
@@ -478,7 +471,7 @@ pub async fn refresh_email_joins(tx: &mut Transaction<'_, Sqlite>, row: &EmailRo
     Ok(())
 }
 
-// Loaded shapes (consumed by render)
+// Loaded shapes
 
 #[derive(Debug, Clone)]
 pub struct LoadedEmail {
@@ -488,72 +481,17 @@ pub struct LoadedEmail {
     pub blob_id: String,
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
-    pub references: Option<String>,
     pub received_at: Option<String>,
     pub sent_at: Option<String>,
     pub size_bytes: Option<i64>,
     pub subject: Option<String>,
-    /// Serialized JSON of the From/To/Cc header(s) as
-    /// `[{name?, email}, …]`. Same shape on the JMAP path and the
-    /// mbox path. Render uses these for cheap header rendering
-    /// without paying for a full mail-parser pass on the headers.
-    pub from_json: Option<String>,
-    pub to_json: Option<String>,
-    pub cc_json: Option<String>,
     pub has_attachment: bool,
-}
-
-/// One attachment part extracted from a `.eml` at parse time.
-#[derive(Debug, Clone)]
-pub struct LoadedAttachment {
-    pub part_id: String,
-    pub blob_id: String,
-    pub name: Option<String>,
-    pub content_type: Option<String>,
-    pub size: Option<i64>,
-    pub disposition: Option<String>,
-    pub cid: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct EmailJoins {
     pub mailboxes: HashMap<String, Vec<String>>,
     pub keywords: HashMap<String, Vec<String>>,
-    /// Per-email attachment parts, filled by the render's
-    /// `extract_attachments_from_emls` from the mail-parsed `.eml`. Not
-    /// loaded from a DB table.
-    pub attachments: HashMap<String, Vec<LoadedAttachment>>,
-}
-
-/// Bag passed to render's sync render path. Attachment bytes are
-/// loaded per render unit as a [`BlobBundle`] by `render::parse`, not
-/// here.
-#[derive(Clone, Default)]
-pub struct LoadedRaw {
-    pub accounts: Vec<Value>,
-    pub mailboxes: Vec<Value>,
-    pub threads: Vec<Value>,
-    pub emails: Vec<LoadedEmail>,
-    pub joins: EmailJoins,
-}
-
-/// Synchronous loader for tests / ad-hoc callers that want every
-/// entity table at once. Production render calls
-/// `datalib_etl_email_render::render::parse::open` instead.
-pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
-    let path = db_path.to_path_buf();
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let db = RawDb::open(&path).await?;
-            Ok::<_, anyhow::Error>(LoadedRaw {
-                accounts: db.load_accounts().await?,
-                mailboxes: db.load_mailboxes().await?,
-                threads: db.load_threads().await?,
-                emails: db.load_emails().await?,
-                joins: db.load_email_joins().await?,
-            })
-        })
-    })
 }
 
 // Tests

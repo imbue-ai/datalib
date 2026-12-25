@@ -85,6 +85,7 @@ fn text(uuid: &str, author: &str, at: i64, body: &str) -> NormalizedChatItem {
         date_offset_secs: None,
         text: vec![Block::Markdown(body.to_string())],
         kind: ItemKind::Text,
+        carries: Vec::new(),
         attachments: vec![],
         reactions: vec![],
         labels: Vec::new(),

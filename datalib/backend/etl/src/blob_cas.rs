@@ -749,22 +749,18 @@ impl BlobBundle {
         );
     }
 
-    /// Record a MIME part of the message `message` holds, by the hash of
-    /// the part's decoded bytes. A page links the part inside the stored
+    /// Record a MIME part of a message the CAS of `step` holds, by the hash
+    /// of the part's decoded bytes. A page links the part inside the stored
     /// message by the message's key, `message_ref` on `edge`, so nothing is
-    /// written for it. `false`, and nothing recorded, when `message` is not
-    /// in a CAS.
+    /// written for it.
     pub fn add_part(
         &mut self,
         ref_id: impl Into<String>,
-        message: &Blob,
+        step: impl Into<String>,
         (edge, message_ref): (&str, &str),
         part: Described,
         upstream_name: Option<String>,
-    ) -> bool {
-        let Held::InStore { step } = &message.held else {
-            return false;
-        };
+    ) {
         self.by_ref.insert(
             ref_id.into(),
             Blob {
@@ -773,14 +769,13 @@ impl BlobBundle {
                 content_type: part.content_type,
                 upstream_name,
                 held: Held::InMessage {
-                    step: step.clone(),
+                    step: step.into(),
                     edge: edge.to_string(),
                     message: message_ref.to_string(),
                 },
                 bytes: None,
             },
         );
-        true
     }
 
     /// Whether `ref_id`'s edge says its bytes were stored, though the
@@ -1149,6 +1144,24 @@ impl BlobCas {
             }
         }
         Ok(out)
+    }
+}
+
+impl BlobCas {
+    /// The bytes under every hash in `hashes`, by hash; one the CAS lacks
+    /// has no entry.
+    pub async fn bytes_of(&self, hashes: &[&str]) -> Result<HashMap<String, Vec<u8>>> {
+        let rows: Vec<(String, Vec<u8>)> = sql!(
+            "etl.blob_cas.read_objects_by_hashes",
+            "SELECT blake3, bytes FROM cas_objects
+              WHERE blake3 IN (SELECT value FROM json_each(?))"
+        )
+        .query_as()
+        .bind(serde_json::to_string(hashes)?)
+        .fetch_all(&self.pool)
+        .await
+        .context("read blobs")?;
+        Ok(rows.into_iter().collect())
     }
 }
 
@@ -2283,38 +2296,18 @@ mod tests {
         assert_eq!(b.href_for("absent"), None);
     }
 
-    /// A part of a stored message is linked inside it, by the message's
-    /// key; a part of a part
-    /// has no message to be linked in, so it is not recorded.
+    /// A part of a stored message is linked inside it, by the message's key.
     #[test]
     fn a_part_is_linked_inside_its_stored_message() {
-        let message = blake3_hex(b"From: data@enterprise.example");
         let part = Described {
             blake3: blake3_hex(b"\x89PNG\r\n\x1a\n"),
             byte_len: 8,
             content_type: Some("image/png".into()),
         };
-        let mut emls = BlobBundle::new();
-        emls.add_stored(
-            "eml",
-            "gmail/ingest",
-            Described {
-                blake3: message.clone(),
-                byte_len: 29,
-                content_type: Some("message/rfc822".into()),
-            },
-            None,
-        );
+        let href = format!("/data/gmail/ingest/ref/email_blobs/M1/part/{}", part.blake3);
         let mut b = BlobBundle::new();
-        let key = ("email_blobs", "M1");
-        assert!(b.add_part("p", emls.get("eml").unwrap(), key, part.clone(), None));
-        let inner = b.get("p").unwrap().clone();
-        assert!(!b.add_part("q", &inner, key, part.clone(), None));
-        assert_eq!(
-            b.href_for("p").as_deref(),
-            Some(format!("/data/gmail/ingest/ref/email_blobs/M1/part/{}", part.blake3).as_str())
-        );
-        assert_eq!(b.href_for("q"), None);
+        b.add_part("p", "gmail/ingest", ("email_blobs", "M1"), part, None);
+        assert_eq!(b.href_for("p"), Some(href));
     }
 
     /// A generated ChatGPT image arrives as `image/*` with no name; its

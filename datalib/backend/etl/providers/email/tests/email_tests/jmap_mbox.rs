@@ -3,20 +3,15 @@
 //! it. The same path `datalib-step` takes when a `type: email` source's
 //! `mbox.path` names an `.mbox`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-use datalib_etl::progress::Progress;
 use datalib_etl::read_marks::ReadMark;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_email::ingest::db::{db_path_for, RawDb};
 use datalib_etl_email::ingest::mbox;
-use datalib_etl_email_render::render::ids;
-use datalib_etl_email_render::render::parse::{
-    open, render_unit_key, EmailStore, EmailThreadRenderUnit,
-};
-use datalib_etl_email_render::render::render::{render_store, OutlinkFormat, PageEnd};
-use datalib_etl_render::pages::PageSize;
+use datalib_etl_email_render::{ids, organize::Email, render::OutlinkFormat};
+use datalib_etl_organize_replay::{rendered, Rendered};
 use datalib_sql::test_sql;
 
 /// The fixture's three-message briefing thread, keyed in hex from the
@@ -27,8 +22,6 @@ const BRIEFING_THREAD: &str = "19b8d627a801a2b0";
 fn thread_uuid(account_id: &str, thread_id: &str) -> String {
     ids::thread("star-trek-mbox", account_id, thread_id).uuid
 }
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
 
 /// The part behind each part address `md` links, as the server answers
 /// it from the `.eml`s in the blob store at `cas`. Panics on an address
@@ -49,40 +42,15 @@ pub(crate) async fn parts_linked(
     out
 }
 
-/// Every thread `store` holds, read two to a page, as a render reads them.
-fn every_thread(store: &EmailStore) -> Vec<EmailThreadRenderUnit> {
-    let mut pages = store.pages(2);
-    let mut out = Vec::new();
-    while let Some(page) = store.next_page(&mut pages).expect("next page") {
-        out.extend(page.docs);
-    }
-    out
-}
-
-/// Renders `store` with `size`, returning each document and each page's end.
-pub(crate) fn render_paged(
-    store: &EmailStore,
-    size: PageSize,
-) -> (Vec<RenderedDocument>, Vec<PageEnd>) {
-    let mut docs = Vec::new();
-    let mut pages = Vec::new();
-    render_store(
-        store,
-        "star-trek-mbox",
-        Some(OutlinkFormat::Gmail),
-        size,
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-        &mut |page| {
-            pages.push(page);
-            Ok(())
-        },
-    )
-    .expect("render_store");
-    (docs, pages)
+/// What the render makes of the raw store at `db_path`.
+pub(crate) async fn render(db_path: &std::path::Path) -> Rendered {
+    let source = Email {
+        source_id: "star-trek-mbox".into(),
+        files_in: datalib_etl::blob_cas::step_of_store(&db_path_for(db_path)),
+        outlink: Some(OutlinkFormat::Gmail),
+        only_labels: Default::default(),
+    };
+    rendered(&source, db_path).await.expect("the mail renders")
 }
 
 fn fixture_path() -> PathBuf {
@@ -170,11 +138,6 @@ async fn star_trek_mbox_lands_envelope_rows_and_joins() {
         .find(|e| e.message_id.as_deref() == Some("briefing-003@enterprise.starfleet"))
         .expect("geordi present");
     assert!(geordi.has_attachment);
-    // Attachment payloads live inside the `.eml` itself (see
-    // `extract_attachments_from_emls` at parse time) — not in a
-    // dedicated email_attachments row. We only assert the
-    // `has_attachment` flag here; the rendered-blobs test exercises
-    // the parse-time mail-parsing path.
 
     // Geordi tagged Unread → marked unread; the rest are read. The mark
     // is all there is of it: no `$seen` keyword row.
@@ -311,152 +274,19 @@ async fn mbox_only_labels_keeps_whole_threads() {
     }
 }
 
-/// Render-time label filter: download everything, render only the threads
-/// touching a label. Inclusion is thread-level. The expected set is
-/// computed from the parsed joins rather than hard-coded, so it stays
-/// correct regardless of fixture threading. The filter is decided in
-/// SQL: a full walk loaded every thread's rows and dropped the ones the
-/// filter keeps out in Rust, which on a real mailbox was 193k threads
-/// read to render 7.5k.
 #[tokio::test(flavor = "multi_thread")]
-async fn render_only_labels_filters_to_thread_subset() {
+async fn star_trek_mbox_renders() {
     let (_tmp_extract, db_path) = fetch_into_tmp(fixture_path()).await;
-    let unfiltered = open(&db_path_for(&db_path), RawRange::cold(), &[])
-        .expect("open")
-        .expect("a committed store");
-    let threads = every_thread(&unfiltered);
-
-    // "Sent" is a flat mbox label, so its full path equals its name.
-    let sent_id = unfiltered
-        .shared
-        .mailboxes
-        .iter()
-        .find(|m| m["name"] == "Sent")
-        .expect("Sent mailbox present")["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    unfiltered.close();
-    let expected: HashSet<String> = threads
-        .iter()
-        .filter(|b| {
-            b.emails.iter().any(|e| {
-                b.joins
-                    .mailboxes
-                    .get(&e.id)
-                    .is_some_and(|ids| ids.contains(&sent_id))
-            })
-        })
-        .map(|b| thread_uuid(&b.account_id, &b.thread_id))
-        .collect();
-    assert!(!expected.is_empty(), "fixture should have a Sent thread");
-    assert!(
-        expected.len() < threads.len(),
-        "filter must be a strict subset to be a meaningful test"
-    );
-
-    let sent = ["Sent".to_string()];
-    let open_sent = || {
-        open(&db_path_for(&db_path), RawRange::cold(), &sent)
-            .expect("open")
-            .expect("a committed store")
-    };
-    let store = open_sent();
-    assert_eq!(
-        store.threads,
-        expected.len(),
-        "the walk counts the kept threads"
-    );
-    let loaded: HashSet<String> = every_thread(&store)
-        .iter()
-        .map(|b| thread_uuid(&b.account_id, &b.thread_id))
-        .collect();
-    store.close();
-    assert_eq!(loaded, expected, "the walk loads only the kept threads");
-
-    let store = open_sent();
-    let one_a_page = PageSize {
-        render_units: 1,
-        bytes: 1,
-    };
-    let (docs, pages) = render_paged(&store, one_a_page);
-    store.close();
-
-    let rendered: HashSet<String> = docs.iter().map(|d| d.document_uuid.clone()).collect();
-    assert_eq!(rendered, expected, "rendered exactly the Sent threads");
-    let excluded: HashSet<String> = pages
-        .iter()
-        .flat_map(|p| p.rendered.excluded.iter().cloned())
-        .collect();
-    let key = |b: &EmailThreadRenderUnit| render_unit_key(&b.account_id, &b.thread_id);
-    let kept: HashSet<String> = threads
-        .iter()
-        .filter(|b| expected.contains(&thread_uuid(&b.account_id, &b.thread_id)))
-        .map(key)
-        .collect();
-    let every: HashSet<String> = threads.iter().map(key).collect();
-    assert_eq!(
-        excluded,
-        &every - &kept,
-        "every other thread is excluded, without being loaded"
-    );
-}
-
-/// Parse hands render the threads' rows and none of their `.eml` bytes,
-/// which render reads a batch of threads at a time. Loading every one up
-/// front held a whole mailbox in memory and showed no progress until it
-/// was done.
-#[tokio::test(flavor = "multi_thread")]
-async fn star_trek_mbox_renders_through_render_all() {
-    let (_tmp_extract, db_path) = fetch_into_tmp(fixture_path()).await;
-    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
-        .expect("open")
-        .expect("a committed store");
-    assert!(
-        every_thread(&store).iter().all(|b| b.blobs.is_empty()),
-        "a page loaded `.eml` bytes before the render asked for them"
-    );
-
-    // One thread a page and one a batch, so every page boundary is crossed.
-    let one_a_page = PageSize {
-        render_units: 1,
-        bytes: 1,
-    };
-    let (docs, pages) = render_paged(&store, one_a_page);
-    store.close();
-    let mut declared: Vec<String> = pages
-        .iter()
-        .flat_map(|p| p.rendered.render_units.iter().map(|b| b.key.clone()))
-        .collect();
-    declared.sort();
-    let mut emitted: Vec<String> = docs
-        .iter()
-        .filter_map(|d| d.render_unit_key.clone())
-        .collect();
-    emitted.sort();
-    assert_eq!(
-        declared, emitted,
-        "each page declares the threads it rendered"
-    );
-
-    // One rendered document per thread.
-    assert_eq!(docs.len(), 7);
-
-    // Each thread's page, found by its document_uuid (= thread_uuid).
-    let page_for = |tuid: &str| -> String {
-        let doc = docs
-            .iter()
-            .find(|d| d.document_uuid == tuid)
-            .unwrap_or_else(|| panic!("no rendered doc for {tuid}"));
-        doc.markdown()
-    };
+    let mail = render(&db_path).await;
+    assert_eq!(mail.pages.len(), 7, "one page per thread");
+    let page_for = |tuid: &str| -> &String { &mail.pages[tuid] };
 
     // The briefing thread links its attachment inside the stored `.eml`,
     // at an address the server finds it by.
     let cas = datalib_etl::blob_cas::cas_path_for(&db_path);
     let briefing_tuid = thread_uuid("enterprise", BRIEFING_THREAD);
     let md = page_for(&briefing_tuid);
-    let parts = parts_linked(&md, &cas).await;
+    let parts = parts_linked(md, &cas).await;
     assert!(
         parts
             .iter()
@@ -494,7 +324,7 @@ async fn star_trek_mbox_renders_through_render_all() {
     // image is absent from `attachments` but present in the .eml MIME tree.
     let bridge_tuid = thread_uuid("enterprise", "19b97af32801a2b4");
     let bridge_md = page_for(&bridge_tuid);
-    let images: Vec<_> = parts_linked(&bridge_md, &cas)
+    let images: Vec<_> = parts_linked(bridge_md, &cas)
         .await
         .into_iter()
         .filter(|p| p.content_type.as_deref() == Some("image/png"))
@@ -539,25 +369,13 @@ async fn an_email_keeps_the_offset_its_date_was_written_in() {
     )
     .unwrap();
     let (_tmp, db_path) = fetch_into_tmp(mbox_path).await;
-    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
-        .expect("open")
-        .expect("a committed store");
-    let (docs, _) = render_paged(&store, PageSize::DEFAULT);
-    store.close();
-
-    let [doc] = docs.as_slice() else {
-        panic!("expected one document, got {}", docs.len());
-    };
-    let md = doc.markdown();
+    let mail = render(&db_path).await;
+    let md = mail.pages.values().next().expect("one page");
     assert!(
         md.contains("class=\"msg-ts\" datetime=\"2026-01-05T09:00:00+01:00\""),
         "the header lost the email's offset:\n{md}"
     );
-    let stamps: Vec<_> = doc
-        .rows
-        .iter()
-        .filter(|r| r.uuid != doc.document_uuid)
-        .filter_map(|r| r.created_at.as_deref())
-        .collect();
+    let emails = mail.nodes.iter().filter(|n| n.kind == "Email");
+    let stamps: Vec<_> = emails.filter_map(|n| n.created_at.as_deref()).collect();
     assert_eq!(stamps, ["2026-01-05T09:00:00+01:00"]);
 }
