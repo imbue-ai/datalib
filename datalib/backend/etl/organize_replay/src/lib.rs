@@ -94,7 +94,8 @@ pub async fn organize(
     limits: Limits,
 ) -> Result<Report> {
     let files = blob_cas::open_cas_for_render(raw).await?;
-    let raw = doltlite_raw::open_reader(raw, Some(at))
+    let raw_db = raw;
+    let raw = doltlite_raw::open_reader(raw_db, Some(at))
         .await?
         .context("the raw store holds nothing")?;
     let store = IndexedMarkdownStore::open(store, Provider::Test)?
@@ -104,6 +105,7 @@ pub async fn organize(
         source,
         params: &source.params(),
         raw: &raw,
+        raw_db,
         blobs: files.as_ref(),
         store: &store,
         limits,

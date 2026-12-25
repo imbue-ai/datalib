@@ -166,7 +166,13 @@ as the single source of truth the same way `schema_raw.rs` is.
   the column it follows. Declares a column that lives in the DB but is
   computed at load time and so is absent from the struct.
 
-Emits module-level `TABLES`, `DDL`, `COLUMNS` and `INDEXES`, and an enum
+The first paragraph of the struct's doc comment, and of each field's, is
+emitted as `SAYS`: what the table and the column hold.
+[`render_store_tables.md`](../../../../docs/dev/render_store_tables.md) is
+generated from those, so write that paragraph for someone who has the store
+and not the code, and put what is about the code after it.
+
+Emits module-level `TABLES`, `DDL`, `COLUMNS`, `SAYS` and `INDEXES`, and an enum
 naming every column, the derived ones included: `DatalibNode` gets
 `DatalibNodeColumn`, with `as_str`, `parse` and `ALL`. Code that picks a
 column names it by that enum rather than by a string.

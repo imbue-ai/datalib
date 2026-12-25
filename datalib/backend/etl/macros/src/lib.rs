@@ -983,6 +983,8 @@ impl syn::parse::Parse for EmbeddedCall {
 struct PortableColumn {
     name: String,
     decl: String,
+    /// What the column holds, for `SAYS`.
+    says: String,
     /// How this column's value is bound in the generated
     /// `BulkUpsertable::bind_into`. A struct field binds itself; a
     /// `#[derived]` column has no field to bind, so it calls a
@@ -1106,7 +1108,8 @@ fn expand_portable_table(
             quote! { <#inner as ::strum::VariantArray>::VARIANTS }
         });
         columns.push(PortableColumn {
-            name,
+            says: first_paragraph(&f.attrs),
+            name: name.clone(),
             decl,
             bind,
             span: ident.span(),
@@ -1128,6 +1131,7 @@ fn expand_portable_table(
             // silently write NULL.
             let hook = Ident::new(&format!("derived_{dname}"), proc_macro2::Span::call_site());
             columns.push(PortableColumn {
+                says: format!("`{name}` in UTC, worked out from it when the row is stored."),
                 decl: format!("{dname} {dsql}"),
                 name: dname,
                 bind: quote! { self.#hook() },
@@ -1189,6 +1193,10 @@ fn expand_portable_table(
         .iter()
         .map(|c| LitStr::new(&c.name, proc_macro2::Span::call_site()))
         .collect();
+
+    let says = std::iter::once(("*", first_paragraph(&input.attrs)))
+        .chain(columns.iter().map(|c| (c.name.as_str(), c.says.clone())))
+        .map(|(column, says)| quote! { (#column, #says) });
 
     // The write path. TYPED_COLUMNS and the bind order below are built
     // from one list, so they cannot disagree — which is the failure the
@@ -1275,11 +1283,32 @@ fn expand_portable_table(
         /// load-time-derived columns).
         pub const COLUMNS: &[(&str, &[&str])] = &[(#table_lit, &[#(#col_lits),*])];
 
+        /// What the table (`*`) and each column holds: the first
+        /// paragraph of its doc comment, empty where it has none.
+        pub const SAYS: &[(&str, &[(&str, &str)])] = &[(#table_lit, &[#(#says),*])];
+
         /// `(table_name, CREATE INDEX IF NOT EXISTS …)` for each declared
         /// `index`. Separate from `DDL` so a store creates them only when
         /// it wants them.
         pub const INDEXES: &[(&str, &str)] = &[#((#index_table_lits, #index_ddl_lits)),*];
     })
+}
+
+/// The first paragraph of a doc comment, on one line, a link to a Rust
+/// item as the item's name.
+fn first_paragraph(attrs: &[Attribute]) -> String {
+    let lines = attrs.iter().filter_map(|a| match &a.meta {
+        syn::Meta::NameValue(doc) if doc.path.is_ident("doc") => match &doc.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(line),
+                ..
+            }) => Some(line.value().trim().to_string()),
+            _ => None,
+        },
+        _ => None,
+    });
+    let first: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+    first.join(" ").replace("[`", "`").replace("`]", "`")
 }
 
 /// `#[portable_table(...)]`, parsed. Each index keeps its literal so an

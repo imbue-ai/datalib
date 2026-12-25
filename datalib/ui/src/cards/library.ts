@@ -192,6 +192,7 @@ const MANAGE_PANES: Record<string, string> = {
   [areaName("manage")]: SOURCES_CARD,
   [areaName("manage/sources")]: SOURCES_CARD,
   [areaName("manage/packages")]: "packagesView()",
+  [areaName("manage/settings")]: "settingsView()",
   [areaName("manage/config")]: "configView()",
 };
 
@@ -459,6 +460,7 @@ const AREA_CARDS: Record<string, string> = {
   dashboardView: DATA,
   sourcesView: areaName("manage/sources"),
   packagesView: areaName("manage/packages"),
+  settingsView: areaName("manage/settings"),
   configView: areaName("manage/config"),
   contactsView: writeApplet("datalib_contacts"),
   annotationsView: writeApplet("datalib_annotations"),

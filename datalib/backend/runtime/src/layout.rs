@@ -67,9 +67,12 @@ pub const REMOTE_MEDIA_DB: &str = "remote_media.doltlite_db";
 /// What the server's retired remote-media proxy kept: one file per URL it
 /// fetched, named by its sha256. Nothing writes it; a download reads it.
 pub const REMOTE_MEDIA_DIR: &str = "remote_media";
-/// The map tiles the places map drew, as OpenStreetMap served them:
-/// `<z>/<x>/<y>.png`. The server fetches one again once its copy is a
-/// week old.
+/// The map tiles the places map drew, as OpenStreetMap served them, with
+/// what upstream said about each: plain SQLite, written only by the
+/// server (`http/src/map_tiles/`).
+pub const OPEN_STREET_MAP_CACHE_DB: &str = "open_street_map_cache.sqlite";
+/// Where a build before [`OPEN_STREET_MAP_CACHE_DB`] kept the tiles, one
+/// `<z>/<x>/<y>.png` each. The server moves them into the store at boot.
 pub const MAP_TILES_DIR: &str = "map_tiles";
 /// Whether the places map may fetch those tiles at all: `{"on": bool}`,
 /// beside the tiles so that deleting them keeps it.
@@ -182,6 +185,10 @@ pub fn remote_media_db(data_root: &Path) -> PathBuf {
 
 pub fn remote_media_dir(data_root: &Path) -> PathBuf {
     system_dir(data_root).join(REMOTE_MEDIA_DIR)
+}
+
+pub fn open_street_map_cache_db(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(OPEN_STREET_MAP_CACHE_DB)
 }
 
 pub fn map_tiles_dir(data_root: &Path) -> PathBuf {

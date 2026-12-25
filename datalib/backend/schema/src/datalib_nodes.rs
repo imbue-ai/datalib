@@ -14,8 +14,9 @@
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// One row in the datalib_nodes table. Provider render steps emit one or more
-/// per source entity; the grid backend and UI read them as a single union.
+/// Every thing in this source that can be opened or found: a document, a
+/// message in it, a reaction, a person, a folder, a problem. Each is one
+/// node, with its place in one tree (`parent_uuid`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(
     table = "datalib_nodes",
@@ -53,27 +54,32 @@ use serde::{Deserialize, Serialize};
     )
 )]
 pub struct DatalibNode {
-    /// Stable and globally unique. Must be deterministic from the source
-    /// entity, so re-ingest is idempotent.
+    /// The node's id, the same each time the source is read. For a node in a
+    /// document it is worked out from `provider`, `source_id`,
+    /// `upstream_account`, `upstream_entity_kind`, `upstream_id` and, for some
+    /// kinds, `created_at_utc`. For one in no document (a calendar, an album)
+    /// those columns may not be what it was worked out from.
     #[col(sql = "TEXT")]
     pub uuid: String,
-    /// Which provider this row came from, and so which per-provider table
-    /// holds its raw payload.
+    /// The kind of source it came from: `discord`, `calendar`.
     #[col(sql = "TEXT")]
     pub provider: String,
-    /// Display label for the Kind column; drives the row-type filter and the
-    /// icon. Not the same thing as `upstream_entity_kind`.
+    /// What sort of thing it is, as the app shows it: `Discord Message`. The
+    /// source's own word for it is `upstream_entity_kind`.
+    ///
+    /// Drives the row-type filter and the icon.
     #[col(sql = "TEXT", search, fold)]
     pub kind: String,
-    /// Human-friendly provider name for the Source column.
+    /// The service, as a person knows it: `Google Calendar`.
     #[col(sql = "TEXT")]
     pub source_label: String,
-    /// When the thing this row describes came into being, as the source
-    /// wrote it: ISO-8601 with explicit offset. A message's own stamp; for
-    /// a document row (`is_document`) the earliest moment in it — the
-    /// first message of a thread, a PR's `created_at`, a page's
-    /// `created_time`. Synthesized for blocks and messages with no stamp
-    /// of their own by bumping microseconds off the parent, so
+    /// When the thing this row describes came into being, as the source wrote
+    /// it: ISO-8601 with explicit offset.
+    ///
+    /// A message's own stamp; for a document row (`is_document`) the earliest
+    /// moment in it — the first message of a thread, a PR's `created_at`, a
+    /// page's `created_time`. Synthesized for blocks and messages with no
+    /// stamp of their own by bumping microseconds off the parent, so
     /// within-conversation order stays stable.
     ///
     /// Null means the source has no timestamp — some entities aren't
@@ -90,41 +96,46 @@ pub struct DatalibNode {
     #[col(sql = "TEXT", search, sort_by = "created_at_utc")]
     #[derived(name = "created_at_utc", sql = "TEXT")]
     pub created_at: Option<String>,
-    /// When the thing this row describes last changed, as the source wrote
-    /// it. For a document row the latest moment in it — the last message
-    /// of a thread, a PR's `updated_at`, a page's `last_edited_time`. For
-    /// an inner row, the edit stamp where the source keeps one, else null:
-    /// null means "not known to have changed since `created_at`", never a
-    /// copy of it. Same form and the same derived twin as `created_at`.
+    /// When the thing this row describes last changed, as the source wrote it.
+    ///
+    /// For a document row the latest moment in it — the last message of a
+    /// thread, a PR's `updated_at`, a page's `last_edited_time`. For an inner
+    /// row, the edit stamp where the source keeps one, else null: null means
+    /// "not known to have changed since `created_at`", never a copy of it.
+    /// Same form and the same derived twin as `created_at`.
     #[col(sql = "TEXT", search, sort_by = "modified_at_utc")]
     #[derived(name = "modified_at_utc", sql = "TEXT")]
     pub modified_at: Option<String>,
-    /// When the record was last active, as the source wrote it: what the
-    /// grid's newest-first order sorts on and what `before:`/`after:`
-    /// filter on. `modified_at`, else `created_at`, unless the provider
-    /// knows better — a calendar event is active when it happens, so its
-    /// `touched_at` is its start, ahead of now for a meeting to come. Same
-    /// form and derived twin as `created_at`; a null row is excluded by
-    /// `before:`/`after:`.
+    /// When the record was last active, as the source wrote it: what a search
+    /// sorts by, newest first, and what `before:` and `after:` in one filter
+    /// on.
+    ///
+    /// `modified_at`, else `created_at`, unless the provider knows better — a
+    /// calendar event is active when it happens, so its `touched_at` is its
+    /// start, ahead of now for a meeting to come. Same form and derived twin
+    /// as `created_at`; a null row is excluded by `before:`/`after:`.
     #[col(sql = "TEXT", search, sort_by = "touched_at_utc")]
     #[derived(name = "touched_at_utc", sql = "TEXT")]
     pub touched_at: Option<String>,
-    /// True on the one row per rendered markdown document that *is* that
-    /// document — the thread, the conversation, the PR, the page, the PDF
-    /// — and false on every other row: exactly the rows whose
-    /// `document_uuid` is their own `uuid`. Opening such a row opens a
-    /// whole document rather than a place in one. A
-    /// Browse of a source starts on these rows (`is:document` in the
+    /// True on the one row per rendered document that *is* that document — the
+    /// thread, the conversation, the PR, the page, the PDF — and false on every
+    /// other row: exactly the rows whose `document_uuid` is their own `uuid`.
+    ///
+    /// Opening such a row opens a whole document rather than a place in one.
+    ///
+    /// A Browse of a source starts on these rows (`is:document` in the
     /// search bar), and the render store refuses a document with any
     /// number of them other than one.
     #[col(sql = "INTEGER", is = "document")]
     pub is_document: bool,
     /// Display name of the author: the model slug for LLM responses, the
-    /// account for user input, the real name for Slack. Null beside an
-    /// `author_handle` where the record gives no name: the name is then on
-    /// the person's card, and the grid reads it there, their own source's
-    /// card first. Null alone where no one wrote the row: a heading such as
-    /// "Description" or a file's name, a count of reactors, a device.
+    /// account for user input, the real name for Slack.
+    ///
+    /// Null beside an `author_handle` where the record gives no name: the name
+    /// is then on the person's card, and the grid reads it there, their own
+    /// source's card first. Null alone where no one wrote the row: a heading
+    /// such as "Description" or a file's name, a count of reactors, a device.
+    ///
     /// Searched through the search terms (`from:`, an `author` term), not by
     /// its own key.
     #[col(
@@ -137,10 +148,11 @@ pub struct DatalibNode {
                   ORDER BY r.source_id != datalib_nodes.source_id, r.record_id LIMIT 1) END"
     )]
     pub author: Option<String>,
-    /// The author as an identifier (`datalib_handle`: `email:…`, `tel:…`,
-    /// `slack:T/U`) where the source has one; `author` stays the name it
-    /// showed. What the grid's Author chip resolves to a contact; `from:`
-    /// finds it through the search terms (a `from` term).
+    /// The author as an identifier (`email:…`, `tel:…`, `slack:T/U`) where
+    /// the source has one; `author` is the name it showed.
+    ///
+    /// What the grid's Author chip resolves to a contact (`datalib_handle`);
+    /// `from:` finds it through the search terms (a `from` term).
     #[col(sql = "TEXT")]
     pub author_handle: Option<String>,
     /// A contact's first email address, as the source wrote it. Null on
@@ -151,24 +163,29 @@ pub struct DatalibNode {
     /// without its country code. Null on every row that is not a contact.
     #[col(sql = "TEXT")]
     pub phone: Option<String>,
-    /// The row's own name, where it is a named thing: a document's title,
-    /// a channel's or a folder's name on its node's row. Null on a row
-    /// inside a document, whose names are its containers', read up
-    /// `parent_uuid`. `subject:` finds the
-    /// node of a name instead, and `under:` a node by its id
-    /// (`unified_grid_and_search_index::under_node`).
+    /// The node's own name, where it is a named thing: a document's title, a
+    /// channel's or a folder's name. Null on a node inside a document, whose
+    /// names are its containers', read up `parent_uuid`.
+    ///
+    /// `subject:` finds the node of a name instead, and `under:` a node by
+    /// its id (`unified_grid_and_search_index::under_node`).
     #[col(sql = "TEXT")]
     pub name: Option<String>,
     /// The container this row lives in, the uuid of a node's row: the chat,
-    /// thread, page or session that holds it. Null where no container
-    /// holds it. Its siblings are the rows with the same parent.
+    /// thread, page or session that holds it. Null where no container holds
+    /// it.
+    ///
+    /// Its siblings are the rows with the same parent.
     #[col(sql = "TEXT")]
     pub parent_uuid: Option<String>,
-    /// How the row sorts among its parent's children: its
-    /// `created_at_utc` where it has a time, upstream's own order where
-    /// the source orders children without one. Never a position we count,
-    /// so a row that arrives late lands without moving its siblings.
-    /// `""` when it has neither, which sorts first. Never null: a page of
+    /// How the row sorts among its parent's children: its `created_at_utc`
+    /// where it has a time, upstream's own order where the source orders
+    /// children without one.
+    ///
+    /// Never a position we count, so a row that arrives late lands without
+    /// moving its siblings. `""` when it has neither, which sorts first.
+    ///
+    /// Never null: a page of
     /// children is read past a `(sort_key, uuid)` row value, and a
     /// comparison with a null in it is never true, so the row would be
     /// on no page.
@@ -178,17 +195,19 @@ pub struct DatalibNode {
     /// mailbox, a workspace): what a person browses or filters by.
     #[col(sql = "TEXT")]
     pub place_uuid: Option<String>,
-    /// The start of the row's body as plain text on one line: what the grid's
-    /// Contents column shows when there is no search term. Cut from the
-    /// body the producer hands the builder (`DatalibNodeBuilder::body`); the
-    /// body itself is not stored here: the document's sections hold it.
+    /// The start of what the node says, as plain text on one line. All of it
+    /// is in `sections.text`.
+    ///
+    /// What the grid's Contents column shows when there is no search term,
+    /// cut from the body the producer hands the builder
+    /// (`DatalibNodeBuilder::body`).
     #[col(sql = "TEXT")]
     pub preview: String,
-    /// The id of the configured source the row is filed under: its
-    /// group's directory under the data root, never the name a person gave
-    /// it. Set when the row is written
-    /// (`grid_index::apply_one`), not by a renderer; the `source:` filter
-    /// compares it.
+    /// The source the node is filed under, by its id: the source's folder in
+    /// the library, not the name a person gave it.
+    ///
+    /// Set when the row is written (`grid_index::apply_one`), not by a
+    /// renderer; the `source:` filter compares it.
     #[col(sql = "TEXT", search = "source", fold)]
     pub source_id: Option<String>,
     /// Canonical link back to the provider's own web UI. Null for providers
@@ -204,7 +223,7 @@ pub struct DatalibNode {
     /// and the row's `source_id` this is the whole
     /// `entity_id` recipe minus the provider, so
     /// `entity_id(provider, source_id, upstream_account, upstream_entity_kind, upstream_id, stamp) == uuid`
-    /// holds by construction, with `stamp` the row's `created_at_utc` or
+    /// holds for a node in a document, with `stamp` the row's `created_at_utc` or
     /// nothing — which makes the backpointer verifiable rather than
     /// decorative.
     ///
@@ -224,30 +243,34 @@ pub struct DatalibNode {
     /// review comment.
     #[col(sql = "TEXT")]
     pub upstream_entity_kind: Option<String>,
-    /// The account the record itself names, exactly as the upstream wrote
-    /// it: a Slack `team_id`, a JMAP `account_id`. A component of the id,
-    /// so only a value that is on every row the provider writes — never
-    /// one that is sometimes there — and never a secret, since it is
-    /// stored in the clear. NULL when the record names no account.
+    /// The account the record itself names, exactly as the upstream wrote it:
+    /// a Slack `team_id`, a JMAP `account_id`.
+    ///
+    /// A component of the id, so only a value that is on every row the
+    /// provider writes — never one that is sometimes there — and never a
+    /// secret, since it is stored in the clear. NULL when the record names no
+    /// account.
     ///
     /// This is data, and must not be prettified.
     #[col(sql = "TEXT")]
     pub upstream_account: Option<String>,
-    /// The document this node is read in: itself on a document's own
-    /// row, the document on every row inside one, NULL on a node in no
-    /// document (a channel, a label, a folder). What
-    /// a document is served by
-    /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`), what
-    /// a search groups its rows under, and what the index replaces and
-    /// removes a document's rows by. A document's own rows must name it:
-    /// the index refuses a document holding a row that does not
+    /// The document this node is read in: itself on a document's own row, the
+    /// document on every row inside one, NULL on a node in no document (a
+    /// channel, a label, a folder).
+    ///
+    /// What a document is served by
+    /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`), what a
+    /// search groups its rows under, and what the index replaces and removes
+    /// a document's rows by. A document's own rows must name it: the index
+    /// refuses a document holding a row that does not
     /// (`grid_index::misfiled`).
     #[col(sql = "TEXT")]
     pub document_uuid: Option<String>,
-    /// The UTF-8 bytes of the node's own piece of its document, as the
-    /// render store keeps it; NULL for a node with no piece. The render
-    /// store sets it, whatever a renderer handed over: a node's size is
-    /// its own, and a document's is its nodes' summed.
+    /// The UTF-8 bytes of what the node itself says (its `sections.text`);
+    /// NULL where it has no text of its own. A document's size is its nodes'
+    /// summed.
+    ///
+    /// The render store sets it, whatever a renderer handed over.
     #[col(sql = "INTEGER", search)]
     pub size_bytes: Option<i64>,
     /// How many things this row counts: rows in a table, files under a
@@ -261,51 +284,62 @@ pub struct DatalibNode {
     /// say, not this column's.
     #[col(sql = "INTEGER", search)]
     pub item_count: Option<i64>,
-    /// How this row differs between the two commits its diff group
-    /// compares — a `DiffStatus` spelling, bound as text. **NULL on
-    /// every real source's row**; non-NULL is what marks a row as
-    /// coming from a diff tree. See `docs/dev/datalib_nodes.md`.
+    /// How this node differs between the two versions a comparison is of:
+    /// `added`, `removed`, `modified` or `unchanged`. NULL on every node of a
+    /// real source; only a store that compares two versions of one fills it.
+    ///
+    /// A `DiffStatus` spelling. See `docs/dev/datalib_nodes.md`.
     #[col(sql = "TEXT", search = "change", fold)]
     pub diff_status: Option<String>,
-    /// For a `modified` row: the names of the columns whose value
-    /// differs between the two sides, sorted, joined with
-    /// `diff_status::CHANGED_COLUMNS_SEPARATOR`. NULL otherwise.
+    /// For a `modified` node: the names of the columns whose value differs
+    /// between the two versions, sorted, joined with `|`. NULL otherwise.
+    ///
+    /// The separator is `diff_status::CHANGED_COLUMNS_SEPARATOR`.
     #[col(sql = "TEXT", search)]
     pub diff_changed_columns: Option<String>,
-    /// What the row answers to in search beyond what its columns say: who
-    /// a message was addressed to, who it mentions, where it is filed.
-    /// [`crate::search_terms::encode_supplied`]'s JSON, NULL for none.
-    /// Kept on the row so a row that moves to another document takes its
-    /// terms with it. Nothing searches this column; the index's search
-    /// terms are its indexed form, one row per term.
+    /// What the node answers to in search beyond what its columns say: who a
+    /// message was addressed to, who it mentions, where it is filed. A JSON
+    /// list of `[kind, value]` pairs, NULL for none.
+    ///
+    /// [`crate::search_terms::encode_supplied`]'s JSON. Kept on the row so a
+    /// row that moves to another document takes its terms with it. Nothing
+    /// searches this column; the index's search terms are its indexed form,
+    /// one row per term.
     #[col(sql = "TEXT")]
     pub supplied_terms: Option<String>,
-    /// Who the row names besides its author, with the name shown beside
-    /// each: who it was addressed to, who it mentions, and on a
-    /// document's own row who the conversation is with.
-    /// [`crate::row_people::encode_people`]'s JSON, NULL for nobody. The
-    /// row's person search terms are derived from it, and the index keeps
-    /// it as `row_people`, one line per person.
+    /// Who the node names besides its author, with the name shown beside
+    /// each: who it was addressed to, who it mentions, and on a document's
+    /// own row who the conversation is with. A JSON list of `role`, `handle`
+    /// and `name`, NULL for nobody.
+    ///
+    /// [`crate::row_people::encode_people`]'s JSON. The row's person search
+    /// terms are derived from it, and the index keeps it as `row_people`, one
+    /// line per person.
     #[col(sql = "TEXT")]
     pub people: Option<String>,
-    /// The picture this row shows, as a name (`datalib:photo/<uuid>`):
-    /// what the grid draws a thumbnail from. Which server hands out the
-    /// bytes is decided when it is drawn, so moving them moves no row.
-    /// Null on a row with no picture of its own.
+    /// The picture this row shows, as a name (`datalib:photo/<uuid>`): what
+    /// its thumbnail in a list is made from.
+    ///
+    /// Which server hands out the bytes is decided when it is drawn, so moving
+    /// them moves no row. Null on a row with no picture of its own.
     #[col(sql = "TEXT")]
     pub image: Option<String>,
-    /// The finest H3 cell holding where the thing the row describes was (a
-    /// photo's GPS fix), as an integer: a cell at any resolution is a range
-    /// of this column (`datalib_h3`). Set by the builder from the latitude
-    /// and longitude it is given (`DatalibNodeBuilder::geo`), never by hand;
-    /// the row keeps no other copy of them.
+    /// The finest H3 cell holding where the thing was (a photo's GPS fix), as
+    /// an integer: a cell at any resolution is a range of this column.
+    ///
+    /// Set by the builder from the latitude and longitude it is given
+    /// (`DatalibNodeBuilder::geo`, `datalib_h3`), never by hand; the row
+    /// keeps no other copy of them.
     #[col(sql = "INTEGER")]
     pub h3: Option<i64>,
-    /// The key that finds the node by its name, from its kind
-    /// (`crate::kinds::NodeKey`): `channel`. Null for most.
+    /// The word that finds the node by its name in search, from its kind:
+    /// `channel` in `channel:bridge`. Null for most.
+    ///
+    /// `crate::kinds::NodeKey`.
     #[col(sql = "TEXT")]
     pub search_key: Option<String>,
-    /// A person browses or filters by the node.
+    /// 1 on a node a person browses or filters by: a channel, a folder, a
+    /// label.
     #[col(sql = "INTEGER DEFAULT 0")]
     pub is_place: bool,
 }

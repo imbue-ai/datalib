@@ -6,6 +6,9 @@
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
+/// Something that went wrong with a record or a document. Each problem is a
+/// node too: its words are its `datalib_nodes` row, and this row has the
+/// rest.
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, PortableTable, sqlx::FromRow,
 )]
@@ -21,16 +24,21 @@ use serde::{Deserialize, Serialize};
     index = "problem_nodes_by_step:step_id,uuid"
 )]
 pub struct ProblemNodeRow {
-    /// The problem's row in `datalib_nodes`.
+    /// The problem's node, a `datalib_nodes.uuid`.
     #[col(sql = "TEXT")]
     pub uuid: String,
+    /// The source, as in `datalib_nodes.source_id`.
     #[col(sql = "TEXT")]
     pub source_id: String,
-    /// What it was found in, the document's uuid or the raw record as
-    /// `<table>:<id>`: reading that again writes its problems anew.
+    /// What it was found in: a document's uuid, or a raw row as
+    /// `<table>:<id>`.
+    ///
+    /// Reading that again writes its problems anew.
     #[col(sql = "TEXT")]
     pub scope_key: String,
-    /// `error` or `warning` (`datalib_etl_render::problem::Severity`).
+    /// `error` or `warning`.
+    ///
+    /// `datalib_etl_render::problem::Severity`.
     #[col(sql = "TEXT")]
     pub severity: String,
     /// What went wrong, as the writer names it: `render_failed`.

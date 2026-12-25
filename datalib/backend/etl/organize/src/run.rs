@@ -1,6 +1,7 @@
 //! One run: owe what changed since the last, then build what is owed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -11,6 +12,7 @@ use datalib_etl::doltlite_raw::{self, Reader as RawStore};
 use datalib_etl_render::indexed_markdown::{IndexedMarkdownStore, ORGANIZE_PREFIX};
 use datalib_etl_render::node_parts::Checked;
 use datalib_sql::sql;
+use datalib_store_meta::step_of;
 
 use crate::emitted::{self, NODE};
 use crate::reader::{Answers, SUM};
@@ -146,6 +148,8 @@ pub struct Run<'a> {
     /// version and the rows.
     pub params: &'a str,
     pub raw: &'a RawStore,
+    /// The file `raw` is read from, which the store names beside the commit.
+    pub raw_db: &'a Path,
     pub blobs: Option<&'a BlobCas>,
     pub store: &'a IndexedMarkdownStore,
     pub limits: Limits,
@@ -245,7 +249,7 @@ impl Run<'_> {
                 let take = left.map_or(at_once, |left| at_once.min(left));
                 let units: Vec<String> = sql!(
                     "etl.organize.list_next_owed",
-                    "SELECT unit FROM organize_owed WHERE fn = ? ORDER BY unit LIMIT ?"
+                    "SELECT unit FROM organize_owed WHERE function = ? ORDER BY unit LIMIT ?"
                 )
                 .query_scalar()
                 .bind(f.name)
@@ -353,7 +357,7 @@ impl Run<'_> {
         let mut guard = store.write_lock().acquire().await?;
         let marked = sql!(
             "etl.organize.clear_owed_sweep",
-            "DELETE FROM organize_owed WHERE fn = ?"
+            "DELETE FROM organize_owed WHERE function = ?"
         )
         .query()
         .bind(store::SWEEP)
@@ -395,16 +399,25 @@ impl Run<'_> {
         let (source, raw) = (self.source, self.raw);
         let to = raw.pin().commit().to_string();
         let stamp = self.stamp().await?;
+        let (step, file) = (step_of(self.raw_db), self.raw_db.file_name());
+        let raw_store = step.zip(file.and_then(|f| f.to_str()));
+        let raw_store = raw_store.map(|(step, file)| format!("{step}/{file}"));
+        let raw_store =
+            raw_store.with_context(|| format!("{} is in no step's tree", self.raw_db.display()))?;
         let mut guard = self.store.write_lock().acquire().await?;
         let conn = &mut **guard.conn();
+        let same_functions = !store::write_functions(conn, source).await?;
         let cursor: Option<(String, String)> = sql!(
             "etl.organize.read_cursor",
-            "SELECT raw_commit, raw_tree FROM organize_raw_cursor WHERE stamp = ?"
+            "SELECT raw_commit, raw_tree FROM organize_raw_cursor \
+              WHERE stamp = ? AND raw_store = ?"
         )
         .query_as()
         .bind(&stamp)
+        .bind(&raw_store)
         .fetch_optional(&mut *conn)
-        .await?;
+        .await?
+        .filter(|_| same_functions);
         let from = match &cursor {
             Some((commit, tree)) => {
                 doltlite_raw::resolve_commit(raw.pool(), commit, Some(tree)).await?
@@ -435,10 +448,11 @@ impl Run<'_> {
         report.moved = true;
         sql!(
             "etl.organize.write_cursor",
-            "INSERT OR REPLACE INTO organize_raw_cursor (id, raw_commit, raw_tree, stamp) \
-         VALUES (1, ?, ?, ?)"
+            "INSERT OR REPLACE INTO organize_raw_cursor \
+         (id, raw_store, raw_commit, raw_tree, stamp) VALUES (1, ?, ?, ?, ?)"
         )
         .query()
+        .bind(raw_store)
         .bind(&to)
         .bind(doltlite_raw::tree_of(raw.pool(), &to).await?)
         .bind(stamp)
@@ -447,9 +461,10 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// All that decides what the store holds besides the raw rows: what each
-    /// function is, the settings, and the raw tables' shapes, since a row diff
-    /// across a change to one is not to be relied on.
+    /// All that decides what the store holds besides the raw rows and the
+    /// functions `organize_functions` lists: the source's version, the
+    /// settings, and the raw tables' shapes, since a row diff across a
+    /// change to one is not to be relied on.
     async fn stamp(&self) -> Result<String> {
         let source = self.source;
         let raw: Vec<&str> = source.raw().iter().map(|t| t.name).collect();
@@ -467,17 +482,8 @@ impl Run<'_> {
         if let Some(table) = raw.iter().find(|t| !shapes.contains_key(**t)) {
             bail!("the raw store has no table {table}");
         }
-        let functions = source.functions().iter().map(|f| {
-            let units = f.units().map(|u| match u {
-                Units::Rows(t) => [t.name, t.key],
-                Units::Values(t, column) => [t.name, column],
-                Units::One(unit) => ["", unit],
-            });
-            (f.name, f.writes.map(|t| t.name), units.collect::<Vec<_>>())
-        });
         Ok(serde_json::json!({
             "version": source.version(),
-            "functions": functions.collect::<Vec<_>>(),
             "params": self.params,
             "raw": shapes,
         })

@@ -19,6 +19,7 @@ rust_library(
         "//docs/dev:doltlite.md",
         "//docs/dev:edges.md",
         "//docs/dev:datalib_nodes.md",
+        "//docs/dev:render_store_tables.md",
         "//docs/dev:logging.md",
         "//docs/dev:step_protocol.md",
         "//docs/user:annotations_app.md",

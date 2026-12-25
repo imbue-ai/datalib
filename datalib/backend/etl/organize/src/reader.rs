@@ -1,7 +1,7 @@
 //! What a function reads through. A question is queued, and [`Batch`]
 //! answers every unit's questions of one shape with one statement, so
-//! code written for one unit runs as a bulk query. Every question is
-//! recorded, answered or not.
+//! code written for one unit runs as a bulk query. Every question but
+//! one for the rows that name the unit is recorded, answered or not.
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -36,8 +36,8 @@ pub(crate) struct Read {
 }
 
 /// What a unit is recorded to have read that asked what a document's nodes
-/// add up to.
-pub(crate) const SUM: (&str, &str) = ("#sum", "document");
+/// add up to: the nodes in it, of this store.
+pub(crate) const SUM: (&str, &str) = ("datalib_nodes", "document_uuid");
 
 type Rows = Arc<Vec<Row>>;
 

@@ -907,7 +907,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
     def _roundtrip_failures(self) -> list[str]:
         """Rows whose backpointer does not regenerate their uuid.
 
-        For every row from a provider in `EXPECTED_PROVIDERS`, recompute
+        For every row in a document, from a provider in
+        `EXPECTED_PROVIDERS`, recompute
         `entity_id(provider, source, upstream_account,
         upstream_entity_kind, upstream_id, stamp)` from the row's own
         columns and compare to the stored `uuid`. A mismatch means the
@@ -1067,6 +1068,62 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 )
         return sorted(out)
 
+    def _organized_nodes_without_a_row(self) -> list[str]:
+        """Each node of a source that is a list of `organize` functions that
+        cannot be taken back to the row it is of by what its store says
+        alone: which table and column name its unit, and which raw store and
+        commit that table is in. As `source|function|uuid`, the function
+        empty where no unit owns the node, which is so only of a problem."""
+        out: list[str] = []
+        followed: set[str] = set()
+        for store in sorted(
+            self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
+        ):
+            source = store.parent.parent.name
+            if source in DIFF_GROUPS or not self._query(
+                store, "SELECT name FROM sqlite_master WHERE name = 'organize_nodes';"
+            ):
+                continue
+            (raw, commit) = self._scalar(
+                store, "SELECT raw_store, raw_commit FROM organize_raw_cursor;"
+            ).split("|")
+            out += [
+                f"{source}||{uuid}"
+                for uuid in self._query(
+                    store,
+                    "SELECT uuid FROM datalib_nodes EXCEPT SELECT uuid FROM organize_nodes "
+                    "EXCEPT SELECT uuid FROM problem_nodes;",
+                )
+            ]
+            named: dict[str, set[str]] = {}
+            for line in self._query(
+                store,
+                "SELECT function, table_name, column_name FROM organize_functions;",
+            ):
+                fn, table, column = line.split("|")
+                if not table:
+                    named.setdefault(fn, set()).add(column)
+                    continue
+                here = table.startswith("organize_")
+                named.setdefault(fn, set()).update(
+                    self._query(
+                        store if here else self.workspace / raw,
+                        f"SELECT DISTINCT {column} FROM {table};"
+                        if here
+                        else f"SELECT DISTINCT {column} FROM dolt_at_{table}('{commit}');",
+                    )
+                )
+            for line in self._query(
+                store,
+                "SELECT function, uuid, unit FROM organize_nodes ORDER BY function, uuid;",
+            ):
+                fn, uuid, unit = line.split("|", 2)
+                if unit not in named.get(fn, set()):
+                    out.append(f"{source}|{fn}|{uuid}")
+                followed.add(source)
+        self.assertNotEqual(followed, set(), "no source is a list of functions")
+        return out
+
     def _render_units_never_emitting(self) -> list[str]:
         """Each render unit that recorded what it read but emitted no
         document and no node in any source of its type, as `type|unit`.
@@ -1090,10 +1147,10 @@ class IngestedTngPipelineTest(unittest.TestCase):
             units, made = (
                 (
                     (
-                        "SELECT DISTINCT fn || ' ' || unit AS k FROM organize_reads "
-                        "WHERE fn IN (SELECT fn FROM organize_nodes)"
+                        "SELECT DISTINCT function || ' ' || unit AS k FROM organize_reads "
+                        "WHERE function IN (SELECT function FROM organize_nodes)"
                     ),
-                    "organize_nodes n WHERE n.fn || ' ' || n.unit = k",
+                    "organize_nodes n WHERE n.function || ' ' || n.unit = k",
                 )
                 if organized
                 else (
@@ -2280,6 +2337,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self._render_units_never_emitting(),
             [],
             "render units that emitted nothing in any source of their type",
+        )
+        self.assertEqual(
+            self._organized_nodes_without_a_row(),
+            [],
+            "nodes whose store does not lead back to the row they are of",
         )
         # A data node no document holds a row for has a row of its own
         # (`document_uuid` null) in its render store as in the index. The

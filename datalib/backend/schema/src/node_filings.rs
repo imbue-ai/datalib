@@ -7,9 +7,11 @@
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// A document, filed under a node that does not hold it:
-/// an email thread under each of its labels, a photo under a keyword. The
-/// rows under it are those whose `document_uuid` it is.
+/// A document filed under a node besides the one that holds it
+/// (`datalib_nodes.parent_uuid`): an email thread under each of its labels,
+/// an event on a second calendar, a photo under a keyword.
+///
+/// The rows under it are those whose `document_uuid` it is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(
     table = "node_filings",
@@ -19,8 +21,10 @@ pub struct FilingRow {
     /// The document that carries this row, and goes with it.
     #[col(sql = "TEXT")]
     pub document_uuid: String,
+    /// The node that is filed: the document, or one in it.
     #[col(sql = "TEXT")]
     pub node_uuid: String,
+    /// The node it is filed under.
     #[col(sql = "TEXT")]
     pub under_uuid: String,
 }
