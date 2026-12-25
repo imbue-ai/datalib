@@ -117,6 +117,7 @@ import {
   startsDescending,
 } from "@/grid/searchSort";
 import { keepActiveOnRecord } from "@/grid/activeCell";
+import { keepKeyboard } from "@/grid/keepKeyboard";
 import { redrawChanged } from "@/grid/redrawChanged";
 import { handedOf, isEmpty, patchRows, type Handed, type RowPatch } from "@/grid/rowPatch";
 import {
@@ -1952,6 +1953,7 @@ function createGrid() {
   vueGrid = bundle;
   installRowMetadata(bundle.dataView);
   const grid = bundle.slickGrid;
+  keepKeyboard(grid);
   grid.onSelectedRowsChanged.subscribe(onSelectedRowsChanged);
   grid.onClick.subscribe(onClick);
   // Ahead of `openRowsOn`: a chip or a document link takes its own

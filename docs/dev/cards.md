@@ -683,6 +683,9 @@ and the only ones that should know the grid's DOM or options:
   stays put.
 - `grid/gridFrame.ts` — how a grid sits in its card: the resize options
   that make it follow the card's frame, and the theme test.
+- `grid/keepKeyboard.ts` — the arrows and Enter go on working after the
+  focused cell's row scrolls away or is drawn again, which SlickGrid does
+  not manage inside a shadow root. Each of the four calls it.
 - `grid/textOnly.ts` — `TEXT_ONLY_GRID`, which every grid spreads: what
   a grid draws from a string is text (row values are strangers'), its
   sanitizer lets no markup through, and it warns rather than `alert()`s.
