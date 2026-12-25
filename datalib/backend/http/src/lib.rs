@@ -44,7 +44,7 @@ pub mod lock;
 pub mod logging;
 pub mod loop_guard;
 pub mod manage;
-mod map_tiles;
+pub mod map_tiles;
 pub mod oauth_client;
 pub mod packages;
 mod params_check;
@@ -115,6 +115,8 @@ pub struct AppState {
     /// here so `GET /api/pipeline/storage` reads a snapshot rather than
     /// walking the disk per open tab. See [`crate::usage`].
     pub usage: Arc<usage::UsageMonitor>,
+    /// The OpenStreetMap tiles the places map drew (`map_tiles/`).
+    pub map_tiles: map_tiles::MapTiles,
     /// The stores under the root a newer line of datalib wrote, found at
     /// boot. Non-empty means this server runs only to say so: no app
     /// store is open, no loop runs, and `app_ready` is false
@@ -315,10 +317,15 @@ fn routes(state: AppState) -> Router {
             axum::routing::delete(remote_media::delete_allow),
         )
         .route("/api/remote_media/check", post(remote_media::check))
-        // The places map's basemap: one OpenStreetMap tile (map_tiles.rs).
+        // The places map's basemap: its settings, and one OpenStreetMap
+        // tile as the store keeps it (map_tiles/).
         .route(
             "/api/map_tiles",
-            get(map_tiles::get_basemap).put(map_tiles::put_basemap),
+            get(map_tiles::get_settings).put(map_tiles::put_settings),
+        )
+        .route(
+            "/api/map_tiles/tiles",
+            axum::routing::delete(map_tiles::delete_tiles),
         )
         .route("/api/map_tiles/{z}/{x}/{y}", get(map_tiles::get_tile))
         // Which keys a document names hold bytes (data.rs).

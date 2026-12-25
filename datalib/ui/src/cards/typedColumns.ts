@@ -143,7 +143,8 @@ function treeCell<T extends Record<string, unknown>>(inner: Formatter<T>): Forma
     const toggle = document.createElement("span");
     const state = item.__hasChildren ? (item.__collapsed ? "collapsed" : "expanded") : "";
     toggle.className = `slick-group-toggle slick-tree-toggle ${state}`.trim();
-    toggle.setAttribute("aria-expanded", String(state === "expanded"));
+    // The grid says open or closed on the row itself.
+    toggle.setAttribute("aria-hidden", "true");
     const title = document.createElement("span");
     title.className = "slick-tree-title";
     title.setAttribute("level", String(level));

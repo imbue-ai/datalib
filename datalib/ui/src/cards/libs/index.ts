@@ -12,6 +12,7 @@ import { tableView } from "./tableView";
 import { sourcesView } from "./sourcesView";
 import { packagesView } from "./packagesView";
 import { configView } from "./configView";
+import { settingsView } from "./settingsView";
 import { logView } from "./logView";
 import { logLineView } from "./logLineView";
 import { historyView } from "./historyView";
@@ -54,6 +55,7 @@ export const viewLibs: ViewLibs = {
   sourcesView,
   packagesView,
   configView,
+  settingsView,
   logView,
   logLineView,
   historyView,

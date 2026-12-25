@@ -2063,24 +2063,43 @@ export async function putUiState(
   if (!r.ok) throw new Error(`PUT /api/ui/state/${name} → ${r.status}`);
 }
 
-// Whether the places map may fetch OpenStreetMap's tiles in this library
-// (`http/src/map_tiles.rs`); while off, the server refuses every tile.
-export type Basemap = { on: boolean };
+// The places map's OpenStreetMap settings, and what the server keeps of
+// its tiles (`http/src/map_tiles/`). While `on` is false the server
+// refuses every tile; past `limit_bytes` it drops the least recently
+// used, and with it null it keeps every tile. `held` is null, and `error`
+// says why, when the store is not open.
+export type MapTiles = {
+  on: boolean;
+  limit_bytes: number | null;
+  held: { tiles: number; bytes: number } | null;
+  error: string | null;
+};
 
-export async function fetchBasemap(): Promise<Basemap> {
-  const r = await fetch("/api/map_tiles");
-  if (!r.ok) throw new Error(`GET /api/map_tiles → ${r.status}: ${await r.text()}`);
-  return (await r.json()) as Basemap;
+/// A field left out keeps its value; `limit_bytes: null` lifts the limit.
+export type MapTilesChange = { on?: boolean; limit_bytes?: number | null };
+
+async function mapTilesAnswer(r: Response, what: string): Promise<MapTiles> {
+  if (!r.ok) throw new Error(`${what} → ${r.status}: ${await r.text()}`);
+  return (await r.json()) as MapTiles;
 }
 
-export async function putBasemap(on: boolean): Promise<Basemap> {
+export async function fetchMapTiles(): Promise<MapTiles> {
+  return mapTilesAnswer(await fetch("/api/map_tiles"), "GET /api/map_tiles");
+}
+
+export async function putMapTiles(change: MapTilesChange): Promise<MapTiles> {
   const r = await fetch("/api/map_tiles", {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ on }),
+    body: JSON.stringify(change),
   });
-  if (!r.ok) throw new Error(`PUT /api/map_tiles → ${r.status}: ${await r.text()}`);
-  return (await r.json()) as Basemap;
+  return mapTilesAnswer(r, "PUT /api/map_tiles");
+}
+
+/// Deletes every tile the server keeps.
+export async function emptyMapTiles(): Promise<MapTiles> {
+  const r = await fetch("/api/map_tiles/tiles", { method: "DELETE" });
+  return mapTilesAnswer(r, "DELETE /api/map_tiles/tiles");
 }
 
 // Credentials and connection testing, for the Add-a-source wizard.

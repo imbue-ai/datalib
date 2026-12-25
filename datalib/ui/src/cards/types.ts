@@ -173,6 +173,9 @@ export type ViewLibs = {
   packagesView: () => CardRender;
   // config.toml itself, edited directly.
   configView: () => CardRender;
+  // The library's own settings: the places map's OpenStreetMap tiles.
+  // See cards/SettingsCard.ce.vue.
+  settingsView: () => CardRender;
   // The run log: one process's lines — a step's newest attempt, the
   // runner, a launch of the server — or a whole run's, with pickers
   // to move between them. Double-clicking a line opens `logLineView`

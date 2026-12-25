@@ -5,11 +5,13 @@
 //! itself is asserted in the crate's own tests.
 
 use axum::body::Body;
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect};
 use axum::routing::get;
 use axum::Router;
-use datalib_remote_fetch::{fetch, Refusal, RemotePolicy, MAX_BYTES};
+use datalib_remote_fetch::{
+    fetch, fetch_revalidating, Refusal, RemotePolicy, Revalidated, Validators, MAX_BYTES,
+};
 use futures::StreamExt;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really a png";
@@ -19,8 +21,8 @@ const LOCAL: RemotePolicy = RemotePolicy {
 };
 
 /// The sender's server: an image, a page, a redirect to the image, a
-/// redirect chain that never ends, a missing file, and a body too large
-/// to be media.
+/// redirect chain that never ends, a missing file, a body too large
+/// to be media, and an image that answers 304 to its own ETag.
 async fn stand_in_remote() -> String {
     let app = Router::new()
         .route(
@@ -47,7 +49,24 @@ async fn stand_in_remote() -> String {
                     .into_response()
             }),
         )
-        .route("/missing.png", get(|| async { StatusCode::NOT_FOUND }));
+        .route("/missing.png", get(|| async { StatusCode::NOT_FOUND }))
+        .route(
+            "/tagged.png",
+            get(|headers: HeaderMap| async move {
+                let cache = [
+                    (header::CACHE_CONTROL, "max-age=60"),
+                    (header::ETAG, "\"v1\""),
+                ];
+                if headers
+                    .get(header::IF_NONE_MATCH)
+                    .is_some_and(|v| v == "\"v1\"")
+                {
+                    (StatusCode::NOT_MODIFIED, cache).into_response()
+                } else {
+                    (cache, [(header::CONTENT_TYPE, "image/png")], PNG).into_response()
+                }
+            }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -104,4 +123,44 @@ async fn anything_but_media_is_refused() {
             .unwrap(),
         Refusal::TooLarge
     );
+}
+
+/// A copy whose ETag upstream still has comes back as unchanged, with the
+/// headers that say for how long; any other copy gets the bytes again.
+#[tokio::test]
+async fn a_held_etag_upstream_still_has_is_answered_unchanged() {
+    let url = format!("{}/tagged.png", stand_in_remote().await);
+    let Revalidated::Changed(got, cache) =
+        fetch_revalidating(&url, &LOCAL, MAX_BYTES, &Validators::default())
+            .await
+            .unwrap()
+    else {
+        panic!("nothing was held, so the bytes come back");
+    };
+    assert_eq!(got.body, PNG);
+    assert_eq!(cache.etag.as_deref(), Some("\"v1\""));
+    assert_eq!(cache.cache_control.as_deref(), Some("max-age=60"));
+
+    let held = Validators {
+        etag: cache.etag,
+        last_modified: None,
+    };
+    let Revalidated::Unchanged(again) = fetch_revalidating(&url, &LOCAL, MAX_BYTES, &held)
+        .await
+        .unwrap()
+    else {
+        panic!("the held ETag is current");
+    };
+    assert_eq!(again.cache_control.as_deref(), Some("max-age=60"));
+
+    let stale = Validators {
+        etag: Some("\"v0\"".into()),
+        last_modified: None,
+    };
+    assert!(matches!(
+        fetch_revalidating(&url, &LOCAL, MAX_BYTES, &stale)
+            .await
+            .unwrap(),
+        Revalidated::Changed(..)
+    ));
 }
