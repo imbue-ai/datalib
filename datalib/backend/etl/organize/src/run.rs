@@ -24,14 +24,18 @@ use crate::{Function, Source, Table, Units};
 /// types or their order, which a migrated table may declare otherwise.
 type Shapes = BTreeMap<String, BTreeMap<String, i64>>;
 
+/// The most units in the first batch of a function.
+const UNITS_AT_FIRST: usize = 64;
+
 /// Nodes removed at once.
 const SWEPT_AT_ONCE: usize = 5_000;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    /// The most units built at once. A batch that reads more than `bytes`
-    /// makes the next smaller, and one well under it makes it larger. The
-    /// files it is handed are never more than that at once.
+    /// The most units built at once. The first batch of a function is small,
+    /// since its units may each take long; one that reads well under `bytes`
+    /// makes the next larger, and one that reads more makes it smaller. The
+    /// files a batch is handed are never more than that at once.
     pub units: usize,
     pub bytes: usize,
     /// End, as a kill would, once this many are built.
@@ -251,7 +255,7 @@ impl Run<'_> {
             .fetch_one(&mut **lock.acquire().await?.conn())
             .await?;
             observer.owed(owed as usize);
-            let mut at_once = limits.units;
+            let mut at_once = limits.units.min(UNITS_AT_FIRST);
             let mut next = self.take(answers, f, 0, at_once, report).await?;
             while let Some((nth, units)) = next {
                 report.built[position].1 += units.units.len();

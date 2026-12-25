@@ -17,7 +17,9 @@ A [`Source`](src/lib.rs):
   that unit owns. It sees no data but what it asks the reader for: raw
   rows, helper rows, whether the bytes of a file are held and what they
   are, and what a document's nodes add up to. The bytes come last: a batch
-  is handed only so many at once (`Reader::bytes`).
+  is handed only so many at once (`Reader::bytes`). A source whose files
+  stay in the person's own folder asks by path and hash
+  (`Reader::bytes_on_disk`).
 - **`version`**: one number for the source. Bump it when `build` would
   answer differently for the same rows; every unit is built again.
 
@@ -172,6 +174,7 @@ What this rests on, and where each is held:
 | a changed `build` has a new version | **the author** |
 | every setting `build` uses is in `Source::params` | **the author** |
 | bytes once held keep their type and are not lost | the blob store's one writer, which forgets only what no row names; an upgrade that gives held bytes another type (`BlobCas::retype`, for email) has to come with a new version |
+| a file on disk is what its row says | the hash: one that holds other bytes is answered with none, until a sync gives the row the new hash |
 | a table read is one the source lists | refused when read |
 | no function reads a table that is not finished | refused when read |
 | no function asks what a document adds up to before it is finished | refused when a node in it is written |

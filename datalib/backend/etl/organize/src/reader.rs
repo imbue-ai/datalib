@@ -5,10 +5,11 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use anyhow::{bail, Context, Result};
-use datalib_etl::blob_cas::{BlobCas, Described};
+use datalib_etl::blob_cas::{blake3_hex, BlobCas, Described};
 use datalib_etl::doltlite_raw::quote_ident;
 use datalib_etl::run_problems::catching_panics;
 use datalib_etl_render::grid_index::WriteLockGuard;
@@ -50,14 +51,23 @@ struct Question {
 }
 
 type BlobAnswer = oneshot::Sender<Option<Described>>;
-type FileAnswer = oneshot::Sender<Option<Arc<Vec<u8>>>>;
+/// A file's bytes, none where nothing holds them, or why it did not read.
+type FileRead = std::result::Result<Option<Arc<Vec<u8>>>, String>;
+type FileAnswer = oneshot::Sender<FileRead>;
+
+/// Where the bytes with a hash are asked for.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Bytes {
+    InStore(String),
+    OnDisk(PathBuf, String),
+}
 
 /// What a unit has asked and is still to be answered.
 #[derive(Default)]
 struct Asked {
     rows: Vec<Question>,
     blobs: Vec<(String, BlobAnswer)>,
-    files: Vec<(String, FileAnswer)>,
+    files: Vec<(Bytes, FileAnswer)>,
     sums: Vec<(String, oneshot::Sender<DocumentSum>)>,
 }
 
@@ -154,10 +164,24 @@ impl Reader {
     /// names. A batch is handed no more of them at once than its limit, so
     /// ask last: a unit that waits for something else still holds its own.
     pub async fn bytes(&self, blake3: &str) -> Result<Option<Arc<Vec<u8>>>> {
+        self.file(Bytes::InStore(blake3.to_string())).await
+    }
+
+    /// The bytes of the file at `path`, which a row it read says are those
+    /// `blake3` is the hash of; none where the file holds others now, and an
+    /// error where it cannot be read. For a source whose files stay where
+    /// their owner keeps them. Handed out as [`Reader::bytes`] are.
+    pub async fn bytes_on_disk(&self, path: &Path, blake3: &str) -> Result<Option<Arc<Vec<u8>>>> {
+        let file = Bytes::OnDisk(path.to_path_buf(), blake3.to_string());
+        self.file(file).await
+    }
+
+    async fn file(&self, file: Bytes) -> Result<Option<Arc<Vec<u8>>>> {
         let (answer, answered) = oneshot::channel();
-        let asked = (blake3.to_string(), answer);
-        self.asked().files.push(asked);
-        answered.await.context("the batch ended before it answered")
+        self.asked().files.push((file, answer));
+        let read = answered.await;
+        let read = read.context("the batch ended before it answered")?;
+        read.map_err(anyhow::Error::msg)
     }
 
     fn ask_blob(&self, blake3: &str) -> oneshot::Receiver<Option<Described>> {
@@ -403,7 +427,7 @@ impl Known {
 
 /// A file a unit waits for.
 struct Wanted {
-    hash: String,
+    file: Bytes,
     size: usize,
     answer: FileAnswer,
 }
@@ -724,10 +748,14 @@ impl<'a> Answers<'a> {
         Ok(())
     }
 
-    /// How long each file is; whoever asked for one that is not held is
-    /// told so.
-    async fn sizes_of(&mut self, asked: Vec<(String, FileAnswer)>) -> Result<Vec<Wanted>> {
-        let hashes: BTreeSet<&str> = asked.iter().map(|(hash, _)| hash.as_str()).collect();
+    /// How long each file is; whoever asked for one that is not held, or
+    /// that is not to be read, is told so.
+    async fn sizes_of(&mut self, asked: Vec<(Bytes, FileAnswer)>) -> Result<Vec<Wanted>> {
+        let in_store = asked.iter().filter_map(|(file, _)| match file {
+            Bytes::InStore(hash) => Some(hash.as_str()),
+            Bytes::OnDisk(..) => None,
+        });
+        let hashes: BTreeSet<&str> = in_store.collect();
         let held = match self.blobs {
             Some(blobs) if !hashes.is_empty() => {
                 self.statements += 1;
@@ -736,14 +764,18 @@ impl<'a> Answers<'a> {
             _ => HashMap::new(),
         };
         let mut wanted = Vec::new();
-        for (hash, answer) in asked {
-            match held.get(&hash) {
-                Some(blob) => wanted.push(Wanted {
-                    size: blob.byte_len as usize,
-                    hash,
-                    answer,
-                }),
-                None => drop(answer.send(None)),
+        for (file, answer) in asked {
+            let size = match &file {
+                Bytes::InStore(hash) => Ok(held.get(hash).map(|blob| blob.byte_len as usize)),
+                Bytes::OnDisk(path, _) => match std::fs::metadata(path) {
+                    Ok(of) => Ok(Some(of.len() as usize)),
+                    Err(e) => Err(format!("read {}: {e}", path.display())),
+                },
+            };
+            match size {
+                Ok(Some(size)) => wanted.push(Wanted { file, size, answer }),
+                Ok(None) => drop(answer.send(Ok(None))),
+                Err(why) => drop(answer.send(Err(why))),
             }
         }
         Ok(wanted)
@@ -752,28 +784,44 @@ impl<'a> Answers<'a> {
     /// Hand out as many of `wanted` as may be held at once, and give back
     /// the rest.
     async fn answer_files(&mut self, mut wanted: Vec<Wanted>) -> Result<Vec<Wanted>> {
-        let Some(blobs) = self.blobs.filter(|_| !wanted.is_empty()) else {
+        if wanted.is_empty() {
             return Ok(wanted);
-        };
-        let (mut now, mut size): (BTreeSet<&str>, usize) = (BTreeSet::new(), 0);
+        }
+        let (mut now, mut size): (BTreeSet<&Bytes>, usize) = (BTreeSet::new(), 0);
         for w in &wanted {
-            if now.contains(w.hash.as_str()) {
+            if now.contains(&w.file) {
                 continue;
             }
             if !now.is_empty() && size + w.size > self.files_at_once {
                 break;
             }
             size += w.size;
-            now.insert(&w.hash);
+            now.insert(&w.file);
         }
-        self.statements += 1;
-        let files = blobs.bytes_of(&Vec::from_iter(now)).await?;
-        let files: HashMap<String, Arc<Vec<u8>>> =
-            files.into_iter().map(|(h, b)| (h, Arc::new(b))).collect();
-        let answered = |w: &mut Wanted| files.contains_key(&w.hash);
-        let later = wanted.extract_if(.., |w| !answered(w)).collect();
+        self.bytes += size;
+        let mut files: HashMap<Bytes, FileRead> = HashMap::new();
+        let mut in_store: Vec<&str> = Vec::new();
+        let mut on_disk: Vec<(&PathBuf, &str)> = Vec::new();
+        for file in now {
+            match file {
+                Bytes::InStore(hash) => in_store.push(hash),
+                Bytes::OnDisk(path, hash) => on_disk.push((path, hash)),
+            }
+        }
+        if let Some(blobs) = self.blobs.filter(|_| !in_store.is_empty()) {
+            self.statements += 1;
+            let held = blobs.bytes_of(&in_store).await?;
+            let held = held.into_iter();
+            files.extend(held.map(|(h, b)| (Bytes::InStore(h), Ok(Some(Arc::new(b))))));
+        }
+        files.par_extend(on_disk.into_par_iter().map(|(path, hash)| {
+            let file = Bytes::OnDisk(path.clone(), hash.to_string());
+            (file, read_if_it_is(path, hash))
+        }));
+        let later = wanted.extract_if(.., |w| !files.contains_key(&w.file));
+        let later = later.collect();
         for w in wanted {
-            let _ = w.answer.send(files.get(&w.hash).cloned());
+            let _ = w.answer.send(files[&w.file].clone());
         }
         Ok(later)
     }
@@ -813,6 +861,12 @@ impl<'a> Answers<'a> {
         self.indexes.insert((table.name, column), clause.clone());
         Ok(clause)
     }
+}
+
+/// What the file at `path` holds, if that is what `blake3` is the hash of.
+fn read_if_it_is(path: &Path, blake3: &str) -> FileRead {
+    let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    Ok((blake3_hex(&bytes) == blake3).then(|| Arc::new(bytes)))
 }
 
 /// The `INDEXED BY` for a read of `table` by `column`, empty where that
