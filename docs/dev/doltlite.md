@@ -872,11 +872,12 @@ Creating and dropping a table in one open still appends chunks, though
 - **Doltlite does not compress chunks** (dolthub/doltlite#655, open).
 - **A store's file can be up to 1 MiB larger than what it holds, and
   shrink while it gains rows.** After two small commits in a row (each
-  under 128 KB) that grow the file, doltlite writes zeros out to 1 MiB
-  past the commit's start, so the commits after it overwrite blocks
-  instead of growing the file. A writer's close gives the zeros back:
-  four small commits read 1,050,662 bytes open and 8,671 closed, and a
-  later writer's close gives back what an earlier one left (0.51.13).
+  under 192 KB) that grow the file, doltlite writes zeros out to 1 MiB
+  past the commit's end, rounded down to 4 KiB, so the commits after it
+  overwrite blocks instead of growing the file. A writer's close gives
+  the zeros back: four small commits read 1,048,576 bytes open and 8,463
+  closed, and a later writer's close gives back what an earlier one left
+  (0.51.20).
   The close skips it, silently, when another process holds the file's
   lock or the handle has reloaded the file since its last commit
   (`csTrimZeroTail` in the amalgamation; read there, not measured). So

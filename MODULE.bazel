@@ -59,7 +59,7 @@ bazel_dep(name = "platforms", version = "1.1.0")
 # what the root module can *see*, not what the build uses.
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 
-# doltlite v0.51.19: the amalgamation, a single-file `doltlite.c` with the
+# doltlite v0.51.20: the amalgamation, a single-file `doltlite.c` with the
 # SQLite core, the prolly-tree engine and the `dolt_*` SQL surface, built
 # by `//third-party/doltlite:sqlite3` into every binary.
 #
@@ -68,9 +68,9 @@ bazel_dep(name = "bazel_skylib", version = "1.9.2")
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 http_archive(
     name = "doltlite_amalgamation",
-    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.19/doltlite-amalgamation-0.51.19.zip"],
-    sha256 = "a586ee8a28c466f1b2357f4576acb255a36845cbc70f17826113a354827705c8",
-    strip_prefix = "doltlite-amalgamation-0.51.19",
+    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.20/doltlite-amalgamation-0.51.20.zip"],
+    sha256 = "dcdfbf628765dbfcd8cf4158ecf847d85298bffc98318beef083591c155d5cb3",
+    strip_prefix = "doltlite-amalgamation-0.51.20",
     build_file = "//third-party/doltlite:amalgamation.BUILD",
 )
 
@@ -169,9 +169,9 @@ http_archive(
 # `//tools:version_pins_test` fails if the two pins drift.
 http_archive(
     name = "doltlite_autoconf",
-    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.19/doltlite-autoconf-0.51.19.tar.gz"],
-    sha256 = "e4eff0d832338d3d5243927cebe679b286207cac00aab9eb270127dc39e112f9",
-    strip_prefix = "doltlite-autoconf-0.51.19",
+    urls = ["https://github.com/dolthub/doltlite/releases/download/v0.51.20/doltlite-autoconf-0.51.20.tar.gz"],
+    sha256 = "9131e383334f77826360ee1d13754e67bb1bb849c12d5e66ba5b31782dfd54a7",
+    strip_prefix = "doltlite-autoconf-0.51.20",
     build_file = "//third-party/doltlite:autoconf.BUILD",
 )
 

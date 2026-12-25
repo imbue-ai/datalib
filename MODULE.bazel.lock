@@ -9212,10 +9212,10 @@
         "https://files.pythonhosted.org/packages/39/a4/5180d9afc57e8fca05601dd652bdff19604c218814037fe90ffc7625a50a/docutils-0.23.tar.gz": "sha256:746f5060322511280a1e50eb76846ed6bf2342984b2ac04dc42caa1a8d78799e"
       },
       "doltlite@https://pypi.org/simple": {
-        "https://files.pythonhosted.org/packages/21/d9/cee4b1fce896dab8f06a4138ca2db80523ffdd799d5cb9b5ea295ae4fae2/doltlite-0.51.19-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl": "sha256:54c178ca9b0c43d1c8c00e668571fc35d4d4c4bbf8140281cc2e1741d755460a",
-        "https://files.pythonhosted.org/packages/4f/13/a56138c02e4a98cfa38479dbab5dd08e05bc54ec7bd600c96f8b44317cd7/doltlite-0.51.19-py3-none-macosx_11_0_arm64.whl": "sha256:cd150d0dae78c4e61d1b34cba26635df365bb9f8619b7d52c5b3ec6a2f153b7e",
-        "https://files.pythonhosted.org/packages/cd/7b/bc433bc16f8a1010de6e5b76b8bd6baaaf5dbff2c0ce12ca8e1fa5cdb4ef/doltlite-0.51.19.tar.gz": "sha256:4df0f0771b7d6f671329a76bf941287b9511871d31a805c253c5a31f6dc35f68",
-        "https://files.pythonhosted.org/packages/ef/e5/790d28aa38d82d92d4732d17836bfaa67d9bf6d6cbeb6cba8b8f63f6b8f5/doltlite-0.51.19-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": "sha256:8acc6c851a5d794ad1c80f582eeb00afacde7ece203fe4efbfe74a70ace72019"
+        "https://files.pythonhosted.org/packages/13/a4/d175d563e227b6c3ca99d71fd4ed59c5f6918fdaf0b22412be9a2c617deb/doltlite-0.51.20-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl": "sha256:965869c37d4ff99947d5b926e401afce30780d8642e9225c895fe203dcfe8328",
+        "https://files.pythonhosted.org/packages/29/b1/378f95b81e4f41da442d1638299c29002cb3adc4ad4f0d67aba617dd0fe8/doltlite-0.51.20-py3-none-macosx_11_0_arm64.whl": "sha256:b7e913122eaf95f01075b915290bb2678ae330a0c46f3bef7caa6e64e7462b28",
+        "https://files.pythonhosted.org/packages/e5/23/f90e6c2f1d8d69039701e503c593346a65c16d324ee8c20e0c69000d212a/doltlite-0.51.20-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": "sha256:03d36b0b9e0454bea203bd11f1e62986123adb4dfdeacd87396c03b2d6bde872",
+        "https://files.pythonhosted.org/packages/ff/be/4d124957618912b7f92c86d9812557c8279f771fcfcf18d57a451e899808/doltlite-0.51.20.tar.gz": "sha256:69ff2316d3ff2b79573ea563e753f3227a64eb49f874b668c5899eb7063e1904"
       },
       "fact_version": "v3",
       "id@https://pypi.org/simple": {

@@ -2087,7 +2087,7 @@ mod gc {
         let mut w = s.rw().await;
         small_commits(&mut w, 4).await;
         let open = s.size();
-        assert!(open > MIB, "four small commits left {open} bytes");
+        assert!(open >= MIB, "four small commits left {open} bytes");
         w.close().await.expect("close");
         let closed = s.size();
         assert!(
@@ -2099,7 +2099,7 @@ mod gc {
         ok(&mut w, "INSERT INTO t VALUES (100, 'one more')").await;
         commit(&mut w, "one more").await;
         assert!(
-            s.size() > MIB,
+            s.size() >= MIB,
             "a reopened store's next small commit did not zero-fill: {} bytes",
             s.size()
         );
