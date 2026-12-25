@@ -204,3 +204,16 @@ async fn a_folder_that_moves_changes_no_page() {
     world.after(&[&root("/drydock")]).await;
     assert_eq!(page(&world, LOG), before);
 }
+
+/// A picture that moves to another name is no longer where the notes that
+/// showed it look, though the raw store may keep it in the same row.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_that_moves_changes_the_notes_that_showed_it() {
+    let world = world().await;
+    let shows = note(LOG, "# Spot\n\n![[spot.png]]\n");
+    world.after(&[&shows, &picture("spot.png", "cat")]).await;
+    let shown = page(&world, LOG);
+    let moves = "UPDATE markdown_attachments SET name = name || '~'";
+    world.after(&[moves]).await;
+    assert_ne!(page(&world, LOG), shown);
+}

@@ -299,23 +299,17 @@ pub(crate) async fn diff(
     (from, to): (&str, &str),
 ) -> Result<usize> {
     let held = |c: &&Column| !lacks.column(table.name, c.name);
-    let moved: Vec<String> = table
-        .columns
-        .iter()
-        .filter(held)
+    // The column its rows are found by may not be the raw table's own key, so
+    // it can change in a row that stays.
+    let columns = table.columns.iter().filter(held).map(|c| c.name);
+    let moved: Vec<String> = std::iter::once(table.key)
+        .chain(columns)
         .map(|c| {
-            format!(
-                "{} IS NOT {}",
-                table.sql(c.name, "from_"),
-                table.sql(c.name, "to_")
-            )
+            let (from, to) = (table.sql(c, "from_"), table.sql(c, "to_"));
+            format!("{from} IS NOT {to}")
         })
         .collect();
-    let moved = if moved.is_empty() {
-        "0".to_string()
-    } else {
-        moved.join(" OR ")
-    };
+    let moved = moved.join(" OR ");
     // Only a column that can name a unit is needed, and a payload is large:
     // one is compared in the store and never sent.
     let small = |side: &str| {
