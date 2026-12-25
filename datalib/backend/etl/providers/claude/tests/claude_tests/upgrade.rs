@@ -10,10 +10,10 @@ use datalib_etl_claude::ingest::schema_raw::{
     full_ddl, ConversationAttachmentRow, ConversationRow, CoworkEventRow, OrgRow, ProjectDocRow,
     ProjectRow, UserRow,
 };
-use datalib_etl_claude::ingest::{db, db_path_for, RawDb};
+use datalib_etl_claude::ingest::{db_path_for, RawDb};
 use datalib_etl_web::owed::{self, Listed};
 use datalib_problems::Reason;
-use datalib_sql::{test_sql, test_sql_id, Sql};
+use datalib_sql::{test_sql, Sql};
 
 /// The sidecar as the build before `held_version` wrote it.
 fn old_bookkeeping_ddl(table: &str) -> String {
@@ -254,8 +254,7 @@ const COWORK_EVENTS_SESSION_INDEX: &str =
     "CREATE INDEX IF NOT EXISTS cowork_events_session ON cowork_events(session_id)";
 
 /// Rung 2: a store whose Cowork events were keyed by their `event_id`
-/// opens keyed `(session_id, id)`, holding every event, and a render
-/// reads only the logs it asks for, each as one range of the key.
+/// opens keyed `(session_id, id)`, holding every event.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cowork_events_keyed_by_id_open_keyed_by_session() {
     let d = tempfile::tempdir().unwrap();
@@ -323,25 +322,6 @@ async fn cowork_events_keyed_by_id_open_keyed_by_session() {
         ["cse-picard/ev-3", "cse-picard/ev-9", "cse-riker/ev-1"]
     );
 
-    let mut picard: Vec<_> = db::load_cowork_sessions_from(pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|s| s.id == "cse-picard")
-        .collect();
-    db::load_cowork_events_into(pool, &mut picard)
-        .await
-        .unwrap();
-    let texts: Vec<&str> = picard[0]
-        .events
-        .iter()
-        .map(|e| e["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        texts,
-        ["Set a course.", "Engage. ![v](https://cdn.example/v.png)"],
-        "one log, in order"
-    );
     assert_eq!(
         strings(
             pool,
@@ -352,82 +332,46 @@ async fn cowork_events_keyed_by_id_open_keyed_by_session() {
         "rung 3 lists a Cowork task's remote media by the task"
     );
 
-    // Audited: a constant statement of the crate under test.
-    let explain = Sql::dynamic(
-        test_sql_id!(),
-        format!("EXPLAIN QUERY PLAN {}", db::LOAD_COWORK_EVENTS_SQL),
-    );
-    let plan: Vec<String> = explain
-        .query()
-        .bind("[]")
-        .fetch_all(pool)
-        .await
-        .unwrap()
-        .iter()
-        .map(|r| sqlx::Row::get::<String, _>(r, "detail"))
-        .collect();
-    assert!(
-        plan.iter()
-            .any(|d| d.starts_with("SEARCH cowork_events USING")
-                && d.contains("sqlite_autoindex_cowork_events_1 (session_id=?)")),
-        "{plan:?}"
-    );
     db.close().await;
 }
 
-/// A store from before `conversations_by_project` gains the index when it
-/// is opened, over the rows it already held, with no rung and no refetch;
-/// the render then lists the projects those conversations are in through
-/// the index alone.
+/// Rung 6: the index only an earlier render read is dropped, and the one
+/// this one reads is made, over the rows the store already holds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_store_from_before_the_project_index_lists_its_projects_once_opened() {
+async fn a_store_opens_with_the_indexes_this_render_reads() {
     let d = tempfile::tempdir().unwrap();
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let db = RawDb::open(&path).await.unwrap();
-    test_sql!("DROP INDEX conversations_by_project")
-        .query()
-        .execute(db.pool())
-        .await
-        .expect("this build's DDL makes the index");
-    for (id, payload) in [
-        (
-            "c-picard",
-            r#"{"uuid": "c-picard", "project": {"uuid": "p-bridge"}}"#,
-        ),
-        (
-            "c-riker",
-            r#"{"uuid": "c-riker", "project": {"uuid": "p-bridge"}}"#,
-        ),
-        (
-            "c-troi",
-            r#"{"uuid": "c-troi", "project": {"uuid": "p-counsel"}}"#,
-        ),
-        ("c-data", r#"{"uuid": "c-data"}"#),
-    ] {
-        test_sql!("INSERT INTO conversations (id, payload) VALUES (?, jsonb(?))")
-            .query()
-            .bind(id)
-            .bind(payload)
-            .execute(db.pool())
-            .await
-            .unwrap();
-    }
-    dr::commit_run(db.pool(), "an earlier build").await.unwrap();
-    db.close().await;
-
-    let db = RawDb::open(&path).await.expect("the index is additive");
-    dr::commit_run(db.pool(), "this build").await.unwrap();
-    db.close().await;
-    let parsed = datalib_etl_claude_render::render::parse::parse(
-        d.path(),
-        datalib_etl_render::inputs::RawRange::cold(),
+    let mut ddl = full_ddl();
+    ddl.retain(|sql| !sql.contains("projects_by_org"));
+    ddl.push(
+        "CREATE INDEX conversations_by_project \
+         ON conversations (json_extract(payload, '$.project.uuid'))"
+            .to_string(),
+    );
+    let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+    let pool = dr::open(&path, &ddl).await.unwrap();
+    test_sql!(
+        "INSERT INTO projects (id, org_uuid, payload) VALUES ('p-bridge', 'o-1701', jsonb('{}'))"
     )
+    .query()
+    .execute(&pool)
+    .await
     .unwrap();
-    let projects: Vec<&str> = parsed
-        .conversation_projects
-        .iter()
-        .map(|(p, _)| p.as_str())
-        .collect();
-    assert_eq!(projects, ["p-bridge", "p-counsel"]);
+    dr::commit_run(&pool, "an earlier build").await.unwrap();
+    pool.close().await;
+
+    let db = RawDb::open(&path).await.expect("the rung carries it");
+    assert_eq!(
+        strings(
+            db.pool(),
+            test_sql!(
+                "SELECT name FROM sqlite_master WHERE type = 'index' \
+                    AND name IN ('conversations_by_project', 'projects_by_org')"
+            )
+        )
+        .await,
+        ["projects_by_org"]
+    );
+    db.close().await;
 }

@@ -96,16 +96,13 @@ pub struct ProjectDocRow {
 pub const PROJECT_DOCS_LISTINGS_DDL: &str =
     "CREATE TABLE IF NOT EXISTS project_docs_listings (id TEXT PRIMARY KEY)";
 
+/// The projects of an org, by which the render names the orgs there are.
+pub const PROJECTS_BY_ORG_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS projects_by_org ON projects(org_uuid)";
+
 pub const CONVERSATIONS_BY_ORG: &str = "conversations_org";
 pub const CONVERSATIONS_ORG_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_org ON conversations(org_uuid)";
-
-/// The project each conversation is in, read off its payload: the render
-/// lists them by seeks over this index alone (docs/dev/doltlite.md, "An
-/// expression index over a payload field").
-pub const CONVERSATIONS_BY_PROJECT_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS conversations_by_project \
-     ON conversations (json_extract(payload, '$.project.uuid'))";
 
 /// `cowork_sessions` — one row per Cowork task run in the cloud, keyed
 /// by its `cse_…` id: the session as `/v1/code/sessions` lists it. Held
@@ -193,6 +190,11 @@ pub const LADDER: &[Migration] = &[
         name: "a project's docs listing is aged by its sidecar; cowork events keep no sidecar",
         apply: |conn| Box::pin(dr::run_statements(conn, &RUNG_5)),
     },
+    Migration {
+        version: 6,
+        name: "the index of conversations by project is dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &RUNG_6)),
+    },
 ];
 
 /// Rung 5. A project's docs listing is held by its
@@ -210,6 +212,11 @@ const RUNG_5: [dr::Statement; 2] = [
         sql: "DROP TABLE IF EXISTS cowork_events_bookkeeping",
     },
 ];
+
+const RUNG_6: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping conversations_by_project",
+    sql: "DROP INDEX IF EXISTS conversations_by_project",
+}];
 
 /// Rung 4.
 const UNREAD_INDEXES: [dr::Statement; 3] = [
@@ -397,11 +404,11 @@ pub fn full_ddl() -> Vec<String> {
         UserRow::ddl(),
         OrgRow::ddl(),
         ProjectRow::ddl(),
+        PROJECTS_BY_ORG_INDEX_DDL.to_string(),
         ProjectDocRow::ddl(),
         PROJECT_DOCS_LISTINGS_DDL.to_string(),
         ConversationRow::ddl(),
         CONVERSATIONS_ORG_INDEX_DDL.to_string(),
-        CONVERSATIONS_BY_PROJECT_INDEX_DDL.to_string(),
         CoworkSessionRow::ddl(),
         COWORK_SESSIONS_BY_ORG_INDEX_DDL.to_string(),
         CoworkEventRow::ddl(),

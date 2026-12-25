@@ -22,9 +22,8 @@ async fn claude_synth_playback_extract_roundtrip() {
     let out_db = d.path().join("out_snapshot.doltlite_db");
     fs::create_dir_all(&api).unwrap();
 
-    // Pre-normalized conversation: account set, _source set, no chat_messages
-    // so normalize is a no-op. The synth serves these back directly, so
-    // when download refetches them via playback, we get the same body.
+    // The synth serves these back as they are, so a download that fetches
+    // them via playback gets the same body.
     let convs = json!([
         {
             "uuid": "c1",
@@ -33,7 +32,6 @@ async fn claude_synth_playback_extract_roundtrip() {
             "organization_uuid": "org-a",
             "account": {"uuid": "acct-1"},
             "chat_messages": [],
-            "_source": {"via": "claude.ai/api", "org_uuid": "org-a"},
         },
         {
             "uuid": "c2",
@@ -42,7 +40,6 @@ async fn claude_synth_playback_extract_roundtrip() {
             "organization_uuid": "org-b",
             "account": {"uuid": "acct-1"},
             "chat_messages": [],
-            "_source": {"via": "claude.ai/api", "org_uuid": "org-b"},
         },
     ]);
     fs::write(

@@ -127,8 +127,8 @@
     ]
   },
   "claude": {
-    "schema_hash": "ac2308a11a698422caea9b392fb661a4cd7c321eb751f54d80f620bc3217f42b",
-    "schema_version": 5,
+    "schema_hash": "e1d9b2ea79233b7eeb426c4d5fb20f91e9aa327f868c58e9c1865057efbe0911",
+    "schema_version": 6,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE claude_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
@@ -141,7 +141,6 @@
       "CREATE INDEX claude_remote_media_by_owner_id ON claude_remote_media(owner_id)",
       "CREATE TABLE conversations( id TEXT PRIMARY KEY, payload BLOB NULL, org_uuid TEXT NULL, org_name TEXT NULL, name TEXT NULL, updated_at TEXT NULL)",
       "CREATE TABLE conversations_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
-      "CREATE INDEX conversations_by_project ON conversations(json_extract(payload, '$.project.uuid'))",
       "CREATE INDEX conversations_org ON conversations(org_uuid)",
       "CREATE TABLE cowork_events( id TEXT NOT NULL, payload BLOB NULL, session_id TEXT NOT NULL, sequence_num INTEGER NULL, PRIMARY KEY(session_id, id))",
       "CREATE UNIQUE INDEX cowork_events_by_id ON cowork_events(id)",
@@ -158,6 +157,7 @@
       "CREATE TABLE project_docs_listings_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE projects( id TEXT PRIMARY KEY, payload BLOB NULL, org_uuid TEXT NULL, org_name TEXT NULL, name TEXT NULL, updated_at TEXT NULL)",
       "CREATE TABLE projects_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX projects_by_org ON projects(org_uuid)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
       "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))",
       "CREATE TABLE users( id TEXT PRIMARY KEY, payload BLOB NULL, email TEXT NULL, full_name TEXT NULL)",
