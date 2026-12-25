@@ -69,6 +69,9 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
                 source_id, None, &args.raw,
             )?,
         ),
+        "lightroom" => Box::new(datalib_etl_lightroom_render::organize::Lightroom::of_store(
+            source_id, None, None, &args.raw,
+        )?),
         "calendar" => Box::new(datalib_etl_calendar_render::organize::Calendars { source_id }),
         "beeper" => Box::new(datalib_etl_beeper_render::organize::Beeper {
             source_id,
