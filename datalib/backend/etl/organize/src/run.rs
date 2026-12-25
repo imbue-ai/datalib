@@ -20,9 +20,9 @@ use crate::store::{self, Watch};
 use crate::table::Lacks;
 use crate::{Function, Source, Table, Units};
 
-/// Of each raw table, its columns, each with its type and its place in the
-/// key.
-type Shapes = BTreeMap<String, BTreeMap<String, (String, i64)>>;
+/// Of each raw table, its columns, each with its place in the key. Not their
+/// types or their order, which a migrated table may declare otherwise.
+type Shapes = BTreeMap<String, BTreeMap<String, i64>>;
 
 /// Nodes removed at once.
 const SWEPT_AT_ONCE: usize = 5_000;
@@ -494,23 +494,21 @@ impl Run<'_> {
     }
 
     /// The columns of each raw table the store has, and which tables and
-    /// columns it is without. Never the `CREATE` statement: a migrated table's is worded otherwise.
+    /// columns it is without.
     async fn raw_shapes(&self) -> Result<(Shapes, Lacks)> {
         let raw = self.source.raw();
         let names: Vec<&str> = raw.iter().map(|t| t.name).collect();
-        let found: Vec<(String, String, String, i64)> = sql!(
+        let found: Vec<(String, String, i64)> = sql!(
             "etl.organize.list_raw_columns",
-            "SELECT t.value, c.name, c.type, c.pk \
-               FROM json_each(?) t, pragma_table_info(t.value) c"
+            "SELECT t.value, c.name, c.pk FROM json_each(?) t, pragma_table_info(t.value) c"
         )
         .query_as()
         .bind(serde_json::to_string(&names)?)
         .fetch_all(self.raw.pool())
         .await?;
         let mut shapes = Shapes::new();
-        for (table, column, kind, in_key) in found {
-            let columns = shapes.entry(table).or_default();
-            columns.insert(column, (kind, in_key));
+        for (table, column, in_key) in found {
+            shapes.entry(table).or_default().insert(column, in_key);
         }
         let optional: Vec<&str> = self.source.optional().iter().map(|t| t.name).collect();
         // One the download has never filled has none of them, and holds nothing.

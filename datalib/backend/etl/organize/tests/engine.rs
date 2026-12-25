@@ -1262,22 +1262,24 @@ async fn a_reshaped_table_is_read_again_whole() {
     world.check(&SHIP, &wider, "reshaped").await;
 }
 
-/// A migration may leave a table's declaration worded otherwise, and its
-/// columns in another order, than a new store's.
+/// A migration may leave a table's columns in another order, and of other
+/// types, than a new store's. A row that changed with them is still seen.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_table_declared_in_other_words_is_the_same_table() {
     let world = World::new().await;
     world.go(START).await;
     let reworded = world
         .commit(&[
-            "CREATE TABLE anew (kind TEXT, seen TEXT, name TEXT, id TEXT PRIMARY KEY)",
+            "CREATE TABLE anew (kind BLOB, seen TEXT, name TEXT, id TEXT PRIMARY KEY)",
             "INSERT INTO anew (id, name, kind, seen) SELECT id, name, kind, seen FROM chats",
             "DROP TABLE chats",
             "ALTER TABLE anew RENAME TO chats",
+            "UPDATE chats SET name = 'Ready room' WHERE id = 'c1'",
         ])
         .await;
     let ran = world.to(&SHIP, &reworded, small()).await;
-    assert!(ran.units() < 11, "{:?}", ran.built);
+    let built = [("message", 0), ("chat", 1), ("tag", 0), ("name", 1)];
+    assert_eq!(ran.built, built);
     world.check(&SHIP, &reworded, "reworded").await;
 }
 
