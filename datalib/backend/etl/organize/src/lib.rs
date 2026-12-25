@@ -70,8 +70,10 @@ impl Output {
     }
 }
 
-/// How many places a function's units may come from.
-const MOST_PLACES: usize = 8;
+/// The most places the units of one function come from: a source of many
+/// kinds of record that go the same way, as a Google Takeout is, has a table
+/// for each.
+const MOST_PLACES: usize = 12;
 
 /// One step of sorting a source: what it is run once for, and the table it
 /// alone writes, for the functions after it to read.
@@ -85,26 +87,23 @@ pub struct Function {
 
 impl Function {
     pub const fn new(name: &'static str, units: Units) -> Self {
-        Function {
+        let none = Function {
             name,
             units: [None; MOST_PLACES],
             writes: None,
-        }
-        .and(units)
+        };
+        none.and(units)
     }
 
     /// Run once for each of these too.
-    pub const fn and(self, units: Units) -> Self {
-        let mut places = self.units;
-        let mut free = 0;
-        while places[free].is_some() {
-            free += 1;
+    pub const fn and(mut self, units: Units) -> Self {
+        let mut at = 0;
+        while self.units[at].is_some() {
+            at += 1;
+            assert!(at < MOST_PLACES, "units from too many places");
         }
-        places[free] = Some(units);
-        Function {
-            units: places,
-            ..self
-        }
+        self.units[at] = Some(units);
+        self
     }
 
     pub const fn writes(self, table: &'static Table) -> Self {

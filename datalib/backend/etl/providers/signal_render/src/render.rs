@@ -156,6 +156,7 @@ pub fn card(source_id: &str, r: &Recipient) -> Option<ContactDoc> {
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
+        inputs: Vec::new(),
         problems: Vec::new(),
     })
 }

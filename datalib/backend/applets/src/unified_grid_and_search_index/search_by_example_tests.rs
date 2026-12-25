@@ -5,7 +5,7 @@
 //! says the rules in prose. Each row's id is a readable name where a
 //! provider would mint a uuid.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
@@ -435,7 +435,7 @@ async fn found(s: &Index, q: &str, part: Option<Part>) -> Vec<String> {
 /// How rows are filed, and which queries find them: the rules of
 /// `terms_keys.rs` and the grid's column keys, each shown on one row of
 /// a small cast.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn how_rows_are_filed_and_which_searches_find_them() {
     let tmp = tempfile::tempdir().unwrap();
     let supplied = render_cast(tmp.path()).await;
@@ -732,7 +732,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
 }
 
 /// A result's link is its own node's name, a message's as a page's.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_row_links_to_its_own_node() {
     let tmp = tempfile::tempdir().unwrap();
     render_cast(tmp.path()).await;
@@ -829,7 +829,7 @@ fn one_number_in_every_source() -> Vec<RenderedDocument> {
 
 /// However a number is written, by a source or in the search box, it is
 /// one number: `from:`, `to:` and `with:` find the same rows.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_number_is_found_however_it_is_written() {
     let tmp = tempfile::tempdir().unwrap();
     index(tmp.path(), &one_number_in_every_source()).await;

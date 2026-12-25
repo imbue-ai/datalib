@@ -401,6 +401,7 @@ pub fn card(
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
+        inputs: Vec::new(),
         problems: Vec::new(),
     })
 }
