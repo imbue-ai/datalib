@@ -433,6 +433,11 @@ CONTACTS_DIFF_GROUP = "tng_contacts-diff"
 SLACK_DIFF_GROUP = "slack-diff"
 DIFF_GROUPS = (CONTACTS_DIFF_GROUP, SLACK_DIFF_GROUP)
 
+# The functions, by source type, that go over the lines of an agent's
+# transcript, many of which say nothing a page shows: a count of tokens, a
+# hook that had no output.
+LINE_FUNCTIONS = {("claude_code", "record"), ("codex", "line")}
+
 EXPECTED_PROVIDERS = frozenset(
     {
         # File-backed, from two Pros' data folders; one page of plots.
@@ -1128,7 +1133,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         """Each render unit that recorded what it read but emitted no
         document and no node in any source of its type, as `type|unit`.
         A diff group's unit for a document that did not change emits
-        nothing by design, so the diff groups are left out."""
+        nothing by design, so the diff groups are left out, and so are the
+        lines of `LINE_FUNCTIONS`."""
         config = tomllib.loads((self.workspace / "dag.toml").read_text())
         types = {g["id"]: g["type"] for g in config["groups"] if "type" in g}
         emitted: dict[tuple[str, str], bool] = {}
@@ -1164,6 +1170,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
             ):
                 unit, did = line.rsplit("|", 1)
                 key = (types[source], unit)
+                if organized and (key[0], unit.split(" ")[0]) in LINE_FUNCTIONS:
+                    continue
                 emitted[key] = emitted.get(key, False) or did == "1"
         self.assertNotEqual(emitted, {}, "the render stores recorded no render unit")
         return sorted(f"{t}|{u}" for (t, u), did in emitted.items() if not did)

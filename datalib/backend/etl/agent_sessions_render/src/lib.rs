@@ -1,49 +1,22 @@
 //! What the agent-session render crates (claude_code, codex) share: a
-//! transcript as a whole (`organize`), the paged read of the store
-//! (`paged`), the item a transcript line becomes, the folded block a run
-//! of tool traffic becomes, and the text helpers both read their JSON with.
+//! transcript as a whole (`organize`), the item a transcript line becomes,
+//! the folded block a run of tool traffic becomes, and the text helpers
+//! both read their JSON with.
 
 pub mod kinds;
 pub mod organize;
-mod paged;
-
-pub use paged::{render_paged, titles, PagedOutcome, ReadClock, SessionRender};
 
 use datalib_etl::blob_cas::extension_for_content_type;
 use datalib_etl_agent_sessions::blobs::RecordBlobRow;
 use datalib_etl_chat_common::normalize::json_pretty_sorted;
-use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
     AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChatItem,
 };
 use datalib_etl_render::blocks::{self, Block};
-use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_id::Identity;
-use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::kinds::Kind;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
-
-/// The `render_unit_query` of an agent-session render's diff scan: the
-/// transcripts the diff since `?1` touched, by `transcripts.id`, over
-/// the three tables every agent-session raw store keeps. An edge in
-/// `record_blobs` that changed re-renders its transcript too.
-pub const TRANSCRIPT_RENDER_UNITS_SQL: &str = "
-    SELECT DISTINCT render_unit FROM (
-        SELECT coalesce(to_transcript_id, from_transcript_id) AS render_unit
-          FROM dolt_diff_records
-         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
-        UNION
-        SELECT coalesce(to_id, from_id)
-          FROM dolt_diff_transcripts
-         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
-        UNION
-        SELECT coalesce(to_owner_id, from_owner_id)
-          FROM dolt_diff_record_blobs
-         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
-    )
-    WHERE render_unit IS NOT NULL
-";
 
 /// `it`, with `images` attached: each a `(ref, media type)` the download
 /// filed an image's bytes under in the blob store, linked by its key.
@@ -180,7 +153,7 @@ pub fn project_of(cwd: &str) -> String {
 /// The project a session ran in: its working directory, a place. Upstream
 /// keeps no record of a project, so the directory is its key, and a
 /// project moved or renamed on disk is a new node.
-pub fn project_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
+fn project_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
     let name = project_of(&id.natural_key);
     DataNodeRow::new(id.uuid, source_id, kind)
         .named(Some(name))
@@ -189,64 +162,9 @@ pub fn project_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
 }
 
 /// The session a sub-agent's transcript ran in, as that session's own
-/// document describes itself, under the same project. The session is its
-/// own document, or, with no transcript of its own, a node emitted once
-/// ([`containers`]).
-pub fn parent_session_node(
-    source_id: &str,
-    kind: Kind,
-    id: Identity,
-    name: Option<&str>,
-) -> DataNodeRow {
-    DataNodeRow::new(id.uuid, source_id, kind)
-        .named(name.map(str::to_string))
-        .upstream(id.entity_kind, id.natural_key, None)
-}
-
-/// The render unit every project, and every parent session with no
-/// transcript of its own, is emitted under.
-pub const CONTAINERS_RENDER_UNIT: &str = "projects";
-pub const CONTAINERS_READ: &[&str] = &["transcripts"];
-
-/// `nodes`, emitted under [`CONTAINERS_RENDER_UNIT`] when it is stale.
-pub fn emit_containers(
-    ctx: &RenderCtx<'_>,
-    profile: &RenderProfile,
-    nodes: Vec<DataNodeRow>,
-) -> anyhow::Result<()> {
-    ctx.emit_containers(
-        &Containers {
-            render_unit_key: CONTAINERS_RENDER_UNIT,
-            reads: CONTAINERS_READ,
-            provider: profile.provider,
-            source_label: &profile.source_label,
-            render_version: profile.render_version,
-        },
-        || Ok(nodes),
-    )?;
-    Ok(())
-}
-
-/// Each container a transcript's chat names (`chains`, each top first: its
-/// project, then for a sub-agent its session), once, under the one above
-/// it; less a session that is a document of its own (`documents`, by
-/// uuid).
-pub fn containers(
-    chains: impl IntoIterator<Item = Vec<DataNodeRow>>,
-    documents: &HashSet<String>,
-) -> Vec<DataNodeRow> {
-    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
-    for chain in chains {
-        let mut at = Lineage::top();
-        for node in chain {
-            let node = node.under(&at);
-            at = at.below(&node);
-            if !documents.contains(&node.uuid) {
-                out.entry(node.uuid.clone()).or_insert(node);
-            }
-        }
-    }
-    out.into_values().collect()
+/// document describes itself, under the same project.
+fn parent_session_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
+    DataNodeRow::new(id.uuid, source_id, kind).upstream(id.entity_kind, id.natural_key, None)
 }
 
 pub fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {

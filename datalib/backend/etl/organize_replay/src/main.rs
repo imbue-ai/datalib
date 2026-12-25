@@ -62,6 +62,13 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
     let source_id = args.source_id.clone();
     Ok(match args.kind.as_str() {
         "calendar" => Box::new(datalib_etl_calendar_render::organize::Calendars { source_id }),
+        "claude_code" => {
+            let files_in = blob_cas::step_of_store(&args.raw);
+            let shown = MAX_TOOL_RESULT_BYTES;
+            Box::new(datalib_etl_claude_code_render::organize::ClaudeCode::new(
+                source_id, files_in, shown,
+            ))
+        }
         "codex" => {
             let files_in = blob_cas::step_of_store(&args.raw);
             let shown = MAX_TOOL_RESULT_BYTES;

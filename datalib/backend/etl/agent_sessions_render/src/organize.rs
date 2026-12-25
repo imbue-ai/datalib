@@ -83,7 +83,7 @@ impl Sessions {
 
     fn session_node(&self, transcript: &str) -> DataNodeRow {
         let id = (self.document_id)(&self.source_id, transcript);
-        parent_session_node(&self.source_id, self.profile.chat_kind, id, None)
+        parent_session_node(&self.source_id, self.profile.chat_kind, id)
     }
 
     fn node(&self, node: &DataNodeRow) -> Result<Output> {
