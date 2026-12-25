@@ -65,18 +65,18 @@ fn quote(s: &str) -> String {
     toml::Value::String(s.to_string()).to_string()
 }
 
-fn line_start(text: &str, at: usize) -> usize {
+pub(crate) fn line_start(text: &str, at: usize) -> usize {
     text[..at].rfind('\n').map_or(0, |i| i + 1)
 }
 
-fn line_end(text: &str, at: usize) -> usize {
+pub(crate) fn line_end(text: &str, at: usize) -> usize {
     text[at..].find('\n').map_or(text.len(), |i| at + i + 1)
 }
 
 /// Where the last header line before `at` starts, and that line trimmed:
 /// the table a key at `at` belongs to. A group and an applet may share an
 /// id, so an `id` line alone does not say whose it is.
-fn last_header(text: &str, at: usize) -> Option<(usize, &str)> {
+pub(crate) fn last_header(text: &str, at: usize) -> Option<(usize, &str)> {
     let mut found = None;
     let mut start = 0;
     while start < at {

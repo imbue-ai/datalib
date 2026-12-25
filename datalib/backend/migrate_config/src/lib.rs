@@ -52,6 +52,13 @@
 //!     grid applet gets the Annotations app, which holds the contacts'
 //!     labels and the bookmarks.
 //!
+//! 19. `step_network.rs` and `applet_network.rs`: a step or an applet that
+//!     does not say what it may reach over the network gets `"any"`.
+//! 20. `config_entries.rs`: the index step is handed the config's groups
+//!     and steps.
+//! 21. `perseus_folder.rs`: a folder a Perseus render read becomes its
+//!     ingest step's.
+//!
 //! Every rewrite after `convert.rs` is also one `datalib-http` makes by
 //! itself ([`UNATTENDED`]), and every one before `explicit_steps.rs`
 //! reads the shape from before it.
@@ -72,6 +79,7 @@ pub mod input_patterns;
 pub mod keyword_fold;
 pub mod lock_names;
 pub mod lowercase_ids;
+pub mod perseus_folder;
 pub mod qmd_steps;
 mod retired;
 pub mod step_commands;
@@ -157,6 +165,9 @@ pub fn detect(text: &str) -> Result<LegacyFormat> {
     if config_entries::is_retired(text)? {
         return Ok(LegacyFormat::NoConfigEntries);
     }
+    if perseus_folder::is_retired(text)? {
+        return Ok(LegacyFormat::PerseusRenderFolder);
+    }
     bail!("this config is already in the current shape — there is nothing to migrate")
 }
 
@@ -180,7 +191,8 @@ pub fn convert(text: &str) -> Result<String> {
         | LegacyFormat::UncheckedParams
         | LegacyFormat::NoStepNetwork
         | LegacyFormat::NoAppletNetwork
-        | LegacyFormat::NoConfigEntries => text.to_string(),
+        | LegacyFormat::NoConfigEntries
+        | LegacyFormat::PerseusRenderFolder => text.to_string(),
         _ => convert::rewrite(text)?,
     };
     let out = lowercase_ids::rewrite(&out)?;
@@ -219,6 +231,7 @@ pub fn convert(text: &str) -> Result<String> {
     let out = step_network::rewrite(&out)?;
     let out = applet_network::rewrite(&out)?;
     let out = config_entries::rewrite(&out)?;
+    let out = perseus_folder::rewrite(&out)?;
     // The conversion is value-level, so anything the loader would refuse in
     // the result surfaces here rather than on the next run. Report what the
     // runner rejected and let the message speak.
@@ -368,8 +381,19 @@ pub fn upgrade_step_network(text: &str) -> Result<Option<String>> {
     Ok(Some(out))
 }
 
-/// Write `network = "any"` on each applet that names no `network`
-/// (`applet_network.rs`).
+/// Give a Perseus source whose render read a folder itself an ingest step
+/// that reads it (`perseus_folder.rs`). Refused, with what to write, where
+/// it has one already.
+pub fn upgrade_perseus_folder(text: &str) -> Result<Option<String>> {
+    if !perseus_folder::is_retired(text).unwrap_or(false) {
+        return Ok(None);
+    }
+    let out = perseus_folder::rewrite(text)?;
+    refuse_a_loss(text, &out, str::to_string)?;
+    Ok(Some(out))
+}
+
+/// Hand the index step the config's groups and steps (`config_entries.rs`).
 pub fn upgrade_config_entries(text: &str) -> Result<Option<String>> {
     if !config_entries::is_retired(text).unwrap_or(false) {
         return Ok(None);
@@ -379,6 +403,8 @@ pub fn upgrade_config_entries(text: &str) -> Result<Option<String>> {
     Ok(Some(out))
 }
 
+/// Write `network = "any"` on each applet that names no `network`
+/// (`applet_network.rs`).
 pub fn upgrade_applet_network(text: &str) -> Result<Option<String>> {
     if !applet_network::is_retired(text).unwrap_or(false) {
         return Ok(None);
@@ -546,7 +572,7 @@ pub struct Rewrite {
 /// Every unattended rewrite, in the order they are made. `datalib-http`
 /// runs these on its config, and a config the repo ships or documents is
 /// tested to need none of them.
-pub const UNATTENDED: [Rewrite; 21] = [
+pub const UNATTENDED: [Rewrite; 22] = [
     Rewrite {
         why: "has an id with capitals in it",
         what: "every group, step and applet id, and every function, is lower case, \
@@ -680,6 +706,12 @@ pub const UNATTENDED: [Rewrite; 21] = [
         what: "the grid index's step says `config_entries = true`: it is handed the \
                config's groups and steps, gives each a row, and runs again when they change",
         run: upgrade_config_entries,
+    },
+    Rewrite {
+        why: "has a Perseus source whose render reads a folder of files itself",
+        what: "a Perseus source's ingest step reads the folder (`fswalk.path`) into a store, \
+               like any other source's, and its render reads that",
+        run: upgrade_perseus_folder,
     },
 ];
 
@@ -1107,17 +1139,18 @@ inputs = ["slack/render_markdown"]
         assert!(err.contains("already"), "{err}");
     }
 
-    /// A perseus ingest step's staged tree has no home in the new shape,
-    /// and the migrator says where it goes rather than dropping it.
+    /// A tree staged by hand is the ingest step's `fswalk.path`.
     #[test]
-    fn a_perseus_input_path_on_the_ingest_step_is_refused_with_directions() {
-        let err = convert(
+    fn a_perseus_input_path_is_the_ingest_steps_folder() {
+        let out = convert(
             "[[groups]]\nid = \"p\"\ntype = \"perseus\"\n\n[[steps]]\ngroup = \"p\"\n\
              function = \"ingest\"\n[steps.params.common]\ninput_path = \"/tei\"\n",
         )
-        .unwrap_err();
-        let err = format!("{err:#}");
-        assert!(err.contains("render"), "{err}");
+        .unwrap();
+        assert!(
+            out.contains("[steps.params.fswalk]\npath = \"/tei\""),
+            "{out}"
+        );
     }
 
     /// Running the tool twice is the likeliest mistake, so an
