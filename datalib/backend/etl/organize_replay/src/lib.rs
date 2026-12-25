@@ -300,6 +300,16 @@ impl<S: Source> World<S> {
         }
     }
 
+    /// Put `bytes` in the raw step's blob store, for a row to name by the
+    /// hash this gives.
+    pub async fn keep(&self, bytes: &[u8], content_type: &str) -> String {
+        let blobs = blob_cas::BlobCas::open(&blob_cas::cas_path_for(&self.followed.raw)).await;
+        let blobs = blobs.expect("a blob store");
+        let hash = blobs.put(bytes, Some(content_type)).await;
+        blobs.close().await;
+        hash.expect("the bytes are kept")
+    }
+
     /// Commit `statements`, and [`Followed::catch_up`].
     pub async fn after(&self, statements: &[&str]) -> BTreeSet<String> {
         for s in statements {

@@ -123,6 +123,7 @@ pub fn item(
     problems: Vec<Problem>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
+        carries: Vec::new(),
         place: None,
         reply_to: None,
         message_uuid: id.uuid,

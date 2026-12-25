@@ -251,6 +251,9 @@ pub struct NormalizedChatItem {
     pub text: Vec<Block>,
     pub kind: ItemKind,
     pub attachments: Vec<NormalizedAttachment>,
+    /// Files its text links and `attachments` does not list, an email's
+    /// parts, as its bundle names them.
+    pub carries: Vec<String>,
     pub reactions: Vec<NormalizedReaction>,
     /// Where the item is filed upstream — an email's mailboxes and
     /// labels, a Google Chat message's star. Drawn in the header after the
@@ -345,6 +348,7 @@ impl NormalizedChatItem {
             text: Vec::new(),
             kind: ItemKind::Text,
             attachments: Vec::new(),
+            carries: Vec::new(),
             reactions: Vec::new(),
             labels: Vec::new(),
             system_note: None,

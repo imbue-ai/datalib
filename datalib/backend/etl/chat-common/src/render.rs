@@ -220,17 +220,6 @@ impl<'a> ChatRenderer<'a> {
     }
 
     pub fn render_chat(&mut self, chat: &NormalizedChat, bundle: &BlobBundle) -> Result<()> {
-        self.render_chat_carrying(chat, bundle, &[])
-    }
-
-    /// [`ChatRenderer::render_chat`], each message carrying the files
-    /// `carried` names besides its attachments.
-    pub fn render_chat_carrying(
-        &mut self,
-        chat: &NormalizedChat,
-        bundle: &BlobBundle,
-        carried: &[Carried],
-    ) -> Result<()> {
         self.summary.render_units.push(RenderUnit {
             key: chat.id.clone(),
             inputs: chat.inputs.clone(),
@@ -245,7 +234,6 @@ impl<'a> ChatRenderer<'a> {
                 &Files {
                     step: self.blob_step,
                     bundle,
-                    carried,
                 },
                 &mut *self.on_doc_complete,
             )?;
@@ -465,7 +453,6 @@ impl InChat<'_> {
         let files = Files {
             step: self.files_in,
             bundle,
-            carried: &[],
         };
         let doc = NormalizedDoc {
             document_uuid: self.document_uuid.clone(),
@@ -562,16 +549,6 @@ fn drawn<'d>(
 struct Files<'a> {
     step: &'a str,
     bundle: &'a BlobBundle,
-    carried: &'a [Carried],
-}
-
-/// A file a message carries that its attachments do not list: an email's
-/// parts, which its own text links. Named by the `ref_id` the chat's
-/// bundle holds it under.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Carried {
-    pub message_uuid: String,
-    pub ref_id: String,
 }
 
 /// Set each attachment's `href`: its key address where it has a key,
@@ -600,10 +577,9 @@ fn link_attachments(doc: &NormalizedDoc, files: &Files<'_>) -> NormalizedDoc {
     out
 }
 
-/// The images the document's messages carry, by their attachments and by
-/// what `files` says each carries besides, whose bytes a blob store holds
-/// as a row or as a part of a message it keeps, by the type the store
-/// gives them, each under the message's row.
+/// The images the document's messages carry, attached or linked, whose
+/// bytes a blob store holds as a row or as a part of a message it keeps, by
+/// the type the store gives them, each under the message's row.
 fn carried_images(doc: &NormalizedDoc, files: &Files<'_>, rows: &[DatalibNode]) -> Vec<RowImage> {
     let row_uuids: std::collections::HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
     let mut out: Vec<RowImage> = doc
@@ -612,11 +588,7 @@ fn carried_images(doc: &NormalizedDoc, files: &Files<'_>, rows: &[DatalibNode]) 
         .filter(|item| row_uuids.contains(item.message_uuid.as_str()))
         .flat_map(|item| {
             let attached = item.attachments.iter().filter_map(|a| a.ref_id.as_deref());
-            let linked = files
-                .carried
-                .iter()
-                .filter(|c| c.message_uuid == item.message_uuid)
-                .map(|c| c.ref_id.as_str());
+            let linked = item.carries.iter().map(String::as_str);
             attached
                 .chain(linked)
                 .filter_map(|ref_id| files.bundle.get(ref_id))
@@ -1675,6 +1647,7 @@ mod tests {
                 source_ref: None,
                 orphan_reactions: Vec::new(),
                 items: vec![NormalizedChatItem {
+                    carries: Vec::new(),
                     place: None,
                     reply_to: None,
                     message_uuid: "33333333-3333-3333-3333-333333333333".to_string(),
@@ -2430,6 +2403,7 @@ mod tests {
         let profile = test_profile();
         let mut chat = mk_chat();
         chat.render_units[0].items.push(NormalizedChatItem {
+            carries: Vec::new(),
             place: None,
             reply_to: None,
             message_uuid: "55555555-5555-5555-5555-555555555555".to_string(),
@@ -2829,6 +2803,7 @@ mod tests {
 
     fn aside_item(uuid: &str, text: &str) -> NormalizedChatItem {
         NormalizedChatItem {
+            carries: Vec::new(),
             place: None,
             reply_to: None,
             message_uuid: uuid.to_string(),
@@ -3241,7 +3216,6 @@ mod tests {
                 &Files {
                     step: "enterprise/ingest",
                     bundle: blobs,
-                    carried: &[],
                 },
             );
             page(&test_profile(), &chat, &doc, "Test")
@@ -3286,7 +3260,6 @@ mod tests {
             &Files {
                 step: "enterprise/ingest",
                 bundle: &blobs,
-                carried: &[],
             },
         );
 
@@ -3330,20 +3303,13 @@ mod tests {
             b"%PDF-".to_vec(),
             Some("application/pdf".into()),
         );
-        blobs.add_stored_with_bytes(
-            "eml",
-            step,
-            b"Subject: x".to_vec(),
-            Some("message/rfc822".into()),
-        );
-        let message = blobs.get("eml").unwrap().clone();
         let nebula = blobs.get("nebula").unwrap().blake3.clone();
         let part = datalib_etl::blob_cas::Described {
             blake3: "f".repeat(64),
             byte_len: 9,
             content_type: Some("image/png".into()),
         };
-        assert!(blobs.add_part("part", &message, ("email_blobs", "eml"), part, None));
+        blobs.add_part("part", step, ("email_blobs", "eml"), part, None);
         let mut docs = Vec::new();
         render_all(
             &test_profile(),
@@ -3381,56 +3347,34 @@ mod tests {
         );
     }
 
-    /// Guards the email's way in: a part its text links, which no
-    /// attachment lists, is carried by the message it is said to be
-    /// carried by, and by no other.
+    /// An email's text links its parts, which no attachment lists: the
+    /// pictures among them are the message's.
     #[test]
-    fn a_message_carries_the_parts_it_is_said_to() {
-        let chat = mk_chat();
-        let step = "mail/ingest";
+    fn a_message_carries_the_pictures_its_text_links() {
+        let (step, key) = ("mail/ingest", ("email_blobs", "eml"));
         let mut blobs = BlobBundle::default();
-        blobs.add_stored_with_bytes(
-            "eml",
-            step,
-            b"Subject: x".to_vec(),
-            Some("message/rfc822".into()),
-        );
-        let message = blobs.get("eml").unwrap().clone();
         let part = |blake3: &str, content_type: &str| datalib_etl::blob_cas::Described {
             blake3: blake3.repeat(64),
             byte_len: 9,
             content_type: Some(content_type.into()),
         };
-        let key = ("email_blobs", "eml");
-        assert!(blobs.add_part("inline:a", &message, key, part("a", "image/png"), None));
-        assert!(blobs.add_part("inline:b", &message, key, part("b", "text/html"), None));
-        let row = chat.render_units[0].items[0].message_uuid.clone();
-        let carried = |message_uuid: &str, ref_id: &str| Carried {
-            message_uuid: message_uuid.into(),
-            ref_id: ref_id.into(),
+        blobs.add_part("a", step, key, part("a", "image/png"), None);
+        blobs.add_part("b", step, key, part("b", "text/html"), None);
+        blobs.add_part("c", step, key, part("c", "image/png"), None);
+        let mut item = mk_chat().render_units[0].items[0].clone();
+        item.carries = vec!["a".into(), "b".into(), "lost".into()];
+        let row = item.message_uuid.clone();
+        let chat = InChat {
+            profile: &test_profile(),
+            source_id: "test",
+            files_in: step,
+            document_uuid: "chat".into(),
+            place_uuid: "place".into(),
+            upstream_account: None,
         };
-        let mut docs = Vec::new();
-        let mut keep = |doc| {
-            docs.push(doc);
-            Ok(())
-        };
-        let progress = Progress::noop();
-        let profile = test_profile();
-        let mut renderer = ChatRenderer::new(&profile, "test", step, 1, &progress, &mut keep);
-        renderer
-            .render_chat_carrying(
-                &chat,
-                &blobs,
-                &[
-                    carried(&row, "inline:a"),
-                    carried(&row, "inline:b"),
-                    carried("no-such-message", "inline:a"),
-                ],
-            )
-            .unwrap();
-        drop(renderer);
+        let parts = chat.message(item, OrderKey::default(), &blobs).unwrap();
         assert_eq!(
-            docs[0].images,
+            parts[0].images,
             [RowImage {
                 row_uuid: row,
                 blake3: "a".repeat(64),
@@ -3517,7 +3461,6 @@ mod tests {
             &Files {
                 step: "enterprise/ingest",
                 bundle: &blobs,
-                carried: &[],
             },
         );
 
@@ -3556,7 +3499,6 @@ mod tests {
             &Files {
                 step: "enterprise/ingest",
                 bundle: &blobs,
-                carried: &[],
             },
         );
 

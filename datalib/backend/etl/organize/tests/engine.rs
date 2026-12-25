@@ -220,6 +220,14 @@ async fn message(unit: &str, read: &Reader) -> Result<Output> {
         file.parent_uuid = Some(uuid.clone());
         nodes.push(NodeParts::of(file));
     }
+    if let Some(file) = said["reads"].as_str() {
+        let bytes = read.bytes(file).await?;
+        let words = bytes.map(|b| String::from_utf8_lossy(&b).into_owned());
+        let words = format!("reads {}", words.as_deref().unwrap_or("nothing"));
+        let mut file = row(&chat, &format!("file:{id}"), &words);
+        file.parent_uuid = Some(uuid.clone());
+        nodes.push(NodeParts::of(file));
+    }
     if let Some(pinned) = said["pin"].as_str() {
         nodes.push(place(&format!("pin:{pinned}"), "Pin"));
     }
@@ -695,6 +703,58 @@ async fn a_unit_asks_what_the_blob_store_holds() {
         let said = "SELECT preview FROM datalib_nodes WHERE uuid = 'file:m2'";
         assert_eq!(world.rows(said).await, [[says]]);
     }
+}
+
+/// Units that want more bytes than a batch may hold are handed theirs a file
+/// at a time, and two that want the same file read it once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_is_handed_only_so_many_bytes_at_once() {
+    let mut statements = Vec::new();
+    for bytes in [1 << 20, 1] {
+        let world = started().await;
+        let files = BlobCas::open(&cas_path_for(&world.raw)).await.unwrap();
+        let engage = files.put(b"Engage.", None).await.unwrap();
+        let energize = files.put(b"Energize.", None).await.unwrap();
+        files.close().await;
+        let lost = blake3_hex(b"Belay that.");
+        let messages: Vec<String> = [&engage, &energize, &engage, &lost]
+            .iter()
+            .enumerate()
+            .map(|(i, file)| {
+                let reading = format!("{{\"reads\":\"{file}\"}}");
+                sent(&format!("m{}", i + 5), "c1", "u2", &reading)
+            })
+            .collect();
+        let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+        let at = world.commit(&messages).await;
+        let limits = Limits {
+            bytes,
+            ..Limits::default()
+        };
+        statements.push(world.to(&SHIP, &at, limits).await.statements);
+        let said = "SELECT preview FROM datalib_nodes WHERE uuid GLOB 'file:*' ORDER BY uuid";
+        let [engage, energize] = ["reads Engage.", "reads Energize."];
+        assert_eq!(
+            world.rows(said).await,
+            [[engage], [energize], [engage], ["reads nothing"]]
+        );
+        // Nothing else to answer in the whole batch.
+        let at = world
+            .commit(&[&sent(
+                "m9",
+                "c1",
+                "u2",
+                &format!("{{\"reads\":\"{lost}\"}}"),
+            )])
+            .await;
+        assert!(world.to(&SHIP, &at, limits).await.finished);
+        assert_eq!(world.rows(said).await.len(), 5);
+    }
+    assert_eq!(
+        statements[1] - statements[0],
+        1,
+        "one more for one more file"
+    );
 }
 
 /// A unit that fails keeps its nodes, but not one that was taken from it.

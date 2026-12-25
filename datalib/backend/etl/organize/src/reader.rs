@@ -49,6 +49,8 @@ struct Question {
 
 type Queue = Arc<Mutex<Vec<Question>>>;
 type BlobQueue = Arc<Mutex<Vec<(String, oneshot::Sender<Option<Described>>)>>>;
+type FileAnswer = oneshot::Sender<Option<Arc<Vec<u8>>>>;
+type FileQueue = Arc<Mutex<Vec<(String, FileAnswer)>>>;
 /// What the units of a batch have made of a row, by what it is made into
 /// and the row's table and key.
 type Made = Arc<Mutex<HashMap<(TypeId, &'static str, String), Arc<dyn Any + Send + Sync>>>>;
@@ -60,6 +62,7 @@ pub struct Reader {
     source_id: Arc<str>,
     queue: Queue,
     blobs: BlobQueue,
+    files: FileQueue,
     sums: SumQueue,
     made: Made,
     problems: Mutex<Vec<ProblemRow>>,
@@ -92,6 +95,24 @@ impl Reader {
         Ok(rows.to_vec())
     }
 
+    /// [`Reader::list`] for each of `values`, asked at once.
+    pub async fn lists(
+        &self,
+        table: &'static Table,
+        column: &'static str,
+        values: impl IntoIterator<Item = &str>,
+    ) -> Result<Vec<Vec<Row>>> {
+        let asked = values
+            .into_iter()
+            .map(|value| self.question(table, column, value));
+        let mut all = Vec::new();
+        for answer in asked.collect::<Result<Vec<_>>>()? {
+            let rows = answer.await.context("the batch ended before it answered")?;
+            all.push(rows.to_vec());
+        }
+        Ok(all)
+    }
+
     /// Every row, by key: for a table that stays small.
     pub async fn whole(&self, table: &'static Table) -> Result<Vec<Row>> {
         self.list(table, WHOLE, "").await
@@ -109,6 +130,16 @@ impl Reader {
         let (answer, answered) = oneshot::channel();
         let asked = (document.to_string(), answer);
         self.sums.lock().expect("sums").push(asked);
+        answered.await.context("the batch ended before it answered")
+    }
+
+    /// The bytes the blob store holds under `blake3`, a hash a row it read
+    /// names. A batch is handed no more of them at once than its limit, so
+    /// ask last: a unit that waits for something else still holds its own.
+    pub async fn bytes(&self, blake3: &str) -> Result<Option<Arc<Vec<u8>>>> {
+        let (answer, answered) = oneshot::channel();
+        let asked = (blake3.to_string(), answer);
+        self.files.lock().expect("files").push(asked);
         answered.await.context("the batch ended before it answered")
     }
 
@@ -332,6 +363,13 @@ impl Known {
     }
 }
 
+/// A file a unit waits for.
+struct Wanted {
+    hash: String,
+    size: usize,
+    answer: FileAnswer,
+}
+
 /// What a unit came to: what it owns, or why that is unknown, and what it
 /// read and found wrong either way.
 pub(crate) struct Built {
@@ -347,6 +385,8 @@ pub(crate) struct Answers<'a> {
     pub source_id: Arc<str>,
     pub raw: &'a SqlitePool,
     pub blobs: Option<&'a BlobCas>,
+    /// The most bytes of files handed out at once.
+    pub files_at_once: usize,
     pub organized: &'a IndexedMarkdownStore,
     /// Every table some function of the source writes.
     pub written: Vec<&'static str>,
@@ -397,6 +437,7 @@ impl<'a> Answers<'a> {
         let (units, gone): (Vec<String>, Vec<String>) =
             units.into_iter().partition(|u| named.contains(u));
         let (queue, blobs) = (Queue::default(), BlobQueue::default());
+        let (files, mut files_wanted) = (FileQueue::default(), Vec::new());
         let (sums, made) = (SumQueue::default(), Made::default());
         let written = Arc::new(self.written.clone());
         let readers: Vec<Reader> = units
@@ -405,6 +446,7 @@ impl<'a> Answers<'a> {
                 source_id: self.source_id.clone(),
                 queue: queue.clone(),
                 blobs: blobs.clone(),
+                files: files.clone(),
                 sums: sums.clone(),
                 made: made.clone(),
                 problems: Mutex::default(),
@@ -445,7 +487,9 @@ impl<'a> Answers<'a> {
             let asked = std::mem::take(&mut *queue.lock().expect("queue"));
             let blobs = std::mem::take(&mut *blobs.lock().expect("blobs"));
             let sums = std::mem::take(&mut *sums.lock().expect("sums"));
-            if asked.is_empty() && blobs.is_empty() && sums.is_empty() {
+            let files = std::mem::take(&mut *files.lock().expect("files"));
+            let lookups = asked.len() + blobs.len() + sums.len();
+            if lookups + files.len() + files_wanted.len() == 0 {
                 bail!(
                     "{waiting} units of {} wait on something that is not the reader",
                     function.name
@@ -454,6 +498,8 @@ impl<'a> Answers<'a> {
             self.answer(asked).await?;
             self.answer_blobs(blobs).await?;
             self.answer_sums(sums).await?;
+            files_wanted.extend(self.sizes_of(files).await?);
+            files_wanted = self.answer_files(files_wanted).await?;
         }
         drop(running);
         let gone = gone.into_iter().map(|unit| Built {
@@ -567,6 +613,60 @@ impl<'a> Answers<'a> {
             let _ = answer.send(held.get(&hash).cloned());
         }
         Ok(())
+    }
+
+    /// How long each file is; whoever asked for one that is not held is
+    /// told so.
+    async fn sizes_of(&mut self, asked: Vec<(String, FileAnswer)>) -> Result<Vec<Wanted>> {
+        let hashes: BTreeSet<&str> = asked.iter().map(|(hash, _)| hash.as_str()).collect();
+        let held = match self.blobs {
+            Some(blobs) if !hashes.is_empty() => {
+                self.statements += 1;
+                blobs.describe_many(&Vec::from_iter(hashes)).await?
+            }
+            _ => HashMap::new(),
+        };
+        let mut wanted = Vec::new();
+        for (hash, answer) in asked {
+            match held.get(&hash) {
+                Some(blob) => wanted.push(Wanted {
+                    size: blob.byte_len as usize,
+                    hash,
+                    answer,
+                }),
+                None => drop(answer.send(None)),
+            }
+        }
+        Ok(wanted)
+    }
+
+    /// Hand out as many of `wanted` as may be held at once, and give back
+    /// the rest.
+    async fn answer_files(&mut self, mut wanted: Vec<Wanted>) -> Result<Vec<Wanted>> {
+        let Some(blobs) = self.blobs.filter(|_| !wanted.is_empty()) else {
+            return Ok(wanted);
+        };
+        let (mut now, mut size): (BTreeSet<&str>, usize) = (BTreeSet::new(), 0);
+        for w in &wanted {
+            if now.contains(w.hash.as_str()) {
+                continue;
+            }
+            if !now.is_empty() && size + w.size > self.files_at_once {
+                break;
+            }
+            size += w.size;
+            now.insert(&w.hash);
+        }
+        self.statements += 1;
+        let files = blobs.bytes_of(&Vec::from_iter(now)).await?;
+        let files: HashMap<String, Arc<Vec<u8>>> =
+            files.into_iter().map(|(h, b)| (h, Arc::new(b))).collect();
+        let answered = |w: &mut Wanted| files.contains_key(&w.hash);
+        let later = wanted.extract_if(.., |w| !answered(w)).collect();
+        for w in wanted {
+            let _ = w.answer.send(files.get(&w.hash).cloned());
+        }
+        Ok(later)
     }
 
     async fn answer_sums(

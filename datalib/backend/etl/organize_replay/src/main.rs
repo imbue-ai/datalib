@@ -5,7 +5,7 @@
 // Its report on stdout is what it is for.
 #![allow(clippy::disallowed_macros)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -69,6 +69,12 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
             networks: None,
+        }),
+        "email" => Box::new(datalib_etl_email_render::organize::Email {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+            outlink: None,
+            only_labels: BTreeSet::new(),
         }),
         "chatgpt" => Box::new(datalib_etl_chatgpt_render::organize::Chatgpt {
             source_id,

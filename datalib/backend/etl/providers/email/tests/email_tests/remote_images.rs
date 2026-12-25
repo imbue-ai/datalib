@@ -17,10 +17,6 @@ use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_email::ingest::db::{db_path_for, RawDb};
 use datalib_etl_email::ingest::remote_images::{list, unheld_threads};
 use datalib_etl_email::ingest::schema_raw::{RemoteMediaRow, REMOTE_MEDIA};
-use datalib_etl_email_render::render::parse::open;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::pages::PageSize;
-use datalib_etl_render::section::join;
 use datalib_etl_web::remote_media::{fetch_allowed, Options};
 use datalib_remote_fetch::RemotePolicy;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -174,12 +170,8 @@ async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
         "nobody let the pixel load"
     );
 
-    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
-        .expect("open")
-        .expect("a committed store");
-    let (docs, _) = crate::jmap_mbox::render_paged(&store, PageSize::DEFAULT);
-    store.close();
-    let md = join(&docs[0].sections);
+    let mail = crate::jmap_mbox::render(&db_path).await;
+    let md = mail.pages.values().next().expect("one page");
     let step = step_of_store(&db_path_for(&db_path));
     let key = |url: &str| ref_address(&step, REMOTE_MEDIA, url);
     assert!(md.contains(&key(&shield)), "the image names its key:\n{md}");

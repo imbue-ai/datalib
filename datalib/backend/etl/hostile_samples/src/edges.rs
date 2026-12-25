@@ -171,9 +171,7 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
         }
         Enters::EmailHtml => chat(
             Provider::Email,
-            blocks::markdown(&datalib_etl_email_render::render::render::html_markdown(
-                text,
-            )?),
+            blocks::markdown(&datalib_etl_email_render::body::html_markdown(text)?),
         )?,
         Enters::Plain => chat(Provider::Signal, blocks::typed(text))?,
         Enters::Forge => forge(text)?,
@@ -215,6 +213,7 @@ fn chat(provider: Provider, text: Vec<Block>) -> Result<Read> {
         remote_media: None,
     };
     let item = |uuid: &str, author: &str, text: Vec<Block>| NormalizedChatItem {
+        carries: Vec::new(),
         place: None,
         reply_to: None,
         message_uuid: uuid.to_string(),

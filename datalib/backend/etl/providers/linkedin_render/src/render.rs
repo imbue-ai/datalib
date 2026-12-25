@@ -186,6 +186,7 @@ fn build_chats(
                 let date_ms = own_stamp_ms(Some(date), "DATE", parse_date_ms, &mut problems);
                 let id = ids::message(source_id, table, row_id, date_ms);
                 NormalizedChatItem {
+                    carries: Vec::new(),
                     place: None,
                     reply_to: None,
                     message_uuid: id.uuid,

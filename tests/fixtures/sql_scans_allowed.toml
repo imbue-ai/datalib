@@ -346,11 +346,6 @@ files = ["*/supervisor.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:email_render.count_threads */ SELECT COUNT(*) FROM (SELECT DISTINCT account_id, thread_id FROM emails WHERE account_id != '' AND thread_id != '')"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render pass, the source's Items count for Manage: it reads every email's thread."
-
-[[scan]]
 statement = "/* sql:garmin_render.count_activity_files_held */ SELECT COUNT(*) FROM garmin_activity_files WHERE blake3 IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass, the source's Items count for Manage: it reads every activity file."
@@ -409,16 +404,6 @@ why = "Once per render pass, to file each as a node. Every one is asked again: w
 statement = "/* sql:etl.render.store.read_problem_nodes */ SELECT * FROM problem_nodes ORDER BY uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "The index reads a source's problems whole only in a pass that reads its store whole (a first index, or a rebuild); a later pass reads the ones that changed, by uuid."
-
-[[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_id FROM emails INDEXED BY emails_by_thread WHERE thread_id IS NOT NULL ORDER BY thread_id LIMIT ?1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A full render pages through every thread, by design; a narrowed pass names its threads."
-
-[[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT thread_key FROM messages INDEXED BY messages_by_thread WHERE thread_key IS NOT NULL ORDER BY thread_key LIMIT ?1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A full render pages through every thread, by design; a narrowed pass names its threads."
 
 [[scan]]
 statement = "/* sql:dag.supervisor.is_request_taken_on */ SELECT EXISTS(SELECT 1 FROM steps, json_each(steps.requests) WHERE json_each.value = ?1) OR EXISTS(SELECT 1 FROM requests WHERE id = ?1 AND closed_at_utc IS NOT NULL)"
@@ -721,16 +706,6 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:google_drive_render.list_folders_drives_and_parents */ SELECT id, json(payload) AS payload FROM folders"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:email_render.load_payloads */ SELECT id, json(payload) AS payload FROM mailboxes WHERE payload IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per mailbox, few beside the documents."
-
-[[scan]]
-statement = "/* sql:email_render.list_mailbox_accounts */ SELECT id, account_id FROM mailboxes WHERE payload IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads it whole on every pass, beside the mailboxes themselves: each mailbox's account, for the accounts and mailboxes it emits. One row per mailbox, few beside the documents."
 
 [[scan]]
 statement = "/* sql:pdf.list_path_ids */ SELECT id FROM pdf_paths"
@@ -1248,11 +1223,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:email_render.load_accounts */ SELECT id, json(payload) AS payload FROM accounts WHERE payload IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per account, few beside the documents."
-
-[[scan]]
 statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM chat_users WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this lookup table whole on every pass to name what it draws: one row per person in the export's chats, few beside the documents."
@@ -1416,11 +1386,6 @@ why = "Each ingest run reads every allow row: one row per decision a person made
 statement = "/* sql:etl.render.store.sum_text_bytes */ SELECT COALESCE(SUM(size_bytes), 0) FROM datalib_nodes"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "The index sums every node's size once a pass that reads a source's store whole (a first index, or a rebuild), which then reads every node anyway."
-
-[[scan]]
-statement = "/* sql:etl.render.first_page_of_keys */ SELECT DISTINCT id FROM meetings INDEXED BY sqlite_autoindex_meetings_1 WHERE id IS NOT NULL ORDER BY id LIMIT ?1"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A full render pages through every meeting, by design; a narrowed pass names its meetings."
 
 [[scan]]
 statement = "/* sql:etl.sqlite_mirror.rebuild_copy_rows */ INSERT INTO main.\"call_log\" (\"_id\", \"jid_row_id\", \"from_me\", \"call_id\", \"transaction_id\", \"timestamp\", \"video_call\", \"duration\", \"call_result\", \"is_dnd_mode_on\", \"bytes_transferred\", \"group_jid_row_id\", \"is_joinable_group_call\", \"call_creator_device_jid_row_id\", \"call_random_id\", \"call_link_row_id\", \"call_type\", \"offer_silence_reason\", \"scheduled_id\", \"telecom_uuid\", \"terminated_by_device_switch\") SELECT \"_id\", \"jid_row_id\", \"from_me\", \"call_id\", \"transaction_id\", \"timestamp\", \"video_call\", \"duration\", \"call_result\", \"is_dnd_mode_on\", \"bytes_transferred\", \"group_jid_row_id\", \"is_joinable_group_call\", \"call_creator_device_jid_row_id\", \"call_random_id\", \"call_link_row_id\", \"call_type\", \"offer_silence_reason\", \"scheduled_id\", \"telecom_uuid\", \"terminated_by_device_switch\" FROM \"datalib_mirror_src\".\"call_log\""

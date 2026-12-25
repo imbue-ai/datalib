@@ -220,6 +220,7 @@ impl Building<'_> {
             (false, false) => ItemKind::Attachment,
         };
         NormalizedChatItem {
+            carries: Vec::new(),
             place: None,
             message_uuid: id.uuid.clone(),
             reply_to: reply.map(|r| ids::message(self.source_id, &r.id).uuid),

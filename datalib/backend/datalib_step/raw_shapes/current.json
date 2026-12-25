@@ -17,7 +17,7 @@
   },
   "apple_messages": {
     "schema_hash": "ab4780dc31cde132c028cc019752a6ab1daaaca5504874bda79fdfeebac2d3c0",
-    "schema_version": 0,
+    "schema_version": 1,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
@@ -57,7 +57,7 @@
   },
   "beeper": {
     "schema_hash": "fd7234be8d93cdc8d7cdcbe3b07c6271f94d6501af0dce70503eeb6f2f77f35b",
-    "schema_version": 2,
+    "schema_version": 3,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE beeper_history_starts( room_id TEXT PRIMARY KEY NOT NULL, oldest_message_at TEXT)",
@@ -906,7 +906,7 @@
   },
   "whatsapp": {
     "schema_hash": "1130573a40bad73982e9249b10a131882072fc98b957282d5616f28f13449135",
-    "schema_version": 3,
+    "schema_version": 4,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",

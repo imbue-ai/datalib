@@ -627,6 +627,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 .and_then(Handle::phone);
             let body = crate::feeds::words(m.get("body").and_then(Value::as_str));
             NormalizedChatItem {
+                carries: Vec::new(),
                 place: None,
                 reply_to: None,
                 message_uuid,
@@ -677,6 +678,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 _ => vec![strong(label)],
             };
             NormalizedChatItem {
+                carries: Vec::new(),
                 place: None,
                 reply_to: None,
                 message_uuid,
@@ -725,6 +727,7 @@ fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
                 blocks::person(&author_display, author_handle.as_ref()),
             ];
             NormalizedChatItem {
+                carries: Vec::new(),
                 place: None,
                 reply_to: None,
                 message_uuid,

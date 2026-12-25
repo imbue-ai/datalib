@@ -973,8 +973,8 @@ are built on them.
 and its addresses are a contract of their own
 ([`blob_store/README.md`](../blob_store/README.md)). `BlobBundle::load_many`
 reads the edges of a batch of owners in one query, with each blob's hash,
-size and type but not its bytes; email alone takes the bytes
-(`load_many_with_bytes`), to read each message from its `.eml`.
+size and type but not its bytes; email alone reads the bytes
+(`Reader::bytes`), to draw each message from its `.eml`.
 
 **The CAS is plain SQLite, not doltlite**, created through the
 `doltlite_engine=sqlite` URI parameter like the run store. A

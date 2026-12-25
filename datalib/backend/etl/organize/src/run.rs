@@ -26,7 +26,8 @@ const SWEPT_AT_ONCE: usize = 5_000;
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// The most units built at once. A batch that reads more than `bytes`
-    /// makes the next smaller, and one well under it makes it larger.
+    /// makes the next smaller, and one well under it makes it larger. The
+    /// files it is handed are never more than that at once.
     pub units: usize,
     pub bytes: usize,
     /// End, as a kill would, once this many are built.
@@ -201,6 +202,7 @@ impl Run<'_> {
             source_id: self.source.id().into(),
             raw: self.raw.pool(),
             blobs: self.blobs,
+            files_at_once: self.limits.bytes,
             organized: self.store,
             written: store::written(self.source).iter().map(|t| t.name).collect(),
             raw_tables: held.iter().map(|t| t.name).collect(),

@@ -15,8 +15,9 @@ A [`Source`](src/lib.rs):
   to three places, and is there for as long as one of them names it.
 - **`build(function, unit, reader)`**: returns the nodes and helper rows
   that unit owns. It sees no data but what it asks the reader for: raw
-  rows, helper rows, whether the bytes of a file are held, and what a
-  document's nodes add up to.
+  rows, helper rows, whether the bytes of a file are held and what they
+  are, and what a document's nodes add up to. The bytes come last: a batch
+  is handed only so many at once (`Reader::bytes`).
 - **`version`**: one number for the source. Bump it when `build` would
   answer differently for the same rows; every unit is built again.
 
