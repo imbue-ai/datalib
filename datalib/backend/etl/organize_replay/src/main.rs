@@ -54,10 +54,21 @@ struct Args {
     stop_after: usize,
 }
 
+/// What a source whose tools' results are cut shows of each: its config's
+/// default.
+const MAX_TOOL_RESULT_BYTES: usize = 16 * 1024;
+
 fn source(args: &Args) -> Result<Box<dyn Source>> {
     let source_id = args.source_id.clone();
     Ok(match args.kind.as_str() {
         "calendar" => Box::new(datalib_etl_calendar_render::organize::Calendars { source_id }),
+        "codex" => {
+            let files_in = blob_cas::step_of_store(&args.raw);
+            let shown = MAX_TOOL_RESULT_BYTES;
+            Box::new(datalib_etl_codex_render::organize::Codex::new(
+                source_id, files_in, shown,
+            ))
+        }
         "discord" => Box::new(datalib_etl_discord_render::organize::Discord {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),

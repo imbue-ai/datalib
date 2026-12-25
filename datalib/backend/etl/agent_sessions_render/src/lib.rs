@@ -1,9 +1,10 @@
-//! What the agent-session render crates (claude_code, codex) share: the
-//! paged read of the store (`paged`), the item a transcript line
-//! becomes, the folded block a run of tool traffic becomes, and the text
-//! helpers both read their JSON with.
+//! What the agent-session render crates (claude_code, codex) share: a
+//! transcript as a whole (`organize`), the paged read of the store
+//! (`paged`), the item a transcript line becomes, the folded block a run
+//! of tool traffic becomes, and the text helpers both read their JSON with.
 
 pub mod kinds;
+pub mod organize;
 mod paged;
 
 pub use paged::{render_paged, titles, PagedOutcome, ReadClock, SessionRender};
@@ -13,7 +14,7 @@ use datalib_etl_agent_sessions::blobs::RecordBlobRow;
 use datalib_etl_chat_common::normalize::json_pretty_sorted;
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
+    AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChatItem,
 };
 use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::processor::{Containers, RenderCtx};
@@ -85,31 +86,12 @@ pub fn item(
     is_aside: bool,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
-        place: None,
-        reply_to: None,
-        message_uuid: id.uuid,
-        author_handle: None,
         author_kind: AuthorKind::Named,
         author_display,
-        date_ms,
-        date_offset_secs: None,
         text,
-        kind: ItemKind::Text,
-        attachments: Vec::new(),
-        reactions: Vec::new(),
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
         kind_label: Some(kind_label),
-        source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside,
-        message_id_header: None,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
+        ..NormalizedChatItem::new(id, date_ms)
     }
 }
 
