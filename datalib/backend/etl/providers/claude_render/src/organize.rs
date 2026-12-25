@@ -174,10 +174,10 @@ impl Claude {
         let items = render::items(&self.source_id, &of.payload);
         let files = read
             .settle(|known| {
-                Ok(files_of::<ConversationAttachmentRow>(
+                Ok(files_of(
                     &items,
                     &ATTACHMENTS,
-                    unit,
+                    |file| ConversationAttachmentRow::pk_recipe(unit, file),
                     &self.files_in,
                     known,
                 ))

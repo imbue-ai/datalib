@@ -65,6 +65,11 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             Box::new(datalib_etl_apple_messages_render::organize::AppleMessages { source_id })
         }
         "calendar" => Box::new(datalib_etl_calendar_render::organize::Calendars { source_id }),
+        "beeper" => Box::new(datalib_etl_beeper_render::organize::Beeper {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+            networks: None,
+        }),
         "chatgpt" => Box::new(datalib_etl_chatgpt_render::organize::Chatgpt {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),

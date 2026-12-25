@@ -432,6 +432,33 @@ impl InChat<'_> {
         order: OrderKey,
         bundle: &BlobBundle,
     ) -> Result<Vec<NodeParts>> {
+        let uuid = item.message_uuid.clone();
+        self.nodes(&uuid, vec![item], Vec::new(), order, bundle)
+    }
+
+    /// What stands at the end of the chat for a message it does not hold,
+    /// and a node under it for each of the reactions to that message.
+    pub fn absent(&self, message: OrphanReactions) -> Result<Vec<NodeParts>> {
+        let uuid = message.target_uuid.clone();
+        let last = OrderKey::default().number(i64::MAX);
+        self.nodes(
+            &uuid,
+            Vec::new(),
+            vec![message],
+            last,
+            &BlobBundle::default(),
+        )
+    }
+
+    /// The nodes of one thing in the chat, its own, `uuid`, first.
+    fn nodes(
+        &self,
+        uuid: &str,
+        items: Vec<NormalizedChatItem>,
+        orphan_reactions: Vec<OrphanReactions>,
+        order: OrderKey,
+        bundle: &BlobBundle,
+    ) -> Result<Vec<NodeParts>> {
         let InChat {
             profile, source_id, ..
         } = *self;
@@ -440,12 +467,11 @@ impl InChat<'_> {
             bundle,
             carried: &[],
         };
-        let uuid = item.message_uuid.clone();
         let doc = NormalizedDoc {
             document_uuid: self.document_uuid.clone(),
             source_ref: None,
-            items: vec![item],
-            orphan_reactions: Vec::new(),
+            items,
+            orphan_reactions,
         };
         let doc = as_shown(&doc, &files);
         let section = render_markdown(profile, &drawn(profile, &doc, &files)).remove(0);
@@ -459,14 +485,15 @@ impl InChat<'_> {
         place_item_rows(&mut rows, &doc, &inside);
         let images = carried_images(&doc, &files, &rows);
         let mut parts: Vec<NodeParts> = rows.into_iter().map(|r| sourced(source_id, r)).collect();
-        let message = parts.first_mut().filter(|p| p.uuid() == uuid);
-        let message = message.with_context(|| format!("message {uuid}: {problems:?}"))?;
-        message.section = Some(section.at(order));
-        message.edges = reply_edge(&doc.document_uuid, &doc.items[0])
-            .into_iter()
+        let own = parts.first_mut().filter(|p| p.uuid() == uuid);
+        let own = own.with_context(|| format!("message {uuid}: {problems:?}"))?;
+        own.section = Some(section.at(order));
+        let edges = doc.items.iter();
+        own.edges = edges
+            .filter_map(|item| reply_edge(&doc.document_uuid, item))
             .collect();
-        message.images = images;
-        message.problems = problems;
+        own.images = images;
+        own.problems = problems;
         Ok(parts)
     }
 }
@@ -687,9 +714,6 @@ fn front(
 /// not place go last, as text. Each is keyed by when it was sent
 /// ([`by_time`]).
 fn render_markdown(profile: &RenderProfile, doc: &NormalizedDoc) -> Vec<Section> {
-    if doc.items.is_empty() {
-        return Vec::new();
-    }
     let sent = doc
         .items
         .iter()

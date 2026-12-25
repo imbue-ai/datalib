@@ -431,19 +431,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every activity's file to work out what it owes (`datalib_etl_web::owed`)."
 
 [[scan]]
-statement = "/* sql:beeper_render.list_accounts_with_messages */ SELECT accountID FROM threads t WHERE EXISTS (SELECT 1 FROM mx_room_messages m WHERE m.roomID = t.threadID)"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per render pass: the mirror keeps no index on `mx_room_messages.roomID`, so SQLite builds an automatic one, one read of the messages per pass."
-
-[[scan]]
 statement = "/* sql:email.mbox.list_stored_accounts */ SELECT account_id FROM emails WHERE account_id <> '' UNION SELECT account_id FROM threads WHERE account_id <> '' UNION SELECT account_id FROM mailboxes WHERE account_id <> '' UNION SELECT id FROM accounts"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Suspect: at most twice per run this reads every email, thread and mailbox to find the accounts rows are filed under; a table of accounts would answer it."
-
-[[scan]]
-statement = "/* sql:beeper_render.list_cas_objects */ SELECT blake3, content_type, size_bytes FROM cas_objects"
-files = ["*/ingest/blobs.sqlite"]
-why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:contacts.load_contacts_with_addressbook_label */ SELECT c.id AS id, c.addressbook_id AS addressbook_id, c.uid AS uid, c.href AS href, json_extract(c.payload, '$.vcard') AS vcard, COALESCE(a.display_name, a.href) AS addressbook_label FROM contacts c LEFT JOIN addressbooks a ON a.id = c.addressbook_id ORDER BY c.addressbook_id, c.id"
@@ -963,11 +953,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
 
 [[scan]]
-statement = "/* sql:beeper_render.list_participant_rooms */ SELECT id, room_id FROM participants"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:notion.list_database_titles */ SELECT id, title FROM tree WHERE kind = ?"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, before the page bodies are fetched: every database the workspace's tree places. The tree is one row per page or database."
@@ -1028,19 +1013,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every comment's block to work out what it owes (`datalib_etl_web::owed`)."
 
 [[scan]]
-statement = "/* sql:beeper_render.list_participant_identifiers */ SELECT participant_id, identifier, identifier_type FROM participant_identifiers WHERE participant_id IN (SELECT id FROM participants WHERE room_id IN (SELECT value FROM json_each(?)))"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Suspect: the mirrored table's key leads with `account_id`, so a lookup by `participant_id` reads every identifier, for each batch of rooms a pass draws. A lookup index on the mirror would answer it."
-
-[[scan]]
 statement = "/* sql:dag.supervisor.list_sink_versions */ SELECT path, version FROM sinks"
 files = ["*/supervisor.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:beeper_render.list_media_files */ SELECT id, blake3 FROM beeper_media_files WHERE blake3 IS NOT NULL"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every held row by design: the render reads the whole media index once."
 
 [[scan]]
 statement = "/* sql:airvisual_render.list_ingested_files */ SELECT rel_path, size_bytes FROM ingested_files ORDER BY rel_path"
@@ -1086,11 +1061,6 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "SELECT tbl,idx,stat FROM 'main'.sqlite_stat1"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "SQLite's own, as it loads what the planner is told of each of `datalib_nodes`' indexes: one row an index, written by `planner_ranks.rs`. When the step opens the index, and when it remakes the indexes."
-
-[[scan]]
-statement = "/* sql:beeper_render.list_threads */ SELECT threadID, accountID, thread FROM threads"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:slack.list_listed_users_with_error */ SELECT u.id FROM users u JOIN users_bookkeeping b ON b.id = u.id WHERE u.payload IS NOT NULL AND b.last_error IS NOT NULL"

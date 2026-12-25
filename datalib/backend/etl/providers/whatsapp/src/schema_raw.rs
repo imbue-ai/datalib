@@ -58,7 +58,7 @@ impl WaMediaFileRow {
 }
 
 /// The directory a file's path names: everything before its last `/`.
-pub fn folder_of(relative_path: &str) -> &str {
+fn folder_of(relative_path: &str) -> &str {
     relative_path
         .rsplit_once('/')
         .map_or("", |(folder, _)| folder)

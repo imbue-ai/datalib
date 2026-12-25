@@ -13,7 +13,7 @@ use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::fswalk;
 use datalib_etl_macros::CasEdgeRow;
-use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
+use datalib_etl_sqlite_mirror::{create_indexes, mirror, MirrorIndex, MirrorOptions, MirrorStats};
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
@@ -87,6 +87,40 @@ pub const LADDER: &[Migration] = &[
         version: 2,
         name: "beeper_media_files becomes an edge table keyed by path",
         apply: |conn| Box::pin(media_files_become_edges(conn)),
+    },
+    Migration {
+        version: 3,
+        name: "the indexes render reads index.db's tables by are made",
+        apply: |conn| Box::pin(create_indexes(conn, INDEXES)),
+    },
+];
+
+/// The indexes render reads the mirrored tables by, beyond their keys: an
+/// event by its own id, the reactions on one, and what is known of a person.
+pub const INDEXES: &[MirrorIndex] = &[
+    MirrorIndex {
+        name: "message_by_event",
+        table: "mx_room_messages",
+        columns: &["eventID"],
+        unique: false,
+    },
+    MirrorIndex {
+        name: "reaction_by_event",
+        table: "mx_reactions",
+        columns: &["eventID"],
+        unique: false,
+    },
+    MirrorIndex {
+        name: "participant_by_id",
+        table: "participants",
+        columns: &["id"],
+        unique: false,
+    },
+    MirrorIndex {
+        name: "identifier_by_participant",
+        table: "participant_identifiers",
+        columns: &["participant_id"],
+        unique: false,
     },
 ];
 
@@ -211,6 +245,7 @@ fn index_options(index_db: &Path) -> MirrorOptions {
             vec!["roomID".to_string(), "eventID".to_string()],
         )]),
         sidecar_tables: sidecar_tables(),
+        indexes: INDEXES,
         append_only: true,
         ..MirrorOptions::new(index_db)
     }

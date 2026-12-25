@@ -10,7 +10,7 @@ use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_chat_common::types::{NamedPerson, NormalizedReaction};
 use datalib_etl_contact_common::{directory_parts, people_node};
 use datalib_etl_organize::{Function, NodeParts, Output, Reader, Row, Source, Table, Units};
-use datalib_etl_whatsapp::schema_raw::{folder_of, WaMediaFileRow};
+use datalib_etl_whatsapp::schema_raw::WaMediaFileRow;
 use datalib_handle::Handle;
 use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
@@ -311,12 +311,11 @@ impl Whatsapp {
             item.problems.push(render::not_held(path));
         }
         let items = std::slice::from_ref(&item);
-        let folder = path.as_deref().map_or("", folder_of);
         let bundle = read.settle(|known| {
-            Ok(files_of::<WaMediaFileRow>(
+            Ok(files_of(
                 items,
                 &MEDIA_FILES,
-                folder,
+                WaMediaFileRow::id_of,
                 &self.files_in,
                 known,
             ))
