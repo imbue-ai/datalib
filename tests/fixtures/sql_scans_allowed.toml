@@ -80,6 +80,11 @@ index = "invocation_metrics_by_name|log_by_run_step|metric_samples_by_name|metri
 why = "The run store. datalib-http's run, log and metric views read these; the sync only writes the store."
 
 [[index_unread]]
+store = "\\*/open_street_map_cache\\.sqlite"
+index = "map_tiles_by_use"
+why = "The places map's tile cache. datalib-http's eviction (map_tiles.list_by_use) and its size (map_tiles.count_held) read it; the sync fetches no tile."
+
+[[index_unread]]
 store = "\\*/ingest/entities\\.doltlite_db"
 index = "\\w+_by_(name|owner_id)"
 why = "A CAS edge table's two indexes, which the CasEdgeRow derive makes on every edge table: the blob store finds a file by its name, a render finds an owner's files. A fixture with no file in a table, or a render that reads its edges another way, leaves them unread here."
@@ -177,8 +182,8 @@ why = "Once per index pass: `indexed_names` is empty unless the config sets `res
 
 [[scan]]
 statement = "/* sql:etl.render.grid.delete_retired_edge_kind_names */ DELETE FROM edge_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
-files = ["*/unified_grid_and_search_index/db.sqlite"]
-why = "Once per open of the index: `edge_kinds` holds one row per edge kind, a dozen or so."
+files = ["*/render_markdown/indexed_markdown.doltlite_db", "*/unified_grid_and_search_index/db.sqlite"]
+why = "Once per open of the store by its owner: `edge_kinds` holds one row per edge kind."
 
 [[scan]]
 statement = "/* sql:etl.render.grid.delete_retired_term_kind_names */ DELETE FROM term_kinds WHERE kind NOT IN (SELECT value FROM json_each(?))"
@@ -1966,7 +1971,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once a store: the first time the engine writes it, or when a source drops a function, to take away what an earlier writer left."
 
 [[scan]]
-statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree FROM organize_raw_cursor WHERE stamp = ?"
+statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree FROM organize_raw_cursor WHERE stamp = ? AND raw_store = ?"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "One row."
 
@@ -1974,6 +1979,11 @@ why = "One row."
 statement = "/* sql:etl.organize.read_every_problem */ SELECT problem FROM organize_problems ORDER BY problem_uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "What units found wrong with raw rows, listed whole to work out which problem stands for each row: a handful in a healthy source."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_functions */ SELECT function, table_name, column_name, position, writes FROM organize_functions"
+files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+why = "A row or two per function of the source."
 
 [[scan]]
 statement = "/* sql:etl.organize.read_rows[account] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"account\""

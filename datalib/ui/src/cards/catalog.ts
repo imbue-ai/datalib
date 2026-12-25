@@ -69,6 +69,13 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     devTool: true,
     gallery: "logView()",
   },
+  settingsView: {
+    title: "Settings",
+    description:
+      "This library's own settings: whether the places map draws OpenStreetMap, and how much of its tiles to keep.",
+    icon: "settings",
+    gallery: "settingsView()",
+  },
   configView: {
     title: "config.toml",
     description: "The config file itself, edited directly.",

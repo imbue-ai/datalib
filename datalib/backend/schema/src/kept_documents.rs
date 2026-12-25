@@ -5,9 +5,12 @@
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
+/// Documents left as an earlier run made them, because making them again
+/// failed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "kept_documents", primary_key = "document_uuid")]
 pub struct KeptDocumentRow {
+    /// The document, a `datalib_nodes.uuid`.
     #[col(sql = "TEXT")]
     pub document_uuid: String,
 }

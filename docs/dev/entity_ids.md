@@ -234,10 +234,15 @@ from:
 Together with `provider` and `source_id` (its own columns: the
 source) and `created_at_utc` (the stamp) that is the entire recipe, so
 `entity_id(provider, source_id, upstream_account, upstream_entity_kind,
-upstream_id, stamp_of(uuid)) == uuid` holds by construction, with
-`stamp_of(uuid)` either zero or the row's `created_at_utc` — and the
-fixture recomputes it for every row from those columns alone, with no
-per-provider table.
+upstream_id, stamp_of(uuid)) == uuid` holds for every node in a
+document, with `stamp_of(uuid)` either zero or the row's
+`created_at_utc` — and the fixture recomputes it for each of them from
+those columns alone, with no per-provider table.
+
+It does not hold for every node in no document. A calendar's row names an
+account its id was minted without, an Apple Photos album's names the table
+it is in upstream where its id has `album`, and a `People` place has no
+`upstream_id`. The fixture does not check these.
 
 `upstream_entity_kind` is **not** `datalib_nodes.kind`. `kind` is a label
 ("LLM Thinking", "GitHub PR") and may be reworded; this one may not,
@@ -248,8 +253,8 @@ is ambiguous without it.
 
 ## Guardrails
 
-**`//tests/fixtures:ingested_tng_test`** recomputes every row's uuid from
-its backpointer, its source and its stamp and compares
+**`//tests/fixtures:ingested_tng_test`** recomputes the uuid of every row in
+a document from its backpointer, its source and its stamp and compares
 (`_roundtrip_failures`), and asserts that `datalib_nodes.uuid` is unique and
 that every primary key is a uuid. Beside it, the store refuses two documents
 written in one run that mint the same id (`grid_index::page::each_named_once`), naming

@@ -728,16 +728,16 @@ pub async fn init_schema(pool: &SqlitePool) -> Result<()> {
             .await
             .with_context(|| format!("create: {ddl}"))?;
     }
-    write_kind_names(conn).await?;
+    write_edge_kind_names(conn).await?;
+    write_term_kind_names(conn).await?;
     planner_ranks::load(conn).await
 }
 
-/// The words beside the numbers `edges.kind` and `terms.kind` store, one
-/// row per variant of [`EdgeKind`] and `SearchTermKind`, so a person
-/// reading the index can join a number to what it means. Written from
-/// the enums on every open: a variant added is in the table at once, and
-/// one retired is gone.
-async fn write_kind_names(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+/// The words beside the numbers `edges.kind` stores, one row per variant
+/// of [`EdgeKind`], so a person reading a store can join a number to what
+/// it means. Written from the enum on every open: a variant added is in the
+/// table at once, and one retired is gone.
+pub(crate) async fn write_edge_kind_names(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     use strum::VariantArray;
     let edge_codes: Vec<i64> = EdgeKind::VARIANTS.iter().map(|k| k.as_i64()).collect();
     sql!(
@@ -749,6 +749,24 @@ async fn write_kind_names(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     .execute(&mut *conn)
     .await
     .context("delete the names of retired edge kinds")?;
+    for kind in EdgeKind::VARIANTS {
+        sql!(
+            "etl.render.grid.write_edge_kind_name",
+            "INSERT OR REPLACE INTO edge_kinds (kind, name) VALUES (?, ?)"
+        )
+        .query()
+        .bind(kind.as_i64())
+        .bind(kind.name())
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("write the name of edge kind {}", kind.name()))?;
+    }
+    Ok(())
+}
+
+/// [`write_edge_kind_names`], of `terms.kind` and `SearchTermKind`.
+async fn write_term_kind_names(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    use strum::VariantArray;
     let term_codes: Vec<u8> = datalib_schema::search_terms::SearchTermKind::VARIANTS
         .iter()
         .map(|k| k.code())
@@ -762,18 +780,6 @@ async fn write_kind_names(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     .execute(&mut *conn)
     .await
     .context("delete the names of retired term kinds")?;
-    for kind in EdgeKind::VARIANTS {
-        sql!(
-            "etl.render.grid.write_edge_kind_name",
-            "INSERT OR REPLACE INTO edge_kinds (kind, name) VALUES (?, ?)"
-        )
-        .query()
-        .bind(kind.as_i64())
-        .bind(kind.name())
-        .execute(&mut *conn)
-        .await
-        .with_context(|| format!("write the name of edge kind {}", kind.name()))?;
-    }
     for kind in datalib_schema::search_terms::SearchTermKind::VARIANTS {
         sql!(
             "etl.render.grid.write_term_kind_name",

@@ -24,7 +24,7 @@ use sqlx::Row;
 
 use datalib_schema::contact_records::DDL as CONTACT_RECORDS_DDL;
 use datalib_schema::datalib_nodes::{DatalibNode, DDL as DATALIB_NODES_DDL};
-use datalib_schema::edges::DDL as EDGES_DDL;
+use datalib_schema::edges::{DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::problem_nodes::ProblemNodeRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
@@ -543,6 +543,7 @@ const LADDERED: &[(u32, &str)] = &[
     (1, "document_sizes"),
     (2, "problem_nodes"),
     (2, "kept_documents"),
+    (10, "edge_kinds"),
 ];
 
 /// The tables [`LADDER`] retires, each with the rung that does. The
@@ -778,6 +779,18 @@ pub const LADDER: &[datalib_store_meta::Migration] = &[
             })
         },
     },
+    datalib_store_meta::Migration {
+        version: 10,
+        name: "a store has the word for each edge kind",
+        // The owner's open fills it (`name_edge_kinds`).
+        apply: |conn| {
+            Box::pin(async move {
+                let id = sql_id!("etl.render.store.create_edge_kinds");
+                Sql::ddl(id, EDGE_KINDS_DDL).query().execute(conn).await?;
+                Ok(())
+            })
+        },
+    },
 ];
 
 /// A store climbing from below this rung of its [`LADDER`] holds less than
@@ -822,6 +835,7 @@ fn every_table() -> impl Iterator<Item = (&'static str, &'static str)> {
         .chain(std::iter::once(&ENTITY_ITEMS_OF_AN_EARLIER_BUILD))
         .chain(RENDER_CURSOR_DDL.iter())
         .chain(RENDER_INPUTS_DDL.iter())
+        .chain(std::iter::once(&("edge_kinds", EDGE_KINDS_DDL)))
         .copied()
 }
 
@@ -1102,7 +1116,17 @@ impl IndexedMarkdownStore {
         store.empty_what_no_node_holds()?;
         store.drop_tables_of_earlier_builds()?;
         store.key_documents_of_an_earlier_build()?;
+        store.name_edge_kinds()?;
         Ok(store)
+    }
+
+    fn name_edge_kinds(&self) -> Result<()> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            crate::grid_index::write_edge_kind_names(guard.conn()).await
+        })?;
+        self.commit("the word for each edge kind")?;
+        Ok(())
     }
 
     /// Drops every table [`store_tables`] does not name, in one commit, so
@@ -4224,8 +4248,25 @@ mod tests {
             DATALIB_NODES_DDL[0].1,
             NODES_WITH_BODY_HASH.replace("    body_hash_blake3 TEXT NOT NULL,\n", "")
         );
-        assert_eq!(datalib_store_meta::ladder::top(LADDER), 9);
+        assert_eq!(datalib_store_meta::ladder::top(LADDER), 10);
         assert_ne!(schema_hash(), shape().tables);
+    }
+
+    #[test]
+    fn a_store_has_the_word_for_each_edge_kind() {
+        let d = tempfile::tempdir().unwrap();
+        let s = store(d.path());
+        let kinds: Vec<String> = blocking(
+            test_sql!("SELECT name FROM edge_kinds ORDER BY kind")
+                .query_scalar()
+                .fetch_all(&s.pool),
+        )
+        .unwrap();
+        assert_eq!(kinds, ["link", "reply_to"]);
+        let head = s.content_version().unwrap();
+        s.name_edge_kinds().unwrap();
+        assert_eq!(s.content_version().unwrap(), head, "written again as it is");
+        s.close();
     }
 
     /// The search index reads a document's kept sections with the author

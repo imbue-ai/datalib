@@ -230,6 +230,13 @@ pub const DOCS: &[Doc] = &[
         text: include_str!("../../../../docs/dev/datalib_nodes.md"),
     },
     Doc {
+        topic: "render-stores",
+        path: "docs/dev/render_store_tables.md",
+        kind: Kind::Reference,
+        about: "what each table and column of a source's render store holds",
+        text: include_str!("../../../../docs/dev/render_store_tables.md"),
+    },
+    Doc {
         topic: "edges",
         path: "docs/dev/edges.md",
         kind: Kind::Reference,

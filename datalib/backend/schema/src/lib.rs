@@ -89,6 +89,8 @@ pub mod row_images {
     include!("row_images.rs");
 }
 
+pub mod organize_tables;
+
 #[cfg(test)]
 mod tests {
     #[test]

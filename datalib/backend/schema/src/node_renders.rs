@@ -14,49 +14,54 @@ use serde::{Deserialize, Serialize};
 pub const BY_RENDER_UNIT_INDEX: &str = "CREATE INDEX IF NOT EXISTS node_renders_by_render_unit \
      ON node_renders (render_unit_key)";
 
-/// One node a render emitted. Nothing here is stamped per run: a re-render
-/// that produces the same node writes the same row, and doltlite's
-/// content-addressed tables then carry no diff for it, which is the whole
-/// of how "unchanged" is decided downstream.
+/// How each document was made, and each node in no document: by which version
+/// of Datalib's code, and what is kept of a document as a whole. A node
+/// inside a document has no row here.
+///
+/// Nothing here is stamped per run: a re-render that produces the same node
+/// writes the same row, and doltlite's content-addressed tables then carry no
+/// diff for it, which is the whole of how "unchanged" is decided downstream.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "node_renders", primary_key = "uuid")]
 pub struct RenderedNodeRow {
-    /// The node's uuid, and its `datalib_nodes` row's.
+    /// The node, a `datalib_nodes.uuid`.
     #[col(sql = "TEXT")]
     pub uuid: String,
-    /// `"<index>.<render>"`. NULL on a uuid an earlier build's table named,
-    /// carried so the next render's sweep finds it, until that render
-    /// writes the node again.
+    /// The version of the code that made it, `<Datalib's>.<the source's>`.
+    /// NULL on a problem, and on a node an earlier version made that is not
+    /// made again yet.
     #[col(sql = "TEXT")]
     pub renderer_version: Option<String>,
-    /// The render unit that emitted it — a conversation, a thread, a page —
-    /// so a render unit that re-renders to fewer nodes can drop the extras.
-    /// From a source organized node by node (`etl/organize`), the document's
-    /// own uuid: which function made which node is that crate's to keep.
-    /// NULL on a carried uuid, and on a document its renderer named no
-    /// render unit for, which only tests do.
+    /// What it was made from: the conversation, thread or page, by the key
+    /// `render_inputs.render_unit_key` lists its raw rows under. NULL in a
+    /// store that has an `organize_nodes` table, which says it there.
+    ///
+    /// A render unit that re-renders to fewer nodes drops the extras by it.
+    /// NULL too on a uuid carried from an earlier build, and on a document
+    /// its renderer named no render unit for, which only tests do.
     #[col(sql = "TEXT")]
     pub render_unit_key: Option<String>,
-    /// What a document says, as blake3 hex: what the search index compares
-    /// to learn whether it holds this rendering. Of its sections end to
-    /// end, or from a source organized node by node, of each node's own
-    /// hash in any order, so one node's change needs no other node.
-    /// NULL on a node in no document, and from a renderer that declares no
-    /// sections.
+    /// A hash of all that a document says and of who and when: it changes
+    /// when anything shown in the document does. `<how it was worked
+    /// out>:<BLAKE3 in hex>`. NULL on a node in no document.
+    ///
+    /// What the search index compares to learn whether it holds this
+    /// rendering (`datalib_etl_render::document_key`).
     #[col(sql = "TEXT")]
     pub text_hash_blake3: Option<String>,
-    /// A document's front matter as its renderer handed it, as JSON: its
-    /// keys in order, each with its value
-    /// (`datalib_etl_render::front_matter::Front`). NULL on a node in no
-    /// document.
+    /// A document's front matter, the facts listed above its text, as JSON:
+    /// its keys in order, each with its value. NULL on a node in no document.
+    ///
+    /// `datalib_etl_render::front_matter::Front`.
     #[col(sql = "TEXT")]
     pub front: Option<String>,
-    /// The `<h1>` of a document whose renderer draws no heading itself
-    /// and leaves its layout to whatever reads it: a chat's. Its reader
-    /// draws the heading, folds each run of tool steps and each version
-    /// of the conversation the account left, and draws a message under
-    /// the header of its author's message before it. NULL on a document
-    /// that draws its own heading, and on a node in no document.
+    /// The title drawn above a document that keeps its nodes' text apart, as
+    /// a chat does. NULL on a document whose own text starts with its title,
+    /// and on a node in no document.
+    ///
+    /// Its reader draws the heading, folds each run of tool steps and each
+    /// version of the conversation the account left, and draws a message
+    /// under the header of its author's message before it.
     #[col(sql = "TEXT")]
     pub heading: Option<String>,
 }

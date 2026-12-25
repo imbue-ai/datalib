@@ -8,6 +8,7 @@ rust_library(
         "src/kinds.rs",
         "src/datalib_nodes_builder.rs",
         "src/edges.rs",
+        "src/organize_tables.rs",
         "src/data_nodes.rs",
         "src/node_filings.rs",
         "src/node_renders.rs",

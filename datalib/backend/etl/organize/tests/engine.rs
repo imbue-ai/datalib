@@ -323,6 +323,7 @@ impl World {
             source,
             params,
             raw: &raw,
+            raw_db: &self.raw,
             blobs: files.as_ref(),
             store: &store,
             limits,
@@ -769,7 +770,7 @@ async fn an_unparsable_row_is_one_problem_however_many_read_it() {
         .go(&["UPDATE users SET payload = '{' WHERE id = 'u1'"])
         .await;
     let found = world
-        .rows("SELECT fn, unit FROM organize_problems ORDER BY 1, 2")
+        .rows("SELECT function, unit FROM organize_problems ORDER BY 1, 2")
         .await;
     assert_eq!(
         found,
@@ -1107,8 +1108,31 @@ async fn units_named_by_other_rows_are_all_built_again() {
         functions: &[Function::new("listed", Units::Values(&MESSAGES, "chat_id"))],
         version: 1,
     };
+    // Stopped halfway, it is all still owed.
+    let stop = Limits {
+        units: 1,
+        stop_after: Some(1),
+        ..Limits::default()
+    };
+    assert!(!world.to(&BY_CHAT, &start, stop).await.finished);
     world.to(&BY_CHAT, &start, small()).await;
     assert_eq!(world.nodes().await, ["listed:c1", "listed:c2"]);
+}
+
+/// The commit a store has followed is one of the file `raw_store` names,
+/// so another file is read whole, whatever commits it has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_made_from_another_file_is_built_again() {
+    let mut world = World::new().await;
+    let start = world.commit(START).await;
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 11);
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 0);
+    world.writer.close().await;
+    let other = world.dir.path().join("other/entities.doltlite_db");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::copy(&world.raw, &other).unwrap();
+    world.raw = other;
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 11);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1230,6 +1254,46 @@ async fn what_a_function_may_not_do_is_refused() {
         };
         assert!(said.contains(says), "{said}");
     }
+}
+
+/// Whoever has the two stores and no code gets from a node to the raw row
+/// it is of: `organize_functions` says where its unit is named, and the
+/// cursor which file and commit to look in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_says_where_each_node_came_from() {
+    let w = started().await;
+    let cursor = w
+        .rows("SELECT raw_store, raw_commit FROM organize_raw_cursor")
+        .await;
+    let library = w.raw.ancestors().nth(3).unwrap();
+    let file = library.join(&cursor[0][0]);
+    assert_eq!(file, w.raw);
+
+    let made = w
+        .rows(
+            "SELECT n.uuid, n.unit, f.table_name, f.column_name FROM organize_nodes n \
+               JOIN organize_functions f USING (function)",
+        )
+        .await;
+    let raw = doltlite_raw::open_reader(&file, Some(&cursor[0][1])).await;
+    let raw = raw.unwrap().unwrap();
+    let mut found: BTreeMap<String, bool> = BTreeMap::new();
+    for made in &made {
+        let [uuid, unit, table, column] = &made[..] else {
+            unreachable!()
+        };
+        let sql = format!("SELECT 1 FROM {table} WHERE {column} = '{unit}'");
+        let named = match table.starts_with("organize_") {
+            true => w.rows(&sql).await,
+            false => rows(raw.pool(), &sql).await,
+        };
+        *found.entry(uuid.clone()).or_default() |= !named.is_empty();
+    }
+    raw.close().await;
+    let nodes = w.rows("SELECT uuid FROM datalib_nodes ORDER BY uuid").await;
+    let nodes: Vec<String> = nodes.into_iter().flatten().collect();
+    assert_eq!(found.keys().cloned().collect::<Vec<_>>(), nodes);
+    assert!(found.values().all(|found| *found), "{found:?}");
 }
 
 /// Many units may each take a part of one row, as each changed occurrence

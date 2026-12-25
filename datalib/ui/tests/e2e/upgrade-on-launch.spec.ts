@@ -171,7 +171,7 @@ test("an error while the upgrade runs turns its line red, not a toast", async ({
   const strip = page.getByTestId("upgrade-strip");
   const errors = strip.getByRole("button", { name: "1 error" });
   await expect(errors).toBeVisible();
-  await expect(strip).toHaveClass(/datalib-upgrade-strip--errors/);
+  await expect(strip).toHaveClass(/datalib-strip--errors/);
   await expect(page.locator(".datalib-toast")).toHaveCount(0);
   await errors.click();
   await expect(strip.getByRole("listitem")).toHaveText([refused]);
