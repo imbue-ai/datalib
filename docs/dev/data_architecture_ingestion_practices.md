@@ -222,9 +222,8 @@ references when your provider doesn't look like chat:
     data shape.
   - **perseus** — the corpus (Perseus Digital Library TEI editions) is
     *immutable upstream*, so perseus deliberately doesn't use the
-    incremental-fetch / cursor / refresh-window machinery. It uses the
-    framework for `datalib-pipeline`, the progress contract and the bazel
-    test rig.
+    incremental-fetch / cursor / refresh-window machinery: every sync
+    fetches each file again, and an unchanged one changes nothing.
 
 ## Schema evolution
 

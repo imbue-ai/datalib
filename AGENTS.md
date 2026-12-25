@@ -188,10 +188,7 @@ a batch is nodes from many documents, not one document's nodes.
   lookup of that one row.
 
 [`etl/organize`](datalib/backend/etl/organize/README.md) takes only nodes,
-so a source on it can't do otherwise. Every chat source, email and Calendar
-are on it. The sources that still hand over a whole `RenderedDocument`
-(contacts, Notion, the code forges, photos, files, time series) are waiting
-to be moved: don't copy them, and don't add another.
+and every source is on it, so a source can't do otherwise.
 
 ## Rendered markdown is never parsed back
 

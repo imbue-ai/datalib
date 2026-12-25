@@ -778,8 +778,8 @@ and is only logged
   marks, `last_read` in `read_through`, and nowhere else in the store.
   A conversation's mark is keyed by its conversation id, a followed
   thread's by its thread key, `{team}#{channel}#{ts}`; the two cannot
-  collide, as a thread key has two `#` and a conversation id none
-  (`schema_raw::is_thread_mark`). A mark is content: reading a channel
+  collide, as a thread key has two `#` and a conversation id none.
+  A mark is content: reading a channel
   moves the store's version. A thread's mark goes with the thread
   when history prunes it.
 - **`saved_items`**, from `saved.list`: in progress, completed and

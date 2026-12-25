@@ -113,11 +113,9 @@ Who writes the node depends on who found the problem:
    `datalib_nodes` and one of `problem_nodes` beside it (severity, code,
    step, sweep key). Its store has no other record of them. A problem
    about a document is keyed by the document's uuid (`Scope::Markdown`),
-   which is what files it under the document's node and what the
-   document's next render clears it by. A walk that renders every
-   document then drops the render's problems it did not find again,
-   but for those of a document whose last render stands
-   (`IndexedMarkdownStore::drop_problems_not_found_again`).
+   which files it under the document's node. It goes when the unit that
+   found it is built again without finding it
+   ([`etl/organize`](organize/README.md) §"Problems").
 2. **A download** knows no node's uuid, so it writes a row of its raw
    store's `problems` table, and the source's render files a node for it.
 3. **Any other step** writes rows of the same table, in its own store or a
@@ -165,8 +163,8 @@ keeping the stamps of the unchanged.
 Render files a download's (`IndexedMarkdownStore::file_download_problems`).
 What its key is about (`download_problems::Subject`) says where:
 
-- **A record** goes under the first node its processors name for it that
-  the store holds. `RenderProcessor::nodes_of_record` names them nearest
+- **A record** goes under the first node its source names for it that
+  the store holds. `Source::nodes_of_record` names them nearest
   first: the node the record is, then what would hold it. None held, and
   it goes under the source's data.
 - **A listing, a phase, a config entry upstream lacks, a source gone
@@ -812,7 +810,7 @@ implement it too and this crate must not reach `datalib_schema`.
 ## Binding a set of values: one JSON array
 
 SQLite refuses a statement that binds more than 32,766 values
-(`bulk::SQLITE_MAX_VARIABLES`; doltlite keeps the default). A query that
+(`datalib_sql::values::MAX_VARIABLES`; doltlite keeps the default). A query that
 writes one `?` per id of a whole load set (`WHERE thread_id IN (?,?,…)`)
 passes every test, because test sets are small, and fails for the person
 with the big mailbox (#1156).
@@ -831,7 +829,7 @@ PLAN` on doltlite: the plan is the same as for a literal `IN` list, with
 or without `ANALYZE`.
 
 A pair of columns matches a set of pairs the same way, an array of
-two-element arrays: `(input_table, input_id) IN (SELECT value ->> 0,
+two-element arrays: `(day, metric) IN (SELECT value ->> 0,
 value ->> 1 FROM json_each(?))`. A fixed set of two is no exception
 (`severity IN (SELECT value FROM json_each(?))`), so there is one way to
 write it and one rule to check: `sql_scans_test` refuses any statement the

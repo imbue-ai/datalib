@@ -72,8 +72,8 @@ plain column, and nothing in the engine checks it:
   keeps a row upstream has since deleted. A message can arrive before
   its channel, or outlive it, and a key would refuse the very row the
   store exists to keep.
-- A render store and the grid index are rebuilt from the raw stores, one
-  document at a time. A reference there that points nowhere is a bug in
+- A render store and the grid index are rebuilt from the raw stores, a
+  batch of nodes at a time. A reference there that points nowhere is a bug in
   a renderer, and a query finds it (the TNG audits under
   `docs/dev/audits/` run one per implied key).
 

@@ -2,7 +2,7 @@
 
 The address book, LinkedIn's connections and Facebook's friends each
 hand this crate a `NormalizedContact` per person (in a `ContactDoc`) and
-get back a rendered document and the person's node. Who a person is,
+get back the person's node, with their page (`directory_parts`). Who a person is,
 and what a handle is, is [`docs/dev/contacts.md`](../../../../docs/dev/contacts.md).
 
 ## The page
@@ -68,7 +68,7 @@ address book it lists, empty ones too, and each category once, and a
 group's own card is that group's one node.
 
 A change to what this crate writes bumps the `RENDER_VERSION` of every
-provider that calls it: `contacts`, `linkedin` and `facebook`.
+provider that calls it.
 
 ## Looking at the output
 

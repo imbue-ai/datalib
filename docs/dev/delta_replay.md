@@ -11,8 +11,9 @@ source through many states, runs the incremental step at each, runs the
 same step from nothing at the same state, and compares the two stores.
 They should hold the same rows.
 
-`render_contract_test` and `render_model_test` do the same in CI, on
-small libraries. This is for the shapes only a real library has.
+`render_contract_test` and the engine's own tests
+([`etl/organize`](../../datalib/backend/etl/organize/README.md)) do the same
+in CI, on small libraries. This is for the shapes only a real library has.
 
 ## Running it
 
@@ -91,9 +92,8 @@ These differ in two right stores and are left out:
 
 - the cursor's stamp and commit;
 - when a problem was first found, which only the incremental store knows;
-- a document in `kept_documents`: its build failed, or it produced
-  nothing though its rows are still there, so the incremental store kept
-  the last good one and says so on it.
+- a node whose unit failed to build (`organize_problems`): the
+  incremental store kept the last good one, and says so on it.
 
 ## What it cannot see
 

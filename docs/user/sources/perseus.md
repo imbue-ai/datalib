@@ -2,8 +2,9 @@
 
 ## Perseus Digital Library
 
-`type = "perseus"` — a public download (`github`). Mirrors TEI
-editions of Greek and Latin texts from the Perseus Digital Library.
+`type = "perseus"` — a public download (`github`), or a folder of files
+you have (`fswalk`). Mirrors TEI editions of Greek and Latin texts from
+the Perseus Digital Library.
 
 No credentials. An empty `github` table pulls 13 editions and
 translations of Thucydides' *Histories* (Greek, English, French,
@@ -11,6 +12,10 @@ German, Italian, Latin) and its `__cts__.xml` catalog file from
 PerseusDL's `canonical-greekLit`; `files` picks others. Since
 it needs nothing of yours, it is a good first sync to check an install
 with.
+
+`fswalk.path` names a folder instead: every `.xml` file right in it is
+read, under the name PerseusDL gives it
+(`tlg0003.tlg001.perseus-grc2.xml`), and none in a folder inside it.
 
 `alignment_pairs` on the render step (empty unless set) names pairs of
 editions to align sentence by sentence. Aligning uses a pinned
@@ -34,21 +39,14 @@ checked against its pinned sha256 on every load.
 - **Every sync downloads every file again, in full.** The download
   makes no conditional request, so an unchanged file costs the same as
   a new one. Cause: Datalib's implementation.
-- **The files come from the `master` branch as it is at sync time, and
-  only the newest copy is kept.** There is no store and no history: a
-  sync overwrites each file, so an upstream correction replaces the
-  earlier text with no record of what changed. Cause: Datalib's
-  implementation (Perseus keeps a plain file tree, not a store).
-- **A file taken out of `files` is not removed.** It stays in the
-  source's folder and is still rendered. Cause: Datalib's
-  implementation. Delete the file from `<data_root>/<group>/ingest/` by
-  hand.
+- **The files come from the `master` branch as it is at sync time.** An
+  upstream correction replaces the earlier text; what it was is in the raw
+  store's history. Cause: Datalib's implementation.
+- **A file taken out of `files` is not removed.** The raw store keeps it
+  and it is still rendered. Cause: Datalib's implementation. (One taken
+  out of an `fswalk` folder is removed.)
 - **Two files with the same name from different folders overwrite each
-  other**, since every file lands in one folder under its base name.
-  Cause: Datalib's implementation.
-- **A file that fails to download fails the whole step.** The other
-  files are still fetched, and the earlier copy of the failed one is
-  kept, but the step ends as failed rather than with a problem row.
+  other**, since a file is kept under its base name alone.
   Cause: Datalib's implementation.
 - **The dates on Perseus rows are not real dates.** Each book and
   chapter is given a made-up `created_at` in 2026, counting up in reading
@@ -66,9 +64,8 @@ checked against its pinned sha256 on every load.
 
 - **Documents**: one per book (`kind` `Book`, a page with no text that
   the chapters sit under in the source's tree) and one per chapter per edition (`kind`
-  `Chapter (<edition id>)`, such as `Chapter (perseus-grc2)`). Each
-  section of a chapter is a node of its own, `kind`
-  `Section (<edition id>)`.
+  `Chapter`). Each section of a chapter is a node of its own, `kind`
+  `Section`.
   Every node has `source_label` `Perseus`, and
   every document sits under the work, a node of kind `Work` named
   `Thucydides, Histories`; a chapter sits in its edition (kind
@@ -85,35 +82,28 @@ checked against its pinned sha256 on every load.
 
 ## The raw store
 
-**Perseus has no raw store and no tables of its own.** Its download
-writes plain files, not an `entities.doltlite_db`, which is why it has
-no entry in `raw_shapes/current.json`. The source's
-`<data_root>/<group>/ingest/` folder holds the TEI XML files fetched
-from `https://raw.githubusercontent.com/PerseusDL/canonical-greekLit/refs/heads/master/data/<path>`,
-each under its base name (`tlg0003.tlg001.<edition id>.xml`,
-`__cts__.xml`). The render step reads that folder, or the
-folder its `common.input_path` names, if set.
+Each file is kept whole, as Perseus published it, its bytes in
+`blobs.sqlite` beside the store.
 
-This heading deliberately has no `(`perseus`)` code span: the check on
-`raw_stores.md` fails a source heading whose type has no raw store.
+A build before this one kept the XML files themselves in `ingest/`. The
+next sync takes them into the store and deletes them.
 
 ### Is the copy complete?
 
-Perseus keeps no store, so there are no `sync_runs` or owed-record
-rows to read. The signals are:
+Every name in `files` (or in the default list) should be a `name` in
+`perseus_files`. What did not come is in the store's `problems` table,
+under `perseus_files:<name>`: `fetch_failed` for one that did not
+download, and `over_size_limit` for one larger than 64 MiB. The row held
+of it before stays, and the problem goes when the file comes. A run in
+which no file came at all fails.
 
-1. **The ingest step's last run.** A run that did not download every
-   file fails, naming each file that failed (`N of M perseus files did
-   not download`). The app's Manage row and the step's logs show it.
-2. **Its `problems.sqlite`.** A file larger than 64 MiB is not
-   downloaded and does not fail the run: it is a warning row
-   (`over_size_limit`, scope `file:<path>`) in
-   `<data_root>/<group>/ingest/problems.sqlite`, a plain SQLite file,
-   and any earlier copy of it is kept. The row goes once the file
-   downloads.
-3. **The files on disk.** Every name in `files` (or in the default
-   list) should be in `<data_root>/<group>/ingest/` under its base name.
-   A file's modification time is when it was last downloaded.
+### `perseus_files`
 
-The render step fails, naming the folder, if the folder holds no
-`tlg0003.tlg001.*.xml` file at all.
+One row per TEI file, `__cts__.xml` among them.
+
+| column | what it holds |
+|---|---|
+| `id` | `#<name>` |
+| `owner_id` | always empty |
+| `name` | the file's base name, `tlg0003.tlg001.<edition id>.xml` |
+| `blake3` | the hash its bytes are stored under in `blobs.sqlite` |

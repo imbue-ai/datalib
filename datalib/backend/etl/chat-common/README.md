@@ -94,7 +94,7 @@ A chat carries no record of a person. Each row names who wrote it, and its
 `people` who it went to, who it mentions and who reacted
 ([`datalib_nodes.md`](../../../../docs/dev/datalib_nodes.md) §"`people`"). A
 source that lists its people writes them as cards under `People` instead,
-one per person (`datalib_etl_contact_common::emit_directory`).
+one per person (`datalib_etl_contact_common::directory_parts`).
 
 ## Branches: the versions a conversation left fold in where they forked
 
@@ -261,9 +261,8 @@ Every chat source has it in `Source::params` (`layout_params()`, or
 nodes of all of them again. Were it each provider's own version instead,
 the one you forgot would keep the old layout forever.
 
-It stays out of the *stored* `render_version`, which is the provider's
-alone: `datalib_step`'s render step checks that every version on disk
-is one its processors declare.
+It stays out of the *stored* `renderer_version`, which is the provider's
+alone and says only who made a node.
 
 ## Looking at the output
 
@@ -325,5 +324,4 @@ or not its bytes are held, so the document does not change when they land.
 
 An attachment with no key is linked at its bytes' hash address when the
 bundle holds them, and otherwise drawn as `<span class="file-missing">name —
-size, not downloaded</span>` by `datalib_etl_render::html::missing_file`,
-which Notion's render also uses for an upload it does not hold.
+size, not downloaded</span>`.
