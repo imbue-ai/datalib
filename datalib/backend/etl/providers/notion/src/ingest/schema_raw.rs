@@ -121,6 +121,10 @@ pub const COMMENTS_BY_PAGE: &str = "comments_page";
 pub const COMMENTS_PAGE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS comments_page ON comments(page_id)";
 
+/// So that a thread's comments are found without reading every one.
+pub const COMMENTS_DISCUSSION_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS comments_discussion ON comments(discussion_id)";
+
 /// `users` — one row per Notion user a page or a comment names.
 ///
 /// Filled one `GET /v1/users/{id}` at a time, once per id: `GET
@@ -362,7 +366,18 @@ pub const LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 8,
+        name: "a thread's comments are found by an index",
+        apply: |conn| Box::pin(dr::run_statements(conn, &THREAD_INDEX)),
+    },
 ];
+
+/// Rung 8.
+const THREAD_INDEX: [dr::Statement; 1] = [dr::Statement {
+    what: "indexing comments by discussion",
+    sql: COMMENTS_DISCUSSION_INDEX_DDL,
+}];
 
 /// Rung 5.
 const UNREAD_INDEXES: [dr::Statement; 3] = [
@@ -647,6 +662,7 @@ pub fn full_ddl() -> Vec<String> {
         PAGE_COMMENTS_DDL.to_string(),
         COMMENTS_DDL.to_string(),
         COMMENTS_PAGE_INDEX_DDL.to_string(),
+        COMMENTS_DISCUSSION_INDEX_DDL.to_string(),
         COMMENT_ANCHORS_DDL.to_string(),
         USERS_DDL.to_string(),
         AccountRow::ddl(),

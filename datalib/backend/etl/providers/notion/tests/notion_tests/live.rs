@@ -12,8 +12,6 @@
 //! spend it.
 
 use datalib_etl_notion::ingest::{self as notion, FetchOptions};
-use datalib_etl_notion_render::render::parse_api_dir;
-use datalib_etl_render::inputs::RawRange;
 use datalib_sql::test_sql;
 use insta::assert_json_snapshot;
 use serde_json::json;
@@ -40,21 +38,16 @@ async fn notion_live_single_page_snapshot() {
         ..FetchOptions::new(db.clone())
     };
     let r = notion::fetch(opts).await;
-    // Seal what `fetch` wrote before anything reads it, the way the
-    // download step's `RawStoreSession::finish` does. `fetch` writes rows
-    // but commits nothing, and the render-side loader below reads at a
-    // pinned commit — so without this it sees an empty store.
-    let sealed = datalib_etl::doltlite_raw::commit_run(db.pool(), "notion_live: download").await;
+    let pages = db.load_pages().await;
+    let bodies = db.load_page_markdown().await;
     db.close().await;
     r.expect("notion fetch failed");
-    sealed.expect("seal the raw store");
+    let (pages, bodies) = (pages.unwrap(), bodies.unwrap());
+    assert_eq!(pages.len(), 1, "expected exactly one page");
 
-    let parsed = parse_api_dir(&tmp, RawRange::cold()).expect("parse_api_dir");
-    assert_eq!(parsed.pages.len(), 1, "expected exactly one page");
-
-    let p = &parsed.pages[0];
+    let p = &pages[0];
     let pid = p.get("id").and_then(|v| v.as_str()).unwrap_or_default();
-    let body = parsed.markdown_by_page.get(pid);
+    let body = bodies.iter().find(|(id, _)| id == pid).map(|(_, md)| md);
     // Deliberately *not* snapshotting the markdown itself or its
     // length: this runs against a live page whose text changes. What
     // must hold is that a body was stored at all, and — the property

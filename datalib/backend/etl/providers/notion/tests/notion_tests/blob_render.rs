@@ -1,81 +1,59 @@
-//! Render-side attachment behaviour, and the incrementality canary.
+//! A page links an upload by its key in the blob store, and the key names
+//! the bytes the store holds.
 
-use std::collections::HashMap;
+use datalib_etl::blob_cas::{self, BlobCas, CasEdgeRow as _, Since};
+use datalib_etl::doltlite_raw;
+use datalib_etl_notion::ingest::db::{PageMarkdownUpsert, PageUpsert, RawDb};
+use datalib_etl_notion::ingest::schema_raw::NotionAttachmentRow;
+use tempfile::tempdir;
 
-use datalib_etl::progress::Progress;
-use datalib_etl_notion_render::render::parse::ParsedNotion;
-use datalib_etl_notion_render::render::render::render_notion;
-use datalib_etl_render::section::join;
-use serde_json::json;
+use crate::support::*;
 
-const SLOT: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/8b76f77e/image.png";
+const SLOT: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/9c/viewscreen.png";
 
-fn page(id: &str, title: &str) -> serde_json::Value {
-    json!({
-        "id": id,
-        "object": "page",
-        "parent": {"type": "workspace"},
-        "properties": {"title": {"type": "title", "title": [{"plain_text": title}]}},
-        "created_time": "2026-01-01T00:00:00.000Z",
-        "last_edited_time": "2026-01-01T00:00:00.000Z",
-    })
-}
-
-/// Each document's markdown.
-fn render(parsed: &ParsedNotion) -> Vec<String> {
-    let mut emitted = Vec::new();
-    {
-        let mut on_doc = |md: datalib_etl_render::grid_index::RenderedDocument| {
-            emitted.push(join(&md.sections));
-            Ok(())
-        };
-        render_notion(
-            parsed,
-            "notion",
-            "notion/ingest",
-            &Progress::noop(),
-            &mut on_doc,
-        )
-        .unwrap();
-    }
-    emitted
-}
-
-/// An upload is linked by its key whether or not its bytes are held, so
-/// the page is the same before and after they land. Its upstream slot is
-/// unsigned and would load nothing: Notion serves an upload only behind a
-/// signature that lasts about an hour.
-#[test]
-fn an_upload_is_linked_by_its_key_not_its_slot() {
-    let pid = "11111111-2222-3333-4444-555555555555";
-    let parsed = ParsedNotion {
-        pages: vec![page(pid, "Test page")],
-        markdown_by_page: [(pid.to_string(), format!("# Hi\n\n![shot]({SLOT})\n"))]
-            .into_iter()
-            .collect(),
-        comments: vec![],
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_upload_is_linked_by_its_key_which_resolves() {
+    let d = tempdir().unwrap();
+    let store = d.path().join("s.doltlite_db");
+    let db = RawDb::open(&store).await.unwrap();
+    let now = datalib_time::IsoOffsetTimestamp::now_local();
+    let page = PageUpsert::from_object(&page(BRIDGE, EDITED)).unwrap();
+    // As the fetcher stores it: the body with its link already the
+    // unsigned slot, and the slot listed as an attachment.
+    let body = PageMarkdownUpsert {
+        id: BRIDGE.into(),
+        markdown: format!("![main viewer]({SLOT})\n"),
         ..Default::default()
     };
-    let md = &render(&parsed)[0];
+    let bytes = b"\x89PNG\r\n\x1a\nviewscreen";
+    let blake3 = db.cas().put(bytes, Some("image/png")).await.unwrap();
+    let edge = NotionAttachmentRow::pk_recipe(BRIDGE, SLOT);
+    let mut tx = db.pool().begin().await.unwrap();
+    db.store_pages(&mut tx, &[page], &now).await.unwrap();
+    let slots = [SLOT.to_string()];
+    db.store_body(&mut tx, &body, &slots, true).await.unwrap();
+    db.store_blob(&mut tx, &edge, &blake3).await.unwrap();
+    tx.commit().await.unwrap();
+    doltlite_raw::commit_run(db.pool(), "test").await.unwrap();
+    db.close().await;
+
+    let made = rendered(&store).await;
+    let md = &made.pages[&page_uuid(BRIDGE)];
     let key = datalib_blob_store::ref_address("notion/ingest", "notion_attachments", SLOT);
-    assert!(md.contains(&format!("![shot]({key})")), "{md}");
-    assert!(!md.contains(SLOT), "the unsigned slot is not a link: {md}");
-}
+    assert!(md.contains(&format!("![main viewer]({key})")), "{md}");
+    assert!(!md.contains(SLOT), "not at the upstream slot: {md}");
 
-/// A database row's properties are its content — most of a real
-/// workspace has no body at all, so a body-less page must still render
-/// something.
-#[test]
-fn a_body_less_page_still_renders() {
-    let pid = "33333333-2222-3333-4444-555555555555";
-    let mut p = page(pid, "A row");
-    p["properties"]["Status"] = json!({"type": "select", "select": {"name": "Active"}});
-    let parsed = ParsedNotion {
-        pages: vec![p],
-        markdown_by_page: HashMap::new(),
-        comments: vec![],
-        ..Default::default()
-    };
-    let md = &render(&parsed)[0];
-    assert!(md.contains("| Status | Active |"), "{md}");
+    // This fixture commits without a seal, so it fills the keys as the
+    // next `--prepare` would.
+    let raw = doltlite_raw::open_bare(&store).await.unwrap();
+    let cas_path = blob_cas::cas_path_for(&store);
+    let cas = BlobCas::open(&cas_path).await.unwrap();
+    let edges = blob_cas::edges_of(&raw).await.unwrap();
+    let synced = blob_cas::sync_refs(&raw, cas.pool(), &edges, Since::Everything).await;
+    synced.unwrap();
+    cas.close().await;
+    raw.close().await;
+    let held = datalib_blob_store::read_ref(&cas_path, "notion_attachments", SLOT, None).await;
+    let held = held.unwrap().expect("the key resolves");
+    assert_eq!(blob_cas::blake3_hex(&held.bytes), blake3);
 }

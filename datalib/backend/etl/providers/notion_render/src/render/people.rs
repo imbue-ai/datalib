@@ -1,62 +1,79 @@
-//! The account's card under the source's `People`, from `/users/me`: the
-//! person a personal access token acts for.
+//! A person: what their card is found by, and the card.
 
-use anyhow::Result;
-use datalib_etl_contact_common::{
-    account_directory, emit_directory, Account, AccountIds, ContactRenderProfile,
-    PEOPLE_RENDER_UNIT,
-};
+use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
+use datalib_etl_contact_common::{people_node, Account, ContactDoc, ContactRenderProfile};
 use datalib_etl_notion::ingest::ids;
-use datalib_etl_render::processor::{Containers, RenderCtx};
+use datalib_etl_organize::Row;
 use datalib_handle::Handle;
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use super::render::RENDER_VERSION;
-use super::tree::SOURCE_LABEL;
+use super::render::{RENDER_VERSION, SOURCE_LABEL};
 
-/// The person who owns the token, by the address Notion gives for them,
-/// else their user id, as a page or a comment names them. A token the
-/// workspace owns acts for no one.
+/// Notion's user `id`, by the address `said`, the user object, gives for
+/// them, else by the id.
+pub fn user(id: &str, said: Option<&Value>) -> Option<Handle> {
+    let email = said.and_then(|u| u.pointer("/person/email")?.as_str());
+    let email = email.and_then(Handle::email);
+    email.or_else(|| Handle::notion_user(id))
+}
+
+/// `user` by their row of `organize_people`, or without one by their id.
+pub fn handle(user: &str, card: Option<&Row>) -> Option<Handle> {
+    match card {
+        Some(card) => card.get("handle").and_then(Handle::rebuild),
+        None => Handle::notion_user(user),
+    }
+}
+
+/// The person who owns the token, from `/users/me`. A token the workspace
+/// owns acts for no one.
 pub fn account_of(me: &Value) -> Option<Account> {
-    let user = me.pointer("/bot/owner/user")?;
-    let text = |path: &str| user.pointer(path).and_then(Value::as_str);
-    let handle = text("/person/email")
-        .and_then(Handle::email)
-        .or_else(|| text("/id").and_then(Handle::notion_user))?;
+    let owner = me.pointer("/bot/owner/user")?;
     Some(Account {
-        handle,
-        name: text("/name").map(String::from),
+        handle: user(owner["id"].as_str().unwrap_or_default(), Some(owner))?,
+        name: owner["name"].as_str().map(String::from),
     })
 }
 
-pub fn emit_people(ctx: &RenderCtx<'_>, me: Option<&Value>) -> Result<()> {
-    let account = me.and_then(account_of);
-    emit_directory(
-        ctx,
-        &Containers {
-            render_unit_key: PEOPLE_RENDER_UNIT,
-            reads: &[datalib_etl::account::TABLE],
-            provider: Provider::Notion,
-            source_label: SOURCE_LABEL,
-            render_version: RENDER_VERSION,
-        },
-        &ContactRenderProfile {
-            provider: Provider::Notion,
-            source_label: SOURCE_LABEL.to_string(),
-            contact_kind: datalib_etl_contact_common::kinds::CONTACT,
-            contact_entity_kind: ids::KIND_USER,
-            render_version: RENDER_VERSION,
-        },
-        || {
-            Ok(account_directory(account.as_ref(), ctx.name, |handle| {
-                AccountIds {
-                    people: ids::people(ctx.name).uuid,
-                    card: ids::user(ctx.name, handle.as_str()).uuid,
-                }
-            }))
-        },
-    )
+/// The place every card is in.
+pub fn place(source_id: &str) -> DataNodeRow {
+    people_node(source_id, ids::people(source_id).uuid)
+}
+
+/// The card of `key`, the handle on what they wrote. `is_me`: the token
+/// acts for them.
+pub fn card(source_id: &str, key: &str, names: Vec<String>, is_me: bool) -> ContactDoc {
+    let mut contact = NormalizedContact::new(source_id, key, ContactKind::Person);
+    contact.names = names;
+    contact.handles = Handle::rebuild(key)
+        .map(ContactHandle::of)
+        .into_iter()
+        .collect();
+    contact.account = is_me;
+    ContactDoc {
+        differs_in: Vec::new(),
+        doc_uuid: ids::user(source_id, key).uuid,
+        contact,
+        group_label: "People".to_string(),
+        address_book: Some(place(source_id)),
+        groups: Vec::new(),
+        member_handles: Vec::new(),
+        upstream_account: None,
+        inputs: Vec::new(),
+        problems: Vec::new(),
+    }
+}
+
+pub fn profile() -> ContactRenderProfile {
+    ContactRenderProfile {
+        provider: Provider::Notion,
+        source_label: SOURCE_LABEL.to_string(),
+        contact_kind: datalib_etl_contact_common::kinds::CONTACT,
+        contact_entity_kind: ids::KIND_USER,
+        render_version: RENDER_VERSION,
+    }
 }
 
 #[cfg(test)]

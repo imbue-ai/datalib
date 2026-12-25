@@ -10,43 +10,41 @@
 //! with marks; a tag Notion invented (`<mention-user>`, `<callout>`,
 //! `<video>`) becomes the run or the block it stands for.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use datalib_blob_store::ref_address;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::ids::normalize_id_token;
 use datalib_etl_doc_common::{Block, Inline, Marks, Table};
-use datalib_etl_notion::ingest::db::TreeRow;
 use datalib_etl_notion::ingest::schema_raw::REMOTE_MEDIA;
 use datalib_etl_notion::ingest::schema_raw::{NotionAttachmentRow, TreeKind};
 use datalib_etl_notion::ingest::slots::is_slot;
+use datalib_etl_organize::Known;
 use datalib_etl_render::blocks;
 use datalib_etl_render::html::code_span_parts;
-use datalib_etl_render::inputs::Lookup;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use regex::{Captures, Regex};
 
-use super::datalib_nodes::user_handle;
+use super::people;
+use super::tree::Entry;
+use crate::organize::{PEOPLE, TREE, USERS};
 
 /// What a body's mentions and links are resolved against.
 #[derive(Clone, Copy)]
 pub(crate) struct Context<'a> {
-    pub stanza: &'a str,
+    pub source_id: &'a str,
     /// The step whose blob store holds the page's uploads.
-    pub blob_step: &'a str,
+    pub files_in: &'a str,
     /// The images and videos elsewhere the download listed in the body.
     pub remote: &'a [String],
-    pub tree: Lookup<'a, HashMap<String, TreeRow>>,
-    pub users: Lookup<'a, HashMap<String, String>>,
-    pub emails: Lookup<'a, HashMap<String, String>>,
+    pub known: &'a Known,
 }
 
 impl Context<'_> {
     /// Where a page finds the upload Notion's markdown names by `slot`,
     /// held or not.
     fn upload(&self, slot: &str) -> String {
-        ref_address(self.blob_step, NotionAttachmentRow::TABLE, slot)
+        ref_address(self.files_in, NotionAttachmentRow::TABLE, slot)
     }
 
     /// Where a link goes: an upload's slot to its key, others as written.
@@ -62,7 +60,7 @@ impl Context<'_> {
     /// held or not.
     fn media(&self, url: &str) -> String {
         match self.remote.iter().any(|listed| listed == url) {
-            true => ref_address(self.blob_step, REMOTE_MEDIA, url),
+            true => ref_address(self.files_in, REMOTE_MEDIA, url),
             false => self.href(url),
         }
     }
@@ -71,34 +69,22 @@ impl Context<'_> {
     /// page's document when this source renders it, else Notion.
     fn target(&self, url: &str) -> (String, Option<String>) {
         let id = normalize_id_token(url);
-        match self.tree.get(&id) {
-            Some(row) => {
-                let href = match row.kind {
-                    Some(TreeKind::Page) => {
-                        let uuid = datalib_etl_notion::ingest::ids::page(
-                            self.stanza,
-                            &id,
-                            row.created_time.as_deref(),
-                        )
-                        .uuid;
-                        datalib_uri::Name::node(&uuid).write()
-                    }
-                    _ => url.to_string(),
-                };
-                (href, row.title.clone())
-            }
-            None => (url.to_string(), None),
-        }
+        let entry = self.known.get(&TREE, &id).map(Entry::of);
+        let held = entry.as_ref().filter(|e| e.kind == Some(TreeKind::Page));
+        let href = held.and_then(|e| e.link(self.source_id));
+        (
+            href.unwrap_or_else(|| url.to_string()),
+            entry.and_then(|e| e.title),
+        )
     }
 
+    /// Named, as a heading that mentions someone is called by what it says.
     fn user(&self, url: &str) -> Inline {
-        let uid = url.strip_prefix("user://").unwrap_or(url);
-        let name = self.users.get(uid).map(String::as_str).unwrap_or("");
-        match user_handle(uid, self.emails) {
-            Some(handle) => Inline::Person {
-                name: name.to_string(),
-                handle,
-            },
+        let user = url.strip_prefix("user://").unwrap_or(url);
+        let name = self.known.get(&USERS, user).and_then(|u| u.get("name"));
+        let name = name.unwrap_or_default().to_string();
+        match people::handle(user, self.known.get(&PEOPLE, user)) {
+            Some(handle) => Inline::Person { name, handle },
             None => Inline::plain(&format!("@{name}")),
         }
     }
@@ -788,46 +774,36 @@ fn mention(c: &Captures, cx: &Context<'_>) -> Vec<Inline> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_render::inputs::Inputs;
 
     fn render(src: &str) -> String {
-        let tree: HashMap<String, TreeRow> = [
-            (
-                "1a2b3c4d-0000-4000-8000-000000001701".to_string(),
-                TreeRow {
-                    kind: Some(TreeKind::Page),
-                    title: Some("Bridge Operations Handbook".into()),
-                    parent_type: Some("workspace".into()),
-                    parent_id: None,
-                    created_time: None,
-                },
+        let page = |id: &str, kind: TreeKind, title: &str| {
+            let row = TREE.row(id).set("kind", kind.as_str().to_string());
+            row.set("title", title.to_string())
+        };
+        let known = Known::holding([
+            page(
+                "1a2b3c4d-0000-4000-8000-000000001701",
+                TreeKind::Page,
+                "Bridge Operations Handbook",
             ),
-            (
-                "1a2b3c4d-0000-4000-8000-000000001702".to_string(),
-                TreeRow {
-                    kind: Some(TreeKind::UnmirroredPage),
-                    title: Some("Ten Forward".into()),
-                    parent_type: Some("workspace".into()),
-                    parent_id: None,
-                    created_time: None,
-                },
+            page(
+                "1a2b3c4d-0000-4000-8000-000000001702",
+                TreeKind::UnmirroredPage,
+                "Ten Forward",
             ),
-        ]
-        .into_iter()
-        .collect();
-        let users: HashMap<String, String> =
-            [("u-riker".to_string(), "William T. Riker".to_string())].into();
-        let emails: HashMap<String, String> =
-            [("u-riker".to_string(), "riker@enterprise.test".to_string())].into();
-        let inputs = Inputs::default();
+            USERS
+                .row("u-riker")
+                .set("name", "William T. Riker".to_string()),
+            PEOPLE
+                .row("u-riker")
+                .set("handle", "email:riker@enterprise.test".to_string()),
+        ]);
         let remote = datalib_etl_notion::ingest::schema_raw::remote_urls(src);
         let cx = Context {
-            stanza: "notion",
-            blob_step: "notion/ingest",
+            source_id: "notion",
+            files_in: "notion/ingest",
             remote: &remote,
-            tree: inputs.lookup("tree", &tree),
-            users: inputs.lookup("users", &users),
-            emails: inputs.lookup("users", &emails),
+            known: &known,
         };
         let drawn = datalib_etl_doc_common::drawn(&to_blocks(src, &cx));
         let md = datalib_etl_render::blocks::draw(&drawn);
