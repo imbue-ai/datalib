@@ -2097,9 +2097,9 @@ Thou art my muse, my console saboteur.</p>
 <div id="m-0b80f398-d940-86be-b5c8-5aa0bf279ef4" data-section-uuid="0b80f398-d940-86be-b5c8-5aa0bf279ef4" class="msg msg--chatgpt">
 <h2><a href="datalib:handle/ai_model/gpt-5" title="gpt-5" class="chip" data-handle="ai_model:gpt-5">gpt-5</a> <time class="msg-ts" datetime="2370-10-25T08:03:20Z" title="2370-10-25 08:03:20 UTC">Sun Oct 25th, 2370 at 08:03</time></h2>
 <pre><code class="language-python"><span class="hljs-keyword">import</span> numpy <span class="hljs-keyword">as</span> np
-x = np.array([<span class="hljs-number">1</span>,<span class="hljs-number">2</span>,<span class="hljs-number">3</span>,<span class="hljs-number">4</span>,<span class="hljs-number">5</span>])
-y = np.array([<span class="hljs-number">2.1</span>, <span class="hljs-number">4.0</span>, <span class="hljs-number">9.1</span>, <span class="hljs-number">15.8</span>, <span class="hljs-number">25.0</span>])
-coeffs = np.polyfit(x, y, <span class="hljs-number">2</span>)
+x = np.<span class="hljs-title function_ invoke__">array</span>([<span class="hljs-number">1</span>,<span class="hljs-number">2</span>,<span class="hljs-number">3</span>,<span class="hljs-number">4</span>,<span class="hljs-number">5</span>])
+y = np.<span class="hljs-title function_ invoke__">array</span>([<span class="hljs-number">2.1</span>, <span class="hljs-number">4.0</span>, <span class="hljs-number">9.1</span>, <span class="hljs-number">15.8</span>, <span class="hljs-number">25.0</span>])
+coeffs = np.<span class="hljs-title function_ invoke__">polyfit</span>(x, y, <span class="hljs-number">2</span>)
 <span class="hljs-built_in">print</span>(coeffs)
 </code></pre>
 </div>
@@ -2398,7 +2398,7 @@ Coil 2 is below threshold.
 <details>
 <summary>Tool use: bash_tool — Running the check</summary>
 <p>Check coil 2 against the threshold</p>
-<pre><code class="language-bash">python3 coil_check.py --coil 2
+<pre><code class="language-bash">python3 coil_check.py <span class="hljs-attr">--coil</span> 2
 </code></pre>
 </details>
 </div>
@@ -2718,8 +2718,8 @@ Coil 2 is below threshold.
 <summary>Tool use: Write — Created a file</summary>
 <p>Create <code>holodeck_chart.py</code></p>
 <pre><code class="language-python"><span class="hljs-keyword">import</span> matplotlib.pyplot <span class="hljs-keyword">as</span> plt
-plt.bar([<span class="hljs-string">&#x27;Moriarty&#x27;</span>, <span class="hljs-string">&#x27;Datas&#x27;</span>, <span class="hljs-string">&#x27;Robin Hood&#x27;</span>, <span class="hljs-string">&#x27;Fair Haven&#x27;</span>], [<span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>])
-plt.savefig(<span class="hljs-string">&#x27;holodeck_chart.png&#x27;</span>)
+plt.<span class="hljs-title function_ invoke__">bar</span>([<span class="hljs-string">&#x27;Moriarty&#x27;</span>, <span class="hljs-string">&#x27;Datas&#x27;</span>, <span class="hljs-string">&#x27;Robin Hood&#x27;</span>, <span class="hljs-string">&#x27;Fair Haven&#x27;</span>], [<span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>])
+plt.<span class="hljs-title function_ invoke__">savefig</span>(<span class="hljs-string">&#x27;holodeck_chart.png&#x27;</span>)
 </code></pre>
 </details>
 </div>
