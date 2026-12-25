@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// What each table and each column of this store holds, in words. Start
 /// here: `SELECT * FROM data_dictionary WHERE column_name = '*'` lists the
-/// tables.
+/// tables. It is for whoever reads the store; Datalib itself never reads it.
 #[derive(
     Debug,
     Clone,

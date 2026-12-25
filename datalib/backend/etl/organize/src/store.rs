@@ -55,7 +55,11 @@ const SAYS: &[Says] = &[
                  Every raw table that `organize_functions` and `organize_reads` name is there.",
             ),
             ("id", "Always 1."),
-            ("raw_store", "The raw store's file, from the library's folder."),
+            (
+                "raw_store",
+                "The raw store's file, from the library's folder. Made from any other, everything \
+                 is made again.",
+            ),
             (
                 "raw_commit",
                 "The commit of the raw store that `organize_owed` was worked out for.",
@@ -64,8 +68,8 @@ const SAYS: &[Says] = &[
             (
                 "stamp",
                 "All else that decides what this store holds, as JSON: the version of the code, \
-                 its functions, its settings, and how each raw table was declared. When it \
-                 changes, everything is made again.",
+                 its settings, and how each raw table was declared. When it changes, everything \
+                 is made again.",
             ),
         ],
     ),
@@ -77,16 +81,20 @@ const SAYS: &[Says] = &[
                 "The functions that turn raw rows into nodes. Each is run once for each of its \
                  units: a unit is a distinct value of the column `col` of the table `tbl`. So \
                  the rows a node is of are those of `tbl` whose `col` is the node's \
-                 `organize_nodes.unit`. One row for each column a function's units come from.",
+                 `organize_nodes.unit`. One row for each column a function's units come from. A \
+                 version of Datalib with other functions makes everything again.",
             ),
             ("fn", "The function's name."),
             (
                 "tbl",
                 "The table its units are named in: one of this store where the name starts with \
                  `organize_`, else one of the raw store. Empty for a function that is always run \
-                 just once, whose unit is a fixed word.",
+                 just once.",
             ),
-            ("col", "The column of `tbl` that holds them; empty where `tbl` is."),
+            (
+                "col",
+                "The column of `tbl` that holds them; where `tbl` is empty, the one unit itself.",
+            ),
             ("position", "The order they are run in, from 0."),
             (
                 "writes",
@@ -246,7 +254,7 @@ pub(crate) async fn make_tables(conn: &mut SqliteConnection, source: &dyn Source
     .fetch_optional(&mut *conn)
     .await?;
     if held.as_ref() == Some(&wanted_text) {
-        return write_functions(conn, source).await;
+        return Ok(());
     }
     let tables: Vec<String> = sql!(
         "etl.organize.list_tables",
@@ -282,16 +290,25 @@ pub(crate) async fn make_tables(conn: &mut SqliteConnection, source: &dyn Source
     .bind(wanted_text)
     .execute(&mut *conn)
     .await?;
-    write_functions(conn, source).await
+    Ok(())
 }
 
-/// Where each function's units come from, and what it writes.
-async fn write_functions(conn: &mut SqliteConnection, source: &dyn Source) -> Result<()> {
+/// Make `organize_functions` hold `source`'s functions; true where it held
+/// any other, and then nothing the store holds is to be relied on. So this
+/// is written in the transaction that owes everything again.
+pub(crate) async fn write_functions(
+    conn: &mut SqliteConnection,
+    source: &dyn Source,
+) -> Result<bool> {
     type Declared = (String, String, String, i64, Option<String>);
     let mut now: BTreeSet<Declared> = BTreeSet::new();
     for (position, f) in source.functions().iter().enumerate() {
         for units in f.units() {
-            let (table, column) = units.named_by().map_or(("", ""), |(t, c)| (t.name, c));
+            let (table, column) = match units {
+                Units::Rows(t) => (t.name, t.key),
+                Units::Values(t, column) => (t.name, column),
+                Units::One(unit) => ("", unit),
+            };
             now.insert((
                 f.name.to_string(),
                 table.to_string(),
@@ -309,7 +326,7 @@ async fn write_functions(conn: &mut SqliteConnection, source: &dyn Source) -> Re
     .fetch_all(&mut *conn)
     .await?;
     if had.into_iter().collect::<BTreeSet<_>>() == now {
-        return Ok(());
+        return Ok(false);
     }
     sql!(
         "etl.organize.clear_functions",
@@ -327,7 +344,7 @@ async fn write_functions(conn: &mut SqliteConnection, source: &dyn Source) -> Re
     .bind(serde_json::to_string(&now)?)
     .execute(conn)
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 /// Which units a change reaches: the ones it names, and the ones that

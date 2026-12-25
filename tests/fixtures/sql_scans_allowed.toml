@@ -1976,7 +1976,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Once a store: the first time the engine writes it, or when a source drops a function, to take away what an earlier writer left."
 
 [[scan]]
-statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree FROM organize_raw_cursor WHERE stamp = ?"
+statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree FROM organize_raw_cursor WHERE stamp = ? AND raw_store = ?"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "One row."
 

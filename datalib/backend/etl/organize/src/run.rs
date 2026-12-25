@@ -412,14 +412,18 @@ impl Run<'_> {
             raw_store.with_context(|| format!("{} is in no step's tree", self.raw_db.display()))?;
         let mut guard = self.store.write_lock().acquire().await?;
         let conn = &mut **guard.conn();
+        let same_functions = !store::write_functions(conn, source).await?;
         let cursor: Option<(String, String)> = sql!(
             "etl.organize.read_cursor",
-            "SELECT raw_commit, raw_tree FROM organize_raw_cursor WHERE stamp = ?"
+            "SELECT raw_commit, raw_tree FROM organize_raw_cursor \
+              WHERE stamp = ? AND raw_store = ?"
         )
         .query_as()
         .bind(&stamp)
+        .bind(&raw_store)
         .fetch_optional(&mut *conn)
-        .await?;
+        .await?
+        .filter(|_| same_functions);
         let from = match &cursor {
             Some((commit, tree)) => {
                 doltlite_raw::resolve_commit(raw.pool(), commit, Some(tree)).await?
@@ -463,9 +467,10 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// All that decides what the store holds besides the raw rows: what each
-    /// function is, the settings, and the raw tables' shapes, since a row diff
-    /// across a change to one is not to be relied on.
+    /// All that decides what the store holds besides the raw rows and the
+    /// functions `organize_functions` lists: the source's version, the
+    /// settings, and the raw tables' shapes, since a row diff across a
+    /// change to one is not to be relied on.
     async fn stamp(&self) -> Result<String> {
         let source = self.source;
         let raw: Vec<&str> = source.raw().iter().map(|t| t.name).collect();
@@ -483,21 +488,8 @@ impl Run<'_> {
         if let Some(table) = raw.iter().find(|t| !shapes.contains_key(**t)) {
             bail!("the raw store has no table {table}");
         }
-        let functions = source.functions().iter().map(|f| {
-            let units = f.units().map(|u| match u {
-                Units::Rows(t) => [t.name, t.key],
-                Units::Values(t, column) => [t.name, column],
-                Units::One(unit) => ["", unit],
-            });
-            (
-                f.name,
-                f.helper().map(|t| t.name),
-                units.collect::<Vec<_>>(),
-            )
-        });
         Ok(serde_json::json!({
             "version": source.version(),
-            "functions": functions.collect::<Vec<_>>(),
             "params": self.params,
             "raw": shapes,
         })

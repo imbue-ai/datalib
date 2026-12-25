@@ -56,13 +56,13 @@ them:
 
 | table | what |
 |---|---|
-| `organize_functions` | the table and column each function's units are named by, and the helper table it writes |
+| `organize_functions` | the functions the store was made by: the table and column each one's units are named by, and the helper table it writes |
 | `organize_nodes` | the function and unit each node is from |
 | helper tables | their rows, each with the unit that owns it |
 | `organize_reads` | every question a unit asked but for the rows that name it: a table, a column, a value (`*` is the whole table). What a document adds up to is asked of `datalib_nodes`, by `document_uuid` |
 | `organize_owed` | units still to be built |
 | `organize_problems` | what each unit found wrong with a raw row, and the error of one that would not build |
-| `organize_raw_cursor` | the raw store's file, its commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, its functions, and each raw table's shape |
+| `organize_raw_cursor` | the raw store's file, its commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, and each raw table's shape |
 | `organize_shape` | how all of these were declared. A build that declares them otherwise makes them again: a hash of it is among the source's params (`shape_hash`), so the step's `--prepare` asks for a run |
 
 What each table and column holds is also in the store, in
@@ -71,15 +71,13 @@ crate says it of its own tables (`SAYS` in [`store.rs`](src/store.rs)), and
 a function says it of the helper table it writes (`Function::writes`),
 which is refused if it leaves out a column.
 
-**No code reads `organize_functions`, `raw_store` or `data_dictionary` to
-do its work**; they are for a person with SQL. What keeps each right:
-
-| what | why it is right |
-|---|---|
-| `organize_functions` | each run compares it with the list of functions it is about to run, and writes it again if they differ. Tests follow every node to its row through it |
-| `raw_store` | made from the path of the file the run reads |
-| that every table and column is described | a test, over every render store of the fixture library |
-| that a description is true | **the author**: it is the column's doc comment, and nothing checks a sentence |
+`data_dictionary` and `edge_kinds` are only for whoever reads the store:
+no code reads them back. A test holds every table and column to having a
+description, but that a description is *true* is **the author's** to keep,
+as with any doc comment. Every other table here is one the engine works
+from. A wrong `organize_functions` or `raw_store` is not a wrong note
+beside a right store: a run that finds either other than its own builds
+everything again.
 
 **From a node to its raw row**, with SQL alone: its `organize_nodes` row
 gives a function and a unit, `organize_functions` the table and column that
@@ -111,8 +109,9 @@ columns say where to go next.
 A unit nothing names any more is not built: its nodes, rows and reads are
 deleted. That is all there is to deleting.
 
-Everything is owed when there is nothing to diff from or the stamp
-differs. That is the same path with a longer list.
+Everything is owed when there is nothing to diff from, or when the stamp,
+`raw_store` or `organize_functions` is not the run's own. That is the same
+path with a longer list.
 
 ## Why the result is right
 

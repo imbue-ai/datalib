@@ -1115,8 +1115,31 @@ async fn units_named_by_other_rows_are_all_built_again() {
         functions: &[Function::new("listed", Units::Values(&MESSAGES, "chat_id"))],
         version: 1,
     };
+    // Stopped halfway, it is all still owed.
+    let stop = Limits {
+        units: 1,
+        stop_after: Some(1),
+        ..Limits::default()
+    };
+    assert!(!world.to(&BY_CHAT, &start, stop).await.finished);
     world.to(&BY_CHAT, &start, small()).await;
     assert_eq!(world.nodes().await, ["listed:c1", "listed:c2"]);
+}
+
+/// The commit a store has followed is one of the file `raw_store` names,
+/// so another file is read whole, whatever commits it has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_made_from_another_file_is_built_again() {
+    let mut world = World::new().await;
+    let start = world.commit(START).await;
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 11);
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 0);
+    world.writer.close().await;
+    let other = world.dir.path().join("other/entities.doltlite_db");
+    std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+    std::fs::copy(&world.raw, &other).unwrap();
+    world.raw = other;
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 11);
 }
 
 #[tokio::test(flavor = "multi_thread")]

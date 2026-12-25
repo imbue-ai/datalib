@@ -77,7 +77,11 @@ pub const EDGE_KINDS_DDL: &str =
 pub const EDGE_KINDS_SAYS: crate::data_dictionary::Says = (
     "edge_kinds",
     &[
-        ("*", "The word for each number in `edges.kind`."),
+        (
+            "*",
+            "The word for each number in `edges.kind`. For whoever reads the store; Datalib knows \
+             the numbers.",
+        ),
         ("kind", "The number."),
         (
             "name",
