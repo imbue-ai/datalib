@@ -18,7 +18,7 @@
 //!   each message alone and sanitizes it
 //!   (docs/dev/data_architecture_parse_and_render.md), and
 //!   [`close_open_blocks`] closes what it leaves open;
-//! - a link destination: [`md_link_dest`];
+//! - a link destination: [`md_link_dest`], and its title: [`md_link_title`];
 //! - inside a code span: [`md_code_span`].
 //!
 //! A subject, a name or a filename also goes through
@@ -156,6 +156,7 @@ pub(crate) fn next_bare_url(s: &str) -> Option<std::ops::Range<usize>> {
 /// spaces and parentheses, with the angle brackets and line breaks that
 /// would end it percent-encoded.
 pub fn md_link_dest(url: &str) -> String {
+    let url = &reference_ampersands_escaped(url);
     let bare = !url
         .chars()
         .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '\\' | '`'));
@@ -177,6 +178,44 @@ pub fn md_link_dest(url: &str) -> String {
     }
     out.push('>');
     out
+}
+
+/// Text inside a link's double-quoted title: the quote and the
+/// backslash escaped, a line break a space, and a pipe escaped, since a
+/// chip may sit in a table cell. markdown-it HTML-escapes the attribute
+/// it makes of it.
+pub fn md_link_title(s: &str) -> String {
+    reference_ampersands_escaped(s)
+        .replace(['\r', '\n'], " ")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('|', "\\|")
+}
+
+/// `text` with the `&` of each character reference in it (`&lt;`) escaped,
+/// or markdown would read the reference as its character. Any other `&`
+/// stays as it is.
+fn reference_ampersands_escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        out.push_str(if starts_reference(rest) { "&amp;" } else { "&" });
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether markdown would read the `&` that `text` begins with, and what
+/// follows it, as one character.
+pub(crate) fn starts_reference(text: &str) -> bool {
+    let name = &text[1..];
+    let len = name
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
+        .unwrap_or(name.len());
+    len > 0 && name[len..].starts_with(';')
 }
 
 /// Only a web or mail address becomes a link; anything else upstream

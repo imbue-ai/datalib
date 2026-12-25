@@ -38,6 +38,7 @@ pub mod section;
 pub mod sources;
 pub mod title;
 mod trial;
+pub mod typed_addresses;
 pub mod words;
 
 /// Bump when what this crate writes into every source's documents
