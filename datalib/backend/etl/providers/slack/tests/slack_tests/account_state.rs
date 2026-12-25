@@ -1,7 +1,7 @@
 //! Whole-download tests for what the account itself holds: read states,
 //! saved-for-later items and channel bookmarks.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use datalib_etl::doltlite_raw as dr;
@@ -10,10 +10,11 @@ use datalib_etl_slack::ingest::{db_path_for, FetchSummary, RawDb, MESSAGES_PER_P
 use datalib_etl_slack::recorded::{
     record_auth, record_call, record_conversations, record_users, History, CHANNEL_TYPES,
 };
+use datalib_etl_slack_render::ids;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
-use crate::support::{fetch_into, serve};
+use crate::support::{fetch_into, serve, Organized};
 
 fn call(api: &Path, method: &str, params: Value, response: Value) {
     record_call(api, method, params, response).unwrap();
@@ -325,52 +326,14 @@ fn write_channel_with_marks(api: &Path, channel_mark: &str, thread_mark: &str) {
     write_saved(api, vec![]);
 }
 
-async fn sync_to_commit(out: &Path, api: &Path, playback: &Path) -> String {
+async fn sync(out: &Path, api: &Path, playback: &Path) {
     serve(api, playback);
     run_fetch(playback, out).await;
-    let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let head = dr::head_commit(db.pool()).await.unwrap().expect("a commit");
-    db.close().await;
-    head
 }
 
-/// The markdown of each rendered thread, keyed by its root's text, and
-/// the threads the run was narrowed to. One thread a page, so every
-/// page boundary is crossed.
-fn render_threads(
-    raw: &Path,
-    range: datalib_etl_render::inputs::RawRange<'_>,
-) -> (
-    Option<std::collections::HashSet<String>>,
-    BTreeMap<String, String>,
-) {
-    let store = datalib_etl_slack_render::render::open(raw, range)
-        .unwrap()
-        .expect("a committed store");
-    let mut docs = BTreeMap::new();
-    datalib_etl_slack_render::render::render::render_store(
-        &store,
-        "src",
-        datalib_etl_render::pages::PageSize {
-            render_units: 1,
-            bytes: 1,
-        },
-        &datalib_etl::progress::Progress::noop(),
-        &mut |doc| {
-            let md: String = doc.markdown();
-            let root = ["status report", "second", "third"]
-                .into_iter()
-                .find(|t| md.contains(&format!("name: \"{t}")))
-                .unwrap_or("?");
-            docs.insert(root.to_string(), md);
-            Ok(())
-        },
-        &mut |_| Ok(()),
-    )
-    .unwrap();
-    let narrowed = store.scan.render.clone();
-    store.close();
-    (narrowed, docs)
+/// The page of the thread in `C1` whose root was sent at `ts`.
+fn page(slack: &Organized, ts: &str) -> String {
+    slack.page(&ids::thread("slack", "T1", "C1", ts).uuid)
 }
 
 fn unread_count(md: &str) -> usize {
@@ -378,110 +341,52 @@ fn unread_count(md: &str) -> usize {
 }
 
 /// A top-level message past its conversation's mark, and a reply past
-/// its followed thread's, render unread. When a later sync moves the
-/// conversation's mark, the incremental render names the threads the
-/// mark crossed — and not one that is unread on both sides of it, which
-/// is the whole point of keeping the mark out of the content diff.
+/// its followed thread's, is drawn unread. A mark is on what it is a mark
+/// of alone: one that moves builds that again, and no message.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn read_marks_render_and_a_moved_mark_rerenders_only_what_it_crossed() {
+async fn a_moved_read_mark_builds_no_message_again() {
     let d = tempdir().unwrap();
     let out = d.path().join("out_raw");
+    let slack = Organized::of(&out, "slack");
+    let unread = |ts: &str| unread_count(&page(&slack, ts));
 
     let api1 = d.path().join("api1");
     write_channel_with_marks(&api1, A, A);
-    let first = sync_to_commit(&out, &api1, &d.path().join("playback1")).await;
-
-    let (_, cold) = render_threads(&out, datalib_etl_render::inputs::RawRange::cold());
+    sync(&out, &api1, &d.path().join("playback1")).await;
+    slack.bring_up_to_date().await;
+    let status = page(&slack, A);
     assert_eq!(
-        unread_count(&cold["status report"]),
+        unread_count(&status),
         1,
-        "the root is read, its reply past the thread's mark is not: {}",
-        cold["status report"]
+        "the root is read, its reply past the thread's mark is not: {status}"
     );
-    assert!(cold["status report"].contains("first-unread"));
-    assert_eq!(unread_count(&cold["second"]), 1);
-    assert_eq!(unread_count(&cold["third"]), 1);
+    assert!(status.contains("first-unread"));
+    assert_eq!((unread(B), unread(C)), (1, 1));
 
     let api2 = d.path().join("api2");
     write_channel_with_marks(&api2, B, A);
-    let second = sync_to_commit(&out, &api2, &d.path().join("playback2")).await;
-    assert_ne!(first, second, "the moved mark is a commit of its own");
+    sync(&out, &api2, &d.path().join("playback2")).await;
+    let built = slack.bring_up_to_date().await;
+    assert_eq!(built.units(), 1, "{built:?}");
+    assert!(built.built.contains(&("channel", 1)), "{built:?}");
+    assert_eq!((unread(A), unread(B), unread(C)), (1, 0, 1));
 
-    let nothing_stale = std::collections::HashSet::new();
-    let (narrowed, incremental) = render_threads(
-        &out,
-        datalib_etl_render::inputs::RawRange {
-            cursor: Some(&first),
-            pin: Some(&second),
-            stale: Some(&nothing_stale),
-        },
-    );
-    let named = narrowed.expect("a narrowed render");
-    assert!(named.contains(&format!("T1#C1#{B}")), "{named:?}");
-    assert!(
-        !named.contains(&format!("T1#C1#{C}")),
-        "`third` is unread before and after; nothing about it moved: {named:?}"
-    );
-    assert_eq!(unread_count(&incremental["second"]), 0, "read now");
-}
-
-fn narrowed_from(out: &Path, from: &str, to: &str) -> (BTreeSet<String>, BTreeMap<String, String>) {
-    let nothing_stale = std::collections::HashSet::new();
-    let (narrowed, docs) = render_threads(
-        out,
-        datalib_etl_render::inputs::RawRange {
-            cursor: Some(from),
-            pin: Some(to),
-            stale: Some(&nothing_stale),
-        },
-    );
-    (
-        narrowed.expect("a narrowed render").into_iter().collect(),
-        docs,
-    )
-}
-
-/// A followed thread's own mark moving re-renders that thread and no
-/// other, its reply read now; a sync where no mark moved re-renders
-/// nothing. The mark is moved in the store: Slack sends a thread's mark
-/// only with the thread's replies, which a sync reads again only once
-/// there is a new one, and that is a change to the thread anyway.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_moved_thread_mark_rerenders_its_thread_and_a_still_one_nothing() {
-    let d = tempdir().unwrap();
-    let out = d.path().join("out_raw");
-
-    let api1 = d.path().join("api1");
-    write_channel_with_marks(&api1, A, A);
-    let first = sync_to_commit(&out, &api1, &d.path().join("playback1")).await;
-
+    // Slack sends a thread's mark only with the thread's replies, which a
+    // sync reads again only once there is a new one, so it is moved here.
     let db = RawDb::open(&db_path_for(&out)).await.unwrap();
     let mut tx = db.pool().begin().await.unwrap();
-    read_marks::write(
-        &mut tx,
-        &[read_marks::ReadMarkRow::through(
-            format!("T1#C1#{A}"),
-            REPLY,
-        )],
-    )
-    .await
-    .unwrap();
+    let mark = read_marks::ReadMarkRow::through(format!("T1#C1#{A}"), REPLY);
+    read_marks::write(&mut tx, &[mark]).await.unwrap();
     tx.commit().await.unwrap();
     dr::commit_run(db.pool(), "the thread read").await.unwrap();
-    let second = dr::head_commit(db.pool()).await.unwrap().unwrap();
     db.close().await;
-    let (named, docs) = narrowed_from(&out, &first, &second);
-    assert_eq!(named, BTreeSet::from([format!("T1#C1#{A}")]));
-    assert_eq!(
-        unread_count(&docs["status report"]),
-        0,
-        "{}",
-        docs["status report"]
-    );
+    let built = slack.bring_up_to_date().await;
+    assert_eq!(built.units(), 1, "{built:?}");
+    assert!(built.built.contains(&("thread", 1)), "{built:?}");
+    assert_eq!((unread(A), unread(B), unread(C)), (0, 0, 1));
 
-    let third = sync_to_commit(&out, &api1, &d.path().join("playback3")).await;
-    let (named, _) = narrowed_from(&out, &second, &third);
-    assert!(named.is_empty(), "nothing moved: {named:?}");
+    sync(&out, &api2, &d.path().join("playback3")).await;
+    assert_eq!(slack.bring_up_to_date().await.units(), 0, "nothing moved");
 }
 
 /// A store's version moves only when a content table does (#1543). A
@@ -501,14 +406,14 @@ async fn a_sync_where_only_a_read_mark_moved_moves_the_version() {
 
     let api1 = d.path().join("api1");
     write_channel_with_marks(&api1, A, A);
-    sync_to_commit(&out, &api1, &d.path().join("playback1")).await;
+    sync(&out, &api1, &d.path().join("playback1")).await;
     let first = version().await;
-    sync_to_commit(&out, &api1, &d.path().join("playback2")).await;
+    sync(&out, &api1, &d.path().join("playback2")).await;
     assert_eq!(version().await, first, "nothing moved, yet the version did");
 
     let api2 = d.path().join("api2");
     write_channel_with_marks(&api2, B, A);
-    sync_to_commit(&out, &api2, &d.path().join("playback3")).await;
+    sync(&out, &api2, &d.path().join("playback3")).await;
     let channel_read = version().await;
     assert_ne!(
         channel_read, first,

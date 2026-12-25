@@ -22,6 +22,26 @@ pub struct Placed<'a> {
     pub branch: Vec<&'a str>,
 }
 
+/// `records`, which come by time, in reading order, each with the branches
+/// it sits in: the one ending at `leaf` is the one shown. With no leaf to
+/// read down to, by time on one branch.
+pub fn in_reading_order<T>(
+    records: Vec<(TreeNode<'_>, T)>,
+    leaf: Option<&str>,
+) -> Vec<(T, Vec<String>)> {
+    let tree: Vec<TreeNode<'_>> = records.iter().map(|(node, _)| *node).collect();
+    let Some(order) = leaf.and_then(|leaf| reading_order(&tree, leaf)) else {
+        return records.into_iter().map(|(_, r)| (r, Vec::new())).collect();
+    };
+    let by_id = records.into_iter().map(|(node, record)| (node.id, record));
+    let mut by_id: HashMap<&str, T> = by_id.collect();
+    let placed = order.into_iter().filter_map(|p| {
+        let branch = p.branch.iter().map(|b| b.to_string()).collect();
+        Some((by_id.remove(p.id)?, branch))
+    });
+    placed.collect()
+}
+
 /// Every node, in reading order. `nodes` come in the provider's time
 /// order, which orders siblings. `None` when `leaf` is not among `nodes` or its
 /// chain to a root loops: the caller has no branch to show and reads

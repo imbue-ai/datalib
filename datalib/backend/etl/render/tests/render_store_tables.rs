@@ -25,9 +25,11 @@ nodes, as its render step wrote them.
 [Parse and render](data_architecture_parse_and_render.md#the-render-store)
 says how it is written, and [doltlite](doltlite.md) how to open it.
 
-Discord and Calendar each have one more table, `organize_placed` and
-`organize_events`, whose columns are described where they are declared: in
-`organize.rs` of `discord_render` and `calendar_render`.
+A source may have a few more tables, holding what its nodes look up in one
+another. A chat source has one or both of `organize_people` and
+`organize_chats`, whose columns are described in `chat-common`'s
+`organize.rs`; Calendar has `organize_events`, described in
+`calendar_render`'s.
 ";
 
 type Says = (&'static str, &'static [(&'static str, &'static str)]);

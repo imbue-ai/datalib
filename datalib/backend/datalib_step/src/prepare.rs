@@ -1406,9 +1406,13 @@ mod tests {
     }
 
     fn env_of(step: &str, function: Function) -> StepEnv {
+        env_of_type("email", step, function)
+    }
+
+    fn env_of_type(source_type: &str, step: &str, function: Function) -> StepEnv {
         let args = crate::source::RunArgs {
             function: function.as_str().into(),
-            group_type: Some("email".into()),
+            group_type: Some(source_type.into()),
             source_type: None,
         };
         StepEnv::new(step.into(), &args, Vec::new()).unwrap()
@@ -1700,14 +1704,15 @@ mod tests {
     }
 
     /// A `RENDER_VERSION` raised with no table changed is a rerun too, or
-    /// what the new render says would wait for the source's next record.
+    /// what the new render says would wait for the source's next record. A
+    /// source on `etl/organize` has its version in its params.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn documents_another_render_version_made_report_needs_rerun() {
         use datalib_etl_render::grid_index::RenderedDocument;
         let root = tempfile::tempdir().unwrap();
-        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
+        let env = env_of_type("notion", "notes/render_markdown", Function::RenderMarkdown);
         let tree = root.path().join(&env.step);
-        let this_build = datalib_etl_email_render::render::RENDER_VERSION;
+        let this_build = datalib_etl_notion_render::render::render::RENDER_VERSION;
         for (version, owed) in [(this_build, false), (this_build - 1, true)] {
             let tree = tree.clone();
             tokio::task::spawn_blocking(move || {
@@ -1731,7 +1736,7 @@ mod tests {
                     .put_document(&RenderedDocument {
                         heading: None,
                         document_uuid: "d1".into(),
-                        source_id: "mail".into(),
+                        source_id: "notes".into(),
                         render_unit_key: None,
                         render_version: version,
                         rows: vec![row],

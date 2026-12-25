@@ -10,8 +10,10 @@ use anyhow::{bail, Result};
 use async_trait::async_trait;
 use datalib_etl::blob_cas::{blake3_hex, cas_path_for, open_cas_for_render, BlobCas};
 use datalib_etl::doltlite_raw;
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl_organize::{
-    json, text, Function, Limits, Output, Reader, Report, Row, Run, Source, Table, Units,
+    blob, json, text, value, Function, Limits, Output, Reader, Report, Row, Run, Source, Table,
+    Units,
 };
 use datalib_etl_organize_replay::commit;
 use datalib_etl_render::blocks::Block;
@@ -24,6 +26,7 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql_id, Sql};
 use serde_json::Value;
@@ -39,8 +42,16 @@ static CHATS: Table = Table {
 static MESSAGES: Table = Table {
     name: "messages",
     key: "id",
-    columns: &[text("chat_id"), text("author"), json("payload")],
+    columns: &[
+        text("chat_id"),
+        text("author"),
+        json("payload"),
+        value(&MESSAGES_BY_ANSWERED),
+    ],
 };
+/// Which message each answers, which only its payload says.
+static MESSAGES_BY_ANSWERED: RawIndex =
+    RawIndex::new("messages_by_answered", "messages", "{payload->$.reply_to}");
 static USERS: Table = Table {
     name: "users",
     key: "id",
@@ -72,6 +83,11 @@ const RAW_DDL: &[&str] = &[
 const MESSAGE: Function = Function::new("message", Units::Rows(&MESSAGES)).writes(&TAGGED);
 const CHAT: Function = Function::new("chat", Units::Values(&MESSAGES, "chat_id"));
 const TAG: Function = Function::new("tag", Units::Values(&TAGGED, "tag"));
+/// A message others answer, whether or not it is held.
+const ANSWERED: Function = Function::new(
+    "answered",
+    Units::Values(&MESSAGES, MESSAGES_BY_ANSWERED.name),
+);
 const NAME: Function = Function::new("name", Units::Rows(&USERS)).and(Units::Rows(&CHATS));
 const PART: Function = Function::new("part", Units::Rows(&MESSAGES));
 
@@ -82,7 +98,7 @@ struct Enterprise {
 
 /// What every test runs but the few that need another.
 const SHIP: Enterprise = Enterprise {
-    functions: &[MESSAGE, CHAT, TAG, NAME],
+    functions: &[MESSAGE, CHAT, TAG, NAME, ANSWERED],
     version: 1,
 };
 
@@ -116,6 +132,13 @@ impl Source for Enterprise {
                 let name = format!("{} messages", tagged.len());
                 Ok(Output::nodes([place(&format!("tag:{unit}"), &name)]))
             }
+            "answered" => {
+                let answers = read
+                    .list(&MESSAGES, MESSAGES_BY_ANSWERED.name, unit)
+                    .await?;
+                let name = format!("{} answers", answers.len());
+                Ok(Output::nodes([place(&format!("answered:{unit}"), &name)]))
+            }
             // Two users may share one.
             "name" => {
                 let user = read.get(&USERS, unit).await?;
@@ -128,6 +151,10 @@ impl Source for Enterprise {
                 let whole = read.get(&CHATS, "c1").await?.expect("the chat");
                 let made = read.once(&whole, || {
                     MADE.fetch_add(1, Ordering::Relaxed);
+                    if whole.get("kind") == Some("torn") {
+                        let torn = Problem::record(Reason::UncoveredType, "torn");
+                        read.report_row(&CHATS, "c1", Severity::Warning, torn);
+                    }
                     whole.get("name").unwrap_or_default().to_string()
                 });
                 Ok(Output::nodes([place(&format!("part:{unit}"), &made)]))
@@ -193,6 +220,10 @@ async fn message(unit: &str, read: &Reader) -> Result<Output> {
     let Some(said) = read.json(&m, "payload") else {
         return Ok(Output::default());
     };
+    for _ in 0..said["torn"].as_u64().unwrap_or(0) {
+        let torn = Problem::record(Reason::UncoveredType, "torn");
+        read.report_row(&MESSAGES, unit, Severity::Warning, torn);
+    }
     let chat = format!("talk:{}", m.get("chat_id").unwrap_or_default());
     let who = m.get("author").unwrap_or_default();
     let user = read.get(&USERS, who).await?;
@@ -217,6 +248,14 @@ async fn message(unit: &str, read: &Reader) -> Result<Output> {
     if let Some(file) = said["file"].as_str() {
         let held = read.settle(|known| Ok(known.blob(file).is_some())).await?;
         let mut file = row(&chat, &format!("file:{id}"), &format!("held: {held}"));
+        file.parent_uuid = Some(uuid.clone());
+        nodes.push(NodeParts::of(file));
+    }
+    if let Some(file) = said["reads"].as_str() {
+        let bytes = read.bytes(file).await?;
+        let words = bytes.map(|b| String::from_utf8_lossy(&b).into_owned());
+        let words = format!("reads {}", words.as_deref().unwrap_or("nothing"));
+        let mut file = row(&chat, &format!("file:{id}"), &words);
         file.parent_uuid = Some(uuid.clone());
         nodes.push(NodeParts::of(file));
     }
@@ -269,6 +308,12 @@ impl Enterprise {
     }
 }
 
+async fn opened(raw: &Path) -> SqlitePool {
+    let index = MESSAGES_BY_ANSWERED.create_sql();
+    let ddl = [RAW_DDL, &[index.as_str()]].concat();
+    doltlite_raw::open(raw, &ddl).await.unwrap()
+}
+
 struct World {
     dir: tempfile::TempDir,
     raw: PathBuf,
@@ -281,7 +326,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let raw = dir.path().join("entities.doltlite_db");
         World {
-            writer: doltlite_raw::open(&raw, RAW_DDL).await.unwrap(),
+            writer: opened(&raw).await,
             fresh: AtomicU32::new(0),
             dir,
             raw,
@@ -350,9 +395,35 @@ impl World {
         self.to(&SHIP, &at, small()).await
     }
 
-    /// Whether the store is the one a run from nothing makes, where no
-    /// unit failed: one that did keeps what a new store never had.
+    /// Whether the store is the one a run from nothing makes, and holds what
+    /// the ship's rows say it should.
     async fn check(&self, source: &dyn Source, commit: &str, context: &str) -> bool {
+        let whole = self.is_the_one_from_nothing(source, commit, context).await;
+        if let (true, Some((nodes, filings))) = (whole, self.expected(commit).await) {
+            let held = self
+                .rows(
+                    "SELECT uuid, name, parent_uuid FROM datalib_nodes \
+                  WHERE uuid NOT IN (SELECT uuid FROM problem_nodes) ORDER BY uuid",
+                )
+                .await;
+            assert_eq!(held, nodes, "{context}, at {commit}");
+            let held = self
+                .rows("SELECT node_uuid, under_uuid FROM node_filings ORDER BY 1, 2")
+                .await;
+            assert_eq!(held, filings, "{context}, at {commit}");
+        }
+        whole
+    }
+
+    /// Checks the store against the one a run from nothing makes, and says
+    /// whether every unit was built: one that was not keeps what a new
+    /// store never had.
+    async fn is_the_one_from_nothing(
+        &self,
+        source: &dyn Source,
+        commit: &str,
+        context: &str,
+    ) -> bool {
         let n = self.fresh.fetch_add(1, Ordering::Relaxed);
         let tree = self.dir.path().join(format!("fresh{n}/render_markdown"));
         let limits = Limits::default();
@@ -374,19 +445,6 @@ impl World {
             }
         }
         assert!(wrong.is_empty(), "{context}, at {commit}{wrong}");
-        if let (0, Some((nodes, filings))) = (failed, self.expected(commit).await) {
-            let held = self
-                .rows(
-                    "SELECT uuid, name, parent_uuid FROM datalib_nodes \
-                  WHERE uuid NOT IN (SELECT uuid FROM problem_nodes) ORDER BY uuid",
-                )
-                .await;
-            assert_eq!(held, nodes, "{context}, at {commit}");
-            let held = self
-                .rows("SELECT node_uuid, under_uuid FROM node_filings ORDER BY 1, 2")
-                .await;
-            assert_eq!(held, filings, "{context}, at {commit}");
-        }
         failed == 0
     }
 
@@ -415,6 +473,7 @@ impl World {
         };
         let mut tagged: BTreeMap<String, usize> = BTreeMap::new();
         let mut held: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut answered: BTreeMap<String, usize> = BTreeMap::new();
         for m in &messages {
             let [id, chat, by, payload] = &m[..] else {
                 unreachable!()
@@ -430,6 +489,7 @@ impl World {
                     true => " replies",
                     false => " replies to nothing held",
                 };
+                *answered.entry(to.to_string()).or_default() += 1;
             }
             *held.entry(chat).or_default() += 1;
             node(
@@ -450,6 +510,9 @@ impl World {
             let row = chats.iter().find(|c| c[0] == chat);
             let name = row.map_or(chat, |c| c[1].as_str());
             node(format!("talk:{chat}"), format!("{name} ({n})"), "null");
+        }
+        for (to, n) in answered {
+            node(format!("answered:{to}"), format!("{n} answers"), "null");
         }
         for (tag, n) in tagged {
             node(format!("tag:{tag}"), format!("{n} messages"), "null");
@@ -602,7 +665,13 @@ async fn nodes_follow_their_units() {
     let renamed = world.go(&[&user("u2", "Number One")]).await;
     assert_eq!(
         renamed.built,
-        [("message", 1), ("chat", 1), ("tag", 0), ("name", 1)]
+        [
+            ("message", 1),
+            ("chat", 1),
+            ("tag", 0),
+            ("name", 1),
+            ("answered", 0)
+        ]
     );
     let said = world
         .rows("SELECT preview FROM datalib_nodes WHERE uuid = 'message:m2'")
@@ -660,7 +729,13 @@ async fn a_new_message_builds_itself_and_its_chats_row() {
     let ran = world.go(&[&sent("m4", "c1", "u2", "{}")]).await;
     assert_eq!(
         ran.built,
-        [("message", 1), ("chat", 1), ("tag", 0), ("name", 0)]
+        [
+            ("message", 1),
+            ("chat", 1),
+            ("tag", 0),
+            ("name", 0),
+            ("answered", 0)
+        ]
     );
     assert_eq!((before.as_str(), ran.nodes), ("2", 2));
     assert_eq!(world.count("talk:c1").await, "3");
@@ -682,6 +757,58 @@ async fn a_unit_asks_what_the_blob_store_holds() {
         let said = "SELECT preview FROM datalib_nodes WHERE uuid = 'file:m2'";
         assert_eq!(world.rows(said).await, [[says]]);
     }
+}
+
+/// Units that want more bytes than a batch may hold are handed theirs a file
+/// at a time, and two that want the same file read it once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_is_handed_only_so_many_bytes_at_once() {
+    let mut statements = Vec::new();
+    for bytes in [1 << 20, 1] {
+        let world = started().await;
+        let files = BlobCas::open(&cas_path_for(&world.raw)).await.unwrap();
+        let engage = files.put(b"Engage.", None).await.unwrap();
+        let energize = files.put(b"Energize.", None).await.unwrap();
+        files.close().await;
+        let lost = blake3_hex(b"Belay that.");
+        let messages: Vec<String> = [&engage, &energize, &engage, &lost]
+            .iter()
+            .enumerate()
+            .map(|(i, file)| {
+                let reading = format!("{{\"reads\":\"{file}\"}}");
+                sent(&format!("m{}", i + 5), "c1", "u2", &reading)
+            })
+            .collect();
+        let messages: Vec<&str> = messages.iter().map(String::as_str).collect();
+        let at = world.commit(&messages).await;
+        let limits = Limits {
+            bytes,
+            ..Limits::default()
+        };
+        statements.push(world.to(&SHIP, &at, limits).await.statements);
+        let said = "SELECT preview FROM datalib_nodes WHERE uuid GLOB 'file:*' ORDER BY uuid";
+        let [engage, energize] = ["reads Engage.", "reads Energize."];
+        assert_eq!(
+            world.rows(said).await,
+            [[engage], [energize], [engage], ["reads nothing"]]
+        );
+        // Nothing else to answer in the whole batch.
+        let at = world
+            .commit(&[&sent(
+                "m9",
+                "c1",
+                "u2",
+                &format!("{{\"reads\":\"{lost}\"}}"),
+            )])
+            .await;
+        assert!(world.to(&SHIP, &at, limits).await.finished);
+        assert_eq!(world.rows(said).await.len(), 5);
+    }
+    assert_eq!(
+        statements[1] - statements[0],
+        1,
+        "one more for one more file"
+    );
 }
 
 /// A unit that fails keeps its nodes, but not one that was taken from it.
@@ -761,6 +888,17 @@ async fn what_cannot_be_drawn_is_a_problem_before_anyone_opens_it() {
     assert_eq!(world.problems().await, Vec::<Vec<String>>::new());
 }
 
+/// One thing wrong with a row in two places is one problem that says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_found_twice_says_it_was() {
+    let world = started().await;
+    world.go(&[&sent("m2", "c1", "u2", "{\"torn\":2}")]).await;
+    let problems = world.problems().await;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0][..2], ["messages:m2", "uncovered_type"]);
+    assert!(problems[0][2].contains("2 times"), "{problems:?}");
+}
+
 /// Every unit that reads a row that will not parse finds the one problem,
 /// which stands until none does.
 #[tokio::test(flavor = "multi_thread")]
@@ -820,6 +958,16 @@ async fn a_store_another_writer_filled_is_taken_over() {
     ] {
         store.put_document(&md).unwrap();
     }
+    // About a document that stays, and not found by this build.
+    let old = ProblemRow::new(
+        "enterprise",
+        Stage::Render,
+        Scope::Markdown("talk:c1"),
+        None,
+        Severity::Warning,
+        Problem::record(Reason::UncoveredType, "an older build said so"),
+    );
+    store.put_problems_in(&["talk:c1"], &[old]).unwrap();
     store.commit("an older build's").unwrap();
     store.close();
     let at = world
@@ -830,6 +978,7 @@ async fn a_store_another_writer_filled_is_taken_over() {
         ..small()
     };
     world.to(&SHIP, &at, stopped).await;
+    assert_eq!(world.problems().await.len(), 1);
     assert_eq!(
         world.nodes().await.len(),
         6,
@@ -840,6 +989,7 @@ async fn a_store_another_writer_filled_is_taken_over() {
         world.nodes().await,
         ["message:m1", "name:Picard", "talk:c1"]
     );
+    assert_eq!(world.problems().await, Vec::<Vec<String>>::new());
     world.check(&SHIP, &at, "taken over").await;
 }
 
@@ -1125,21 +1275,21 @@ async fn units_named_by_other_rows_are_all_built_again() {
 async fn a_store_made_from_another_file_is_built_again() {
     let mut world = World::new().await;
     let start = world.commit(START).await;
-    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 11);
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 12);
     assert_eq!(world.to(&SHIP, &start, small()).await.units(), 0);
     world.writer.close().await;
     let other = world.dir.path().join("other/entities.doltlite_db");
     std::fs::create_dir_all(other.parent().unwrap()).unwrap();
     std::fs::copy(&world.raw, &other).unwrap();
     world.raw = other;
-    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 11);
+    assert_eq!(world.to(&SHIP, &start, small()).await.units(), 12);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_setting_builds_everything_again() {
     let world = World::new().await;
     let start = world.commit(START).await;
-    for (params, units) in [("", 11), ("", 0), ("in UTC", 11), ("in UTC", 0)] {
+    for (params, units) in [("", 12), ("", 0), ("in UTC", 12), ("in UTC", 0)] {
         let tree = world.tree();
         let ran = world.run_into(&tree, &SHIP, params, &start, small());
         assert_eq!(ran.await.unwrap().units(), units, "{params:?}");
@@ -1157,8 +1307,283 @@ async fn a_reshaped_table_is_read_again_whole() {
             "DELETE FROM chats WHERE id = 'c1'",
         ])
         .await;
-    assert_eq!(world.to(&SHIP, &wider, small()).await.units(), 11);
+    assert_eq!(world.to(&SHIP, &wider, small()).await.units(), 12);
     world.check(&SHIP, &wider, "reshaped").await;
+}
+
+/// A migration may leave a table's columns in another order, and of other
+/// types, than a new store's. A row that changed with them is still seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_declared_in_other_words_is_the_same_table() {
+    let world = World::new().await;
+    world.go(START).await;
+    let reworded = world
+        .commit(&[
+            "CREATE TABLE anew (kind BLOB, seen TEXT, name TEXT, id TEXT PRIMARY KEY)",
+            "INSERT INTO anew (id, name, kind, seen) SELECT id, name, kind, seen FROM chats",
+            "DROP TABLE chats",
+            "ALTER TABLE anew RENAME TO chats",
+            "UPDATE chats SET name = 'Ready room' WHERE id = 'c1'",
+        ])
+        .await;
+    let ran = world.to(&SHIP, &reworded, small()).await;
+    let built = [
+        ("message", 0),
+        ("chat", 1),
+        ("tag", 0),
+        ("name", 1),
+        ("answered", 0),
+    ];
+    assert_eq!(ran.built, built);
+    world.check(&SHIP, &reworded, "reworded").await;
+}
+
+static BADGES: Table = Table {
+    name: "badges",
+    key: "id",
+    columns: &[text("says")],
+};
+
+/// Everyone's badge, in a table only some stores have.
+struct Badges {
+    optional: bool,
+}
+
+#[async_trait]
+impl Source for Badges {
+    fn id(&self) -> &str {
+        "enterprise"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn raw(&self) -> Vec<&'static Table> {
+        vec![&USERS, &BADGES]
+    }
+    fn optional(&self) -> Vec<&'static Table> {
+        Vec::from_iter(self.optional.then_some(&BADGES))
+    }
+    fn functions(&self) -> &'static [Function] {
+        const WORN: Function = Function::new("worn", Units::Rows(&USERS));
+        const BADGE: Function = Function::new("badge", Units::Rows(&BADGES));
+        &[WORN, BADGE]
+    }
+    async fn build(&self, name: &str, unit: &str, read: &Reader) -> Result<Output> {
+        let badge = read.get(&BADGES, unit).await?;
+        let says = badge.and_then(|b| b.get("says").map(str::to_string));
+        let says = says.unwrap_or_else(|| "none".to_string());
+        Ok(Output::nodes([place(&format!("{name}:{unit}"), &says)]))
+    }
+}
+
+/// A table some stores lack holds nothing there, and is read once it is
+/// there; one the source does not say may be missing stops the run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_table_some_stores_lack_holds_nothing() {
+    let world = World::new().await;
+    let without = world.commit(&[&user("u1", "Picard")]).await;
+    let source = Badges { optional: true };
+    let named = "SELECT uuid, name FROM datalib_nodes ORDER BY uuid";
+    world.to(&source, &without, small()).await;
+    assert_eq!(world.rows(named).await, [["worn:u1", "none"]]);
+
+    let with = world
+        .commit(&[
+            "CREATE TABLE badges (id TEXT PRIMARY KEY, says TEXT)",
+            "INSERT INTO badges VALUES ('u1', 'captain')",
+        ])
+        .await;
+    world.to(&source, &with, small()).await;
+    let held = [["badge:u1", "captain"], ["worn:u1", "captain"]];
+    assert_eq!(world.rows(named).await, held);
+    let context = "a table came to be";
+    world.is_the_one_from_nothing(&source, &with, context).await;
+
+    let gone = world.commit(&["DROP TABLE badges"]).await;
+    world.to(&source, &gone, small()).await;
+    assert_eq!(world.rows(named).await, [["worn:u1", "none"]]);
+
+    let strict = Badges { optional: false };
+    let tree = world.tree();
+    let ran = world.run_into(&tree, &strict, "", &gone, small());
+    let said = format!("{:#}", ran.await.unwrap_err());
+    assert!(said.contains("the raw store has no table badges"), "{said}");
+}
+
+/// Who is in each crew: keyed by both, and read by either.
+static CREW: Table = Table {
+    name: "crew",
+    key: "ship",
+    columns: &[text("officer"), blob("patch"), text("rank").optional()],
+};
+
+/// Each ship with its crew, and each officer with their ships.
+struct Crews;
+
+#[async_trait]
+impl Source for Crews {
+    fn id(&self) -> &str {
+        "enterprise"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn raw(&self) -> Vec<&'static Table> {
+        vec![&CREW]
+    }
+    fn functions(&self) -> &'static [Function] {
+        const SHIP: Function = Function::new("ship", Units::Rows(&CREW));
+        const OFFICER: Function = Function::new("officer", Units::Values(&CREW, "officer"));
+        const RANK: Function = Function::new("rank", Units::Values(&CREW, "rank"));
+        &[SHIP, OFFICER, RANK]
+    }
+    async fn build(&self, name: &str, unit: &str, read: &Reader) -> Result<Output> {
+        let by = match name {
+            "ship" => CREW.key,
+            "officer" => "officer",
+            _ => "rank",
+        };
+        let rows = read.list(&CREW, by, unit).await?;
+        let said = rows.iter().map(|r| {
+            let patch = r.bytes("patch").map(|b| String::from_utf8(b).unwrap());
+            let rank = r.get("rank").unwrap_or("-");
+            let officer = r.get("officer").unwrap();
+            format!("{} {officer} {rank} {patch:?}", r.key())
+        });
+        let said = said.collect::<Vec<_>>().join(", ");
+        Ok(Output::nodes([place(&format!("{name}:{unit}"), &said)]))
+    }
+}
+
+/// A join table is read by either side, a blob as its bytes, and a column
+/// only a later version of an app has is null until it is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_that_share_a_key_and_a_column_some_stores_lack_are_read() {
+    let world = World::new().await;
+    let named = "SELECT uuid, name FROM datalib_nodes ORDER BY uuid";
+    let before = world
+        .commit(&[
+            "CREATE TABLE crew (ship TEXT, officer TEXT, patch BLOB, PRIMARY KEY (ship, officer))",
+            "CREATE INDEX crew_by_officer ON crew (officer)",
+            "INSERT INTO crew VALUES ('d', 'riker', x'4e4343'), ('d', 'data', NULL), \
+             ('titan', 'riker', x'')",
+        ])
+        .await;
+    world.to(&Crews, &before, small()).await;
+    let held = [
+        ["officer:data", "d data - None"],
+        [
+            "officer:riker",
+            "d riker - Some(\"NCC\"), titan riker - Some(\"\")",
+        ],
+        ["ship:d", "d data - None, d riker - Some(\"NCC\")"],
+        ["ship:titan", "titan riker - Some(\"\")"],
+    ];
+    assert_eq!(world.rows(named).await, held);
+
+    let patched = world
+        .commit(&["UPDATE crew SET patch = x'31' WHERE ship = 'd' AND officer = 'data'"])
+        .await;
+    let report = world.to(&Crews, &patched, small()).await;
+    assert_eq!(report.built, [("ship", 1), ("officer", 1), ("rank", 0)]);
+    world
+        .is_the_one_from_nothing(&Crews, &patched, "a blob moved")
+        .await;
+
+    let after = world
+        .commit(&[
+            "ALTER TABLE crew ADD COLUMN rank TEXT",
+            "CREATE INDEX crew_by_rank ON crew (rank)",
+            "UPDATE crew SET rank = 'captain' WHERE ship = 'titan'",
+        ])
+        .await;
+    world.to(&Crews, &after, small()).await;
+    let captain = world.rows("SELECT name FROM datalib_nodes WHERE uuid = 'rank:captain'");
+    assert_eq!(captain.await, [["titan riker captain Some(\"\")"]]);
+    world
+        .is_the_one_from_nothing(&Crews, &after, "a column came to be")
+        .await;
+}
+
+/// A log kept in the order it was written, whatever its entries' ids.
+static LOG: Table = Table {
+    name: "log",
+    key: "id",
+    columns: &[text("says")],
+};
+
+struct Log;
+
+#[async_trait]
+impl Source for Log {
+    fn id(&self) -> &str {
+        "enterprise"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn raw(&self) -> Vec<&'static Table> {
+        vec![&LOG]
+    }
+    fn functions(&self) -> &'static [Function] {
+        const ENTRY: Function = Function::new("entry", Units::Rows(&LOG));
+        &[ENTRY]
+    }
+    async fn build(&self, _: &str, unit: &str, read: &Reader) -> Result<Output> {
+        let entry = read.get(&LOG, unit).await?;
+        Ok(Output::nodes(
+            entry.map(|e| place(e.key(), e.get("says").unwrap_or("Entry"))),
+        ))
+    }
+}
+
+/// Rows are built in the order they are stored, so that a batch reads
+/// neighbours and not a page of the store for each: a log of 500,000 lines
+/// took twice as long by id.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_are_built_in_the_order_they_are_stored() {
+    let world = World::new().await;
+    let at = world
+        .commit(&[
+            "CREATE TABLE log (id TEXT NOT NULL UNIQUE, day INTEGER, says TEXT, PRIMARY KEY (day, id))",
+            "INSERT INTO log (id, day) VALUES ('a', 4), ('b', 2), ('c', 3), ('d', 1)",
+        ])
+        .await;
+    let two = Limits {
+        units: 1,
+        stop_after: Some(2),
+        ..Limits::default()
+    };
+    world.to(&Log, &at, two).await;
+    assert_eq!(world.nodes().await, ["b", "d"]);
+    world.to(&Log, &at, small()).await;
+    assert_eq!(world.nodes().await, ["a", "b", "c", "d"]);
+}
+
+/// A batch reads the run of rows it is, and looks for those of its units
+/// that the run does not reach, where others lie between them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_need_not_be_neighbours() {
+    let world = World::new().await;
+    let at = world
+        .commit(&[
+            "CREATE TABLE log (id TEXT NOT NULL UNIQUE, day INTEGER, says TEXT, PRIMARY KEY (day, id))",
+            "WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i + 1 FROM n WHERE i < 59) \
+             INSERT INTO log SELECT 'e' || i, i % 7, 'Aye' FROM n",
+        ])
+        .await;
+    let all = world.to(&Log, &at, small()).await;
+    assert_eq!((all.units(), world.nodes().await.len()), (50, 50));
+    let at = world
+        .commit(&[
+            "UPDATE log SET says = 'Belay that' WHERE id IN ('e10', 'e31', 'e52', 'e59')",
+            "DELETE FROM log WHERE id IN ('e11', 'e45')",
+        ])
+        .await;
+    let some = world.to(&Log, &at, Limits::default()).await;
+    assert_eq!((some.units(), world.nodes().await.len()), (6, 48));
+    let said = "SELECT count(*) FROM datalib_nodes WHERE name = 'Belay that'";
+    assert_eq!(world.rows(said).await, [["4"]]);
 }
 
 /// A node may pass from one unit to another in one change, whichever is
@@ -1197,7 +1622,13 @@ async fn units_are_read_in_bulk_and_a_long_chat_is_not_read_again() {
     let warm = world.go(&[&sent("m5", "c1", "u1", "{}")]).await;
     assert_eq!(
         warm.built,
-        [("message", 1), ("chat", 1), ("tag", 0), ("name", 0)]
+        [
+            ("message", 1),
+            ("chat", 1),
+            ("tag", 0),
+            ("name", 0),
+            ("answered", 0)
+        ]
     );
     assert!(warm.bytes_read < 200, "{warm:?}");
 }
@@ -1261,7 +1692,8 @@ async fn what_a_function_may_not_do_is_refused() {
 /// cursor which file and commit to look in.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_store_says_where_each_node_came_from() {
-    let w = started().await;
+    let w = World::new().await;
+    w.go(START).await;
     let cursor = w
         .rows("SELECT raw_store, raw_commit FROM organize_raw_cursor")
         .await;
@@ -1282,6 +1714,9 @@ async fn a_store_says_where_each_node_came_from() {
         let [uuid, unit, table, column] = &made[..] else {
             unreachable!()
         };
+        let on = "SELECT substr(sql, instr(sql, '(')) FROM sqlite_master WHERE type = 'index' AND name = ";
+        let on = rows(raw.pool(), &format!("{on}'{column}'")).await;
+        let column = on.first().map_or(column, |on| &on[0]);
         let sql = format!("SELECT 1 FROM {table} WHERE {column} = '{unit}'");
         let named = match table.starts_with("organize_") {
             true => w.rows(&sql).await,
@@ -1298,7 +1733,8 @@ async fn a_store_says_where_each_node_came_from() {
 
 /// Many units may each take a part of one row, as each changed occurrence
 /// does of its series' iCalendar object: it is taken apart once for them
-/// all, and again when it changes.
+/// all, and again when it changes. What is wrong with it each of them has
+/// found, so that it stands until the last of them is rid of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn units_that_share_a_row_take_it_apart_once() {
     let w = World::new().await;
@@ -1314,12 +1750,15 @@ async fn units_that_share_a_row_take_it_apart_once() {
     for (made, name, change) in [
         (1, "Bridge", statements),
         (2, "Ops", vec!["UPDATE chats SET name = 'Ops'"]),
+        (3, "Ops", vec!["UPDATE chats SET kind = 'torn'"]),
     ] {
         let at = w.commit(&change).await;
         let report = w.to(&parts, &at, Limits::default()).await;
         assert_eq!(report.units(), 20);
         assert_eq!(MADE.load(Ordering::Relaxed), made);
-        let named = "SELECT name, COUNT(*) FROM datalib_nodes GROUP BY name";
+        let named = "SELECT name, COUNT(*) FROM datalib_nodes WHERE kind = 'Test' GROUP BY name";
         assert_eq!(w.rows(named).await, [[name, "20"]]);
     }
+    let finders = "SELECT COUNT(DISTINCT unit) FROM organize_problems";
+    assert_eq!(w.rows(finders).await, [["20"]]);
 }

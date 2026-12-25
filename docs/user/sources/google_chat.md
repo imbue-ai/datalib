@@ -113,7 +113,7 @@ its name, one `Google Chat` per group chat or direct message, one
 `Google Chat Message` per message
 and one `Google Chat Reaction` per emoji on a message, for
 everyone who chose it together. A space with no name is named after its
-members, or where it lists none, after who wrote in it. Every member
+members, or where it lists none, after who wrote or is named in it. Every member
 with an address has a `Contact` card, with the name and address their
 memberships give, under the source's one `People` place (kind
 `People`). No time series.

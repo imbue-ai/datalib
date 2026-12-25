@@ -20,6 +20,8 @@ static TAG: LazyLock<Regex> =
 static ATTR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\s(data-[a-z-]+)="([^"]*)""#).unwrap());
 
+static USER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"users/[A-Za-z0-9_-]+").unwrap());
+
 /// The user the `<…>` whose inside is `inner` names: `<users/{id}>`,
 /// or `<users/all>` for everyone in the space.
 pub fn mentioned_user(inner: &str) -> Option<&str> {
@@ -29,6 +31,11 @@ pub fn mentioned_user(inner: &str) -> Option<&str> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     plain.then_some(inner)
+}
+
+/// Every user `formatted` may name, in either syntax.
+pub fn users_in(formatted: &str) -> impl Iterator<Item = &str> {
+    USER.find_iter(formatted).map(|m| m.as_str())
 }
 
 /// What `formatted` says, in the syntax its message's `markupSyntax`
@@ -73,16 +80,14 @@ fn drawn(tag: &Captures<'_>, dialect: &dyn Dialect) -> Option<String> {
         "u" if attrs.is_empty() => Some("<u>".to_string()),
         "/u" => Some("</u>".to_string()),
         "chat-user" => Some(markdown(dialect.named(&attr("data-user")?)?)),
-        "chat-emoji" => Some(markdown(Inline::Text(attr("data-emoji-name")?))),
+        "chat-emoji" => Some(markdown(vec![Inline::Text(attr("data-emoji-name")?)])),
         "chat-citation" | "/chat-user" | "/chat-emoji" | "/chat-citation" => Some(String::new()),
         _ => None,
     }
 }
 
-fn markdown(inline: Inline) -> String {
-    blocks::draw(&[Block::Para(vec![inline])])
-        .trim_end()
-        .to_string()
+fn markdown(line: Vec<Inline>) -> String {
+    blocks::draw(&[Block::Para(line)]).trim_end().to_string()
 }
 
 /// Chat's markup as Slack's:
@@ -120,8 +125,8 @@ mod tests {
     struct Riker;
 
     impl Dialect for Riker {
-        fn named(&self, inner: &str) -> Option<Inline> {
-            (mentioned_user(inner)? == "users/1702").then(|| Inline::Text("@William Riker".into()))
+        fn named(&self, inner: &str) -> Option<Vec<Inline>> {
+            (mentioned_user(inner)? == "users/1702").then(|| vec![blocks::text("@William Riker")])
         }
         fn text(&self, text: &str) -> Vec<Inline> {
             vec![blocks::text(text)]

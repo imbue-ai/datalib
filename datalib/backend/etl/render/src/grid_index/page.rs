@@ -698,6 +698,7 @@ pub(crate) async fn replace_problem_nodes(
             text_hash_blake3: None,
             front: None,
             heading: None,
+            read_through: None,
         })
         .collect();
     insert_node_renders(conn, &alone).await?;
@@ -779,6 +780,7 @@ pub(crate) async fn upsert_node_renders(
         "text_hash_blake3",
         "front",
         "heading",
+        "read_through",
     ];
     let (head, tail) = upsert_where_differs("node_renders", &["uuid"], &columns);
     write_node_renders(conn, &head, &tail, rows).await
@@ -786,7 +788,7 @@ pub(crate) async fn upsert_node_renders(
 
 async fn insert_node_renders(conn: &mut SqliteConnection, rows: &[RenderedNodeRow]) -> Result<()> {
     let head = "INSERT INTO node_renders \
-         (uuid, renderer_version, render_unit_key, text_hash_blake3, front, heading)";
+         (uuid, renderer_version, render_unit_key, text_hash_blake3, front, heading, read_through)";
     write_node_renders(conn, head, "", rows).await
 }
 
@@ -800,7 +802,7 @@ async fn write_node_renders(
         conn,
         sql_id!("etl.render.grid.insert_node_renders"),
         head,
-        6,
+        7,
         tail,
         rows,
         |q, r| {
@@ -810,6 +812,7 @@ async fn write_node_renders(
                 .bind(&r.text_hash_blake3)
                 .bind(&r.front)
                 .bind(&r.heading)
+                .bind(&r.read_through)
         },
     )
     .await

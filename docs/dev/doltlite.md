@@ -795,6 +795,15 @@ is the recipe in code.
   rows, serves a recursive `min()` past the value before, `INDEXED BY`
   it, as one `SEARCH … USING COVERING INDEX` per value
   (`plans::an_expression_index_lists_a_payload_fields_values_by_seeks`).
+- **An expression index stays right through edits, commits and merges, and
+  refuses a row its expression fails on.** With one on `payload ->> '$.f'`,
+  a row whose payload is not JSON cannot be stored ("malformed JSON"). Ask
+  first, `CASE WHEN json_valid(payload, 10) THEN … END`: the row is stored
+  and left out of the index
+  (`plans::an_expression_index_follows_its_rows_and_can_refuse_one`). A
+  statement searches the index only by the very expression it was made
+  with, so a raw store's are declared once, as a `RawIndex`
+  (`datalib/backend/etl/src/raw_index.rs`).
 - **`rowid` on a table keyed by text is a hash of the key** and carries
   no order; a keyless table's rowids count up from 1. The rows
   themselves are stored in key order ([What a write costs](#what-a-write-costs)).

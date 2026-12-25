@@ -294,9 +294,7 @@ order.
    means `NormalizedChat::upstream_account` (the account, when there is one),
    `RenderProfile::chat_entity_kind`, `source_ref` on every item
    **and every reaction** (reactions get their own datalib_nodes and are
-   easy to miss), and `NormalizedDoc::source_ref`
-   on every document whose id is not the chat's own, such as a
-   subagent's transcript. For contact-common providers,
+   easy to miss). For contact-common providers,
    `ContactRenderProfile::contact_entity_kind` and
    `ContactDoc::upstream_account` (the external id is the contact's `key`).
 3. Thread `source_id` — the render's `ctx.name` — to wherever the ids

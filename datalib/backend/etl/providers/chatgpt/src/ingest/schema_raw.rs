@@ -50,13 +50,6 @@ pub const CONVERSATION_VOLATILE_PATHS: &[dr::VolatilePath] = &[&[
     "model_switcher_deny",
 ]];
 
-/// The project or custom GPT each conversation was held in, read off its
-/// payload: the render lists them by seeks over this index alone
-/// (docs/dev/doltlite.md, "An expression index over a payload field").
-pub const CONVERSATIONS_BY_GIZMO_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS conversations_by_gizmo \
-     ON conversations (json_extract(payload, '$.gizmo_id'))";
-
 /// `chatgpt_attachments` — a file a conversation (`owner_id`) names by
 /// its file id (`name`), written with the conversation. An edge without
 /// bytes is what the attachment loop owes. The file's name and type
@@ -115,7 +108,18 @@ pub const LADDER: &[Migration] = &[
         name: "me becomes account",
         apply: |conn| Box::pin(account::carry_into_account(conn, "me")),
     },
+    Migration {
+        version: 5,
+        name: "the index of projects and custom GPTs is dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &GIZMO_INDEX)),
+    },
 ];
+
+/// Rung 5.
+const GIZMO_INDEX: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping conversations_by_gizmo",
+    sql: "DROP INDEX IF EXISTS conversations_by_gizmo",
+}];
 
 /// Rung 3.
 const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
@@ -180,11 +184,7 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
 }
 
 pub fn full_ddl() -> Vec<String> {
-    let mut out: Vec<String> = vec![
-        AccountRow::ddl(),
-        ConversationRow::ddl(),
-        CONVERSATIONS_BY_GIZMO_INDEX_DDL.to_string(),
-    ];
+    let mut out: Vec<String> = vec![AccountRow::ddl(), ConversationRow::ddl()];
     out.extend(ConversationAttachmentRow::all_ddl());
     out.extend(ChatgptRemoteMediaRow::all_ddl());
     for table in DATA_TABLES {

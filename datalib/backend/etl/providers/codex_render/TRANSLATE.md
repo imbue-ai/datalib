@@ -8,6 +8,30 @@ project, a node of kind `Codex Project` keyed by its `cwd`. A sub-agent's
 thread is a document of its own inside its parent's, with the parent's
 title in its name.
 
+## Incrementality
+
+[`organize.rs`](src/organize.rs) is these functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `placed` | row of `transcripts` | its row of `organize_chats`: its project |
+| `session` | row of `transcripts` | its row of `organize_sessions`: its title, and the thread it was spawned from |
+| `around` | thread that has `records` | a row of `organize_lines` for each line that can be shown |
+| `line` | row of `records` | the line |
+| `thread` | row of `transcripts` | the document's own node |
+| `project` | project in `organize_chats` | the project |
+| `lost_thread` | thread in `organize_sessions` that others were spawned from | that thread, where the raw store holds no transcript of it |
+
+A line of a rollout says less than its node does: its model is in the
+`turn_context` before it, a tool's name is in the call, and whether the
+person typed a prompt may be in an event after it. `around` reads the
+whole thread and writes what each line needs, so `line` reads two rows. A
+line added to a thread of ten thousand reads the thread once and builds
+the one line, and any other whose row of `organize_lines` it changed.
+
+## What a line becomes
+
 In line order:
 
 - a `message` from the assistant is an **LLM Response**, by the model

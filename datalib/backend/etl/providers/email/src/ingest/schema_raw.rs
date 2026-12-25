@@ -14,6 +14,7 @@ use std::path::Path;
 use anyhow::Context as _;
 use datalib_etl::blob_cas::{self, BlobCas, CasEdgeRow as _};
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload};
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, RawTable};
 use serde_json::Value;
@@ -243,6 +244,29 @@ pub struct EmailRow {
     pub label_ids: Option<String>,
     pub preview: Option<String>,
 }
+
+/// The first message id in a column, in one form: without the angle brackets
+/// that JMAP leaves off, a header has, and `In-Reply-To` with two ids in it
+/// still has between them. The columns themselves hold what upstream sent.
+#[macro_export]
+macro_rules! first_message_id {
+    ($column:literal) => {
+        concat!(
+            "nullif(substr(trim(replace(replace({",
+            $column,
+            "}, '<', ' '), '>', ' ')), 1, instr(trim(replace(replace({",
+            $column,
+            "}, '<', ' '), '>', ' ')) || ' ', ' ') - 1), '')"
+        )
+    };
+}
+
+/// An email by its message id, which is what a reply calls it.
+pub const EMAILS_BY_MESSAGE_ID: RawIndex = RawIndex::new(
+    "emails_by_message_id",
+    "emails",
+    first_message_id!("message_id"),
+);
 
 /// What `_source.via` says of a row the Gmail API answered for.
 pub const GMAIL_API_VIA: &str = "gmail.googleapis.com";
@@ -938,6 +962,7 @@ pub fn full_ddl() -> Vec<String> {
     out.extend(MailboxRow::all_ddl());
     out.extend(ThreadRow::all_ddl());
     out.extend(EmailRow::all_ddl());
+    out.push(EMAILS_BY_MESSAGE_ID.create_sql());
     out.extend(EmailMailboxRow::all_ddl());
     out.extend(EmailKeywordRow::all_ddl());
     out.extend(ReadMarkRow::all_ddl());

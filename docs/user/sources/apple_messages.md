@@ -111,7 +111,8 @@ is no `payload` column: each row is the row `chat.db` had. Besides the
 mirrored tables the store has only the shared `problems`, `sync_runs`
 and `sync_scope_state`.
 
-What is not copied: indexes, triggers and views; a virtual table's
+What is not copied: triggers and views; the app's indexes (the store has
+one of its own, `chat_message_join_by_message_id`); a virtual table's
 backing tables; generated columns; column defaults and CHECK or foreign
 key rules. With `skip_churn` on (the default) the app's counters and
 settings (`_SqliteDatabaseProperties`, `kvtable`), the work queues

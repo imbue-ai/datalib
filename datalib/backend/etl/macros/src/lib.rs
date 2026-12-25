@@ -462,6 +462,8 @@ struct IndexSpec {
     columns: Vec<String>,
     /// Covers only the rows whose first column is not NULL (`filled_index`).
     only_filled: bool,
+    /// No two rows hold the same (`unique_index`).
+    unique: bool,
 }
 
 /// What `#[raw_table(...)]` says of a table.
@@ -547,6 +549,7 @@ fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
         name,
         columns,
         only_filled: false,
+        unique: false,
     })
 }
 
@@ -820,11 +823,6 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
     let lit = |s: &str| LitStr::new(s, proc_macro2::Span::call_site());
     let table_lit = lit(&table);
     let by_name = lit(&format!("{table}_by_name"));
-    let blob_projection = lit(&format!(
-        "SELECT name AS ref_id, blake3, NULL AS content_type, NULL AS upstream_name \
-         FROM {table} INDEXED BY {table}_by_name \
-         WHERE name IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL"
-    ));
     let by_owner_id = if owner_index {
         let index = lit(&format!("{table}_by_owner_id"));
         quote! { ::std::option::Option::Some(#index) }
@@ -864,7 +862,6 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl ::datalib_etl::blob_cas::CasEdgeRow for #struct_name {
             const BY_OWNER_ID: ::std::option::Option<&'static str> = #by_owner_id;
             const BY_NAME: &'static str = #by_name;
-            const BLOB_PROJECTION: &'static str = #blob_projection;
         }
     })
 }
@@ -1160,6 +1157,7 @@ fn expand_portable_table(
                 ),
             ));
         }
+        let unique = if ix.unique { "UNIQUE " } else { "" };
         let only_filled = if ix.only_filled {
             format!(" WHERE {} IS NOT NULL", ix.columns[0])
         } else {
@@ -1167,7 +1165,7 @@ fn expand_portable_table(
         };
         index_ddl_lits.push(LitStr::new(
             &format!(
-                "CREATE INDEX IF NOT EXISTS {name} ON {table}({cols}){only_filled}",
+                "CREATE {unique}INDEX IF NOT EXISTS {name} ON {table}({cols}){only_filled}",
                 name = ix.name,
                 cols = ix.columns.join(", "),
             ),
@@ -1352,13 +1350,21 @@ fn parse_portable_table_attr(
                 };
                 indexes.push((lit, spec));
                 Ok(())
+            } else if meta.path.is_ident("unique_index") {
+                let lit: LitStr = meta.value()?.parse()?;
+                let spec = IndexSpec {
+                    unique: true,
+                    ..parse_index_spec(&lit)?
+                };
+                indexes.push((lit, spec));
+                Ok(())
             } else if meta.path.is_ident("search") {
                 search = Some(portable_search::parse_table_search(&meta)?);
                 Ok(())
             } else {
                 Err(meta.error(
                     "unknown #[portable_table(...)] key; supported keys: `table`, `primary_key`, \
-                     `index`, `filled_index`, `search`",
+                     `index`, `filled_index`, `unique_index`, `search`",
                 ))
             }
         })?;

@@ -72,12 +72,10 @@ pub struct SectionRow {
     #[col(sql = "TEXT")]
     pub reactions: Option<String>,
     /// How many replies the thread this item opens has upstream; null
-    /// where the source does not say.
+    /// where the source does not say. Those held are the document's other
+    /// pieces.
     #[col(sql = "INTEGER")]
     pub replies: Option<i64>,
-    /// How many of those replies the mirror holds.
-    #[col(sql = "INTEGER")]
-    pub replies_held: Option<i64>,
     /// A message that is machinery rather than conversation, an
     /// assistant's tool call or its result: a chat folds each run of them.
     #[col(sql = "INTEGER")]
@@ -89,9 +87,19 @@ pub struct SectionRow {
     /// last saw.
     #[col(sql = "TEXT")]
     pub branch: Option<String>,
-    /// The account has not read the message.
+    /// The source itself says of this message that the account has not read
+    /// it.
     #[col(sql = "INTEGER")]
     pub unread: bool,
+    /// Where the source instead keeps how far the account has read: whose
+    /// `node_renders.read_through` says so for this message, its `document`'s
+    /// or that of the `place` the document is in. It is unread where its
+    /// `order_key` is past that. Null for the account's own message, and
+    /// where the source keeps no such mark.
+    ///
+    /// [`ReadWith`].
+    #[col(sql = "TEXT")]
+    pub read_with: Option<String>,
     /// The item's node's `author` names who wrote it: a person, or the
     /// account. False where it stands in for an author the source does not
     /// name ("Unknown", one of several deleted accounts), whom no two
@@ -181,6 +189,38 @@ pub enum ItemForm {
 }
 
 impl ItemForm {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+    /// `None` for a spelling this build does not know.
+    pub fn parse(s: &str) -> Option<Self> {
+        s.parse().ok()
+    }
+}
+
+/// What the account reads a message with: how far it has read there says
+/// whether it has read the message.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ReadWith {
+    Document,
+    /// Where the document is: a channel, for a thread in it.
+    Place,
+}
+
+impl ReadWith {
     pub fn as_str(self) -> &'static str {
         self.into()
     }
@@ -336,6 +376,12 @@ mod tests {
             assert_eq!(TextForm::parse(form.as_str()), Some(*form));
         }
         assert_eq!(TextForm::parse("html"), None);
+        for with in ReadWith::VARIANTS {
+            let json = serde_json::to_string(with).unwrap();
+            assert_eq!(json, format!("\"{}\"", with.as_str()));
+            assert_eq!(ReadWith::parse(with.as_str()), Some(*with));
+        }
+        assert_eq!(ReadWith::parse("message"), None);
     }
 
     /// A reaction is kept as its node's uuid, its emoji, and what is

@@ -300,8 +300,8 @@
   color: inherit;
   background: var(--datalib-hover, #f0f0f0);
 }
-/* A message the account had not read upstream when it was rendered
-   (chat-common's `unread`). The first one in a document opens with a
+/* A message the account has not read upstream, as far as the last sync
+   knows. The first one in a document opens with a
    "New" rule, the way the upstream apps mark where you left off. The
    rule is drawn inside the card, not above it: a clamped card is
    clipped and would cut off anything outside its box. Declared

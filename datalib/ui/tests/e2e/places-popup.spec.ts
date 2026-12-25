@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { cardOf, shownTabName } from "./grid-helpers";
+import { cardOf, docBody, shownTabName } from "./grid-helpers";
 
 // Clicking a spot on the places map shows the cards of what is there over
 // the map, one at a time, swiped through sideways (cards/PlacesPopup.ce.vue).
@@ -40,6 +40,9 @@ test("clicking a spot on the map shows the cards of what is there", async ({ pag
   // A sideways swipe moves one card, back to the first from the second.
   await popup.locator(".places-popup-strip").evaluate((el) => el.scrollTo({ left: 0 }));
   await expect(where).toHaveText(`1 of ${count}`);
+  // It was let go of out of view, and is drawn again: a swipe that lands as
+  // its frame is put in goes nowhere.
+  await expect(docBody(popup.locator(".places-popup-slide").first())).toBeVisible();
   await popup.locator(".places-popup-strip").hover();
   await page.mouse.wheel(300, 0);
   await expect(where).toHaveText(`2 of ${count}`);

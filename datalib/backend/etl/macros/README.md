@@ -120,9 +120,8 @@ pub struct SlackAttachmentRow {
 
 emits the `BulkUpsertable` impl and the `blob_cas::CasEdgeRow` impl with
 the names of the two indexes, `slack_attachments_by_owner_id` and
-`slack_attachments_by_name`, and `BLOB_PROJECTION`, the columns
-`BlobBundle::load_many` reads. The trait supplies the rest from those:
-the table DDL, the indexes and the synth-PK recipe. A table nothing looks
+`slack_attachments_by_name`. The trait supplies the rest from those: the
+table DDL, the indexes and the synth-PK recipe. A table nothing looks
 up by owner leaves the owner's index out with
 `#[cas_edge_row(table = "…", owner_index = false)]`; naming its
 `OWNED_BY` then fails to build.
@@ -144,6 +143,8 @@ as the single source of truth the same way `schema_raw.rs` is.
   most rows leave empty: the index then costs nothing for those rows, and
   the planner still reads it for a statement that compares the column
   with `=`, `IN` or a range.
+- `unique_index = "name:col1,col2"` — the same, refusing two rows that hold
+  the same.
 - `#[col(sql = "VARCHAR(96)")]` — required on every field. Nullability is
   inferred from the Rust type: `Option<T>` is nullable, anything else gets
   `NOT NULL`.

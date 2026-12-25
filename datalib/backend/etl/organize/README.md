@@ -11,12 +11,13 @@ A [`Source`](src/lib.rs):
 
 - **`functions`**: an ordered list. Each says what it is run once for,
   its **units**: a row of a table, a distinct value of a column ("each
-  `channel_id` in `messages`"), or one fixed name. A unit may come from up
-  to three places, and is there for as long as one of them names it.
+  `channel_id` in `messages`"), or one fixed name. A unit may come from
+  several places, and is there for as long as one of them names it.
 - **`build(function, unit, reader)`**: returns the nodes and helper rows
   that unit owns. It sees no data but what it asks the reader for: raw
-  rows, helper rows, whether the bytes of a file are held, and what a
-  document's nodes add up to.
+  rows, helper rows, whether the bytes of a file are held and what they
+  are, and what a document's nodes add up to. The bytes come last: a batch
+  is handed only so many at once (`Reader::bytes`).
 - **`version`**: one number for the source. Bump it when `build` would
   answer differently for the same rows; every unit is built again.
 
@@ -48,6 +49,20 @@ its status, which is why a cancelled occurrence has no node:
 | `calendar` | each row of `calendars`, each `calendar_id` in `organize_events` | the calendar |
 | `account` | one | whose account it is |
 
+A run stops when the raw store lacks a table the source reads, unless it
+lacks them all: no download has filled it yet, and it holds nothing. One that
+only some stores have, such as a kind of file an export left out, the
+source names in `Source::optional`: it holds nothing where it is missing,
+and its rows are read once it is there.
+A column only some have is `text("…").optional()`, and is null where it is
+missing. What a row says only in its JSON, or in two columns together, is
+`value(&THE_INDEX)`: a
+[`RawIndex`](/datalib/backend/etl/src/raw_index.rs) that the ingest declares
+and makes. Look something up that way before you write a function that
+copies it into a helper table. A join table, keyed by two columns, is
+declared with the one it is read by as its key, and `Reader::list` gives
+every row that key names.
+
 ## What the store records
 
 The nodes go in the source's render store (`IndexedMarkdownStore`), a
@@ -60,7 +75,7 @@ them:
 | `organize_nodes` | the function and unit each node is from |
 | helper tables | their rows, each with the unit that owns it |
 | `organize_reads` | every question a unit asked but for the rows that name it: a table, a column, a value (`*` is the whole table). What a document adds up to is asked of `datalib_nodes`, by `document_uuid` |
-| `organize_owed` | units still to be built |
+| `organize_owed` | units still to be built, numbered in the order they will be |
 | `organize_problems` | what each unit found wrong with a raw row, and the error of one that would not build |
 | `organize_raw_cursor` | the raw store's file, its commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, and each raw table's shape |
 | `organize_shape` | how all of these were declared. A build that declares them otherwise makes them again: a hash of it is among the source's params (`shape_hash`), so the step's `--prepare` asks for a run |
@@ -84,6 +99,14 @@ SELECT f.table_name, f.column_name, n.unit, c.raw_store, c.raw_commit
 SELECT * FROM dolt_at_<table_name>('<raw_commit>') WHERE <column_name> = '<unit>';
 ```
 
+A `column_name` that is no column is an index of that table, on what a row
+says some other way. The `WHERE` then takes its expression, which this
+gives, in place of the name:
+
+```sql
+SELECT substr(sql, instr(sql, '(')) FROM sqlite_master WHERE name = '<column_name>';
+```
+
 A `table_name` that starts `organize_…` is a helper table in the same store, and its
 columns say where to go next.
 
@@ -94,7 +117,12 @@ columns say where to go next.
    the units that asked a question it answers. The cursor moves in the
    same transaction.
 2. **Build**, function by function in order, a batch of units at a time.
-   A batch's questions of one kind go out as one statement. What a unit
+   A batch's questions of one kind go out as one statement, and the units
+   that are rows of a raw table are taken in the order that table is
+   stored, so a batch's own rows are read as one run of neighbours; a row
+   the run does not reach is looked up by its key. The next batch's rows
+   are read while this one is written, and the units of a batch are built
+   side by side. What a unit
    returns replaces what it owned, in the transaction that clears it from
    `organize_owed`. A changed helper row owes later units exactly as a raw one does.
 

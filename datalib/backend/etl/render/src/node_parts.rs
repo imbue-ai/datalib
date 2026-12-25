@@ -35,6 +35,10 @@ pub struct NodeParts {
     pub edges: Vec<EdgeRow>,
     pub filings: Vec<FilingRow>,
     pub images: Vec<RowImage>,
+    /// How far the account has read in this document or place, as the key
+    /// of the last piece read or the start of it
+    /// (`node_renders.read_through`).
+    pub read_through: Option<OrderKey>,
     /// There just when the node is a document.
     pub document: Option<DocumentFacts>,
     pub problems: Vec<ProblemRow>,
@@ -59,6 +63,7 @@ impl NodeParts {
             edges: Vec::new(),
             filings: Vec::new(),
             images: Vec::new(),
+            read_through: None,
             document: None,
             problems: Vec::new(),
         }
@@ -127,6 +132,7 @@ impl NodeParts {
             edges,
             filings,
             images,
+            read_through,
             document,
             problems,
         } = self;
@@ -148,6 +154,10 @@ impl NodeParts {
                  things its document holds"
             );
         }
+        ensure!(
+            read_through.is_none() || own || row.document_uuid.is_none(),
+            "it is a piece of a document, and says how far that is read"
+        );
         let Some(in_document) = &row.document_uuid else {
             ensure!(
                 section.is_none() && edges.is_empty() && filings.is_empty() && images.is_empty(),

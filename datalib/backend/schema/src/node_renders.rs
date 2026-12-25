@@ -64,4 +64,12 @@ pub struct RenderedNodeRow {
     /// under the header of its author's message before it.
     #[col(sql = "TEXT")]
     pub heading: Option<String>,
+    /// How far the account has read here, where the source keeps that: a
+    /// `sections.order_key`, or the start of one. What comes after it is
+    /// unread. NULL where the source does not say.
+    ///
+    /// Kept once, so reading a channel changes this row and none of its
+    /// messages'.
+    #[col(sql = "TEXT")]
+    pub read_through: Option<String>,
 }

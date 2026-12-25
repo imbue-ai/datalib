@@ -1,5 +1,5 @@
 //! A small corpus of chats that between them hit every layout
-//! `render::render_markdown` can produce, plus [`write_samples`] to
+//! [`crate::render`] can produce, plus [`write_samples`] to
 //! put the rendered `.md` on disk.
 //!
 //! It exists so the markdown can be *looked at* — `bazel run
@@ -9,19 +9,20 @@
 //! root. `chat_samples_cover_every_layout` in `render.rs` keeps the
 //! corpus honest.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::Result;
-use datalib_etl::progress::Progress;
+use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl_render::indexed_markdown::DocumentSum;
 use datalib_schema::providers::Provider;
 use datalib_time::RecordStampPrecision;
 
-use crate::render::{render_all, RenderProfile, ENTITY_KIND_CONVERSATION};
+use crate::render::{RenderProfile, ENTITY_KIND_CONVERSATION};
 use crate::types::{
-    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    NormalizedReaction, Recipient, RecipientRole, Replies,
+    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
+    NormalizedReaction, Recipient, RecipientRole,
 };
+use crate::whole::{made_up, WholeChat};
 use datalib_etl_render::blocks::Block;
 
 /// 2369-04-15 08:30:00 UTC, the fixture corpus's era.
@@ -42,7 +43,7 @@ pub fn sample_profile() -> RenderProfile {
     }
 }
 
-pub fn sample_chats() -> Vec<NormalizedChat> {
+pub fn sample_chats() -> Vec<WholeChat> {
     vec![
         assistant_turn_with_tools(),
         group_chat(),
@@ -55,51 +56,33 @@ pub fn sample_chats() -> Vec<NormalizedChat> {
 /// Render every sample, write each as `<id>.md` into `out_dir`, and
 /// return the paths in corpus order.
 pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
+    let profile = sample_profile();
     let mut paths = Vec::new();
-    render_all(
-        &sample_profile(),
-        &sample_chats(),
-        "samples",
-        "samples/ingest",
-        &HashMap::new(),
-        &Progress::noop(),
-        &mut |doc| {
-            let path = out_dir.join(format!("{}.md", doc.document_uuid));
-            std::fs::write(&path, doc.markdown())?;
-            paths.push(path.to_string_lossy().into_owned());
-            Ok(())
-        },
-    )?;
+    for chat in sample_chats() {
+        let said = chat.said(
+            &profile,
+            "samples",
+            "samples/ingest",
+            &BlobBundle::default(),
+        )?;
+        let sum = DocumentSum {
+            item_count: chat.items.iter().filter(|i| i.is_message()).count() as i64,
+            ..DocumentSum::default()
+        };
+        let doc = chat.document(&profile, "samples", said, sum)?;
+        let path = out_dir.join(format!("{}.md", doc.document_uuid));
+        std::fs::write(&path, doc.markdown())?;
+        paths.push(path.to_string_lossy().into_owned());
+    }
     Ok(paths)
 }
 
 fn text(uuid: &str, author: &str, at: i64, body: &str) -> NormalizedChatItem {
     NormalizedChatItem {
-        place: None,
-        reply_to: None,
-        message_uuid: uuid.to_string(),
-        author_handle: None,
         author_kind: AuthorKind::Named,
         author_display: author.to_string(),
-        date_ms: Some(at),
-        date_offset_secs: None,
         text: vec![Block::Markdown(body.to_string())],
-        kind: ItemKind::Text,
-        attachments: vec![],
-        reactions: vec![],
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
-        kind_label: None,
-        source_ref: None,
-        is_aside: false,
-        message_id_header: None,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
+        ..NormalizedChatItem::new(made_up(uuid), Some(at))
     }
 }
 
@@ -107,40 +90,25 @@ fn aside(uuid: &str, at: i64, body: &str) -> NormalizedChatItem {
     NormalizedChatItem {
         kind_label: Some(crate::kinds::TOOL_CALL),
         is_aside: true,
-        message_id_header: None,
-        branch: Vec::new(),
         ..text(uuid, "claude-opus-5", at, body)
     }
 }
 
-fn chat(id: &str, display: &str, items: Vec<NormalizedChatItem>) -> NormalizedChat {
-    NormalizedChat {
-        named_after: Vec::new(),
-        account_handles: Vec::new(),
-        inputs: Vec::new(),
-        id: id.to_string(),
-        containers: Vec::new(),
-        filed_under: Vec::new(),
-        kind: None,
-        chat_uuid: id.to_string(),
-        display: display.to_string(),
-        title: Some(display.to_string()),
-        author: None,
-        external_id: Some(format!("upstream-{id}")),
-        upstream_account: None,
-        source_url: Some(format!("https://example.invalid/chat/{id}")),
-        render_units: vec![NormalizedDoc {
-            document_uuid: id.to_string(),
-            source_ref: None,
-            items,
-            orphan_reactions: Vec::new(),
-        }],
+fn chat(id: &str, display: &str, items: Vec<NormalizedChatItem>) -> WholeChat {
+    WholeChat {
+        chat: NormalizedChat {
+            title: Some(display.to_string()),
+            source_url: Some(format!("https://example.invalid/chat/{id}")),
+            ..NormalizedChat::new(made_up(id), display.to_string())
+        },
+        items,
+        absent: Vec::new(),
     }
 }
 
 /// An LLM turn whose tool plumbing outweighs what was actually said: the
 /// case folding a run of asides into one `<details>` exists for.
-fn assistant_turn_with_tools() -> NormalizedChat {
+fn assistant_turn_with_tools() -> WholeChat {
     chat(
         "sample-tool-run",
         "Sensor sweep of the Argolis cluster",
@@ -207,7 +175,7 @@ fn assistant_turn_with_tools() -> NormalizedChat {
 /// The ordinary case: several people, a reaction, an attachment, a
 /// per-message linkout, and a thread whose replies are not all mirrored
 /// yet.
-fn group_chat() -> NormalizedChat {
+fn group_chat() -> WholeChat {
     let mut picard = text(
         "s2-picard",
         "Jean-Luc Picard",
@@ -239,10 +207,7 @@ fn group_chat() -> NormalizedChat {
         },
     ];
     picard.source_url = Some("https://example.invalid/archive/s2-picard".to_string());
-    picard.replies = Some(Replies {
-        upstream: 4,
-        held: 1,
-    });
+    picard.replies = Some(4);
 
     let mut data = NormalizedChatItem {
         kind: ItemKind::Attachment,
@@ -288,7 +253,7 @@ fn group_chat() -> NormalizedChat {
 /// A message far taller than the pane, with an ordinary short one on
 /// either side. The case the clamp and the sticky jump controls exist
 /// for: without them, a reader has to scroll past all of it.
-fn long_message() -> NormalizedChat {
+fn long_message() -> WholeChat {
     let mut body = String::from(
         "Full diagnostic dump from the port nacelle, as requested. \
          The interesting part is around line 60.\n",
@@ -334,7 +299,7 @@ fn long_message() -> NormalizedChat {
 /// its recipients line is longer than the header it sits under. The
 /// layout spec (`ui/tests/e2e/chat-header-layout.spec.ts`) reads this
 /// one by its section id.
-fn crew_wide_email() -> NormalizedChat {
+fn crew_wide_email() -> WholeChat {
     const CREW: [&str; 36] = [
         "Jean-Luc Picard",
         "Deanna Troi",
@@ -413,7 +378,7 @@ fn crew_wide_email() -> NormalizedChat {
 /// The shapes that have broken this renderer before: no timestamp at
 /// all, an author whose name is markup, a fenced code block, a long
 /// unbroken token.
-fn edge_cases() -> NormalizedChat {
+fn edge_cases() -> WholeChat {
     let mut undated = text(
         "s3-undated",
         "Unknown sender",
@@ -462,10 +427,7 @@ mod tests {
     #[test]
     fn every_layout_is_represented() {
         let chats = sample_chats();
-        let items: Vec<&NormalizedChatItem> = chats
-            .iter()
-            .flat_map(|c| c.render_units.iter().flat_map(|b| b.items.iter()))
-            .collect();
+        let items: Vec<&NormalizedChatItem> = chats.iter().flat_map(|c| &c.items).collect();
 
         assert!(items.iter().any(|i| i.is_aside), "a tool step");
         assert!(
@@ -514,7 +476,7 @@ mod tests {
     #[test]
     fn the_tool_sample_has_a_run_and_a_singleton() {
         let chat = assistant_turn_with_tools();
-        let runs: Vec<usize> = chat.render_units[0]
+        let runs: Vec<usize> = chat
             .items
             .chunk_by(|a, b| a.is_aside == b.is_aside)
             .filter(|c| c[0].is_aside)

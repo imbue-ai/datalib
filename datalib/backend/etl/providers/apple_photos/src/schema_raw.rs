@@ -10,7 +10,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use datalib_etl::doltlite_raw::{self, Migration};
-use datalib_etl_sqlite_mirror::MirrorIndex;
+use datalib_etl::raw_index::RawIndex;
 use sqlx::SqlitePool;
 
 /// Each walks or finds one photo's rows: `ZASSET` by its uuid (the render
@@ -18,67 +18,33 @@ use sqlx::SqlitePool;
 /// table that holds one photo's facts by the column naming its photo.
 /// Every table the render joins by `Z_PK` keeps it unique, as the library
 /// does, where the mirror keys the table on `ZUUID`.
-pub const PHOTOS_INDEXES: &[MirrorIndex] = &[
-    MirrorIndex {
-        name: "zasset_by_uuid",
-        table: "ZASSET",
-        columns: &["ZUUID"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "zasset_by_pk",
-        table: "ZASSET",
-        columns: &["Z_PK"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "zkeyword_by_pk",
-        table: "ZKEYWORD",
-        columns: &["Z_PK"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "zgenericalbum_by_pk",
-        table: "ZGENERICALBUM",
-        columns: &["Z_PK"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "zperson_by_pk",
-        table: "ZPERSON",
-        columns: &["Z_PK"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "zadditionalassetattributes_by_asset",
-        table: "ZADDITIONALASSETATTRIBUTES",
-        columns: &["ZASSET"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "zadditionalassetattributes_by_pk",
-        table: "ZADDITIONALASSETATTRIBUTES",
-        columns: &["Z_PK", "ZASSET"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "zassetdescription_by_attributes",
-        table: "ZASSETDESCRIPTION",
-        columns: &["ZASSETATTRIBUTES"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "zextendedattributes_by_asset",
-        table: "ZEXTENDEDATTRIBUTES",
-        columns: &["ZASSET"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "zdetectedface_by_asset",
-        table: "ZDETECTEDFACE",
-        columns: &["ZASSETFORFACE"],
-        unique: false,
-    },
+pub const PHOTOS_INDEXES: &[RawIndex] = &[
+    RawIndex::new("zasset_by_uuid", "ZASSET", "{ZUUID}"),
+    RawIndex::new("zasset_by_pk", "ZASSET", "{Z_PK}").unique(),
+    RawIndex::new("zkeyword_by_pk", "ZKEYWORD", "{Z_PK}").unique(),
+    RawIndex::new("zgenericalbum_by_pk", "ZGENERICALBUM", "{Z_PK}").unique(),
+    RawIndex::new("zperson_by_pk", "ZPERSON", "{Z_PK}").unique(),
+    RawIndex::new(
+        "zadditionalassetattributes_by_asset",
+        "ZADDITIONALASSETATTRIBUTES",
+        "{ZASSET}",
+    ),
+    RawIndex::new(
+        "zadditionalassetattributes_by_pk",
+        "ZADDITIONALASSETATTRIBUTES",
+        "{Z_PK}, {ZASSET}",
+    ),
+    RawIndex::new(
+        "zassetdescription_by_attributes",
+        "ZASSETDESCRIPTION",
+        "{ZASSETATTRIBUTES}",
+    ),
+    RawIndex::new(
+        "zextendedattributes_by_asset",
+        "ZEXTENDEDATTRIBUTES",
+        "{ZASSET}",
+    ),
+    RawIndex::new("zdetectedface_by_asset", "ZDETECTEDFACE", "{ZASSETFORFACE}"),
 ];
 
 /// The raw store's migration ladder (etl/README.md §"The migration

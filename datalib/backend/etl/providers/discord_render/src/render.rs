@@ -4,8 +4,8 @@
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact, Photo};
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
-    NormalizedReaction, UpstreamRef,
+    unnamed_reactors, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem, NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_chat_common::FileKey;
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
@@ -72,7 +72,6 @@ pub fn build_chat(source_id: &str, names: Names<'_>, channel_id: &str) -> Normal
     let guild = channel.as_ref().and_then(|c| c.guild_id.as_deref());
     NormalizedChat {
         named_after,
-        id: channel_id.to_string(),
         containers: containers.unwrap_or_default(),
         filed_under: Vec::new(),
         kind: None,
@@ -83,11 +82,9 @@ pub fn build_chat(source_id: &str, names: Names<'_>, channel_id: &str) -> Normal
         external_id: Some(conversation.natural_key),
         source_url: Some(link(guild, channel_id, None)),
         upstream_account: None,
-        render_units: Vec::new(),
         // Each user's profile is their card under `People` ([`card`]), not
         // a copy in every conversation.
         account_handles: Vec::new(),
-        inputs: Vec::new(),
     }
 }
 
@@ -220,6 +217,7 @@ impl Building<'_> {
             (false, false) => ItemKind::Attachment,
         };
         NormalizedChatItem {
+            carries: Vec::new(),
             place: None,
             message_uuid: id.uuid.clone(),
             reply_to: reply.map(|r| ids::message(self.source_id, &r.id).uuid),
@@ -244,6 +242,7 @@ impl Building<'_> {
             message_id_header: None,
             branch: Vec::new(),
             unread: false,
+            read_with: None,
             replies: None,
             problems,
         }
@@ -337,12 +336,7 @@ impl Building<'_> {
             }
             let others = count.saturating_sub(u64::from(mine));
             if others > 0 {
-                let display = match (mine, others) {
-                    (true, 1) => "1 other".to_string(),
-                    (true, n) => format!("{n} others"),
-                    (false, 1) => "1 person".to_string(),
-                    (false, n) => format!("{n} people"),
-                };
+                let display = unnamed_reactors(others, mine);
                 push("", display, AuthorKind::NoAuthor, None, others);
             }
         }

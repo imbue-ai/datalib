@@ -7,28 +7,10 @@ expression: text
 title: Mr. Data, status report. | text: Source: Slack
 In: USS Enterprise NCC-1701-D › bridge (Slack Channel)
 
-Jean-Luc Picard Wed May 28th, 2369 at 15:08
+U_PICARD Wed May 28th, 2369 at 15:08
 
 Mr. Data, status report.
-
---- chunk 1
-title: Mr. Data, status report. | text: Source: Slack
-In: USS Enterprise NCC-1701-D › bridge (Slack Channel)
-
-Lt. Cmdr. Data — Wed 28 May 2369 15:10
-
-All systems nominal, Captain. Long-range sensors detect a Class M planet bearing 042 mark 7.
-
-
---- chunk 2
-title: Mr. Data, status report. | text: Source: Slack
-In: USS Enterprise NCC-1701-D › bridge (Slack Channel)
-
-William T. Riker — Wed 28 May 2369 15:11
-
-Set a course, Mr. Data. Warp factor five.
-
-Worf Wed May 28th, 2369 at 15:25
+U_WORF Wed May 28th, 2369 at 15:25
 
 Long-range sensors confirm it, Captain: a Warbird, decloaking.
 
@@ -37,7 +19,7 @@ Long-range sensors confirm it, Captain: a Warbird, decloaking.
 title: I recommend raising shields now, Captain. | text: Source: Slack
 In: USS Enterprise NCC-1701-D › bridge (Slack Channel)
 
-Worf Wed May 28th, 2369 at 15:13
+U_WORF Wed May 28th, 2369 at 15:13
 
 I recommend raising shields **now**, Captain.
 
@@ -46,6 +28,6 @@ I recommend raising shields **now**, Captain.
 title: Shields up. Red alert. | text: Source: Slack
 In: USS Enterprise NCC-1701-D › bridge (Slack Channel)
 
-William T. Riker Wed May 28th, 2369 at 15:26
+U_RIKER Wed May 28th, 2369 at 15:26
 
 Shields up. Red alert.

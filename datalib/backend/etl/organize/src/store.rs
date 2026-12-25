@@ -9,12 +9,13 @@ use anyhow::{ensure, Context, Result};
 use datalib_etl::doltlite_raw::quote_ident;
 use datalib_etl_render::indexed_markdown::ORGANIZE_PREFIX;
 use datalib_schema::organize_tables;
+use datalib_schema::problems::one_per_id;
 use datalib_sql::{sql, sql_id, Sql};
 use futures::TryStreamExt as _;
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::reader::{row_at, row_columns, Built, Read, WHOLE};
-use crate::table::{Holds, Row, Table};
+use crate::reader::{index_clause, row_at, row_columns, Built, Read, WHOLE};
+use crate::table::{Column, Holds, Lacks, Row, Table};
 use crate::{Function, Source, Units};
 
 /// Values bound in one JSON array.
@@ -294,17 +295,19 @@ pub(crate) async fn diff(
     conn: &mut SqliteConnection,
     watch: &mut Watch<'_>,
     table: &'static Table,
-    from: &str,
-    to: &str,
+    lacks: &Lacks,
+    (from, to): (&str, &str),
 ) -> Result<usize> {
+    let held = |c: &&Column| !lacks.column(table.name, c.name);
     let moved: Vec<String> = table
         .columns
         .iter()
+        .filter(held)
         .map(|c| {
             format!(
                 "{} IS NOT {}",
-                quote_ident(&format!("from_{}", c.name)),
-                quote_ident(&format!("to_{}", c.name))
+                table.sql(c.name, "from_"),
+                table.sql(c.name, "to_")
             )
         })
         .collect();
@@ -321,11 +324,11 @@ pub(crate) async fn diff(
             quote_ident(&format!("{side}{}", table.key))
         )];
         out.extend(table.columns.iter().map(|c| match c.holds {
-            Holds::Json => "NULL".to_string(),
-            _ => format!(
-                "CAST({} AS TEXT)",
-                quote_ident(&format!("{side}{}", c.name))
-            ),
+            _ if !held(&c) => "NULL".to_string(),
+            Holds::Json | Holds::Blob => "NULL".to_string(),
+            Holds::Text | Holds::Value(..) => {
+                format!("CAST({} AS TEXT)", table.sql(c.name, side))
+            }
         }));
         out.join(", ")
     };
@@ -361,26 +364,17 @@ pub(crate) async fn diff(
     Ok(count)
 }
 
-/// Owe every unit `function` has written, emitted or read for, and every
-/// one its sources name now.
+/// Owe every unit the sources of `function` name now, those of a raw table
+/// in the order it is stored, then each it has written, emitted or read for.
 pub(crate) async fn owe_everything(
     raw: &SqlitePool,
     conn: &mut SqliteConnection,
     source: &dyn Source,
+    held: &[&'static Table],
+    lacks: &Lacks,
     function: &Function,
 ) -> Result<()> {
     let name = function.name;
-    sql!(
-        "etl.organize.owe_units_recorded",
-        "INSERT OR IGNORE INTO organize_owed (function, unit) \
-         SELECT function, unit FROM organize_nodes INDEXED BY organize_nodes_by_unit WHERE function = ?1 \
-         UNION SELECT function, unit FROM organize_reads WHERE function = ?1 \
-         UNION SELECT function, unit FROM organize_problems WHERE function = ?1"
-    )
-    .query()
-    .bind(name)
-    .execute(&mut *conn)
-    .await?;
     let written = written(source);
     let own_units = function.writes.map(|t| (t, "unit"));
     let mut named_by: Vec<(&'static Table, &'static str)> = own_units.into_iter().collect();
@@ -393,25 +387,45 @@ pub(crate) async fn owe_everything(
     }
     for (table, column) in named_by {
         let own = written.iter().any(|t| t.name == table.name);
-        let by = match own && column != table.key {
-            true => format!(" INDEXED BY {}", index_by(table, column)),
-            false => String::new(),
+        let there = held.iter().any(|t| t.name == table.name);
+        if !own && (!there || lacks.column(table.name, column)) {
+            continue;
+        }
+        let by = match table.value(column) {
+            Some((_, Some(index))) => format!("INDEXED BY {}", quote_ident(index)),
+            _ if own && column != table.key => {
+                format!("INDEXED BY {}", index_by(table, column))
+            }
+            _ => String::new(),
         };
-        // Audited: every name is a `Table` constant's, quoted.
-        let sql = Sql::dynamic_on(
-            sql_id!("etl.organize.list_units_named"),
-            table.name,
-            format!(
-                "SELECT DISTINCT CAST({0} AS TEXT) FROM {1}{by} WHERE {0} IS NOT NULL",
-                quote_ident(column),
-                quote_ident(table.name)
-            ),
-        );
+        let list = |select: &str, by: &str, order: &str| {
+            // Audited: every name is a `Table` constant's or a key column's,
+            // quoted.
+            Sql::dynamic_on(
+                sql_id!("etl.organize.list_units_named"),
+                table.name,
+                format!(
+                    "{select} CAST({0} AS TEXT) FROM {1} {by} WHERE {0} IS NOT NULL{order}",
+                    table.sql(column, ""),
+                    quote_ident(table.name)
+                ),
+            )
+        };
         if own {
+            let sql = list("SELECT DISTINCT", &by, "");
             let units: Vec<String> = sql.query_scalar().fetch_all(&mut *conn).await?;
             owe(conn, name, &units).await?;
             continue;
         }
+        let sql = match column == table.key {
+            true => {
+                let mut raw = raw.acquire().await?;
+                let by = index_clause(&mut raw, table, column).await?;
+                let key = key_of(&mut raw, table.name).await?;
+                list("SELECT", &by, &format!(" ORDER BY {key}"))
+            }
+            false => list("SELECT DISTINCT", &by, ""),
+        };
         let mut found = sql.query_scalar::<String>().fetch(raw);
         let mut units = Vec::with_capacity(CHUNK);
         while let Some(unit) = found.try_next().await? {
@@ -423,7 +437,35 @@ pub(crate) async fn owe_everything(
         }
         owe(conn, name, &units).await?;
     }
+    sql!(
+        "etl.organize.owe_units_recorded",
+        "INSERT OR IGNORE INTO organize_owed (function, unit) \
+         SELECT function, unit FROM organize_nodes INDEXED BY organize_nodes_by_unit WHERE function = ?1 \
+         UNION SELECT function, unit FROM organize_reads WHERE function = ?1 \
+         UNION SELECT function, unit FROM organize_problems WHERE function = ?1"
+    )
+    .query()
+    .bind(name)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
+}
+
+/// The columns `table` is stored in the order of.
+pub(crate) async fn key_of(conn: &mut SqliteConnection, table: &str) -> Result<String> {
+    let columns: Vec<String> = sql!(
+        "etl.organize.list_key_columns",
+        "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk"
+    )
+    .query_scalar()
+    .bind(table)
+    .fetch_all(conn)
+    .await?;
+    if columns.is_empty() {
+        return Ok("rowid".to_string());
+    }
+    let columns: Vec<String> = columns.iter().map(|c| quote_ident(c)).collect();
+    Ok(columns.join(", "))
 }
 
 pub(crate) async fn owe(
@@ -500,7 +542,7 @@ async fn held(
         table.name,
         format!(
             "SELECT {} FROM {} INDEXED BY {} WHERE unit IN (SELECT value FROM json_each(?))",
-            row_columns(table, ""),
+            row_columns(table, "", &Lacks::default()),
             quote_ident(table.name),
             index_by(table, "unit")
         ),
@@ -513,12 +555,15 @@ async fn held(
 /// Replace all that `built`'s units own by what they came to, record what
 /// they read, and owe whoever read a row that moved. A unit that failed
 /// keeps the rows it had, and is owed again only when something it read
-/// changes: it is a pure function, so asking again would fail again.
+/// changes: it is a pure function, so asking again would fail again. They
+/// are all that `name` is owed from `first` to `last`: what is owed anew is
+/// put after everything there is.
 pub(crate) async fn write(
     conn: &mut SqliteConnection,
     source: &dyn Source,
     function: &Function,
     built: &[Built],
+    (first, last): (i64, i64),
 ) -> Result<Wrote> {
     let name = function.name;
     let mut wrote = Wrote::default();
@@ -575,11 +620,13 @@ pub(crate) async fn write(
     wrote.problems_in = write_problems(conn, name, built, &bound).await?;
     sql!(
         "etl.organize.clear_owed",
-        "DELETE FROM organize_owed WHERE function = ? AND unit IN (SELECT value FROM json_each(?))"
+        "DELETE FROM organize_owed INDEXED BY organize_owed_in_turn \
+          WHERE nth BETWEEN ? AND ? AND function = ?"
     )
     .query()
+    .bind(first)
+    .bind(last)
     .bind(name)
-    .bind(&bound)
     .execute(conn)
     .await?;
     Ok(wrote)
@@ -660,13 +707,11 @@ async fn write_problems(
     .into_iter()
     .collect();
     let mut now: BTreeSet<Found> = BTreeSet::new();
-    for (b, p) in built
-        .iter()
-        .flat_map(|b| b.problems.iter().map(move |p| (b, p)))
-    {
-        let as_json = serde_json::to_string(p)?;
-        let (id, scope) = (p.problem_uuid.clone(), p.scope_key.clone());
-        now.insert((b.unit.clone(), id, scope, as_json));
+    for b in built {
+        for p in one_per_id(b.problems.iter().cloned()) {
+            let as_json = serde_json::to_string(&p)?;
+            now.insert((b.unit.clone(), p.problem_uuid, p.scope_key, as_json));
+        }
     }
     let scopes = had.iter().chain(&now).map(|f| f.2.clone()).collect();
     if had == now {
@@ -794,7 +839,7 @@ async fn write_reads(
     units: &[&str],
     reads: &BTreeSet<(&str, &Read)>,
 ) -> Result<()> {
-    let had: HashSet<(String, String, String, String)> = sql!(
+    let had: Vec<(String, String, String, String)> = sql!(
         "etl.organize.read_units_reads",
         "SELECT unit, table_name, column_name, value FROM organize_reads \
           WHERE function = ?1 AND unit IN (SELECT value FROM json_each(?2))"
@@ -803,23 +848,14 @@ async fn write_reads(
     .bind(function)
     .bind(serde_json::to_string(units)?)
     .fetch_all(&mut *conn)
-    .await?
-    .into_iter()
-    .collect();
-    let now: HashSet<(String, String, String, String)> = reads
-        .iter()
-        .map(|(unit, r)| {
-            (
-                unit.to_string(),
-                r.table.to_string(),
-                r.column.to_string(),
-                r.value.clone(),
-            )
-        })
-        .collect();
-    let gone: Vec<_> = had.difference(&now).collect();
-    let mut added: Vec<_> = now.difference(&had).collect();
-    added.sort();
+    .await?;
+    let had = had.iter().map(|(u, t, c, v)| (&**u, &**t, &**c, &**v));
+    let had: HashSet<(&str, &str, &str, &str)> = had.collect();
+    let now = reads.iter();
+    let now = now.map(|(unit, r)| (*unit, r.table, r.column, r.value.as_str()));
+    let now: BTreeSet<(&str, &str, &str, &str)> = now.collect();
+    let gone: Vec<_> = had.iter().filter(|r| !now.contains(*r)).collect();
+    let added: Vec<_> = now.iter().filter(|r| !had.contains(*r)).collect();
     for chunk in gone.chunks(CHUNK) {
         sql!(
             "etl.organize.delete_reads",

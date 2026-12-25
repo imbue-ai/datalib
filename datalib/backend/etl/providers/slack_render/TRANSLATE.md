@@ -1,22 +1,29 @@
 # Slack render
 
-Slack threads from the raw store the ingest writes
-([`../slack/INGEST.md`](../slack/INGEST.md)) render through chat-common,
-one document per thread, kept by its id in the render store like every document
-([`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md) §"`source_id`"). See
-[`chat-common/README.md`](../../chat-common/README.md) for the page layout, the unread marker and `LAYOUT_VERSION`,
-and [`data_architecture_parse_and_render.md` §5](../../../../../docs/dev/data_architecture_parse_and_render.md#5-incrementality-and-deletion) for the diff scan this file extends.
+What the ingest stored ([`../slack/INGEST.md`](../slack/INGEST.md)), as
+nodes. Each function in [`src/organize.rs`](src/organize.rs) makes one
+kind of thing out of the rows that name it
+([`organize/README.md`](../../organize/README.md)); what a page looks like
+is [`chat-common/README.md`](../../chat-common/README.md)'s.
+
+| function | builds | from |
+|---|---|---|
+| `person` | an `organize_people` row: the handle a user's card has | a `users` row |
+| `message` | a message, its reactions and files | a `messages` row |
+| `thread` | the document, and an `organize_chats` row: the channel it is in | the messages with one `thread_key` |
+| `channel` | a channel or DM | the threads in one place |
+| `workspace` | a workspace, or its `DMs` | the channels in one place |
+| `people`, `card` | `People`, and everyone's card in it | the `users` rows |
 
 ## One thread, one document
 
 A thread's root and all of its replies are one document; reactions,
 files and edits fold into its items. A message that starts no thread is
-a thread of one. The nodes are one `Slack Thread` per document
-and one `Slack Message` per message. The document is titled
-`#channel: <root snippet>`; a DM is named after the people in it
-(`@Jean-Luc Picard`), less the account itself.
+a thread of one. A `Slack Thread` is named for the first line its root
+shows, or, until the store holds that, the first message of it that is
+held. Its id is its root's either way.
 
-`document_uuid` is `render::ids::thread` over the root's
+`document_uuid` is `ids::thread` over the root's
 `(team_id, channel_id, ts)` under the configured source; a message's id
 carries its `ts` in its leading bits (`docs/dev/entity_ids.md`). The raw
 store keys messages and threads by `{team}#{channel}#{ts}`, the
@@ -27,19 +34,15 @@ is `{channel_id}#{thread_ts}` and its link is the thread's permalink.
 
 A thread is in its channel or DM. A channel is in its workspace; a DM
 or group DM is in the workspace's `DMs` (kind `Slack DMs`, which Slack
-has no record of), so the DMs do not bury the channels. `DMs` is emitted only for a workspace with a DM that holds a
-stored message. The login's workspace has the name `auth.test` gave
-it; any other has its team id, which is all the store holds of it.
-Each workspace, `DMs` and channel is emitted once,
-owning itself
-(`RenderCtx::emit_containers`, [`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md)
-§"`parent_uuid`, …"), under the render unit `workspaces and channels`,
-which reads `workspaces`, `channels`, `users` (a DM is named after its
-people) and `messages` whole. The login's workspace is always emitted;
-a channel only when a stored message is in it, found by a seek per
-channel on `messages_by_channel_ts`. The `channels` listing names every
-channel of the workspace, archived and unjoined ones too, and the
-download walks only the ones its config asks for.
+has no record of), so the DMs do not bury the channels. A DM is named
+after the people in it (`Jean-Luc Picard`), less the account itself. The
+login's workspace has the name `auth.test` gave it; any other has its team
+id, which is all the store holds of it.
+
+A channel is a node only when a stored message is in it, and `DMs` only
+when a DM is. The `channels` listing names every channel of the workspace,
+archived and unjoined ones too, and the download walks only the ones its
+config asks for. The login's workspace is always there.
 
 ## People
 
@@ -51,10 +54,11 @@ another organization, such as a Slack Connect partner, is listed with
 their own team's id; their card keeps it in its handle and its id, and
 sits in the same `People`, since the render writes no workspace for
 their team. The account's own card is marked as the account.
-`People` and every card are one render unit, `people`, which reads
-`users` and `workspaces` whole (`contact_common::emit_directory`): a
-changed profile renders every card again, and a user Slack stops
-listing loses theirs. A thread carries no record of anyone.
+A changed profile builds that person's card again, and the threads whose
+name says theirs; a message holds the handle and no name, so none of
+theirs is. A user Slack stops listing loses their card.
+
+## Links
 
 A permalink is built the way Slack's `chat.getPermalink` answers, on
 the workspace's own host from `auth.test`'s `url` (the `workspaces`
@@ -66,14 +70,15 @@ no workspace URL. `render::slack_link` is the one place either is built.
 
 ## Who wrote a message
 
-A message by a person is theirs: the user's label from the workspace's
-users (`users` rows), and their handle, so the page draws them as a
-person. A bot has no handle. It is named by what it posted under:
-`username`, which an integration sets per message, then its app's
-`bot_profile.name`, then the name `bots.info` gave its `bot_id` (`bots`
-rows, which a thread declares it read, so a renamed bot renders its
-threads again), then the bare id. A message that names no one reads
-"Unknown".
+A message by someone in `users` is theirs by the handle their card has,
+and the page takes the name from the card. A bot has no handle. It is
+named by what it posted under: `username`, which an integration sets per
+message, then its app's `bot_profile.name`, then the name `bots.info` gave
+its `bot_id` (a `bots` row), then the bare id; so is a person the store has
+no row for. A message that names no one reads "Unknown".
+
+A reaction is one node for each person Slack names of an emoji. Those it
+only counts are one more: "3 people", or "3 others" beside someone named.
 
 ## Replies not mirrored yet
 
@@ -84,23 +89,15 @@ workspace first, and a stopped run leaves threads owed, so a root can
 sit in the store for hours before its replies do
 ([`../slack/INGEST.md`](../slack/INGEST.md) §"What a run still owes").
 
-The count is the root payload's `reply_count`. What is held is the
-replies stored under the thread, counted, a broadcast reply among
-them. The thread's `held_version` would say only
-whether the last read of it was whole, not how many replies are
-missing, and lives in a sidecar every attempt rewrites. A
-`reply_count` that is not a number is a problem on the root, and the
-root shows no line.
-
-The line needs nothing extra to stay true. A reply's row carries its
-root's key, which is the thread's render unit key, so a reply that arrives
-renders its thread again, and the root's own row changes when Slack's
-count does (`slack_tests`'s `reply_count` module).
+The count is the root payload's `reply_count`. What is held is counted when
+the page is drawn, so a reply that arrives builds itself and its thread's
+node, and not the root. A `reply_count` that is not a number is a problem
+on the root, and the root shows no line.
 
 ## Blocks and attachments
 
 Besides its `text` and `files`, a message can hold layout `blocks` and
-legacy `attachments`; `src/render/cards.rs` reads both into blocks after
+legacy `attachments`; `src/cards.rs` reads both into blocks after
 the text. Every piece of text in them goes through the same mrkdwn
 conversion as a message's text, so a `<@U…>` in a bot's card is a person
 too, and a `plain_text` object reads as typed.
@@ -136,7 +133,7 @@ not one in `kind:Problem`.
 ## mrkdwn
 
 chat-common's `src/mrkdwn.rs`, which reads Google Chat's formatted text
-too, reads Slack's mrkdwn into blocks; `src/render/mrkdwn.rs`
+too, reads Slack's mrkdwn into blocks; `src/mrkdwn.rs`
 says what Slack's own `<…>` name and draws its emoji:
 
 - `*bold*`, `_italic_` and `~strike~` are read by Slack's word-boundary
@@ -146,8 +143,9 @@ says what Slack's own `<…>` name and draws its emoji:
 - a ```` ``` ```` block is code from the first fence to the next: Slack
   lets the code begin on the opening line, end on the closing one and sit
   mid-line;
-- `<@U…>` is a chip naming the user, so Datalib draws who that is;
-  inside code it is plain `@Name` (a channel `#name`, a link its URL);
+- `<@U…>` is `@` and a chip of the user's handle, so the page draws who
+  that is; inside code it is plain `@Name` (a channel `#name`, a link its
+  URL);
 - `<#C…|name>`, `<!subteam^…>`, `<!here>` / `<!channel>` /
   `<!everyone>` are resolved against the workspace's users and channels;
 - `<https://…|label>` is a link, and `<!date^…|label>` its label;
@@ -160,8 +158,7 @@ says what Slack's own `<…>` name and draws its emoji:
   where the source holds that image (`custom_emoji_images`), in a
   message's text, a card's text and on a reaction; a skin tone after one
   keeps its swatch. A name in neither table, or whose image is not held
-  yet, stays `:name:`, and the thread renders again when it arrives. As
-  words, a custom emoji is its `:name:`;
+  yet, stays `:name:` until it arrives. As words, a custom emoji is its `:name:`;
 - everything else, markdown's own syntax and the three entities Slack
   escapes (`&amp;`, `&lt;`, `&gt;`) included, is text, and shows as typed.
 
@@ -177,19 +174,19 @@ messages are never unread.
 
 Both marks are rows of the raw store's `read_marks` table
 (`datalib_etl::read_marks`): a conversation's under its conversation id,
-a thread's under its thread key. A mark is content, so a moved one
-moves the store's version and the render step runs again, but no
-thread declares one as an input: that would re-render every thread of
-a conversation whose mark moved. The scan in `src/render/parse.rs` asks
-`read_marks::moved` instead, and re-renders the threads whose root lies
-between a conversation's old and new mark, or whose own mark moved. A
-thread that is unread on both sides of a move is left alone.
+a thread's under its thread key. A message says only whose mark covers it,
+its channel's or its thread's (`sections.read_with`), and the mark is on
+that node (`node_renders.read_through`); the page compares the two. So a
+mark that moves builds one node again, the channel's or the thread's, and
+no message.
 
 A change to this crate's output needs a
-[`RENDER_VERSION`](src/render/render.rs) bump.
+[`RENDER_VERSION`](src/render.rs) bump.
 
 ## Tests
 
-The `slack_render` and `slack_translate` modules of
-`slack/:slack_tests` snapshot `../slack/tests/fixtures/slack_api/`;
-`:slack_tests.update` rewrites them.
+[`tests/render_store.rs`](tests/render_store.rs) puts made-up rows into a
+raw store in different orders and checks after each change that the nodes
+are the ones a run from nothing makes. The `slack_render` module of
+`slack/:slack_tests` snapshots `../slack/tests/fixtures/slack_api/`;
+`:slack_tests.update` rewrites it.

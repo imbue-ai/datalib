@@ -522,7 +522,7 @@ said, each with `from` and `to` (bare addresses, or with a `/resource`),
 a plain `<body>`, sometimes an XHTML copy of it, and
 `<time ms="…" xmlns="google:timestamp"/>`, Unix milliseconds.
 
-The render (`email_render/src/render/google_talk.rs`) draws each line as
+The render (`email_render/src/google_talk.rs`) draws each line as
 a `Google Talk Message` of the email's thread, after the email's own
 row. That row keeps the email's ids and labels and says how many lines
 follow, in place of the HTML copy. A line's uuid is

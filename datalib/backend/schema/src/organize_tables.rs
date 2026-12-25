@@ -14,7 +14,12 @@ pub fn ddl() -> impl Iterator<Item = &'static str> {
         reads::DDL,
         problems::DDL,
     ];
-    let indexes = [nodes::INDEXES, reads::INDEXES, problems::INDEXES];
+    let indexes = [
+        nodes::INDEXES,
+        owed::INDEXES,
+        reads::INDEXES,
+        problems::INDEXES,
+    ];
     let each = tables.into_iter().chain(indexes).flatten();
     each.map(|(_, ddl)| *ddl)
 }
@@ -73,7 +78,8 @@ pub mod functions {
         /// function that is always run just once.
         #[col(sql = "TEXT")]
         pub table_name: String,
-        /// The column of `table_name` that holds them; where `table_name` is empty, the one
+        /// The column of `table_name` that holds them, or an index of it whose expression
+        /// gives them, which is in the `sqlite_master` of the store it is in; where `table_name` is empty, the one
         /// unit itself.
         #[col(sql = "TEXT")]
         pub column_name: String,
@@ -119,8 +125,18 @@ pub mod owed {
 
     /// The units still to be run. Empty when the store is up to date.
     #[derive(PortableTable)]
-    #[portable_table(table = "organize_owed", primary_key = "function, unit")]
+    #[portable_table(
+        table = "organize_owed",
+        primary_key = "nth",
+        unique_index = "organize_owed_by_unit:function,unit",
+        index = "organize_owed_in_turn:function,nth"
+    )]
     pub struct OwedRow {
+        /// Its place in the queue. The units a raw table names are put in it
+        /// in the order that table is stored, so those run together are read
+        /// and written together.
+        #[col(sql = "INTEGER")]
+        pub nth: i64,
         /// The function.
         #[col(sql = "TEXT")]
         pub function: String,
@@ -157,7 +173,7 @@ pub mod reads {
         /// who, how it starts.
         #[col(sql = "TEXT")]
         pub table_name: String,
-        /// The column, or `*` where the unit read the whole table.
+        /// The column, or the index of a raw table, or `*` where the unit read the whole table.
         #[col(sql = "TEXT")]
         pub column_name: String,
         /// The value looked for; empty where `column_name` is `*`.

@@ -3,9 +3,9 @@
 //! projection — UUID derivation, thread grouping, dedup, mention
 //! resolution.
 
-use datalib_etl_slack_render::render::{ids, ts_to_iso, ts_to_ms};
+use datalib_etl_slack_render::ids::{self, ts_to_iso, ts_to_ms};
 
-use crate::support::render_first_capture;
+use crate::support::organize_first_capture;
 
 #[test]
 fn ts_to_iso_round_trips_microseconds() {
@@ -34,32 +34,16 @@ fn unparseable_ts_yields_none_not_the_epoch() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn translate_tng_fixture_produces_expected_lookups() {
-    let (docs, shared) = render_first_capture().await;
-    let ws = shared.workspace.as_ref().expect("workspace");
-    assert_eq!(ws.team_id, "T_NCC1701D");
-    assert_eq!(ws.self_user_id.as_deref(), Some("U_PICARD"));
-
-    assert!(shared.users.contains_key("U_PICARD"));
-    assert!(shared.users.contains_key("U_DATA"));
-    assert_eq!(
-        shared
-            .channels
-            .get("C_BRIDGE")
-            .and_then(|c| c.name.as_deref()),
-        Some("bridge")
-    );
-
-    let rows_of = |ts: &str| {
+async fn a_message_two_calls_answered_is_one_node() {
+    let (_tree, slack) = organize_first_capture().await;
+    let nodes = slack.nodes().await;
+    let nodes_of = |ts: &str| {
         let uuid = ids::message("slack_api", "T_NCC1701D", "C_BRIDGE", ts).uuid;
-        docs.iter()
-            .flat_map(|d| &d.rows)
-            .filter(|r| r.uuid == uuid)
-            .count()
+        nodes.iter().filter(|n| n["uuid"] == uuid.as_str()).count()
     };
     // Worf's "I recommend raising shields" appears in two run files of
     // conversations.history, and Picard's thread root in both history
     // and replies: each is one row.
-    assert_eq!(rows_of("12604000400.000400"), 1, "Worf's message");
-    assert_eq!(rows_of("12604000100.000100"), 1, "Picard's thread root");
+    assert_eq!(nodes_of("12604000400.000400"), 1, "Worf's message");
+    assert_eq!(nodes_of("12604000100.000100"), 1, "Picard's thread root");
 }

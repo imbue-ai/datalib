@@ -1,8 +1,7 @@
-//! The TNG fixture mirrored the way the ingest step mirrors it and
-//! rendered the way the render step renders it: a document per room, a
-//! reply an edge to the message it answers, attachments read
-//! back out of the blob store, the network filter, the bridges' own
-//! message ids kept, and a cache read again committing only what changed.
+//! The TNG fixture mirrored the way the ingest step mirrors it, and the
+//! nodes made of it: after each change to the app's cache they are the ones
+//! a run from nothing makes (`Followed`), and a cache read again commits
+//! only what changed.
 
 use std::path::{Path, PathBuf};
 
@@ -12,12 +11,9 @@ use datalib_etl::progress::Progress;
 use datalib_etl::run_problems;
 use datalib_etl::stop::StopFlag;
 use datalib_etl_beeper::ingest::{self, RawDb};
-use datalib_etl_beeper_render::render::parse::{parse, ParsedBeeper};
-use datalib_etl_beeper_render::render::{ids, people, render_all, RenderSummary};
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_beeper_render::{ids, organize::Beeper};
+use datalib_etl_organize_replay::{rendered, Followed, Rendered};
 use datalib_etl_sqlite_mirror::mirror;
-use datalib_schema::edges::EdgeKind;
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
 const DATA_IMAGE: &str = "$tng-data-003:ba_TNG.local-signal.localhost";
@@ -67,25 +63,21 @@ impl Fixture {
         moved
     }
 
-    fn parse(&self, networks: Option<&[String]>) -> Result<ParsedBeeper> {
-        parse(&self.raw, networks, RawRange::cold(), true)
+    fn source(&self, networks: Option<&[&str]>) -> Beeper {
+        let named = |all: &[&str]| all.iter().map(|n| n.to_string()).collect();
+        Beeper {
+            source_id: "tng".into(),
+            files_in: datalib_etl::blob_cas::step_of_store(&dr::db_path_for(&self.raw)),
+            networks: networks.map(named),
+        }
     }
 
-    fn render(&self) -> Result<(RenderSummary, Vec<RenderedDocument>)> {
-        let parsed = self.parse(None)?;
-        let mut docs = Vec::new();
-        let summary = render_all(
-            &parsed,
-            "tng",
-            &Progress::noop(),
-            &mut |d| {
-                docs.push(d);
-                Ok(())
-            },
-            &dr::db_path_for(&self.raw),
-            1,
-        )?;
-        Ok((summary, docs))
+    async fn render(&self) -> Result<Rendered> {
+        rendered(&self.source(None), &self.raw).await
+    }
+
+    fn followed(&self) -> Followed<Beeper> {
+        Followed::new(self.source(None), &self.raw)
     }
 
     /// Where a page finds the cached file at `rel` under `media/`.
@@ -154,96 +146,59 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
-/// Whether a document came through the bridge to `network` (its
-/// `source_label`, after `Beeper:`).
-fn bridged(doc: &RenderedDocument, network: &str) -> bool {
-    let label = format!("Beeper:{network}");
-    doc.rows.iter().any(|r| r.source_label == label)
-}
-
-/// The markdown of the document bridged to `network` that contains
-/// `needle`; any of its documents for `""`.
-fn md_of(docs: &[RenderedDocument], network: &str, needle: &str) -> String {
-    docs.iter()
-        .filter(|d| bridged(d, network))
-        .map(|d| d.markdown())
-        .find(|md| md.contains(needle))
-        .unwrap_or_else(|| panic!("no {network} document holding {needle:?}"))
-}
-
 const DATA_ROOM: &str = "!tng-data:ba_TNG.local-signal.localhost";
+const SLACK_ROOM: &str = "!tng-slack-bridge:beeper.com";
+const RIKER_ROOM: &str = "!tng-gchat-riker:beeper.local";
 
+fn page<'r>(of: &'r Rendered, room: &str) -> &'r str {
+    let uuid = ids::room("tng", room).uuid;
+    let page = of.pages.get(&uuid);
+    page.unwrap_or_else(|| panic!("no page of {room}"))
+}
+
+/// A room is one document, however many months it runs over, with its
+/// messages, the reactions on them and what they carry.
 #[tokio::test(flavor = "multi_thread")]
-async fn each_room_renders_one_document() -> Result<()> {
+async fn each_room_is_one_document() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
-
-    let parsed = fx.parse(None)?;
+    let made = fx.render().await?;
     // Data, Crusher, the bridge crew, Riker, #bridge; the `$space` thread
     // is no room.
-    assert_eq!(parsed.rooms.len(), 5);
-    assert_eq!(parsed.docs.len(), 5);
-    let data = parsed
-        .docs
-        .iter()
-        .find(|d| d.room_uuid == DATA_ROOM)
-        .expect("Data's room");
-    let reactions = &data.reactions_by_target[DATA_IMAGE];
-    let emoji: Vec<_> = reactions
-        .iter()
-        .filter_map(|r| r.reaction_emoji.as_deref())
-        .collect();
-    assert_eq!(emoji, ["❤️", "🤔"]);
-
-    let (summary, docs) = fx.render()?;
-    assert_eq!(summary.docs_rendered, 5);
-    // Data's room runs from March into April, and is one document under
-    // the room's own uuid.
-    let room_uuid = ids::room("tng", DATA_ROOM).uuid;
-    let data_docs: Vec<_> = docs
-        .iter()
-        .filter(|d| d.rows.iter().any(|r| r.uuid == room_uuid))
-        .collect();
-    assert_eq!(data_docs.len(), 1);
-    assert_eq!(data_docs[0].document_uuid, room_uuid);
-    let months: std::collections::BTreeSet<_> = data_docs[0]
-        .rows
-        .iter()
-        .filter_map(|r| r.created_at.as_deref())
-        .map(|t| &t[..7])
+    let label = |n: &&datalib_schema::datalib_nodes::DatalibNode| n.source_label != "Beeper";
+    let rooms = made.nodes.iter().filter(|n| n.is_document).filter(label);
+    assert_eq!(rooms.count(), 5);
+    let uuid = ids::room("tng", DATA_ROOM).uuid;
+    let inside = made.nodes.iter();
+    let inside = inside.filter(|n| n.document_uuid.as_deref() == Some(&uuid));
+    let months: std::collections::BTreeSet<_> = inside
+        .filter_map(|n| Some(&n.created_at.as_deref()?[..7]))
         .collect();
     assert_eq!(
         months.into_iter().collect::<Vec<_>>(),
         ["2024-03", "2024-04"]
     );
-    assert_eq!(summary.blobs_materialized, 2);
-    let slack = md_of(&docs, "Slack", "");
+    let slack = page(&made, SLACK_ROOM);
     assert!(
         slack.contains("href=\"https://slack.com/app_redirect?channel=C0BRIDGE&amp;team=T1701D\""),
         "{slack}"
     );
-    let march = md_of(&docs, "Signal", DATA_ROOM);
+    assert!(slack.contains("↪ in reply to"), "{slack}");
+    let data = page(&made, DATA_ROOM);
     for emoji in ["❤️", "🤔"] {
         let pill = format!("<span class=\"msg-reaction\">{emoji} 1<span class=\"msg-reactors\"> ");
-        let reactors = march
+        let reactors = data
             .split_once(&pill)
             .and_then(|(_, rest)| rest.split_once("</span></span>"))
             .map(|(reactors, _)| reactors);
         assert!(
             reactors.is_some_and(|r| r.contains("\">[Mr. Data](tel:+15551234001")),
-            "{emoji}: {march}"
+            "{emoji}: {data}"
         );
     }
-    assert!(march.contains("![iconian-schematic.png]"), "{march}");
-    assert!(
-        march.contains("external_id: \"!tng-data:ba_TNG.local-signal.localhost\""),
-        "{march}"
-    );
-    assert!(
-        !march.contains("\nproject: "),
-        "the account is the tree's, not the front matter's: {march}"
-    );
-    let riker = md_of(&docs, "Google Chat", "");
+    assert!(data.contains("![iconian-schematic.png]"), "{data}");
+    assert!(data.contains(&format!("external_id: \"{DATA_ROOM}\"")));
+    let riker = page(&made, RIKER_ROOM);
     assert!(
         riker.contains("hidden: m.room.create") || riker.contains("hidden: m.bridge"),
         "{riker}"
@@ -251,54 +206,110 @@ async fn each_room_renders_one_document() -> Result<()> {
     Ok(())
 }
 
-/// The download mirrors every network; render shows the ones named.
+/// The download mirrors every network; the nodes are of the ones named.
 #[tokio::test(flavor = "multi_thread")]
-async fn render_shows_only_the_networks_it_names() -> Result<()> {
+async fn only_the_networks_it_names_are_shown() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
-    let parsed = fx.parse(Some(&["signal".to_string()]))?;
-    assert_eq!(parsed.rooms.len(), 3);
-    assert!(parsed.rooms.values().all(|r| r.network == "signal"));
-    assert_eq!(parsed.docs.len(), 3);
+    let made = rendered(&fx.source(Some(&["signal"])), &fx.raw).await?;
+    let rooms = made.nodes.iter().filter(|n| n.is_document);
+    let rooms = rooms.filter(|n| n.source_label != "Beeper");
+    let labels: Vec<&str> = rooms.map(|n| n.source_label.as_str()).collect();
+    assert_eq!(labels, ["Beeper:Signal"; 3]);
     Ok(())
 }
 
-/// A chat on an account no bridge here reads renders no document, and a
-/// warning says so, for Beeper's own `hungryserv` as for a bridge this
-/// render does not know. It names the bridge, never the login in the
-/// account id.
+/// An account is named for its network, and for its login too once there is
+/// another on that network. A chat on an account no bridge here reads is
+/// shown nowhere, and a warning says so, for Beeper's own `hungryserv` as
+/// for a bridge this does not know. It names the bridge, never the login in
+/// the account's id.
 #[tokio::test(flavor = "multi_thread")]
-async fn chats_on_an_unlisted_account_are_on_record() -> Result<()> {
-    use datalib_etl_beeper_render::render::parse::unlisted_chat_rows;
+async fn a_room_is_on_its_account_or_on_record() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
-    assert!(fx.parse(None)?.unlisted_chats.is_empty());
+    let store = fx.followed();
+    let made = store.catch_up().await;
+    assert!(made.contains("Beeper Account Signal"), "{made:?}");
+    assert!(made.contains("Signal Chat Mr. Data < Signal"), "{made:?}");
+    assert!(store.problems().await.is_empty());
+
+    fx.edit_index(&["UPDATE threads SET accountID = 'local-signal_ba_RIKER' \
+                     WHERE threadID LIKE '!tng-crusher%'"])
+        .await?;
+    fx.ingest().await?;
+    let made = store.catch_up().await;
+    let data = "Signal Chat Mr. Data < Signal ba_TNG";
+    assert!(made.contains(data), "{made:?}");
+    assert!(made.contains("Beeper Account Signal ba_RIKER"), "{made:?}");
 
     fx.edit_index(&[
-        "UPDATE threads SET accountID = 'hungryserv' \
-         WHERE threadID = '!tng-data:ba_TNG.local-signal.localhost'",
+        "UPDATE threads SET accountID = 'hungryserv' WHERE threadID LIKE '!tng-data%'",
         "UPDATE threads SET accountID = 'matrix_ba_picard' \
          WHERE threadID NOT LIKE '%local-signal%'",
     ])
     .await?;
     fx.ingest().await?;
-    let parsed = fx.parse(None)?;
-    assert_eq!(parsed.unlisted_chats.get("hungryserv"), Some(&1));
-    assert!(parsed.unlisted_chats.get("matrix").is_some_and(|n| *n > 0));
-    assert!(!parsed.unlisted_chats.contains_key("matrix_ba_picard"));
-
-    let rows = unlisted_chat_rows(&parsed.unlisted_chats, "tng");
-    let got: Vec<(&str, &str)> = rows
-        .iter()
-        .map(|r| (r.scope_key.as_str(), r.severity.as_str()))
-        .collect();
+    let made = store.catch_up().await;
+    assert!(!made.contains(data), "{made:?}");
+    let found = store.problems().await;
+    let found: Vec<&str> = found.iter().map(String::as_str).collect();
     assert_eq!(
-        got,
+        found,
         [
-            ("unlisted_bridges:hungryserv", "warning"),
-            ("unlisted_bridges:matrix", "warning"),
+            "uncovered_type of unlisted_bridges:hungryserv",
+            "uncovered_type of unlisted_bridges:matrix",
         ]
     );
+    Ok(())
+}
+
+/// A reaction to a message the store lacks is under a node that stands for
+/// it, until the message comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reaction_waits_for_its_message() -> Result<()> {
+    let fx = Fixture::new();
+    let event = format!("eventID = '{DATA_IMAGE}'");
+    fx.edit_index(&[
+        &format!("CREATE TABLE kept AS SELECT * FROM mx_room_messages WHERE {event}"),
+        &format!("DELETE FROM mx_room_messages WHERE {event}"),
+    ])
+    .await?;
+    fx.ingest().await?;
+    let store = fx.followed();
+    let stand_in = "Part A message not in this mirror < Mr. Data";
+    let made = store.catch_up().await;
+    assert!(made.contains(stand_in), "{made:?}");
+    let page = store.page(&ids::room("tng", DATA_ROOM).uuid);
+    assert!(page.contains(DATA_IMAGE) && page.contains("🤔"), "{page}");
+
+    fx.edit_index(&["INSERT INTO mx_room_messages SELECT * FROM kept"])
+        .await?;
+    fx.ingest().await?;
+    let made = store.catch_up().await;
+    assert!(!made.contains(stand_in), "{made:?}");
+    Ok(())
+}
+
+/// The store keeps an event whose JSON will not parse, indexed by what is in
+/// that JSON or not, and the render says so on the event.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_that_is_not_json_is_kept_and_is_a_problem() -> Result<()> {
+    let fx = Fixture::new();
+    let torn = |kind: &str| {
+        format!(
+            "UPDATE mx_room_messages SET message = 'not json', type = '{kind}' \
+             WHERE eventID = '{DATA_IMAGE}'"
+        )
+    };
+    let store = fx.followed();
+    for kind in ["TEXT", "REACTION"] {
+        fx.edit_index(&[&torn(kind)]).await?;
+        fx.ingest().await?;
+        store.catch_up().await;
+        let of = format!("undeserializable of mx_room_messages:{DATA_IMAGE}");
+        assert!(store.problems().await.contains(&of), "{kind}");
+    }
     Ok(())
 }
 
@@ -343,9 +354,9 @@ async fn what_the_app_evicts_is_kept() -> Result<()> {
         .await?;
     assert_eq!(fx.ingest().await?, None, "an eviction changes nothing");
 
-    let (summary, _) = fx.render()?;
-    assert_eq!(summary.docs_rendered, 5);
-    assert_eq!(summary.blobs_materialized, 2);
+    let made = fx.render().await?;
+    assert!(page(&made, DATA_ROOM).contains("iconian-schematic.png"));
+    assert!(fx.holds(SCHEMATIC.strip_prefix("media/").unwrap()).await?);
     Ok(())
 }
 
@@ -374,17 +385,16 @@ async fn a_file_cached_later_is_copied_by_the_next_run() -> Result<()> {
     let key = fx.key(rel);
     std::fs::rename(&schematic, &kept)?;
     fx.ingest().await?;
-    assert_eq!(fx.render()?.0.blobs_materialized, 1);
-    let march = md_of(&fx.render()?.1, "Signal", DATA_ROOM);
-    assert!(march.contains("iconian-schematic.png"), "{march}");
-    assert!(march.contains(&key), "linked by its key: {march}");
+    let before = fx.render().await?;
+    let before = page(&before, DATA_ROOM);
+    assert!(before.contains("iconian-schematic.png"), "{before}");
+    assert!(before.contains(&key), "linked by its key: {before}");
     assert!(!fx.holds(rel).await?, "not held yet");
 
     std::fs::rename(&kept, &schematic)?;
     assert!(fx.ingest().await?.is_some());
-    assert_eq!(fx.render()?.0.blobs_materialized, 2);
-    let march = md_of(&fx.render()?.1, "Signal", DATA_ROOM);
-    assert!(march.contains(&key), "linked by the same key: {march}");
+    let after = fx.render().await?;
+    assert_eq!(page(&after, DATA_ROOM), before, "linked by the same key");
     assert!(fx.holds(rel).await?, "and the key resolves");
     Ok(())
 }
@@ -413,9 +423,9 @@ async fn a_bridge_database_that_will_not_read_is_a_phase_problem() -> Result<()>
 }
 
 /// An attachment with no id, or one whose id names no file this build
-/// knows where to find, is a problem on its message's document.
+/// knows where to find, is a problem on its message.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_attachment_render_cannot_place_is_a_problem() -> Result<()> {
+async fn an_attachment_with_no_place_is_a_problem() -> Result<()> {
     let fx = Fixture::new();
     fx.edit_index(&[
         "UPDATE mx_room_messages SET message = json_set(message, '$.attachments', \
@@ -427,109 +437,83 @@ async fn an_attachment_render_cannot_place_is_a_problem() -> Result<()> {
     ])
     .await?;
     fx.ingest().await?;
-    let (_, docs) = fx.render()?;
-    let mut found: Vec<(Option<String>, String)> = docs
-        .iter()
-        .flat_map(|d| &d.problems)
-        .map(|p| (p.field.clone(), p.reason.as_str().to_string()))
-        .collect();
-    found.sort();
+    let store = fx.followed();
+    store.catch_up().await;
+    let room = ids::room("tng", DATA_ROOM).uuid;
+    let found: Vec<String> = store.problems().await.into_iter().collect();
     assert_eq!(
         found,
         [
-            (
-                Some("attachments.id".to_string()),
-                "no_identity".to_string()
-            ),
-            (
-                Some("attachments.id".to_string()),
-                "uncovered_type".to_string()
-            ),
+            format!("no_identity of {room}"),
+            format!("uncovered_type of {room}")
         ]
     );
     Ok(())
 }
 
-/// A person is written by a handle the rest of datalib shares: a Slack
+/// A person is written by a handle the rest of Datalib shares: a Slack
 /// user by their Slack id (the owner too, by the user the room was
-/// bridged for), anyone else by a number or address Beeper lists.
+/// bridged for), anyone else by a number or address Beeper lists. Each such
+/// handle is a card, with their avatar where the app had cached it and the
+/// blob store holds it.
 #[tokio::test(flavor = "multi_thread")]
-async fn people_are_written_by_their_handles() -> Result<()> {
+async fn people_are_cards_by_their_handles() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
-    let (_, docs) = fx.render()?;
-    let slack = md_of(&docs, "Slack", "");
-    assert!(
-        slack.contains("slack://user?team=T1701D&amp;id=U0WORF")
-            || slack.contains("slack://user?team=T1701D&id=U0WORF"),
-        "{slack}"
-    );
+    let made = fx.render().await?;
+    let slack = page(&made, SLACK_ROOM);
+    assert!(slack.contains("[Worf](slack://user?team=T1701D&id=U0WORF"));
     assert!(slack.contains("id=U0PICARD"), "{slack}");
-    let data = md_of(&docs, "Signal", DATA_ROOM);
-    assert!(data.contains("(tel:+15551234001"), "{data}");
-    let riker = md_of(&docs, "Google Chat", "");
-    assert!(riker.contains("(mailto:riker@enterprise.org"), "{riker}");
-    Ok(())
-}
+    let data = page(&made, DATA_ROOM);
+    assert!(data.contains("[Mr. Data](tel:+15551234001"), "{data}");
+    assert!(page(&made, RIKER_ROOM).contains("(mailto:riker@enterprise.org"));
 
-/// Each person with a handle is a card under `People`, with their avatar
-/// linked where the app had cached it and the blob store holds it; a
-/// chat with no name of its own is called by its other person.
-#[tokio::test(flavor = "multi_thread")]
-async fn people_are_cards_with_their_avatars() -> Result<()> {
-    let fx = Fixture::new();
-    fx.ingest().await?;
-    let (_, docs) = fx.render()?;
-    let (places, cards) =
-        people::directory("tng", &fx.parse(None)?.directory, &dr::db_path_for(&fx.raw))?;
-    let place = ids::people("tng").uuid;
-    assert_eq!(
-        places.iter().map(|p| p.uuid.as_str()).collect::<Vec<_>>(),
-        [place.as_str()]
-    );
-    assert!(cards
-        .iter()
-        .all(|c| c.address_book.as_ref().map(|b| b.uuid.as_str()) == Some(place.as_str())));
-    let mut rendered = Vec::new();
-    datalib_etl_contact_common::render_all(
-        &people::people_profile(),
-        &cards,
-        "tng",
-        &Progress::noop(),
-        &mut |d| {
-            rendered.push(d);
-            Ok(())
-        },
-    )?;
-    let contact = |key: &str| {
-        rendered
-            .iter()
-            .filter_map(|d| d.contact.as_deref())
-            .find(|c| c.key == key)
-            .unwrap_or_else(|| panic!("no card for {key}"))
+    let card = |handle: &str| {
+        let uuid = ids::user("tng", handle).uuid;
+        let page = made.pages.get(&uuid);
+        page.unwrap_or_else(|| panic!("no card for {handle}"))
     };
-    assert!(
-        contact("slack:T1701D/U0PICARD").account,
-        "the account's own card is the account"
-    );
-    assert!(!contact("slack:T1701D/U0WORF").account);
-    let worf = contact("slack:T1701D/U0WORF");
-    assert_eq!(worf.names, ["Worf"]);
-    let url = worf.photo_url.as_deref().expect("Worf's avatar is served");
-    let key = datalib_blob_store::parse_ref_address(url).expect("linked by its key");
-    assert_eq!(key.edge, ingest::MEDIA_FILES, "{url}");
-    assert!(fx.holds(&key.r).await?, "and the key resolves: {url}");
+    let edge = ingest::MEDIA_FILES;
+    for (handle, name, avatar) in [
+        (
+            "slack:T1701D/U0WORF",
+            "Worf",
+            Some("local.beeper.com/TNGAVWORF"),
+        ),
+        (
+            "tel:+15551234001",
+            "Mr. Data",
+            Some("localhostlocal-signal/TNGAVDATA"),
+        ),
+        ("email:riker@enterprise.org", "Riker", None),
+        ("slack:T1701D/U0PICARD", "Jean-Luc Picard", None),
+    ] {
+        let card = card(handle);
+        assert!(card.contains(name), "{card}");
+        match avatar {
+            Some(file) => {
+                assert!(card.contains(&fx.key(file)), "{card}");
+                assert!(fx.holds(file).await?, "and the key resolves");
+            }
+            None => assert!(!card.contains(edge), "{card}"),
+        }
+    }
+    let store = fx.followed();
+    let made = store.catch_up().await;
+    assert!(made.contains("Contact Mr. Data < People"), "{made:?}");
 
-    let data = contact("tel:+15551234001");
-    assert!(
-        data.photo_url.is_some(),
-        "Data's on-device avatar is served"
-    );
-    let riker = contact("email:riker@enterprise.org");
-    assert_eq!(riker.photo_url, None, "Riker has no avatar");
-
-    let data_md = md_of(&docs, "Signal", DATA_ROOM);
-    assert!(data_md.contains(">Mr. Data</"), "{data_md}");
+    // A name is on the card and the chat called by it, and their handle is
+    // what the app next lists for them.
+    fx.edit_index(&[
+        "UPDATE participants SET full_name = 'Lt. Cmdr. Data' WHERE id LIKE '@signal_+15551234001%'",
+        "UPDATE participant_identifiers SET identifier = '+15551234009' \
+          WHERE participant_id LIKE '@signal_+15551234001%'",
+    ])
+    .await?;
+    fx.ingest().await?;
+    let made = store.catch_up().await;
+    assert!(made.contains("Contact Lt. Cmdr. Data < People"), "{made:?}");
+    assert!(made.contains("Signal Chat Lt. Cmdr. Data < Signal"));
     Ok(())
 }
 
@@ -539,30 +523,14 @@ async fn people_are_cards_with_their_avatars() -> Result<()> {
 async fn a_reply_is_an_edge_to_the_message_it_answers() -> Result<()> {
     let fx = Fixture::new();
     fx.ingest().await?;
-    let (_, docs) = fx.render()?;
-    let slack = docs.iter().find(|d| bridged(d, "Slack")).expect("#bridge");
-    let uuid_of = |event: &str| {
-        slack
-            .rows
-            .iter()
-            .find(|r| r.upstream_id.as_deref() == Some(event))
-            .map(|r| r.uuid.clone())
-            .unwrap_or_else(|| panic!("no row for {event}"))
+    let store = fx.followed();
+    store.catch_up().await;
+    let replies: Vec<String> = store.replies().await.into_iter().collect();
+    let [data, slack] = replies.as_slice() else {
+        panic!("one in Data's room and one in #bridge: {replies:?}");
     };
-    let replies: Vec<_> = slack
-        .edges
-        .iter()
-        .filter(|e| e.kind == EdgeKind::ReplyTo.as_i64())
-        .map(|e| (e.src_anchor_uuid.clone(), e.dst_anchor_uuid.clone()))
-        .collect();
-    assert_eq!(
-        replies,
-        [(
-            Some(uuid_of("$tng-slack-002:beeper.com")),
-            Some(uuid_of("$tng-slack-001:beeper.com"))
-        )]
-    );
-    assert!(md_of(&docs, "Slack", "").contains("↪ in reply to"));
+    assert!(data.contains("a quantum lattice.\"}] -> Mr. Data, regarding"));
+    assert!(slack.contains("Red alert.\"}] -> Captain, a Romulan warbird"));
     Ok(())
 }
 

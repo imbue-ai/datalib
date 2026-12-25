@@ -74,7 +74,10 @@ fn outline(chat: bool, sections: &[Section]) -> Outline {
     let keys = crate::section::order_keys("doc", sections).unwrap();
     let kept = crate::section::stored("doc", sections, &keys);
     let folds = folds_at(&crate::section::folds("doc", sections, &keys));
-    let pieces: Vec<Placed> = kept.iter().map(|row| Placed::of(row, &folds)).collect();
+    let pieces: Vec<Placed> = kept
+        .iter()
+        .map(|row| Placed::of(row, &folds, &ReadThrough::default()))
+        .collect();
     Outline::new(chat, &pieces)
 }
 
@@ -135,8 +138,8 @@ fn a_chat_is_laid_out_from_its_messages() {
             "t2 [msg msg--chat]",
             "</>",
             "c [msg msg--chat]",
-            "d [msg msg--chat first-unread]",
-            "e [msg msg--chat msg--cont]",
+            "d [msg msg--chat unread first-unread]",
+            "e [msg msg--chat msg--cont unread]",
             "f [msg msg--chat]",
         ]
     );
@@ -144,6 +147,31 @@ fn a_chat_is_laid_out_from_its_messages() {
     assert!(b.contains("class=\"msg-cont\""), "{b}");
     let d = said_by(&nodes, "d").unwrap();
     assert!(d.contains("## "), "{d}");
+}
+
+/// A message is unread past the mark of what it is read with, its thread or
+/// the channel, and a message that names neither is not.
+#[test]
+fn what_comes_after_the_mark_is_unread() {
+    let with = |with| ChatFacts {
+        read_with: with,
+        ..ChatFacts::default()
+    };
+    let read = ReadThrough {
+        document: Some(k(2)),
+        place: Some(k(0)),
+    };
+    let unread = |i: usize, facts: ChatFacts| {
+        let key = OrderKey::position(i).text("m");
+        let row = said("a", "Riker", 0, facts).stored_at("doc", key.as_str());
+        Placed::of(&row, &HashMap::new(), &read).unread
+    };
+    let (thread, channel) = (Some(ReadWith::Document), Some(ReadWith::Place));
+    assert!(!unread(2, with(thread)), "the last one read");
+    assert!(unread(3, with(thread)));
+    assert!(!unread(0, with(channel)));
+    assert!(unread(1, with(channel)));
+    assert!(!unread(9, with(None)));
 }
 
 /// A run on a version of the conversation the account left is folded,
@@ -351,6 +379,7 @@ fn ten() -> Outline {
             order_key: k(i),
             chat: ChatFacts::default(),
             fold: None,
+            unread: false,
         })
         .collect();
     Outline::new(false, &pieces)

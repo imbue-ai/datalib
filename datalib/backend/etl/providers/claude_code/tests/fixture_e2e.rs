@@ -2,17 +2,20 @@
 //! the layout `~/.claude/projects` has — then render it and read the
 //! documents back.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use datalib_etl::blob_cas::step_of_tree;
 use datalib_etl::control::DownloadControl;
+use datalib_etl::doltlite_raw::{commit_run, head_commit, open_reader};
 use datalib_etl::progress::{Progress, ProgressSink};
+use datalib_etl_claude_code::ids;
 use datalib_etl_claude_code::ingest::{db_path_for, fetch, FetchOptions, RawDb};
-use datalib_etl_claude_code_render::render::render;
+use datalib_etl_claude_code_render::organize::ClaudeCode;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::pages::PageSize;
+use datalib_etl_organize::{Limits, Report};
+use datalib_etl_organize_replay::organize;
+use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
 use datalib_sql::{test_sql, Sql};
 
 const STANZA: &str = "claude-code";
@@ -40,6 +43,66 @@ fn fixture_dir() -> PathBuf {
         return PathBuf::from(d);
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_code_tng")
+}
+
+/// Bring the render store at `store` up to the raw store's commit `at`.
+async fn organized(raw_path: &Path, at: &str, store: &Path) -> Report {
+    let source = ClaudeCode::new(STANZA.into(), step_of_tree(raw_path), 16 * 1024);
+    organize(
+        &source,
+        &db_path_for(raw_path),
+        at,
+        store,
+        Limits::default(),
+    )
+    .await
+    .unwrap()
+}
+
+/// The page of `transcript`.
+fn page(store: &Path, transcript: &str) -> String {
+    let rendered = IndexedMarkdownStore::open_for_reading(store, None);
+    let rendered = rendered.unwrap().expect("a render store");
+    let uuid = ids::transcript_document(STANZA, transcript).uuid;
+    let text = rendered.document_text(&uuid).unwrap();
+    rendered.close();
+    text.expect("a document")
+}
+
+/// What `sql`, given one transcript's document, lists of the render store.
+async fn listed(store: &Path, sql: Sql, transcript: &str) -> Vec<String> {
+    let reader = open_reader(&path_for(store), None).await.unwrap();
+    let reader = reader.expect("a render store");
+    let uuid = ids::transcript_document(STANZA, transcript).uuid;
+    let found = sql.query_scalar().bind(uuid).fetch_all(reader.pool());
+    let found = found.await.unwrap();
+    reader.close().await;
+    found
+}
+
+/// Read the transcripts under `input` into the raw store, and commit it.
+/// Returns the commit, and the remote media the store lists.
+async fn synced(input: &Path, raw_path: &Path) -> (String, Vec<String>) {
+    std::fs::create_dir_all(raw_path).unwrap();
+    let cache = raw_path.with_file_name("fp.sqlite");
+    let cache = FingerprintCache::open(&cache).await.unwrap();
+    let db = RawDb::open(&db_path_for(raw_path)).await.unwrap();
+    fetch(FetchOptions {
+        db: db.clone(),
+        input_path: input.to_path_buf(),
+        cache,
+        progress: Progress::default(),
+        control: DownloadControl::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
+    })
+    .await
+    .unwrap();
+    commit_run(db.pool(), "sync").await.unwrap();
+    let at = head_commit(db.pool()).await.unwrap().expect("a commit");
+    let media = test_sql!("SELECT owner_id || ' ' || name FROM record_remote_media ORDER BY id");
+    let media = media.query_scalar().fetch_all(db.pool()).await.unwrap();
+    db.close().await;
+    (at, media)
 }
 
 async fn count(pool: &sqlx::SqlitePool, sql: Sql) -> i64 {
@@ -199,42 +262,15 @@ async fn the_tng_fixture_ingests_and_renders() {
     let again = fetch(opts()).await.unwrap();
     assert_eq!((again.files, again.files_read), (3, 0));
 
-    datalib_etl::doltlite_raw::commit_run(pool, "fixture ingest")
-        .await
-        .unwrap();
+    commit_run(pool, "fixture ingest").await.unwrap();
+    let at = head_commit(pool).await.unwrap().expect("a commit");
     db.close().await;
 
-    let mut docs: Vec<RenderedDocument> = Vec::new();
-    let outcome = render(
-        &raw_path,
-        STANZA,
-        &Progress::default(),
-        &mut |md| {
-            docs.push(md);
-            Ok(())
-        },
-        &mut |_| Ok(()),
-        RawRange::cold(),
-        PageSize::DEFAULT,
-        16 * 1024,
-    )
-    .unwrap();
-    assert_eq!(outcome.rendered, 3);
-    assert_eq!(docs.len(), 3);
+    let store = root.join(STANZA).join("organized");
+    let report = organized(&raw_path, &at, &store).await;
+    assert_eq!((report.documents, report.failed), (3, 0));
 
-    let title_of = |d: &RenderedDocument| {
-        d.rows
-            .iter()
-            .find_map(|r| r.name.clone())
-            .unwrap_or_default()
-    };
-    let by_title = |needle: &str| {
-        docs.iter()
-            .find(|d| title_of(d).contains(needle))
-            .unwrap_or_else(|| panic!("no document titled like {needle:?}"))
-    };
-    let s1 = by_title("Deflector dish drift");
-    let md = s1.body();
+    let md = page(&store, SESSION_1);
     assert!(md.contains("Tool use: Bash"), "{md}");
     assert!(
         md.contains("Tool result: Read"),
@@ -250,7 +286,8 @@ async fn the_tng_fixture_ingests_and_renders() {
         !md.contains("42000 tokens used"),
         "harness attachments are not rendered"
     );
-    let kinds: std::collections::BTreeSet<&str> = s1.rows.iter().map(|r| r.kind.as_str()).collect();
+    let kinds = test_sql!("SELECT kind FROM datalib_nodes WHERE document_uuid = ?");
+    let kinds = listed(&store, kinds, SESSION_1).await;
     for k in [
         "User Input",
         "LLM Thinking",
@@ -258,27 +295,31 @@ async fn the_tng_fixture_ingests_and_renders() {
         "Tool Result",
         "LLM Response",
     ] {
-        assert!(kinds.contains(k), "missing {k} in {kinds:?}");
+        assert!(kinds.iter().any(|m| m == k), "missing {k} in {kinds:?}");
     }
-    let nodes = s1.nodes();
-    assert!(
-        !nodes.is_empty() && nodes.iter().all(|n| n.parent_uuid.is_some()),
-        "the session sits under its project: {nodes:?}"
+    let project = test_sql!(
+        "SELECT p.name FROM datalib_nodes n JOIN datalib_nodes p ON p.uuid = n.parent_uuid \
+          WHERE n.uuid = ?"
     );
-    assert!(
-        s1.rows
-            .iter()
-            .any(|r| r.source_url.as_deref() == Some("https://claude.ai/code/cse_01TNGdeflector")),
+    assert_eq!(
+        listed(&store, project, SESSION_1).await,
+        ["enterprise"],
+        "the session sits under its project"
+    );
+    let link = test_sql!("SELECT source_url FROM datalib_nodes WHERE uuid = ?");
+    assert_eq!(
+        listed(&store, link, SESSION_1).await,
+        ["https://claude.ai/code/cse_01TNGdeflector"],
         "the bridged cloud session is the session's link"
     );
 
-    let agent = by_title("subagent of Deflector dish drift");
-    assert!(title_of(agent).starts_with("Scan the emitter logs"));
-    let md = agent.body();
-    assert!(md.contains("Tool use: Grep"));
+    let name = test_sql!("SELECT name FROM datalib_nodes WHERE uuid = ?");
+    let name = listed(&store, name, &agent_tid).await.remove(0);
+    assert!(name.starts_with("Scan the emitter logs"), "{name}");
+    assert!(name.ends_with("subagent of Deflector dish drift"), "{name}");
+    assert!(page(&store, &agent_tid).contains("Tool use: Grep"));
 
-    let s2 = by_title("cold Earl Grey");
-    let md = s2.body();
+    let md = page(&store, SESSION_2);
     assert!(md.contains("Tool result: Bash (error)"));
     assert_eq!(
         linked_blobs(&md, &blob_of),
@@ -358,72 +399,17 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
     }
 }
 
-/// A render read every transcript and record in the store before it
-/// kept the few that changed: gigabytes held for one new message. It
-/// now loads a page of transcripts at a time, and on a narrowed run
-/// only the ones the diff names.
+/// A session was rendered whole for each message added to it, so one of
+/// thousands of messages cost as much for the last as for all the rest.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_render_reads_a_page_at_a_time_and_only_what_changed() {
+async fn a_message_added_to_a_session_is_the_only_one_built() {
     let td = tempfile::tempdir().unwrap();
     let input = td.path().join("projects");
     copy_tree(&fixture_dir(), &input);
     let raw_path = td.path().join(STANZA).join("raw");
-    std::fs::create_dir_all(&raw_path).unwrap();
-    let cache = FingerprintCache::open(&td.path().join("fp.sqlite"))
-        .await
-        .unwrap();
-    let sync = || async {
-        let db = RawDb::open(&db_path_for(&raw_path)).await.unwrap();
-        fetch(FetchOptions {
-            db: db.clone(),
-            input_path: input.clone(),
-            cache: cache.clone(),
-            progress: Progress::default(),
-            control: DownloadControl::default(),
-            now: datalib_time::IsoOffsetTimestamp::now_local(),
-        })
-        .await
-        .unwrap();
-        datalib_etl::doltlite_raw::commit_run(db.pool(), "sync")
-            .await
-            .unwrap();
-        db.close().await;
-    };
-    let render_with = |range: RawRange<'_>, progress: Progress| {
-        let mut titles: Vec<String> = Vec::new();
-        let mut pages: Vec<usize> = Vec::new();
-        let outcome = render(
-            &raw_path,
-            STANZA,
-            &progress,
-            &mut |md| {
-                titles.extend(md.rows.iter().find_map(|r| r.name.clone()));
-                Ok(())
-            },
-            &mut |render_units| {
-                pages.push(render_units.len());
-                Ok(())
-            },
-            range,
-            PageSize {
-                render_units: 1,
-                bytes: PageSize::DEFAULT.bytes,
-            },
-            16 * 1024,
-        )
-        .unwrap();
-        (outcome, titles, pages)
-    };
-
-    sync().await;
-    let (cold, titles, pages) = render_with(RawRange::cold(), Progress::default());
-    assert_eq!(titles.len(), 3);
-    assert_eq!(
-        pages,
-        [0, 1, 1, 1],
-        "nothing gone, then one page per transcript"
-    );
-    let head = cold.new_head.expect("a cold render stamps the head");
+    let store = td.path().join(STANZA).join("organized");
+    let (at, _) = synced(&input, &raw_path).await;
+    organized(&raw_path, &at, &store).await;
 
     let file = input
         .join("-Users-picard-src-enterprise")
@@ -439,24 +425,14 @@ async fn a_render_reads_a_page_at_a_time_and_only_what_changed() {
     );
     text.push('\n');
     std::fs::write(&file, text).unwrap();
-    sync().await;
+    let (at, _) = synced(&input, &raw_path).await;
 
-    let counts = Arc::new(Counts::default());
-    let nothing_stale = std::collections::HashSet::new();
-    let (narrowed, titles, pages) = render_with(
-        RawRange {
-            cursor: Some(&head),
-            pin: None,
-            stale: Some(&nothing_stale),
-        },
-        Progress::new(counts.clone()),
-    );
-    assert_eq!((narrowed.rendered, narrowed.skipped), (1, 2));
-    assert_eq!(titles.len(), 1);
-    assert!(titles[0].contains("cold Earl Grey"), "{titles:?}");
-    assert_eq!(pages, [0, 1]);
-    assert_eq!(*counts.lengths.lock().unwrap(), vec![Some(1)]);
-    assert_eq!(*counts.done.lock().unwrap(), 1);
+    let report = organized(&raw_path, &at, &store).await;
+    let built = report.built.iter().filter(|(_, n)| *n > 0);
+    let built: Vec<_> = built.copied().collect();
+    let own = ["placed", "session", "record", "transcript"];
+    assert_eq!(built, own.map(|function| (function, 1)));
+    assert!(page(&store, SESSION_2).contains("Earl Grey, hot. Again."));
 }
 
 /// A message that loads an image from another host lists it as the
@@ -481,67 +457,21 @@ async fn a_remote_image_a_message_loads_is_listed_and_drawn_by_its_key() {
     });
     std::fs::write(&file, format!("{as_written}{reply}\n")).unwrap();
     let raw_path = td.path().join(STANZA).join("raw");
-    std::fs::create_dir_all(&raw_path).unwrap();
-    let cache = FingerprintCache::open(&td.path().join("fp.sqlite"))
-        .await
-        .unwrap();
-    let sync = || async {
-        let db = RawDb::open(&db_path_for(&raw_path)).await.unwrap();
-        fetch(FetchOptions {
-            db: db.clone(),
-            input_path: input.clone(),
-            cache: cache.clone(),
-            progress: Progress::default(),
-            control: DownloadControl::default(),
-            now: datalib_time::IsoOffsetTimestamp::now_local(),
-        })
-        .await
-        .unwrap();
-        datalib_etl::doltlite_raw::commit_run(db.pool(), "sync")
-            .await
-            .unwrap();
-        let listed: Vec<String> =
-            test_sql!("SELECT owner_id || ' ' || name FROM record_remote_media ORDER BY id")
-                .query_scalar()
-                .fetch_all(db.pool())
-                .await
-                .unwrap();
-        db.close().await;
-        listed
-    };
+    let (at, media) = synced(&input, &raw_path).await;
+    assert_eq!(media, [format!("{SESSION_2} {WARP}")]);
 
-    assert_eq!(sync().await, [format!("{SESSION_2} {WARP}")]);
-    let mut bodies = Vec::new();
-    render(
-        &raw_path,
-        STANZA,
-        &Progress::default(),
-        &mut |doc| {
-            bodies.push(doc.markdown());
-            Ok(())
-        },
-        &mut |_| Ok(()),
-        RawRange::cold(),
-        PageSize::DEFAULT,
-        16 * 1024,
-    )
-    .unwrap();
-    let key = datalib_blob_store::ref_address(
-        &datalib_etl::blob_cas::step_of_store(&db_path_for(&raw_path)),
-        "record_remote_media",
-        WARP,
-    );
-    assert!(
-        bodies
-            .iter()
-            .any(|md| md.contains(&format!("![warp core]({key})"))),
-        "the image is drawn by its key"
-    );
-    assert!(!bodies.iter().any(|md| md.contains(WARP)));
+    let store = td.path().join(STANZA).join("organized");
+    organized(&raw_path, &at, &store).await;
+    let key =
+        datalib_blob_store::ref_address(&step_of_tree(&raw_path), "record_remote_media", WARP);
+    let md = page(&store, SESSION_2);
+    assert!(md.contains(&format!("![warp core]({key})")), "{md}");
+    assert!(!md.contains(WARP), "{md}");
 
     std::fs::write(&file, as_written).unwrap();
+    let (_, media) = synced(&input, &raw_path).await;
     assert!(
-        sync().await.is_empty(),
+        media.is_empty(),
         "a transcript read again lists what it loads now"
     );
 }

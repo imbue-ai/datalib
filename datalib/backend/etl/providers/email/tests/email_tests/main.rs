@@ -22,7 +22,6 @@ mod jmap_interrupt;
 mod jmap_listed_then_fetched;
 mod jmap_mbox;
 mod jmap_progress_countdown;
-mod jmap_render;
 mod jmap_run_problems;
 mod jmap_start_over_prunes;
 mod jmap_tape;
