@@ -66,6 +66,7 @@ fn area_label(area: Area) -> &'static str {
         Area::Comparisons => "Comparisons",
         Area::Indexes => "Indexes",
         Area::Packages => "Packages",
+        Area::Settings => "Settings",
         Area::Config => "config.toml",
     }
 }
@@ -257,7 +258,8 @@ pub fn top(sources: bool, kept: Vec<Child>) -> Vec<Child> {
 const AT_TOP: [&str; 2] = [CONTACTS_APPLET, ANNOTATIONS_APPLET];
 
 /// What *Manage* holds: the sources' groups, the groups that are not
-/// sources, every applet, the packages and the config, in that order.
+/// sources, every applet, the packages, the settings and the config, in
+/// that order.
 pub fn manage(sources: bool, comparisons: bool, indexes: bool, applets: bool) -> Vec<Child> {
     vec![
         area_child(Area::SourcesTable, sources),
@@ -265,6 +267,7 @@ pub fn manage(sources: bool, comparisons: bool, indexes: bool, applets: bool) ->
         area_child(Area::Indexes, indexes),
         area_child(Area::AllApplets, applets),
         area_child(Area::Packages, false),
+        area_child(Area::Settings, false),
         area_child(Area::Config, false),
     ]
 }
@@ -439,6 +442,7 @@ pub fn area_path(area: Area) -> Vec<String> {
         | Area::Indexes
         | Area::AllApplets
         | Area::Packages
+        | Area::Settings
         | Area::Config => at(&[Area::Manage, area]),
     }
 }
@@ -887,7 +891,9 @@ pub(super) async fn level_of(
         }
         Node::Area(Area::Indexes) => groups(&entries(s, config, config.index_ids()).await?),
         Node::Area(Area::AllApplets) => all_applets(config.applet_ids(), label_count().await?),
-        Node::Area(Area::Packages | Area::Config) | Node::Step(_) | Node::Contact(_) => Vec::new(),
+        Node::Area(Area::Packages | Area::Settings | Area::Config)
+        | Node::Step(_)
+        | Node::Contact(_) => Vec::new(),
         Node::Applet(id) if id == ANNOTATIONS_APPLET && running.contains(id.as_str()) => {
             labels(&all_labels(&s.root).await?.unwrap_or_default(), None)
         }
@@ -1099,11 +1105,12 @@ mod tests {
                 area(Area::Indexes),
                 area(Area::AllApplets),
                 area(Area::Packages),
+                area(Area::Settings),
                 area(Area::Config)
             ]
         );
         let opens: Vec<bool> = held.iter().map(|c| c.has_children).collect();
-        assert_eq!(opens, [true, false, true, true, false, false]);
+        assert_eq!(opens, [true, false, true, true, false, false, false]);
     }
 
     /// A group lists its steps, in the config's order, each named

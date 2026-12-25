@@ -672,7 +672,7 @@ command = "datalib-applet datalib_annotations"
     assert_eq!(sources[0]["source"], "tng_email");
     assert_eq!(sources[0]["has_children"], true);
 
-    assert_eq!(children(&area(Area::Manage)).len(), 6);
+    assert_eq!(children(&area(Area::Manage)).len(), 7);
     let groups = children(&area(Area::SourcesTable));
     assert_eq!(names(&groups), [group("tng_email"), group("slack")]);
     assert!(groups.iter().all(|g| g["has_children"] == true));
@@ -698,6 +698,7 @@ command = "datalib-applet datalib_annotations"
             "datalib:applet/datalib_annotations"
         ]
     );
+    assert!(children(&area(Area::Settings)).is_empty());
     assert!(children(&area(Area::Config)).is_empty());
 
     assert!(

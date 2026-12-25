@@ -38,6 +38,7 @@ describe("the card catalog", () => {
       "Perseus corpus",
       "Places",
       "Search",
+      "Settings",
       "Time series",
     ]);
     // Case-blind: config.toml sits among the capitals.

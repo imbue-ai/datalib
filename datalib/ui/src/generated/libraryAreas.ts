@@ -12,5 +12,6 @@ export const LIBRARY_AREAS = {
   "manage/indexes": "datalib:node/00000000-0000-8f59-b38d-2e00d97402fb",
   "manage/applets": "datalib:node/00000000-0000-8ea2-8767-b3a945de5994",
   "manage/packages": "datalib:node/00000000-0000-865f-951b-3f6363013aa2",
+  "manage/settings": "datalib:node/00000000-0000-8817-a263-60f6da474fc5",
   "manage/config": "datalib:node/00000000-0000-8577-8ce7-0a172049d455",
 } as const;
