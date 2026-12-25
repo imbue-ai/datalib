@@ -1,7 +1,8 @@
 //! Holds a source to what [`datalib_etl_organize`] promises: however its
 //! raw rows changed, the store a run brings up to date is the one a run
 //! from nothing makes. [`World`] is that for a source's own tests, on rows
-//! a test makes up; `main.rs` walks a real raw store's history.
+//! a test makes up, and [`Followed`] on a raw store a download fills;
+//! `main.rs` walks a real raw store's history.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -160,23 +161,21 @@ pub async fn rendered(source: &dyn Source, raw: &Path) -> Result<Rendered> {
     Ok(Rendered { pages, nodes })
 }
 
-/// A source, a raw store a test fills, and the store organized from it.
-pub struct World<S> {
+/// The store organized from a raw store, and brought up to date with it
+/// each time that has a new commit.
+pub struct Followed<S> {
     dir: tempfile::TempDir,
     source: S,
-    raw: SqlitePool,
+    raw: PathBuf,
 }
 
-impl<S: Source> World<S> {
-    /// An empty raw store with the tables `ddl` makes.
-    pub async fn new(source: S, ddl: &[String]) -> Self {
-        let dir = tempfile::tempdir().expect("a directory");
-        let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
-        let raw = doltlite_raw::open(&raw_of(dir.path()), &ddl).await;
-        World {
-            raw: raw.expect("a raw store"),
+impl<S: Source> Followed<S> {
+    /// Of the raw store in `raw`, a step's directory.
+    pub fn new(source: S, raw: &Path) -> Self {
+        Followed {
+            dir: tempfile::tempdir().expect("a directory"),
             source,
-            dir,
+            raw: doltlite_raw::db_path_for(raw),
         }
     }
 
@@ -184,22 +183,18 @@ impl<S: Source> World<S> {
         self.dir.path().join("tng/organized")
     }
 
-    /// Commit `statements`, organize, and list what is in the tree, each
-    /// node as `kind name < parent` and each filing as `name @ place`.
+    /// Organize what the raw store holds now, and list what is in the tree,
+    /// each node as `kind name < parent` and each filing as `name @ place`.
     /// Panics unless the store is the one a run from nothing makes.
-    pub async fn after(&self, statements: &[&str]) -> BTreeSet<String> {
-        self.change(statements).await.expect("the change organized")
+    pub async fn catch_up(&self) -> BTreeSet<String> {
+        self.brought_up().await.expect("the change organized")
     }
 
-    async fn change(&self, statements: &[&str]) -> Result<BTreeSet<String>> {
-        for s in statements {
-            let statement = Sql::dynamic(sql_id!("organize_replay.change_raw_rows"), *s).raw();
-            let done = statement.execute(&self.raw).await;
-            done.with_context(|| s.to_string())?;
-        }
-        doltlite_raw::commit_run(&self.raw, "change").await?;
-        let commit = doltlite_raw::head_commit(&self.raw).await?;
-        let commit = commit.context("the raw store has no commit")?;
+    async fn brought_up(&self) -> Result<BTreeSet<String>> {
+        let reader = doltlite_raw::open_reader(&self.raw, None).await?;
+        let reader = reader.context("the raw store has no commit")?;
+        let commit = reader.pin().commit().to_string();
+        reader.close().await;
         let fresh = tempfile::tempdir()?;
         // A problem names the step a store's tree is of, its last two
         // directories, so they are the same for both.
@@ -207,8 +202,7 @@ impl<S: Source> World<S> {
         for store in [&self.store(), &fresh] {
             std::fs::create_dir_all(store.parent().expect("tng"))?;
             let limits = Limits::default();
-            let raw = raw_of(self.dir.path());
-            let report = organize(&self.source, &raw, &commit, store, limits).await?;
+            let report = organize(&self.source, &self.raw, &commit, store, limits).await?;
             assert_eq!(report.failed, 0, "a unit would not build");
         }
         let (kept, fresh) = (contents(&self.store()).await?, contents(&fresh).await?);
@@ -278,6 +272,43 @@ impl<S: Source> World<S> {
     }
 }
 
-fn raw_of(dir: &Path) -> PathBuf {
-    dir.join("entities.doltlite_db")
+/// A source, a raw store a test fills, and the store organized from it.
+pub struct World<S> {
+    followed: Followed<S>,
+    raw: SqlitePool,
+    /// The raw store's.
+    _dir: tempfile::TempDir,
+}
+
+impl<S> std::ops::Deref for World<S> {
+    type Target = Followed<S>;
+    fn deref(&self) -> &Followed<S> {
+        &self.followed
+    }
+}
+
+impl<S: Source> World<S> {
+    /// An empty raw store with the tables `ddl` makes.
+    pub async fn new(source: S, ddl: &[String]) -> Self {
+        let dir = tempfile::tempdir().expect("a directory");
+        let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+        let raw = doltlite_raw::open(&doltlite_raw::db_path_for(dir.path()), &ddl).await;
+        World {
+            raw: raw.expect("a raw store"),
+            followed: Followed::new(source, dir.path()),
+            _dir: dir,
+        }
+    }
+
+    /// Commit `statements`, and [`Followed::catch_up`].
+    pub async fn after(&self, statements: &[&str]) -> BTreeSet<String> {
+        for s in statements {
+            let statement = Sql::dynamic(sql_id!("organize_replay.change_raw_rows"), *s).raw();
+            let done = statement.execute(&self.raw).await;
+            done.unwrap_or_else(|e| panic!("{s}: {e}"));
+        }
+        let committed = doltlite_raw::commit_run(&self.raw, "change").await;
+        committed.expect("the change committed");
+        self.catch_up().await
+    }
 }

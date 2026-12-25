@@ -137,8 +137,9 @@ pub trait Source: Send + Sync {
     fn raw(&self) -> Vec<&'static Table>;
     /// Those of [`Source::raw`] a raw store may be without, such as a table
     /// only some versions of an app have: one that is not there is read as
-    /// holding nothing. Any other missing is an error, as is a column that
-    /// is not [`Column::optional`].
+    /// holding nothing. Any other missing is an error, unless all are, as in
+    /// a store no download has filled yet; so is a column that is not
+    /// [`Column::optional`].
     fn optional(&self) -> Vec<&'static Table> {
         Vec::new()
     }

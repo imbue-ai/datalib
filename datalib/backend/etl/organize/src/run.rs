@@ -514,6 +514,9 @@ impl Run<'_> {
         .await?
         .into_iter()
         .collect();
+        // One the download has never filled has none of them, and holds nothing.
+        let mut needed = raw.iter().filter(|t| !optional.contains(&t.name));
+        let never_filled = needed.all(|t| !shapes.contains_key(t.name));
         let mut lacks = Lacks::default();
         for Table {
             name,
@@ -522,7 +525,7 @@ impl Run<'_> {
         } in raw
         {
             if !shapes.contains_key(*name) {
-                if !optional.contains(name) {
+                if !optional.contains(name) && !never_filled {
                     bail!("the raw store has no table {name}");
                 }
                 lacks.tables.insert(name);

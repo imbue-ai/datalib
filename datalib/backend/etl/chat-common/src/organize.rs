@@ -24,6 +24,18 @@ pub static MESSAGES: Table = Table {
     ],
 };
 
+/// What was said of another message and not in one: one row for each
+/// reaction that is a raw row of its own.
+pub static REACTIONS: Table = Table {
+    name: "organize_reactions",
+    // The raw row that says it.
+    key: "reaction",
+    columns: &[
+        // The message it is on, as `organize_messages` has it in `called`.
+        text("on_message").indexed(),
+    ],
+};
+
 /// Who an id in a message is: one row for each person a raw row says.
 pub static PEOPLE: Table = Table {
     name: "organize_people",
@@ -46,6 +58,8 @@ pub static CHATS: Table = Table {
     // The raw store's id of the conversation.
     key: "chat",
     columns: &[
+        // Its node, where the raw store's id of it is not what names that.
+        text("node_uuid"),
         // The raw store's id of the place it is in: a channel.
         text("place").indexed(),
         // The raw store's id of what that place is in: a server.

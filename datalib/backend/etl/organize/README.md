@@ -48,7 +48,8 @@ its status, which is why a cancelled occurrence has no node:
 | `calendar` | each row of `calendars`, each `calendar_id` in `organize_events` | the calendar |
 | `account` | one | whose account it is |
 
-A run stops when the raw store lacks a table the source reads. One that
+A run stops when the raw store lacks a table the source reads, unless it
+lacks them all: no download has filled it yet, and it holds nothing. One that
 only some stores have, such as a kind of file an export left out, the
 source names in `Source::optional`: it holds nothing where it is missing,
 and its rows are read once it is there.
