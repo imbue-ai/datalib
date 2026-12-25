@@ -58,10 +58,9 @@ pub struct ContactRenderProfile {
 pub struct RenderSummary {
     pub contacts_total: usize,
     pub contacts_rendered: usize,
-    /// Every document this call considered, rendered and skipped alike —
+    /// Every document this call considered, rendered and skipped alike,
     /// and the ones whose render failed, which are documents we could not
-    /// rewrite rather than contacts the address book lost. See
-    /// `datalib_etl_chat_common::render::RenderSummary::documents`.
+    /// rewrite rather than contacts the address book lost.
     pub documents: Vec<String>,
     /// Every contact rendered, with what it read — what the processor
     /// declares through `RenderCtx::declare_render_unit`.

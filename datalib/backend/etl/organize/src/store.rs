@@ -14,7 +14,7 @@ use datalib_sql::{sql, sql_id, Sql};
 use futures::TryStreamExt as _;
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::reader::{row_at, row_columns, Built, Read, WHOLE};
+use crate::reader::{index_clause, row_at, row_columns, Built, Read, WHOLE};
 use crate::table::{Column, Holds, Lacks, Row, Table};
 use crate::{Function, Source, Units};
 
@@ -365,8 +365,8 @@ pub(crate) async fn diff(
     Ok(count)
 }
 
-/// Owe every unit `function` has written, emitted or read for, and every
-/// one its sources name now.
+/// Owe every unit the sources of `function` name now, those of a raw table
+/// in the order it is stored, then each it has written, emitted or read for.
 pub(crate) async fn owe_everything(
     raw: &SqlitePool,
     conn: &mut SqliteConnection,
@@ -376,17 +376,6 @@ pub(crate) async fn owe_everything(
     function: &Function,
 ) -> Result<()> {
     let name = function.name;
-    sql!(
-        "etl.organize.owe_units_recorded",
-        "INSERT OR IGNORE INTO organize_owed (function, unit) \
-         SELECT function, unit FROM organize_nodes INDEXED BY organize_nodes_by_unit WHERE function = ?1 \
-         UNION SELECT function, unit FROM organize_reads WHERE function = ?1 \
-         UNION SELECT function, unit FROM organize_problems WHERE function = ?1"
-    )
-    .query()
-    .bind(name)
-    .execute(&mut *conn)
-    .await?;
     let written = written(source);
     let own_units = function.writes.map(|t| (t, "unit"));
     let mut named_by: Vec<(&'static Table, &'static str)> = own_units.into_iter().collect();
@@ -404,24 +393,37 @@ pub(crate) async fn owe_everything(
             continue;
         }
         let by = match own && column != table.key {
-            true => format!(" INDEXED BY {}", index_by(table, column)),
+            true => format!("INDEXED BY {}", index_by(table, column)),
             false => String::new(),
         };
-        // Audited: every name is a `Table` constant's, quoted.
-        let sql = Sql::dynamic_on(
-            sql_id!("etl.organize.list_units_named"),
-            table.name,
-            format!(
-                "SELECT DISTINCT CAST({0} AS TEXT) FROM {1}{by} WHERE {0} IS NOT NULL",
-                quote_ident(column),
-                quote_ident(table.name)
-            ),
-        );
+        let list = |select: &str, by: &str, order: &str| {
+            // Audited: every name is a `Table` constant's or a key column's,
+            // quoted.
+            Sql::dynamic_on(
+                sql_id!("etl.organize.list_units_named"),
+                table.name,
+                format!(
+                    "{select} CAST({0} AS TEXT) FROM {1} {by} WHERE {0} IS NOT NULL{order}",
+                    quote_ident(column),
+                    quote_ident(table.name)
+                ),
+            )
+        };
         if own {
+            let sql = list("SELECT DISTINCT", &by, "");
             let units: Vec<String> = sql.query_scalar().fetch_all(&mut *conn).await?;
             owe(conn, name, &units).await?;
             continue;
         }
+        let sql = match column == table.key {
+            true => {
+                let mut raw = raw.acquire().await?;
+                let by = index_clause(&mut raw, table.name, column).await?;
+                let key = key_of(&mut raw, table.name).await?;
+                list("SELECT", &by, &format!(" ORDER BY {key}"))
+            }
+            false => list("SELECT DISTINCT", &by, ""),
+        };
         let mut found = sql.query_scalar::<String>().fetch(raw);
         let mut units = Vec::with_capacity(CHUNK);
         while let Some(unit) = found.try_next().await? {
@@ -433,7 +435,35 @@ pub(crate) async fn owe_everything(
         }
         owe(conn, name, &units).await?;
     }
+    sql!(
+        "etl.organize.owe_units_recorded",
+        "INSERT OR IGNORE INTO organize_owed (function, unit) \
+         SELECT function, unit FROM organize_nodes INDEXED BY organize_nodes_by_unit WHERE function = ?1 \
+         UNION SELECT function, unit FROM organize_reads WHERE function = ?1 \
+         UNION SELECT function, unit FROM organize_problems WHERE function = ?1"
+    )
+    .query()
+    .bind(name)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
+}
+
+/// The columns `table` is stored in the order of.
+async fn key_of(conn: &mut SqliteConnection, table: &str) -> Result<String> {
+    let columns: Vec<String> = sql!(
+        "etl.organize.list_key_columns",
+        "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk"
+    )
+    .query_scalar()
+    .bind(table)
+    .fetch_all(conn)
+    .await?;
+    if columns.is_empty() {
+        return Ok("rowid".to_string());
+    }
+    let columns: Vec<String> = columns.iter().map(|c| quote_ident(c)).collect();
+    Ok(columns.join(", "))
 }
 
 pub(crate) async fn owe(

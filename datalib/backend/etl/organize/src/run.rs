@@ -37,7 +37,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            units: 1_000,
+            units: 5_000,
             bytes: 64 << 20,
             stop_after: None,
         }
@@ -256,7 +256,8 @@ impl Run<'_> {
                 let take = left.map_or(at_once, |left| at_once.min(left));
                 let units: Vec<String> = sql!(
                     "etl.organize.list_next_owed",
-                    "SELECT unit FROM organize_owed WHERE function = ? ORDER BY unit LIMIT ?"
+                    "SELECT unit FROM organize_owed INDEXED BY organize_owed_in_turn \
+                      WHERE function = ? ORDER BY nth LIMIT ?"
                 )
                 .query_scalar()
                 .bind(f.name)

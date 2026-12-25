@@ -35,8 +35,7 @@ pub(crate) struct Settled {
     pub outranked: Vec<(String, String)>,
 }
 
-/// Store what `built`, units of function `position` in order of name,
-/// emitted, and take away what they no longer do. A unit that failed, or
+/// Store what `built`, units of function `position`, emitted, and take away what they no longer do. A unit that failed, or
 /// that emitted a node no store would take, keeps what it had, marked.
 pub(crate) async fn settle(
     store: &IndexedMarkdownStore,
@@ -54,6 +53,7 @@ pub(crate) async fn settle(
             Err(why) => b.outcome = Err(why),
         }
     }
+    emitted.sort_by(|(a, _), (b, _)| built[*a].unit.cmp(&built[*b].unit));
 
     let mut guard = store.write_lock().acquire().await?;
     let conn = guard.conn();

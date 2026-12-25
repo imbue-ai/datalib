@@ -902,8 +902,7 @@ under any plan; a real store is not. So:
   row (`grid_index::AUTHORS_INDEX`). A statement shared by many
   tables takes the index from its caller: a prune's
   `prune::Scope::By` and `prune::OwnedBy` (an edge table's is its
-  `CasEdgeRow::OWNED_BY`), the projection a source hands
-  `BlobBundle::load_many`, `SessionRender::records_by_transcript`. A
+  `CasEdgeRow::OWNED_BY`). A
   table's own key is named the way SQLite names it,
   `sqlite_autoindex_<table>_1`.
 - **Drop an index nothing reads.** Every index costs a write on every
@@ -971,9 +970,8 @@ are built on them.
 
 **A reader takes a file's address, never a copy of it.** The CAS's shape
 and its addresses are a contract of their own
-([`blob_store/README.md`](../blob_store/README.md)). `BlobBundle::load_many`
-reads the edges of a batch of owners in one query, with each blob's hash,
-size and type but not its bytes; email alone reads the bytes
+([`blob_store/README.md`](../blob_store/README.md)). `Reader::bytes` gives
+each blob's hash, size and type; email alone reads the bytes
 (`Reader::bytes`), to draw each message from its `.eml`.
 
 **The CAS is plain SQLite, not doltlite**, created through the

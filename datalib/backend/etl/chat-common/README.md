@@ -1,9 +1,38 @@
 # chat-common — one markdown layout for every chat provider
 
-A render crate hands this crate a `NormalizedChat` and gets back a rendered
-document plus the nodes that go with it (`claude_code` and `codex` through
-`agent_sessions_render`). This file covers the parts of that markdown you
-have to know about before changing it.
+Every chat source is a list of functions over its raw rows
+([`etl/organize`](../organize/README.md)), and this crate is what those
+functions build with. A function takes one raw message, fills in a
+`NormalizedChatItem`, and `InChat::message` makes it that message's node,
+with a node under it for each reaction. **It is never given the rest of
+the chat.** `chat_part` makes the chat's own node, from what the store says
+its messages add up to.
+
+## What a message looks up
+
+A message names other things by their raw ids: its author, the chat it is
+in, the message it answers. Where the raw store can say what those are, the
+message asks it. Where it can't, because the answer has to be worked out,
+a function before it writes the answer down in one of four tables, the
+same in every source ([`organize.rs`](src/organize.rs)):
+
+| table | one row for each | holds |
+|---|---|---|
+| `organize_people` | person a raw row names | their `handle`, or a `name` for one with no handle |
+| `organize_chats` | conversation | what names it in every copy of the store, and the place it is in |
+| `organize_messages` | message that is shown | what other messages call it, and its node |
+| `organize_reactions` | reaction that is a raw row of its own | the message it is on |
+
+A source has only the ones it needs. A table no other source would have
+(Facebook's versions of an edited post) is declared in that source, with
+its reason. **Keep names out of what a message looks up**: it holds an
+author's handle, and their card holds the name, so renaming someone builds
+one node again and not everything they wrote.
+
+## How it is drawn
+
+The rest of this file covers the parts of the markdown you have to know
+about before changing it.
 
 Each message is handed over as an `Item` (`etl/render/src/item.rs`), which
 the render store keeps as facts and `Item::draw` draws each time the
@@ -40,7 +69,9 @@ one (`NormalizedChatItem::author_handle`, `datalib_handle`):
 ## [Will Riker](mailto:riker@enterprise.org "Will Riker <riker@enterprise.org>") <time class="msg-ts" …>…</time>
 ```
 
-The text stays what the source showed, and the href is the handle as a URI.
+The href is the handle as a URI, and the text is the name on that
+person's card when the page is read (`AuthorKind::ByHandle`), or what the
+message itself calls them where it does, as an email's `From` does.
 The href is load-bearing, like `data-section-uuid`: it is how a contact
 linked after this document was rendered still finds the author. An author
 with no handle is a plain `<span class="msg-author">`. The form is
@@ -117,7 +148,7 @@ of these labels is still drawn, but
 none is a participant; only a handle behind it is. Whatever stand-in the source
 uses for the account, chat-common writes "Me", by the `me:self` handle
 where the source gave none, which is not a participant either
-(`the_account_as_me`). A phone's backup names the account as the
+(`as_shown` in `src/render.rs`). A phone's backup names the account as the
 recipient of each message someone else sent (`Recipient::the_account`,
 not drawn), so `to:me` finds it; that is no participant either.
 
@@ -141,17 +172,13 @@ Who sets it, always only on a message someone else sent:
 
 - Slack: with its channel for a top-level message, whose mark is
   `last_read`, and with its thread for a reply.
-- Email: a `Read(false)` mark on the email, from its own
-  `read_marks` row (no `$seen` upstream). Mail the account sent is not
+- Email: `unread`, from its own `read_marks` row (no `$seen` upstream). Mail the account sent is not
   exempted: it is unread only when upstream says so.
-- Apple Messages: `message.is_read = 0`, built into `Read` per message.
-- Signal: `IncomingMessageDetails.read` false, kept as a `Read` mark
-  per incoming message.
-- SMS Backup & Restore: `read="0"`, kept as a `Read` mark per message;
-  where several backup files hold the message, the one read last has
+- Apple Messages: `unread`, from `message.is_read = 0`.
+- Signal: `unread`, from `IncomingMessageDetails.read` false.
+- SMS Backup & Restore: `unread`, from `read="0"`; where several backup files hold the message, the one read last has
   the last word. A file that says nothing leaves no mark.
-- WhatsApp: a `_id` past its chat's `last_read_message_row_id`, built
-  into `Through` per chat.
+- WhatsApp: with its chat, whose mark is `last_read_message_row_id`.
 
 Beeper's mirror holds read columns on each message (`seenByMeAt`,
 `countsAsUnread`, `countsAsUnreadInThread` in `mx_room_messages`), but
@@ -209,38 +236,32 @@ since that depends on the reader's clock.
 ## What a provider parameterizes
 
 Most of a provider's shape reaches the renderer through
-`RenderProfile` — its `datalib_nodes` taxonomy, its `source_label`, its
-`created_at` precision, its layout (§"A chat's layout"). Two knobs exist for one source each, and are
-worth knowing about before you invent a third:
+`RenderProfile`: its `datalib_nodes` taxonomy, its `source_label`, its
+`created_at` precision, its layout (§"A chat's layout"). **A profile is
+per message, not per source.** Beeper bridges many upstreams and its
+taxonomy is per network ("Signal Chat", "Google Chat Message"), so a
+message's function picks the profile of the network its chat is on.
 
-- **`RenderProfile` is per *call*, not per source.** Beeper bridges
-  many upstreams and its taxonomy is per-network ("Signal Chat",
-  "Google Chat Message"), so it groups its chats by network and calls
-  `render_all` once per group.
-- **`NormalizedDoc::orphan_reactions`** carries reactions to a message
-  the mirror does not have: the target was never downloaded. Each
-  target is drawn at the end as one piece, the body of a `Part` named
-  "A message not in this mirror" whose uuid the provider mints
-  (`target_uuid`), and its reactions sit under that node. Only beeper
-  produces these, and the TNG fixture has none; the tests that render
-  one are `every_timestamp_carries_the_full_instant` and
-  `reactions_to_an_absent_message_sit_under_its_node` in
-  `src/render.rs`.
+A reaction to a message the mirror does not have, because the target was
+never downloaded, goes to `InChat::absent`. It is drawn at the end of the
+chat as one piece, the body of a `Part` named "A message not in this
+mirror" whose uuid the provider mints (`target_uuid`), with the reactions
+under that node. Only Beeper has these, and the TNG fixture has none; the
+test that builds one is `reactions_to_an_absent_message_sit_under_its_node`
+in `src/render.rs`.
 
 A chat is one document whose id is the chat's own. A document that is
 part of a chat rather than all of it, as a sub-agent's transcript is of
-a session, is a document of its own inside the chat;
-`render.rs`'s `tree_of` places it, and every row, in the chat's tree.
+a session, is a chat of its own whose place is the session's
+(`InChat::place_uuid`).
 
 ## `LAYOUT_VERSION`
 
-**Bump `LAYOUT_VERSION` whenever you change what `render_markdown`
-writes.** Every chat provider declares it through
-`RenderProcessor::render_params` (`layout_params()`, or
-`layout_params_with(…)` beside its own knobs), so one edit changes every
-provider's render params and the driver re-renders all of them. Were
-it each provider's own version instead, the one you forgot would keep the old
-layout forever.
+**Bump `LAYOUT_VERSION` whenever you change what `src/render.rs` writes.**
+Every chat source has it in `Source::params` (`layout_params()`, or
+`layout_params_with(…)` beside its own knobs), so one edit builds the
+nodes of all of them again. Were it each provider's own version instead,
+the one you forgot would keep the old layout forever.
 
 It stays out of the *stored* `render_version`, which is the provider's
 alone: `datalib_step`'s render step checks that every version on disk
@@ -301,8 +322,8 @@ An attachment with a `key` (`NormalizedAttachment::key`, the CAS edge
 its download records it in) is linked at its key address,
 `datalib_blob_store::ref_address(<step>, <edge table>, <ref>)`, whether
 or not its bytes are held, so the document does not change when they land.
-`<step>` is the step whose raw store the render read, which every caller
-passes to `ChatRenderer::new` (`blob_cas::step_of_tree`).
+`<step>` is the step whose raw store was read (`InChat::files_in`,
+`blob_cas::step_of_tree`).
 
 An attachment with no key is linked at its bytes' hash address when the
 bundle holds them, and otherwise drawn as `<span class="file-missing">name —

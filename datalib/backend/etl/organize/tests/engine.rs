@@ -1417,6 +1417,59 @@ async fn rows_that_share_a_key_and_a_column_some_stores_lack_are_read() {
         .await;
 }
 
+/// A log kept in the order it was written, whatever its entries' ids.
+static LOG: Table = Table {
+    name: "log",
+    key: "id",
+    columns: &[],
+};
+
+struct Log;
+
+#[async_trait]
+impl Source for Log {
+    fn id(&self) -> &str {
+        "enterprise"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn raw(&self) -> Vec<&'static Table> {
+        vec![&LOG]
+    }
+    fn functions(&self) -> &'static [Function] {
+        const ENTRY: Function = Function::new("entry", Units::Rows(&LOG));
+        &[ENTRY]
+    }
+    async fn build(&self, _: &str, unit: &str, read: &Reader) -> Result<Output> {
+        let entry = read.get(&LOG, unit).await?;
+        Ok(Output::nodes(entry.map(|e| place(e.key(), "Entry"))))
+    }
+}
+
+/// Rows are built in the order they are stored, so that a batch reads
+/// neighbours and not a page of the store for each: a log of 500,000 lines
+/// took twice as long by id.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_are_built_in_the_order_they_are_stored() {
+    let world = World::new().await;
+    let at = world
+        .commit(&[
+            "CREATE TABLE log (id TEXT NOT NULL UNIQUE, day INTEGER, PRIMARY KEY (day, id))",
+            "INSERT INTO log VALUES ('a', 4), ('b', 2), ('c', 3), ('d', 1)",
+        ])
+        .await;
+    let two = Limits {
+        units: 1,
+        stop_after: Some(2),
+        ..Limits::default()
+    };
+    world.to(&Log, &at, two).await;
+    assert_eq!(world.nodes().await, ["b", "d"]);
+    world.to(&Log, &at, small()).await;
+    assert_eq!(world.nodes().await, ["a", "b", "c", "d"]);
+}
+
 /// A node may pass from one unit to another in one change, whichever is
 /// built first.
 #[tokio::test(flavor = "multi_thread")]

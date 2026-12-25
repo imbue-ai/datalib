@@ -3,7 +3,7 @@
 //! names, with what search would hold of it. The page judges it, in
 //! `datalib/ui/tests/text_edges.test.ts`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::blob_cas::BlobBundle;

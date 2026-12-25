@@ -17,7 +17,6 @@
 //! (`edges.rs`), for `text_edges.test.ts` to judge the same way.
 
 mod kinds;
-use std::collections::HashMap;
 
 use anyhow::{bail, Context, Result};
 use datalib_contact_schema::{ContactKind, Detail, NormalizedContact};

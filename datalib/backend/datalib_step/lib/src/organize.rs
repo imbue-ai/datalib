@@ -140,7 +140,6 @@ pub fn organize_source(source: &dyn Source, run: RenderSource) -> Result<RenderR
         docs: 0,
     };
     let limits = Limits {
-        units: page_size.render_units,
         bytes: page_size.bytes as usize,
         ..Limits::default()
     };

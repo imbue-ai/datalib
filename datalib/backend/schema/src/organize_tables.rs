@@ -14,7 +14,12 @@ pub fn ddl() -> impl Iterator<Item = &'static str> {
         reads::DDL,
         problems::DDL,
     ];
-    let indexes = [nodes::INDEXES, reads::INDEXES, problems::INDEXES];
+    let indexes = [
+        nodes::INDEXES,
+        owed::INDEXES,
+        reads::INDEXES,
+        problems::INDEXES,
+    ];
     let each = tables.into_iter().chain(indexes).flatten();
     each.map(|(_, ddl)| *ddl)
 }
@@ -119,8 +124,18 @@ pub mod owed {
 
     /// The units still to be run. Empty when the store is up to date.
     #[derive(PortableTable)]
-    #[portable_table(table = "organize_owed", primary_key = "function, unit")]
+    #[portable_table(
+        table = "organize_owed",
+        primary_key = "nth",
+        unique_index = "organize_owed_by_unit:function,unit",
+        index = "organize_owed_in_turn:function,nth"
+    )]
     pub struct OwedRow {
+        /// Its place in the queue. The units a raw table names are put in it
+        /// in the order that table is stored, so those run together are read
+        /// and written together.
+        #[col(sql = "INTEGER")]
+        pub nth: i64,
         /// The function.
         #[col(sql = "TEXT")]
         pub function: String,

@@ -70,7 +70,7 @@ them:
 | `organize_nodes` | the function and unit each node is from |
 | helper tables | their rows, each with the unit that owns it |
 | `organize_reads` | every question a unit asked but for the rows that name it: a table, a column, a value (`*` is the whole table). What a document adds up to is asked of `datalib_nodes`, by `document_uuid` |
-| `organize_owed` | units still to be built |
+| `organize_owed` | units still to be built, numbered in the order they will be |
 | `organize_problems` | what each unit found wrong with a raw row, and the error of one that would not build |
 | `organize_raw_cursor` | the raw store's file, its commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, and each raw table's shape |
 | `organize_shape` | how all of these were declared. A build that declares them otherwise makes them again: a hash of it is among the source's params (`shape_hash`), so the step's `--prepare` asks for a run |
@@ -104,7 +104,9 @@ columns say where to go next.
    the units that asked a question it answers. The cursor moves in the
    same transaction.
 2. **Build**, function by function in order, a batch of units at a time.
-   A batch's questions of one kind go out as one statement. What a unit
+   A batch's questions of one kind go out as one statement, and the units
+   that are rows of a raw table are taken in the order that table is
+   stored, so a batch reads neighbouring rows. What a unit
    returns replaces what it owned, in the transaction that clears it from
    `organize_owed`. A changed helper row owes later units exactly as a raw one does.
 

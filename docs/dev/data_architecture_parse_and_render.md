@@ -110,8 +110,8 @@ keyed by `(document_uuid, order_key)` and read in key order. A renderer
 that knows an order of its own names each piece's key (`Section::at`,
 `etl/render/src/order_key.rs`), so a piece put before others changes no
 other piece's row; one that names none is kept at each piece's
-position. Every chat-common source keys a message by when it was sent
-(`by_time` in `chat-common/src/render.rs`). No node holds its position
+position. A chat source keys a message by when it was sent
+(or by the order its source gives, where it gives one). No node holds its position
 either, so a message that arrives late rewrites its own piece and row
 and no other. A page of a document is asked for by a key a page gave
 (`before=`, `after=`).
@@ -242,12 +242,14 @@ A record has three shapes in turn:
 
 1. **The stored payload**: JSONB as upstream sent it, owned by the
    download and described in `schema_raw.rs`.
-2. **The provider's own types**, in `render/parse.rs`, in that provider's
-   vocabulary. Keeping them apart from any shared type keeps a provider's
-   oddities in one file.
-3. **The rows**: nodes, edges and sections, handed back through
-   `ctx.emit_doc` as a `RenderedDocument`, or through
-   `ctx.emit_containers` for a node in no document.
+2. **The provider's own types**, in `src/raw.rs` or `render/parse.rs`, in
+   that provider's vocabulary. Keeping them apart from any shared type
+   keeps a provider's oddities in one file.
+3. **The rows**: nodes, edges and sections. A source on
+   [`etl/organize`](../../datalib/backend/etl/organize/README.md) returns
+   each node by itself, as `NodeParts`. The others hand back a whole
+   `RenderedDocument` through `ctx.emit_doc`, or a node in no document
+   through `ctx.emit_containers`.
 
 ### Identity and backpointers are first-class in the projection
 
@@ -558,22 +560,19 @@ one query per render unit costs too many queries in a source of 200k
 threads. Between them is a **page**: a few hundred render units read and
 rendered together, then dropped before the next.
 
-`datalib_etl_render::pages` holds the two pieces:
-
-- **`RenderUnitPages`** hands out render unit keys a page at a time: on a
-  full walk by reading the primary table's key column in order from the
-  last key it handed out, on a narrowed run from the sorted stale set. A
-  provider that lists its own ids (Notion, Google Drive) hands them over
-  with `RenderUnitPages::listed`, and one whose units differ much in size
-  sizes a page by its rows with `pages::pages_of_rows`.
-- **`batches`** cuts a page's blob loads by bytes, so one unit with large
-  attachments cannot pull a whole page's worth into memory.
+`datalib_etl_render::pages::RenderUnitPages` hands out render unit keys a
+page at a time: on a full walk by reading the primary table's key column
+in order from the last key it handed out, on a narrowed run from the
+sorted stale set. A provider that lists its own ids (Notion, Google Drive)
+hands them over with `RenderUnitPages::listed`.
 
 The provider loads what hangs off a page's keys with one bound JSON array
 each (`etl/README.md` §"Binding a set of values"), renders it, and
 declares the page's units before reading the next. Only the small lookup
-tables (users, channels, mailboxes) are read whole. A provider over
-chat-common gets this from `render_paged`. Two traps:
+tables (users, channels, mailboxes) are read whole. A source on
+[`etl/organize`](../../datalib/backend/etl/organize/README.md) has none of
+this to do: the engine reads and writes its units in batches. Two traps for
+the rest:
 
 - A page loads rows by the render unit's key, so that key needs an index. A
   source mirrored from SQLite has only the indexes its keys make, and
@@ -581,10 +580,6 @@ chat-common gets this from `render_paged`. Two traps:
   (`sqlite_mirror::MirrorOptions::indexes`).
 - Some renders still read every row first
   ([#1959](https://github.com/imbue-ai/datalib/issues/1959) lists them).
-  Those can at least load their blobs a batch at a time
-  (`datalib_etl_chat_common::blobs`: `render_batched`, or
-  `render_batched_at` where the parse has closed the store). One chat's
-  blobs are never split.
 
 `DATALIB_STEP_RENDER_PAGES = "<render_units>,<blob_mb>"` in a config's
 `[env]` table sets the size, either side left empty for its default of 500

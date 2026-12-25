@@ -291,6 +291,7 @@ The units still to be run. Empty when the store is up to date.
 
 | column | what it holds |
 |---|---|
+| `nth` | Its place in the queue. The units a raw table names are put in it in the order that table is stored, so those run together are read and written together. |
 | `function` | The function. |
 | `unit` | The unit. |
 

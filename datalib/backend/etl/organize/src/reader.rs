@@ -4,7 +4,7 @@
 //! one for the rows that name the unit is recorded, answered or not.
 
 use std::any::{Any, TypeId};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
@@ -707,7 +707,13 @@ impl<'a> Answers<'a> {
     }
 }
 
-async fn index_clause(conn: &mut SqliteConnection, table: &str, column: &str) -> Result<String> {
+/// The `INDEXED BY` for a read of `table` by `column`, empty where that
+/// leads its key.
+pub(crate) async fn index_clause(
+    conn: &mut SqliteConnection,
+    table: &str,
+    column: &str,
+) -> Result<String> {
     let leads_key: bool = sql!(
         "etl.organize.check_key_starts_with",
         "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE pk = 1 AND name = ?2)"
@@ -781,8 +787,12 @@ pub(crate) fn row_at(
     Ok(Some(Row { table, key, values }))
 }
 
+/// What was asked for, each once, in the order the units are in, which is
+/// that of a raw table's rows.
 fn asked(questions: &[Question]) -> Result<String> {
-    let values: BTreeSet<&str> = questions.iter().map(|q| q.value.as_str()).collect();
+    let mut seen = HashSet::new();
+    let values = questions.iter().map(|q| q.value.as_str());
+    let values: Vec<&str> = values.filter(|v| seen.insert(*v)).collect();
     Ok(serde_json::to_string(&values)?)
 }
 
@@ -794,10 +804,12 @@ async fn rows(
     through: &str,
     questions: &[Question],
 ) -> Result<HashMap<String, Vec<Row>>> {
-    let which = match column {
-        WHOLE => String::new(),
+    let name = quote_ident(table.name);
+    let from = match column {
+        WHOLE => name,
         c => format!(
-            "{through} WHERE {} IN (SELECT value FROM json_each(?))",
+            "(SELECT value AS organize_asked FROM json_each(?)) \
+             CROSS JOIN {name} {through} ON {} = organize_asked",
             quote_ident(c)
         ),
     };
@@ -806,7 +818,7 @@ async fn rows(
     let sql = Sql::dynamic_on(
         sql_id!("etl.organize.read_rows"),
         table.name,
-        format!("SELECT {read} FROM {} {which}", quote_ident(table.name)),
+        format!("SELECT {read} FROM {from}"),
     );
     let mut query = sql.query();
     if column != WHOLE {
