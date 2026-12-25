@@ -80,9 +80,9 @@ http_archive(
 # (third-party/fake-services/README.md).
 http_archive(
     name = "fake_services",
-    urls = ["https://github.com/imbue-ai/fake-services/archive/def6de99076944566aacf9239bded09576f6e317.tar.gz"],
-    sha256 = "b7f6161a0a6e4c6127aa8a21a88a318f5a5f1587fcc3ff7a60e640036650ede6",
-    strip_prefix = "fake-services-def6de99076944566aacf9239bded09576f6e317",
+    urls = ["https://github.com/imbue-ai/fake-services/archive/8994d31778b03d3bcc539f9615ecdb2033626e6b.tar.gz"],
+    sha256 = "79c8d263656c5415095e46794ddf742d1fa8e9e19e1943883b1257372043ae34",
+    strip_prefix = "fake-services-8994d31778b03d3bcc539f9615ecdb2033626e6b",
     build_file = "//third-party/fake-services:fake_services.BUILD.bazel",
 )
 
@@ -789,13 +789,13 @@ use_repo(npm, "npm_vscode_tree")
 # VS Code's own source, which third-party/vscode-tree bundles its tree from;
 # none of it is checked in. Fetched with git rather than as GitHub's
 # tarball: a cloud session's proxy serves git reads of a public repository
-# but not its archive downloads. The commit is the 1.145.0 release tag.
+# but not its archive downloads. The commit is the 1.151.0 release tag.
 new_git_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:git.bzl", "new_git_repository")
 
 new_git_repository(
     name = "vscode_source",
     build_file = "//third-party/vscode-tree:vscode_source.BUILD.bazel",
-    commit = "a717861c07586a53d83b80d742cd3f59b20a6273",
+    commit = "b0a88f1ae0e77a6c2f8c67a67ff4f514ab307a97",
     remote = "https://github.com/microsoft/vscode.git",
 )
 
