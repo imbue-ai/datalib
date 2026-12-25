@@ -4,8 +4,8 @@ Version policy: 7-day burn-in. We avoid versions released in the last 7
 days because hot releases are where regressions hide. When bumping a
 bazel_dep or a toolchain, check the upstream release date and prefer
 the newest version that is at least 7 days old. Today's working
-reference (2026-12-15): rules_python 2.5.2, rules_rust 0.75.0,
-Rust 1.99.1, Bazel 9.3.3. Keep rules_rust new enough to list RUST_VERSION
+reference (2026-12-25): rules_python 2.5.2, rules_rust 0.76.0,
+Rust 1.100.1, Bazel 9.4.0. Keep rules_rust new enough to list RUST_VERSION
 in its known_shas.bzl: without a checksum the toolchain download skips
 Bazel's repository cache, so every new worktree fetches it again.
 
@@ -36,7 +36,7 @@ module(
 # (bazelbuild/rules_rust#4336; fixed in 2.11.0 by apple_support#670).
 # Not below 2.13.0 while rules_cc is 0.2.29 or later: 2.13.0 carries
 # "Fix rules_cc 0.2.29 compat" (apple_support#698).
-bazel_dep(name = "apple_support", version = "2.13.0")
+bazel_dep(name = "apple_support", version = "2.14.0")
 
 # Rules Shell — provides sh_binary etc. (split out of bazel core in Bazel 8/9).
 bazel_dep(name = "rules_shell", version = "0.10.0")
@@ -44,7 +44,7 @@ bazel_dep(name = "rules_shell", version = "0.10.0")
 # Rules CC — needed for the cc_library that compiles doltlite's
 # amalgamation. Pulled in transitively by rules_rust today but worth
 # declaring explicitly since our own BUILD files use it directly.
-bazel_dep(name = "rules_cc", version = "0.2.29")
+bazel_dep(name = "rules_cc", version = "0.2.31")
 bazel_dep(name = "platforms", version = "1.1.0")
 
 # Bazel Skylib — for `build_test`, which compiles a target without
@@ -392,7 +392,7 @@ use_repo(pip, "py_pip")
 
 # Rust — rules_rust, with crate_universe resolving the third-party crates
 # that datalib/backend/Cargo.toml lists.
-bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "rules_rust", version = "0.76.0")
 
 # Proto / prost — first introduced for `datalib-signal-backup`, which
 # parses Signal-Android's backup format. We use the Bazel-native prost
@@ -407,8 +407,8 @@ bazel_dep(name = "rules_rust", version = "0.75.0")
 #   * `rules_rust_prost` — `rust_prost_library` and its toolchain type.
 #     Which prost crates the toolchain uses is `//tools/prost_toolchain`,
 #     where `@datalib_crates` is in reach.
-bazel_dep(name = "protobuf", version = "36.2")
-bazel_dep(name = "rules_rust_prost", version = "0.75.0")
+bazel_dep(name = "protobuf", version = "37.1")
+bazel_dep(name = "rules_rust_prost", version = "0.76.0")
 
 register_toolchains(
     "//tools/prost_toolchain",
@@ -416,7 +416,7 @@ register_toolchains(
 
 RUST_EDITION = "2021"
 
-RUST_VERSION = "1.99.1"
+RUST_VERSION = "1.100.1"
 
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(

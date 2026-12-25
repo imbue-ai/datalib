@@ -525,11 +525,11 @@ jobs:
       # GitHub's macOS images carry rustup; if a future one drops it this
       # fails here, and the fix is a change of image, not an installer
       # piped into a shell.
-      - name: Install Rust (1.99.1, the version Bazel builds with)
+      - name: Install Rust (1.100.1, the version Bazel builds with)
         run: |
           set -euo pipefail
-          rustup toolchain install 1.99.1 --profile minimal --no-self-update
-          rustup default 1.99.1
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          rustup default 1.100.1
           rustc --version
 
       # scripts/ensure_pnpm.sh bootstraps pnpm via corepack, but corepack
@@ -607,11 +607,11 @@ jobs:
 
       # `tauri bundle` asks `cargo metadata` where the target directory is,
       # and rust-toolchain.toml would have rustup fetch this toolchain then.
-      - name: Install Rust (1.99.1, the version Bazel builds with)
+      - name: Install Rust (1.100.1, the version Bazel builds with)
         run: |
           set -euo pipefail
-          rustup toolchain install 1.99.1 --profile minimal --no-self-update
-          rustup default 1.99.1
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          rustup default 1.100.1
           rustc --version
 
       # The Tauri CLI at the version pnpm-lock.yaml names, each tarball
