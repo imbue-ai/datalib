@@ -907,7 +907,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
     def _roundtrip_failures(self) -> list[str]:
         """Rows whose backpointer does not regenerate their uuid.
 
-        For every row from a provider in `EXPECTED_PROVIDERS`, recompute
+        For every row in a document, from a provider in
+        `EXPECTED_PROVIDERS`, recompute
         `entity_id(provider, source, upstream_account,
         upstream_entity_kind, upstream_id, stamp)` from the row's own
         columns and compare to the stored `uuid`. A mismatch means the
@@ -1097,10 +1098,12 @@ class IngestedTngPipelineTest(unittest.TestCase):
             named: dict[str, set[str]] = {}
             for line in self._query(
                 store,
-                "SELECT function, table_name, column_name FROM organize_functions "
-                "WHERE table_name <> '';",
+                "SELECT function, table_name, column_name FROM organize_functions;",
             ):
                 fn, table, column = line.split("|")
+                if not table:
+                    named.setdefault(fn, set()).add(column)
+                    continue
                 here = table.startswith("organize_")
                 named.setdefault(fn, set()).update(
                     self._query(
@@ -1115,7 +1118,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "SELECT function, uuid, unit FROM organize_nodes ORDER BY function, uuid;",
             ):
                 fn, uuid, unit = line.split("|", 2)
-                if fn in named and unit not in named[fn]:
+                if unit not in named.get(fn, set()):
                     out.append(f"{source}|{fn}|{uuid}")
                 followed.add(source)
         self.assertNotEqual(followed, set(), "no source is a list of functions")

@@ -54,9 +54,11 @@ use serde::{Deserialize, Serialize};
     )
 )]
 pub struct DatalibNode {
-    /// The node's id. It is a hash of `provider`, `source_id`,
+    /// The node's id, the same each time the source is read. For a node in a
+    /// document it is worked out from `provider`, `source_id`,
     /// `upstream_account`, `upstream_entity_kind`, `upstream_id` and, for some
-    /// kinds, `created_at_utc`, so reading the source again gives the same one.
+    /// kinds, `created_at_utc`. For one in no document (a calendar, an album)
+    /// those columns may not be what it was worked out from.
     #[col(sql = "TEXT")]
     pub uuid: String,
     /// The kind of source it came from: `discord`, `calendar`.
@@ -115,10 +117,9 @@ pub struct DatalibNode {
     #[col(sql = "TEXT", search, sort_by = "touched_at_utc")]
     #[derived(name = "touched_at_utc", sql = "TEXT")]
     pub touched_at: Option<String>,
-    /// True on the one row per rendered markdown document that *is* that
-    /// document — the thread, the conversation, the PR, the page, the PDF —
-    /// and false on every other row: exactly the rows whose `document_uuid` is
-    /// their own `uuid`.
+    /// True on the one row per rendered document that *is* that document — the
+    /// thread, the conversation, the PR, the page, the PDF — and false on every
+    /// other row: exactly the rows whose `document_uuid` is their own `uuid`.
     ///
     /// Opening such a row opens a whole document rather than a place in one.
     ///
@@ -222,7 +223,7 @@ pub struct DatalibNode {
     /// and the row's `source_id` this is the whole
     /// `entity_id` recipe minus the provider, so
     /// `entity_id(provider, source_id, upstream_account, upstream_entity_kind, upstream_id, stamp) == uuid`
-    /// holds by construction, with `stamp` the row's `created_at_utc` or
+    /// holds for a node in a document, with `stamp` the row's `created_at_utc` or
     /// nothing — which makes the backpointer verifiable rather than
     /// decorative.
     ///

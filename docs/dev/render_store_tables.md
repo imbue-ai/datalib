@@ -22,7 +22,7 @@ Every thing in this source that can be opened or found: a document, a message in
 
 | column | what it holds |
 |---|---|
-| `uuid` | The node's id. It is a hash of `provider`, `source_id`, `upstream_account`, `upstream_entity_kind`, `upstream_id` and, for some kinds, `created_at_utc`, so reading the source again gives the same one. |
+| `uuid` | The node's id, the same each time the source is read. For a node in a document it is worked out from `provider`, `source_id`, `upstream_account`, `upstream_entity_kind`, `upstream_id` and, for some kinds, `created_at_utc`. For one in no document (a calendar, an album) those columns may not be what it was worked out from. |
 | `provider` | The kind of source it came from: `discord`, `calendar`. |
 | `kind` | What sort of thing it is, as the app shows it: `Discord Message`. The source's own word for it is `upstream_entity_kind`. |
 | `source_label` | The service, as a person knows it: `Google Calendar`. |
@@ -32,7 +32,7 @@ Every thing in this source that can be opened or found: a document, a message in
 | `modified_at_utc` | `modified_at` in UTC, worked out from it when the row is stored. |
 | `touched_at` | When the record was last active, as the source wrote it: what a search sorts by, newest first, and what `before:` and `after:` in one filter on. |
 | `touched_at_utc` | `touched_at` in UTC, worked out from it when the row is stored. |
-| `is_document` | True on the one row per rendered markdown document that *is* that document — the thread, the conversation, the PR, the page, the PDF — and false on every other row: exactly the rows whose `document_uuid` is their own `uuid`. |
+| `is_document` | True on the one row per rendered document that *is* that document — the thread, the conversation, the PR, the page, the PDF — and false on every other row: exactly the rows whose `document_uuid` is their own `uuid`. |
 | `author` | Display name of the author: the model slug for LLM responses, the account for user input, the real name for Slack. |
 | `author_handle` | The author as an identifier (`email:…`, `tel:…`, `slack:T/U`) where the source has one; `author` is the name it showed. |
 | `email` | A contact's first email address, as the source wrote it. Null on every row that is not a contact. |
