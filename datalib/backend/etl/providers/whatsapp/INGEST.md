@@ -26,7 +26,7 @@ below, prints this for any backup):
 | --- | --- |
 | tables | 277 plain + 1 virtual (`ai_thread_info_fts`, with 5 shadow tables the engine skips) |
 | keys | 83 tables on `_id INTEGER PRIMARY KEY`, 87 `AUTOINCREMENT`, 5 composite |
-| indexes | **none** — WhatsApp drops every secondary index before backing up; the 27 that remain are the auto-indexes of PRIMARY KEY / UNIQUE constraints. The mirror adds two, over a chat's messages and a message's reactions (`schema_raw::MSGSTORE_INDEXES`) |
+| indexes | **none** — WhatsApp drops every secondary index before backing up; the 27 that remain are the auto-indexes of PRIMARY KEY / UNIQUE constraints. The mirror adds three, over a chat's messages, a message's reactions and a jid's text (`schema_raw::MSGSTORE_INDEXES`) |
 | the graph | `chat.jid_row_id → jid._id`; `message.chat_row_id → chat._id`; `message_text` / `message_media` keyed on `message_row_id`; `message_add_on_reaction` keyed on `message_add_on_row_id` |
 | the body | `message.text_data` only for plain text; captions, link previews and add-ons live in the child tables |
 | attachments | `message_media.file_path` is `Media/WhatsApp Images/IMG-….jpg` — a path under the backup root, into the plaintext `Media/` tree beside `Databases/` |

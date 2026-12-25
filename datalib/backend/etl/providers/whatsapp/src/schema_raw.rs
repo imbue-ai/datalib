@@ -58,7 +58,7 @@ impl WaMediaFileRow {
 }
 
 /// The directory a file's path names: everything before its last `/`.
-fn folder_of(relative_path: &str) -> &str {
+pub fn folder_of(relative_path: &str) -> &str {
     relative_path
         .rsplit_once('/')
         .map_or("", |(folder, _)| folder)
@@ -96,7 +96,7 @@ pub fn full_ddl() -> Vec<String> {
 }
 
 /// The indexes the render reads msgstore's tables by, beyond their keys:
-/// a chat's messages, and a message's reactions. The mirror copies no
+/// a chat's messages, a message's reactions, and the row of a jid. The mirror copies no
 /// index of the phone's, so it makes these each time it fills a table
 /// (`MirrorOptions::indexes`).
 pub const MSGSTORE_INDEXES: &[MirrorIndex] = &[
@@ -110,6 +110,12 @@ pub const MSGSTORE_INDEXES: &[MirrorIndex] = &[
         name: "message_add_on_by_parent",
         table: "message_add_on",
         columns: &["parent_message_row_id"],
+        unique: false,
+    },
+    MirrorIndex {
+        name: "jid_by_raw_string",
+        table: "jid",
+        columns: &["raw_string"],
         unique: false,
     },
 ];
@@ -130,6 +136,16 @@ pub const LADDER: &[Migration] = &[
     Migration {
         version: 3,
         name: "the indexes the render reads msgstore's tables by are made",
+        apply: |conn| {
+            Box::pin(datalib_etl_sqlite_mirror::create_indexes(
+                conn,
+                MSGSTORE_INDEXES,
+            ))
+        },
+    },
+    Migration {
+        version: 4,
+        name: "the index a jid's row is found by is made",
         apply: |conn| {
             Box::pin(datalib_etl_sqlite_mirror::create_indexes(
                 conn,

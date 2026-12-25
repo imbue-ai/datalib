@@ -426,31 +426,6 @@ files = ["*/supervisor.sqlite"]
 why = "steps holds one row per configured step, and a sync request asks this for at most three seconds while it waits to be taken on."
 
 [[scan]]
-statement = "/* sql:whatsapp_render.list_jids */ SELECT _id, coalesce(raw_string, user || '@' || server) AS jid FROM jid"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_messages_in_no_chat */ SELECT _id, chat_row_id, message_type FROM message WHERE (chat_row_id IS NULL OR chat_row_id NOT IN (SELECT value FROM json_each(?1))) AND NOT (chat_row_id IS -1 AND key_id IS '-1') ORDER BY _id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Finds the messages no page shows from their keys, reading no text: the whole table once a pass, so the problems it reports stay whole for `message` (READ_WHOLE)."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_messages_with_an_earlier_twin */ SELECT _id, jid, key_id, from_me FROM ( SELECT m._id, coalesce(j.raw_string, j.user || '@' || j.server) AS jid, m.key_id, m.from_me, row_number() OVER ( PARTITION BY coalesce(j.raw_string, j.user || '@' || j.server), m.key_id, m.from_me ORDER BY m.chat_row_id, m.sort_id, m.timestamp, m.key_id, m._id) AS n FROM message m JOIN chat c ON c._id = m.chat_row_id JOIN jid j ON j._id = c.jid_row_id) WHERE n > 1 ORDER BY _id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Finds the messages that share a natural key with an earlier one from their keys, reading no text: the whole table once a pass, so the problems it reports stay whole for `message` (READ_WHOLE)."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_reactions_no_page_shows */ SELECT _id, chat_row_id, parent_message_row_id, parent_kept FROM ( SELECT a._id, a.chat_row_id, a.parent_message_row_id, coalesce(p._id IS NOT NULL AND p.chat_row_id IN (SELECT value FROM json_each(?1)) AND p._id NOT IN (SELECT value FROM json_each(?2)), 0) AS parent_kept FROM message_add_on a JOIN message_add_on_reaction r ON r.message_add_on_row_id = a._id LEFT JOIN message p ON p._id = a.parent_message_row_id WHERE a.parent_message_row_id IS NOT NULL) WHERE NOT parent_kept OR chat_row_id IS NULL OR chat_row_id NOT IN (SELECT value FROM json_each(?1)) ORDER BY _id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Finds the reactions no page shows from their keys: the whole of `message_add_on` once a pass, so the problems it reports stay whole for it (READ_WHOLE)."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_chats */ SELECT _id, jid_row_id, subject, last_read_message_row_id FROM chat ORDER BY _id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:garmin.list_activity_files_without_bytes */ SELECT a.id || '#fit', a.listing_hash FROM garmin_activities a LEFT JOIN garmin_activity_files f ON f.id = a.id || '#fit' WHERE a.listing_hash IS NOT NULL AND f.blake3 IS NULL ORDER BY a.start_time_gmt DESC, a.id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, by design: the download reads what it holds of every activity's file to work out what it owes (`datalib_etl_web::owed`)."
@@ -1008,11 +983,6 @@ files = ["wa-db-wgjsy2.db"]
 why = "Once per run, by design: the download reads the backup's contacts table whole, as WhatsApp keeps it."
 
 [[scan]]
-statement = "/* sql:whatsapp_render.list_wa_db_contacts */ SELECT jid, rows FROM wa_db_contacts"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:notion.list_users_in_page_properties */ SELECT json_extract(j.value, '$.id'), json_extract(j.value, '$.name'), json(j.value) FROM pages p, json_tree(p.payload, '$.properties') j WHERE p.payload IS NOT NULL AND j.type = 'object' AND json_extract(j.value, '$.object') = 'user' AND json_extract(j.value, '$.id') IS NOT NULL AND json_extract(j.value, '$.name') IS NOT NULL ORDER BY 1, 3"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Suspect: once per run the download walks every stored page's properties for the people they name (`users_named_in_store`), every page's payload whatever changed."
@@ -1025,11 +995,6 @@ why = "Once per run, by design: the users stored comments name (`users_named_in_
 [[scan]]
 statement = "/* sql:store_meta.list_meta_rows */ SELECT key, value, written_at_utc FROM _datalib_meta"
 files = ["*/disk_stats.sqlite", "*/ingest/entities.doltlite_db", "*/remote_media.doltlite_db", "*/render_markdown/indexed_markdown.doltlite_db", "*/render_time_series/time_series.doltlite_db", "*/runs/runs.sqlite", "*/supervisor.sqlite", "*/time_series_index/time_series.doltlite_db", "*/unified_grid_and_search_index/db.sqlite", "entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_lid_to_jid_map */ SELECT lid_row_id, jid_row_id FROM jid_map"
-files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
@@ -1446,11 +1411,6 @@ why = "FTS5's own read of its small configuration table."
 statement = "SELECT k, v FROM 'main'.'vals_tri_config'"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "FTS5's own read of its small configuration table."
-
-[[scan]]
-statement = "/* sql:whatsapp_render.list_lid_display_names */ SELECT lid_row_id, display_name FROM lid_display_name"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:core.list_recent_disk_free */ SELECT measured_at_utc, tz_offset, available_bytes, total_bytes FROM disk_free ORDER BY measured_at_utc DESC LIMIT ?"
