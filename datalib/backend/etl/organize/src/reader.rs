@@ -5,7 +5,7 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::blob_cas::{BlobCas, Described};
@@ -16,9 +16,11 @@ use datalib_etl_render::indexed_markdown::{DocumentSum, IndexedMarkdownStore};
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_sql::{sql, sql_id, Sql};
 use futures::channel::oneshot;
+use rayon::prelude::*;
 use serde_json::Value;
 use sqlx::{Row as _, SqliteConnection, SqlitePool};
 
+use crate::store::key_of;
 use crate::table::{Holds, Lacks, Row, Table};
 use crate::{Function, Output, Source, Units};
 
@@ -47,35 +49,50 @@ struct Question {
     answer: oneshot::Sender<Rows>,
 }
 
-type Queue = Arc<Mutex<Vec<Question>>>;
-type BlobQueue = Arc<Mutex<Vec<(String, oneshot::Sender<Option<Described>>)>>>;
+type BlobAnswer = oneshot::Sender<Option<Described>>;
 type FileAnswer = oneshot::Sender<Option<Arc<Vec<u8>>>>;
-type FileQueue = Arc<Mutex<Vec<(String, FileAnswer)>>>;
+
+/// What a unit has asked and is still to be answered.
+#[derive(Default)]
+struct Asked {
+    rows: Vec<Question>,
+    blobs: Vec<(String, BlobAnswer)>,
+    files: Vec<(String, FileAnswer)>,
+    sums: Vec<(String, oneshot::Sender<DocumentSum>)>,
+}
+
+/// What was made of a row, and what was found wrong with it on the way.
+type Making = Arc<OnceLock<(Arc<dyn Any + Send + Sync>, Vec<ProblemRow>)>>;
 /// What the units of a batch have made of a row, by what it is made into
 /// and the row's table and key.
-type Made = Arc<Mutex<HashMap<(TypeId, &'static str, String), Arc<dyn Any + Send + Sync>>>>;
-type SumQueue = Arc<Mutex<Vec<(String, oneshot::Sender<DocumentSum>)>>>;
+type Made = Arc<Mutex<HashMap<(TypeId, &'static str, String), Making>>>;
+
+/// By table, the rows that units are, by key.
+type OwnRows = HashMap<&'static str, HashMap<String, Rows>>;
 
 /// Answers for one unit, and records what it asked and what it found
 /// wrong.
 pub struct Reader {
     source_id: Arc<str>,
-    queue: Queue,
-    blobs: BlobQueue,
-    files: FileQueue,
-    sums: SumQueue,
+    asked: Mutex<Asked>,
     made: Made,
     problems: Mutex<Vec<ProblemRow>>,
     /// What the unit is named by, which is never recorded.
     own: &'static Function,
     unit: String,
+    /// The rows it is, by table.
+    own_rows: Vec<(&'static str, Rows)>,
     /// The helper tables this function may read.
     earlier: Arc<Vec<&'static str>>,
     written: Arc<Vec<&'static str>>,
-    reads: Arc<Mutex<BTreeSet<Read>>>,
+    reads: Mutex<BTreeSet<Read>>,
 }
 
 impl Reader {
+    fn asked(&self) -> MutexGuard<'_, Asked> {
+        self.asked.lock().expect("asked")
+    }
+
     /// The row `key` names, or none; a row that comes to be is noticed.
     pub async fn get(&self, table: &'static Table, key: &str) -> Result<Option<Row>> {
         Ok(self.list(table, table.key, key).await?.into_iter().next())
@@ -129,7 +146,7 @@ impl Reader {
         });
         let (answer, answered) = oneshot::channel();
         let asked = (document.to_string(), answer);
-        self.sums.lock().expect("sums").push(asked);
+        self.asked().sums.push(asked);
         answered.await.context("the batch ended before it answered")
     }
 
@@ -139,14 +156,14 @@ impl Reader {
     pub async fn bytes(&self, blake3: &str) -> Result<Option<Arc<Vec<u8>>>> {
         let (answer, answered) = oneshot::channel();
         let asked = (blake3.to_string(), answer);
-        self.files.lock().expect("files").push(asked);
+        self.asked().files.push(asked);
         answered.await.context("the batch ended before it answered")
     }
 
     fn ask_blob(&self, blake3: &str) -> oneshot::Receiver<Option<Described>> {
         let (answer, answered) = oneshot::channel();
         let asked = (blake3.to_string(), answer);
-        self.blobs.lock().expect("blobs").push(asked);
+        self.asked().blobs.push(asked);
         answered
     }
 
@@ -202,23 +219,41 @@ impl Reader {
     /// What `make` makes of `row`, made once for all the units of a batch
     /// that ask: for a row that many units each take a part of. Whatever
     /// else it is made from, each of them reads for itself, so that it is
-    /// recorded; what `make` reports is the first one's.
+    /// recorded; what `make` reports is reported by them all.
     pub fn once<T: Send + Sync + 'static>(&self, row: &Row, make: impl FnOnce() -> T) -> Arc<T> {
         let which = (TypeId::of::<T>(), row.table.name, row.key.clone());
-        let held = self.made.lock().expect("made").get(&which).cloned();
-        let made = held.unwrap_or_else(|| {
-            let made: Arc<dyn Any + Send + Sync> = Arc::new(make());
-            let mut all = self.made.lock().expect("made");
-            all.insert(which, made.clone());
-            made
+        let making = self
+            .made
+            .lock()
+            .expect("made")
+            .entry(which)
+            .or_default()
+            .clone();
+        let (made, wrong) = making.get_or_init(|| {
+            let others = std::mem::take(&mut *self.problems());
+            let made = Arc::new(make());
+            (made, std::mem::replace(&mut *self.problems(), others))
         });
-        made.downcast().expect("it is held by its type")
+        wrong.iter().for_each(|p| self.report_once(p));
+        made.clone().downcast().expect("it is held by its type")
     }
 
     /// Something this unit could not do with a raw row. Two units may find
     /// the same: it stands until neither does.
     pub fn report(&self, problem: ProblemRow) {
-        self.problems.lock().expect("problems").push(problem);
+        self.problems().push(problem);
+    }
+
+    /// A unit that comes upon it twice has found one thing wrong.
+    fn report_once(&self, problem: &ProblemRow) {
+        let mut found = self.problems();
+        if !found.contains(problem) {
+            found.push(problem.clone());
+        }
+    }
+
+    fn problems(&self) -> MutexGuard<'_, Vec<ProblemRow>> {
+        self.problems.lock().expect("problems")
     }
 
     /// [`Reader::report`], of the row of `table` that `key` names.
@@ -235,12 +270,7 @@ impl Reader {
     /// be; `sample` is what it says, or why.
     pub fn report_unread(&self, table: &Table, key: &str, sample: &str) {
         let what = Problem::record(Reason::Undeserializable, sample);
-        let problem = self.about_row(table, key, Severity::Error, what);
-        let mut found = self.problems.lock().expect("problems");
-        // A unit that reads the row twice has found one thing wrong.
-        if !found.contains(&problem) {
-            found.push(problem);
-        }
+        self.report_once(&self.about_row(table, key, Severity::Error, what));
     }
 
     fn question(
@@ -262,14 +292,21 @@ impl Reader {
             );
         }
         let (answer, answered) = oneshot::channel();
-        if !self.is_own(table, column, value) {
+        let own = self.is_own(table, column, value);
+        if own && column == table.key {
+            if let Some((_, rows)) = self.own_rows.iter().find(|(t, _)| *t == table.name) {
+                let _ = answer.send(rows.clone());
+                return Ok(answered);
+            }
+        }
+        if !own {
             self.reads.lock().expect("reads").insert(Read {
                 table: table.name,
                 column,
                 value: value.to_string(),
             });
         }
-        self.queue.lock().expect("queue").push(Question {
+        self.asked().rows.push(Question {
             table,
             column,
             value: value.to_string(),
@@ -400,6 +437,13 @@ pub(crate) struct Answers<'a> {
     pub statements: usize,
 }
 
+/// Units to be built at once, and the rows of raw tables they are, which
+/// are being read.
+pub(crate) struct Taken {
+    pub units: Vec<String>,
+    rows: tokio::task::JoinHandle<Result<OwnRows>>,
+}
+
 /// Where a table is read.
 enum Conn<'a> {
     Raw(sqlx::pool::PoolConnection<sqlx::Sqlite>),
@@ -423,7 +467,41 @@ impl<'a> Answers<'a> {
         })
     }
 
-    /// Build `units` at once: every one runs until it waits, their
+    /// Start to read the raw rows `units` of `function` are. Nothing a run
+    /// writes changes those, so it can go on writing meanwhile.
+    pub async fn take(&mut self, function: &Function, units: Vec<String>) -> Result<Taken> {
+        let mut reads = Vec::new();
+        for table in function.units().filter_map(Units::row) {
+            if self.written.contains(&table.name) || self.lacks.any(table.name, table.key) {
+                continue;
+            }
+            let conn = &mut *self.raw.acquire().await?;
+            let through = self.index(conn, table, table.key).await?;
+            let order = order_of_units(conn, table).await?;
+            reads.push((table, row_columns(table, "", &self.lacks), through, order));
+        }
+        self.statements += reads.len();
+        let (raw, asked) = (self.raw.clone(), units.clone());
+        let rows = tokio::spawn(async move {
+            let mut own = OwnRows::new();
+            for (table, read, through, order) in reads {
+                let conn = &mut *raw.acquire().await?;
+                let found = match order {
+                    Some(order) => run_of(conn, table, &order, &read, &through, &asked).await?,
+                    None => HashMap::new(),
+                };
+                let rest: Vec<&String> = asked.iter().filter(|u| !found.contains_key(*u)).collect();
+                let rest = serde_json::to_string(&rest)?;
+                let mut all = rows(conn, table, table.key, &read, &through, &rest).await?;
+                all.extend(found);
+                own.insert(table.name, all);
+            }
+            Ok(own)
+        });
+        Ok(Taken { units, rows })
+    }
+
+    /// Build what was `taken`: every unit runs until it waits, their
     /// questions are answered together, and they run on. One its function's
     /// sources no longer name has come to nothing and read nothing: `build`
     /// is not asked, and what it wrote and read before goes.
@@ -432,30 +510,36 @@ impl<'a> Answers<'a> {
         source: &dyn Source,
         function: &'static Function,
         earlier: &Arc<Vec<&'static str>>,
-        units: Vec<String>,
+        taken: Taken,
     ) -> Result<Vec<Built>> {
-        let named = self.named(function, &units).await?;
+        let Taken { units, rows } = taken;
+        let mut own = rows.await.context("read the rows of a batch")??;
+        let named = self.named(function, &units, &mut own).await?;
+        let found = own.values().flat_map(HashMap::values);
+        self.bytes += found
+            .flat_map(|rows| rows.iter())
+            .map(Row::size)
+            .sum::<usize>();
         let (units, gone): (Vec<String>, Vec<String>) =
             units.into_iter().partition(|u| named.contains(u));
-        let (queue, blobs) = (Queue::default(), BlobQueue::default());
-        let (files, mut files_wanted) = (FileQueue::default(), Vec::new());
-        let (sums, made) = (SumQueue::default(), Made::default());
+        let (mut files_wanted, made) = (Vec::new(), Made::default());
         let written = Arc::new(self.written.clone());
         let readers: Vec<Reader> = units
             .into_iter()
             .map(|unit| Reader {
                 source_id: self.source_id.clone(),
-                queue: queue.clone(),
-                blobs: blobs.clone(),
-                files: files.clone(),
-                sums: sums.clone(),
+                asked: Mutex::default(),
+                own_rows: own
+                    .iter_mut()
+                    .map(|(table, rows)| (*table, rows.remove(&unit).unwrap_or_default()))
+                    .collect(),
                 made: made.clone(),
                 problems: Mutex::default(),
                 own: function,
                 unit,
                 earlier: earlier.clone(),
                 written: written.clone(),
-                reads: Arc::default(),
+                reads: Mutex::default(),
             })
             .collect();
         let mut running: Vec<_> = readers
@@ -465,38 +549,48 @@ impl<'a> Answers<'a> {
         let mut outcomes: Vec<Option<Result<Output>>> = readers.iter().map(|_| None).collect();
         let waker = futures::task::noop_waker();
         loop {
-            let mut waiting = 0;
-            for (slot, outcome) in running.iter_mut().zip(&mut outcomes) {
-                let Some(build) = slot else { continue };
+            // Side by side: no unit sees another, and each keeps its own
+            // questions, so they are asked in the order of the units.
+            let slots = running.par_iter_mut().zip(&mut outcomes);
+            slots.for_each(|(slot, outcome)| {
+                let Some(build) = slot else { return };
                 let mut cx = std::task::Context::from_waker(&waker);
                 // A panic is that unit's failure and no other's.
                 let polled = catching_panics(|| Ok(build.as_mut().poll(&mut cx)));
                 let done = match polled {
-                    Ok(std::task::Poll::Pending) => {
-                        waiting += 1;
-                        continue;
-                    }
+                    Ok(std::task::Poll::Pending) => return,
                     Ok(std::task::Poll::Ready(done)) => done,
                     Err(panicked) => Err(panicked),
                 };
                 *outcome = Some(done);
                 *slot = None;
-            }
+            });
+            let waiting = running.iter().flatten().count();
             if waiting == 0 {
                 break;
             }
-            let asked = std::mem::take(&mut *queue.lock().expect("queue"));
-            let blobs = std::mem::take(&mut *blobs.lock().expect("blobs"));
-            let sums = std::mem::take(&mut *sums.lock().expect("sums"));
-            let files = std::mem::take(&mut *files.lock().expect("files"));
-            let lookups = asked.len() + blobs.len() + sums.len();
+            let mut asked = Asked::default();
+            for reader in &readers {
+                let mut one = std::mem::take(&mut *reader.asked());
+                asked.rows.append(&mut one.rows);
+                asked.blobs.append(&mut one.blobs);
+                asked.files.append(&mut one.files);
+                asked.sums.append(&mut one.sums);
+            }
+            let Asked {
+                rows,
+                blobs,
+                files,
+                sums,
+            } = asked;
+            let lookups = rows.len() + blobs.len() + sums.len();
             if lookups + files.len() + files_wanted.len() == 0 {
                 bail!(
                     "{waiting} units of {} wait on something that is not the reader",
                     function.name
                 );
             }
-            self.answer(asked).await?;
+            self.answer(rows).await?;
             self.answer_blobs(blobs).await?;
             self.answer_sums(sums).await?;
             files_wanted.extend(self.sizes_of(files).await?);
@@ -512,22 +606,39 @@ impl<'a> Answers<'a> {
         let built = readers.into_iter().zip(outcomes).map(|(r, outcome)| Built {
             unit: r.unit,
             outcome: outcome.expect("every unit ended"),
-            reads: std::mem::take(&mut *r.reads.lock().expect("reads")),
+            reads: r.reads.into_inner().expect("reads"),
             problems: r.problems.into_inner().expect("problems"),
         });
         Ok(built.chain(gone).collect())
     }
 
-    /// Those of `units` that `function`'s sources name now.
-    async fn named(&mut self, function: &Function, units: &[String]) -> Result<BTreeSet<String>> {
-        let mut named = BTreeSet::new();
+    /// Those of `units` that `function`'s sources name now, `own` being the
+    /// raw rows they are, to which those of helper tables are added.
+    async fn named(
+        &mut self,
+        function: &Function,
+        units: &[String],
+        own: &mut OwnRows,
+    ) -> Result<HashSet<String>> {
+        let mut named = HashSet::new();
         for source in function.units() {
             let (table, column) = match source {
                 Units::One(unit) => {
                     named.insert(unit.to_string());
                     continue;
                 }
-                Units::Rows(t) => (t, t.key),
+                Units::Rows(t) => {
+                    if self.written.contains(&t.name) {
+                        let mut conn = self.conn(t.name).await?;
+                        self.statements += 1;
+                        let read = row_columns(t, "", &self.lacks);
+                        let asked = serde_json::to_string(units)?;
+                        let found = rows(conn.get(), t, t.key, &read, "", &asked).await?;
+                        own.insert(t.name, found);
+                    }
+                    named.extend(own.get(t.name).into_iter().flat_map(HashMap::keys).cloned());
+                    continue;
+                }
                 Units::Values(t, c) => (t, c),
             };
             if self.lacks.any(table.name, column) {
@@ -583,24 +694,21 @@ impl<'a> Answers<'a> {
             let through = self.index(conn, table, column).await?;
             self.statements += 1;
             let read = row_columns(table, "", &self.lacks);
-            let mut found = rows(conn, table, column, &read, &through, &questions).await?;
-            self.bytes += found.values().flatten().map(Row::size).sum::<usize>();
-            let mut answers: HashMap<String, Rows> = HashMap::new();
+            let asked = each_once(&questions)?;
+            let found = rows(conn, table, column, &read, &through, &asked).await?;
+            let sizes = found.values().flat_map(|rows| rows.iter());
+            self.bytes += sizes.map(Row::size).sum::<usize>();
             for q in questions {
-                let rows = answers
-                    .entry(q.value)
-                    .or_insert_with_key(|value| Arc::new(found.remove(value).unwrap_or_default()));
                 // A unit that failed on another answer has stopped waiting.
-                let _ = q.answer.send(rows.clone());
+                let _ = q
+                    .answer
+                    .send(found.get(&q.value).cloned().unwrap_or_default());
             }
         }
         Ok(())
     }
 
-    async fn answer_blobs(
-        &mut self,
-        asked: Vec<(String, oneshot::Sender<Option<Described>>)>,
-    ) -> Result<()> {
+    async fn answer_blobs(&mut self, asked: Vec<(String, BlobAnswer)>) -> Result<()> {
         let hashes: BTreeSet<&str> = asked.iter().map(|(hash, _)| hash.as_str()).collect();
         let hashes: Vec<&str> = hashes.into_iter().collect();
         let held = match self.blobs {
@@ -789,21 +897,80 @@ pub(crate) fn row_at(
 
 /// What was asked for, each once, in the order the units are in, which is
 /// that of a raw table's rows.
-fn asked(questions: &[Question]) -> Result<String> {
+fn each_once(questions: &[Question]) -> Result<String> {
     let mut seen = HashSet::new();
     let values = questions.iter().map(|q| q.value.as_str());
     let values: Vec<&str> = values.filter(|v| seen.insert(*v)).collect();
     Ok(serde_json::to_string(&values)?)
 }
 
+/// The columns `table` is stored in the order of, where its key names one
+/// row and no more.
+async fn order_of_units(conn: &mut SqliteConnection, table: &Table) -> Result<Option<String>> {
+    let names_one: bool = sql!(
+        "etl.organize.check_key_is_unique",
+        "SELECT (SELECT group_concat(name) FROM pragma_table_info(?1) WHERE pk > 0) = ?2 \
+             OR EXISTS (SELECT 1 FROM pragma_index_list(?1) l \
+                         WHERE l.\"unique\" = 1 AND l.partial = 0 \
+                           AND (SELECT group_concat(name) FROM pragma_index_info(l.name)) = ?2)"
+    )
+    .query_scalar()
+    .bind(table.name)
+    .bind(table.key)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(match names_one {
+        true => Some(key_of(conn, table.name).await?),
+        false => None,
+    })
+}
+
+/// Those of `units` that are among the rows of `table` from the first of
+/// them on, as many as there are units, by key. Units are taken in the
+/// order the table is stored in, so where all are owed that is every one,
+/// read as one run and not each looked for.
+async fn run_of(
+    conn: &mut SqliteConnection,
+    table: &'static Table,
+    order: &str,
+    read: &str,
+    through: &str,
+    units: &[String],
+) -> Result<HashMap<String, Rows>> {
+    let (name, key) = (quote_ident(table.name), quote_ident(table.key));
+    // Audited: as in `rows`.
+    let sql = Sql::dynamic_on(
+        sql_id!("etl.organize.read_run_of_rows"),
+        table.name,
+        format!(
+            "SELECT {read} FROM {name} \
+              WHERE ({order}) >= (SELECT {order} FROM {name} {through} WHERE {key} = ?1) \
+              ORDER BY {order} LIMIT ?2"
+        ),
+    );
+    let first = units.first();
+    let found = sql.query().bind(first).bind(units.len() as i64);
+    let found = found
+        .fetch_all(conn)
+        .await
+        .with_context(|| format!("read a run of {}", table.name))?;
+    let asked: HashSet<&str> = units.iter().map(String::as_str).collect();
+    let rows = found.iter().filter_map(|r| row_at(table, r, 0).transpose());
+    let rows = rows.filter(|r| r.as_ref().map_or(true, |r| asked.contains(r.key.as_str())));
+    rows.map(|r| r.map(|r| (r.key.clone(), Arc::new(vec![r]))))
+        .collect()
+}
+
+/// The rows of `table` whose `column` is one of `asked`, a JSON array, by
+/// which.
 async fn rows(
     conn: &mut SqliteConnection,
     table: &'static Table,
     column: &'static str,
     read: &str,
     through: &str,
-    questions: &[Question],
-) -> Result<HashMap<String, Vec<Row>>> {
+    asked: &str,
+) -> Result<HashMap<String, Rows>> {
     let name = quote_ident(table.name);
     let from = match column {
         WHOLE => name,
@@ -822,7 +989,7 @@ async fn rows(
     );
     let mut query = sql.query();
     if column != WHOLE {
-        query = query.bind(asked(questions)?);
+        query = query.bind(asked);
     }
     let found = query
         .fetch_all(conn)
@@ -839,9 +1006,10 @@ async fn rows(
         };
         out.entry(by).or_default().push(row);
     }
-    for rows in out.values_mut() {
+    let sorted = out.into_iter().map(|(by, mut rows)| {
         // By what they hold too, where the key names several.
         rows.sort_by(|a, b| (&a.key, &a.values).cmp(&(&b.key, &b.values)));
-    }
-    Ok(out)
+        (by, Arc::new(rows))
+    });
+    Ok(sorted.collect())
 }

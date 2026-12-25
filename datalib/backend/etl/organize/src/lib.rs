@@ -42,6 +42,14 @@ impl Units {
             Units::One(_) => None,
         }
     }
+
+    /// The table whose rows they are.
+    pub(crate) fn row(self) -> Option<&'static Table> {
+        match self {
+            Units::Rows(table) => Some(table),
+            Units::Values(..) | Units::One(_) => None,
+        }
+    }
 }
 
 /// What a unit owns: rows of the function's own table, and nodes, each

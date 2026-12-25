@@ -106,7 +106,10 @@ columns say where to go next.
 2. **Build**, function by function in order, a batch of units at a time.
    A batch's questions of one kind go out as one statement, and the units
    that are rows of a raw table are taken in the order that table is
-   stored, so a batch reads neighbouring rows. What a unit
+   stored, so a batch's own rows are read as one run of neighbours; a row
+   the run does not reach is looked up by its key. The next batch's rows
+   are read while this one is written, and the units of a batch are built
+   side by side. What a unit
    returns replaces what it owned, in the transaction that clears it from
    `organize_owed`. A changed helper row owes later units exactly as a raw one does.
 

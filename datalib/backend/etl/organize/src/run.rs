@@ -15,7 +15,7 @@ use datalib_sql::sql;
 use datalib_store_meta::step_of;
 
 use crate::emitted::{self, NODE};
-use crate::reader::{Answers, SUM};
+use crate::reader::{Answers, Taken, SUM};
 use crate::store::{self, Watch};
 use crate::table::Lacks;
 use crate::{Function, Source, Table, Units};
@@ -252,28 +252,11 @@ impl Run<'_> {
             .await?;
             observer.owed(owed as usize);
             let mut at_once = limits.units;
-            loop {
-                let left = limits.stop_after.map(|n| n.saturating_sub(report.units()));
-                if left == Some(0) {
-                    return Ok(false);
-                }
-                let take = left.map_or(at_once, |left| at_once.min(left));
-                let units: Vec<String> = sql!(
-                    "etl.organize.list_next_owed",
-                    "SELECT unit FROM organize_owed INDEXED BY organize_owed_in_turn \
-                      WHERE function = ? ORDER BY nth LIMIT ?"
-                )
-                .query_scalar()
-                .bind(f.name)
-                .bind(take as i64)
-                .fetch_all(&mut **lock.acquire().await?.conn())
-                .await?;
-                if units.is_empty() {
-                    break;
-                }
-                report.built[position].1 += units.len();
+            let mut next = self.take(answers, f, 0, at_once, report).await?;
+            while let Some((nth, units)) = next {
+                report.built[position].1 += units.units.len();
                 let mut batch = Batch {
-                    units: units.len(),
+                    units: units.units.len(),
                     ..Batch::default()
                 };
                 let before = answers.bytes;
@@ -286,8 +269,9 @@ impl Run<'_> {
                 } else if read < limits.bytes / 4 {
                     at_once = (at_once * 2).min(limits.units);
                 }
+                let ahead = self.take(answers, f, nth.1, at_once, report).await?;
                 let writing = Instant::now();
-                self.write(position, &mut built, &mut batch, report)
+                self.write(position, &mut built, nth, &mut batch, report)
                     .await
                     .with_context(|| format!("write what {} built", f.name))?;
                 if observer.batch(batch)? {
@@ -297,16 +281,56 @@ impl Run<'_> {
                     sealed?;
                 }
                 report.writing_ms += writing.elapsed().as_millis();
+                next = match ahead {
+                    Some(ahead) => Some(ahead),
+                    // What was written may have owed more of this one.
+                    None => self.take(answers, f, 0, at_once, report).await?,
+                };
+            }
+            if limits.stop_after.is_some_and(|n| report.units() >= n) {
+                return Ok(false);
             }
             earlier.extend(f.writes.map(|t| t.name));
         }
         Ok(true)
     }
 
+    /// The next units owed of `f` after the `after`th, at most `at_once` or
+    /// what the limits leave, with where in the queue they are.
+    async fn take(
+        &self,
+        answers: &mut Answers<'_>,
+        f: &Function,
+        after: i64,
+        at_once: usize,
+        report: &Report,
+    ) -> Result<Option<((i64, i64), Taken)>> {
+        let left = self.limits.stop_after;
+        let left = left.map_or(at_once, |n| n.saturating_sub(report.units()));
+        let owed: Vec<(i64, String)> = sql!(
+            "etl.organize.list_next_owed",
+            "SELECT nth, unit FROM organize_owed INDEXED BY organize_owed_in_turn \
+              WHERE function = ? AND nth > ? ORDER BY nth LIMIT ?"
+        )
+        .query_as()
+        .bind(f.name)
+        .bind(after)
+        .bind(at_once.min(left) as i64)
+        .fetch_all(&mut **self.store.write_lock().acquire().await?.conn())
+        .await?;
+        let (Some(first), Some(last)) = (owed.first(), owed.last()) else {
+            return Ok(None);
+        };
+        let nth = (first.0, last.0);
+        let units = owed.into_iter().map(|(_, unit)| unit).collect();
+        Ok(Some((nth, answers.take(f, units).await?)))
+    }
+
     async fn write(
         &self,
         position: usize,
         built: &mut [crate::reader::Built],
+        nth: (i64, i64),
         batch: &mut Batch,
         report: &mut Report,
     ) -> Result<()> {
@@ -319,7 +343,7 @@ impl Run<'_> {
         // One that asked for a node may have it now; those of this batch have
         // had their answer.
         store::owe_askers(conn, NODE, &settled.let_go).await?;
-        let wrote = store::write(conn, source, function, built).await?;
+        let wrote = store::write(conn, source, function, built, nth).await?;
         for (function, unit) in &settled.outranked {
             store::owe(conn, function, std::slice::from_ref(unit)).await?;
         }

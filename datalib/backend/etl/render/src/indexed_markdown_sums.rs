@@ -43,24 +43,29 @@ const ENDS: Sql = sql!(
         AND uuid NOT IN (SELECT uuid FROM problem_nodes) \
       GROUP BY document_uuid"
 );
+/// A name is looked up only where there is no handle to go by.
 const PEOPLE: Sql = sql!(
     "etl.render.sums.read_people",
     "SELECT DISTINCT n.document_uuid, n.author_handle, \
-            CASE WHEN s.author_named THEN n.author END, n.people \
+            CASE WHEN n.author_handle IS NULL AND n.author IS NOT NULL THEN \
+              (SELECT n.author FROM sections s INDEXED BY sections_by_node \
+                WHERE s.document_uuid = n.document_uuid AND s.uuid = n.uuid AND s.author_named) \
+            END, n.people \
        FROM datalib_nodes n INDEXED BY nodes_by_document \
-       LEFT JOIN sections s INDEXED BY sections_by_node \
-         ON s.document_uuid = n.document_uuid AND s.uuid = n.uuid \
       WHERE n.document_uuid IN (SELECT value FROM json_each(?)) \
         AND n.parent_uuid = n.document_uuid AND n.item_count IS NOT NULL"
 );
 /// As many messages as could fill a preview a letter at a time. A version
-/// of a conversation the account left is not how it starts.
+/// of a conversation the account left is not how it starts. An aside is no
+/// message, and is passed over here so that its node is never looked up: an
+/// agent's session is mostly those.
 const FIRST_WORDS: Sql = sql!(
     "etl.render.sums.read_first_words",
     "SELECT d.value, (SELECT group_concat(preview, ' ') FROM \
        (SELECT n.preview FROM sections s INDEXED BY sqlite_autoindex_sections_1 \
           JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = s.uuid \
          WHERE s.document_uuid = d.value AND n.parent_uuid = d.value \
+           AND NOT s.aside \
            AND n.item_count IS NOT NULL AND s.branch IS NULL AND n.preview <> '' \
          ORDER BY s.order_key LIMIT 121)) \
        FROM json_each(?) d"

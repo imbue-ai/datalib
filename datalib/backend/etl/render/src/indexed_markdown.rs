@@ -1167,11 +1167,30 @@ impl IndexedMarkdownStore {
                 found: Default::default(),
             }),
         };
+        store.hold_more_in_memory()?;
         store.empty_what_no_node_holds()?;
         store.drop_tables_of_earlier_builds()?;
         store.key_documents_of_an_earlier_build()?;
         store.name_edge_kinds()?;
         Ok(store)
+    }
+
+    /// Nodes are keyed by random ids, so each batch of them reads and
+    /// writes pages all over the file: with doltlite's own 64 MB, most are
+    /// read and checked again for every batch.
+    fn hold_more_in_memory(&self) -> Result<()> {
+        blocking(async {
+            let mut guard = self.write_lock.acquire().await?;
+            sql!(
+                "etl.render.store.set_cache_size",
+                "PRAGMA cache_size = -262144"
+            )
+            .query()
+            .execute(&mut **guard.conn())
+            .await
+            .context("set how much of the store is held in memory")
+        })?;
+        Ok(())
     }
 
     fn name_edge_kinds(&self) -> Result<()> {

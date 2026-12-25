@@ -57,18 +57,6 @@ pub struct Record<'a> {
 }
 
 impl<'a> Record<'a> {
-    /// Each tool call it makes that a result can name: which block it is,
-    /// its id and its node.
-    pub fn calls(&self) -> impl Iterator<Item = (usize, &'a str, Identity)> + '_ {
-        let calls = blocks_of(self.raw).iter().enumerate();
-        calls
-            .filter(|(_, b)| is_a(b, "tool_use"))
-            .filter_map(|(n, b)| {
-                let call = str_of(b, "id")?;
-                Some((n, call, self.call_id(n, call)))
-            })
-    }
-
     /// The ids of the calls it holds the results of.
     pub fn answers(&self) -> impl Iterator<Item = &'a str> {
         let results = blocks_of(self.raw).iter();
@@ -248,9 +236,13 @@ impl<'a> Record<'a> {
     }
 }
 
-/// The name of the tool that block `n` of the record calls.
-pub fn tool_named(raw: &Value, n: usize) -> Option<&str> {
-    str_of(blocks_of(raw).get(n)?, "name")
+/// Each tool call a record makes that a result can name: which block it is,
+/// its id and the tool's name.
+pub fn calls(raw: &Value) -> impl Iterator<Item = (usize, &str, Option<&str>)> {
+    let calls = blocks_of(raw).iter().enumerate();
+    calls
+        .filter(|(_, b)| is_a(b, "tool_use"))
+        .filter_map(|(n, b)| Some((n, str_of(b, "id")?, str_of(b, "name"))))
 }
 
 fn is_a(block: &Value, kind: &str) -> bool {

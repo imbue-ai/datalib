@@ -450,7 +450,7 @@ pub(crate) async fn owe_everything(
 }
 
 /// The columns `table` is stored in the order of.
-async fn key_of(conn: &mut SqliteConnection, table: &str) -> Result<String> {
+pub(crate) async fn key_of(conn: &mut SqliteConnection, table: &str) -> Result<String> {
     let columns: Vec<String> = sql!(
         "etl.organize.list_key_columns",
         "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk"
@@ -553,12 +553,15 @@ async fn held(
 /// Replace all that `built`'s units own by what they came to, record what
 /// they read, and owe whoever read a row that moved. A unit that failed
 /// keeps the rows it had, and is owed again only when something it read
-/// changes: it is a pure function, so asking again would fail again.
+/// changes: it is a pure function, so asking again would fail again. They
+/// are all that `name` is owed from `first` to `last`: what is owed anew is
+/// put after everything there is.
 pub(crate) async fn write(
     conn: &mut SqliteConnection,
     source: &dyn Source,
     function: &Function,
     built: &[Built],
+    (first, last): (i64, i64),
 ) -> Result<Wrote> {
     let name = function.name;
     let mut wrote = Wrote::default();
@@ -615,12 +618,13 @@ pub(crate) async fn write(
     wrote.problems_in = write_problems(conn, name, built, &bound).await?;
     sql!(
         "etl.organize.clear_owed",
-        "DELETE FROM organize_owed INDEXED BY organize_owed_by_unit \
-         WHERE function = ? AND unit IN (SELECT value FROM json_each(?))"
+        "DELETE FROM organize_owed INDEXED BY organize_owed_in_turn \
+          WHERE nth BETWEEN ? AND ? AND function = ?"
     )
     .query()
+    .bind(first)
+    .bind(last)
     .bind(name)
-    .bind(&bound)
     .execute(conn)
     .await?;
     Ok(wrote)
@@ -833,7 +837,7 @@ async fn write_reads(
     units: &[&str],
     reads: &BTreeSet<(&str, &Read)>,
 ) -> Result<()> {
-    let had: HashSet<(String, String, String, String)> = sql!(
+    let had: Vec<(String, String, String, String)> = sql!(
         "etl.organize.read_units_reads",
         "SELECT unit, table_name, column_name, value FROM organize_reads \
           WHERE function = ?1 AND unit IN (SELECT value FROM json_each(?2))"
@@ -842,23 +846,14 @@ async fn write_reads(
     .bind(function)
     .bind(serde_json::to_string(units)?)
     .fetch_all(&mut *conn)
-    .await?
-    .into_iter()
-    .collect();
-    let now: HashSet<(String, String, String, String)> = reads
-        .iter()
-        .map(|(unit, r)| {
-            (
-                unit.to_string(),
-                r.table.to_string(),
-                r.column.to_string(),
-                r.value.clone(),
-            )
-        })
-        .collect();
-    let gone: Vec<_> = had.difference(&now).collect();
-    let mut added: Vec<_> = now.difference(&had).collect();
-    added.sort();
+    .await?;
+    let had = had.iter().map(|(u, t, c, v)| (&**u, &**t, &**c, &**v));
+    let had: HashSet<(&str, &str, &str, &str)> = had.collect();
+    let now = reads.iter();
+    let now = now.map(|(unit, r)| (*unit, r.table, r.column, r.value.as_str()));
+    let now: BTreeSet<(&str, &str, &str, &str)> = now.collect();
+    let gone: Vec<_> = had.iter().filter(|r| !now.contains(*r)).collect();
+    let added: Vec<_> = now.iter().filter(|r| !had.contains(*r)).collect();
     for chunk in gone.chunks(CHUNK) {
         sql!(
             "etl.organize.delete_reads",

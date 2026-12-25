@@ -41,6 +41,7 @@ rust_library(
         "@datalib_crates//:futures",
         "@datalib_crates//:jiff",
         "@datalib_crates//:pulldown-cmark",
+        "@datalib_crates//:rayon",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:similar",

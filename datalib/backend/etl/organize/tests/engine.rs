@@ -129,6 +129,10 @@ impl Source for Enterprise {
                 let whole = read.get(&CHATS, "c1").await?.expect("the chat");
                 let made = read.once(&whole, || {
                     MADE.fetch_add(1, Ordering::Relaxed);
+                    if whole.get("kind") == Some("torn") {
+                        let torn = Problem::record(Reason::UncoveredType, "torn");
+                        read.report_row(&CHATS, "c1", Severity::Warning, torn);
+                    }
                     whole.get("name").unwrap_or_default().to_string()
                 });
                 Ok(Output::nodes([place(&format!("part:{unit}"), &made)]))
@@ -1454,7 +1458,7 @@ async fn rows_that_share_a_key_and_a_column_some_stores_lack_are_read() {
 static LOG: Table = Table {
     name: "log",
     key: "id",
-    columns: &[],
+    columns: &[text("says")],
 };
 
 struct Log;
@@ -1476,7 +1480,9 @@ impl Source for Log {
     }
     async fn build(&self, _: &str, unit: &str, read: &Reader) -> Result<Output> {
         let entry = read.get(&LOG, unit).await?;
-        Ok(Output::nodes(entry.map(|e| place(e.key(), "Entry"))))
+        Ok(Output::nodes(
+            entry.map(|e| place(e.key(), e.get("says").unwrap_or("Entry"))),
+        ))
     }
 }
 
@@ -1488,8 +1494,8 @@ async fn rows_are_built_in_the_order_they_are_stored() {
     let world = World::new().await;
     let at = world
         .commit(&[
-            "CREATE TABLE log (id TEXT NOT NULL UNIQUE, day INTEGER, PRIMARY KEY (day, id))",
-            "INSERT INTO log VALUES ('a', 4), ('b', 2), ('c', 3), ('d', 1)",
+            "CREATE TABLE log (id TEXT NOT NULL UNIQUE, day INTEGER, says TEXT, PRIMARY KEY (day, id))",
+            "INSERT INTO log (id, day) VALUES ('a', 4), ('b', 2), ('c', 3), ('d', 1)",
         ])
         .await;
     let two = Limits {
@@ -1501,6 +1507,32 @@ async fn rows_are_built_in_the_order_they_are_stored() {
     assert_eq!(world.nodes().await, ["b", "d"]);
     world.to(&Log, &at, small()).await;
     assert_eq!(world.nodes().await, ["a", "b", "c", "d"]);
+}
+
+/// A batch reads the run of rows it is, and looks for those of its units
+/// that the run does not reach, where others lie between them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_need_not_be_neighbours() {
+    let world = World::new().await;
+    let at = world
+        .commit(&[
+            "CREATE TABLE log (id TEXT NOT NULL UNIQUE, day INTEGER, says TEXT, PRIMARY KEY (day, id))",
+            "WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i + 1 FROM n WHERE i < 59) \
+             INSERT INTO log SELECT 'e' || i, i % 7, 'Aye' FROM n",
+        ])
+        .await;
+    let all = world.to(&Log, &at, small()).await;
+    assert_eq!((all.units(), world.nodes().await.len()), (50, 50));
+    let at = world
+        .commit(&[
+            "UPDATE log SET says = 'Belay that' WHERE id IN ('e10', 'e31', 'e52', 'e59')",
+            "DELETE FROM log WHERE id IN ('e11', 'e45')",
+        ])
+        .await;
+    let some = world.to(&Log, &at, Limits::default()).await;
+    assert_eq!((some.units(), world.nodes().await.len()), (6, 48));
+    let said = "SELECT count(*) FROM datalib_nodes WHERE name = 'Belay that'";
+    assert_eq!(world.rows(said).await, [["4"]]);
 }
 
 /// A node may pass from one unit to another in one change, whichever is
@@ -1640,7 +1672,8 @@ async fn a_store_says_where_each_node_came_from() {
 
 /// Many units may each take a part of one row, as each changed occurrence
 /// does of its series' iCalendar object: it is taken apart once for them
-/// all, and again when it changes.
+/// all, and again when it changes. What is wrong with it each of them has
+/// found, so that it stands until the last of them is rid of it.
 #[tokio::test(flavor = "multi_thread")]
 async fn units_that_share_a_row_take_it_apart_once() {
     let w = World::new().await;
@@ -1656,12 +1689,15 @@ async fn units_that_share_a_row_take_it_apart_once() {
     for (made, name, change) in [
         (1, "Bridge", statements),
         (2, "Ops", vec!["UPDATE chats SET name = 'Ops'"]),
+        (3, "Ops", vec!["UPDATE chats SET kind = 'torn'"]),
     ] {
         let at = w.commit(&change).await;
         let report = w.to(&parts, &at, Limits::default()).await;
         assert_eq!(report.units(), 20);
         assert_eq!(MADE.load(Ordering::Relaxed), made);
-        let named = "SELECT name, COUNT(*) FROM datalib_nodes GROUP BY name";
+        let named = "SELECT name, COUNT(*) FROM datalib_nodes WHERE kind = 'Test' GROUP BY name";
         assert_eq!(w.rows(named).await, [[name, "20"]]);
     }
+    let finders = "SELECT COUNT(DISTINCT unit) FROM organize_problems";
+    assert_eq!(w.rows(finders).await, [["20"]]);
 }
