@@ -291,10 +291,7 @@ fn is_reduced(_src: &mut Src, endian: Endian, entries: &[Entry]) -> Result<bool>
             return Ok(true);
         }
     }
-    if scalar(entries, TAG_SUBFILE_TYPE, endian) == Some(2) {
-        return Ok(true);
-    }
-    Ok(false)
+    Ok(scalar(entries, TAG_SUBFILE_TYPE, endian) == Some(2))
 }
 
 fn image_ranges(src: &mut Src, endian: Endian, entries: &[Entry]) -> Result<Vec<Range>> {
