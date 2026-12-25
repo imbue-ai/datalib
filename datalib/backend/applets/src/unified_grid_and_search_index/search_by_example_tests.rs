@@ -10,7 +10,6 @@ use std::path::Path;
 
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl::blob_cas::BlobBundle;
-use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::{
     AuthorKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedReaction, Recipient,
@@ -20,7 +19,7 @@ use datalib_etl_chat_common::whole::{made_up, WholeChat};
 use datalib_etl_chat_common::{RecordStampPrecision, RenderProfile};
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_render::grid_index::{
-    apply_nodes, apply_one, open_index, RenderedDocument, RenderedNode, WriteLock,
+    apply_nodes, apply_one, open_index, RenderedDocument, WriteLock,
 };
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_handle::Handle;
@@ -220,14 +219,17 @@ fn card(uuid: &str, kind: ContactKind, name: &str, addresses: &[&str]) -> Contac
         differs_in: Vec::new(),
         contact,
         doc_uuid: uuid.into(),
-        group_label: "Address Book".into(),
         address_book: None,
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     }
+}
+
+fn card_page(profile: &ContactRenderProfile, doc: &ContactDoc) -> RenderedDocument {
+    let node = datalib_etl_contact_common::card(profile, doc, "contacts").unwrap();
+    RenderedDocument::of_parts(&doc.doc_uuid, [node]).unwrap()
 }
 
 /// Picard's card, with two addresses and filed in the group "Senior
@@ -284,7 +286,9 @@ async fn index(root: &Path, docs: &[RenderedDocument]) {
         .await
         .unwrap();
     let lock = WriteLock::for_index(pool.clone());
-    let mailbox = RenderedNode::new(mailbox(), Provider::Email, "Email", "accounts", 1);
+    let mailbox =
+        datalib_etl_render::node_parts::NodeParts::place(&mailbox(), Provider::Email, "Email")
+            .unwrap();
     apply_nodes(&lock, &[mailbox]).await.unwrap();
     for md in docs {
         apply_one(&lock, md).await.unwrap();
@@ -328,11 +332,6 @@ fn cast_documents() -> Vec<RenderedDocument> {
         "messages",
         &[picard_text()],
     ));
-    let progress = Progress::noop();
-    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
-        docs.push(md);
-        Ok(())
-    };
     // The real contacts source renders a person and a group under two
     // profiles that differ only in the kind.
     for (kind, doc) in ["Contact", "Contact Group"].into_iter().zip(cards()) {
@@ -343,8 +342,7 @@ fn cast_documents() -> Vec<RenderedDocument> {
             contact_entity_kind: "contact",
             render_version: 1,
         };
-        datalib_etl_contact_common::render_all(&profile, &[doc], "contacts", &progress, &mut keep)
-            .unwrap();
+        docs.push(card_page(&profile, &doc));
     }
 
     docs
@@ -800,11 +798,6 @@ fn one_number_in_every_source() -> Vec<RenderedDocument> {
         &[chat("whatsapp-thread", "Jean-Luc Picard", to_him)],
     ));
 
-    let progress = Progress::noop();
-    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
-        docs.push(md);
-        Ok(())
-    };
     let mut full = card("his-card", ContactKind::Person, "Jean-Luc Picard", &[]);
     full.contact.handles = vec![ContactHandle::phone(None, "tel:+1-202-555-0101;ext=1")];
     let mut home = card("home-card", ContactKind::Person, "Uncle Jean-Luc", &[]);
@@ -816,14 +809,7 @@ fn one_number_in_every_source() -> Vec<RenderedDocument> {
         contact_entity_kind: "contact",
         render_version: 1,
     };
-    datalib_etl_contact_common::render_all(
-        &profile,
-        &[full, home],
-        "contacts",
-        &progress,
-        &mut keep,
-    )
-    .unwrap();
+    docs.extend([full, home].map(|doc| card_page(&profile, &doc)));
     docs
 }
 

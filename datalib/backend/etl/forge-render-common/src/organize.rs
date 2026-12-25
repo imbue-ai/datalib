@@ -11,6 +11,7 @@ use datalib_etl_forge_ingest_common::split_item_key;
 use datalib_etl_organize::{
     json, text, Function, NodeParts, Output, Reader, Row, Source, Table, Units,
 };
+use datalib_etl_render::problem::NodeName;
 use datalib_id::{edge_id, Identity};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::edges::{EdgeKind, EdgeRow};
@@ -143,6 +144,20 @@ impl Source for Forge {
             "account" => self.account(read).await,
             other => anyhow::bail!("no function {other}"),
         }
+    }
+    /// The change request a record is, or is a file of: a file's key names
+    /// its owner before the last `#`.
+    fn nodes_of_record(&self, table: &str, record: &str) -> Vec<NodeName> {
+        let files = [self.profile.attachments, self.profile.remote_media];
+        let unit = if table == self.profile.change_requests.name {
+            Some(record)
+        } else if files.contains(&table) {
+            record.rsplit_once('#').map(|(owner, _)| owner)
+        } else {
+            None
+        };
+        let made = unit.map(|unit| NodeName::MadeFor("change_request", unit.to_string()));
+        made.into_iter().collect()
     }
 }
 

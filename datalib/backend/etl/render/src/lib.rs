@@ -1,6 +1,5 @@
 //! The render half of the ETL framework: the per-source render store,
-//! the document-index load, and the run context a render processor is
-//! handed.
+//! the document-index load, and what a node is built from.
 //!
 //! It sits above [`datalib_etl`] rather than inside it because this is
 //! the only side that knows `datalib_schema` — the `datalib_nodes` /
@@ -12,14 +11,12 @@ pub mod blocks;
 mod card_names;
 pub mod diff;
 mod document_key;
-pub mod emitted_page;
 pub mod event;
 pub mod folders;
 pub mod front_matter;
 pub mod grid_index;
 pub mod html;
 pub mod indexed_markdown;
-pub mod inputs;
 pub mod item;
 pub mod kinds;
 pub mod layout;
@@ -28,11 +25,9 @@ mod names;
 pub mod node_parts;
 pub mod not_read;
 pub mod order_key;
-pub mod pages;
 pub mod parts;
 pub mod photo;
 pub mod problem;
-pub mod processor;
 pub mod search_terms;
 pub mod section;
 pub mod sources;

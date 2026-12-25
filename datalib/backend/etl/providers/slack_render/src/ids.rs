@@ -1,7 +1,7 @@
-//! Slack entity ids, and the `ts` parsing they share with the render.
+//! Slack entity ids, and the `ts` reading they share with the render.
 
 use datalib_id::{composite_key, IdNamespace, Identity, Minter};
-use datalib_time::{IsoOffsetTimestamp, RecordStampPrecision};
+use datalib_time::RecordStampPrecision;
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::Slack;
 pub const STAMP_PRECISION: RecordStampPrecision = RecordStampPrecision::Seconds;
@@ -15,7 +15,9 @@ pub const KIND_REACTION: &str = "reaction";
 pub const KIND_PEOPLE: &str = "people";
 pub const KIND_USER: &str = "user";
 
-/// A `ts` as microseconds since the epoch, so two of them order exactly.
+/// A Slack `ts` (`"1728499573.123456"`, unix seconds with a fraction) as
+/// microseconds since the epoch, so two of them order exactly. `None` for
+/// a shape we do not recognize; the caller records that.
 pub fn ts_micros(ts: &str) -> Option<i64> {
     let (secs, frac) = ts.split_once('.').unwrap_or((ts, ""));
     let secs: i64 = secs.parse().ok()?;
@@ -23,33 +25,8 @@ pub fn ts_micros(ts: &str) -> Option<i64> {
     secs.checked_mul(1_000_000)?.checked_add(micros)
 }
 
-/// Parse a Slack `ts` — unix seconds with a fractional part, always UTC
-/// (`"1728499573.123456"`) — into an offsetted instant. `None` on a
-/// shape we do not recognize; the message's caller records that.
-pub fn parse_slack_ts(ts: &str) -> Option<IsoOffsetTimestamp> {
-    let (secs_str, frac_str) = ts.split_once('.').unwrap_or((ts, ""));
-    let secs: i64 = secs_str.parse().ok()?;
-    let micros: i64 = if frac_str.is_empty() {
-        0
-    } else {
-        let mut frac = frac_str.to_string();
-        if frac.len() < 6 {
-            frac.push_str(&"0".repeat(6 - frac.len()));
-        } else {
-            frac.truncate(6);
-        }
-        frac.parse().ok()?
-    };
-    let base = IsoOffsetTimestamp::from_unix_millis(secs.checked_mul(1000)?)?;
-    Some(base.bump_micros(micros))
-}
-
-pub fn ts_to_iso(ts: &str) -> Option<String> {
-    parse_slack_ts(ts).map(|t| t.to_rfc3339_micros())
-}
-
 pub fn ts_to_ms(ts: &str) -> Option<i64> {
-    parse_slack_ts(ts).map(|t| t.to_unix_millis())
+    ts_micros(ts).map(|micros| micros.div_euclid(1000))
 }
 
 /// A message's `ts` is its time as well as its key, so the stamp in a

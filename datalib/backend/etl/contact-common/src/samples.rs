@@ -1,5 +1,5 @@
 //! A small corpus of contacts that between them hit every layout
-//! `render::render_markdown` can produce, plus [`write_samples`] to put
+//! `render::card` can produce, plus [`write_samples`] to put
 //! the rendered `.md` on disk.
 //!
 //! It exists so a contact's page can be *looked at*: `bazel run
@@ -11,11 +11,11 @@ use std::path::Path;
 
 use anyhow::Result;
 use datalib_contact_schema::{ContactHandle, ContactKind, Detail, NormalizedContact, Photo};
-use datalib_etl::progress::Progress;
+use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 
-use crate::render::{render_all, ContactRenderProfile};
+use crate::render::{card, ContactRenderProfile};
 use crate::types::ContactDoc;
 
 pub fn sample_profile() -> ContactRenderProfile {
@@ -38,17 +38,15 @@ fn avatar(initials: &str) -> Photo {
     }
 }
 
-fn doc(n: u8, contact: NormalizedContact, group_label: &str) -> ContactDoc {
+fn doc(n: u8, contact: NormalizedContact) -> ContactDoc {
     ContactDoc {
         differs_in: Vec::new(),
         contact,
         doc_uuid: format!("00000000-0000-4000-8000-0000000000{n:02}"),
-        group_label: group_label.to_string(),
         address_book: None,
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     }
 }
@@ -74,7 +72,7 @@ fn everything() -> ContactDoc {
     ];
     c.note = Some("Make it so.\nPrefers Earl Grey, hot.".into());
     c.photo = Some(avatar("JP"));
-    doc(1, c, "Bridge")
+    doc(1, c)
 }
 
 /// The least a card can be and still be a chip: a name and one address.
@@ -82,7 +80,7 @@ fn minimal() -> ContactDoc {
     let mut c = NormalizedContact::new("samples", "riker", ContactKind::Person);
     c.names = vec!["William T. Riker".into()];
     c.handles = vec![ContactHandle::email(None, "riker@enterprise.starfleet")];
-    doc(2, c, "Bridge")
+    doc(2, c)
 }
 
 /// No address and no full number, so no handle: the heading is the name
@@ -92,7 +90,7 @@ fn no_handle() -> ContactDoc {
     c.names = vec!["Q".into()];
     c.handles = vec![ContactHandle::phone(None, "555-0199")];
     c.note = Some("Omnipotent. Do not answer.".into());
-    doc(3, c, "Bridge")
+    doc(3, c)
 }
 
 /// A group: its members listed as chips, one of them with no handle.
@@ -104,7 +102,7 @@ fn group() -> ContactDoc {
         "William T. Riker".into(),
         "Data".into(),
     ];
-    let mut d = doc(4, c, "Bridge");
+    let mut d = doc(4, c);
     d.member_handles = vec![
         Handle::email("picard@enterprise.starfleet"),
         Handle::email("riker@enterprise.starfleet"),
@@ -129,7 +127,7 @@ fn linkedin_style() -> ContactDoc {
     c.photo = Some(Photo::Url(
         "https://media.example.invalid/geordi.jpg".into(),
     ));
-    doc(5, c, "LinkedIn Connections")
+    doc(5, c)
 }
 
 /// Every plain field holding markup, which has to read as typed.
@@ -145,7 +143,7 @@ fn hostile() -> ContactDoc {
     )];
     c.details = vec![Detail::new(MARKUP, MARKUP)];
     c.note = Some("# not a heading\n\n| not a cell |".into());
-    doc(6, c, "Bridge")
+    doc(6, c)
 }
 
 pub fn sample_contacts() -> Vec<ContactDoc> {
@@ -162,20 +160,14 @@ pub fn sample_contacts() -> Vec<ContactDoc> {
 /// Render every sample, write each as `<id>.md` into `out_dir`, and
 /// return the paths in corpus order.
 pub fn write_samples(out_dir: &Path) -> Result<Vec<String>> {
-    let mut paths = Vec::new();
-    render_all(
-        &sample_profile(),
-        &sample_contacts(),
-        "samples",
-        &Progress::default(),
-        &mut |doc| {
-            let path = out_dir.join(format!("{}.md", doc.document_uuid));
-            std::fs::write(&path, doc.markdown())?;
-            paths.push(path.display().to_string());
-            Ok(())
-        },
-    )?;
-    Ok(paths)
+    let write = |doc: &ContactDoc| {
+        let node = card(&sample_profile(), doc, "samples")?;
+        let page = RenderedDocument::of_parts(&doc.doc_uuid, [node])?;
+        let path = out_dir.join(format!("{}.md", doc.doc_uuid));
+        std::fs::write(&path, page.markdown())?;
+        Ok(path.display().to_string())
+    };
+    sample_contacts().iter().map(write).collect()
 }
 
 #[cfg(test)]

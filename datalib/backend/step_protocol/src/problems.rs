@@ -63,9 +63,6 @@ crate::closed_set! {
         /// gives takes its place, or an id a record gives itself that
         /// another record already has.
         Ignored = "ignored",
-        /// A unit a render looked at produced no document, though its rows
-        /// are still upstream; an earlier document is kept.
-        NoDocument = "no_document",
         /// A configured entry upstream has sent nothing new for a while,
         /// such as a sensor out of battery.
         Silent = "silent",

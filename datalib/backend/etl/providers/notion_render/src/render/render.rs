@@ -57,16 +57,9 @@ pub(super) fn part(
     row: DatalibNodeBuilder,
     section: Option<Section>,
 ) -> Result<NodeParts> {
-    let mut problems = Vec::new();
-    let row = row.build_or_record(source_id, document, &mut problems);
-    let row = row.with_context(|| format!("a node of {document}: {problems:?}"))?;
     Ok(NodeParts {
         section,
-        problems,
-        ..NodeParts::of(DatalibNode {
-            source_id: Some(source_id.to_string()),
-            ..row
-        })
+        ..NodeParts::built(row, source_id, document)?
     })
 }
 

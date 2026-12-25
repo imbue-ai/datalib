@@ -28,7 +28,7 @@
   },
   "apple_photos": {
     "schema_hash": "ab4780dc31cde132c028cc019752a6ab1daaaca5504874bda79fdfeebac2d3c0",
-    "schema_version": 1,
+    "schema_version": 2,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
@@ -617,7 +617,7 @@
   },
   "lightroom": {
     "schema_hash": "ab4780dc31cde132c028cc019752a6ab1daaaca5504874bda79fdfeebac2d3c0",
-    "schema_version": 1,
+    "schema_version": 2,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
@@ -728,8 +728,8 @@
     ]
   },
   "notion": {
-    "schema_hash": "f1a33e5f5e663ba34cfe8092abd67160d8ea14305b7cbcd10350dd4b6d175864",
-    "schema_version": 7,
+    "schema_hash": "121c766fbb1e4e560618f7eaef0c9d994060d9031e50155c809cbdc812298eec",
+    "schema_version": 8,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE account( id TEXT PRIMARY KEY, payload BLOB NULL)",
@@ -738,6 +738,7 @@
       "CREATE TABLE comment_anchors_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE comments( id TEXT PRIMARY KEY, discussion_id TEXT NULL, parent_type TEXT NULL, parent_id TEXT NULL, page_id TEXT NULL, created_time TEXT NULL, last_edited_time TEXT NULL, payload BLOB NULL)",
       "CREATE TABLE comments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX comments_discussion ON comments(discussion_id)",
       "CREATE INDEX comments_page ON comments(page_id)",
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
       "CREATE TABLE listed_pages(id TEXT PRIMARY KEY, version TEXT NULL)",
@@ -777,6 +778,20 @@
       "CREATE TABLE pdf_paths_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE pdf_scan_meta( id TEXT PRIMARY KEY, root TEXT NOT NULL)",
       "CREATE TABLE pdf_scan_meta_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
+      "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
+      "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
+    ]
+  },
+  "perseus": {
+    "schema_hash": "41054c9acdc97ca7b6c32c820d080a3e744eea6fb7dc1674af30785ab4d45091",
+    "schema_version": 0,
+    "shared_schema_version": 7,
+    "sql": [
+      "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
+      "CREATE TABLE perseus_files( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE INDEX perseus_files_by_name ON perseus_files(name, blake3)",
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",

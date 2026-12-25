@@ -27,13 +27,6 @@ fn document(source_id: &str) -> DataNodeRow {
         .upstream(id.entity_kind, id.natural_key, None)
 }
 
-fn of(source_id: &str, row: DatalibNode) -> NodeParts {
-    NodeParts::of(DatalibNode {
-        source_id: Some(source_id.to_string()),
-        ..row
-    })
-}
-
 /// The skill in the row `id`, among the others by its name.
 pub fn skill(source_id: &str, id: &str, name: &str) -> Result<NodeParts> {
     let document = document(source_id);
@@ -52,11 +45,10 @@ pub fn skill(source_id: &str, id: &str, name: &str) -> Result<NodeParts> {
         .upstream_id(Some(id.natural_key))
         .upstream_entity_kind(Some(id.entity_kind.to_string()))
         .document_uuid(Some(document.uuid.clone()))
-        .lineage(&Lineage::top().below(&document))
-        .build()?;
+        .lineage(&Lineage::top().below(&document));
     Ok(NodeParts {
         section: Some(Section::in_box(&id.uuid, class, says).at(order)),
-        ..of(source_id, row)
+        ..NodeParts::built(row, source_id, &document.uuid)?
     })
 }
 
@@ -83,15 +75,14 @@ pub fn skills(source_id: &str, sum: DocumentSum) -> Result<NodeParts> {
         .is_document(true)
         .item_count(Some(sum.item_count))
         .words(sum.words)
-        .document_uuid(Some(uuid.to_string()))
-        .build()?;
+        .document_uuid(Some(uuid.to_string()));
     Ok(NodeParts {
         section: Some(Section::says(Some(uuid), vec![title.block()]).at(first)),
         document: Some(DocumentFacts {
             front,
             ..DocumentFacts::default()
         }),
-        ..of(source_id, row)
+        ..NodeParts::built(row, source_id, uuid)?
     })
 }
 

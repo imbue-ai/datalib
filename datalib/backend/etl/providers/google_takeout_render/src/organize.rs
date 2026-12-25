@@ -14,7 +14,7 @@ use datalib_etl_google_takeout::ingest::schema_raw::{
 };
 use datalib_etl_organize::{text, Function, NodeParts, Output, Reader, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_id::Identity;
 use datalib_schema::problems::{ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
@@ -448,7 +448,6 @@ impl Takeout {
             source_id: &self.source_id,
             provider: Provider::GoogleTakeout,
             source_label: product,
-            render_version: RENDER_VERSION,
         }
     }
 

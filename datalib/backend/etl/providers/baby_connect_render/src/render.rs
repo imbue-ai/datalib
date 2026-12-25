@@ -148,10 +148,7 @@ impl Account {
             .document_uuid(Some(self.kid_uuid(kid)));
         Ok(NodeParts {
             section: Some(says.at(order)),
-            ..NodeParts::of(DatalibNode {
-                source_id: Some(self.source_id.clone()),
-                ..rest(row).build()?
-            })
+            ..NodeParts::built(rest(row), &self.source_id, &self.kid_uuid(kid))?
         })
     }
 

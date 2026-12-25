@@ -60,15 +60,14 @@ pub fn command(function: Function, group_type: Option<&str>, source_type: Option
     out
 }
 
-/// The `reads` a step of `function` under a group of `group_type` writes;
+/// The `reads` a step of `function` writes;
 /// `None` for an ingest, which reads nothing. Written even while a fan-in's
 /// `inputs` are empty, so the step reads as it should once a source is
 /// added.
-pub fn reads(function: Function, group_type: Option<&str>) -> Option<&'static str> {
+pub fn reads(function: Function) -> Option<&'static str> {
     match function {
         Function::Ingest => None,
         Function::Embed | Function::EmbedImages | Function::EmbeddingMap => Some("files"),
-        Function::RenderMarkdown if group_type == Some("perseus") => Some("files"),
         _ => Some("pinned"),
     }
 }
@@ -115,7 +114,7 @@ pub fn entry(group: &str, function: Function, group_type: Option<&str>, inputs: 
         let quoted: Vec<String> = inputs.iter().map(|i| format!("\"{i}\"")).collect();
         out.push_str(&format!("inputs = [{}]\n", quoted.join(", ")));
     }
-    if let Some(r) = reads(function, group_type) {
+    if let Some(r) = reads(function) {
         out.push_str(&format!("reads = \"{r}\"\n"));
     }
     if let Some(l) = lock(function, group_type) {

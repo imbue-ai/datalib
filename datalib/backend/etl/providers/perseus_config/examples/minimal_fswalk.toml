@@ -18,4 +18,4 @@ id = "perseus/render_markdown"
 command = "datalib-step run render_markdown perseus"
 network = "any"
 inputs = ["perseus/ingest"]
-reads = "files"
+reads = "pinned"

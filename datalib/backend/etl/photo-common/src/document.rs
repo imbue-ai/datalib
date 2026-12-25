@@ -2,7 +2,7 @@
 //! a diff of two renders compares, and what it is filed under. Pure; a
 //! source builds the [`PhotoDoc`].
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use datalib_etl_organize::NodeParts;
 use datalib_etl_render::blocks::{self, name, text, Block, Inline};
 use datalib_etl_render::front_matter::Front;
@@ -13,7 +13,6 @@ use datalib_photo_schema::{MediaKind, NormalizedPhoto, OffsetFrom, Person};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::ProblemRow;
 use datalib_schema::row_people::{PersonRole, RowPerson};
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
@@ -44,10 +43,9 @@ impl PhotoSource {
     pub fn photo(&self, mut doc: PhotoDoc) -> Result<NodeParts> {
         doc.photo.albums = doc.albums.iter().map(|a| a.join(PATH_SEPARATOR)).collect();
         let photo = &doc.photo;
-        let mut problems = Vec::new();
-        let row = datalib_node(self, &doc, &mut problems).context("a photo makes no row")?;
+        let mut own = datalib_node(self, &doc)?;
         if photo.offset_from == Some(OffsetFrom::AssumedUtc) {
-            problems.push(crate::problems::assumed_utc(
+            own.problems.push(crate::problems::assumed_utc(
                 &photo.source_id,
                 &photo.uuid,
                 self.no_time_zone,
@@ -59,13 +57,12 @@ impl PhotoSource {
         Ok(NodeParts {
             section: Some(section.at(OrderKey::position(0))),
             filings: filings.collect(),
-            problems,
             document: Some(DocumentFacts {
                 front: front(self, &doc),
                 photos: vec![doc.photo],
                 ..DocumentFacts::default()
             }),
-            ..NodeParts::of(row)
+            ..own
         })
     }
 }
@@ -90,11 +87,7 @@ fn subject(photo: &NormalizedPhoto) -> String {
         .unwrap_or_else(|| photo.file_name.clone())
 }
 
-fn datalib_node(
-    source: &PhotoSource,
-    doc: &PhotoDoc,
-    problems: &mut Vec<ProblemRow>,
-) -> Option<DatalibNode> {
+fn datalib_node(source: &PhotoSource, doc: &PhotoDoc) -> Result<NodeParts> {
     let photo = &doc.photo;
     let kind = match photo.kind {
         MediaKind::Photo => crate::kinds::PHOTO,
@@ -104,7 +97,7 @@ fn datalib_node(
         .named(subject(photo))
         .upstream(source.photo, &doc.upstream_id, None)
         .under(&inside(&doc.within));
-    let mut row = DatalibNode::builder()
+    let row = DatalibNode::builder()
         .node(&node)
         .provider(source.provider)
         .source_label(source.label)
@@ -118,12 +111,11 @@ fn datalib_node(
         .words(photo.caption.clone().unwrap_or_default())
         .document_uuid(Some(photo.uuid.clone()))
         .image(Some(datalib_uri::Name::photo(&photo.uuid).write()))
-        .geo(photo.geo.map(|g| (g.latitude, g.longitude)))
-        .build_or_record(&photo.source_id, &photo.uuid, problems)?;
-    row.source_id = Some(photo.source_id.clone());
-    row.set_supplied_terms(terms(doc));
-    row.set_people(photo.people.iter().filter_map(pictured));
-    Some(row)
+        .geo(photo.geo.map(|g| (g.latitude, g.longitude)));
+    let mut own = NodeParts::built(row, &photo.source_id, &photo.uuid)?;
+    own.row.set_supplied_terms(terms(doc));
+    own.row.set_people(photo.people.iter().filter_map(pictured));
+    Ok(own)
 }
 
 /// Someone in a photo as its row names them, who `pictured:` and `with:`

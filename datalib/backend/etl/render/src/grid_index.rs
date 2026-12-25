@@ -34,7 +34,6 @@ use datalib_schema::data_nodes::{
 use datalib_schema::datalib_nodes::{
     DatalibNode, DDL as DATALIB_NODES_DDL, INDEXES as DATALIB_NODES_INDEXES,
 };
-use datalib_schema::diff_status::DiffStatus;
 use datalib_schema::edges::{EdgeKind, EdgeRow, DDL as EDGES_DDL, EDGE_KINDS_DDL};
 use datalib_schema::node_filings::{FilingRow, DDL as FILINGS_DDL};
 use datalib_schema::problems::{ProblemRow, Severity};
@@ -1469,18 +1468,14 @@ pub async fn version(pool: &SqlitePool) -> Result<Option<String>> {
 /// once: every document's version then differs from its store's.
 pub const RENDERER_VERSION: &str = "rust-v3";
 
-/// One document as handed from render to the render store and the index.
+/// A document whole, with its nodes in order: what a page renderer, a test
+/// or a dev tool builds and [`RenderedDocument::into_parts`] takes apart.
 #[derive(Debug, Clone)]
 pub struct RenderedDocument {
     pub document_uuid: String,
     /// The source's id: its group, the directory under the data root.
     /// Never empty: a document that names no source is refused.
     pub source_id: String,
-    /// The render unit this document was rendered from — the same key the
-    /// provider declares through `RenderCtx::declare_render_unit`. Every
-    /// renderer sets it; only tests leave it `None`.
-    pub render_unit_key: Option<String>,
-    pub render_version: u32,
     /// Empty means there is no document: the store drops it, keeping only
     /// its `problems`.
     pub rows: Vec<DatalibNode>,
@@ -1576,52 +1571,6 @@ pub fn account_people(
         .filter_map(|h| RowPerson::new(PersonRole::Account, Some(h.as_str().to_string()), None))
 }
 
-/// A node a render emitted on its own rather than inside a document: a
-/// folder, a label, an account. Its row is in no document
-/// (`grid_index/nodes.rs`) and is written with this provider and label;
-/// the render unit that emits it removes it by not emitting it again.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RenderedNode {
-    pub node: DataNodeRow,
-    pub provider: Provider,
-    pub source_label: String,
-    pub render_unit_key: String,
-    pub render_version: u32,
-    /// How what lies under it differs, on a diff group's container;
-    /// `None` on every real source's node.
-    pub diff_status: Option<DiffStatus>,
-}
-
-impl RenderedNode {
-    pub fn new(
-        node: DataNodeRow,
-        provider: Provider,
-        source_label: impl Into<String>,
-        render_unit_key: impl Into<String>,
-        render_version: u32,
-    ) -> Self {
-        RenderedNode {
-            node,
-            provider,
-            source_label: source_label.into(),
-            render_unit_key: render_unit_key.into(),
-            render_version,
-            diff_status: None,
-        }
-    }
-
-    pub fn differing(self, status: DiffStatus) -> Self {
-        RenderedNode {
-            diff_status: Some(status),
-            ..self
-        }
-    }
-
-    pub fn uuid(&self) -> &str {
-        &self.node.uuid
-    }
-}
-
 /// Write documents in the index, each in place of all it held under its
 /// uuid: what tests and dev tools fill an index with. A sync's load goes
 /// node by node ([`load_source`]).
@@ -1629,8 +1578,12 @@ pub async fn apply_page<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
     page: &[D],
 ) -> Result<()> {
-    let page = page.iter().map(|md| md.borrow().clone().into()).collect();
-    page::replace_in_index(write_lock, page).await
+    let mut parts = Vec::new();
+    for md in page {
+        parts.extend(md.borrow().clone().into_parts()?);
+    }
+    let owners = page.iter().map(|md| md.borrow().document_uuid.clone());
+    replace_nodes(write_lock, owners.collect(), parts).await
 }
 
 /// [`apply_page`] of one.
@@ -1639,15 +1592,25 @@ pub async fn apply_one(write_lock: &WriteLock, md: &RenderedDocument) -> Result<
 }
 
 /// [`apply_page`] for nodes in no document.
-pub async fn apply_nodes(write_lock: &WriteLock, nodes: &[RenderedNode]) -> Result<()> {
-    let page = nodes.iter().map(|n| n.clone().into()).collect();
-    page::replace_in_index(write_lock, page).await
+pub async fn apply_nodes(write_lock: &WriteLock, nodes: &[NodeParts]) -> Result<()> {
+    let owners = nodes.iter().map(|n| n.uuid().to_string()).collect();
+    replace_nodes(write_lock, owners, nodes.to_vec()).await
+}
+
+async fn replace_nodes(
+    write_lock: &WriteLock,
+    owners: Vec<String>,
+    parts: Vec<NodeParts>,
+) -> Result<()> {
+    let parts = parts.into_iter().map(NodeParts::checked);
+    let parts: Vec<_> = parts.collect::<Result<_>>()?;
+    page::replace_in_index(write_lock, &owners, &parts).await
 }
 
 /// Take documents and nodes in none out of the index, as [`apply_page`]
 /// puts them in.
 pub async fn delete_documents(write_lock: &WriteLock, uuids: &[String]) -> Result<()> {
-    page::remove_from_index(write_lock, uuids).await
+    page::replace_in_index(write_lock, uuids, &[]).await
 }
 
 /// Every source under the data root with a render store: the directory
@@ -1671,11 +1634,11 @@ pub fn discover_sources(out_dir: &Path) -> Vec<String> {
 }
 
 /// What the index build says as it goes: the step's status line, and how
-/// many of a source's documents it has loaded so far this pass. A closure
+/// many of a source's nodes it has loaded so far this pass. A closure
 /// over the status line is one that does not count.
 pub trait IndexProgress {
     fn message(&self, msg: &str);
-    fn loaded(&self, _source: &str, _documents: usize) {}
+    fn loaded(&self, _source: &str, _nodes: usize) {}
     /// `built` of the `of` search indexes are made: on a large index each
     /// takes up to a minute, and no document moves meanwhile.
     fn search_indexes_built(&self, built: usize, of: usize) {
@@ -2657,7 +2620,7 @@ async fn load_source(
     let said = |load: &Load<'_>| {
         let done = grouped(load.applied);
         progress.message(&format!("{stanza}: {done} of {} nodes", grouped(load.of)));
-        progress.loaded(stanza, load.done.documents.len());
+        progress.loaded(stanza, load.applied);
         budget.report(progress, 0.5 * load.applied as f64 / load.of.max(1) as f64);
     };
     for page in gone.chunks(NODES_AT_ONCE) {
@@ -2889,26 +2852,6 @@ fn run_stamp(now_override: Option<&str>) -> datalib_time::StoredStamp {
             }
         }
     }
-}
-
-/// `items` cut, in order, into runs in which no uuid repeats: a run ends
-/// just before the item whose uuid it already holds. Writing the runs one
-/// after another writes what writing the items one at a time does.
-pub(crate) fn runs_named_once<T>(items: &[T], uuid: impl Fn(&T) -> &str) -> Vec<&[T]> {
-    let mut runs = Vec::new();
-    let mut start = 0;
-    let mut in_run: HashSet<&str> = HashSet::new();
-    for (i, item) in items.iter().enumerate() {
-        if !in_run.insert(uuid(item)) {
-            runs.push(&items[start..i]);
-            start = i;
-            in_run = HashSet::from([uuid(item)]);
-        }
-    }
-    if start < items.len() {
-        runs.push(&items[start..]);
-    }
-    runs
 }
 
 pub(crate) fn first_repeated<'a>(uuids: &[&'a str]) -> Option<&'a str> {
@@ -3256,8 +3199,6 @@ mod write_lock_tests {
         RenderedDocument {
             document_uuid: uuid.clone(),
             source_id: "test".into(),
-            render_unit_key: None,
-            render_version: 1,
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),
@@ -3442,9 +3383,7 @@ mod write_lock_tests {
     }
 
     /// A document re-rendered with every row rejected keeps none of its
-    /// old rows. Found by the contract harness on a gitlab merge request
-    /// re-keyed under another render unit whose rows all failed
-    /// `created_at`, whose old render outlived it.
+    /// old rows.
     #[tokio::test]
     async fn a_document_re_rendered_with_no_rows_keeps_none_of_them() {
         let dir = tempdir().unwrap();
@@ -3452,12 +3391,10 @@ mod write_lock_tests {
         super::init_schema(&pool).await.expect("init_schema");
         let lock = WriteLock::for_index(pool.clone());
 
-        let mut md = mk_md(0, 0);
-        md.render_unit_key = Some("mr!17".into());
+        let md = mk_md(0, 0);
         apply_one(&lock, &md).await.unwrap();
 
         let mut moved = mk_md(0, 0);
-        moved.render_unit_key = Some("mr!17~new".into());
         moved.rows.clear();
         apply_one(&lock, &moved).await.unwrap();
 
@@ -4308,7 +4245,7 @@ mod source_cursor_tests {
 
     use crate::grid_index::{
         build_grid_index, build_grid_index_for, discover_sources, load_source_cursors,
-        IndexProgress, RenderedDocument, RenderedNode, NODES_AT_ONCE,
+        IndexProgress, RenderedDocument, NODES_AT_ONCE,
     };
     use crate::indexed_markdown::IndexedMarkdownStore;
     use datalib_etl::stop::StopFlag;
@@ -4359,8 +4296,6 @@ mod source_cursor_tests {
             document_uuid: uuid.to_string(),
             source_id: source.to_string(),
             // Fingerprint follows the text, the way a renderer's does.
-            render_unit_key: None,
-            render_version: 1,
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),
@@ -4421,14 +4356,6 @@ mod source_cursor_tests {
         store.remove_documents(&[uuid.to_string()]).unwrap();
         store.commit("test unrender").unwrap();
         store.close();
-    }
-
-    /// A document under a render unit other than itself: the shape the
-    /// deletion path has to handle.
-    fn doc_in_render_unit(source: &str, uuid: &str, render_unit: &str) -> RenderedDocument {
-        let mut md = doc(source, uuid, "body");
-        md.render_unit_key = Some(render_unit.to_string());
-        md
     }
 
     /// The step reads the sources the graph names, nothing else: a tree
@@ -4496,61 +4423,6 @@ mod source_cursor_tests {
         assert_eq!(index_row_count(&pool).await, 2, "read whole again");
     }
 
-    /// One render unit, several rendered documents, all of them gone when the
-    /// render unit is.
-    ///
-    /// The fan-out is the reason the store answers "which documents are
-    /// under this render unit" rather than the renderer naming the document it
-    /// wants dropped: a source rendered as one unit may write several, and
-    /// once its rows are gone nothing but this store knows which.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn removing_a_render_unit_takes_every_document_it_rendered() {
-        let td = tempdir().unwrap();
-        let root = td.path();
-        let pool = index_pool(root).await;
-        let conv = "conv-1";
-        let one = doc_in_render_unit("src", "md-one", conv);
-        let two = doc_in_render_unit("src", "md-two", conv);
-        let other = doc_in_render_unit("src", "md-other", "conv-2");
-        render(root, "src", &[one, two, other]);
-        build_grid_index(&pool, root, |_: &str| {}, None)
-            .await
-            .unwrap();
-        assert_eq!(index_row_count(&pool).await, 3);
-
-        let store = IndexedMarkdownStore::open(
-            &rendered_root(root, "src"),
-            datalib_schema::providers::Provider::Test,
-        )
-        .unwrap();
-        let mut gone: Vec<String> = store
-            .documents_for_render_units(&[conv])
-            .unwrap()
-            .into_iter()
-            .map(|(_, uuid)| uuid)
-            .collect();
-        gone.sort();
-        assert_eq!(
-            gone,
-            vec!["md-one".to_string(), "md-two".to_string()],
-            "both of the render unit's documents, and only those"
-        );
-        store.remove_documents(&gone).unwrap();
-        store.commit("test: conversation gone upstream").unwrap();
-        store.close();
-
-        // And the index picks the removal up from the store's own diff,
-        // which is the only way it ever learns about one.
-        build_grid_index(&pool, root, |_: &str| {}, None)
-            .await
-            .unwrap();
-        assert_eq!(
-            index_row_count(&pool).await,
-            1,
-            "the grid must be left holding only the surviving conversation"
-        );
-    }
-
     /// Put a source's store back in the shape a build before
     /// `datalib_nodes.preview` wrote: the column is `text` there.
     /// What an older build leaves: a column under another name, and the
@@ -4574,16 +4446,16 @@ mod source_cursor_tests {
         .await;
     }
 
-    /// The load says how many of a source's documents it has loaded after
+    /// The load says how many of a source's nodes it has loaded after
     /// every page, not only once it has them all: the step reports it as
     /// `read{from=…}`, which is what drains its queue while it runs.
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_load_counts_each_sources_documents_page_by_page() {
+    async fn the_load_counts_each_sources_nodes_page_by_page() {
         struct Counts<'a>(&'a std::sync::Mutex<Vec<(String, usize)>>);
         impl IndexProgress for Counts<'_> {
             fn message(&self, _: &str) {}
-            fn loaded(&self, source: &str, documents: usize) {
-                self.0.lock().unwrap().push((source.to_string(), documents));
+            fn loaded(&self, source: &str, nodes: usize) {
+                self.0.lock().unwrap().push((source.to_string(), nodes));
             }
         }
         let td = tempdir().unwrap();
@@ -4880,13 +4752,12 @@ mod source_cursor_tests {
         inside.uuid = "quiet".to_string();
         inside.is_document = false;
         holding.rows.push(inside);
-        let node = RenderedNode::new(
-            DataNodeRow::new("quiet", "s", datalib_schema::kinds::Kind::new("Page")),
+        let node = crate::node_parts::NodeParts::place(
+            &DataNodeRow::new("quiet", "s", datalib_schema::kinds::Kind::new("Page")),
             Provider::Notion,
             "Notion",
-            "pages",
-            1,
-        );
+        )
+        .unwrap();
         for node_first in [false, true] {
             let td = tempdir().unwrap();
             let store = IndexedMarkdownStore::open(
@@ -4895,13 +4766,13 @@ mod source_cursor_tests {
             )
             .unwrap();
             let err = if node_first {
-                store.put_nodes(vec![node.clone().into()]).unwrap();
+                store.put_places(vec![node.clone()]).unwrap();
                 store.commit("first").unwrap();
                 store.put_document(&holding).unwrap_err()
             } else {
                 store.put_document(&holding).unwrap();
                 store.commit("first").unwrap();
-                store.put_nodes(vec![node.clone().into()]).unwrap_err()
+                store.put_places(vec![node.clone()]).unwrap_err()
             };
             assert!(format!("{err:#}").contains("is held already by"), "{err:#}");
             store.close();
@@ -4931,8 +4802,9 @@ mod source_cursor_tests {
             .named(Some("holodeck".to_string()))
             .place()
             .under(&in_ws);
-        let emitted =
-            |n: &DataNodeRow| RenderedNode::new(n.clone(), Provider::Slack, "Slack", "channels", 1);
+        let emitted = |n: &DataNodeRow| {
+            crate::node_parts::NodeParts::place(&n.clone(), Provider::Slack, "Slack").unwrap()
+        };
         let in_chan = in_ws.below(&channel);
         let thread = node_doc(
             "s",
@@ -4946,10 +4818,10 @@ mod source_cursor_tests {
             )
             .unwrap();
             store
-                .put_nodes(vec![
-                    emitted(&workspace).into(),
-                    emitted(&channel).into(),
-                    emitted(&empty).into(),
+                .put_places(vec![
+                    emitted(&workspace),
+                    emitted(&channel),
+                    emitted(&empty),
                 ])
                 .unwrap();
             store.put_document(&thread).unwrap();
@@ -5063,14 +4935,12 @@ mod source_cursor_tests {
             )
             .unwrap();
             store
-                .put_nodes(vec![RenderedNode::new(
-                    book(name),
+                .put_places(vec![crate::node_parts::NodeParts::place(
+                    &book(name),
                     Provider::Notion,
                     "Notion",
-                    "books",
-                    1,
                 )
-                .into()])
+                .unwrap()])
                 .unwrap();
             store.commit("test emit").unwrap();
             store.close();
@@ -6036,7 +5906,7 @@ mod work_tests {
     use tempfile::tempdir;
 
     use super::source_cursor_tests::{index_pool, node_doc, render, rendered_root, unrender};
-    use super::{build_grid_index_for, RenderedDocument, RenderedNode};
+    use super::{build_grid_index_for, RenderedDocument};
     use crate::indexed_markdown::IndexedMarkdownStore;
     use datalib_schema::providers::Provider;
 
@@ -6072,11 +5942,11 @@ mod work_tests {
             datalib_schema::providers::Provider::Test,
         )
         .unwrap();
-        let nodes: Vec<crate::processor::Emitted> = containers_of(source)
+        let nodes: Vec<_> = containers_of(source)
             .into_iter()
-            .map(|n| RenderedNode::new(n, Provider::Slack, "Slack", "workspace", 1).into())
+            .map(|n| crate::node_parts::NodeParts::place(&n, Provider::Slack, "Slack").unwrap())
             .collect();
-        store.put_nodes(nodes).unwrap();
+        store.put_places(nodes).unwrap();
         store.commit("test emit").unwrap();
         store.close();
     }

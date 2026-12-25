@@ -52,7 +52,7 @@ RAW_BOOKKEEPING = {
 
 # What two right renders of one commit may differ in: when each ran, which
 # commit a run that found nothing new left the cursor at, and the build.
-# An organized source moves its cursor only when a change could matter to it.
+# A source moves its cursor only when a change could matter to it.
 RENDER_IGNORED_TABLES = {"_datalib_meta", "organize_raw_cursor"}
 RENDER_IGNORED_COLUMNS = {
     "render_cursor": {"rendered_at_utc", "tz_offset", "raw_commit"},
@@ -71,23 +71,21 @@ PROBLEM_STAMPS = {
 }
 
 
-# An incremental store keeps a document whose build failed, or that no longer
-# renders though its rows are still there, and says so on it; a new store has
-# none to keep. Which rows of each table are such a document's, given the
-# store at the delta commit `{a}`.
-KEPT = "(SELECT document_uuid FROM dolt_at_kept_documents('{a}'))"
+# An incremental store keeps what a unit made before it failed, and says so;
+# a new store has nothing to keep. Which rows of each table are such a
+# node's, given the store at the delta commit `{a}`.
+KEPT = (
+    "(SELECT n.uuid FROM dolt_at_organize_nodes('{a}') n "
+    "JOIN dolt_at_organize_problems('{a}') p "
+    "ON p.function = n.function AND p.unit = n.unit "
+    "WHERE p.problem ->> '$.reason' = 'render_failed')"
+)
 KEPT_ROWS = {
-    "kept_documents": "1",
-    # A problem of a kept document is filed under it, and elsewhere without it.
-    "node_renders": f"from_uuid IN {KEPT} OR to_uuid IN (SELECT uuid FROM "
-    f"dolt_at_datalib_nodes('{{a}}') WHERE kind = 'Problem' AND parent_uuid IN {KEPT})",
     "datalib_nodes": f"from_uuid IN {KEPT} OR from_document_uuid IN {KEPT} "
     f"OR from_parent_uuid IN {KEPT}",
     "problem_nodes": f"from_scope_key IN {KEPT}",
-    "render_inputs": "from_render_unit_key IN (SELECT render_unit_key FROM "
-    f"dolt_at_node_renders('{{a}}') WHERE uuid IN {KEPT})",
 }
-KEPT_ROW_OF_A_DOCUMENT = f"from_document_uuid IN {KEPT}"
+NAMES_A_NODE = ("uuid", "document_uuid")
 
 
 # --- pure parts -------------------------------------------------------------
@@ -151,12 +149,13 @@ def differs_sql(
     table: str, columns: Sequence[str], ignored: Iterable[str], kept: bool = False
 ) -> str:
     """The rows of `dolt_diff_<table>` that differ in a column that counts,
-    without those of a `kept` document."""
+    without those of a `kept` node."""
     counted = [c for c in columns if c not in set(ignored)]
     unequal = " OR ".join(unequal_sql(table, c) for c in counted) or "0"
     excused = "0"
-    if kept and (table in KEPT_ROWS or "document_uuid" in columns):
-        excused = KEPT_ROWS.get(table, KEPT_ROW_OF_A_DOCUMENT)
+    if kept:
+        by_node = [f"from_{c} IN {KEPT}" for c in NAMES_A_NODE if c in columns]
+        excused = KEPT_ROWS.get(table) or " OR ".join(by_node) or "0"
     return (
         f"\"dolt_diff_{table}\"('{{a}}', '{{b}}') "
         f"WHERE (diff_type <> 'modified' OR {unequal}) AND NOT coalesce({excused}, 0)"

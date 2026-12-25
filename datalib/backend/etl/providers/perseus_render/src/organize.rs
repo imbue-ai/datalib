@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl_organize::{text, Function, Output, Reader, Row, Source, Table, Units};
 use datalib_etl_perseus::ingest::schema_raw::PERSEUS_FILES;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 
 use crate::ids;
 use crate::nodes::{Beside, Chapter, Passage};

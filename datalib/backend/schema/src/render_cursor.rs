@@ -1,6 +1,6 @@
 // How far a source's render has consumed its raw store. One row per
-// render store, written in the same transaction as the last document of
-// the run it describes, so it can never claim more than the store holds.
+// render store, written once everything the run owed is built, so it can
+// never claim more than the store holds.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};

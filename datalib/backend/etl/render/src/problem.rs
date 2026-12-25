@@ -219,8 +219,9 @@ pub enum NodeName {
     /// By `(upstream_entity_kind, upstream_id)`, where the uuid embeds a
     /// stamp the raw key does not carry.
     Upstream(&'static str, String),
-    /// The document of a render unit.
-    RenderUnit(String),
+    /// The node this function made for this unit, where the raw key has
+    /// neither: `organize_nodes` says.
+    MadeFor(&'static str, String),
 }
 
 impl From<datalib_id::Identity> for NodeName {
@@ -406,7 +407,6 @@ fn message(row: &ProblemRow) -> String {
         Reason::NotFound => "is not there upstream",
         Reason::Forbidden => "cannot be read with this credential",
         Reason::Ignored => "is set, but another setting takes its place, so it does nothing",
-        Reason::NoDocument => "did not render again",
         Reason::Silent => "has sent nothing new for a while",
         Reason::NoPicture => "has no picture to read, so search by meaning cannot see it",
         Reason::NotDecoded => "is a picture in a format the search model does not read",

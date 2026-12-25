@@ -966,8 +966,6 @@ async fn a_store_another_writer_filled_is_taken_over() {
     let of = |uuid: &str, message: &str| RenderedDocument {
         document_uuid: uuid.to_string(),
         source_id: "enterprise".to_string(),
-        render_unit_key: Some("an older key".to_string()),
-        render_version: 1,
         rows: vec![row(uuid, uuid, "old"), row(uuid, message, "old")],
         sections: vec![Section::says(Some(uuid), vec![Block::Plain("old".into())])],
         front: Default::default(),
@@ -1042,6 +1040,7 @@ async fn a_change_no_function_reads_moves_nothing() {
         ])
         .await;
     assert_eq!((ran.moved, ran.raw_changes, ran.units()), (false, 0, 0));
+    assert_eq!(ran.everything_because, None);
     assert_eq!(head().await, before);
 }
 
@@ -1254,6 +1253,8 @@ async fn a_version_bump_can_file_what_is_there_under_a_new_node() {
         version: 2,
     };
     let bumped = world.to(&NEW, &start, small()).await;
+    let why = bumped.everything_because.as_deref();
+    assert_eq!(why, Some("the source's functions changed"));
     let all = [
         ("message", 3),
         ("chat", 2),

@@ -20,9 +20,8 @@ use datalib_sql::values::fetch as values;
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::{Row, SqliteConnection};
 
-use crate::node_parts::{Checked, Whole};
+use crate::node_parts::Checked;
 use crate::problem::ProblemRows;
-use crate::processor::Emitted;
 
 use super::{contact_records, first_repeated, Store, WriteLock};
 
@@ -356,29 +355,18 @@ pub(super) async fn held_in(conn: &mut SqliteConnection, owners: &[String]) -> R
         .context("list what the index holds of these documents")
 }
 
-/// Write `page` in the index, each of it in place of all the index held
-/// under its uuid and in it. One named twice ends as its last.
-pub(super) async fn replace_in_index(lock: &WriteLock, page: Vec<Emitted>) -> Result<()> {
-    let page = page
-        .into_iter()
-        .map(Whole::try_from)
-        .collect::<Result<Vec<_>>>()?;
-    for run in super::runs_named_once(&page, |w| w.uuid.as_str()) {
-        let owners: Vec<String> = run.iter().map(|w| w.uuid.clone()).collect();
-        let mut guard = lock.acquire().await?;
-        let mut gone = held_in(guard.conn(), &owners).await?;
-        let parts: Vec<Checked> = run.iter().flat_map(|w| w.parts.iter().cloned()).collect();
-        let handed: HashSet<&str> = parts.iter().map(|p| p.uuid()).collect();
-        gone.retain(|uuid| !handed.contains(uuid.as_str()));
-        put_in_index(guard.conn(), lock, &parts, &gone).await?;
-    }
-    Ok(())
-}
-
-pub(super) async fn remove_from_index(lock: &WriteLock, owners: &[String]) -> Result<()> {
+/// Put `parts` in the index in place of all it held under `owners` and in
+/// them.
+pub(super) async fn replace_in_index(
+    lock: &WriteLock,
+    owners: &[String],
+    parts: &[Checked],
+) -> Result<()> {
     let mut guard = lock.acquire().await?;
-    let gone = held_in(guard.conn(), owners).await?;
-    put_in_index(guard.conn(), lock, &[], &gone).await?;
+    let mut gone = held_in(guard.conn(), owners).await?;
+    let handed: HashSet<&str> = parts.iter().map(|p| p.uuid()).collect();
+    gone.retain(|uuid| !handed.contains(uuid.as_str()));
+    put_in_index(guard.conn(), lock, parts, &gone).await?;
     Ok(())
 }
 
@@ -694,7 +682,6 @@ pub(crate) async fn replace_problem_nodes(
         .map(|p| RenderedNodeRow {
             uuid: p.own.uuid.clone(),
             renderer_version: None,
-            render_unit_key: None,
             text_hash_blake3: None,
             front: None,
             heading: None,
@@ -776,7 +763,6 @@ pub(crate) async fn upsert_node_renders(
     let columns = [
         "uuid",
         "renderer_version",
-        "render_unit_key",
         "text_hash_blake3",
         "front",
         "heading",
@@ -788,7 +774,7 @@ pub(crate) async fn upsert_node_renders(
 
 async fn insert_node_renders(conn: &mut SqliteConnection, rows: &[RenderedNodeRow]) -> Result<()> {
     let head = "INSERT INTO node_renders \
-         (uuid, renderer_version, render_unit_key, text_hash_blake3, front, heading, read_through)";
+         (uuid, renderer_version, text_hash_blake3, front, heading, read_through)";
     write_node_renders(conn, head, "", rows).await
 }
 
@@ -802,13 +788,12 @@ async fn write_node_renders(
         conn,
         sql_id!("etl.render.grid.insert_node_renders"),
         head,
-        7,
+        6,
         tail,
         rows,
         |q, r| {
             q.bind(&r.uuid)
                 .bind(&r.renderer_version)
-                .bind(&r.render_unit_key)
                 .bind(&r.text_hash_blake3)
                 .bind(&r.front)
                 .bind(&r.heading)
@@ -989,28 +974,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(n, 0);
-        close_index(pool).await.unwrap();
-    }
-
-    /// A document named twice in one page is written twice, the later
-    /// over the earlier, as one after another.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_document_named_twice_is_written_twice() {
-        let dir = tempfile::tempdir().unwrap();
-        let pool = open_index(&dir.path().join("db.sqlite")).await.unwrap();
-        let lock = WriteLock::for_index(pool.clone());
-        let page = [
-            with_messages("src", "md-x", &["x-1"]),
-            with_messages("src", "md-x", &["x-2"]),
-        ];
-        apply_page(&lock, &page).await.unwrap();
-        let held: Vec<String> =
-            datalib_sql::test_sql!("SELECT uuid FROM datalib_nodes ORDER BY uuid")
-                .query_scalar()
-                .fetch_all(&pool)
-                .await
-                .unwrap();
-        assert_eq!(held, ["md-x", "x-2"]);
         close_index(pool).await.unwrap();
     }
 }

@@ -10,7 +10,7 @@ use datalib_etl_notion::ingest::schema_raw::{self as raw, remote_urls, TreeKind}
 use datalib_etl_organize::{
     json, text, Function, NodeParts, Output, Reader, Row, Source, Table, Units,
 };
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 use serde_json::Value;

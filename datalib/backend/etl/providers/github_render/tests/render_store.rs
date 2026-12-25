@@ -5,7 +5,10 @@
 use std::collections::BTreeSet;
 
 use datalib_etl_forge_render_common::organize::Forge;
-use datalib_etl_github::{ids, ingest::schema_raw::full_ddl};
+use datalib_etl_github::{
+    ids,
+    ingest::schema_raw::{self, full_ddl},
+};
 use datalib_etl_github_render::raw::GITHUB;
 use datalib_etl_organize_replay::World;
 use serde_json::{json, Value};
@@ -287,4 +290,28 @@ async fn the_account_is_a_card() {
     );
     let unread = "undeserializable of pull_requests:enterprise-d/warp#8";
     assert_eq!(world.problems().await, strings([unread]));
+}
+
+/// A pull request's id holds a number its raw key lacks, so what could not
+/// be downloaded of it finds it by the raw row its page is made from.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_download_is_filed_on_its_pull_request() {
+    let world = world().await;
+    let made = world.after(&[&pr(REPO, 7, json!({}))]).await;
+    let page = made.iter().find(|n| n.contains("#7"));
+    let page = page.unwrap_or_else(|| panic!("{made:?}"));
+    for (table, record) in [
+        ("pull_requests", "enterprise-d/warp#7"),
+        (schema_raw::ATTACHMENTS, "enterprise-d/warp#7#file-1"),
+    ] {
+        let over = world.filed_under(table, record).await;
+        assert!(
+            page.contains(&over) && over.contains("#7"),
+            "{over} of {page}"
+        );
+    }
+    let over = world
+        .filed_under("pull_requests", "enterprise-d/warp#8")
+        .await;
+    assert!(!over.contains('#'), "a pull request not held: {over}");
 }

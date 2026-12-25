@@ -18,7 +18,7 @@ use datalib_sql::{sql, sql_id, Sql};
 
 datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
-/// A calendar, for render.
+/// A calendar, for the `render_occurrences` step, as the rest of these.
 #[derive(Debug, Clone)]
 pub struct LoadedCalendar {
     pub id: String,
@@ -26,7 +26,7 @@ pub struct LoadedCalendar {
     pub time_zone: Option<String>,
 }
 
-/// One `ics_objects` row, for render.
+/// One `ics_objects` row.
 #[derive(Debug, Clone)]
 pub struct LoadedIcsObject {
     pub id: String,
@@ -35,7 +35,7 @@ pub struct LoadedIcsObject {
     pub ics: String,
 }
 
-/// One `google_events` row, for render.
+/// One `google_events` row.
 #[derive(Debug, Clone)]
 pub struct LoadedGoogleEvent {
     pub id: String,
@@ -43,7 +43,7 @@ pub struct LoadedGoogleEvent {
     pub event: serde_json::Value,
 }
 
-/// One `calendly_events` row and the invitees stored for it, for render.
+/// One `calendly_events` row and the invitees stored for it.
 /// `invitees` is `None` until a fetch of them has landed.
 #[derive(Debug, Clone)]
 pub struct LoadedCalendlyEvent {
@@ -444,8 +444,6 @@ impl RawDb {
         datalib_etl::prune::delete_ids_in_tx(tx, "calendly_events", keys).await?;
         Ok(())
     }
-
-    // ── render reads ────────────────────────────────────────────────
 
     pub async fn load_calendars(&self) -> Result<Vec<LoadedCalendar>> {
         let rows = sql!(

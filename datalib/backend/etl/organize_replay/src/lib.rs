@@ -9,10 +9,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use datalib_etl::download_problems::ProblemKey;
 use datalib_etl::{blob_cas, doltlite_raw};
 use datalib_etl_organize::{Batch, Limits, Observer, Report, Run, Source};
 use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
 use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_sql::{sql, sql_id, Sql};
 use futures::TryStreamExt as _;
@@ -281,6 +283,42 @@ impl<S: Source> Followed<S> {
         found.into_iter().collect()
     }
 
+    /// The name of the node over the problem of a download that could not
+    /// fetch `record` of `table`. It is filed in the store, so call this last.
+    pub async fn filed_under(&self, table: &str, record: &str) -> String {
+        let row = ProblemRow::new(
+            self.source.id(),
+            Stage::Fetch,
+            Scope::Entity(ProblemKey::record(table, record).as_str()),
+            None,
+            Severity::Error,
+            Problem::record(Reason::FetchFailed, "HTTP 503"),
+        );
+        let found = [row.stamped(None, "2369-04-15T00:00:00Z", None)];
+        let store = IndexedMarkdownStore::open(&self.store(), Provider::Test);
+        let store = store.expect("the store opens");
+        let names = |table: &str, record: &str| self.source.nodes_of_record(table, record);
+        let filed = store.file_download_problems("tng/ingest", &found, names);
+        filed.expect("the problem is filed");
+        store.commit("file").expect("the store commits");
+        store.close();
+        let reader = doltlite_raw::open_reader(&path_for(&self.store()), None).await;
+        let reader = reader.expect("the store opens").expect("a store");
+        let under: Option<String> = sql!(
+            "organize_replay.find_what_a_problem_is_under",
+            "SELECT over.name FROM problem_nodes p \
+               JOIN datalib_nodes n ON n.uuid = p.uuid \
+               LEFT JOIN datalib_nodes over ON over.uuid = n.parent_uuid \
+              WHERE p.step_id = 'tng/ingest'"
+        )
+        .query_scalar()
+        .fetch_one(reader.pool())
+        .await
+        .expect("the store reads");
+        reader.close().await;
+        under.unwrap_or_else(|| "nothing held".to_string())
+    }
+
     /// The document `uuid` as its page reads.
     pub fn page(&self, uuid: &str) -> String {
         let store = IndexedMarkdownStore::open_for_reading(&self.store(), None);
@@ -296,7 +334,7 @@ pub struct World<S> {
     followed: Followed<S>,
     raw: SqlitePool,
     /// The raw store's.
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 impl<S> std::ops::Deref for World<S> {
@@ -315,8 +353,13 @@ impl<S: Source> World<S> {
         World {
             raw: raw.expect("a raw store"),
             followed: Followed::new(source, dir.path()),
-            _dir: dir,
+            dir,
         }
+    }
+
+    /// The raw step's directory.
+    pub fn raw_dir(&self) -> &Path {
+        self.dir.path()
     }
 
     /// Put `bytes` in the raw step's blob store, for a row to name by the

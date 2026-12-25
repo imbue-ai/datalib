@@ -29,8 +29,9 @@ pub static SERIES: Table = Table {
         // Its time series, which a chart names.
         text("time_series_id"),
         text("points"),
-        text("first_ms"),
-        text("last_ms"),
+        // When its first and last readings were taken.
+        text("first_at"),
+        text("last_at"),
     ],
 };
 

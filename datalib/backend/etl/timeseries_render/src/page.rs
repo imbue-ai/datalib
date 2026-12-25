@@ -183,42 +183,36 @@ impl PageProfile {
             .created_at(span.0.and_then(iso))
             .modified_at(span.1.and_then(iso))
             .words(words)
-            .document_uuid(Some(document))
-            .build()?;
-        let row = DatalibNode {
-            source_id: Some(source_id),
-            ..row
-        };
+            .document_uuid(Some(document.clone()));
         Ok(NodeParts {
             section: Some(section.at(order)),
-            ..NodeParts::of(row)
+            ..NodeParts::built(row, &source_id, &document)?
         })
     }
 
     pub fn series_row(&self, source_id: &str, device: &Device, s: &Series) -> Result<Row> {
         let label = series_label(&device.name, self.metric_spec(&s.metric)?);
         let id = time_series_id(self, source_id, &device.id, &s.metric);
-        let ends = [s.ts_ms.first(), s.ts_ms.last()].map(|t| t.map(i64::to_string));
-        let [first, last] = ends;
+        let [first, last] = [s.ts_ms.first(), s.ts_ms.last()].map(|t| t.and_then(|t| iso(*t)));
         Ok(SERIES
             .row(composite_key(&[&device.id, &s.metric]))
             .set("metric", s.metric.clone())
             .set("label", label)
             .set("time_series_id", id)
             .set("points", s.len().to_string())
-            .set("first_ms", first)
-            .set("last_ms", last))
+            .set("first_at", first)
+            .set("last_at", last))
     }
 
     fn drawn(&self, row: &Row) -> Result<Drawn> {
         let text = |c| row.get(c).with_context(|| format!("a series has no {c}"));
-        let number = |c| anyhow::Ok(text(c)?.parse::<i64>()?);
+        let at = |c| anyhow::Ok(datalib_time::parse_strict(text(c)?)?.to_unix_millis());
         Ok(Drawn {
             spec: self.metric_spec(text("metric")?)?,
             label: text("label")?.to_string(),
             time_series_id: text("time_series_id")?.to_string(),
-            points: number("points")?,
-            span: (number("first_ms")?, number("last_ms")?),
+            points: text("points")?.parse()?,
+            span: (at("first_at")?, at("last_at")?),
         })
     }
 

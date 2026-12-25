@@ -148,14 +148,10 @@ impl Pages<'_> {
             .modified_at(modified_at)
             .author(self.who.full_name.clone().filter(|_| theirs))
             .words(words)
-            .document_uuid(Some(document.to_string()))
-            .build()?;
+            .document_uuid(Some(document.to_string()));
         Ok(NodeParts {
             section: Some(section.at(order)),
-            ..NodeParts::of(DatalibNode {
-                source_id: Some(self.source_id.to_string()),
-                ..row
-            })
+            ..NodeParts::built(row, self.source_id, document)?
         })
     }
 

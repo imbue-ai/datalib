@@ -31,7 +31,8 @@ pub struct EdgeRow {
     pub edge_uuid: String,
     /// The document the edge starts in, a `datalib_nodes.uuid`.
     ///
-    /// A re-render of that document replaces its edges, found by this column.
+    /// The node the edge starts at is stored with its edges, which replace
+    /// the ones it had, found by this column.
     #[col(sql = "TEXT")]
     pub src_document_uuid: String,
     /// The node in that document it starts at, or a passage its text marks

@@ -13,6 +13,7 @@ use datalib_etl_render::indexed_markdown::{IndexedMarkdownStore, ORGANIZE_PREFIX
 use datalib_etl_render::node_parts::Checked;
 use datalib_sql::sql;
 use datalib_store_meta::step_of;
+use serde_json::Value;
 
 use crate::emitted::{self, NODE};
 use crate::reader::{Answers, Taken, SUM};
@@ -55,6 +56,8 @@ impl Default for Limits {
 /// What a run did, for a log line and for a test.
 #[derive(Debug, Default, Clone)]
 pub struct Report {
+    /// Why every unit was owed, where every unit was.
+    pub everything_because: Option<String>,
     /// Changed raw rows, both sides counted once.
     pub raw_changes: usize,
     /// Whether the store is now for a later raw commit than it was: not
@@ -105,6 +108,47 @@ pub trait Observer: Send {
     fn batch(&mut self, batch: Batch) -> Result<bool>;
     /// Commit the store: its transaction has just ended.
     async fn seal(&mut self) -> Result<()>;
+}
+
+/// What the last run left: the raw store's commit and that commit's tree,
+/// the [`Run::stamp`] and the raw store it was of.
+type Cursor = (String, String, String, String);
+
+/// The commit and tree to diff from, or why everything is owed.
+fn go_on_from(
+    cursor: Option<Cursor>,
+    same_functions: bool,
+    raw_store: &str,
+    stamp: &str,
+) -> std::result::Result<(String, String), String> {
+    match cursor {
+        None => Err("there is no run to go on from".to_string()),
+        Some(_) if !same_functions => Err("the source's functions changed".to_string()),
+        Some((_, _, _, was)) if was != raw_store => Err(format!("it was made from {was}")),
+        Some((_, _, was, _)) if was != stamp => {
+            Err(format!("these changed: {}", what_differs(&was, stamp)))
+        }
+        Some((commit, tree, _, _)) => Ok((commit, tree)),
+    }
+}
+
+/// The names of the facts two stamps give differently, those of the
+/// settings among them; never a value, which may be private.
+fn what_differs(was: &str, is: &str) -> String {
+    let parse = |stamp: &str| serde_json::from_str::<Value>(stamp).unwrap_or_default();
+    let (was, is) = (parse(was), parse(is));
+    let differing = |was: &Value, is: &Value| -> Vec<String> {
+        let keys = [was, is].into_iter().filter_map(Value::as_object);
+        let keys: BTreeSet<&String> = keys.flat_map(|facts| facts.keys()).collect();
+        let keys = keys.into_iter().filter(|k| was.get(k) != is.get(k));
+        keys.cloned().collect()
+    };
+    let mut names = differing(&was, &is);
+    if let Some(at) = names.iter().position(|name| name == "params") {
+        let settings = |stamp: &Value| parse(stamp["params"].as_str().unwrap_or_default());
+        names.splice(at..=at, differing(&settings(&was), &settings(&is)));
+    }
+    names.join(", ")
 }
 
 /// The rules between functions that a type cannot hold.
@@ -423,7 +467,6 @@ impl Run<'_> {
         for gone in gone.chunks(SWEPT_AT_ONCE) {
             changed.extend(store.put_parts(self.source.version(), &[], gone)?);
         }
-        store.keep_inputs_of_only(&[])?;
         let scopes: BTreeSet<String> = found.into_iter().map(|p| p.scope_key).collect();
         store.keep_problems_in_only(&scopes)?;
         let changed: Vec<String> = changed.into_iter().collect();
@@ -453,33 +496,31 @@ impl Run<'_> {
         let mut guard = self.store.write_lock().acquire().await?;
         let conn = &mut **guard.conn();
         let same_functions = !store::write_functions(conn, source).await?;
-        let cursor: Option<(String, String)> = sql!(
+        let cursor: Option<Cursor> = sql!(
             "etl.organize.read_cursor",
-            "SELECT raw_commit, raw_tree FROM organize_raw_cursor \
-              WHERE stamp = ? AND raw_store = ?"
+            "SELECT raw_commit, raw_tree, stamp, raw_store FROM organize_raw_cursor"
         )
         .query_as()
-        .bind(&stamp)
-        .bind(&raw_store)
         .fetch_optional(&mut *conn)
-        .await?
-        .filter(|_| same_functions);
-        let from = match &cursor {
-            Some((commit, tree)) => {
-                doltlite_raw::resolve_commit(raw.pool(), commit, Some(tree)).await?
+        .await?;
+        let from = match go_on_from(cursor, same_functions, &raw_store, &stamp) {
+            Ok((commit, tree)) => {
+                let found = doltlite_raw::resolve_commit(raw.pool(), &commit, Some(&tree)).await?;
+                found.ok_or_else(|| format!("the raw store no longer has the commit {commit}"))
             }
-            None => None,
+            Err(why) => Err(why),
         };
         match from {
-            None => {
+            Err(why) => {
                 report.moved = true;
+                report.everything_because = Some(why);
                 store::forget_all_but(conn, source.functions()).await?;
                 for f in source.functions() {
                     store::owe_everything(raw.pool(), conn, source, held, lacks, f).await?;
                 }
                 store::owe(conn, store::SWEEP, &[String::new()]).await?;
             }
-            Some(from) if from != to => {
+            Ok(from) if from != to => {
                 let mut watch = Watch::new(conn, source, held.to_vec()).await?;
                 for table in held {
                     let range = (from.as_str(), to.as_str());
@@ -487,7 +528,7 @@ impl Run<'_> {
                         store::diff(raw.pool(), conn, &mut watch, table, lacks, range).await?;
                 }
             }
-            Some(_) => {}
+            Ok(_) => {}
         }
         if report.raw_changes == 0 && !report.moved {
             return Ok(());
@@ -597,5 +638,28 @@ impl Run<'_> {
                 store::diff(raw.pool(), conn, &mut watch, table, lacks, range).await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_that_changed_is_named_and_its_value_is_not() {
+        let stamp = |version: u32, params: &str| {
+            serde_json::json!({ "version": version, "params": params, "raw": {} }).to_string()
+        };
+        let was = stamp(1, r#"{"only_labels":["Holodeck"],"layout":3}"#);
+        let is = stamp(2, r#"{"only_labels":["Ten Forward"],"layout":3}"#);
+        let went_on = |stamp: &str| {
+            let left = ["c1", "t1", &was, "a/ingest/x"].map(String::from).into();
+            go_on_from(Some(left), true, "a/ingest/x", stamp)
+        };
+        assert_eq!(went_on(&was), Ok(("c1".to_string(), "t1".to_string())));
+        assert_eq!(
+            went_on(&is),
+            Err("these changed: only_labels, version".to_string())
+        );
     }
 }

@@ -56,12 +56,10 @@ pub fn card(source_id: &str, key: &str, names: Vec<String>, is_me: bool) -> Cont
         differs_in: Vec::new(),
         doc_uuid: ids::user(source_id, key).uuid,
         contact,
-        group_label: "People".to_string(),
         address_book: Some(place(source_id)),
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     }
 }

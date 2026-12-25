@@ -47,8 +47,7 @@ pub struct TranscriptRow {
 /// bookkeeping and fold into the transcript row.
 ///
 /// `transcript_id` is the one promoted column: the writer composes it
-/// (`<session_id>#<agent_id>` for a subagent) and the render's diff
-/// groups its render units by it. It leads the key, so a transcript's
+/// (`<session_id>#<agent_id>` for a subagent). It leads the key, so a transcript's
 /// records are one range of the store, read together rather than by
 /// one random read each.
 /// Everything else a reader wants — `sessionId`, `type`, `timestamp`,

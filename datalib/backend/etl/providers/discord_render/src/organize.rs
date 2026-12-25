@@ -10,7 +10,7 @@ use datalib_etl_contact_common::{directory_parts, people_node};
 use datalib_etl_discord::ingest::schema_raw::{split_message_key, DiscordAttachmentRow};
 use datalib_etl_organize::{Function, NodeParts, Output, Reader, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::providers::Provider;
 

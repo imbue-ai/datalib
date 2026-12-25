@@ -1039,8 +1039,7 @@ function schedulingLines(opts: {
   }
   const reads = builtin ? fn !== "ingest" : (inputs ?? []).length > 0;
   if (!reads) return [];
-  const readsFiles =
-    builtin && (READS_FILES.has(fn) || (fn === "render_markdown" && type === "perseus"));
+  const readsFiles = builtin && READS_FILES.has(fn);
   const lock = builtin ? LOCK_OF_FUNCTION[fn] : undefined;
   const locks = lock ? [lock] : type ? [] : ["index"];
   return [

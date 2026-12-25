@@ -9,7 +9,7 @@ use datalib_etl_doc_common::in_folders::{self, FOLDERS, IN_FOLDERS};
 use datalib_etl_organize::{text, Function, Output, Reader, Source, Table, Units};
 use datalib_etl_pdf::ingest::schema_raw::document_is_renderable;
 use datalib_etl_render::folders;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_schema::providers::Provider;
 
 use crate::convert::{convert, RENDER_VERSION};

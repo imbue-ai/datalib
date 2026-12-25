@@ -449,7 +449,6 @@ fn contacts() -> Result<Vec<Document>> {
         differs_in: Vec::new(),
         contact,
         doc_uuid: "00000000-0000-8000-8000-0000000000f1".into(),
-        group_label: f.hostile("contact group"),
         address_book: None,
         groups: Vec::new(),
         member_handles: Vec::new(),

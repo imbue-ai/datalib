@@ -19,7 +19,7 @@ use crate::owner::Owner;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 22;
+pub const RENDER_VERSION: u32 = 23;
 
 pub const SOURCE_LABEL: &str = "Facebook";
 

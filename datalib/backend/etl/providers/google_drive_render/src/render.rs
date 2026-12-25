@@ -220,20 +220,13 @@ impl Page {
 
     /// `row` as a node of this document, saying `section`.
     fn part(&self, row: DatalibNodeBuilder, section: Section) -> anyhow::Result<NodeParts> {
-        let mut problems = Vec::new();
         let row = row
             .provider(Provider::GoogleDrive)
             .source_label(SOURCE_LABEL)
-            .document_uuid(Some(self.uuid().to_string()))
-            .build_or_record(&self.source_id, self.uuid(), &mut problems);
-        let row = row.with_context(|| format!("file {}: {problems:?}", self.file_id))?;
+            .document_uuid(Some(self.uuid().to_string()));
         Ok(NodeParts {
             section: Some(section),
-            problems,
-            ..NodeParts::of(DatalibNode {
-                source_id: Some(self.source_id.clone()),
-                ..row
-            })
+            ..NodeParts::built(row, &self.source_id, self.uuid())?
         })
     }
 

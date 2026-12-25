@@ -13,7 +13,7 @@ use datalib_etl_markdown::ingest::schema_raw::{
 use datalib_etl_markdown::ingest::CHECKPOINT_SCOPE;
 use datalib_etl_organize::{text, Function, Output, Reader, Source, Table, Units};
 use datalib_etl_render::folders;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_schema::providers::Provider;
 
 use crate::headings::NoteKey;

@@ -2256,12 +2256,9 @@ edges
     dst_anchor_uuid
     label
     kind
-kept_documents
-    document_uuid
 node_renders
     uuid
     renderer_version
-    render_unit_key
     text_hash_blake3
     front
     heading
@@ -2297,10 +2294,6 @@ render_cursor
     params
     rendered_at_utc
     tz_offset
-render_inputs
-    render_unit_key
-    input_table
-    input_id
 row_images
     document_uuid
     row_uuid

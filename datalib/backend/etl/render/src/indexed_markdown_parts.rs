@@ -23,16 +23,15 @@ use datalib_sql::{sql, Sql};
 use rayon::prelude::*;
 use sqlx::SqliteConnection;
 
-use super::{blocking, upsert_folds, upsert_sections, IndexedMarkdownStore, REMOVED_KEPT};
+use super::{blocking, upsert_folds, upsert_sections, IndexedMarkdownStore};
 use crate::document_key::DocumentKey;
 use crate::front_matter::Front;
 use crate::grid_index::page::{
     each_named_once, places_of, upsert_node_renders, write_nodes, HeldNode, Write,
 };
-use crate::grid_index::{runs_named_once, RenderedDocument, RENDERER_VERSION};
+use crate::grid_index::{RenderedDocument, RENDERER_VERSION};
 use crate::kinds::PROBLEM;
-use crate::node_parts::{Checked, DocumentFacts, Maker, NodeParts, Whole};
-use crate::processor::Emitted;
+use crate::node_parts::{Checked, DocumentFacts, NodeParts};
 
 const ROWS_HELD: Sql = sql!(
     "etl.render.parts.read_rows_held",
@@ -272,97 +271,72 @@ impl IndexedMarkdownStore {
         if parts.is_empty() && gone.is_empty() {
             return Ok(BTreeSet::new());
         }
-        let maker = Maker {
-            render_unit_key: None,
-            render_version,
-        };
-        self.transaction(|| blocking(self.write_parts(|_| Some(&maker), parts, gone)))
+        self.transaction(|| blocking(self.write_parts(render_version, parts, gone)))
     }
 
-    /// Store `md`, in place of what the store held under its uuid.
+    /// Put `md` in place of all the store holds under its uuid and in it:
+    /// what tests and dev tools fill a store with. One with no rows is taken
+    /// away, and its problems are kept.
     pub fn put_document(&self, md: &RenderedDocument) -> Result<()> {
-        self.put_nodes(vec![md.clone().into()])
+        let mut md = md.clone();
+        let mut problems = std::mem::take(&mut md.problems);
+        let uuid = md.document_uuid.clone();
+        let parts = md.into_parts()?.into_iter().map(NodeParts::checked);
+        let mut parts: Vec<Checked> = parts
+            .collect::<Result<_>>()
+            .with_context(|| format!("document {uuid}"))?;
+        problems.extend(parts.iter_mut().flat_map(Checked::take_problems));
+        self.transaction(|| {
+            blocking(self.replace(std::slice::from_ref(&uuid), &parts))?;
+            self.put_problems_in(&[&uuid], &problems)
+        })
     }
 
-    /// Store what a render that hands documents whole emitted, documents
-    /// and places alike, each in place of all the store held under its uuid
-    /// and in it. A document with no rows is taken away, and its problems
-    /// are kept. A uuid named twice ends as its last.
-    pub fn put_nodes(&self, page: Vec<Emitted>) -> Result<()> {
-        let page = page
-            .into_iter()
-            .map(Whole::try_from)
-            .collect::<Result<Vec<_>>>()?;
-        self.replace(&page)
+    /// Put `places`, nodes in no document, each in place of all the store
+    /// holds under its uuid: as [`Self::put_document`] is for a document.
+    pub fn put_places(&self, places: Vec<NodeParts>) -> Result<()> {
+        let places = places.into_iter().map(NodeParts::checked);
+        let places: Vec<Checked> = places.collect::<Result<_>>()?;
+        let uuids: Vec<String> = places.iter().map(|p| p.uuid().to_string()).collect();
+        self.transaction(|| blocking(self.replace(&uuids, &places)))
     }
 
     /// Take away documents and places, and all the store keeps of them.
     pub fn remove_documents(&self, uuids: &[String]) -> Result<()> {
-        let nothing: Vec<Whole> = uuids.iter().map(|u| Whole::nothing(u)).collect();
-        self.replace(&nothing)
-    }
-
-    fn replace(&self, page: &[Whole]) -> Result<()> {
-        if page.is_empty() {
-            return Ok(());
-        }
         self.transaction(|| {
-            blocking(async {
-                for run in runs_named_once(page, |w| w.uuid.as_str()) {
-                    self.replace_run(run).await?;
-                }
-                Ok(())
-            })
+            blocking(self.replace(uuids, &[]))?;
+            let uuids: Vec<&str> = uuids.iter().map(String::as_str).collect();
+            self.put_problems_in(&uuids, &[])
         })
     }
 
-    async fn replace_run(&self, run: &[Whole]) -> Result<()> {
-        let makers: HashMap<&str, &Maker> =
-            run.iter().map(|w| (w.uuid.as_str(), &w.maker)).collect();
-        let owners = serde_json::to_string(&makers.keys().collect::<Vec<_>>())?;
-        let parts: Vec<Checked> = run.iter().flat_map(|w| w.parts.iter().cloned()).collect();
+    async fn replace(&self, owners: &[String], parts: &[Checked]) -> Result<()> {
+        let documents: HashSet<&str> = parts.iter().filter_map(|p| p.document_uuid()).collect();
+        let removed = owners.iter().filter(|u| !documents.contains(u.as_str()));
+        let removed: Vec<&String> = removed.collect();
         let held: Vec<String> = {
             let mut guard = self.write_lock.acquire().await?;
-            let conn = &mut **guard.conn();
-            let forgotten = REMOVED_KEPT.query().bind(&owners).execute(&mut *conn).await;
-            forgotten.context("forget that these documents were kept")?;
-            let is_no_document = |w: &&Whole| !w.parts.iter().any(|p| p.row.is_document);
-            let removed: Vec<&str> = run
-                .iter()
-                .filter(is_no_document)
-                .map(|w| w.uuid.as_str())
-                .collect();
             HELD_IN
                 .query_scalar()
-                .bind(&owners)
+                .bind(serde_json::to_string(owners)?)
                 .bind(serde_json::to_string(&removed)?)
-                .fetch_all(conn)
+                .fetch_all(&mut **guard.conn())
                 .await
                 .context("list the nodes of these documents")?
         };
-        // An owner is named even where it has no row: it may have a
-        // `node_renders` row alone.
         let handed: HashSet<&str> = parts.iter().map(|p| p.uuid()).collect();
-        let gone: BTreeSet<String> = held
-            .into_iter()
-            .chain(makers.keys().map(|u| u.to_string()))
-            .filter(|uuid| !handed.contains(uuid.as_str()))
-            .collect();
-        let gone: Vec<String> = gone.into_iter().collect();
-        self.write_parts(|uuid| makers.get(uuid).copied(), &parts, &gone)
+        let gone = held.iter().chain(owners).cloned().collect::<BTreeSet<_>>();
+        let gone = gone.into_iter().filter(|u| !handed.contains(u.as_str()));
+        self.write_parts(1, parts, &gone.collect::<Vec<_>>())
             .await?;
-        self.write_lock.note_written(makers.keys().copied());
-
-        let mut guard = self.write_lock.acquire().await?;
-        let conn = guard.conn();
-        let before = self.problems_of(conn, makers.keys().copied()).await?;
-        self.put_problems(conn, before, run.iter().flat_map(|w| &w.problems))
-            .await
+        self.write_lock
+            .note_written(owners.iter().map(String::as_str));
+        Ok(())
     }
 
-    async fn write_parts<'m>(
+    async fn write_parts(
         &self,
-        maker: impl Fn(&str) -> Option<&'m Maker>,
+        render_version: u32,
         parts: &[Checked],
         gone: &[String],
     ) -> Result<BTreeSet<String>> {
@@ -376,7 +350,7 @@ impl IndexedMarkdownStore {
         let conn = &mut **guard.conn();
         let held = Side::held(conn, &nodes).await?;
         let new = Side::of(parts);
-        let renders = renders_after(conn, maker, parts, &nodes, &held, &new).await?;
+        let renders = renders_after(conn, render_version, parts, &nodes, &held, &new).await?;
 
         for (sql, had, has) in [
             (DELETE_SECTIONS, held.pieces(), new.pieces()),
@@ -430,9 +404,9 @@ impl Renders {
     }
 }
 
-async fn renders_after<'m>(
+async fn renders_after(
     conn: &mut SqliteConnection,
-    maker: impl Fn(&str) -> Option<&'m Maker>,
+    render_version: u32,
     parts: &[Checked],
     nodes: &[&str],
     held: &Side,
@@ -478,10 +452,7 @@ async fn renders_after<'m>(
             row.front = front.map(|f| f.to_json());
             let read = owner.and_then(|p| p.read_through.as_ref());
             row.read_through = read.map(|key| key.to_string());
-            let maker = owner.and_then(|_| maker(uuid));
-            row.renderer_version =
-                maker.map(|m| format!("{RENDERER_VERSION}.{}", m.render_version));
-            row.render_unit_key = maker.and_then(|m| m.render_unit_key.clone());
+            row.renderer_version = owner.map(|_| format!("{RENDERER_VERSION}.{render_version}"));
         }
         let holds_something = key != DocumentKey::default();
         if holds_something || row.renderer_version.is_some() {
@@ -498,7 +469,6 @@ fn only_named(uuid: &str) -> RenderedNodeRow {
     RenderedNodeRow {
         uuid: uuid.to_string(),
         renderer_version: None,
-        render_unit_key: None,
         text_hash_blake3: None,
         front: None,
         heading: None,
@@ -734,10 +704,9 @@ impl IndexedMarkdownStore {
         Ok(parts)
     }
 
-    /// Every document the store holds, but for what it says: what tests and
-    /// dev tools compare. Nothing that runs on a person's store reads one
-    /// whole.
-    pub fn documents(&self) -> Result<Vec<RenderedDocument>> {
+    /// Every document the store holds, but for what it says.
+    #[cfg(test)]
+    pub(crate) fn documents(&self) -> Result<Vec<RenderedDocument>> {
         let mut by_document: BTreeMap<String, Vec<NodeParts>> = BTreeMap::new();
         let mut after = String::new();
         loop {
@@ -753,7 +722,7 @@ impl IndexedMarkdownStore {
         }
         by_document
             .into_iter()
-            .map(|(uuid, nodes)| RenderedDocument::of_parts(&uuid, 0, nodes))
+            .map(|(uuid, nodes)| RenderedDocument::of_parts(&uuid, nodes))
             .collect()
     }
 }

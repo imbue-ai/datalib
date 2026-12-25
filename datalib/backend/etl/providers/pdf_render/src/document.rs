@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use datalib_etl_organize::{NodeParts, Row};
 use datalib_etl_render::blocks::{em, markdown, name, Block};
 use datalib_etl_render::folders;
@@ -118,14 +118,7 @@ impl Found<'_> {
             .created_at(self.stamp().map(str::to_string))
             .source_url(file_link(&self.file))
             .document_uuid(document.to_string());
-        let mut problems = Vec::new();
-        let row = more(row).build_or_record(self.source_id, document, &mut problems);
-        let mut row = row.with_context(|| format!("node {} makes no row", node.uuid))?;
-        row.source_id = Some(self.source_id.to_string());
-        Ok(NodeParts {
-            problems,
-            ..NodeParts::of(row)
-        })
+        NodeParts::built(more(row), self.source_id, document)
     }
 
     /// A page is read with its document, in the PDF's order, and in a box

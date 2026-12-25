@@ -92,8 +92,7 @@ pub struct RenderProfile {
     pub stamp_precision: RecordStampPrecision,
     /// Each provider bumps its own render version when its render
     /// layer changes meaningfully (column changes, item-shape changes,
-    /// new field on datalib_nodes). The chat-common renderer stamps this
-    /// into the store so a re-run knows to invalidate stale docs.
+    /// new field on datalib_nodes). Stamped on each node, to say who made it.
     pub render_version: u32,
     /// How its documents are laid out for reading.
     pub layout: Layout,
@@ -300,7 +299,6 @@ pub fn chat_part(
     let uuid = &chat.chat_uuid;
     let front = front(profile, chat, sum.item_count);
     let node = chat_node(profile, source_id, chat);
-    let mut problems = Vec::new();
     let row = DatalibNode::builder()
         .uuid(uuid.clone())
         .provider(profile.provider)
@@ -317,10 +315,9 @@ pub fn chat_part(
         .upstream_id(node.upstream_id.clone())
         .upstream_entity_kind(node.upstream_entity_kind.clone())
         .upstream_account(chat.upstream_account.clone())
-        .document_uuid(Some(uuid.clone()))
-        .build_or_record(source_id, uuid, &mut problems);
-    let mut row = row.with_context(|| format!("chat {uuid}: {problems:?}"))?;
-    row.source_id = Some(source_id.to_string());
+        .document_uuid(Some(uuid.clone()));
+    let mut own = NodeParts::built(row, source_id, uuid)?;
+    let row = &mut own.row;
     row.set_node(&node);
     let took_part = sum.participants.into_iter();
     row.set_supplied_terms(took_part.map(|p| SearchTerm::new(SearchTermKind::Participant, p)));
@@ -342,8 +339,7 @@ pub fn chat_part(
             ..DocumentFacts::default()
         }),
         filings: under.map(|u| FilingRow::new(uuid, uuid, u)).collect(),
-        problems,
-        ..NodeParts::of(row)
+        ..own
     })
 }
 

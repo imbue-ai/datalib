@@ -15,7 +15,7 @@ use datalib_etl_google_drive::ingest::schema_raw::{
 use datalib_etl_organize::{
     json, text, value, Column, Function, NodeParts, Output, Reader, Row, Source, Table, Units,
 };
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::node_filings::FilingRow;

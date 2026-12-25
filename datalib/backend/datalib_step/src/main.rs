@@ -23,7 +23,7 @@ mod time_series;
 // change recompiles only the modules above (`lib/src/lib.rs`).
 use datalib_step_lib::{
     compact, config_backup, embed_images, embed_pictures, embed_prompts, embedding_map, events,
-    exit_watchdog, function, hints, index_steps, index_text, ingest, markdown, modal,
+    exit_watchdog, function, hints, index_steps, index_text, ingest, markdown, modal, organize,
     planned_source, published, render, render_diff, source, source_type, step_entry,
     topo_sort_config, unified_grid_and_search_index,
 };

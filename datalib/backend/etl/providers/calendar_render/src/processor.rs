@@ -4,7 +4,7 @@ use anyhow::Result;
 use datalib_etl::processor::PlanContext;
 use datalib_etl_calendar_config::CalendarRenderConfig;
 use datalib_etl_organize::Source;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 
 use crate::ids;
 use crate::organize::Calendars;

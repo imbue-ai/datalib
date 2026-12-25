@@ -436,7 +436,7 @@ mod tests {
             part.clone().checked().unwrap();
         }
         let uuid = parts[0].uuid().to_string();
-        RenderedDocument::of_parts(&uuid, crate::RENDER_VERSION, parts).unwrap()
+        RenderedDocument::of_parts(&uuid, parts).unwrap()
     }
 
     fn alone(path: &str, text: &str) -> RenderedDocument {

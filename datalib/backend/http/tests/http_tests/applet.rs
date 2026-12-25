@@ -17,7 +17,7 @@ fn applet_command() -> String {
 }
 
 fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str)]) {
-    use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
     use datalib_schema::data_nodes::DataNodeRow;
     use datalib_schema::datalib_nodes::DatalibNode;
@@ -73,22 +73,18 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     let store =
         IndexedMarkdownStore::open(tree, datalib_schema::providers::Provider::Test).unwrap();
     store
-        .put_nodes(vec![RenderedNode::new(
-            channel_node,
+        .put_places(vec![datalib_etl_render::node_parts::NodeParts::place(
+            &channel_node,
             Provider::Slack,
             "Slack",
-            "channels",
-            1,
         )
-        .into()])
+        .unwrap()])
         .unwrap();
     store
         .put_document(&RenderedDocument {
             heading: None,
             document_uuid: md.to_string(),
             source_id: "slack".into(),
-            render_unit_key: None,
-            render_version: 1,
             rows,
             sections: Vec::new(),
             front: Default::default(),

@@ -377,7 +377,6 @@ impl Contacts {
         let doc = ContactDoc {
             contact: says,
             doc_uuid: id_of.uuid,
-            group_label: String::new(),
             address_book: Some(crate::card::book(&self.source_id, &book, None)),
             groups,
             member_handles,

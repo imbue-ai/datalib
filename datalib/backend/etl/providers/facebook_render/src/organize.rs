@@ -16,7 +16,7 @@ use datalib_etl_organize::{text, Function, NodeParts, Output, Reader, Row, Sourc
 use datalib_etl_render::indexed_markdown::blocking;
 use datalib_etl_render::not_read::tables_not_read_row;
 use datalib_etl_render::order_key::OrderKey;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use serde_json::Value;

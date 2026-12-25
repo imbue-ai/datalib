@@ -8,9 +8,9 @@ pub mod render;
 pub mod samples;
 pub mod types;
 
-pub use directory::{account_directory, emit_directory, Account, AccountIds};
+pub use directory::{account_directory, Account, AccountIds};
 pub use render::{
-    card_node, chip_handle, directory_parts, field_rows, people_node, render_all, render_into,
-    ContactRenderProfile, FieldRow, RenderSummary, PEOPLE_RENDER_UNIT,
+    card, card_node, chip_handle, directory_parts, field_rows, head_handle, people_node,
+    ContactRenderProfile, FieldRow,
 };
 pub use types::ContactDoc;

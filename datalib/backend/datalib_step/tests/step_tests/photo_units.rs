@@ -1,5 +1,5 @@
 //! Lightroom and Apple Photos against the real binary, synced twice with
-//! one edit between: each photo is a render unit of its own, so the
+//! one edit between: each photo is a unit of its own, so the
 //! second render builds only the photos the edit touched, and a photo
 //! that left the catalog, or went to Photos' trash, loses its document.
 //! Both used to read the whole store and render every photo on any
@@ -142,9 +142,9 @@ fn lightroom_render(root: &Path) -> String {
     )
 }
 
-/// A star on one photo rendered all four again; the forward scan finds
-/// Data's `Adobe_images` row, and a caption on Troi's `AgLibraryIPTC`
-/// row, which names her by its `image`.
+/// A star on one photo rendered all four again; now the diff names
+/// Data's `Adobe_images` row, and a caption Troi's `AgLibraryIPTC` row,
+/// which names her by its `image`.
 #[tokio::test]
 async fn lightroom_renders_only_the_photo_an_edit_touched() {
     let d = tempfile::tempdir().unwrap();
@@ -179,7 +179,7 @@ async fn lightroom_renders_only_the_photo_an_edit_touched() {
     );
 }
 
-/// A keyword's row belongs to no one photo; Picard's declares it, so
+/// A keyword's row belongs to no one photo; Picard's asked for it, so
 /// renaming it renders Picard and no one else.
 #[tokio::test]
 async fn lightroom_renders_the_photos_a_renamed_keyword_is_on() {

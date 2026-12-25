@@ -59,10 +59,10 @@ class Excusing(unittest.TestCase):
         self.assertIn("source_id", sql)
         self.assertNotIn("raw_commit", sql)
 
-    def test_a_kept_document_is_excused_only_when_asked(self):
+    def test_a_kept_node_is_excused_only_when_asked(self):
         columns = ["document_uuid", "text"]
-        self.assertNotIn("kept", differs_sql("sections", columns, ()))
-        self.assertIn("kept", differs_sql("sections", columns, (), kept=True))
+        self.assertNotIn("organize_nodes", differs_sql("sections", columns, ()))
+        self.assertIn("organize_nodes", differs_sql("sections", columns, (), kept=True))
 
 
 class Episodes(unittest.TestCase):

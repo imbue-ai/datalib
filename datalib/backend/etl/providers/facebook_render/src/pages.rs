@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::BulkUpsertable as _;
-use datalib_etl_doc_common::record_page::{self, Node, Page, PageSource};
+use datalib_etl_doc_common::record_page::{linked, Node, Page, PageSource};
 use datalib_etl_doc_common::{Block, Inline, Marks};
 use datalib_etl_facebook::ingest::schema_raw::{
     MediaBlobRow, ACTIVITY_FOLDER, EXPORT_FOLDERS, SECURITY_FOLDER,
@@ -21,8 +21,7 @@ use datalib_time::record_stamp_from_unix_millis_at;
 use serde_json::Value;
 
 use crate::common::{
-    first_line, label_value, mime_for, str_field, strip_mentions, truncate, ts_ms, RENDER_VERSION,
-    SOURCE_LABEL,
+    first_line, label_value, mime_for, str_field, strip_mentions, truncate, ts_ms, SOURCE_LABEL,
 };
 use crate::facts::{in_words, media_uri, Facts};
 use crate::ids;
@@ -150,11 +149,9 @@ pub fn nodes(
         source_id: &owner.source_id,
         provider: Provider::Facebook,
         source_label: SOURCE_LABEL,
-        render_version: RENDER_VERSION,
     };
     let folder = file.folder().node(&owner.source_id);
-    let page = page(owner, file, rows, media);
-    record_page::rendered(source, &folder, &file.table, page).into_parts()
+    page(owner, file, rows, media).nodes(source, &folder)
 }
 
 fn page(owner: &Owner, file: &PageFile, rows: &[(&str, Value)], media: Media<'_>) -> Page {
@@ -306,7 +303,7 @@ impl<'a> Record<'a> {
         };
         let src = datalib_blob_store::ref_address(media.files_in, MediaBlobRow::TABLE, uri);
         let mime = mime_for(uri).unwrap_or_default();
-        let link = Block::Para(vec![record_page::linked(name, &src)]);
+        let link = Block::Para(vec![linked(name, &src)]);
         match mime.split('/').next() {
             Some("image") => {
                 images.push(RowImage {

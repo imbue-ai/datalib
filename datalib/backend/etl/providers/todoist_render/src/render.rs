@@ -1,7 +1,6 @@
 //! What each of a Todoist project's rows says as a node, and where on the
 //! project's page it goes. TRANSLATE.md says what becomes what.
 
-use anyhow::Context as _;
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
 use datalib_etl_chat_common::organize::Who;
 use datalib_etl_contact_common::{kinds::CONTACT, people_node, ContactDoc, ContactRenderProfile};
@@ -172,20 +171,13 @@ fn part(
     section: Section,
 ) -> anyhow::Result<NodeParts> {
     let document = ids::project(source_id, project).uuid;
-    let mut problems = Vec::new();
     let row = row
         .provider(Provider::Todoist)
         .source_label(SOURCE_LABEL)
-        .document_uuid(Some(document.clone()))
-        .build_or_record(source_id, &document, &mut problems);
-    let row = row.with_context(|| format!("project {project}: {problems:?}"))?;
+        .document_uuid(Some(document.clone()));
     Ok(NodeParts {
         section: Some(section),
-        problems,
-        ..NodeParts::of(DatalibNode {
-            source_id: Some(source_id.to_string()),
-            ..row
-        })
+        ..NodeParts::built(row, source_id, &document)?
     })
 }
 
@@ -545,12 +537,10 @@ pub fn card(source_id: &str, handle: Handle, names: Vec<String>, is_account: boo
         differs_in: Vec::new(),
         doc_uuid,
         contact,
-        group_label: "People".to_string(),
         address_book: Some(people_node(source_id, ids::people(source_id).uuid)),
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     }
 }

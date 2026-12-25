@@ -8,7 +8,7 @@ use datalib_etl_chat_common::types::NormalizedChatItem;
 use datalib_etl_granola::ingest::schema_raw as raw;
 use datalib_etl_organize::{json, Function, NodeParts, Output, Reader, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_handle::Handle;
 
 use crate::ids;

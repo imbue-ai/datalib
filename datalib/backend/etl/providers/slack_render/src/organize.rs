@@ -10,7 +10,7 @@ use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_contact_common::directory_parts;
 use datalib_etl_organize::{Function, Known, NodeParts, Output, Reader, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_etl_slack::ingest::schema_raw::SlackAttachmentRow;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;

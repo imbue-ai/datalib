@@ -26,10 +26,9 @@ nodes, as its render step wrote them.
 says how it is written, and [doltlite](doltlite.md) how to open it.
 
 A source may have a few more tables, holding what its nodes look up in one
-another. A chat source has one or both of `organize_people` and
-`organize_chats`, whose columns are described in `chat-common`'s
-`organize.rs`; Calendar has `organize_events`, described in
-`calendar_render`'s.
+another: `organize_people` and `organize_chats` in a chat source,
+`organize_events` in Calendar. Each one's columns are described where the
+source declares it, in its `organize.rs` or `chat-common`'s.
 ";
 
 type Says = (&'static str, &'static [(&'static str, &'static str)]);
@@ -83,13 +82,7 @@ const NODES: &[&[Says]] = &[
     problem_nodes::SAYS,
 ];
 
-const MADE: &[&[Says]] = &[
-    node_renders::SAYS,
-    kept_documents::SAYS,
-    render_cursor::SAYS,
-    render_inputs::SAYS,
-    &[BY_HAND[1]],
-];
+const MADE: &[&[Says]] = &[node_renders::SAYS, render_cursor::SAYS, &[BY_HAND[1]]];
 
 const ORGANIZED: &[&[Says]] = &[
     organize::functions::SAYS,
@@ -106,7 +99,7 @@ fn page() -> String {
     for (part, tables) in [
         ("Nodes and documents", NODES),
         ("How they were made", MADE),
-        ("How they were made, for Discord and Calendar", ORGANIZED),
+        ("What each node was made from", ORGANIZED),
     ] {
         out += &format!("\n## {part}\n");
         for (table, says) in tables.iter().copied().flatten() {

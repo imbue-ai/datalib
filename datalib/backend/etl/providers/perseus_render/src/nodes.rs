@@ -160,14 +160,7 @@ fn part(
         .node(node)
         .provider(Provider::Perseus)
         .source_label(SOURCE_LABEL);
-    let mut problems = Vec::new();
-    let row = more(row).build_or_record(&node.source_id, &node.uuid, &mut problems);
-    let mut row = row.with_context(|| format!("node {} makes no row", node.uuid))?;
-    row.source_id = Some(node.source_id.clone());
-    Ok(NodeParts {
-        problems,
-        ..NodeParts::of(row)
-    })
+    NodeParts::built(more(row), &node.source_id, &node.uuid)
 }
 
 /// A page of its own, which opens with its title.

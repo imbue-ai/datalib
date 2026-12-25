@@ -74,9 +74,9 @@ pub const WA_MEDIA_FILES: &str = "wa_media_files";
 /// `wa.db` is a second database, backed up as `Backups/wa.db.crypt15`,
 /// and the mirror engine mirrors one source per store (a second run
 /// would drop the first's tables), so it is copied here instead. One row
-/// per `jid`, because that is what render looks a name up by and so what
-/// a document declares it read — found or not, so a contact that arrives
-/// later re-renders the chats that asked. `rows` is every `wa_contacts`
+/// per `jid`, because that is what render looks a name up by. A look-up that found
+/// nothing is remembered too, so a contact that arrives later builds what
+/// asked for it again. `rows` is every `wa_contacts`
 /// row for that jid (one per address-book entry), in `_id` order, each
 /// with every column as JSON, so a column WhatsApp adds or drops costs
 /// no schema change.
@@ -96,7 +96,7 @@ pub fn full_ddl() -> Vec<String> {
 }
 
 /// The indexes the render reads msgstore's tables by, beyond their keys:
-/// a chat's messages, a message's reactions, and the row of a jid. The mirror copies no
+/// the chats that have messages, a message's reactions, and the row of a jid. The mirror copies no
 /// index of the phone's, so it makes these each time it fills a table
 /// (`MirrorOptions::indexes`).
 pub const MSGSTORE_INDEXES: &[RawIndex] = &[

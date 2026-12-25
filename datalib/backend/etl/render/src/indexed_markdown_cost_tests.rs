@@ -16,7 +16,7 @@ use datalib_schema::row_images::RowImage;
 use datalib_schema::sections::ItemForm;
 use datalib_sql_work::ByTag;
 
-use super::{Changed, Changes, IndexedMarkdownStore, Input};
+use super::{Changed, Changes, IndexedMarkdownStore};
 use crate::blocks::Block;
 use crate::grid_index::RenderedDocument;
 use crate::item::Item;
@@ -82,8 +82,6 @@ fn chat(n: usize) -> RenderedDocument {
     RenderedDocument {
         document_uuid: CHAT.into(),
         source_id: "src".into(),
-        render_unit_key: Some(CHAT.into()),
-        render_version: 1,
         rows,
         sections,
         front: Default::default(),
@@ -97,27 +95,15 @@ fn chat(n: usize) -> RenderedDocument {
     }
 }
 
-/// The raw rows a chat of `n` messages was rendered from: one a message.
-fn inputs(n: usize) -> Vec<Input> {
-    (0..n)
-        .map(|i| Input {
-            table: "messages".into(),
-            id: i.to_string(),
-        })
-        .collect()
-}
-
 /// What the statements did to store one message appended to a chat of
 /// `n`, by name.
 fn appending_one_to(n: usize) -> ByTag {
     datalib_sql_work::budget::start_counting();
     let dir = tempfile::tempdir().unwrap();
     let store = IndexedMarkdownStore::open(dir.path(), Provider::Test).unwrap();
-    store.put_inputs(CHAT, &inputs(n)).unwrap();
     store.put_document(&chat(n)).unwrap();
     store.commit("the chat").unwrap();
     let ((), counted) = datalib_sql_work::counted_blocking(|| {
-        store.put_inputs(CHAT, &inputs(n + 1)).unwrap();
         store.put_document(&chat(n + 1)).unwrap();
     });
     store.commit("one more message").unwrap();
@@ -148,7 +134,6 @@ fn an_appended_message_writes_the_same_in_a_long_chat() {
     );
     for (name, written) in [
         ("etl.render.store.upsert_sections", 1),
-        ("etl.render.store.insert_render_inputs", 1),
         ("etl.render.grid.upsert_edges", 1),
         ("etl.render.grid.upsert_datalib_nodes", 2),
     ] {
@@ -218,7 +203,7 @@ fn a_message_put_mid_chat_writes_one_piece_where_pieces_are_keyed() {
 /// 15 and the edges that answered them, filed the chat under a label in place of
 /// another, and brought in a message sent between 9 and 10, which moves
 /// every piece after it.
-fn edited() -> (RenderedDocument, Vec<Input>) {
+fn edited() -> RenderedDocument {
     let mut md = chat(20);
     let gone = [message_uuid(7), message_uuid(15)];
     let kept = |uuid: Option<&String>| uuid.is_none_or(|u| !gone.contains(u));
@@ -247,13 +232,7 @@ fn edited() -> (RenderedDocument, Vec<Input>) {
     );
     md.rows.push(node(late, false, 20));
     md.filings = vec![FilingRow::new(CHAT, CHAT, "label-b")];
-    let mut inputs = inputs(20);
-    inputs.retain(|i| i.id != "7" && i.id != "15");
-    inputs.push(Input {
-        table: "messages".into(),
-        id: "9b".into(),
-    });
-    (md, inputs)
+    md
 }
 
 fn dump(dir: &std::path::Path) -> serde_json::Value {
@@ -266,27 +245,24 @@ fn dump(dir: &std::path::Path) -> serde_json::Value {
     ))
 }
 
-/// Guards the writes that keep what did not change: a piece, an edge, a
-/// filing or an input the chat no longer has must still go, and one that
+/// Guards the writes that keep what did not change: a piece, an edge
+/// or a filing the chat no longer has must still go, and one that
 /// moved must be rewritten.
 #[test]
 fn a_chat_written_in_place_holds_what_one_written_from_nothing_does() {
     let dirs = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (md, after) = edited();
+    let md = edited();
 
     let in_place = IndexedMarkdownStore::open(dirs.0.path(), Provider::Test).unwrap();
     let mut first = chat(20);
     first.filings = vec![FilingRow::new(CHAT, CHAT, "label-a")];
-    in_place.put_inputs(CHAT, &inputs(20)).unwrap();
     in_place.put_document(&first).unwrap();
     in_place.commit("the chat").unwrap();
-    in_place.put_inputs(CHAT, &after).unwrap();
     in_place.put_document(&md).unwrap();
     in_place.commit("the sync").unwrap();
     in_place.close();
 
     let fresh = IndexedMarkdownStore::open(dirs.1.path(), Provider::Test).unwrap();
-    fresh.put_inputs(CHAT, &after).unwrap();
     fresh.put_document(&md).unwrap();
     fresh.commit("the chat").unwrap();
     fresh.close();

@@ -10,7 +10,7 @@ use datalib_etl_contact_common::{directory_parts, people_node};
 use datalib_etl_organize::{
     json, text, value, Column, Function, NodeParts, Output, Reader, Row, Source, Table, Units,
 };
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_etl_todoist::ingest::schema_raw::{
     self as raw, PROJECTS_BY_PARENT, PROJECT_NOTES_BY_PROJECT,
 };

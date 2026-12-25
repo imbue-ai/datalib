@@ -36,9 +36,9 @@ pub const DATALIB_ID_NS: Uuid = Uuid::from_bytes([
 /// produced, and orphans every link handed out naming them. The only
 /// supported way to change one is to bump that provider's
 /// `RENDER_VERSION` in the same commit: the next render of each of that
-/// provider's sources then renders every document again from the raw
-/// store and deletes the ones it did not produce, so the old ids go out
-/// of the index as deletions (`datalib_step::render`, `RenderPlan`).
+/// provider's sources then builds every node again from the raw store and
+/// deletes the ones it no longer makes, so the old ids go out of the index
+/// as deletions (`datalib_etl_organize`).
 ///
 /// One entry per provider that renders anything, spelled as its
 /// `datalib_nodes.provider` tag; [`IdNamespace::Datalib`] is the one entry

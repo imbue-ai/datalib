@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use datalib_etl::processor::PlanContext;
 
-use crate::planned_source::{Phase, PlannedSource, Processors};
+use crate::planned_source::{Phase, PlannedSource, Processors, RendersNothing};
 use crate::source_type::SourceType;
 
 /// What a download that no longer runs plans (`Processors::Kept`), or why
@@ -112,17 +112,15 @@ pub fn plan(
                         // Rate-limit bounds are download-only machinery.
                         download_params: Default::default(),
                         params,
-                        processors: Processors::Render(
-                            $rnp::processor::plan_render(ctx, cfg)?.into(),
-                        ),
+                        processors: Processors::Render($rnp::processor::plan_render(ctx, cfg)?),
                     }
                 }
             }
         }};
     }
 
-    // A source that renders nothing: it plans ingest processors and no
-    // render processors. The render config is still parsed, so a typo in
+    // A source that renders nothing: its render
+    // has no functions. The render config is still parsed, so a typo in
     // a render step's params is still rejected rather than ignored.
     macro_rules! ingest_only {
         ($cfgty:ty, $rcfgty:ty, $dlp:ident) => {{
@@ -163,7 +161,7 @@ pub fn plan(
                         reach: None,
                         download_params: Default::default(),
                         params,
-                        processors: Processors::Render(Vec::new().into()),
+                        processors: Processors::Render(Box::new(RendersNothing(name.to_string()))),
                     }
                 }
             }
@@ -669,9 +667,9 @@ mod tests {
         )
         .unwrap();
         let Processors::Render(renders) = planned.processors else {
-            panic!("{source_type}: a render plan holds render processors");
+            panic!("{source_type}: a render plan holds a source to render");
         };
-        renders.declared_params()
+        crate::organize::declared_params(&*renders)
     }
 
     /// Every knob of every render config is a render param, so changing
@@ -1036,10 +1034,10 @@ mod tests {
                 continue;
             };
             let Processors::Render(processors) = planned.processors else {
-                panic!("{ty}: a render phase planned other than render processors");
+                panic!("{ty}: a render phase planned other than a render");
             };
             assert_eq!(
-                processors.is_empty(),
+                processors.functions().is_empty(),
                 ty.item_table().is_some(),
                 "{ty}: renders nothing exactly when it names an item table"
             );

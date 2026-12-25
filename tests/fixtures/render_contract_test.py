@@ -3,7 +3,7 @@
 `docs/dev/data_architecture_parse_and_render.md` §"Incremental equals
 cold". The clause worth a machine check is the hard one: *the changed set is
 complete* — for any change to the raw store, every document whose output
-differs is one the provider's diff scan names. A miss is silent (the run
+differs is one the run builds again. A miss is silent (the run
 succeeds, the document is simply old), which is why it gets a test and
 not a review checklist.
 
@@ -18,8 +18,8 @@ every JSON payload — the first is what a source losing an entity looks
 like, the second what an edit looks like; then, on one row (the first
 by primary key), the same edit, a deletion, and an insertion of a copy
 under a fresh key — an edit, a loss and an arrival of one entity, with
-the incremental run also checked to have rendered exactly the documents
-that declared the row; and for a table that points at blob bytes, two
+the incremental run also checked to have written no more documents than
+the units that read the row make nodes of; and for a table that points at blob bytes, two
 rows' digests swapped — an attachment whose bytes changed. A failure
 names the source, the table and the mutation, which is the fix in one
 line.
@@ -759,65 +759,22 @@ class RenderContractTest(unittest.TestCase):
         return root
 
     class Readers(NamedTuple):
-        """What the render store declares about one raw row: the render units
-        that read it (`None` when the provider has declared nothing for
-        the table — its scan is on its own then), how many documents
-        those render units hold, and how many documents the last render
-        wrote, off its commit message — the only trace, since an
-        unchanged rewrite leaves no diff."""
+        """What the render store says of one raw row: the units that read it
+        (`None` where no function asks for the table's rows by anything),
+        how many documents hold a node they made, and how many documents
+        the last render wrote, off its commit message."""
 
-        render_units: list[str] | None
+        units: list[str] | None
         documents: int
         rendered: int | None
-        at_least: int | None = None
-
-    def _readers_of(self, source_dir: Path, table: str, row_id: str) -> Readers:
-        """One spawn for all three: this runs twice per one-row mutation."""
-        db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
-        if self._is_organized(db):
-            return self._organized_readers_of(source_dir, table, row_id)
-        render_units_sql = (
-            "SELECT DISTINCT render_unit_key FROM render_inputs "
-            f"WHERE input_table = '{table}' AND input_id IN ('{row_id}', '*')"
-        )
-        got = self._split_by_sentinel(
-            self._rows(
-                db,
-                f"SELECT '#declared'; SELECT COUNT(*) FROM render_inputs "
-                f"WHERE input_table = '{table}'; "
-                f"SELECT '#render_units'; {render_units_sql}; "
-                f"SELECT '#documents'; SELECT COUNT(*) FROM node_renders r "
-                "JOIN datalib_nodes g ON g.uuid = r.uuid AND g.is_document = 1 "
-                f"WHERE r.render_unit_key IN ({render_units_sql}); "
-                "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1;",
-            )
-        )
-        return self.Readers(
-            render_units=None if got["declared"][0] == "0" else got["render_units"],
-            documents=int(got["documents"][0]),
-            rendered=self._documents_written(got["log"]),
-        )
-
-    def _is_organized(self, db: Path) -> bool:
-        """Whether the source is a list of `organize` functions. Asked once
-        a source."""
-        source = db.parent.parent.name
-        known = self.__dict__.setdefault("_organized", {})
-        if source not in known:
-            sql = "SELECT 1 FROM sqlite_master WHERE name = 'organize_raw_cursor';"
-            known[source] = bool(self._rows(db, sql))
-        return known[source]
 
     @staticmethod
     def _documents_written(log: list[str]) -> int | None:
         m = re.match(r"render \S+: (\d+) document\(s\)", log[0]) if log else None
         return int(m.group(1)) if m else None
 
-    def _organized_readers_of(
-        self, source_dir: Path, table: str, row_id: str
-    ) -> Readers:
-        """The same of a source that is a list of `organize` functions. A
-        unit is recorded to have read a row by whichever column it asked
+    def _readers_of(self, source_dir: Path, table: str, row_id: str) -> Readers:
+        """A unit is recorded to have read a row by whichever column it asked
         for it by, and the rows that name the unit, by the column
         `organize_functions` says, are not recorded. So the row is looked up by
         what it says now and by what it said before the mutation. A unit
@@ -861,7 +818,7 @@ class RenderContractTest(unittest.TestCase):
         got = self._split_by_sentinel(
             self._rows(
                 db,
-                f"SELECT '#render_units'; {units_sql}; "
+                f"SELECT '#units'; {units_sql}; "
                 "SELECT '#documents'; SELECT COUNT(DISTINCT g.document_uuid) "
                 "FROM organize_nodes o JOIN datalib_nodes g ON g.uuid = o.uuid "
                 f"WHERE o.function || ' ' || o.unit IN ({units_sql}); "
@@ -876,13 +833,11 @@ class RenderContractTest(unittest.TestCase):
             "SELECT COUNT(*) FROM dolt_log();",
         )
         return self.Readers(
-            render_units=got["render_units"] if asked else None,
+            units=got["units"] if asked else None,
             documents=int(got["documents"][0]),
             rendered=0
             if got["runs"] == before
             else self._documents_written(got["log"]),
-            # A column no function reads names nobody.
-            at_least=0,
         )
 
     def _said(self, store: Path, column: str) -> str:
@@ -950,10 +905,9 @@ class RenderContractTest(unittest.TestCase):
         row, then compare incremental against cold. `False` when none
         applied — a mutation the store refuses proves nothing. With
         `one_row` (the row's primary key), the mutation touched that row
-        alone, and the incremental run must also have rendered exactly
-        the documents the store declares as reading it: the contract's
-        clause 2 in its narrow form, which a whole-table mutation cannot
-        tell from "rendered everything"."""
+        alone, and the incremental run must also have written no more
+        documents than the units that read it make nodes of, which a
+        whole-table mutation cannot tell from "rendered everything"."""
         # Incremental: the copy carries the render store and its cursor.
         inc = self._scratch(
             f"{source}-{table}-{kind.replace(' ', '-')}-inc",
@@ -979,16 +933,14 @@ class RenderContractTest(unittest.TestCase):
             shutil.rmtree(inc)
             return False
         self._rows(db, f"SELECT dolt_commit('-Am', 'contract: {kind} {table}');")
-        # The render units declared for the row and the documents under them
-        # before the run; the edit may move a message into another
-        # period, and an inserted row has readers only afterwards, so
-        # the count after the run — under whichever render units declare the
-        # row then — is the other bound.
+        # The units that read the row and the documents they made nodes of,
+        # before the run and after it: the edit may move a message into
+        # another document, and an inserted row has readers only afterwards.
         readers = before = None
         if one_row is not None:
             declared = self._readers_of(inc / source, table, one_row)
-            if declared.render_units is not None:
-                readers, before = declared.render_units, declared.documents
+            if declared.units is not None:
+                readers, before = declared.units, declared.documents
         # What the store held before this run, for the insert: a copied
         # row that changes nothing in the output — an attachment edge no
         # payload points at, a reaction with no emoji row — was read by
@@ -1022,15 +974,13 @@ class RenderContractTest(unittest.TestCase):
                     no_effect.append(f"{source}: {table}")
             elif readers is not None and before is not None and one_row is not None:
                 declared = self._readers_of(inc / source, table, one_row)
-                readers_after = declared.render_units or []
+                readers_after = declared.units or []
                 after, rendered = declared.documents, declared.rendered
-                lo, hi = min(before, after), max(before, after)
-                if declared.at_least is not None:
-                    lo = declared.at_least
-                if rendered is None or not lo <= rendered <= hi:
+                # No fewer than none: a column no function reads names nobody.
+                if rendered is None or rendered > max(before, after):
                     failures.append(
                         f"{source}: {kind} {table}\n  one row changed; the store declared "
-                        f"{len(readers)} render unit(s) reading it, holding {before} document(s), "
+                        f"{len(readers)} unit(s) reading it, holding {before} document(s), "
                         f"before the run and {len(readers_after)} holding {after} after; "
                         f"the run rendered {rendered}"
                     )

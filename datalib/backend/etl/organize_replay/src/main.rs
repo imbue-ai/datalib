@@ -14,6 +14,7 @@ use clap::Parser;
 use datalib_etl::blob_cas;
 use datalib_etl_organize::{Limits, Report, Source};
 use datalib_etl_organize_replay::{contents, Contents};
+use datalib_etl_timeseries_render::sensors::SensorSource;
 use futures::{StreamExt as _, TryStreamExt as _};
 
 #[derive(Parser, Clone)]
@@ -61,6 +62,14 @@ const MAX_TOOL_RESULT_BYTES: usize = 16 * 1024;
 fn source(args: &Args) -> Result<Box<dyn Source>> {
     let source_id = args.source_id.clone();
     Ok(match args.kind.as_str() {
+        "airvisual" => Box::new(SensorSource {
+            source_id,
+            sensors: &datalib_etl_airvisual_render::sensors::SENSORS,
+        }),
+        "yolink" => Box::new(SensorSource {
+            source_id,
+            sensors: &datalib_etl_yolink_render::sensors::SENSORS,
+        }),
         "apple_messages" => {
             Box::new(datalib_etl_apple_messages_render::organize::AppleMessages { source_id })
         }
@@ -73,10 +82,17 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id, None, None, &args.raw,
         )?),
         "calendar" => Box::new(datalib_etl_calendar_render::organize::Calendars { source_id }),
+        "baby_connect" => Box::new(datalib_etl_baby_connect_render::organize::BabyConnect::new(
+            source_id, None,
+        )),
         "beeper" => Box::new(datalib_etl_beeper_render::organize::Beeper {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
             networks: None,
+        }),
+        "contacts" => Box::new(datalib_etl_contacts_render::organize::Contacts {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
         }),
         "email" => Box::new(datalib_etl_email_render::organize::Email {
             source_id,
@@ -111,6 +127,17 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
+        "garmin" => Box::new(datalib_etl_garmin_render::organize::Garmin { source_id }),
+        "github" => Box::new(datalib_etl_forge_render_common::organize::Forge {
+            profile: &datalib_etl_github_render::raw::GITHUB,
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "gitlab" => Box::new(datalib_etl_forge_render_common::organize::Forge {
+            profile: &datalib_etl_gitlab_render::raw::GITLAB,
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
         "google_chat" => Box::new(datalib_etl_google_chat_render::organize::GoogleChat {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
@@ -137,6 +164,11 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             files_in: blob_cas::step_of_store(&args.raw),
         }),
         "linkedin" => Box::new(datalib_etl_linkedin_render::organize::Linkedin { source_id }),
+        "markdown" => Box::new(datalib_etl_markdown_render::organize::Markdown {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "pdf" => Box::new(datalib_etl_pdf_render::organize::Pdf { source_id }),
         "signal" => Box::new(datalib_etl_signal_render::organize::Signal {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
@@ -151,11 +183,6 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             files_in: blob_cas::step_of_store(&args.raw),
         }),
         "sms_backup_restore" => Box::new(datalib_etl_sms_backup_restore_render::organize::Sms {
-            source_id,
-            files_in: blob_cas::step_of_store(&args.raw),
-        }),
-        "pdf" => Box::new(datalib_etl_pdf_render::organize::Pdf { source_id }),
-        "markdown" => Box::new(datalib_etl_markdown_render::organize::Markdown {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),

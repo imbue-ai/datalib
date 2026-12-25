@@ -126,9 +126,8 @@ impl LatchkeySettings {
 }
 
 /// The slim per-source envelope for the **render** step. Render's only
-/// shared tunables are where the raw store lives ([`Self::raw_path`])
-/// and — for file-tree-backed sources like perseus that render straight
-/// from a staged tree — [`Self::input_path`]. Download-side knobs
+/// shared setting is where the raw store lives ([`Self::raw_path`]).
+/// Download-side knobs
 /// (blob limits, rate limits, event tape) deliberately don't exist
 /// here, so a render step's params can't smuggle them in. Strict
 /// (`deny_unknown_fields`): a download-shaped params blob on a render
@@ -136,11 +135,6 @@ impl LatchkeySettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RenderCommon {
-    /// A tree staged by hand for a render that reads files rather than
-    /// a raw store. Only perseus reads it; every other render reads
-    /// [`Self::raw_path`].
-    #[serde(default)]
-    pub input_path: Option<PathBuf>,
     /// The raw store this render reads — the tree its ingest input
     /// names, filled by `resolve_paths`. Not a config key, for the same
     /// reason as [`SourceCommon::raw_path`].
@@ -151,21 +145,12 @@ pub struct RenderCommon {
 impl RenderCommon {
     pub fn resolve_paths(&mut self, raw: PathBuf) {
         self.raw_path = Some(raw);
-        if let Some(p) = self.input_path.take() {
-            self.input_path = Some(expand_tilde(&p));
-        }
     }
 
     pub fn raw_path(&self) -> &Path {
         self.raw_path
             .as_deref()
             .expect("RenderCommon::raw_path read before resolve_paths()")
-    }
-
-    pub fn input_or_raw_path(&self) -> &Path {
-        self.input_path
-            .as_deref()
-            .unwrap_or_else(|| self.raw_path())
     }
 }
 
