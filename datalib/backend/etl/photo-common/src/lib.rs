@@ -12,5 +12,5 @@ pub mod problems;
 pub mod rows;
 pub mod time;
 
-pub use document::{terms, PhotoDoc, PATH_SEPARATOR};
+pub use document::PhotoDoc;
 pub use places::{PhotoSource, Section};

@@ -22,7 +22,7 @@ use crate::problems::UNKNOWN_TIME_ZONE;
 use crate::PhotoSource;
 
 /// How a nested album's path is shown.
-pub const PATH_SEPARATOR: &str = " › ";
+const PATH_SEPARATOR: &str = " › ";
 
 /// One photo as its source describes it.
 pub struct PhotoDoc {
@@ -145,7 +145,7 @@ fn pictured(person: &Person) -> Option<RowPerson> {
 /// free text to find. Its location is the row's own column, which `h3:`,
 /// `near:` and `bbox:` read.
 /// Keywords, people and albums are labels too, so `label:` finds them.
-pub fn terms(doc: &PhotoDoc) -> Vec<SearchTerm> {
+fn terms(doc: &PhotoDoc) -> Vec<SearchTerm> {
     let photo = &doc.photo;
     let term = |kind, value: &str| SearchTerm::new(kind, value);
     let label = |v: &str| term(SearchTermKind::Label, v);
