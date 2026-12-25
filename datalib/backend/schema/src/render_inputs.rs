@@ -8,22 +8,28 @@
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
+/// Which raw rows each render unit (a conversation, a thread, a page) was
+/// made from, found or not. Empty in a store that has an `organize_reads`
+/// table, which says it there.
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(
     table = "render_inputs",
     primary_key = "render_unit_key, input_table, input_id"
 )]
 pub struct RenderInputRow {
-    /// The unit the provider loads and renders — a conversation, a
-    /// thread, a PR, a page. Opaque to the driver; the same string the
-    /// provider is handed back as a stale render unit.
+    /// The render unit, as `node_renders.render_unit_key` names it.
+    ///
+    /// Opaque to the driver; the same string the provider is handed back as a
+    /// stale render unit.
     #[col(sql = "TEXT")]
     pub render_unit_key: String,
-    /// A table of the raw store, bare name.
+    /// A table of the raw store.
     #[col(sql = "TEXT")]
     pub input_table: String,
-    /// That table's primary key as text — a composite key's columns in
-    /// `pragma_table_info` order, joined by `|`.
+    /// The row's primary key in it as text, the columns of a longer key
+    /// joined by `|`.
+    ///
+    /// In `pragma_table_info` order.
     #[col(sql = "TEXT")]
     pub input_id: String,
 }

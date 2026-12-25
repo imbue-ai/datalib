@@ -491,6 +491,10 @@ Pick the surface that fits the question:
   /applet/unified_grid_and_search_index/doc/{document_uuid}` serves it.
   The render store keeps every document; there are no `.md` files under
   `<group>/render_markdown/` to read.
+- **Render stores** — a source's documents and nodes as its render step
+  wrote them, before the grid index copied them, in
+  `<group>/render_markdown/indexed_markdown.doltlite_db`. [What its tables
+  hold](dev/render_store_tables.md) has every table and column.
 - **Raw stores** — the per-source doltlite stores under
   `<group>/ingest/` keep what the service sent, when the rendered form
   isn't enough: Slack's and Google Calendar's JSON, Gmail's original

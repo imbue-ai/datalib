@@ -5,27 +5,32 @@
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
+/// How far this store has followed the source's raw store, the one its
+/// download writes. One row.
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "render_cursor", primary_key = "source_id")]
 pub struct RenderCursorRow {
-    /// The source's id — its group. The store belongs to one source, so
-    /// this is the one row; it is keyed so `dolt_diff` can read it.
+    /// The source, as in `datalib_nodes.source_id`.
+    ///
+    /// The store belongs to one source, so this is the one row; it is keyed
+    /// so `dolt_diff` can read it.
     #[col(sql = "TEXT")]
     pub source_id: String,
-    /// The raw store's commit the last render consumed. The next run
-    /// passes it as `from_ref` to the `dolt_diff` scan.
+    /// The commit of the raw store that this store was made from.
+    ///
+    /// The next run passes it as `from_ref` to the `dolt_diff` scan.
     #[col(sql = "TEXT")]
     pub raw_commit: String,
-    /// The render params (JSON) the documents were rendered with. A run
-    /// whose params differ renders every render unit again and keeps
-    /// `raw_commit` for the diff.
+    /// The settings and code versions it was made with, as JSON. When they
+    /// change, everything is made again.
+    ///
+    /// A run whose params differ keeps `raw_commit` for the diff.
     #[col(sql = "TEXT")]
     pub params: String,
-    /// When this cursor was last advanced, in UTC.
+    /// When this row was last written, in UTC.
     #[col(sql = "TEXT")]
     pub rendered_at_utc: String,
-    /// The offset the render step's clock was in when it stamped
-    /// `rendered_at_utc`.
+    /// The clock's offset from UTC when it was.
     #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
 }

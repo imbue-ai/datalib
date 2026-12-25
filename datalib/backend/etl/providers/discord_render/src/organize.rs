@@ -28,7 +28,13 @@ use crate::render::{self, RENDER_VERSION, SOURCE_LABEL};
 static PLACED: Table = Table {
     name: "organize_placed",
     key: "conversation",
-    columns: &[text("channel").indexed(), text("guild").indexed()],
+    columns: &[
+        // The channel it is, or for a thread the one it was started in: a
+        // `channels.id` of the raw store, as the key is.
+        text("channel").indexed(),
+        // The server: a `guilds.id` of the raw store.
+        text("guild").indexed(),
+    ],
 };
 
 static FUNCTIONS: &[Function] = &[

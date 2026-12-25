@@ -38,13 +38,13 @@ in a chat builds two nodes, however long the chat is.
 A **helper table** is how a later function finds the rows it needs. A
 function reads only helper tables that an earlier function writes.
 Calendar's is `organize_events`: which raw row says which event, and
-which series and calendar that event is in. It holds none of what an
-event says, which would be a second copy of the raw row:
+which series and calendar that event is in. Of what an event says it holds only
+its status, which is why a cancelled occurrence has no node:
 
 | function | units | what it makes |
 |---|---|---|
 | `read` | each row of `ics_objects`, `google_events` and `calendly_events` | rows of `organize_events` |
-| `event` | each `event` in `organize_events` | the event's document, from every calendar that has it, its series and its occurrences |
+| `event` | each `event_uuid` in `organize_events` | the event's document, from every calendar that has it, its series and its occurrences |
 | `calendar` | each row of `calendars`, each `calendar_id` in `organize_events` | the calendar |
 | `account` | one | whose account it is |
 
@@ -56,12 +56,36 @@ them:
 
 | table | what |
 |---|---|
+| `organize_functions` | the functions the store was made by: the table and column each one's units are named by, and the helper table it writes |
 | `organize_nodes` | the function and unit each node is from |
-| helper tables | their rows, each with the function and unit that owns it |
-| `organize_reads` | every question a unit asked: a table, a column, a value (`*` is the whole table) |
+| helper tables | their rows, each with the unit that owns it |
+| `organize_reads` | every question a unit asked but for the rows that name it: a table, a column, a value (`*` is the whole table). What a document adds up to is asked of `datalib_nodes`, by `document_uuid` |
 | `organize_owed` | units still to be built |
 | `organize_problems` | what each unit found wrong with a raw row, and the error of one that would not build |
-| `organize_raw_cursor` | the raw commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, its functions, and each raw table's shape |
+| `organize_raw_cursor` | the raw store's file, its commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, and each raw table's shape |
+| `organize_shape` | how all of these were declared. A build that declares them otherwise makes them again: a hash of it is among the source's params (`shape_hash`), so the step's `--prepare` asks for a run |
+
+What each column holds is said on the structs that declare them
+([`organize_tables.rs`](../../schema/src/organize_tables.rs)) and in the
+page generated from those,
+[`render_store_tables.md`](../../../../docs/dev/render_store_tables.md). A
+helper table's is said where its `Table` is declared.
+
+**From a node to its raw row**, with SQL alone: its `organize_nodes` row
+gives a function and a unit, `organize_functions` the table and column that
+name the unit, and `organize_raw_cursor` the file and commit to look in.
+
+```sql
+-- in the render store: where to look
+SELECT f.table_name, f.column_name, n.unit, c.raw_store, c.raw_commit
+  FROM organize_nodes n JOIN organize_functions f USING (function), organize_raw_cursor c
+ WHERE n.uuid = '<node>';
+-- there, if `table_name` is a raw table
+SELECT * FROM dolt_at_<table_name>('<raw_commit>') WHERE <column_name> = '<unit>';
+```
+
+A `table_name` that starts `organize_…` is a helper table in the same store, and its
+columns say where to go next.
 
 ## A run
 
@@ -77,8 +101,9 @@ them:
 A unit nothing names any more is not built: its nodes, rows and reads are
 deleted. That is all there is to deleting.
 
-Everything is owed when there is nothing to diff from or the stamp
-differs. That is the same path with a longer list.
+Everything is owed when there is nothing to diff from, or when the stamp,
+`raw_store` or `organize_functions` is not the run's own. That is the same
+path with a longer list.
 
 ## Why the result is right
 

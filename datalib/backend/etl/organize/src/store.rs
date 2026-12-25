@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use anyhow::{ensure, Context, Result};
 use datalib_etl::doltlite_raw::quote_ident;
 use datalib_etl_render::indexed_markdown::ORGANIZE_PREFIX;
+use datalib_schema::organize_tables;
 use datalib_sql::{sql, sql_id, Sql};
 use futures::TryStreamExt as _;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -19,32 +20,22 @@ use crate::{Function, Source, Units};
 /// Values bound in one JSON array.
 const CHUNK: usize = 5_000;
 
-const BOOKKEEPING: &[&str] = &[
-    // The raw commit `organize_owed` was worked out for, and all else that
-    // decides what the store holds.
-    "CREATE TABLE IF NOT EXISTS organize_raw_cursor (\
-     id INTEGER PRIMARY KEY CHECK (id = 1), raw_commit TEXT NOT NULL, raw_tree TEXT NOT NULL, \
-     stamp TEXT NOT NULL)",
-    // Whose each node is.
-    "CREATE TABLE IF NOT EXISTS organize_nodes (\
-     uuid TEXT PRIMARY KEY NOT NULL, fn TEXT NOT NULL, unit TEXT NOT NULL)",
-    "CREATE INDEX IF NOT EXISTS organize_nodes_by_unit ON organize_nodes (fn, unit)",
-    "CREATE TABLE IF NOT EXISTS organize_owed (\
-     fn TEXT NOT NULL, unit TEXT NOT NULL, PRIMARY KEY (fn, unit))",
-    "CREATE TABLE IF NOT EXISTS organize_reads (\
-     fn TEXT NOT NULL, unit TEXT NOT NULL, tbl TEXT NOT NULL, col TEXT NOT NULL, \
-     value TEXT NOT NULL, PRIMARY KEY (fn, unit, tbl, col, value))",
-    "CREATE INDEX IF NOT EXISTS organize_reads_by_row ON organize_reads (tbl, col, value)",
-    // What each unit found wrong with a raw row, as a `ProblemRow` in JSON.
-    "CREATE TABLE IF NOT EXISTS organize_problems (\
-     fn TEXT NOT NULL, unit TEXT NOT NULL, problem_uuid TEXT NOT NULL, \
-     scope_key TEXT NOT NULL, problem TEXT NOT NULL, PRIMARY KEY (fn, unit, problem_uuid))",
-    "CREATE INDEX IF NOT EXISTS organize_problems_by_scope ON organize_problems (scope_key)",
-];
-
 /// Every table `source` writes, besides the nodes.
 pub(crate) fn written(source: &dyn Source) -> Vec<&'static Table> {
     source.functions().iter().filter_map(|f| f.writes).collect()
+}
+
+/// How every table this crate keeps in `source`'s store is declared.
+fn declared(source: &dyn Source) -> Vec<String> {
+    let bookkeeping = organize_tables::ddl().map(str::to_string);
+    let helpers = written(source).into_iter().flat_map(ddl_of);
+    bookkeeping.chain(helpers).collect()
+}
+
+/// A hash of how `source`'s store is declared. One made to any other holds
+/// nothing this build reads, and all of it is built again.
+pub fn shape_hash(source: &dyn Source) -> String {
+    datalib_store_meta::schema_hash(declared(source).iter().map(String::as_str))
 }
 
 fn ddl_of(table: &Table) -> Vec<String> {
@@ -82,20 +73,15 @@ fn index_by(table: &Table, column: &str) -> String {
 /// worked out again, so any other set of them is dropped whole, and the
 /// next run, finding no cursor, owes everything.
 pub(crate) async fn make_tables(conn: &mut SqliteConnection, source: &dyn Source) -> Result<()> {
-    let tables = written(source).into_iter().flat_map(ddl_of);
-    let wanted: Vec<String> = BOOKKEEPING
-        .iter()
-        .map(|s| s.to_string())
-        .chain(tables)
-        .collect();
+    let wanted = declared(source);
     let wanted_text = wanted.join("\n");
     // Audited: one constant statement, and the DDL is built from `Table`
     // constants, quoted.
     let make = |ddl: &str| Sql::dynamic(sql_id!("etl.organize.make_table"), ddl);
-    make("CREATE TABLE IF NOT EXISTS organize_shape (ddl TEXT PRIMARY KEY NOT NULL)")
-        .query()
-        .execute(&mut *conn)
-        .await?;
+    let [(_, shape)] = organize_tables::shape::DDL else {
+        unreachable!("a struct declares one table")
+    };
+    make(shape).query().execute(&mut *conn).await?;
     let held: Option<String> = sql!(
         "etl.organize.read_shape",
         "SELECT ddl FROM organize_shape LIMIT 1"
@@ -138,9 +124,63 @@ pub(crate) async fn make_tables(conn: &mut SqliteConnection, source: &dyn Source
     )
     .query()
     .bind(wanted_text)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+/// Make `organize_functions` hold `source`'s functions; true where it held
+/// any other, and then nothing the store holds is to be relied on. So this
+/// is written in the transaction that owes everything again.
+pub(crate) async fn write_functions(
+    conn: &mut SqliteConnection,
+    source: &dyn Source,
+) -> Result<bool> {
+    type Declared = (String, String, String, i64, Option<String>);
+    let mut now: BTreeSet<Declared> = BTreeSet::new();
+    for (position, f) in source.functions().iter().enumerate() {
+        for units in f.units() {
+            let (table, column) = match units {
+                Units::Rows(t) => (t.name, t.key),
+                Units::Values(t, column) => (t.name, column),
+                Units::One(unit) => ("", unit),
+            };
+            now.insert((
+                f.name.to_string(),
+                table.to_string(),
+                column.to_string(),
+                position as i64,
+                f.writes.map(|t| t.name.to_string()),
+            ));
+        }
+    }
+    let had: Vec<Declared> = sql!(
+        "etl.organize.read_functions",
+        "SELECT function, table_name, column_name, position, writes FROM organize_functions"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await?;
+    if had.into_iter().collect::<BTreeSet<_>>() == now {
+        return Ok(false);
+    }
+    sql!(
+        "etl.organize.clear_functions",
+        "DELETE FROM organize_functions"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    sql!(
+        "etl.organize.write_functions",
+        "INSERT INTO organize_functions (function, table_name, column_name, position, writes) \
+         SELECT value ->> 0, value ->> 1, value ->> 2, value ->> 3, value ->> 4 FROM json_each(?)"
+    )
+    .query()
+    .bind(serde_json::to_string(&now)?)
+    .execute(conn)
+    .await?;
+    Ok(true)
 }
 
 /// Which units a change reaches: the ones it names, and the ones that
@@ -168,7 +208,7 @@ impl<'a> Watch<'a> {
             "etl.organize.list_columns_read_by",
             "SELECT c.value ->> 0, c.value ->> 1 FROM json_each(?) c \
               WHERE EXISTS (SELECT 1 FROM organize_reads r INDEXED BY organize_reads_by_row \
-                             WHERE r.tbl = c.value ->> 0 AND r.col = c.value ->> 1)"
+                             WHERE r.table_name = c.value ->> 0 AND r.column_name = c.value ->> 1)"
         )
         .query_as()
         .bind(serde_json::to_string(&columns)?)
@@ -231,9 +271,9 @@ impl<'a> Watch<'a> {
                 }
                 sql!(
                     "etl.organize.owe_units_that_read",
-                    "INSERT OR IGNORE INTO organize_owed (fn, unit) \
-                     SELECT fn, unit FROM organize_reads INDEXED BY organize_reads_by_row \
-                      WHERE tbl = ?1 AND col = ?2 AND value IN (SELECT value FROM json_each(?3))"
+                    "INSERT OR IGNORE INTO organize_owed (function, unit) \
+                     SELECT function, unit FROM organize_reads INDEXED BY organize_reads_by_row \
+                      WHERE table_name = ?1 AND column_name = ?2 AND value IN (SELECT value FROM json_each(?3))"
                 )
                 .query()
                 .bind(name)
@@ -332,10 +372,10 @@ pub(crate) async fn owe_everything(
     let name = function.name;
     sql!(
         "etl.organize.owe_units_recorded",
-        "INSERT OR IGNORE INTO organize_owed (fn, unit) \
-         SELECT fn, unit FROM organize_nodes INDEXED BY organize_nodes_by_unit WHERE fn = ?1 \
-         UNION SELECT fn, unit FROM organize_reads WHERE fn = ?1 \
-         UNION SELECT fn, unit FROM organize_problems WHERE fn = ?1"
+        "INSERT OR IGNORE INTO organize_owed (function, unit) \
+         SELECT function, unit FROM organize_nodes INDEXED BY organize_nodes_by_unit WHERE function = ?1 \
+         UNION SELECT function, unit FROM organize_reads WHERE function = ?1 \
+         UNION SELECT function, unit FROM organize_problems WHERE function = ?1"
     )
     .query()
     .bind(name)
@@ -394,7 +434,7 @@ pub(crate) async fn owe(
     for chunk in units.chunks(CHUNK) {
         sql!(
             "etl.organize.owe_units",
-            "INSERT OR IGNORE INTO organize_owed (fn, unit) SELECT ?1, value FROM json_each(?2)"
+            "INSERT OR IGNORE INTO organize_owed (function, unit) SELECT ?1, value FROM json_each(?2)"
         )
         .query()
         .bind(function)
@@ -427,7 +467,7 @@ pub(crate) async fn forget_all_but(
         Sql::dynamic_on(
             sql_id!("etl.organize.delete_other_functions"),
             table,
-            format!("DELETE FROM {table} WHERE fn NOT IN (SELECT value FROM json_each(?))"),
+            format!("DELETE FROM {table} WHERE function NOT IN (SELECT value FROM json_each(?))"),
         )
         .query()
         .bind(&names)
@@ -535,7 +575,7 @@ pub(crate) async fn write(
     wrote.problems_in = write_problems(conn, name, built, &bound).await?;
     sql!(
         "etl.organize.clear_owed",
-        "DELETE FROM organize_owed WHERE fn = ? AND unit IN (SELECT value FROM json_each(?))"
+        "DELETE FROM organize_owed WHERE function = ? AND unit IN (SELECT value FROM json_each(?))"
     )
     .query()
     .bind(name)
@@ -610,7 +650,7 @@ async fn write_problems(
     let had: BTreeSet<Found> = sql!(
         "etl.organize.read_units_problems",
         "SELECT unit, problem_uuid, scope_key, problem FROM organize_problems \
-          WHERE fn = ?1 AND unit IN (SELECT value FROM json_each(?2))"
+          WHERE function = ?1 AND unit IN (SELECT value FROM json_each(?2))"
     )
     .query_as()
     .bind(function)
@@ -635,7 +675,7 @@ async fn write_problems(
     sql!(
         "etl.organize.delete_units_problems",
         "DELETE FROM organize_problems \
-          WHERE fn = ?1 AND unit IN (SELECT value FROM json_each(?2))"
+          WHERE function = ?1 AND unit IN (SELECT value FROM json_each(?2))"
     )
     .query()
     .bind(function)
@@ -644,7 +684,7 @@ async fn write_problems(
     .await?;
     sql!(
         "etl.organize.insert_units_problems",
-        "INSERT OR REPLACE INTO organize_problems (fn, unit, problem_uuid, scope_key, problem) \
+        "INSERT OR REPLACE INTO organize_problems (function, unit, problem_uuid, scope_key, problem) \
          SELECT ?1, value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each(?2)"
     )
     .query()
@@ -664,9 +704,9 @@ pub(crate) async fn owe_askers(
 ) -> Result<()> {
     sql!(
         "etl.organize.owe_units_that_asked",
-        "INSERT OR IGNORE INTO organize_owed (fn, unit) \
-         SELECT fn, unit FROM organize_reads INDEXED BY organize_reads_by_row \
-          WHERE tbl = ?1 AND col = ?2 AND value IN (SELECT value FROM json_each(?3))"
+        "INSERT OR IGNORE INTO organize_owed (function, unit) \
+         SELECT function, unit FROM organize_reads INDEXED BY organize_reads_by_row \
+          WHERE table_name = ?1 AND column_name = ?2 AND value IN (SELECT value FROM json_each(?3))"
     )
     .query()
     .bind(kind.0)
@@ -685,8 +725,8 @@ pub(crate) async fn functions_asking(
 ) -> Result<Vec<String>> {
     Ok(sql!(
         "etl.organize.list_functions_that_asked",
-        "SELECT DISTINCT fn FROM organize_reads INDEXED BY organize_reads_by_row \
-          WHERE tbl = ?1 AND col = ?2 AND value IN (SELECT value FROM json_each(?3))"
+        "SELECT DISTINCT function FROM organize_reads INDEXED BY organize_reads_by_row \
+          WHERE table_name = ?1 AND column_name = ?2 AND value IN (SELECT value FROM json_each(?3))"
     )
     .query_scalar()
     .bind(kind.0)
@@ -756,8 +796,8 @@ async fn write_reads(
 ) -> Result<()> {
     let had: HashSet<(String, String, String, String)> = sql!(
         "etl.organize.read_units_reads",
-        "SELECT unit, tbl, col, value FROM organize_reads \
-          WHERE fn = ?1 AND unit IN (SELECT value FROM json_each(?2))"
+        "SELECT unit, table_name, column_name, value FROM organize_reads \
+          WHERE function = ?1 AND unit IN (SELECT value FROM json_each(?2))"
     )
     .query_as()
     .bind(function)
@@ -783,7 +823,7 @@ async fn write_reads(
     for chunk in gone.chunks(CHUNK) {
         sql!(
             "etl.organize.delete_reads",
-            "DELETE FROM organize_reads WHERE (fn, unit, tbl, col, value) IN (\
+            "DELETE FROM organize_reads WHERE (function, unit, table_name, column_name, value) IN (\
              SELECT ?1, value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each(?2))"
         )
         .query()
@@ -795,7 +835,7 @@ async fn write_reads(
     for chunk in added.chunks(CHUNK) {
         sql!(
             "etl.organize.insert_reads",
-            "INSERT INTO organize_reads (fn, unit, tbl, col, value) \
+            "INSERT INTO organize_reads (function, unit, table_name, column_name, value) \
              SELECT ?1, value ->> 0, value ->> 1, value ->> 2, value ->> 3 FROM json_each(?2)"
         )
         .query()

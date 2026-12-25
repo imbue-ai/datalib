@@ -45,13 +45,14 @@ So every parse or render defect is fixed by rendering again, offline.
 One doltlite database per source,
 `<data_root>/<name>/render_markdown/indexed_markdown.doltlite_db`. Each
 table's schema is a struct in `datalib_schema`, whose doc comments say
-what each column holds:
+what each column holds; [`render_store_tables.md`](render_store_tables.md)
+is generated from those:
 
 | table | holds |
 |---|---|
 | `datalib_nodes` | every node the render emitted ([`datalib_nodes.md`](datalib_nodes.md)) |
 | `node_renders` | per node, what only the render knows of it: its `renderer_version` and `render_unit_key`, and for a document the hash of its text, its front matter (`front`) and, for a chat, the `<h1>` over it (`heading`) |
-| `edges`, `node_filings` | a document's outgoing links, and what it is filed under besides its parent |
+| `edges`, `edge_kinds`, `node_filings` | a document's outgoing links, the word for each `edges.kind`, and what it is filed under besides its parent |
 | `sections` | what each piece of a document says, in order, kept apart from how it is drawn (below) |
 | `folds` | where a page draws a `<details>` around a run of its pieces, marked at the piece that opens it and the one that closes it |
 | `contact_records` | the person or group a card is, as its source describes them ([`contacts.md`](contacts.md)) |

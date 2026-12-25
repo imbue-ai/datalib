@@ -1261,6 +1261,7 @@ const OF_THE_BUILD: &[&str] = &[
     HANDLE_RULES_PARAM,
     SHARED_RULES_PARAM,
     crate::organize::VERSION_PARAM,
+    crate::organize::TABLES_PARAM,
 ];
 
 /// Every processor's params under its id, plus the render store's DDL
