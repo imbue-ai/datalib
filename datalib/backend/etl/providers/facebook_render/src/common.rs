@@ -2,25 +2,24 @@
 //! shapes (`timestamp`, `data[]`, `attachments[].data[]`, `label_values`),
 //! the mention markup, and one attachment per media file.
 
-use datalib_etl::blob_cas::CasEdgeRow as _;
-use datalib_etl::bulk::BulkUpsertable as _;
 pub use datalib_etl_chat_common::findings::{shape_of, unread_keys};
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
+    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
 };
 use datalib_etl_facebook::ingest::schema_raw::MediaBlobRow;
 use datalib_etl_render::blocks::Block;
-use datalib_etl_render::inputs::Inputs;
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
+use crate::owner::Owner;
+
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 21;
+pub const RENDER_VERSION: u32 = 22;
 
 pub const SOURCE_LABEL: &str = "Facebook";
 
@@ -116,18 +115,10 @@ pub fn strip_mentions(text: &str) -> String {
         .join("\n")
 }
 
-/// One attachment for a `media` object: the export-relative `uri` is the
-/// CAS ref, and the bytes are resolved through the chat's bundle. The
-/// `media_blobs` edge from `owner_id` (the record's row) to the uri is
-/// declared read, so the bytes arriving, changing or going re-renders
-/// the document that shows them.
-pub fn media_attachment(
-    media: &Value,
-    owner_id: &str,
-    inputs: &Inputs,
-) -> Option<NormalizedAttachment> {
+/// One attachment for a `media` object, known by its export-relative
+/// `uri`.
+pub fn media_attachment(media: &Value) -> Option<NormalizedAttachment> {
     let uri = str_field(media, "uri")?;
-    inputs.read(MediaBlobRow::TABLE, &MediaBlobRow::pk_recipe(owner_id, uri));
     Some(NormalizedAttachment {
         href: None,
         file_name: uri.rsplit('/').next().map(str::to_string),
@@ -158,15 +149,9 @@ pub fn chat_item(
     attachments: Vec<NormalizedAttachment>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
-        carries: Vec::new(),
-        place: None,
-        reply_to: None,
-        message_uuid: item_id.uuid,
         author_handle,
         author_kind,
         author_display,
-        date_ms,
-        date_offset_secs: None,
         text,
         kind: if attachments.is_empty() {
             ItemKind::Text
@@ -174,21 +159,16 @@ pub fn chat_item(
             ItemKind::Attachment
         },
         attachments,
-        reactions: Vec::new(),
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
-        kind_label: None,
-        source_ref: Some(UpstreamRef::new(item_id.entity_kind, item_id.natural_key)),
-        is_aside: false,
-        message_id_header: None,
-        branch: Vec::new(),
-        unread: false,
-        read_with: None,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
+        ..NormalizedChatItem::new(item_id, date_ms)
+    }
+}
+
+/// A document of what the owner wrote.
+pub fn owners_chat(id: Identity, display: String, owner: &Owner) -> NormalizedChat {
+    NormalizedChat {
+        account_handles: owner.account_handles(),
+        author: Some(owner.name.clone()),
+        ..NormalizedChat::new(id, display)
     }
 }
 

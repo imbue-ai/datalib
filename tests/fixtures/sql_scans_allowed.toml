@@ -129,7 +129,6 @@ store = "\\*/render_markdown/indexed_markdown\\.doltlite_db"
 index = "source_photos_by_photo"
 why = "Suspect: the photos applet reads source_photos by photo_uuid in the grid index, not in a render store; nothing found reads it here."
 
-
 [[scan]]
 statement = "/* sql:contacts.google.load_contact_groups */ SELECT g.id, g.addressbook_id, g.resource_name, json(g.payload) AS payload, json(b.volatile_payload) AS volatile FROM google_contact_groups g LEFT JOIN google_contact_groups_bookkeeping b ON b.id = g.id ORDER BY g.id"
 files = ["*/ingest/entities.doltlite_db"]
@@ -644,14 +643,17 @@ why = "Reads every row by design: the statement has no WHERE."
 statement = "/* sql:google_drive_render.list_captured_files */ SELECT DISTINCT file_id FROM captures INDEXED BY captures_by_file"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render, by design: which Docs have a capture decides which render and which folders hold one. It walks the index, not the rows."
+
 [[scan]]
 statement = "/* sql:google_drive_render.list_files_kinds */ SELECT id, json_extract(payload, '$.mimeType') AS mime, json_extract(payload, '$.parents') AS parents FROM files ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render, by design: every file's kind is counted for the one problem row about files that are not Docs, and every Doc's parents place the folders. SQLite reads each payload; the render holds only the id, the MIME type and the parents."
+
 [[scan]]
 statement = "/* sql:google_drive_render.list_users_marked_me */ SELECT file, me FROM ( SELECT f.id AS file, 0 AS place, CAST(u.key AS INTEGER) AS pos, json(u.value) AS me FROM files f, json_each(f.payload, '$.owners') u WHERE json_extract(u.value, '$.me') = 1 UNION ALL SELECT id, 1, 0, json(json_extract(payload, '$.lastModifyingUser')) FROM files WHERE json_extract(payload, '$.lastModifyingUser.me') = 1 UNION ALL SELECT id, 2, 0, json(json_extract(payload, '$.sharingUser')) FROM files WHERE json_extract(payload, '$.sharingUser.me') = 1) ORDER BY file, place, pos"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render, by design: any file may name the signed-in account, so every listing entry is asked. SQLite reads each payload; the render holds only the users marked `me`."
+
 [[scan]]
 statement = "/* sql:calendar.list_calendars */ SELECT id, display_name, time_zone FROM calendars ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
@@ -678,11 +680,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
 
 [[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM connections_friends_your_friends WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
 statement = "/* sql:google_drive_render.list_folders_drives_and_parents */ SELECT id, json(payload) AS payload FROM file_parents"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -698,62 +695,7 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads every path to list the folders a PDF is in; the folders are emitted again only when a path changed. One row per file, read once a pass."
 
 [[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM messenger_messages WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM messenger_threads WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM sms_calls WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM sms_messages WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
 statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM voice_messages WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_comments_and_reactions_comments WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_comments_and_reactions_likes_and_reactions WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_comments_and_reactions_your_comment_edits WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_groups_group_posts_and_comments WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_groups_your_group_membership_activity WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_edits_you_made_to_posts WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_your_posts_check_ins_photos_and_videos WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
 
@@ -1208,26 +1150,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM personal_information_profile_information_profile_information WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this lookup table whole on every pass to name what it draws: one row per profile, few beside the documents."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_groups_your_comments_in_groups WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_album WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_posts_on_other_pages_and_profiles WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "A render reads this table whole, payloads included, on every pass and then narrows to what changed; #1959 tracks reading only the changed units' rows."
-
-[[scan]]
 statement = "/* sql:google_takeout_render.list_rows */ SELECT id, json(payload), occurred_at FROM maps_photos ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -1239,61 +1161,6 @@ why = "Once per run, by design: the download reads what it holds of every page i
 
 [[scan]]
 statement = "/* sql:facebook.list_media_edges */ SELECT id, owner_id FROM media_blobs"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:facebook_render.list_export_files */ SELECT scope, min(rel_path) FROM ingested_files GROUP BY scope ORDER BY scope"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM ads_information_story_views_in_past_7_days WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM apps_and_websites_off_of_facebook_your_activity_off_meta_technologies WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM connections_friends_people_you_may_know WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM logged_information_notifications_notifications WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM logged_information_search_your_search_history WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM preferences_preferences_privacy_settings WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM security_and_login_information_account_activity WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_places_you_have_been_tagged_in WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_your_uncategorized_photos WHERE payload IS NOT NULL ORDER BY id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:etl.doltlite_raw.list_payloads_with_id */ SELECT id, json(payload) AS payload FROM your_facebook_activity_posts_your_videos WHERE payload IS NOT NULL ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1773,3 +1640,108 @@ why = "A few rows: a LinkedIn account's own addresses."
 statement = "/* sql:etl.organize.read_rows[users] */ SELECT CAST(\"id\" AS TEXT), CAST(\"email\" AS TEXT), CAST(\"full_name\" AS TEXT) FROM \"users\""
 files = ["*/ingest/entities.doltlite_db"]
 why = "One row: Claude's own account, read once a batch for the Account column."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[ads_information_story_views_in_past_7_days] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"ads_information_story_views_in_past_7_days\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[apps_and_websites_off_of_facebook_your_activity_off_meta_technologies] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"apps_and_websites_off_of_facebook_your_activity_off_meta_technologies\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[connections_friends_people_you_may_know] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"connections_friends_people_you_may_know\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[connections_friends_your_friends] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"connections_friends_your_friends\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "Read to know whether the export has a friend at all, when one changes."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[logged_information_notifications_notifications] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"logged_information_notifications_notifications\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[logged_information_search_your_search_history] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"logged_information_search_your_search_history\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[personal_information_profile_information_profile_information] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"personal_information_profile_information_profile_information\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[preferences_preferences_privacy_settings] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"preferences_preferences_privacy_settings\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[security_and_login_information_account_activity] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"security_and_login_information_account_activity\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[security_and_login_information_device_login_cookies] */ SELECT CAST(\"id\" AS TEXT) FROM \"security_and_login_information_device_login_cookies\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "Ids alone, to say how many records have no page, when one changes."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_comments_and_reactions_comments] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_comments_and_reactions_comments\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "An edit names no post and no comment, so where there are edits every one is read to say which it is of, when one changes."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_comments_and_reactions_your_comment_edits] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_comments_and_reactions_your_comment_edits\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "An edit names no post and no comment, so where there are edits every one is read to say which it is of, when one changes."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_groups_group_posts_and_comments] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_groups_group_posts_and_comments\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "An edit names no post and no comment, so where there are edits every one is read to say which it is of, when one changes."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_groups_your_comments_in_groups] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_groups_your_comments_in_groups\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "An edit names no post and no comment, so where there are edits every one is read to say which it is of, when one changes."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_groups_your_group_membership_activity] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_groups_your_group_membership_activity\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row per group joined."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_posts_edits_you_made_to_posts] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_posts_edits_you_made_to_posts\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "An edit names no post and no comment, so where there are edits every one is read to say which it is of, when one changes."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_posts_places_you_have_been_tagged_in] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_posts_places_you_have_been_tagged_in\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_posts_posts_on_other_pages_and_profiles] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_posts_posts_on_other_pages_and_profiles\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "An edit names no post and no comment, so where there are edits every one is read to say which it is of, when one changes."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_posts_your_posts_check_ins_photos_and_videos] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_posts_your_posts_check_ins_photos_and_videos\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "An edit names no post and no comment, so where there are edits every one is read to say which it is of, when one changes."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_posts_your_uncategorized_photos] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_posts_your_uncategorized_photos\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."
+
+[[scan]]
+statement = "/* sql:etl.organize.read_rows[your_facebook_activity_posts_your_videos] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"your_facebook_activity_posts_your_videos\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "A file of the export is one page, made as a whole when a record of it changes: a record has no id to be known by."

@@ -5,16 +5,12 @@
 
 use datalib_contact_schema::{ContactHandle, ContactKind, Detail, NormalizedContact};
 use datalib_etl_contact_common::{people_node, ContactDoc, ContactRenderProfile};
-use datalib_etl_facebook::ingest::schema_raw::FRIENDS_TABLE;
 use datalib_handle::Handle;
-
-use crate::ids;
-use datalib_etl_render::inputs::Inputs;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
 use crate::common::{str_field, ts_ms, unread_keys, RENDER_VERSION, SOURCE_LABEL};
-use crate::processor::Owner;
+use crate::ids;
 
 const GROUP_LABEL: &str = "Friends";
 
@@ -28,102 +24,60 @@ pub fn friends_profile() -> ContactRenderProfile {
     }
 }
 
-pub fn build_friends(friends: &[(String, Value)], owner: &Owner) -> Vec<ContactDoc> {
-    friends
-        .iter()
-        .map(|(row_id, v)| {
-            let inputs = Inputs::default();
-            inputs.read(FRIENDS_TABLE, row_id);
-            for input in &owner.inputs {
-                inputs.read(&input.table, &input.id);
-            }
-            let since = ts_ms(v, "timestamp")
-                .and_then(datalib_time::IsoOffsetTimestamp::from_unix_millis)
-                .map(|t| t.to_rfc3339_secs());
-            let id = ids::friend(&owner.source_id, row_id);
-            let mut person =
-                NormalizedContact::new(&owner.source_id, id.natural_key, ContactKind::Person);
-            person.names = str_field(v, "name")
-                .map(str::to_string)
-                .into_iter()
-                .collect();
-            person.handles = person
-                .names
-                .iter()
-                .filter_map(|n| Handle::facebook_name(n))
-                .map(ContactHandle::of)
-                .collect();
-            person.created_at = since.clone();
-            person.details = since
-                .map(|s| vec![Detail::new("Friends since", s)])
-                .unwrap_or_default();
-            ContactDoc {
-                differs_in: Vec::new(),
-                contact: person,
-                doc_uuid: id.uuid,
-                group_label: GROUP_LABEL.to_string(),
-                address_book: Some(people_node(
-                    &owner.source_id,
-                    ids::people(&owner.source_id).uuid,
-                )),
-                groups: Vec::new(),
-                member_handles: Vec::new(),
-                upstream_account: None,
-                inputs: inputs.declared(),
-                problems: unread_keys(v, &["name", "timestamp", "fbid"], ""),
-            }
-        })
-        .collect()
+pub fn friend(source_id: &str, row_id: &str, v: &Value) -> ContactDoc {
+    let since = ts_ms(v, "timestamp")
+        .and_then(datalib_time::IsoOffsetTimestamp::from_unix_millis)
+        .map(|t| t.to_rfc3339_secs());
+    let id = ids::friend(source_id, row_id);
+    let name = str_field(v, "name");
+    let handle = name.and_then(Handle::facebook_name);
+    let since_field = since.clone().map(|s| Detail::new("Friends since", s));
+    ContactDoc {
+        contact: NormalizedContact {
+            names: name.map(str::to_string).into_iter().collect(),
+            handles: handle.map(ContactHandle::of).into_iter().collect(),
+            created_at: since,
+            details: since_field.into_iter().collect(),
+            ..NormalizedContact::new(source_id, id.natural_key, ContactKind::Person)
+        },
+        doc_uuid: id.uuid,
+        group_label: GROUP_LABEL.to_string(),
+        address_book: Some(people_node(source_id, ids::people(source_id).uuid)),
+        groups: Vec::new(),
+        member_handles: Vec::new(),
+        upstream_account: None,
+        inputs: Vec::new(),
+        differs_in: Vec::new(),
+        problems: unread_keys(v, &["name", "timestamp", "fbid"], ""),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_chat_common::types::AuthorKind;
     use serde_json::json;
 
     #[test]
     fn a_field_of_a_friend_render_does_not_read_is_a_problem() {
-        let owner = Owner::from_profile("fb", &[]);
-        let rows = vec![("f1".to_string(), json!({"full_name": "William Riker"}))];
-        let contacts = build_friends(&rows, &owner);
-        let problems = format!("{:?}", contacts[0].problems);
-        assert_eq!(contacts[0].problems.len(), 1, "{problems}");
+        let friend = friend("fb", "f1", &json!({"full_name": "William Riker"}));
+        let problems = format!("{:?}", friend.problems);
+        assert_eq!(friend.problems.len(), 1, "{problems}");
         assert!(problems.contains("full_name"), "{problems}");
     }
 
     #[test]
     fn a_friend_is_a_name_and_a_date() {
-        let owner = Owner {
-            source_id: "fb".to_string(),
-            name: "Jean-Luc Picard".to_string(),
-            name_kind: AuthorKind::Named,
-            handle: datalib_handle::Handle::facebook_name("Jean-Luc Picard"),
-            account: Some("picard@enterprise.starfleet".to_string()),
-            inputs: Vec::new(),
-        };
-        let rows = vec![(
-            "f1".to_string(),
-            json!({"name": "William Riker", "timestamp": 12_400_000_000_i64}),
-        )];
-        let contacts = build_friends(&rows, &owner);
-        assert_eq!(contacts.len(), 1);
-        assert_eq!(contacts[0].contact.name(), Some("William Riker"));
-        assert_eq!(contacts[0].group_label, "Friends");
+        let v = json!({"name": "William Riker", "timestamp": 12_400_000_000_i64});
+        let friend = friend("fb", "f1", &v);
+        assert_eq!(friend.contact.name(), Some("William Riker"));
+        assert_eq!(friend.group_label, "Friends");
+        let handle = friend.contact.handles[0].handle.as_ref();
         assert_eq!(
-            contacts[0].contact.handles[0]
-                .handle
-                .as_ref()
-                .map(|h| h.as_str()),
+            handle.map(|h| h.as_str()),
             Some("facebook:name/William Riker")
         );
-        assert_eq!(contacts[0].contact.details[0].label, "Friends since");
-        assert!(contacts[0]
-            .contact
-            .created_at
-            .as_deref()
-            .unwrap()
-            .starts_with("2362-"));
-        assert_eq!(contacts[0].inputs[0].table, FRIENDS_TABLE);
+        assert_eq!(friend.contact.details[0].label, "Friends since");
+        let since = friend.contact.created_at.as_deref();
+        assert!(since.unwrap().starts_with("2362-"));
     }
 }

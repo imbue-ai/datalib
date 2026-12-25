@@ -107,6 +107,11 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
+        "facebook" => Box::new(datalib_etl_facebook_render::organize::Facebook::of_store(
+            source_id,
+            blob_cas::step_of_store(&args.raw),
+            &args.raw,
+        )?),
         "granola" => Box::new(datalib_etl_granola_render::organize::Granola {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
@@ -121,6 +126,10 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             files_in: blob_cas::step_of_store(&args.raw),
         }),
         "slack" => Box::new(datalib_etl_slack_render::organize::Slack {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "sms_backup_restore" => Box::new(datalib_etl_sms_backup_restore_render::organize::Sms {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
