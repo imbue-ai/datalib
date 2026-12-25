@@ -371,11 +371,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per render pass, the source's Items count for Manage: it reads every message's thread."
 
 [[scan]]
-statement = "/* sql:signal_render.list_chat_ids_with_messages */ SELECT DISTINCT chat_id FROM chat_items"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:notion.list_users_named_by_pages */ SELECT DISTINCT id FROM (SELECT j.value AS id FROM pages p, json_tree(p.payload) j WHERE p.payload IS NOT NULL AND j.key = 'id' AND j.type = 'text' AND (j.path IN ('$.created_by', '$.\"created_by\"', '$.last_edited_by', '$.\"last_edited_by\"') OR j.path LIKE '$.properties.%people[%]') UNION ALL SELECT json_extract(c.payload, '$.created_by.id') AS id FROM comments c WHERE c.payload IS NOT NULL) WHERE id IS NOT NULL AND id <> '' ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Suspect: once per run the download walks the JSON of every stored page to find the users it names (`users_named_in_store`); on a large workspace that is every page's payload. Users could be recorded as pages are stored."
@@ -723,11 +718,6 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "A store mirrors one account, so every calendar row is the account's and the walk returns each row it reads."
 
 [[scan]]
-statement = "/* sql:signal_render.list_recipients */ SELECT id, display_name, phone, json(payload) AS payload FROM recipients"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:slack.list_saved_items */ SELECT id, item_id FROM saved_items"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -1004,11 +994,6 @@ why = "A render reads this table whole, payloads included, on every pass and the
 
 [[scan]]
 statement = "/* sql:etl.read_marks.list_marks */ SELECT id, read_through, read FROM read_marks"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:signal_render.list_chats */ SELECT id, recipient_id FROM chats ORDER BY id"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1581,11 +1566,6 @@ why = "What is walked is the recursion's own rows, one per project; each is foun
 statement = "/* sql:claude_render.list_conversation_orgs */ WITH RECURSIVE o(id) AS ( SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org UNION ALL SELECT (SELECT min(org_uuid) FROM conversations INDEXED BY conversations_org WHERE org_uuid > o.id) FROM o WHERE o.id IS NOT NULL) SELECT id, (SELECT org_name FROM conversations INDEXED BY conversations_org WHERE org_uuid = o.id LIMIT 1) FROM o WHERE id IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "What is walked is the recursion's own rows, one per organization; each is found by a seek past the one before it in `conversations_org`, and its name is read off one of its conversations."
-
-[[scan]]
-statement = "/* sql:signal_render.count_messages_of_missing_chats */ WITH RECURSIVE named(chat_id) AS ( SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat UNION ALL SELECT (SELECT min(chat_id) FROM chat_items INDEXED BY chat_items_by_chat WHERE chat_id > named.chat_id) FROM named WHERE named.chat_id IS NOT NULL ) SELECT n.chat_id, (SELECT COUNT(*) FROM chat_items INDEXED BY chat_items_by_chat WHERE chat_id = n.chat_id) FROM named n WHERE n.chat_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.id = n.chat_id) ORDER BY n.chat_id"
-files = ["*/ingest/entities.doltlite_db"]
-why = "What is walked is the recursion's own rows, one per chat; each is found by a seek past the one before it, and only a chat that `chats` lacks has its messages counted. Once per render pass."
 
 [[scan]]
 statement = "/* sql:core.read_remote_media_allows */ SELECT allow_uuid, scope, key, created_at_utc, tz_offset FROM remote_media_allow"

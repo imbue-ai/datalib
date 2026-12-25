@@ -62,6 +62,10 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
+        "signal" => Box::new(datalib_etl_signal_render::organize::Signal {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
         other => bail!("no source {other}"),
     })
 }

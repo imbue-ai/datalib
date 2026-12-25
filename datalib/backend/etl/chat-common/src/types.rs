@@ -3,6 +3,7 @@
 
 use datalib_etl_render::blocks::Block;
 use datalib_etl_render::inputs::Input;
+use datalib_id::Identity;
 use datalib_schema::problems::{Problem, Reason};
 use serde::Serialize;
 
@@ -311,6 +312,38 @@ pub struct NormalizedChatItem {
 }
 
 impl NormalizedChatItem {
+    /// The record `id` names, saying nothing and by no one: a source sets
+    /// what its record gives.
+    pub fn new(id: Identity, date_ms: Option<i64>) -> Self {
+        NormalizedChatItem {
+            message_uuid: id.uuid,
+            source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
+            date_ms,
+            date_offset_secs: None,
+            reply_to: None,
+            recipients: Vec::new(),
+            mentions: Vec::new(),
+            author_handle: None,
+            author_display: String::new(),
+            author_kind: AuthorKind::Unknown,
+            text: Vec::new(),
+            kind: ItemKind::Text,
+            attachments: Vec::new(),
+            reactions: Vec::new(),
+            labels: Vec::new(),
+            system_note: None,
+            source_url: None,
+            kind_label: None,
+            is_aside: false,
+            message_id_header: None,
+            branch: Vec::new(),
+            unread: false,
+            replies: None,
+            place: None,
+            problems: Vec::new(),
+        }
+    }
+
     /// One of the things a conversation's `item_count` counts: what a
     /// person or an assistant said. A tool call, its result and a
     /// system note are in the transcript but are not messages.
@@ -433,6 +466,30 @@ pub struct NormalizedDoc {
     pub items: Vec<NormalizedChatItem>,
     /// Empty unless a reaction's target is not in the store.
     pub orphan_reactions: Vec<OrphanReactions>,
+}
+
+impl NormalizedChat {
+    /// The conversation `id` names, under nothing, called `display`: a
+    /// source sets what else its record gives.
+    pub fn new(id: Identity, display: String) -> Self {
+        NormalizedChat {
+            id: id.natural_key.clone(),
+            chat_uuid: id.uuid,
+            external_id: Some(id.natural_key),
+            display,
+            kind: None,
+            containers: Vec::new(),
+            filed_under: Vec::new(),
+            title: None,
+            author: None,
+            upstream_account: None,
+            source_url: None,
+            render_units: Vec::new(),
+            named_after: Vec::new(),
+            account_handles: Vec::new(),
+            inputs: Vec::new(),
+        }
+    }
 }
 
 /// A complete chat as exposed to chat-common's renderer.

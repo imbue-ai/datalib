@@ -192,6 +192,25 @@ impl<S: Source> World<S> {
         Ok(tree.into_iter().collect())
     }
 
+    /// Every answer the store holds, as `what it says -> what it answers`.
+    pub async fn replies(&self) -> BTreeSet<String> {
+        let reader = doltlite_raw::open_reader(&path_for(&self.store()), None).await;
+        let reader = reader.expect("the store opens").expect("a store");
+        let found: Vec<String> = sql!(
+            "organize_replay.list_replies",
+            "SELECT a.text || ' -> ' || b.text FROM edges e \
+               JOIN sections a ON a.uuid = e.src_anchor_uuid \
+               JOIN sections b ON b.uuid = e.dst_anchor_uuid \
+              WHERE e.kind = (SELECT kind FROM edge_kinds WHERE name = 'reply_to')"
+        )
+        .query_scalar()
+        .fetch_all(reader.pool())
+        .await
+        .expect("the store reads");
+        reader.close().await;
+        found.into_iter().collect()
+    }
+
     /// What the source could not do, each as `reason of what it is about`.
     pub async fn problems(&self) -> BTreeSet<String> {
         let reader = doltlite_raw::open_reader(&path_for(&self.store()), None).await;

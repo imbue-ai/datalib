@@ -4,13 +4,12 @@
 
 use async_trait::async_trait;
 use datalib_etl::blob_cas::{BlobBundle, CasEdgeRow};
+use datalib_etl_chat_common::organize::CHATS;
 use datalib_etl_chat_common::render::{chat_part, layout_params, InChat};
 use datalib_etl_contact_common::{directory_parts, people_node};
 use datalib_etl_discord::ingest::db::{files_of, id_of};
 use datalib_etl_discord::ingest::schema_raw::{split_message_key, DiscordAttachmentRow};
-use datalib_etl_organize::{
-    text, Function, Known, NodeParts, Output, Reader, Source, Table, Units,
-};
+use datalib_etl_organize::{Function, Known, NodeParts, Output, Reader, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::processor::NodeName;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -23,31 +22,16 @@ use crate::raw::{
 };
 use crate::render::{self, RENDER_VERSION, SOURCE_LABEL};
 
-/// The channel and the server of each conversation in one: the channel is
-/// the conversation itself, or for a thread the one it was started in.
-static PLACED: Table = Table {
-    name: "organize_placed",
-    key: "conversation",
-    columns: &[
-        // The channel it is, or for a thread the one it was started in: a
-        // `channels.id` of the raw store, as the key is.
-        text("channel").indexed(),
-        // The server: a `guilds.id` of the raw store.
-        text("guild").indexed(),
-    ],
-};
-
 static FUNCTIONS: &[Function] = &[
-    // Where each conversation is, apart from it: a message needs that and
-    // nothing else of its conversation, whose name may change.
-    Function::new("placed", Units::Values(&MESSAGES, "channel_id")).writes(&PLACED),
+    // Its channel, or for a thread the one it was started in, and its server.
+    Function::new("placed", Units::Values(&MESSAGES, "channel_id")).writes(&CHATS),
     Function::new("message", Units::Rows(&MESSAGES)),
     // Every channel, thread and direct message a message is in, as the
     // document its messages are in.
     Function::new("conversation", Units::Values(&MESSAGES, "channel_id")),
     // A channel a held conversation is in, as a place.
-    Function::new("channel", Units::Values(&PLACED, "channel")),
-    Function::new("server", Units::Values(&PLACED, "guild")),
+    Function::new("channel", Units::Values(&CHATS, "place")),
+    Function::new("server", Units::Values(&CHATS, "place_in")),
     // The place every user's card is in.
     Function::new("people", Units::One("people")),
     Function::new("user", Units::Rows(&USERS)),
@@ -112,8 +96,8 @@ impl Discord {
             .settle(|known| Ok(render::place_of(Names(known), unit)))
             .await?;
         let row = placed.map(|p| {
-            let row = PLACED.row(unit).set("channel", p.channel.id);
-            row.set("guild", p.guild_id)
+            let row = CHATS.row(unit).set("place", p.channel.id);
+            row.set("place_in", p.guild_id)
         });
         Ok(Output::rows(row))
     }
@@ -140,7 +124,7 @@ impl Discord {
         let Some((channel_id, id)) = split_message_key(unit) else {
             anyhow::bail!("{unit:?} is no message's key");
         };
-        let placed = read.get(&PLACED, channel_id).await?;
+        let placed = read.get(&CHATS, channel_id).await?;
         let of = |column| placed.as_ref().and_then(|p| p.get(column));
         let found = read
             .settle(|known| Ok(Names(known).message(channel_id, &id)))
@@ -161,13 +145,13 @@ impl Discord {
                     names: Names(known),
                     me: me.as_deref(),
                     channel_id,
-                    guild_id: of("guild"),
+                    guild_id: of("place_in"),
                 };
                 Ok((message.item(&m), self.files(&m, known)))
             })
             .await?;
         let conversation = ids::conversation(&self.source_id, channel_id).uuid;
-        let channel = of("channel").map(|c| ids::channel(&self.source_id, c).uuid);
+        let channel = of("place").map(|c| ids::channel(&self.source_id, c).uuid);
         let chat = InChat {
             profile: &render::profile(),
             source_id: &self.source_id,
@@ -191,8 +175,8 @@ impl Discord {
     }
 
     async fn channel(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let placed = read.list(&PLACED, "channel", unit).await?;
-        let Some(guild) = placed.first().and_then(|p| p.get("guild")) else {
+        let placed = read.list(&CHATS, "place", unit).await?;
+        let Some(guild) = placed.first().and_then(|p| p.get("place_in")) else {
             return Ok(Output::default());
         };
         let channel = read.settle(|known| Ok(Names(known).channel(unit))).await?;

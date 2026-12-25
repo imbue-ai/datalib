@@ -211,7 +211,7 @@ async fn each_conversation_is_a_document_and_what_it_read_is_recorded() {
     for wanted in [
         format!("placed {THREAD} channels {THREAD}"),
         format!("placed {THREAD} channels {BRIDGE}"),
-        format!("message {reply} organize_placed {BRIDGE}"),
+        format!("message {reply} organize_chats {BRIDGE}"),
         format!("message {reply} messages {starter}"),
         format!("conversation {BRIDGE} channels {BRIDGE}"),
         format!("conversation {BRIDGE} guilds {SERVER}"),
