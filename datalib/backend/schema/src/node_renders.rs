@@ -31,12 +31,16 @@ pub struct RenderedNodeRow {
     pub renderer_version: Option<String>,
     /// The render unit that emitted it — a conversation, a thread, a page —
     /// so a render unit that re-renders to fewer nodes can drop the extras.
+    /// From a source organized node by node (`etl/organize`), the document's
+    /// own uuid: which function made which node is that crate's to keep.
     /// NULL on a carried uuid, and on a document its renderer named no
     /// render unit for, which only tests do.
     #[col(sql = "TEXT")]
     pub render_unit_key: Option<String>,
-    /// A document's text, its sections end to end, as blake3 hex: what the
-    /// search index compares to learn whether it holds this rendering.
+    /// What a document says, as blake3 hex: what the search index compares
+    /// to learn whether it holds this rendering. Of its sections end to
+    /// end, or from a source organized node by node, of each node's own
+    /// hash in any order, so one node's change needs no other node.
     /// NULL on a node in no document, and from a renderer that declares no
     /// sections.
     #[col(sql = "TEXT")]

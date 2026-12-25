@@ -19,9 +19,12 @@ fn doc(source: &str, uuid: &str, messages: &[(&str, &str)]) -> IndexDoc {
         key: datalib_search_index::IndexKey::drawn_now(format!("h-{uuid}")),
         title: uuid.into(),
         head: None,
+        context: String::new(),
         sections: messages
             .iter()
-            .map(|(m, text)| IndexSection {
+            .enumerate()
+            .map(|(i, (m, text))| IndexSection {
+                order_key: format!("{i:06}"),
                 parts: Vec::new(),
                 uuid: Some(m.to_string()),
                 text: format!("{text}\n"),
@@ -163,14 +166,19 @@ async fn a_chunk_of_text_that_is_no_rows_is_its_documents_row() {
         key: datalib_search_index::IndexKey::drawn_now("h-page"),
         title: "page".into(),
         head: None,
+        context: String::new(),
         sections: [(None, "the warp core design"), (Some("c1"), "a comment")]
             .into_iter()
-            .map(|(uuid, text): (Option<&str>, &str)| IndexSection {
-                parts: Vec::new(),
-                uuid: uuid.map(str::to_string),
-                text: format!("{text}\n"),
-                lead: uuid.map(|u| format!("**{u}** wrote")),
-            })
+            .enumerate()
+            .map(
+                |(i, (uuid, text)): (usize, (Option<&str>, &str))| IndexSection {
+                    order_key: format!("{i:06}"),
+                    parts: Vec::new(),
+                    uuid: uuid.map(str::to_string),
+                    text: format!("{text}\n"),
+                    lead: uuid.map(|u| format!("**{u}** wrote")),
+                },
+            )
             .collect(),
     };
     let chunks = page.prompted(&four_bytes_a_token).unwrap();
@@ -213,9 +221,11 @@ async fn a_filtered_meaning_search_ranks_by_the_kept_messages() {
         key: datalib_search_index::IndexKey::drawn_now("h-thread"),
         title: "thread".into(),
         head: None,
+        context: String::new(),
         sections: ["m1", "m2"]
             .into_iter()
             .map(|m| IndexSection {
+                order_key: m.into(),
                 parts: Vec::new(),
                 uuid: Some(m.to_string()),
                 text: format!("words of {m}\n"),

@@ -16,6 +16,8 @@ pub struct ColSearch {
     aliases: Vec<String>,
     sort_by: Option<String>,
     is: Option<String>,
+    fold: bool,
+    read: Option<String>,
 }
 
 impl ColSearch {
@@ -36,6 +38,10 @@ impl ColSearch {
             self.sort_by = Some(text(meta)?);
         } else if meta.path.is_ident("is") {
             self.is = Some(text(meta)?);
+        } else if meta.path.is_ident("fold") {
+            self.fold = true;
+        } else if meta.path.is_ident("read") {
+            self.read = Some(text(meta)?);
         } else {
             return Ok(false);
         }
@@ -47,10 +53,12 @@ impl ColSearch {
             || !self.aliases.is_empty()
             || self.sort_by.is_some()
             || self.is.is_some()
+            || self.fold
+            || self.read.is_some()
     }
 }
 
-pub const COL_KEYS: &str = "`search`, `alias`, `sort_by`, `is`";
+pub const COL_KEYS: &str = "`search`, `alias`, `fold`, `sort_by`, `is`, `read`";
 
 /// `#[portable_table(search(order = "…", range = "…"))]`.
 pub struct TableSearch {
@@ -243,6 +251,7 @@ fn expand_search(
     let mut spelled: Vec<String> = Vec::new();
     let mut flags = Vec::new();
     let mut sort_arms = Vec::new();
+    let mut read_arms = Vec::new();
     for c in columns {
         let s = c.search;
         let v = variant(c.name);
@@ -269,19 +278,28 @@ fn expand_search(
                 },
                 None => quote! { ::std::option::Option::None },
             };
+            let case = if s.fold {
+                quote! { ::datalib_query::table::Case::Folded }
+            } else {
+                quote! { ::datalib_query::table::Case::Exact }
+            };
             keys.push(quote! {
                 ::datalib_query::table::SearchKey {
                     key: #key,
                     aliases: &[#(#aliases),*],
                     column: #enum_name::#v,
                     vocabulary: #vocabulary,
+                    case: #case,
                 }
             });
-        } else if !s.aliases.is_empty() {
+        } else if !s.aliases.is_empty() || s.fold {
             return Err(syn::Error::new(
                 c.span,
-                "`alias` describes a key: add `search`",
+                "`alias` and `fold` describe a key: add `search`",
             ));
+        }
+        if let Some(sql) = &s.read {
+            read_arms.push(quote! { #enum_name::#v => #sql, });
         }
         if let Some(word) = &s.is {
             flags.push(quote! { (#word, #enum_name::#v) });
@@ -299,6 +317,13 @@ fn expand_search(
 
             fn as_str(self) -> &'static str {
                 #enum_name::as_str(self)
+            }
+
+            fn value_sql(self) -> &'static str {
+                match self {
+                    #(#read_arms)*
+                    other => #enum_name::as_str(other),
+                }
             }
 
             fn parse(s: &str) -> ::std::option::Option<Self> {

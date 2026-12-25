@@ -1,0 +1,44 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library")
+
+rust_library(
+    name = "datalib_etl_organize_replay",
+    testonly = True,
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_etl_organize_replay",
+    edition = "2021",
+    proc_macro_deps = ["@datalib_crates//:async-trait"],
+    visibility = ["//datalib/backend:__subpackages__"],
+    deps = [
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
+        "//datalib/backend/etl/render:datalib_etl_render",
+        "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:blake3",
+        "@datalib_crates//:futures",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+    ],
+)
+
+# A developer's tool, never shipped: it links every source that has
+# `organize` functions.
+rust_binary(
+    name = "organize_replay",
+    testonly = True,
+    srcs = ["src/main.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_etl_organize_replay",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
+        "//datalib/backend/etl/providers/calendar_render:datalib_etl_calendar_render",
+        "//datalib/backend/etl/providers/discord_render:datalib_etl_discord_render",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:blake3",
+        "@datalib_crates//:clap",
+        "@datalib_crates//:futures",
+        "@datalib_crates//:tokio",
+    ],
+)

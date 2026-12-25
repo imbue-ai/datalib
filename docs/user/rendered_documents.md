@@ -135,7 +135,8 @@ has their names, their other handles, a photo where a source had one,
 and the source it came from. A handle no source mentions is absent from
 the answer. `"pages": ["<page>"]` beside the handles asks who each
 contact's page is about, answered in `pages`. `same_digits` holds, for a
-number, the cards that write it without its country code: a likely
+number, the cards that write it without its country code (or, for one
+asked about without it, that have a full number ending in it): a likely
 match, not a record of that person. Ask for every handle on the page in
 one request.
 
@@ -222,7 +223,7 @@ the latitude and longitude in degrees:
 A message that shares a place says so before the link, as `Location:`
 or, for a live location, `Live location:` with where its sharing ended,
 or `Approximate location:` where the source gives only the neighbourhood.
-The search's `place:`, `near:` and `bbox:` find it
+The search's `h3:`, `near:` and `bbox:` find it
 ([searching](searching.md)).
 A Markdown note's own `geo:` links are written as its author wrote them,
 in the same form.

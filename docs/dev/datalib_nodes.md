@@ -168,14 +168,13 @@ where it has no stable one.
 ### `kind` and `source_label`
 
 `kind` is the label a person reads ("LLM Thinking", "GitHub PR", "Notion
-Comment Thread"), and what `kind:` matches, exactly. It is not
+Comment Thread"), and what `kind:` matches, in any case. It is not
 `upstream_entity_kind`, which the id depends on. It is set from a
 `datalib_schema::kinds::Kind` constant, defined once by the crate that
 writes it (AGENTS.md §"Name a closed set of strings"). Every kind is in
 title case (`Address Book`), the product's own capitals kept (`GitHub PR`).
-A kind put in other capitals keeps its old spelling on `kinds::RESPELLED`,
-so a saved `kind:` still finds it; a kind renamed outright gets no such
-entry.
+A kind put in other capitals is still found by a saved `kind:`, which
+folds case; one renamed outright is not.
 
 One kind is shared across sources, for a piece of a document that is
 no upstream record: `Part`, for a group such as a day, a list of
@@ -246,8 +245,16 @@ a clock that really was UTC, and lose that the clock is unknown.
 
 The name of whoever wrote the row, as the source showed it (the model's
 slug on an assistant's reply), and their identifier (`email:…`, `tel:…`,
-`slack:T/U`; [`contacts.md`](contacts.md)) where the source has one. Null
-where nobody wrote it: a heading, a device, a contact's card.
+`slack:T/U`; [`contacts.md`](contacts.md)) where the source has one. Both
+null where nobody wrote it: a heading, a device, a contact's card.
+
+**A name goes in `author` only where the record itself carries one**: an
+email's `From`, the name a webhook posted under. A Discord message has only
+its writer's id, so its `author` is null and the name is on the person's
+card, which a rename changes and no message. The grid reads it there, for
+showing, sorting and grouping alike (`read` on the column in
+`datalib_nodes.rs`): the row's own source's card first, then any other. Slack's
+and most other chats' rows still hold a name their render looked up.
 
 ### `email` and `phone`
 
@@ -385,7 +392,9 @@ one (`at_node.rs`).
 
 A producer hands the builder the node's whole text as plain words
 (`.words(…)`), and the builder keeps the first 240 characters of it on
-one line (`PREVIEW_CHARS`). The text itself is in its document's
+one line (`PREVIEW_CHARS`). Someone the record names by handle alone is
+`<datalib:handle/discord/1702>` there (`Handle::in_text`), which the grid
+shows as the name on their card. The text itself is in its document's
 `sections`, which is what free text searches. A diff names `text` among
 a node's changed columns when its piece of the document changed, so an
 edit past the preview is still a change.
@@ -472,7 +481,7 @@ its bytes and the step whose blob store keeps them
 The finest [H3](https://h3geo.org) cell holding where the thing was, as an
 integer, which the builder sets from the latitude and longitude a render
 hands `.geo(…)`; the row keeps no other copy of them. Any coarser cell is a
-range of this one indexed column, which is what `place:`, `near:` and
+range of this one indexed column, which is what `h3:`, `near:` and
 `bbox:` read, so nothing is stored per resolution
 (`datalib/backend/h3/README.md`).
 

@@ -4,7 +4,7 @@
 //! types, so one renderer serves it and the seven other chat sources
 //! alike.
 
-use datalib_etl_render::blocks::typed;
+use datalib_etl_render::blocks::{self, typed, Block, Inline};
 use datalib_handle::Handle;
 use std::collections::HashMap;
 
@@ -155,10 +155,7 @@ fn to_item(
 
     let id = ids::message(source_id, &chat.id, &item.author_id, item.date_sent);
     let (text, mentions) = match &item.text {
-        Some(text) => {
-            let (text, mentions) = with_mentions(recipients, by_aci, text, &item.mentions);
-            (typed(&text), mentions)
-        }
+        Some(text) => with_mentions(recipients, by_aci, text, &item.mentions),
         None => (Vec::new(), Vec::new()),
     };
     NormalizedChatItem {
@@ -197,7 +194,7 @@ fn to_item(
     }
 }
 
-/// `text` with each mention's `U+FFFC` placeholder written as `@Name`,
+/// `text` with each mention's `U+FFFC` placeholder drawn as an `@Name` chip,
 /// and the people mentioned, each once: by number where Signal has it,
 /// as an author is, else by ACI. A placeholder with no readable ACI
 /// behind it is left as it was.
@@ -206,8 +203,10 @@ fn with_mentions(
     by_aci: &HashMap<&str, &str>,
     text: &str,
     acis: &[Option<String>],
-) -> (String, Vec<Handle>) {
+) -> (Vec<Block>, Vec<Handle>) {
     let mut acis = acis.iter();
+    let mut line: Vec<Inline> = Vec::new();
+    // What was typed since the last chip.
     let mut out = String::with_capacity(text.len());
     let mut mentioned: Vec<Handle> = Vec::new();
     for c in text.chars() {
@@ -220,16 +219,21 @@ fn with_mentions(
             continue;
         };
         let recipient = by_aci.get(aci).and_then(|id| recipients.get(id));
-        out.push('@');
-        out.push_str(&recipient.map_or_else(|| aci.to_string(), |r| r.display()));
+        let shown = recipient.map_or_else(|| aci.to_string(), |r| r.display());
         let handle = recipient
             .and_then(|r| handles_of(r).into_iter().next())
             .or_else(|| Handle::signal_aci(aci));
+        line.extend(blocks::typed_runs(&std::mem::take(&mut out)));
+        line.push(blocks::person(&format!("@{shown}"), handle.as_ref()));
         if let Some(handle) = handle.filter(|h| !mentioned.contains(h)) {
             mentioned.push(handle);
         }
     }
-    (out, mentioned)
+    if line.is_empty() {
+        return (typed(&out), mentioned);
+    }
+    line.extend(blocks::typed_runs(&out));
+    (vec![Block::Para(line)], mentioned)
 }
 
 fn recipient_display(
@@ -318,6 +322,7 @@ fn author_display(
 mod tests {
     use super::*;
     use crate::render::parse::DocRenderUnit;
+    use datalib_etl_render::message::chip_link;
 
     /// A render unit whose chat the parse did not read is not skipped with
     /// a log line: its document carries why it was not rendered. A
@@ -384,7 +389,7 @@ mod tests {
         let (text, mentioned) = with_mentions(
             inputs.lookup("recipients", &map),
             &by_aci,
-            "\u{FFFC} and \u{FFFC}, then \u{FFFC} and \u{FFFC} again \u{FFFC}",
+            "\u{FFFC} and \u{FFFC},\nsee https://enterprise.test/d. then \u{FFFC} and \u{FFFC} again \u{FFFC}",
             &[
                 Some(worf.into()),
                 Some(data.into()),
@@ -394,8 +399,17 @@ mod tests {
             ],
         );
         assert_eq!(
-            text,
-            format!("@Worf and @Data, then \u{FFFC} and @{stranger} again @Worf")
+            blocks::draw(&text).trim_end(),
+            format!(
+                "{w} and {d},<br>see [https://enterprise.test/d](https://enterprise.test/d). \
+                 then \u{FFFC} and {s} again {w}",
+                w = chip_link("@Worf", &Handle::tel("+12025550100").unwrap()),
+                d = chip_link("@Data", &Handle::signal_aci(data).unwrap()),
+                s = chip_link(
+                    &format!("@{stranger}"),
+                    &Handle::signal_aci(stranger).unwrap()
+                ),
+            )
         );
         let handles: Vec<&str> = mentioned.iter().map(Handle::as_str).collect();
         assert_eq!(

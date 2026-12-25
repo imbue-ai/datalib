@@ -62,7 +62,8 @@ The build is two actions:
 1. `:library_unembedded` writes the story's input files
    (`make_inputs.py`), syncs them with the real `datalib-pipeline` and
    `datalib-step` (`build_library.py`), and curates the result through
-   the contacts and Annotations applets' routes (`curate.py`). It then
+   the contacts and Annotations applets' routes (`curate.py`). The index
+   is then brought up to date with the contacts (`resolve_names`), and it
    cuts every document into chunks, as each source's `embed` step would.
 2. `:library` files the vectors of those chunks and of the library's
    pictures into its inference cache, syncs the library once with the
@@ -231,7 +232,10 @@ turns its plain text into Markdown. It leaves out Project Gutenberg's
 header and license, the illustration captions and the printer's
 colophon. The first edition's three volumes (chapters 1–23, 24–42 and
 43–61) become three notes, one heading per chapter, and the letters
-quoted in the text become blockquotes. Rerunning the script on the same
+quoted in the text become blockquotes. Each volume's properties say it
+was `published: 1813-01-28`, the day the first edition came out, which
+is the note's creation date in the library; it was last modified when
+the build wrote its file. Rerunning the script on the same
 text gives the same files:
 
 ```bash
@@ -278,7 +282,7 @@ about](../../docs/user/sources/markdown.md#when-and-where-a-heading-is-about)):
 each heading's node gets the date and the place, and each scene's sits under its chapter's. So a search with
 no words, sorted by date, puts each chapter and scene among the messages
 of its day, and the note still reads as one book from beginning to end.
-`place:` and `near:` find the chapters set at a place. `novel/` itself
+`near:`, `h3:` and `bbox:` find the chapters set at a place. `novel/` itself
 stays as the script wrote it from Project Gutenberg's text; the build
 stops if a scene's `starts` opens no paragraph of its chapter, or more
 than one.

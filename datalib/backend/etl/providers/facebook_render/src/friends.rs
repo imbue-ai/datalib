@@ -13,7 +13,7 @@ use datalib_etl_render::inputs::Inputs;
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use crate::common::{str_field, ts_ms, RENDER_VERSION, SOURCE_LABEL};
+use crate::common::{str_field, ts_ms, unread_keys, RENDER_VERSION, SOURCE_LABEL};
 use crate::processor::Owner;
 
 const GROUP_LABEL: &str = "Friends";
@@ -70,7 +70,7 @@ pub fn build_friends(friends: &[(String, Value)], owner: &Owner) -> Vec<ContactD
                 member_handles: Vec::new(),
                 upstream_account: None,
                 inputs: inputs.declared(),
-                problems: Vec::new(),
+                problems: unread_keys(v, &["name", "timestamp", "fbid"], ""),
             }
         })
         .collect()
@@ -81,6 +81,16 @@ mod tests {
     use super::*;
     use datalib_etl_chat_common::types::AuthorKind;
     use serde_json::json;
+
+    #[test]
+    fn a_field_of_a_friend_render_does_not_read_is_a_problem() {
+        let owner = Owner::from_profile("fb", &[]);
+        let rows = vec![("f1".to_string(), json!({"full_name": "William Riker"}))];
+        let contacts = build_friends(&rows, &owner);
+        let problems = format!("{:?}", contacts[0].problems);
+        assert_eq!(contacts[0].problems.len(), 1, "{problems}");
+        assert!(problems.contains("full_name"), "{problems}");
+    }
 
     #[test]
     fn a_friend_is_a_name_and_a_date() {

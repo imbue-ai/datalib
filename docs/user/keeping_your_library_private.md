@@ -30,9 +30,15 @@ the library. So **anything that can change the files in a library's
 folder can run a program as you**, with access to everything else on
 your computer, the next time you open it in Datalib:
 
-- **A library you downloaded or were sent.** The desktop app asks before
-  it opens one it has not opened before. Open only one you trust whoever
-  made it.
+- **A library you downloaded or were sent.** The desktop app asks
+  whether you trust a library before it opens it, unless you made it
+  there. It asks about a copy or a move of your own library too. The
+  question lists every program the library's settings name: commands
+  that start with `datalib-step` or `datalib-applet` run Datalib's own
+  programs, which cover the built-in sources, and any other command
+  runs something Datalib didn't ship. Trust only a library whose
+  maker you trust. Once you have, Datalib doesn't ask again when its
+  settings change.
 - **A library in a shared or synced folder**, such as Dropbox: anyone
   else who can change that folder.
 - **An AI agent or a tool you gave the library's folder to.** Letting it
@@ -112,8 +118,10 @@ Datalib. A build of Datalib from source is asked too, or refused.
   in, and would stay in.
 - **Everything the app runs can read the protected folder**, whichever
   library it has open, so once you have a protected library:
-  1. A library outside the folder asks before it opens, from Finder
-     too, and says so.
+  1. A library outside the folder opens only once you've said you trust
+     it, and the question says that it can read your protected
+     libraries. The libraries you had before you made the folder are
+     asked about once more.
   2. Steps find programs only in the system's folders. A custom step
      that runs a program from Homebrew names its full path, such as
      `/opt/homebrew/bin/uv`.
@@ -271,7 +279,28 @@ library's own folder, and is not in the keychain.
 
 You can tick **Encrypt it** together with **Keep it in a protected
 folder**. Its sign-ins and temp files are then inside the encrypted
-volume, and deleting it is permanent, as for any protected library. It
-is not yet known whether macOS makes other apps ask before they read
+volume, and deleting it is permanent, as for any protected library.
+
+**macOS asks to let Datalib "access data from other apps" each time
+Datalib starts.** macOS can't tell that the encrypted disk, attached
+inside the protected folder, belongs to Datalib, so it treats what is on
+it as another app's data. The form says so when both boxes are ticked.
+
+- **Your answer lasts until Datalib quits.** macOS asks again at the next
+  launch, whichever you chose.
+- **If you say Don't Allow, the library does not open**, and macOS does
+  not ask again while Datalib runs. Datalib then says so and offers
+  **Quit and Reopen**, after which you can say Allow.
+- **If you say Allow**, Datalib and every program it runs, the steps of
+  your sources included, can read other apps' data too, not only this
+  library's.
+- **"Operation not permitted" means macOS said no.** A Datalib that has
+  run for a long time can be refused without a dialog, and quitting and
+  reopening it is again the way out.
+
+What could be done about it:
+[issue #2631](https://github.com/imbue-ai/datalib/issues/2631).
+
+It is not yet known whether macOS makes other apps ask before they read
 such a library while it is open, so treat it as no better protected
 while open than an encrypted library alone.

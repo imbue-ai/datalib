@@ -15,6 +15,8 @@ import {
   GRID,
   actOnRowByUuid,
   searchAndAwaitResults,
+  runSearch,
+  SEARCH_TIMEOUT,
   gotoManageWithConfig,
   savedConfig,
   expectSyncEverything,
@@ -115,7 +117,12 @@ test("the Source column shows the configured name, and source: filters by id", a
   await expect.poll(() => distinctSourceCells(page)).toEqual(["Work Slack"]);
 
   // The filter token still carries the id, not the name: the index has
-  // never heard of names, and two sources may share one.
-  await searchAndAwaitResults(page, 'source:"Work Slack"');
-  await expect(page.locator(SOURCE_CELLS)).toHaveCount(0);
+  // never heard of names, and two sources may share one. A name is no
+  // source's id, so the search is refused rather than answered empty.
+  await runSearch(page, 'source:"Work Slack"');
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: '`source:"Work Slack"` matches nothing in the library' }),
+  ).toBeVisible({ timeout: SEARCH_TIMEOUT });
 });

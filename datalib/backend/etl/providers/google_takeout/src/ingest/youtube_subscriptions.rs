@@ -14,6 +14,7 @@ use datalib_etl_files::file_checkpoint::{self, SnapshotCounts};
 use serde_json::json;
 
 use super::db::RawDb;
+use super::held;
 use super::schema_raw::YoutubeSubscriptionRow;
 use datalib_etl::doltlite_raw::WirePayload;
 
@@ -27,8 +28,13 @@ pub async fn ingest(
     found: &RunProblems,
 ) -> Result<SnapshotCounts> {
     let mut skipped = None;
-    let n =
-        file_checkpoint::ingest_snapshot(db.pool(), SCOPE, scan, FILE_REL, found.now(), |bytes| {
+    let n = file_checkpoint::ingest_snapshot(
+        db.pool(),
+        SCOPE,
+        scan,
+        FILE_REL,
+        found.now(),
+        |bytes| {
             let skipped = skipped.insert(Vec::new());
             let text = String::from_utf8_lossy(bytes);
             let mut lines = text.lines();
@@ -90,14 +96,26 @@ pub async fn ingest(
             }
             super::require_some_read(FILE_REL, listed, rows.len())?;
             Ok(rows)
-        })
-        .await?;
+        },
+        (held::SCOPE, |file, rows| {
+            held::by_rows(FILE_REL, after_the_header(file), rows)
+        }),
+    )
+    .await?;
     // `None`: the file was unchanged, and last run's rows still hold.
     if let Some(skipped) = skipped {
         found.skipped("youtube_subscriptions", skipped);
     }
     progress.set_message(&format!("youtube_subscriptions: {}", n.written));
     Ok(n)
+}
+
+/// The file's rows. Its header names the columns in the account's language.
+fn after_the_header(csv: &[u8]) -> &[u8] {
+    match csv.iter().position(|b| *b == b'\n') {
+        Some(end) => &csv[end + 1..],
+        None => &[],
+    }
 }
 
 /// Minimal RFC 4180 row split: supports quoted fields with embedded

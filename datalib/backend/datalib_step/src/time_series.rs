@@ -370,7 +370,7 @@ mod tests {
             datalib_step_problems::of_step(root, &crate::unified_grid_and_search_index::out_rel())
                 .await;
         assert!(index.rows.is_empty(), "the index took {:?}", index.rows);
-        let pool = datalib_pin::open_reader(&datalib_core::layout::grid_index_db(root))
+        let pool = datalib_pin::open_reader_on_main(&datalib_core::layout::grid_index_db(root))
             .await
             .unwrap();
         let copied: Vec<(String, String)> = datalib_sql::test_sql!(

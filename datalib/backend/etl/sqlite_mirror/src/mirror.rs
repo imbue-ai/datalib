@@ -250,17 +250,59 @@ pub struct MirrorStats {
     /// The file the run read. `VACUUM INTO` rewrites the source, so this
     /// differs from `source_bytes` whenever the source has free pages.
     pub snapshot_bytes: u64,
+    /// `None` when the run read the source in place.
+    pub snapshot_by: Option<SnapshotBy>,
+    pub gc_ms: u64,
+    pub snapshot_ms: u64,
+    /// Emptying the mirror and copying every table into it.
+    pub tables_ms: u64,
+    /// The tables that took longest to copy, slowest first.
+    pub slowest_tables: Vec<(String, u64)>,
+}
+
+/// How [`snapshot`] made its copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotBy {
+    VacuumInto,
+    /// The read-only open failed, as for a WAL file with no `-shm` that
+    /// the reader may not create.
+    FileCopy,
+}
+
+impl SnapshotBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SnapshotBy::VacuumInto => "vacuum_into",
+            SnapshotBy::FileCopy => "file_copy",
+        }
+    }
+}
+
+const SLOWEST_TABLES: usize = 3;
+
+fn slowest(mut times: Vec<(String, u64)>, n: usize) -> Vec<(String, u64)> {
+    times.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    times.truncate(n);
+    times
+}
+
+fn millis(since: std::time::Instant) -> u64 {
+    since.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
 }
 
 /// A `VACUUM INTO` snapshot that deletes itself when dropped.
 pub struct Snapshot {
     dir: Option<tempfile::TempDir>,
     path: PathBuf,
+    by: SnapshotBy,
 }
 
 impl Snapshot {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+    pub fn by(&self) -> SnapshotBy {
+        self.by
     }
     pub fn is_copy(&self) -> bool {
         self.dir.is_some()
@@ -281,6 +323,7 @@ pub async fn snapshot(source: &Path) -> Result<Snapshot> {
         Ok(()) => Ok(Snapshot {
             path: dest,
             dir: Some(dir),
+            by: SnapshotBy::VacuumInto,
         }),
         Err(e) => {
             tracing::warn!(
@@ -316,6 +359,7 @@ pub async fn snapshot(source: &Path) -> Result<Snapshot> {
             Ok(Snapshot {
                 path: dest,
                 dir: Some(dir),
+                by: SnapshotBy::FileCopy,
             })
         }
     }
@@ -372,6 +416,7 @@ pub async fn run(
 ) -> Result<MirrorStats> {
     let source_bytes = file_len(&opts.source_path)?;
 
+    let gc_started = std::time::Instant::now();
     if opts.gc {
         // Best-effort: a failed collection costs disk, not correctness,
         // and must not fail the backup.
@@ -388,11 +433,16 @@ pub async fn run(
         }
     }
 
+    let gc_ms = millis(gc_started);
+
+    let snapshot_started = std::time::Instant::now();
     let snap = if opts.snapshot {
         Some(snapshot(&opts.source_path).await?)
     } else {
         None
     };
+    let snapshot_ms = millis(snapshot_started);
+    let snapshot_by = snap.as_ref().map(Snapshot::by);
     let src_path = snap
         .as_ref()
         .map(|s| s.path().to_path_buf())
@@ -436,6 +486,26 @@ pub async fn run(
     let mut stats = result?;
     stats.source_bytes = source_bytes;
     stats.snapshot_bytes = snapshot_bytes;
+    stats.snapshot_by = snapshot_by;
+    stats.gc_ms = gc_ms;
+    stats.snapshot_ms = snapshot_ms;
+    tracing::info!(
+        source = %opts.source_path.display(),
+        snapshot_by = snapshot_by.map_or("none", SnapshotBy::as_str),
+        gc_ms,
+        snapshot_ms,
+        snapshot_bytes,
+        tables_ms = stats.tables_ms,
+        tables = stats.tables,
+        rows = stats.rows,
+        slowest_tables = %stats
+            .slowest_tables
+            .iter()
+            .map(|(t, ms)| format!("{t}={ms}ms"))
+            .collect::<Vec<_>>()
+            .join(" "),
+        "sqlite_mirror: where the mirror's time went"
+    );
     Ok(stats)
 }
 
@@ -490,15 +560,22 @@ async fn mirror_attached(
         .count();
 
     progress.set_length(Some(specs.len() as u64));
+    let tables_started = std::time::Instant::now();
+    let mut times = Vec::with_capacity(specs.len());
 
     if opts.append_only {
         check_append_keys(&mut *conn, &specs).await?;
         for spec in &specs {
             progress.set_message(&spec.name);
-            stats.rows += append_table(&mut *conn, spec, opts.indexes).await?;
+            let started = std::time::Instant::now();
+            let rows = append_table(&mut *conn, spec, opts.indexes).await?;
+            times.push(table_took(&spec.name, rows, started));
+            stats.rows += rows;
             progress.inc(1);
         }
         progress.finish_and_clear();
+        stats.tables_ms = millis(tables_started);
+        stats.slowest_tables = slowest(times, SLOWEST_TABLES);
         return Ok(stats);
     }
 
@@ -519,11 +596,22 @@ async fn mirror_attached(
 
     for spec in &specs {
         progress.set_message(&spec.name);
-        stats.rows += rebuild_table(&mut *conn, spec, opts.indexes).await?;
+        let started = std::time::Instant::now();
+        let rows = rebuild_table(&mut *conn, spec, opts.indexes).await?;
+        times.push(table_took(&spec.name, rows, started));
+        stats.rows += rows;
         progress.inc(1);
     }
     progress.finish_and_clear();
+    stats.tables_ms = millis(tables_started);
+    stats.slowest_tables = slowest(times, SLOWEST_TABLES);
     Ok(stats)
+}
+
+fn table_took(table: &str, rows: u64, started: std::time::Instant) -> (String, u64) {
+    let elapsed_ms = millis(started);
+    tracing::debug!(table, rows, elapsed_ms, "sqlite_mirror: copied a table");
+    (table.to_string(), elapsed_ms)
 }
 
 /// The tables to mirror, and how many tables the source has at all.
@@ -1004,6 +1092,17 @@ impl MirrorStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_slowest_tables_come_first_and_a_tie_goes_by_name() {
+        let times = [("b", 5), ("a", 5), ("c", 90), ("d", 1)]
+            .map(|(t, ms)| (t.to_string(), ms))
+            .to_vec();
+        assert_eq!(
+            slowest(times, 3),
+            [("c", 90), ("a", 5), ("b", 5)].map(|(t, ms)| (t.to_string(), ms))
+        );
+    }
 
     fn opts() -> MirrorOptions {
         MirrorOptions {

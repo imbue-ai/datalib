@@ -131,7 +131,7 @@ pub async fn build_state(
     let bin_override = binary_dir.clone();
     tokio::task::spawn_blocking(move || {
         crate::frontend::rekey_by_blake3(&data_root);
-        crate::config_upgrade::upgrade(&data_root);
+        crate::config_upgrade::upgrade_at_boot(&data_root);
         if let Ok(checked) = datalib_step_graph::config_check::load_config(&data_root) {
             crate::library_bin::bring_forward(&data_root, &checked, bin_override.as_deref());
         }
@@ -176,6 +176,8 @@ pub async fn build_state(
         stream: Some(root_tx.clone()),
         nudge: Some(nudge.clone()),
     }));
+
+    crate::edited_files::watch((*root).clone(), sync.clone(), root_tx.subscribe());
 
     // Bytes on disk, over time: a walk of the root folded into a
     // snapshot the storage endpoint reads and appended to

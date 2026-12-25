@@ -38,17 +38,44 @@ The ball was a great success…
   key.
 
 The heading then sorts by that date in a search, beside messages
-and photos from the same moment, and a search for its place by H3 cell
-(`place:` or `near:`, see [searching](../searching.md)) finds it as it
+and photos from the same moment, and a search for its place
+(`near:`, `h3:` or `bbox:`, see [searching](../searching.md)) finds it as it
 finds a photo. A heading with no `date::` has no date of its own, not
 even the file's: when the file was last written says nothing about when
-the heading is about. The note itself keeps no date: a note is dated by
-its headings. The page shows the date as a date, which you can hover
+the heading is about. The note itself takes no date from these lines,
+even above its first heading: its own date is in its properties
+(below). The page shows the date as a date, which you can hover
 for the exact time or drag into the search bar, and the place as a
 place you can right-click to open on the map or to search what is near
 it. A `date::` that is no date, or a
 `geo:` link that is not a latitude and a longitude, leaves the heading
 undated or unplaced and is reported as a problem on the note.
+
+### When a note was written
+
+A note is dated by its properties, the YAML block at its top, under
+`created:`, `date:` or `published:`, the keys Obsidian's templates,
+Jekyll and Hugo write:
+
+```markdown
+---
+created: 1811-11-27
+---
+```
+
+That is the note's creation date, and the one a search shows and sorts
+the note by, as a heading's `date::` is for the heading; when the file
+was last changed stays its modification date, which a note with none of
+these keys is shown and sorted by. The value is a day or a day and a time, as
+`date::` takes one above; a day alone is read as its first moment, and
+a time with no offset as one on an unknown clock. Quotes around it are
+allowed. When a note has more than one of the keys, `created:` counts,
+else `date:`, else `published:`, whatever the others say. The date is
+kept even when the file says it was last changed earlier, as a vault
+unzipped or copied from another machine often does: the file's time is
+the copy's. A value that is no date leaves the note with no creation
+date and is reported as a problem on the note, naming the key. A note with none of the keys has
+no creation date.
 
 ### Ids that keep a link working
 
@@ -135,16 +162,18 @@ link made before then stops working; one made after keeps working.
   implementation.
 - **Tags and properties are not structured.** `#tag` stays as text in
   the note, and the YAML properties block at the top is shown as a code
-  block, not parsed into fields. Cause: Datalib's implementation.
+  block, not parsed into fields; only its `id:` and its date are read.
+  Cause: Datalib's implementation.
 - **Images are kept; PDFs, audio and other files beside the notes are
   not.** An image is a `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`,
   `.avif`, `.bmp` or `.svg` file, in any case. Cause: Datalib's
   implementation. Point a `pdf` source at the same folder for PDFs; a
   `media` source there keeps a second copy of the images.
-- **The date is the file's modification time, at whole seconds, in no
-  named time zone.** There is no creation date: a file's mtime is not
-  when the note was written, and a sync tool that rewrites files moves
-  it. Cause: the file system.
+- **The modification date is the file's modification time, at whole
+  seconds, in no named time zone**, and a sync tool that rewrites files
+  moves it. A file keeps no creation date that says when the note was
+  written, so a note has one only from its properties. Cause: the file
+  system.
 
 ### Reading the copy
 
@@ -152,12 +181,12 @@ link made before then stops working; one made after keeps working.
   `source_label` `Markdown`. Its title is the file name without `.md`
   or `.markdown`, and a `#` heading the note opens with that says the
   same is not shown again; its front matter carries `source_path` (the path
-  under the folder) and `modified_at`. The node's `source_url` is a
+  under the folder), `created_at` when its properties date it, and
+  `modified_at`. The node's `source_url` is a
   `file://` link to the note on disk, or a `datalib:file/<path>` link
   when `fswalk.path` names the folder relative to the library, and its
-  `modified_at` is the
-  file's mtime; it has no `created_at`. No time series, no
-  occurrences.
+  `created_at` is its properties' date, or none, and its `modified_at`
+  the file's mtime. No time series, no occurrences.
 - **Each heading starts a section of the page and is a node of its
   own**, kind `Heading`, named by its text, with a 🔗 that copies a
   link to it. Only `#` headings do; text underlined with `===` or `---`

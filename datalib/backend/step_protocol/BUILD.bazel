@@ -16,6 +16,7 @@ rust_library(
     edition = "2021",
     visibility = ["//visibility:public"],
     deps = [
+        "@datalib_crates//:blake3",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         # For `strum::VariantArray` alone, which the table derive reads a

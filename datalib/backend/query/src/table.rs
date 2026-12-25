@@ -14,6 +14,12 @@ pub trait Column: Copy + Eq + Hash + Debug + Send + Sync + 'static {
     /// which keys and order it reads by.
     type Table: SearchTable<Column = Self>;
     fn as_str(self) -> &'static str;
+    /// What the column says of a row, as one SQL expression: itself, or for
+    /// one a row may leave to another table, what is read there
+    /// (`#[col(read = "…")]`).
+    fn value_sql(self) -> &'static str {
+        self.as_str()
+    }
     /// `None` for a name the table does not have.
     fn parse(s: &str) -> Option<Self>;
 }
@@ -51,6 +57,29 @@ pub struct SearchKey<C: 'static> {
     /// outside it is refused with these, never matched against nothing
     /// (`severity:eror` would read as "no errors").
     pub vocabulary: Option<fn() -> Vec<&'static str>>,
+    pub case: Case,
+}
+
+/// Whether a key's value matches a held value only in the same case, or
+/// in any. Every key declares one (`fold` on a column's `search`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Case {
+    /// An id, a stamp, a number: `id:` an upstream wrote in its own case.
+    Exact,
+    /// A word a person types as they remember it: `kind:photo` is
+    /// `kind:Photo`. Only ASCII letters fold, as SQLite's `NOCASE` does.
+    Folded,
+}
+
+impl Case {
+    /// Whether `a` and `b` are one value by this rule. `Folded` folds the
+    /// ASCII letters alone, as SQLite's `NOCASE` does.
+    pub fn same(self, a: &str, b: &str) -> bool {
+        match self {
+            Case::Exact => a == b,
+            Case::Folded => a.eq_ignore_ascii_case(b),
+        }
+    }
 }
 
 /// One key per name in a table, so the name is the identity.

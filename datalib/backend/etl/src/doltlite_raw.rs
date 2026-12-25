@@ -539,7 +539,7 @@ async fn rekey_problems_of_any_stage(
 
 /// Gives each problem about a record of `table` the key `new_key` makes of
 /// the record's id, its own id minted again; `None` leaves it as it is.
-pub(crate) async fn rekey_problems_of(
+pub async fn rekey_problems_of(
     conn: &mut sqlx::SqliteConnection,
     table: &str,
     new_key: impl Fn(&str) -> Option<crate::download_problems::ProblemKey>,
@@ -1413,24 +1413,6 @@ pub async fn open_curated(
         kind,
         OnSchemaBreak::Refuse,
         ladder,
-    )
-    .await
-}
-
-/// [`open`] with the policy said rather than taken from the process.
-pub async fn open_with(
-    db_path: &Path,
-    extra_ddl: &[&str],
-    on_break: OnSchemaBreak,
-) -> Result<SqlitePool> {
-    open_inner(
-        db_path,
-        extra_ddl,
-        &[],
-        Shared::Added,
-        StoreKind::Raw,
-        on_break,
-        &[],
     )
     .await
 }
@@ -2969,11 +2951,7 @@ async fn read_at_path(
     if !db_path.exists() {
         return Ok(None);
     }
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(datalib_sqlite_open::file(db_path).read_only(true))
+    let pool = datalib_pin::open_reader_on_main(db_path)
         .await
         .with_context(|| format!("open read-only {}", db_path.display()))?;
     let read = read(&pool).await;
@@ -7096,9 +7074,17 @@ mod tests {
         let p = d.path().join("recreate_cursors.doltlite_db");
         store_with_cursors(&p, &[STALE_WIDGETS_DDL]).await;
 
-        let pool = open_with(&p, &[WIDGETS_DDL], OnSchemaBreak::Rebuild)
-            .await
-            .unwrap();
+        let pool = open_inner(
+            &p,
+            &[WIDGETS_DDL],
+            &[],
+            Shared::Added,
+            StoreKind::Raw,
+            OnSchemaBreak::Rebuild,
+            &[],
+        )
+        .await
+        .unwrap();
         let rows: i64 = test_sql!("SELECT COUNT(*) FROM widgets")
             .query_scalar()
             .fetch_one(&pool)

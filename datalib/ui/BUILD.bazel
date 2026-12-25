@@ -132,13 +132,10 @@ js_run_binary(
 #     source-tree node_modules so devs can edit specs and re-run
 #     interactively. The hermetic node_modules is `test`-mode only.
 
-# Materialize the e2e source set into bazel-out so the runfiles
-# `tests/e2e/*.spec.ts` are real files, not symlinks back to the source
-# tree. Playwright's spec-file discovery doesn't follow symlinks (Node's
-# `fs.readdir(..., withFileTypes:true)` reports symlinks as
-# `!isFile()`, so the walker skips them), which would leave us with
-# "Error: No tests found" despite the symlinks resolving fine for
-# `node` itself.
+# Everything Playwright reads under `bazel test`: run_e2e.sh stages these
+# files and no others. Copied into bazel-out because it finds
+# `:node_modules` beside the `package.json` here, and the source tree's
+# would be the host's own.
 copy_to_bin(
     name = "e2e_inputs",
     srcs = [
@@ -210,6 +207,8 @@ _E2E_ENV = {
     # time. Through `rlocationpath` the same mistake is an analysis-time
     # error naming the label.
     "DATALIB_TEST_E2E_APPLET_BIN_RLOC": "$(rlocationpath //datalib/backend/applets:datalib_applet)",
+    # Every file run_e2e.sh stages for Playwright under `bazel test`.
+    "DATALIB_TEST_E2E_INPUTS_RLOCS": "$(rlocationpaths :e2e_inputs)",
     "DATALIB_TEST_E2E_HTTP_BIN_RLOC": "$(rlocationpath //datalib/backend/http:datalib_http_bin)",
     "DATALIB_TEST_E2E_MATERIALIZE_RLOC": "$(rlocationpath //tests/fixtures:materialize_tng_root)",
     "DATALIB_TEST_E2E_EMBED_MODEL_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma)",
@@ -375,6 +374,7 @@ _E2E_AUTH_DATA = [
 
 _E2E_AUTH_ENV = dict(
     DEV_RUNTIME_ENV,
+    DATALIB_TEST_AUTH_INPUTS_RLOCS = "$(rlocationpaths :e2e_auth_inputs)",
     DATALIB_TEST_AUTH_HTTP_BIN_RLOC = "$(rlocationpath //datalib/backend/http:datalib_http_bin)",
     DATALIB_TEST_AUTH_STEP_BIN_RLOC = "$(rlocationpath //datalib/backend/datalib_step:datalib_step)",
     DATALIB_TEST_AUTH_PIPELINE_BIN_RLOC = "$(rlocationpath //datalib/backend/dag:datalib_pipeline_bin)",
@@ -550,6 +550,7 @@ vitest_bin.vitest_test(
     args = [
         "--run",
         "--maxWorkers=2",
+        "--exclude=tests/catalog_params.test.ts",
     ],
     chdir = package_name(),
     data = [
@@ -560,6 +561,25 @@ vitest_bin.vitest_test(
         "//datalib/backend/applets:card_components",
     ],
     tags = ["cpu:2"],
+)
+
+# The "Add source" forms against the program that reads what they write. Its
+# own target, so that `:unit_test` does not wait for `datalib-step` to link.
+vitest_bin.vitest_test(
+    name = "catalog_params_test",
+    args = [
+        "--run",
+        "tests/catalog_params.test.ts",
+    ],
+    chdir = package_name(),
+    data = [
+        ":node_modules",
+        ":vitest_inputs",
+        "//datalib/backend/datalib_step:datalib_step",
+    ],
+    env = {
+        "DATALIB_TEST_STEP_BIN_RLOC": "$(rlocationpath //datalib/backend/datalib_step:datalib_step)",
+    },
 )
 
 # The render preview: every provider's rendered markdown on one

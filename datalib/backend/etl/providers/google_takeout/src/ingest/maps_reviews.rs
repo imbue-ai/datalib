@@ -11,6 +11,7 @@ use datalib_etl_files::file_checkpoint::{self, SnapshotCounts};
 use serde_json::Value;
 
 use super::db::RawDb;
+use super::held;
 use super::schema_raw::{ns_id, MapsReviewRow};
 use datalib_etl::doltlite_raw::WirePayload;
 
@@ -24,8 +25,13 @@ pub async fn ingest(
     found: &RunProblems,
 ) -> Result<SnapshotCounts> {
     let mut skipped = None;
-    let n =
-        file_checkpoint::ingest_snapshot(db.pool(), SCOPE, scan, FILE_REL, found.now(), |bytes| {
+    let n = file_checkpoint::ingest_snapshot(
+        db.pool(),
+        SCOPE,
+        scan,
+        FILE_REL,
+        found.now(),
+        |bytes| {
             let skipped = skipped.insert(Vec::new());
             let geo: Value = serde_json::from_slice(bytes).context("parse Reviews.json")?;
             let features = geo
@@ -74,8 +80,12 @@ pub async fn ingest(
             }
             super::require_some_read(FILE_REL, features.len(), rows.len())?;
             Ok(rows)
-        })
-        .await?;
+        },
+        (held::SCOPE, |file, rows| {
+            held::by_rows(FILE_REL, file, rows)
+        }),
+    )
+    .await?;
     // `None`: the file was unchanged, and last run's rows still hold.
     if let Some(skipped) = skipped {
         found.skipped("maps_reviews", skipped);

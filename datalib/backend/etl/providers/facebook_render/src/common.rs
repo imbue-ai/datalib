@@ -20,7 +20,7 @@ use serde_json::Value;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 19;
+pub const RENDER_VERSION: u32 = 21;
 
 pub const SOURCE_LABEL: &str = "Facebook";
 
@@ -190,7 +190,7 @@ pub fn chat_item(
     }
 }
 
-fn mime_for(uri: &str) -> Option<String> {
+pub fn mime_for(uri: &str) -> Option<String> {
     let ext = uri.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
     let mime = match ext.as_str() {
         "jpg" | "jpeg" => "image/jpeg",
@@ -300,12 +300,13 @@ fn is_own_stamp(record: &Value, lv: &Value) -> bool {
 }
 
 /// A `label_values` entry with no value: every key but its `label` or
-/// `title` empty, or absent.
+/// `title` empty, or absent. A time of zero is one that was never set.
 fn is_empty_entry(lv: &Value) -> bool {
     lv.as_object().is_some_and(|m| {
         m.iter()
             .filter(|(k, _)| *k != "label" && *k != "title")
-            .all(|(_, v)| match v {
+            .all(|(k, v)| match v {
+                Value::Number(n) => k == "timestamp_value" && n.as_i64() == Some(0),
                 Value::Null => true,
                 Value::String(s) => s.trim().is_empty(),
                 Value::Array(a) => a.is_empty(),
@@ -350,8 +351,8 @@ mod tests {
         );
         // The life-event form, seen in a real export.
         assert_eq!(
-            strip_mentions("Project Data Liberation is on!\n\n2048:Thad Hughes"),
-            "Project Data Liberation is on!\n\nThad Hughes"
+            strip_mentions("Promoted to full commander.\n\n2048:Will Riker"),
+            "Promoted to full commander.\n\nWill Riker"
         );
     }
 
@@ -381,6 +382,7 @@ mod tests {
             {"label": "Files", "media": []},
             {"title": "Shares", "dict": []},
             {"label": "Feeling", "value": " "},
+            {"label": "Publish time", "timestamp_value": 0},
             {"label": "Mood", "value": "curious"},
         ]});
         let fields: Vec<String> = unread_labels(&r, &[])

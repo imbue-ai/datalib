@@ -5,7 +5,9 @@
 //! `docs/dev/config_model.md` §"The retired shapes" says what each does.
 //! The text they replaced is kept as `config.toml.bak`.
 //!
-//! At boot only, [`move_index_dir`] then brings the index's tree and the
+//! At boot only, and once per library, [`upgrade_at_boot`] also holds
+//! Datalib's own steps and applets that fetch nothing to no network
+//! (`datalib_migrate_config::held_network`). Then [`move_index_dir`] brings the index's tree and the
 //! loop's rows for its steps over to the current name,
 //! [`move_index_step_dir`] does the same for the index step's own tree
 //! and rows, and [`move_case_folders`] moves each folder the config now
@@ -31,7 +33,7 @@ pub fn save(root: &Path, text: &str) -> std::io::Result<()> {
     let _turn = writing();
     let path = datalib_config::root_config_path(root);
     datalib_runtime::atomic::write_owner_only(&path, text.as_bytes())?;
-    upgrade_in_turn(root);
+    upgrade_in_turn(root, Once::Not);
     crate::watch::announce_config(root);
     Ok(())
 }
@@ -48,21 +50,51 @@ pub fn upgraded(text: &str) -> Option<String> {
 /// log. Returns where the old text went, when it did.
 pub fn upgrade(root: &Path) -> Option<PathBuf> {
     let _turn = writing();
-    let replaced = upgrade_in_turn(root);
+    let replaced = upgrade_in_turn(root, Once::Not);
     if replaced.is_some() {
         crate::watch::announce_config(root);
     }
     replaced
 }
 
-fn upgrade_in_turn(root: &Path) -> Option<PathBuf> {
+/// [`upgrade`], and the first time this build starts on `root`, hold
+/// Datalib's own steps and applets that fetch nothing to no network, in
+/// the same write, so `config.toml.bak` is the file as the person left it.
+pub fn upgrade_at_boot(root: &Path) -> Option<PathBuf> {
+    let _turn = writing();
+    let once = if held_marker(root).exists() {
+        Once::Not
+    } else {
+        Once::HoldOwnSteps
+    };
+    let replaced = upgrade_in_turn(root, once);
+    if replaced.is_some() {
+        crate::watch::announce_config(root);
+    }
+    replaced
+}
+
+/// Whether this pass also makes the rewrite each library gets once.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Once {
+    Not,
+    HoldOwnSteps,
+}
+
+/// The file whose presence says the once-per-library rewrite has run here.
+fn held_marker(root: &Path) -> PathBuf {
+    datalib_runtime::layout::system_dir(root).join("own-steps-held")
+}
+
+fn upgrade_in_turn(root: &Path, once: Once) -> Option<PathBuf> {
     let path = datalib_config::root_config_path(root);
     let text = std::fs::read_to_string(&path).ok()?;
     let datalib_migrate_config::Unattended {
-        text: upgraded,
+        text: mut upgraded,
         done,
         refused,
     } = datalib_migrate_config::upgrade_unattended(&text);
+    let mut done: Vec<String> = done.into_iter().map(String::from).collect();
     for (why, e) in refused {
         tracing::error!(
             "config: {} {why}, and was left as it is: {e:#}. \
@@ -71,23 +103,50 @@ fn upgrade_in_turn(root: &Path) -> Option<PathBuf> {
             root.display()
         );
     }
-    if done.is_empty() {
-        return None;
+    let mut held = false;
+    if once == Once::HoldOwnSteps {
+        match datalib_migrate_config::held_network::rewrite(&upgraded) {
+            Ok((text, ids)) => {
+                held = true;
+                if !ids.is_empty() {
+                    done.push(format!(
+                        "these fetch nothing, so they now say `network = \"none\"`: {}",
+                        ids.join(", ")
+                    ));
+                    upgraded = text;
+                }
+            }
+            Err(e) => tracing::error!(
+                "config: could not hold {}'s own steps to no network: {e:#}",
+                path.display()
+            ),
+        }
     }
-    let bak = path.with_extension("toml.bak");
-    let written = datalib_config::write_owner_only(&bak, text.as_bytes())
-        .and_then(|()| datalib_runtime::atomic::write_owner_only(&path, upgraded.as_bytes()));
-    if let Err(e) = written {
-        tracing::error!("config: could not migrate {}: {e}", path.display());
-        return None;
+    let replaced = if done.is_empty() {
+        None
+    } else {
+        let bak = path.with_extension("toml.bak");
+        let written = datalib_config::write_owner_only(&bak, text.as_bytes())
+            .and_then(|()| datalib_runtime::atomic::write_owner_only(&path, upgraded.as_bytes()));
+        if let Err(e) = written {
+            tracing::error!("config: could not migrate {}: {e}", path.display());
+            return None;
+        }
+        tracing::warn!(
+            "config: migrated {}: {}. The previous file is {}.",
+            path.display(),
+            done.join("; "),
+            bak.display()
+        );
+        Some(bak)
+    };
+    if held {
+        let marker = held_marker(root);
+        if let Err(e) = datalib_runtime::atomic::write_owner_only(&marker, b"") {
+            tracing::error!("config: could not write {}: {e}", marker.display());
+        }
     }
-    tracing::warn!(
-        "config: migrated {}: {}. The previous file is {}.",
-        path.display(),
-        done.join("; "),
-        bak.display()
-    );
-    Some(bak)
+    replaced
 }
 
 /// What to do with the document index's tree from before the rename.
@@ -373,6 +432,40 @@ pub fn watch(root: PathBuf, mut rx: broadcast::Receiver<RootFrame>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first start holds the steps that fetch nothing and leaves a
+    /// marker, keeping the file as it was in `config.toml.bak`; a step a
+    /// person sets back to `"any"` afterwards keeps it.
+    #[test]
+    fn own_steps_are_held_once_per_library() {
+        let td = tempfile::tempdir().unwrap();
+        let root = td.path();
+        let path = datalib_config::root_config_path(root);
+        let before = datalib_migrate_config::upgrade_unattended(
+            "[[steps]]\nid = \"mail/render_markdown\"\n\
+             command = \"datalib-step run render_markdown email\"\nnetwork = \"any\"\n",
+        )
+        .text;
+        std::fs::write(&path, &before).unwrap();
+        std::fs::create_dir_all(datalib_runtime::layout::system_dir(root)).unwrap();
+
+        upgrade_at_boot(root);
+        let held = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            held,
+            before.replace("network = \"any\"", "network = \"none\""),
+            "{held}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("toml.bak")).unwrap(),
+            before
+        );
+        assert!(held_marker(root).exists());
+
+        std::fs::write(&path, &before).unwrap();
+        upgrade_at_boot(root);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
 
     #[test]
     fn a_folder_moves_to_its_one_spelling_only_when_that_is_not_there() {

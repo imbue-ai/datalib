@@ -85,8 +85,8 @@ cargo build
 The window always points at the spawned backend serving its embedded
 UI, so Tauri's own dev-server (`devUrl` / `beforeDevCommand`) is unused —
 there is no `tauri dev` Vite workflow here, and `frontendDist` points at
-`launcher-dist/`, whose single page is the libraries screen — the one bundled
-page this shell has. The libraries screen opens first. A data root
+`launcher-dist/`, which holds the shell's two bundled pages: the libraries
+screen and the Settings window. The libraries screen opens first. A data root
 named as the first positional arg or in `$DATALIB_DATA_ROOT` then opens
 as one double-clicked in Finder would (below): at once if the screen
 lists it, else once the person clicks Open.
@@ -180,7 +180,8 @@ folder, below) for `//datalib/tauri:protected_test`,
 `//datalib/tauri:backend_output_test`, `src/deep_link.rs` (what a
 `datalib:` link from another app opens) for
 `//datalib/tauri:deep_link_test`, `src/navigation.rs` (where a window may go) for
-`//datalib/tauri:navigation_test`, and `src/zoom.rs` (the zoom level) for
+`//datalib/tauri:navigation_test`, `src/updates.rs` (the update check, below)
+for `//datalib/tauri:updates_test`, and `src/zoom.rs` (the zoom level) for
 `//datalib/tauri:zoom_test`. Those
 targets are the only way any of this crate's logic reaches `bazelisk
 test //...`, since the shell is a standalone cargo workspace Bazel does
@@ -217,6 +218,91 @@ Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji)
 `licenses/fluentui-emoji/`). `icons/` is generated from it with
 `pnpm exec tauri icon app-icon.png -o icons` (delete the `android/` and
 `ios/` folders it also writes).
+
+## Settings, and updating the app
+
+**Settings…** (⌘,) in the Datalib menu opens a small window of its own
+(`launcher-dist/settings.html`), over the libraries screen or an open
+library. It is for the app, not for a library, and only on a mac. It holds
+lockdown's switches ("Lockdown", below). In the Apple Silicon app, the one
+a release carries, it also checks for an update, downloads it, and holds
+the "Check for updates when Datalib starts" box, off until
+ticked and kept in `settings.json` in the app's config directory. With it
+ticked, the app checks once per launch and opens the window only when there
+is an update; a check that fails then goes to stderr alone.
+
+`src/updates.rs` holds the decisions and `src/updater.rs` runs them:
+
+1. **Check**: `/usr/bin/curl` asks GitHub's API for the latest release. Only
+   a later version than the app's own is offered. The request names no
+   version and no person.
+2. **Download**: the release's dmg, from a URL made from the version, never
+   one GitHub's answer gave, into `updates/` in the app's cache directory.
+   What an earlier update left there is removed first.
+3. **Verify**: the dmg must be signed by Imbue's Team ID, the app in it must
+   be Datalib, signed by the same and notarized, and its version must be the
+   one offered. The last keeps an old release, which is signed too, from
+   being offered again as new. Anything else is deleted.
+4. **Install**: the app opens the dmg in Finder and quits, and the person
+   drags the new copy into Applications. The app never replaces itself.
+
+A build from source has `tauri.conf.json`'s checked-in version, so it does
+not know which release it is: it never checks at startup, and a check from
+the window offers whatever release is latest.
+
+## Lockdown
+
+On a mac, two switches hold every library the app opens: they are the
+app's, not a library's. Three places show them:
+
+1. Settings, which says what each one costs;
+2. the libraries screen, so a library can be locked before it ever starts;
+3. an open library's status bar.
+
+They are kept across launches in `lockdown.json` in the app's config
+directory:
+
+- **Network locked**: nothing in the library reaches anything but this
+  machine. Connections to localhost and over unix sockets still work;
+  every other connection and every name lookup is refused. The app does
+  not check for updates either.
+- **Writes in library**: nothing in the library writes outside its folder.
+  The temp folder and the file fingerprint cache move into it
+  (`system/tmp`, `system/fingerprint_cache`).
+
+The shell starts `datalib-http` under `/usr/bin/sandbox-exec` with a
+profile that has the rules of whichever switches are on
+(`src/lockdown.rs`). Every process the server starts inherits the profile:
+the runner, each step, each applet, and what they run. So the switches hold
+whatever the code does, ours or a dependency's.
+
+Changing a switch shows a native dialog, which a page cannot answer. With
+no library open it only saves the switches. In an open library it
+then restarts the library, and a sync that is running stops. A switch file that
+does not read opens the library with both switches on, and says so.
+
+What a switch costs:
+
+1. **Steps lose their own sandbox.** macOS refuses to start a sandbox
+   inside one, so the runner starts every step unheld
+   (`DATALIB_OUTER_SANDBOX`). With the write switch on, a step may write
+   anywhere in the library, `config.toml` included
+   ([`config_model.md`](../../docs/dev/config_model.md) §"What a step may
+   write, on a mac" says what it may not, otherwise).
+2. **Refusals are counted by the app, not by step.** The shell runs `log
+   stream` for the profile's tag. The status bar counts what it read since
+   the library opened, and its tooltip lists the latest 20. macOS drops
+   the reports of a few refusals after it has refused nothing for some
+   minutes, so the count can be low.
+3. **Under the write switch, nothing outside the library is written.**
+   The machine's cache of models and runtimes (`~/.cache/datalib`) is read
+   but not filled, so a model or runtime not yet fetched cannot be.
+   latchkey's folder is not written either, so a sign-in that has to
+   refresh its token fails.
+4. **Under the network switch, every download fails**, as it should.
+
+A TNG sync from scratch, under both switches, finished on macOS 26.7 with
+nothing refused.
 
 ## A protected library
 
@@ -387,10 +473,21 @@ The plan it follows, with what was measured and what is not yet:
   the disk image, is in the protected folder, and the volume is attached
   at `data/` there. Its latchkey store and temp files are then on the
   volume (`data/system/`), and its keychain item is still named for the
-  library's folder. **Not measured:** whether macOS makes another app
-  ask before it reads the attached volume. The volume calls itself a
-  removable disk, so macOS's "Removable Volumes" permission may apply
-  instead.
+  library's folder. **macOS makes Datalib itself ask** before its server
+  reads the attached volume (macOS 26.7.3): `sandboxd` checks App Data
+  (`kTCCServiceSystemPolicyAppData`) for the path, and the volume carries
+  none of the container's records that say it is Datalib's. The form
+  warns when both boxes are ticked (`both-note`). An Allow lets Datalib
+  and all it runs into every app's data. Neither answer outlasts the
+  app: macOS asked again at a launch 10 seconds after a Don't Allow, and
+  a run of the app that had been open for two days was refused with no
+  dialog (`EPERM`, nothing from `tccd`). So before the server starts,
+  the shell writes a file in the library's `system/tmp`
+  (`protected::reach`). That write brings up the dialog, and an `EPERM`
+  from it becomes the dialog that offers Quit and Reopen
+  (`macos_refused`) instead of the raw error. Options and what is still
+  to measure: #2631. **Not measured:** whether macOS makes another app
+  ask before it reads the attached volume.
 
 ## Behaviour worth knowing
 
@@ -431,15 +528,43 @@ The plan it follows, with what was measured and what is not yet:
   a `file:` URL, which `tauri-plugin-deep-link` passes on with the
   `datalib:` links, and `open_folder` opens it. It asks first, in a
   native dialog, when it would close another library
-  (`launcher::opening`), and when the libraries screen does not list the
-  library (`launcher::opens_unasked`): a library runs the programs its
-  config names, so one from a download, or named to `open` by another
-  program, must not start them unasked. Once there is a protected
-  folder, only a library inside it opens unasked. A library made
+  (`launcher::opening`). A library the person has not trusted gets the
+  trust dialog below. A library made
   before the extension is a plain folder and still opens from the
   libraries screen. Nothing renames one: a protected library's keychain
   item is named for its folder, `Datalib Latchkey - Mail.datalib` for a
   library made now.
+- **A library opens only once the person has said they trust it**
+  (`src/trust.rs`). A library runs the programs its config names, so
+  every way into one (a row on the libraries screen, **Open…**, a typed
+  name, Finder, `open`, the library menu, a `datalib:` link, a data
+  root named on the command line, and a library just made) goes through
+  `open_library`. It and `boot`, which starts a library's server, are
+  alone in main.rs's `opening` module, and `boot` is private to it, so
+  the compiler refuses any other way to start a library. A
+  library that is not trusted is kept as the pending one, and the
+  libraries screen shows a dialog instead: what opening a library
+  risks, every command its `config.toml` names with Datalib's own
+  (`datalib-step`, `datalib-applet`) told apart from the rest, the
+  variables it sets, `binary_dir`, its `[[packages]]`, the files under
+  its `system/bin/` and `system/packages/`, and the config itself.
+  **Open** stays disabled until the person ticks "I trust this
+  library"; `launcher_trust` takes no path, so the page can trust only
+  the pending library.
+  - The list is `~/.datalib/trusted-libraries.json`, or once there is a
+    protected folder, `trusted-libraries.json` in its container, which
+    other programs cannot write. Each record is a canonical path and the
+    id in the library's `system/library-id`. A copy or a move of a
+    library is untrusted at its new path, and so is another library put
+    at a trusted path.
+  - A library made here is trusted as it is made: **New library**, and
+    **Open…** on a folder that is not a library yet. The first launch of
+    a build with the list trusts the libraries already on the recent
+    list, which have run here already. With a protected folder, only
+    the libraries in it are trusted that way.
+  - Forget and Delete drop the record. Nothing notices a config that
+    changes after it is trusted, and the command line, Docker and
+    Studio ask nothing.
 - A `datalib:` link clicked in any other app opens here: the bundle
   registers the scheme (`tauri-plugin-deep-link`, `plugins.deep-link` in
   `tauri.conf.json`), and `src/deep_link.rs` finds the library the link

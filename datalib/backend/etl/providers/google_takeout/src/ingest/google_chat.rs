@@ -18,6 +18,7 @@ use sqlx::{Sqlite, Transaction};
 
 use super::attachment_path;
 use super::db::RawDb;
+use super::held;
 use super::schema_raw::{
     ChatAttachmentRow, ChatGroupRow, ChatMessageRow, ChatUserRow, CHAT_MESSAGES_BY_GROUP,
 };
@@ -96,7 +97,8 @@ pub async fn ingest(
 
     // ── Users ──────────────────────────────────────────────────────
     let mut user_rows: Vec<ChatUserRow> = Vec::new();
-    let mut user_files: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    // Each file read, and whether its rows hold all of it.
+    let mut user_files: Vec<(file_changes_scan::ScannedFile, bool)> = Vec::new();
     for &f in changes
         .to_read()
         .iter()
@@ -113,20 +115,22 @@ pub async fn ingest(
                 continue;
             }
         };
-        user_rows.push(ChatUserRow {
+        let row = ChatUserRow {
             id_and_payload: WirePayload {
                 id: dir_name,
                 payload: payload.to_string(),
             },
-        });
-        user_files.push(file);
+        };
+        let held = held::json(&payload, std::slice::from_ref(&row));
+        user_rows.push(row);
+        user_files.push((file, held));
     }
 
     // ── Groups + messages ──────────────────────────────────────────
     let mut group_rows: Vec<ChatGroupRow> = Vec::new();
-    let mut group_files: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    let mut group_files: Vec<(file_changes_scan::ScannedFile, bool)> = Vec::new();
     let mut message_rows: Vec<ChatMessageRow> = Vec::new();
-    let mut messages_files: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    let mut messages_files: Vec<(file_changes_scan::ScannedFile, bool)> = Vec::new();
     let mut acc = CasEdgeAccumulator::new();
     let mut n_attachments: usize = 0;
     // A group's `messages.json` is all of its messages: what a re-read one
@@ -159,13 +163,15 @@ pub async fn ingest(
                         continue;
                     }
                 };
-                group_rows.push(ChatGroupRow {
+                let row = ChatGroupRow {
                     id_and_payload: WirePayload {
                         id: dir_name.clone(),
                         payload: payload.to_string(),
                     },
-                });
-                group_files.push(file);
+                };
+                let held = held::json(&payload, std::slice::from_ref(&row));
+                group_rows.push(row);
+                group_files.push((file, held));
             }
             Some("messages.json") => {
                 let (file, parsed) = match read_json(&changes, f).await {
@@ -194,7 +200,9 @@ pub async fn ingest(
                     let kept = rows.iter().map(|(r, _)| r.id_and_payload.id.clone());
                     messages_by_group.insert(dir_name.clone(), kept.collect());
                 }
-                for (row, msg) in rows {
+                let (rows, msgs): (Vec<ChatMessageRow>, Vec<&Value>) = rows.into_iter().unzip();
+                let held = held::json(&parsed, &rows);
+                for (row, msg) in rows.into_iter().zip(msgs) {
                     for export_name in attached_export_names(msg) {
                         n_attachments += 1;
                         attach(&mut acc, group_dir, &row.id_and_payload.id, export_name);
@@ -202,7 +210,7 @@ pub async fn ingest(
                     message_rows.push(row);
                 }
                 reread_groups.insert(dir_name);
-                messages_files.push(file);
+                messages_files.push((file, held));
             }
             _ => {}
         }
@@ -238,12 +246,13 @@ pub async fn ingest(
     bulk_upsert_in_tx(&mut tx, &group_rows, now).await?;
     bulk_upsert_in_tx(&mut tx, &user_rows, now).await?;
     bulk_upsert_in_tx(&mut tx, &message_rows, now).await?;
-    for f in user_files
+    for (f, held) in user_files
         .iter()
         .chain(group_files.iter())
         .chain(messages_files.iter())
     {
         file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
+        held::record(&mut tx, f, *held, now).await?;
     }
     // What the re-read files dropped and what the gone files held go in the
     // transaction that stamps the files: a stamp without its prune would
@@ -258,7 +267,7 @@ pub async fn ingest(
         .iter()
         .chain(group_files.iter())
         .chain(messages_files.iter())
-        .map(|f| f.rel.as_str())
+        .map(|(f, _)| f.rel.as_str())
         .collect();
     let present: HashSet<ChatFile> = scan
         .files

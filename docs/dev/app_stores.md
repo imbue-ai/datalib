@@ -41,7 +41,9 @@
                                                   contacts a person made, the handles
                                                   linked to them and the photo they put
                                                   on one; written only by the
-                                                  `datalib_contacts` applet
+                                                  `datalib_contacts` applet, read by
+                                                  the index's step where the config
+                                                  says `resolve_names = "contact"`
 <data_root>/datalib_curated/datalib_annotations/annotations.doltlite_db
                                                   the labels a person made and what a
                                                   person or an agent said about things:

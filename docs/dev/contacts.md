@@ -17,7 +17,9 @@ the one after it:
    of their own, which is served as a `NormalizedContact` too and ranks
    above every source's. A link sits over the view: it changes how a chip
    is drawn and what `contact:<id>` and `me` search for, and no stored
-   document and nothing in the index.
+   document and nothing in the index, unless the config asks for contacts'
+   names there (`params.resolve_names`,
+   [`config_model.md`](config_model.md#the-fan-ins-read-exactly-their-inputs)).
 
 How a person is drawn and clicked is [`chips.md`](chips.md); the keys
 that search for one are [`searching.md`](../user/searching.md) §"People".
@@ -63,6 +65,7 @@ number. What that costs:
 |---|---|---|---|
 | `email` | the address, lowercased | `Handle::email` (takes a `mailto:` too; the domain needs a dot) | `mailto:<address>` |
 | `tel` | E.164, `+` and digits | `Handle::tel` (a number written with its `+` and country code, any separators; `Handle::whatsapp_jid` for a `<number>@s.whatsapp.net`) | `tel:<number>` |
+| `tel_local` | a number a source wrote without its country code, by its digits less any leading zero and the 1 before ten | `Handle::tel_local`; `Handle::phone` makes this or a `tel`, whichever the number is | `datalib:handle/tel_local/<digits>` |
 | `slack` | `<team_id>/<user_id>` | `Handle::slack` | `slack://user?team=<team>&id=<user>` |
 | `discord` | an account's id, the digits of a snowflake: one across every server | `Handle::discord` | `datalib:handle/discord/<id>` |
 | `signal_aci` | a Signal account id, a lowercase dashed UUID | `Handle::signal_aci` | `datalib:handle/signal_aci/<uuid>` |
@@ -115,11 +118,19 @@ chip copies as, `Will Riker <riker@enterprise.org>`,
 ### A number without its country code
 
 `Handle::tel` takes only a number written in international form. A
-number written the way it is dialled at home, `(202) 555-0101`, is
-refused rather than given a country by guess: the same digits are a
-different person in another country. The value is kept as the source
-wrote it (`ContactHandle::value` with `handle: None`), so nothing is
-lost, but nothing links to it either.
+number written the way it is dialled at home, `(202) 555-0101`, is never
+given a country by guess: the same digits are a different person in
+another country. It is a handle of its own kind instead,
+`tel_local:2025550101`, which says the digits and no more. A chat's or a
+call's other side takes it (`Handle::phone`, which gives a `tel` handle
+where the number has its country code), so whoever it is has a chip, is
+found by `with:` and can be linked to a contact.
+
+Two people in two countries who are dialled by the same digits are one
+`tel_local` handle, as two people of one name are one `facebook:name/…`.
+An address-book card's number does not take it: the value is kept as the
+source wrote it (`ContactHandle::value` with `handle: None`) and matched
+as below.
 
 That is not a rare case. WhatsApp and Signal always store the
 international form, but an address-book card is often typed by hand
@@ -128,7 +139,7 @@ given. Google sends its own full reading of some numbers
 (`canonicalForm`), and one typed without its country code takes its
 handle from that where there is one.
 
-**What any other such number may be is matched, never decided.** Nothing
+**Which full number such a number is, is matched, never decided.** Nothing
 sets a country, for a library or a source. The number's digits, less
 what is dialled before a number and is no part of it (`home_digits`: any
 leading zero, the 1 before ten digits), are compared with every full
@@ -137,19 +148,17 @@ country code in front (`Handle::dialled_at_home`, which knows how long
 each country code is and nothing else about it). Where that finds one
 number, adding the person to contacts takes it; where it finds two, in
 two countries, both are offered and neither is ticked. It stays a match:
-it makes no handle, names no chip and is in no stored record. Three
-places use it:
+it names no chip and is in no stored record. Three places use it:
 
 - **`POST /people`** answers the cards that write a number asked about
   this way (`same_digits`), and the full numbers each such number may be
-  (`full_numbers`). The index keeps a record's numbers for it in
+  (`full_numbers`). For a `tel_local` handle, `same_digits` has the cards
+  holding a full number it may be as well. The index keeps a record's numbers for it in
   `contact_record_numbers`, read by their last seven digits.
 - **Search**: `with:+12025550101` finds a card that says
-  `(202) 555-0101`, whose digits are among its search terms.
+  `(202) 555-0101`, whose digits are among its search terms, and the
+  texts and calls of `tel_local:2025550101`.
 - **The person's page** and adding many people at once (§"In the UI").
-
-A text thread whose other side the phone knew only by such a number
-still has no handle for them.
 
 ### Changing the rules
 
@@ -197,13 +206,13 @@ for a person (`NormalizedChatItem::author_handle`, `Recipient::handle`,
 |---|---|---|
 | email | the From address | To, Cc and Bcc (the sender's copy); an `@` or `+` mention, a `mailto:` link in the fresh part of an HTML body |
 | Slack | `slack:<team>/<user>` | a `<@U…>` mention; each reaction's user; the profile's email, on the user's card |
-| Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention; the account's own reactions, since Discord names nobody else's |
+| Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention; who a system message says was added or removed; the account's own reactions, since Discord names nobody else's |
 | Google Chat | the address of the sender's membership, in that space or another; else the account's id (`google:id/<number>`), for a guest, an app or a deleted account | a `<users/…>` mention, by the same |
-| WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself | each reaction's sender |
+| WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself | each reaction's sender; an `@<digits>` mention, where the digits are a jid the backup lists |
 | Signal | the number, else the account id (ACI); a recipient known by PNI alone has none | a mention (a `mentionAci` body range), by number else ACI. An ACI that will not read is a problem on the recipient (`aci`, `CoercionFailed`) |
-| Messages | the number or Apple ID address; the account's own messages by `me:self`, tied to the Apple ID or number the chat's `account_login` names | each tapback's |
+| Messages | the number (with its country code or without) or Apple ID address; the account's own messages by `me:self`, tied to the Apple ID or number the chat's `account_login` names | each tapback's; who a group event says was added or removed |
 | Google Takeout's Chat and Voice | the address or number | |
-| SMS backup | the number; an MMS by the sender its `addrs` name (`type` 137); a call by the other side's number | the numbers a text the account sent went to; every number the account sent an MMS from, as the account, tied to `me:self` |
+| SMS backup | the number, with its country code or without; an MMS by the sender its `addrs` name (`type` 137); a call by the other side's number | who the conversation is with, each member of a group no contact names; the numbers a text the account sent went to; every number the account sent an MMS from, as the account, tied to `me:self` |
 | LinkedIn | a message's sender, by `SENDER PROFILE URL`; the account's owner, by their primary address, on every post and comment | a connection's profile and email address, on their card |
 | Google Drive | a comment's author, by name; the account's own comments by its address, where the file names the account | a person chip in a Doc, by address |
 | Facebook | by name; a deleted account by its conversation, where it is that conversation's only one; a store with no profile knows the owner only as "Me", and gives them none | each Messenger reaction's |
@@ -215,6 +224,11 @@ for a person (`NormalizedChatItem::author_handle`, `Recipient::handle`,
 | Notion | a comment's author, and a page's last editor, by the address the users table gives, else by user id | a user mentioned in a page |
 | Todoist | a task's adder and a comment's author, by the address the account or its collaborators list gives | a task's assignee |
 | Baby Connect | whoever logged an entry, by the address the account's users list gives | |
+
+**A system line names people by their chips**: "Missed call — Worf",
+"Riker added Data to the group". A provider builds the line as one
+paragraph of `text` ([`blocks::person`](../../datalib/backend/etl/render/src/blocks.rs)),
+since a `system_note` is plain text and loses the handle.
 
 An AI chat's answers are by their model, `ai_model:<id>`, where the
 record names one.
@@ -282,7 +296,8 @@ So one forged message in a spam folder cannot rename the sender on the
 rest of their mail, and writing to someone under a name cannot rename
 them at all. Names are weighed only where no document is shown (the
 contacts list, `from:Name`, a chip's hover); a message's own header shows
-the name that message gave.
+the name that message gave, or, where it gave only a handle (Discord), the
+one on that person's card in its source.
 
 **A name that spells out someone else's address is no name.** One that
 is an address, a number, a handle's URI or its stored form
@@ -643,12 +658,9 @@ opens the contacts stores releases left over the TNG library.
 - putting a handle no source has on a contact, in the app;
 - history and undo, and an export;
 - a person's labels on their chip;
-- a handle for a text thread known only by a number without its
-  country code;
 - a handle that stopped working in some apps but not others;
-- mentions in WhatsApp and Messages (each marks them up, in a shape not
-  yet checked on real data) and in Facebook (a tag is
-  `@[<id>:2048:<Name>]` in a post);
+- mentions in Messages (marked up in a shape not yet checked on real
+  data) and in Facebook (a tag is `@[<id>:2048:<Name>]` in a post);
 - a handle for a Beeper (Matrix) user.
 
 The plans for them are `docs/dev/plans/contact_linking.md` and

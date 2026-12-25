@@ -47,7 +47,7 @@ README](../../datalib/backend/dag/README.md#a-step-is-an-id-and-a-command).
 | --- | --- | --- |
 | `id` | the directory `<data_root>/<id>/`; only this step writes there, and no two ids are equal or nested | yes |
 | `command` | required: the argv, below | yes |
-| `network` | `"any"` (the default) or `"none"`: with `"none"` the step's process, and every process it starts, cannot open an internet socket, even to `localhost`, and such a call fails with `EPERM` and is reported as an error problem in the step's `sandbox.sqlite` ([config model](config_model.md) § "What a step may reach: `network`") | no |
+| `network` | `"any"` (the default) or `"none"`: with `"none"` the step's process, and every process it starts, cannot open an internet socket, even to `localhost`, and such a call fails with `EPERM` and is reported as an error problem in the step's `sandbox.sqlite`. On a mac the holds are on by default, and also keep every step from writing outside its library and into `config.toml`, whatever its `network` ([config model](config_model.md) § "What a step may reach: `network`") | no |
 | `inputs` | the ids of the steps it reads: it waits for each one's first output and runs again when one's version moves | yes, as the ids a pattern stood for |
 | `params` | any TOML, handed to the step as JSON in `DATALIB_DAG_PARAMS`; at most 64 KiB | yes |
 | `env` | variables added to the step's environment | yes |
@@ -482,6 +482,29 @@ since its own bookkeeping commits on every run.
 
 Reporting on any path but your own tree is a contract violation and
 fails the step. Exit `0` means success; the outcome line only informs.
+
+### Files you read that no step writes
+
+An `input` names a step. When you also read a file that something else
+writes, such as a store an app keeps, name it in the outcome by its path under
+the data root, with the BLAKE3 of the file in lowercase hex, or `null`
+where there is none. **Take the hash before you read the file**: an edit
+between the two then makes you due again.
+
+```json
+{"event":"outcome","read_files":{"datalib_curated/datalib_contacts/contacts.doltlite_db":"<64 hex digits>"},"outputs":[...]}
+```
+
+You are due again once the file holds something else, is made or goes;
+copying the library changes nothing. The runner hashes each file whenever
+it looks for steps to start, so this is for small ones. The list replaces
+the one from your last success, so name the files on every run. A file of
+your own tree is refused: you would never be up to date. Nor would you
+with any other hash than the file's own.
+
+Due is not started: a sync that reaches you runs you. For a store under
+`datalib_curated/`, the app's server also asks for that run itself when
+the store publishes a commit.
 
 ### Failure classification
 

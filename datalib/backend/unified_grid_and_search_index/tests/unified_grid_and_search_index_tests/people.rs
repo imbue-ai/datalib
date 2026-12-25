@@ -16,10 +16,11 @@ use datalib_unified_grid_and_search_index::dolt_repo::{
 };
 use datalib_unified_grid_and_search_index::people::{Counted, People};
 use datalib_unified_grid_and_search_index::places::Key;
+use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
 use datalib_uri::library::source_data_uuid;
 
-use crate::dolt_backend_integration::{unique_db_path, writer};
+use crate::dolt_backend_integration::{order, unique_db_path, writer};
 use datalib_sql::{test_sql_id, Sql};
 
 const RIKER: &str = "email:riker@enterprise.org";
@@ -83,13 +84,13 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         .source_label("Mail")
         .is_document(true)
         .created_at(Some("2369-01-01T10:00:00+00:00".to_string()))
+        .item_count(Some(1))
         .words("")
         .document_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid row");
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: uuid.to_string(),
         source_id: "mail".into(),
         render_unit_key: None,
@@ -125,6 +126,64 @@ async fn asked(repo: &DoltRepo, handles: &[&str], pages: &[&str]) -> People {
     let owned = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let rows = repo.people(&owned(handles), &owned(pages)).await;
     People::of(rows.expect("people"))
+}
+
+/// A message whose record has only its writer's handle is shown, sorted and
+/// grouped under the name on their card, its own source's before another's,
+/// and its preview names whoever it mentions the same way.
+#[tokio::test]
+async fn a_row_with_a_handle_alone_reads_as_the_name_on_the_card() {
+    let card = |source: &str, address: &str, name: &str| {
+        let mut c = record(address, &[name]);
+        c.source_id = source.into();
+        let mut md = document(&format!("card-{source}-{address}"), Some(c));
+        md.source_id = source.into();
+        md
+    };
+    let said = |uuid: &str, handle: &str, text: String| {
+        let mut md = wrote(
+            document(uuid, None),
+            handle,
+            "",
+            1,
+            "2369-01-01T10:00:00+00:00",
+        );
+        md.rows[1].author = None;
+        md.rows[1].preview = text;
+        md
+    };
+    let troi = datalib_handle::Handle::parse(TROI).unwrap().in_text();
+    let nobody = datalib_handle::Handle::email("q@continuum.test").unwrap();
+    let (repo, _w) = index_of(&[
+        card("abook", "riker@enterprise.org", "William Riker"),
+        card("mail", "riker@enterprise.org", "Number One"),
+        card("abook", "troi@enterprise.org", "Deanna Troi"),
+        said(
+            "t-1",
+            RIKER,
+            format!("Hail {troi} and {}", nobody.in_text()),
+        ),
+        said("t-2", TROI, "Aye".into()),
+        said("t-3", nobody.as_str(), "Tut".into()),
+    ])
+    .await;
+    let listed = repo
+        .ordered_uuids(&parse_query("kind:Email"), &order("author:asc"), &[])
+        .await
+        .unwrap();
+    let rows = repo.rows_by_uuids(&listed.uuids).await.unwrap();
+    let shown: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| (r.author.as_str(), r.snippet.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Deanna Troi", "Aye"),
+            ("Number One", "Hail Deanna Troi and q@continuum.test"),
+            ("", "Tut"),
+        ]
+    );
 }
 
 /// A person in many documents is one answer per source, its names those
@@ -488,6 +547,47 @@ async fn who_a_handle_is_is_read_by_its_handle() {
             "reads whole rows: {plan:#?}"
         );
     }
+}
+
+/// A call the phone logged as it was dialled is by a handle that says no
+/// country. Whoever holds a full number with those digits is offered as a
+/// match, and never answered as who it is.
+#[tokio::test]
+async fn a_caller_with_no_country_code_is_matched_by_the_digits() {
+    let card = |key: &str, number: &str| {
+        let mut c = NormalizedContact::new("book", key, ContactKind::Person);
+        c.names = vec![key.into()];
+        c.handles = vec![ContactHandle::phone(None, number)];
+        document(key, Some(c))
+    };
+    let local = "tel_local:2025550103";
+    let (repo, _w) = index_of(&[
+        card("troi", "+1 202 555 0103"),
+        card("lwaxana", "(202) 555-0103"),
+        // The same last seven digits, and another number.
+        card("ro", "+1 907 555 0103"),
+        wrote(
+            document("call", None),
+            local,
+            "Deanna",
+            1,
+            "2369-01-01T10:00:00+00:00",
+        ),
+    ])
+    .await;
+    let got = asked(&repo, &[local], &[]).await;
+    let mut names: Vec<&str> = got.same_digits[local]
+        .iter()
+        .map(|c| c.contact.names[0].as_str())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["lwaxana", "troi"]);
+    let named: Vec<&str> = got.people[local]
+        .iter()
+        .flat_map(|c| &c.contact.names)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(named, ["Deanna"], "only what the call showed");
 }
 
 /// Kalita's card writes her number the way it is dialled at home, so it

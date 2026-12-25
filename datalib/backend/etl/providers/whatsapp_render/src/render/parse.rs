@@ -8,7 +8,7 @@
 //! `(chat_jid, key_id, from_me)`. Rowids are stable between backups of one
 //! phone, but they are still not identity.
 
-use datalib_etl_render::blocks::typed;
+use datalib_etl_render::blocks::{self, typed, Block, Inline};
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
@@ -738,23 +738,31 @@ fn build_item(
         names.handle(sender_jid.as_deref().unwrap_or(&key.chat_jid))
     };
 
-    let peer = match detail {
-        Some(Detail::Call(call)) if !call.in_group => call
-            .peer_jid
-            .as_deref()
-            .map(|j| names.label(j, inputs))
-            .unwrap_or_else(|| chat_display.to_string()),
-        _ => chat_display.to_string(),
+    let peer_jid = match detail {
+        Some(Detail::Call(call)) if !call.in_group => call.peer_jid.as_deref(),
+        _ => None,
+    };
+    // A group is no one's handle.
+    let peer = match peer_jid {
+        Some(j) => blocks::person(&names.label(j, inputs), names.handle(j).as_ref()),
+        None => blocks::person(chat_display, names.handle(&key.chat_jid).as_ref()),
+    };
+    let (text, mentions) = match text_data.filter(|t| !t.trim().is_empty()) {
+        Some(t) => {
+            let (text, mentions) = names.with_mentions(&t, inputs);
+            (Some(text), mentions)
+        }
+        None => (None, Vec::new()),
     };
     let body = body_of(
         message_type.unwrap_or(0),
-        text_data,
+        text,
         !attachments.is_empty(),
         detail,
         Who {
             from_me: key.from_me == 1,
-            author: &author_display,
-            peer: &peer,
+            author: blocks::person(&author_display, author_handle.as_ref()),
+            peer,
         },
     );
 
@@ -777,12 +785,12 @@ fn build_item(
         // `docs/dev/data_architecture_parse_and_render.md` §6.
         date_ms: timestamp,
         date_offset_secs: None,
-        text: body.text.map(|t| typed(&t)).unwrap_or_default(),
+        text: body.text,
         kind: body.kind,
         attachments,
         reactions,
         labels: Vec::new(),
-        system_note: body.system_note,
+        system_note: None,
         source_url: None,
         kind_label: None,
         source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
@@ -795,7 +803,7 @@ fn build_item(
             .then(Recipient::the_account)
             .into_iter()
             .collect(),
-        mentions: Vec::new(),
+        mentions,
         problems: body.problem.into_iter().collect(),
     }
 }
@@ -878,19 +886,18 @@ impl Detail {
 
 /// Who a line about a message names: the account, the author, and the
 /// other side of a call the account made.
-struct Who<'a> {
+struct Who {
     from_me: bool,
-    author: &'a str,
-    peer: &'a str,
+    author: Inline,
+    peer: Inline,
 }
 
-/// How a message draws: its kind, its text or system line, and the problem
+/// How a message draws: its kind, what it says, and the problem
 /// when render cannot show it.
 #[derive(Debug, PartialEq)]
 struct Body {
     kind: ItemKind,
-    text: Option<String>,
-    system_note: Option<String>,
+    text: Vec<Block>,
     place: Option<SharedPlace>,
     problem: Option<Problem>,
 }
@@ -899,18 +906,16 @@ impl Body {
     fn text(text: String) -> Self {
         Body {
             kind: ItemKind::Text,
-            text: Some(text),
-            system_note: None,
+            text: typed(&text),
             place: None,
             problem: None,
         }
     }
 
-    fn system(note: String) -> Self {
+    fn system(line: Vec<Inline>) -> Self {
         Body {
             kind: ItemKind::System,
-            text: None,
-            system_note: Some(note),
+            text: vec![Block::Para(line)],
             place: None,
             problem: None,
         }
@@ -922,16 +927,15 @@ impl Body {
 /// to show is never an empty message.
 fn body_of(
     message_type: i64,
-    text_data: Option<String>,
+    text: Option<Vec<Block>>,
     has_attachments: bool,
     detail: Option<&Detail>,
-    who: Who<'_>,
+    who: Who,
 ) -> Body {
-    let text = text_data.filter(|t| !t.trim().is_empty());
+    let has_text = text.is_some();
     let as_is = |kind| Body {
         kind,
-        text: text.clone(),
-        system_note: None,
+        text: text.unwrap_or_default(),
         place: None,
         problem: None,
     };
@@ -940,36 +944,36 @@ fn body_of(
     }
     // A call or a place is known by its own table's row, whatever its type.
     match detail {
-        Some(Detail::Call(call)) => return Body::system(call_note(call, &who)),
+        Some(Detail::Call(call)) => return Body::system(call_line(call, who)),
         Some(Detail::Location(at)) => return location_body(message_type == LIVE_LOCATION, at),
         None => {}
     }
     match message_type {
         TEXT => as_is(ItemKind::Text),
         SYSTEM_NOTICE => as_is(ItemKind::System),
-        CALL if who.from_me => Body::system(format!("Call to {}", who.peer)),
-        CALL => Body::system(format!("Call from {}", who.author)),
-        ALBUM if who.from_me => Body::system("You sent an album".to_string()),
-        ALBUM => Body::system(format!("{} sent an album", who.author)),
-        DELETED if who.from_me => Body::system("You deleted a message".to_string()),
-        DELETED => Body::system(format!("{} deleted a message", who.author)),
+        CALL if who.from_me => Body::system(vec![blocks::text("Call to "), who.peer]),
+        CALL => Body::system(vec![blocks::text("Call from "), who.author]),
+        ALBUM if who.from_me => Body::system(vec![blocks::text("You sent an album")]),
+        ALBUM => Body::system(vec![who.author, blocks::text(" sent an album")]),
+        DELETED if who.from_me => Body::system(vec![blocks::text("You deleted a message")]),
+        DELETED => Body::system(vec![who.author, blocks::text(" deleted a message")]),
         IMAGE | AUDIO | VIDEO | CONTACT_CARD | DOCUMENT | GIF | STICKER | LOCATION
         | LIVE_LOCATION
-            if text.is_none() =>
+            if !has_text =>
         {
             Body::text(format!("{}, not in this backup", media_label(message_type)))
         }
-        mt if text.is_some() && mt >= FIRST_SYSTEM_EVENT => as_is(ItemKind::System),
-        _ if text.is_some() => as_is(ItemKind::Text),
+        mt if has_text && mt >= FIRST_SYSTEM_EVENT => as_is(ItemKind::System),
+        _ if has_text => as_is(ItemKind::Text),
         mt => Body {
             problem: Some(Problem::explained(
                 Reason::UncoveredType,
                 Some("message_type".to_string()),
                 &format!("message_type {mt} with no text, which render does not know how to draw"),
             )),
-            ..Body::system(format!(
+            ..Body::system(vec![blocks::text(format!(
                 "A WhatsApp message of a kind Datalib cannot show yet (type {mt})"
-            ))
+            ))])
         },
     }
 }
@@ -991,19 +995,28 @@ fn media_label(message_type: i64) -> &'static str {
 
 /// "Missed voice call from Riker", "Video call to Riker, 4:12". A call
 /// with no duration was not picked up.
-fn call_note(call: &Call, who: &Who<'_>) -> String {
+fn call_line(call: &Call, who: Who) -> Vec<Inline> {
     let (medium, cap) = if call.video {
         ("video", "Video")
     } else {
         ("voice", "Voice")
     };
     let length = (call.duration_s > 0).then(|| clock(call.duration_s));
-    match (who.from_me, length) {
-        (false, None) => format!("Missed {medium} call from {}", who.author),
-        (false, Some(l)) => format!("{cap} call from {}, {l}", who.author),
-        (true, None) => format!("{cap} call to {}, not answered", who.peer),
-        (true, Some(l)) => format!("{cap} call to {}, {l}", who.peer),
-    }
+    let (before, person, after) = match (who.from_me, length) {
+        (false, None) => (format!("Missed {medium} call from "), who.author, None),
+        (false, Some(l)) => (format!("{cap} call from "), who.author, Some(l)),
+        (true, None) => (
+            format!("{cap} call to "),
+            who.peer,
+            Some("not answered".to_string()),
+        ),
+        (true, Some(l)) => (format!("{cap} call to "), who.peer, Some(l)),
+    };
+    let after = after.map(|a| blocks::text(format!(", {a}")));
+    [blocks::text(before), person]
+        .into_iter()
+        .chain(after)
+        .collect()
 }
 
 /// `m:ss`, or `h:mm:ss` from an hour.
@@ -1047,8 +1060,7 @@ fn location_body(live: bool, at: &Location) -> Body {
     };
     Body {
         kind: ItemKind::Text,
-        text: url.map(str::to_string),
-        system_note: None,
+        text: url.map(typed).unwrap_or_default(),
         place: Some(SharedPlace {
             name,
             lat,
@@ -1304,6 +1316,39 @@ impl JidNames {
         out
     }
 
+    /// Typed text with each person it mentions as a chip, and who they are,
+    /// each once. WhatsApp writes a mention as `@` and the digits of the
+    /// person's jid, which the app draws as their name; digits no jid in
+    /// the backup has are left as typed.
+    fn with_mentions(&self, text: &str, inputs: &Inputs) -> (Vec<Block>, Vec<Handle>) {
+        let mut line: Vec<Inline> = Vec::new();
+        let mut mentioned: Vec<Handle> = Vec::new();
+        let mut typed_from = 0;
+        for (at, digits) in at_numbers(text) {
+            let jid = ["s.whatsapp.net", "lid"]
+                .into_iter()
+                .map(|server| format!("{digits}@{server}"))
+                .find_map(|jid| Some((*self.row_id.get(&jid)?, jid)));
+            let Some((rowid, jid)) = jid else { continue };
+            let Some(handle) = self.handle(&jid) else {
+                continue;
+            };
+            inputs.read("jid", &rowid.to_string());
+            line.extend(blocks::typed_runs(&text[typed_from..at]));
+            let shown = format!("@{}", self.label(&jid, inputs));
+            line.push(blocks::person(&shown, Some(&handle)));
+            typed_from = at + 1 + digits.len();
+            if !mentioned.contains(&handle) {
+                mentioned.push(handle);
+            }
+        }
+        if line.is_empty() {
+            return (typed(text), mentioned);
+        }
+        line.extend(blocks::typed_runs(&text[typed_from..]));
+        (vec![Block::Para(line)], mentioned)
+    }
+
     fn label(&self, jid: &str, inputs: &Inputs) -> String {
         if let Some(rowid) = self.row_id.get(jid) {
             let rowid = rowid.to_string();
@@ -1345,6 +1390,22 @@ impl JidNames {
     }
 }
 
+/// Each `@` that starts a word and is followed by a whole number, with
+/// where it is and the number's digits.
+fn at_numbers(text: &str) -> Vec<(usize, &str)> {
+    text.match_indices('@')
+        .filter(|(at, _)| !text[..*at].ends_with(char::is_alphanumeric))
+        .filter_map(|(at, _)| {
+            let rest = &text[at + 1..];
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            let whole = end > 0 && !rest[end..].starts_with(char::is_alphanumeric);
+            whole.then(|| (at, &rest[..end]))
+        })
+        .collect()
+}
+
 /// WhatsApp's own account, which sends its feature tips.
 const WHATSAPP_ACCOUNT: &str = "0@s.whatsapp.net";
 
@@ -1371,7 +1432,7 @@ fn label_from_jid(jid: &str) -> String {
 
 #[cfg(test)]
 mod jid_names_tests {
-    use super::{Handle, Inputs, JidNames};
+    use super::{blocks, typed, Handle, Inputs, JidNames};
 
     /// The address book's account of a person: every name its entries
     /// give, keyed by the number, reached through a linked id too; a jid
@@ -1436,6 +1497,43 @@ mod jid_names_tests {
             [("tel:+17015550101".to_string(), 4)],
             "the number and its linked id are one card with every name; the group has none"
         );
+    }
+
+    /// A mention was drawn as the digits WhatsApp stores, and who it named
+    /// was not findable.
+    #[test]
+    fn a_mention_is_a_chip_for_whoever_the_backup_says_it_is() {
+        let mut names = JidNames::default();
+        let riker = "17015550101@s.whatsapp.net";
+        names.row_id.insert(riker.into(), 2);
+        names.row_id.insert("8@lid".into(), 8);
+        names.row_id.insert("9@lid".into(), 9);
+        names.phone_jid.insert("8@lid".into(), riker.into());
+        names.own_name.insert(riker.into(), "Will Riker".into());
+        let inputs = Inputs::default();
+        let drawn = |text: &str| {
+            let (text, mentioned) = names.with_mentions(text, &inputs);
+            let mentioned: Vec<String> = mentioned.iter().map(|h| h.as_str().to_string()).collect();
+            (blocks::draw(&text).trim_end().to_string(), mentioned)
+        };
+        let chip = "[@Will Riker](tel:+17015550101 \"@Will Riker (+17015550101)\")";
+        let number = vec!["tel:+17015550101".to_string()];
+        assert_eq!(
+            drawn("@17015550101, report. @8!"),
+            (format!("{chip}, report. {chip}!"), number),
+            "by number or by linked id, one person"
+        );
+        assert_eq!(drawn("Ask @9").1, ["whatsapp:9"]);
+        for plain in [
+            "@17015550199 is nobody here",
+            "riker@17015550101",
+            "@17015550101st",
+            "@ 17015550101",
+            "17015550101",
+        ] {
+            let (text, mentioned) = names.with_mentions(plain, &inputs);
+            assert_eq!((text, mentioned), (typed(plain), Vec::new()), "{plain}");
+        }
     }
 
     /// Most people in a current backup are a linked id, not a phone JID;

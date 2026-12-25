@@ -1,0 +1,62 @@
+[
+  {
+    "timestamp": 12597624000,
+    "label_values": [
+      {
+        "label": "Text",
+        "value": "Tea, Earl Grey, hot. Evening in Ten Forward with the senior staff"
+      }
+    ],
+    "media": []
+  },
+  {
+    "timestamp": 12597624013,
+    "label_values": [
+      {
+        "label": "Text",
+        "value": "Tea, Earl Grey, hot. \u00e2\u0098\u0095 Evening in Ten Forward with the senior staff."
+      }
+    ],
+    "media": []
+  },
+  {
+    "timestamp": 12599500000,
+    "label_values": [
+      {
+        "label": "Text",
+        "value": "Away team to Risa. Bring the horga'hn, Number One."
+      }
+    ],
+    "media": []
+  },
+  {
+    "timestamp": 12598027200,
+    "label_values": [
+      {
+        "label": "Text",
+        "value": "Stardate 41153.7 \u00e2\u0080\u0094 a new ship, a new crew. \u00e2\u009c\u00a8\n\n@[170100000000003:2048:William Riker]"
+      }
+    ],
+    "media": []
+  },
+  {
+    "timestamp": 12598027200,
+    "label_values": [
+      {
+        "label": "Text",
+        "value": "Stardate 41153.7 \u00e2\u0080\u0094 a new ship, a new crew. \u00e2\u009c\u00a8\n\n2048:William Riker"
+      }
+    ],
+    "media": []
+  },
+  {
+    "timestamp": 12699000000,
+    "label_values": [
+      {
+        "label": "Text",
+        "value": "Tea, Earl Grey, hot. \u00e2\u0098\u0095 Evening in Ten Forward with the senior staff. Data won at poker."
+      }
+    ],
+    "media": []
+  }
+]

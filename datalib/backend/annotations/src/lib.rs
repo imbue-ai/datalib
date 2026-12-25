@@ -1441,13 +1441,8 @@ pub(crate) async fn labels_in(pool: &SqlitePool) -> Result<Vec<Label>> {
                 .any(|c| c.parent_uuid.as_deref() == Some(r.label_uuid.as_str())),
         })
         .collect();
-    out.sort_by(|a, b| by_path(&a.path, &b.path));
+    out.sort_by(|a, b| datalib_name_order::by_path(&a.path, &b.path));
     Ok(out)
-}
-
-fn by_path(a: &[String], b: &[String]) -> std::cmp::Ordering {
-    let low = |p: &[String]| p.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>();
-    low(a).cmp(&low(b)).then_with(|| a.cmp(b))
 }
 
 fn row_of(r: &sqlx::sqlite::SqliteRow) -> Result<AnnotationRow> {

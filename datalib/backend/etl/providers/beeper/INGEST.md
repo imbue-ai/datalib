@@ -39,7 +39,7 @@ media = true
 [[steps]]
 id = "beeper/render_markdown"
 command = "datalib-step run render_markdown beeper"
-network = "any"
+network = "none"
 inputs = ["beeper/ingest"]
 reads = "pinned"
 [steps.params]

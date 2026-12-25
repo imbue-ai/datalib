@@ -367,7 +367,7 @@ pub fn labels(all: &[Label], parent: Option<&str>) -> Vec<Child> {
         .filter(|l| l.parent_uuid.as_deref() == parent)
         .map(label_child)
         .collect();
-    out.sort_by(|a, b| by_name(&a.label, &b.label));
+    out.sort_by(|a, b| datalib_name_order::by_name(&a.label, &b.label));
     out
 }
 
@@ -401,15 +401,11 @@ pub fn places(level: Vec<Place>) -> Vec<Child> {
             (p.sort_key, child)
         })
         .collect();
-    out.sort_by(|(ak, a), (bk, b)| ak.cmp(bk).then_with(|| by_name(&a.label, &b.label)));
+    out.sort_by(|(ak, a), (bk, b)| {
+        ak.cmp(bk)
+            .then_with(|| datalib_name_order::by_name(&a.label, &b.label))
+    });
     out.into_iter().map(|(_, c)| c).collect()
-}
-
-/// Names as a person reads a list: letters alike whatever their case.
-fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| a.cmp(b))
 }
 
 /// The groups `ids` names, with the name and mark the grid gives each,
@@ -1321,9 +1317,9 @@ mod tests {
             .is_empty());
     }
 
-    /// A level keeps the source's order where it gives one, and is by name
-    /// where it does not; a place with no name is called by its text, then
-    /// by its kind.
+    /// A level keeps the source's order where it gives one, and is by name,
+    /// a number in it as a number, where it does not; a place with no name
+    /// is called by its text, then by its kind.
     #[test]
     fn places_keep_the_sources_order_then_go_by_name() {
         let got = places(vec![
@@ -1332,12 +1328,16 @@ mod tests {
             place("b", "0", Some("Away keyed"), None),
             place("d", "", None, Some("  Shift roster\nmore")),
             place("e", "", None, None),
+            place("f", "", Some("Deck 10"), None),
+            place("g", "", Some("Deck 9"), None),
         ]);
         let labels: Vec<&str> = got.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(
             labels,
             [
                 "Bridge",
+                "Deck 9",
+                "Deck 10",
                 "Shift roster",
                 "Slack Channel",
                 "ten-forward",

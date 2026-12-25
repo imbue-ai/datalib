@@ -187,12 +187,16 @@ On a `#[col(...)]` or a `#[derived(...)]`:
 
 - `search` (the key is the column's name) or `search = "source"`; with
   `alias = "old_name"` (repeatable) for a spelling people already type,
-  and `uuid` when a value may come as `slug-uuid`.
+  and `uuid` when a value may come as `slug-uuid`; and `fold` when a
+  value matches whatever its case (`kind:photo` is `kind:Photo`).
   On an `enum` column the key takes only the enum's words
   (`severity:eror` is refused with the list), read off its
   `strum::VariantArray`.
 - `sort_by = "created_at_utc"` — sorts and groups by this twin instead.
 - `is = "document"` — `is:document` keeps the rows where it is true.
+- `read = "CASE WHEN …"` — what the column says of a row, where a row may
+  leave it to another table: an expression a grid shows, sorts and groups
+  by instead (`Column::value_sql`).
 
 The `BulkUpsertable` impl is **skipped for a composite primary key, and
 for an integer one**: `BulkUpsertable` keys on one column by contract

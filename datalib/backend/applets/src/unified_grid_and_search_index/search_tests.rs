@@ -757,7 +757,10 @@ async fn a_search_asked_for_its_rankings_answers_each_one_fused() {
 }
 
 /// The fixture's documents whose keyword index holds `fts` (an FTS5
-/// query) in some piece, or, with `every_piece`, in every one of them.
+/// query) in some piece's own title or body, or, with `every_piece`, in
+/// every one of them: what a quoted phrase or a `-word` asks of a piece.
+/// Every piece's context holds the places above it, `Enterprise-D` among
+/// them.
 async fn documents_holding(
     root: &std::path::Path,
     fts: &str,
@@ -770,18 +773,17 @@ async fn documents_holding(
         .await
         .unwrap();
     let held: Vec<String> = test_sql!(
-        "WITH hold AS (SELECT n.doc_id, count(*) AS n FROM search_fts f \
-                         JOIN search_sections s ON s.section_id = f.rowid \
-                         JOIN search_nodes n ON n.node_id = s.node_id \
+        "WITH hold AS (SELECT n.doc_id, count(n.order_key) AS n FROM search_fts f \
+                         JOIN search_nodes n ON n.node_id = f.rowid \
                         WHERE search_fts MATCH ?1 GROUP BY n.doc_id), \
-              pieces AS (SELECT n.doc_id, count(*) AS n FROM search_sections s \
-                           JOIN search_nodes n ON n.node_id = s.node_id GROUP BY n.doc_id) \
+              pieces AS (SELECT doc_id, count(order_key) AS n FROM search_nodes \
+                          GROUP BY doc_id) \
          SELECT d.document_uuid FROM hold JOIN pieces USING (doc_id) \
            JOIN search_documents d USING (doc_id) \
           WHERE NOT ?2 OR hold.n = pieces.n"
     )
     .query_scalar()
-    .bind(fts)
+    .bind(format!("{{title body}} : ({fts})"))
     .bind(every_piece)
     .fetch_all(&mut grid)
     .await
@@ -1096,14 +1098,20 @@ async fn a_notes_sections_are_found_by_their_words_dates_and_places() {
         (paris, &follow_up),
         (city(paris), &follow_up),
     ] {
-        for key in ["place", "near"] {
-            let q = format!("source:tng_notes {key}:{:x}", u64::from(cell));
-            assert_eq!(
-                found(&search(&s, &q, None, 100, None).await),
-                only(section),
-                "{q}"
-            );
-        }
+        let q = format!("source:tng_notes h3:{:x}", u64::from(cell));
+        assert_eq!(
+            found(&search(&s, &q, None, 100, None).await),
+            only(section),
+            "{q}"
+        );
+    }
+    for (point, section) in [("37.8022,-122.4486", &log), ("48.8566,2.3522", &follow_up)] {
+        let q = format!("source:tng_notes near:{point},1km");
+        assert_eq!(
+            found(&search(&s, &q, None, 100, None).await),
+            only(section),
+            "{q}"
+        );
     }
 
     let q = "source:tng_notes kind:Note subject:\"Medical log\"";

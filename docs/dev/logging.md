@@ -317,11 +317,12 @@ says `where the render's time went`, in `load_ms` (the store's answer),
 `write_ms`, with a `debug` line for each page.
 
 **The index step says which pass it is in.** After each source's
-keywords, `unified_grid_and_search_index` makes three passes over the
-whole search index: it removes the sources no longer searched, deletes
-the vectors no chunk names, and counts what search holds. Each is the
-step's status while it runs, and each ends with a line of its own with
-its `took_ms`, whether or not it changed anything.
+keywords, `unified_grid_and_search_index` makes two passes over the
+whole search index: it removes the sources no longer searched, then
+deletes the vectors no chunk names, once enough chunks have been
+discarded to be worth looking. Each is the step's status while it runs,
+and each ends with a line of its own with its `took_ms`, whether or not
+it changed anything.
 
 ## What is not a log line
 
@@ -443,6 +444,7 @@ Where each question shows, one row per line to look for:
 | where a render's time went | `msg LIKE 'the render took%'` for any source, and `msg LIKE 'where the render%'` for Claude Code and Codex (above, "A render says where its time went") |
 | who a step reached | `target = 'http.outbound'` at `info`: per host, at the first request, each minute and in all |
 | where a download's time went | `event = 'http_request'` (`debug`), one line per request with its `url` (without the query), `status` and `duration_ms`. Summed per ten minutes, a sum close to the wall time means one request at a time. A Slack download also logs each batch of threads and of files with its `elapsed_ms` |
+| where a SQLite file's mirror spent its time (Lightroom, Apple Photos, Apple Messages, Beeper, WhatsApp) | `msg = "sqlite_mirror: where the mirror's time went"`, one per file mirrored: `snapshot_by` (`vacuum_into`, `file_copy`, `none`), `gc_ms`, `snapshot_ms`, `tables_ms` and the three `slowest_tables`; `msg = 'sqlite_mirror: copied a table'` (`debug`) for each table's `rows` and `elapsed_ms`. Lightroom adds `lightroom: unpacked the backup's catalog` and `lightroom: committed the mirror`, each with `elapsed_ms`; the backups folder's hashing is `file_changes_scan`'s lines |
 | how fast an embed ran | its last line, `the search index's embeddings are done`: its chunks and KB per second |
 | what rate limits cost | `msg LIKE 'HTTP 429%'`, with its `retry_after_ms` |
 | would the ETA have been right | `event = 'eta_shown'` (`debug`): what a running step's Manage row showed, once a minute. `invocation_metric_samples` for `queued` and `done_total` say why: a flat `queued` while `done_total` climbs never converges, and a jump in `done_total` is free work inflating the pace |

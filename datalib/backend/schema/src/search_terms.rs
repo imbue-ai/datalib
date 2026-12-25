@@ -65,9 +65,9 @@ pub enum SearchTermKind {
     /// source spelled it: what an id or a link copied from the source
     /// finds the row by.
     UpstreamId = 15,
-    /// Where the row was: a place's name (a city, a landmark) or an H3
-    /// cell it falls in. What `place:` finds a photo by.
-    Place = 16,
+    // 16 was a place's name or an H3 cell, which `h3:`, `near:` and
+    // `bbox:` now read from the row's location, and free text from its
+    // document; a code is never given again.
     // 17 was a photo's caption, which its document now holds for free
     // text to find; a code is never given again.
     /// A keyword the row is tagged with, or one above it in its source's
@@ -147,7 +147,6 @@ impl SearchTermKind {
             | SearchTermKind::Participant
             | SearchTermKind::Subject
             | SearchTermKind::Label
-            | SearchTermKind::Place
             | SearchTermKind::Keyword
             | SearchTermKind::Pictured
             | SearchTermKind::Rating
@@ -463,7 +462,6 @@ mod tests {
             SearchTermKind::Mention,
             SearchTermKind::Author,
             SearchTermKind::UpstreamId,
-            SearchTermKind::Place,
             SearchTermKind::Camera,
             SearchTermKind::Lens,
             SearchTermKind::MessageId,
@@ -485,7 +483,6 @@ mod tests {
                 (SearchTermKind::Mention, 10),
                 (SearchTermKind::Author, 11),
                 (SearchTermKind::UpstreamId, 15),
-                (SearchTermKind::Place, 16),
                 (SearchTermKind::Camera, 24),
                 (SearchTermKind::Lens, 25),
                 (SearchTermKind::MessageId, 26),

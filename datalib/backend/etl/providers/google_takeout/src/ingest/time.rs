@@ -125,6 +125,16 @@ pub fn parse_mdl_grid(s: &str) -> Option<String> {
     finalize(naive, offset)
 }
 
+/// What an id says of when an entry was: its instant in UTC. Google
+/// dates every entry of an export in the zone the account is in on the
+/// day of the export, so the date as written changes twice a year. A date
+/// that will not read is kept as `written`.
+pub fn instant_key(occurred_at: Option<&str>, written: &str) -> String {
+    occurred_at
+        .and_then(datalib_time::record_stamp_utc)
+        .unwrap_or_else(|| written.to_string())
+}
+
 /// The zone a page names in words rather than letters (`Pacific Time`),
 /// as the place whose clock it is. A name that is not one place's is
 /// left out, as the abbreviations two zones share are.

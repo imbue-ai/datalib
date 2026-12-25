@@ -131,6 +131,14 @@ carries no id (facebook, linkedin, google_takeout, sms_backup_restore hash
 the record; contacts makes up a `UID`), that key is the raw store's
 business, read by render as the natural key.
 
+**An export is read again whole, and a row the newer one lacks is
+deleted**, so a made-up key holds only what two exports of one unchanged
+record agree on. A field that says how the account or the export was
+that day (a folder, a person's name, a list that grows, the export's
+time zone or its own path) re-keys the record, and what was linked to it
+is lost. Test it with a second fixture, the same account's next export
+(`linkedin_tng_v2`, `facebook_tng_v2`).
+
 ### What to key on
 
 An upstream's own id, the one that survives a rename or a move. The cases
@@ -147,6 +155,12 @@ that were not obvious:
   branched into a new chat repeats the original's message ids.
 - **signal**: who a chat is with and who wrote a message, never the
   backup's own numbering, which a new phone changes.
+- **facebook**: an album's id from its media folder's name and a photo's
+  from its file's, since their JSON gives neither one. A post, a comment
+  or a friend by the second it was made in: an older export gives some
+  records an `fbid`, and a newer one gives none.
+- **linkedin**: a message's conversation, time and text, and its place
+  among those alike in all three.
 - **pdf**: the file's BLAKE3, so two copies within a source are one node.
 - **yolink**: a device's config name. The ids YoLink issues a device are
   read secrets, and a natural key is stored in the clear.
@@ -238,7 +252,7 @@ is ambiguous without it.
 its backpointer, its source and its stamp and compares
 (`_roundtrip_failures`), and asserts that `datalib_nodes.uuid` is unique and
 that every primary key is a uuid. Beside it, the store refuses two documents
-written in one run that mint the same id (`grid_index::apply_page`), naming
+written in one run that mint the same id (`grid_index::page::each_named_once`), naming
 the document already holding it. (A row whose id an *earlier* run's document
 holds has moved, and the incoming document takes it over.)
 

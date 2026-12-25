@@ -45,8 +45,8 @@ step's `library_path` names the bundle again, for the pictures.
   it, which we have checked on photos never cropped or turned in Photos
   and on no other.
 - **Place names and edits are not read.** Cause: Datalib's
-  implementation. Photos' place names are not read, so `place:` finds a photo by an H3 cell and not by a city's
-  name; and a photo's edit shows only where Photos has drawn a picture
+  implementation. Photos' place names are not read, so a city's name does not find a
+  photo; its location does (`near:`, `h3:`, `bbox:`); and a photo's edit shows only where Photos has drawn a picture
   of it. Photos in Recently Deleted are left out. Nothing changes it.
 - **A favourite is shown on the photo's card and is no search key.**
   Cause: Datalib's implementation.
@@ -111,7 +111,7 @@ step's `library_path` names the bundle again, for the pictures.
 
 Each photo and video is a node with the search keys every photo
 source has (`keyword:`, `pictured:`, `collection:`, `caption:`,
-`title:`, `place:`), filed under the albums, keywords and people it has
+`title:`) and is found by its location (`near:`, `h3:`, `bbox:`), filed under the albums, keywords and people it has
 in the Library tree. Its card is the `photos` applet's. There is no
 markdown and no time series.
 

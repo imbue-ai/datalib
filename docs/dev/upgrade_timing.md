@@ -165,7 +165,7 @@ start, end and peak RSS) and from the lines each step logs to `log`.
   | search indexes | | the `took_ms` of every `built the search indexes over the new index` and `remade the search indexes` line: building the SQL indexes over the rows (`x2` when it built them twice) |
   | keywords | `the index is built` | the last `the source's keywords are done` |
   | sweep | the last keywords line | `vectors no chunk names left the inference cache`; the pass that removes the sources no longer searched is in here too |
-  | close | the last of those lines | the process's end (counting what search holds, then the WAL checkpoint and close) |
+  | close | the last of those lines | the process's end (the WAL checkpoint and close; an older build also counts what search holds) |
 
   The index step's lines for its passes after the keywords each carry
   their own `took_ms` ([`logging.md`](logging.md)), which splits these

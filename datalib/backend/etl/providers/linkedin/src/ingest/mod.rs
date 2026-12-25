@@ -1,6 +1,7 @@
 //! LinkedIn data-export ("takeout") ingester: one table per CSV, named
 //! for its path, and one `articles` table for every article's HTML.
 
+pub mod messages;
 pub mod schema_raw;
 
 use datalib_etl::store_handle::RawStoreHandle;
@@ -60,7 +61,7 @@ impl RawDb {
     /// [`fetch`] (their names aren't known until we walk the export), so
     /// we open with just the shared bookkeeping DDL.
     pub async fn open(db_path: &Path) -> Result<Self> {
-        let pool = dr::open(db_path, &[]).await?;
+        let pool = dr::open_migrating(db_path, &[], schema_raw::LADDER).await?;
         Ok(Self { pool, pin: None })
     }
 
@@ -219,7 +220,7 @@ fn parse_rows(table: &str, body: &str) -> Result<Vec<(String, String)>> {
         .map(|f| f.id_cols)
         .filter(|c| !c.is_empty());
 
-    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut rows: Vec<Value> = Vec::new();
     for rec in rdr.records() {
         let rec = rec.context("read CSV record")?;
         let mut obj = Map::new();
@@ -227,11 +228,17 @@ fn parse_rows(table: &str, body: &str) -> Result<Vec<(String, String)>> {
             let cell = rec.get(i).unwrap_or("").trim();
             obj.insert(col.clone(), Value::String(cell.to_string()));
         }
-        let payload = Value::Object(obj);
-        let id = row_id(table, &payload, id_cols);
-        rows.push((id, payload.to_string()));
+        rows.push(Value::Object(obj));
     }
-    Ok(rows)
+    let ids = if known_file(table).is_some_and(|f| f.message_shaped) {
+        messages::message_ids(table, &rows)
+    } else {
+        rows.iter().map(|row| row_id(table, row, id_cols)).collect()
+    };
+    Ok(ids
+        .into_iter()
+        .zip(rows.iter().map(Value::to_string))
+        .collect())
 }
 
 /// The articles a run read, as `(id, payload)` rows — the payload is
@@ -322,7 +329,8 @@ async fn write_table(
     Ok(())
 }
 
-/// PK for a row:
+/// PK for a row of a table that is not message-shaped
+/// ([`messages::message_ids`]):
 ///   * the joined natural-key columns when hinted and present (a
 ///     connection's is its profile URL alone — [`schema_raw::connection_key`]);
 ///   * otherwise a uuidv5 over `table` + the row's canonical JSON.

@@ -10,12 +10,15 @@
 // on its own, like a step's status, is revalidated instead: asked again
 // with the old one still drawn, and a surface told only if it changed. A
 // question already out may have been answered before whatever prompted
-// that, so it is asked once more when it lands.
+// that, so it is asked once more when it lands. A key the server answers
+// with nothing is absent: asked again only when revalidated.
 
 export type Listener = (keys: ReadonlySet<string>) => void;
 
 export class Resolver<V> {
   private readonly known = new Map<string, V>();
+  /// Keys the last answer named nothing for.
+  private readonly absent = new Set<string>();
   /// The batch each key's question went out in, until it lands.
   private readonly inflight = new Map<string, Promise<void>>();
   /// Keys revalidated while their question was out: asked again when it lands.
@@ -33,6 +36,13 @@ export class Resolver<V> {
   /** The answer for `key`, if there is one yet. */
   get(key: string): V | undefined {
     return this.known.get(key);
+  }
+
+  /** Whether the server's last answer named nothing for `key`: a name
+   *  of nothing in this library, where `undefined` from `get` may only
+   *  mean the question is still out. */
+  isAbsent(key: string): boolean {
+    return this.absent.has(key);
   }
 
   /** The answer so far, and the question asked if it has not been: what a
@@ -60,6 +70,7 @@ export class Resolver<V> {
     const dropped = new Set<string>();
     for (const key of keys) {
       this.known.delete(key);
+      this.absent.delete(key);
       this.inflight.delete(key);
       this.owed.delete(key);
       this.generation.set(key, (this.generation.get(key) ?? 0) + 1);
@@ -73,11 +84,13 @@ export class Resolver<V> {
     return [...this.known].filter(([, v]) => test(v)).map(([k]) => k);
   }
 
-  /** Ask again about every key that has an answer or a question out,
+  /** Ask again about every key that has an answer, absent or not, or a
+   *  question out,
    *  keeping each answer until its new one lands; subscribers hear only of
    *  keys whose answer changed, or vanished. */
   revalidate(): void {
-    for (const key of new Set([...this.known.keys(), ...this.inflight.keys()])) {
+    const asked = [...this.known.keys(), ...this.absent, ...this.inflight.keys()];
+    for (const key of new Set(asked)) {
       const out = this.inflight.get(key);
       if (!out) this.enqueue(key);
       else if (out !== this.next?.done) this.owed.add(key);
@@ -97,7 +110,9 @@ export class Resolver<V> {
   }
 
   private want(key: string): void {
-    if (!this.known.has(key) && !this.inflight.has(key)) this.enqueue(key);
+    if (!this.known.has(key) && !this.absent.has(key) && !this.inflight.has(key)) {
+      this.enqueue(key);
+    }
   }
 
   private enqueue(key: string): void {
@@ -132,10 +147,14 @@ export class Resolver<V> {
         const before = this.known.get(key);
         const v = answers.get(key);
         if (v === undefined) {
-          // Named nothing any more: a group removed from the config.
-          if (before !== undefined && this.known.delete(key)) landed.add(key);
+          // Named nothing, or nothing any more: a group removed from the
+          // config.
+          this.known.delete(key);
+          if (!this.absent.has(key)) landed.add(key);
+          this.absent.add(key);
           return;
         }
+        this.absent.delete(key);
         this.known.set(key, v);
         if (before === undefined || JSON.stringify(before) !== JSON.stringify(v)) landed.add(key);
       });

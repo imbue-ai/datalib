@@ -17,9 +17,12 @@ fn doc(source: &str, uuid: &str, sections: &[(Option<&str>, &str)]) -> IndexDoc 
         key: datalib_search_index::IndexKey::drawn_now(format!("hash-{uuid}")),
         title: "Ten Forward".into(),
         head: None,
+        context: String::new(),
         sections: sections
             .iter()
-            .map(|(uuid, text)| IndexSection {
+            .enumerate()
+            .map(|(i, (uuid, text))| IndexSection {
+                order_key: format!("{i:06}"),
                 parts: Vec::new(),
                 uuid: uuid.map(str::to_string),
                 text: text.to_string(),
@@ -130,17 +133,13 @@ fn half(v: &[f32]) -> Vec<u16> {
         .collect()
 }
 
-/// Every word, each whole, in one message.
-fn all_of(words: &[&str]) -> WordsQuery {
-    let terms: Vec<String> = words.iter().map(|w| format!("\"{w}\"")).collect();
-    asked(&terms.join(" AND "))
+fn terms(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| format!("\"{w}\"")).collect()
 }
 
-fn asked(words: &str) -> WordsQuery {
-    WordsQuery {
-        anywhere: format!("{{title body}} : ({words})"),
-        title: format!("{{title}} : ({words})"),
-    }
+/// Every word, each whole, in one message.
+fn all_of(words: &[&str]) -> WordsQuery {
+    WordsQuery::every(&terms(words)).unwrap()
 }
 
 fn ids(hits: &[datalib_search_index::MessageHit]) -> Vec<&str> {
@@ -215,7 +214,11 @@ async fn a_document_answers_once_at_its_best_message() {
     assert_eq!(ids(&narrowed), ["other"]);
     let not_breach = f
         .reader
-        .words(&asked("\"breach\" NOT \"warp\""), None, None)
+        .words(
+            &WordsQuery("{title body} : (\"breach\" NOT \"warp\")".into()),
+            None,
+            None,
+        )
         .await
         .unwrap();
     assert!(not_breach.is_empty(), "the breach is said with warp");
@@ -547,6 +550,7 @@ async fn only_chunks_cut_from_the_indexed_rendering_count() {
 /// own.
 fn message(uuid: &str, text: &str) -> IndexSection {
     IndexSection {
+        order_key: uuid.into(),
         parts: Vec::new(),
         uuid: Some(uuid.into()),
         text: format!("{text}\n"),
@@ -654,8 +658,8 @@ async fn a_grid_index_no_keyword_pass_has_run_on_is_no_index_yet() {
     assert!(Reader::open(&grid, &cache).await.unwrap().is_some());
 }
 
-fn page_terms(words: &[&str]) -> Vec<WordsQuery> {
-    words.iter().map(|w| all_of(&[w])).collect()
+fn page_terms(words: &[&str]) -> Vec<String> {
+    terms(words)
 }
 
 /// A page's heading and its rows: no one piece says every word.
@@ -989,10 +993,10 @@ async fn held_images_are_each_picture_at_its_document() {
     f.reader.close().await;
 }
 
-/// A title is filed with its document's first message and says its words
-/// for every row of the document: a filter that drops that message still
-/// finds the document by its title, on no message, and on the one that says
-/// the words itself where one does.
+/// A title is its document's own and says its words for every row of the
+/// document: whatever message a filter drops, the document is found by its
+/// title, on no message, and on the one that says the words itself where
+/// one does.
 #[tokio::test]
 async fn a_title_is_its_documents_whatever_message_is_dropped() {
     let mut chat = doc(
@@ -1014,7 +1018,7 @@ async fn a_title_is_its_documents_whatever_message_is_dropped() {
     let f = fixture(&[chat], &[]).await;
     for (rows, found) in [
         (vec!["chat", "last"], vec![None]),
-        (vec!["chat", "first", "last"], vec![Some("first")]),
+        (vec!["chat", "first", "last"], vec![None]),
         (vec!["last"], vec![None]),
         (vec!["last", "says"], vec![Some("says")]),
     ] {
@@ -1027,5 +1031,125 @@ async fn a_title_is_its_documents_whatever_message_is_dropped() {
         let at: Vec<Option<&str>> = hits.iter().map(|h| h.uuid.as_deref()).collect();
         assert_eq!(at, found, "keeping {rows:?}");
     }
+    f.reader.close().await;
+}
+
+/// A Slack thread titled "Holodeck three" in `#ten-forward`: only its
+/// title and the names above it say so; its messages say what they say.
+fn holodeck_thread() -> IndexDoc {
+    let mut d = doc("slack", "holodeck", &[]);
+    d.title = "Holodeck three".into();
+    d.context = "Holodeck three\nEnterprise-D\nten-forward".into();
+    d.sections = vec![
+        message("h1", "The program is ready."),
+        message("h2", "Who is playing the detective?"),
+        message("h3", "Moriarty has left the program."),
+    ];
+    d
+}
+
+/// A page in the folder `Engineering › Warp core`, whose title and
+/// sections never say "warp".
+fn engineering_report() -> IndexDoc {
+    let mut d = doc(
+        "notes",
+        "report",
+        &[
+            (None, "# Weekly report\n"),
+            (Some("r2"), "Dilithium matrix realigned.\n"),
+            (Some("r3"), "Plasma injectors cleaned.\n"),
+        ],
+    );
+    d.title = "Weekly report".into();
+    d.context = "Weekly report\nEngineering\nWarp core".into();
+    d
+}
+
+/// A word only in the thread's title and a word only in a later message
+/// find that message.
+#[tokio::test]
+async fn a_title_word_and_a_message_word_find_the_message() {
+    let f = fixture(&[holodeck_thread()], &[]).await;
+    let hits = f
+        .reader
+        .words(&all_of(&["holodeck", "moriarty"]), None, None)
+        .await
+        .unwrap();
+    assert_eq!(ids(&hits), ["holodeck"]);
+    assert_eq!(hits[0].uuid.as_deref(), Some("h3"));
+    let channel = f
+        .reader
+        .words(&all_of(&["forward", "detective"]), None, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        channel[0].uuid.as_deref(),
+        Some("h2"),
+        "by the channel's name"
+    );
+    f.reader.close().await;
+}
+
+/// A word only in a page's folder and a word only in its third section
+/// find that section.
+#[tokio::test]
+async fn a_folder_word_and_a_section_word_find_the_section() {
+    let f = fixture(&[engineering_report()], &[]).await;
+    let hits = f
+        .reader
+        .words(&all_of(&["warp", "plasma"]), None, None)
+        .await
+        .unwrap();
+    assert_eq!(ids(&hits), ["report"]);
+    assert_eq!(hits[0].uuid.as_deref(), Some("r3"));
+    let across = f
+        .reader
+        .page_words(&page_terms(&["warp", "dilithium", "plasma"]), None, None)
+        .await
+        .unwrap();
+    assert_eq!(ids(&across), ["report"], "a page's pieces and its folder");
+    f.reader.close().await;
+}
+
+/// The title's words alone find the thread by its title, never a message
+/// by its context; and words only the names above a document say find none
+/// of it: the place is what they name.
+#[tokio::test]
+async fn words_only_above_a_piece_do_not_find_it() {
+    let f = fixture(&[holodeck_thread(), engineering_report()], &[]).await;
+    let title = f
+        .reader
+        .words(&all_of(&["holodeck"]), None, None)
+        .await
+        .unwrap();
+    assert_eq!(ids(&title), ["holodeck"]);
+    assert_eq!(title[0].uuid, None);
+    for words in [&["holodeck"][..], &["holodeck", "three"]] {
+        let later = f
+            .reader
+            .words(
+                &all_of(words),
+                None,
+                Some(&only_rows("holodeck", &["h2", "h3"])),
+            )
+            .await
+            .unwrap();
+        assert!(
+            later.iter().all(|h| h.uuid.is_none()),
+            "{words:?} found a later message: {later:?}"
+        );
+    }
+    let folder = f
+        .reader
+        .words(&all_of(&["warp", "core"]), None, None)
+        .await
+        .unwrap();
+    assert!(folder.is_empty(), "the folder's name alone: {folder:?}");
+    let folder_across = f
+        .reader
+        .page_words(&page_terms(&["warp", "core"]), None, None)
+        .await
+        .unwrap();
+    assert!(folder_across.is_empty(), "{folder_across:?}");
     f.reader.close().await;
 }

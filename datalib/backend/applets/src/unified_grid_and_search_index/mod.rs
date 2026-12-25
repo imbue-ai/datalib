@@ -45,7 +45,7 @@ use datalib_columns::Identity;
 use datalib_etl_render::indexed_markdown::{DocumentPage, PageAsk};
 use datalib_etl_render::layout::Node;
 use datalib_etl_render::order_key::OrderKey;
-use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_search_index::{Kept, KeptDocuments};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
@@ -53,7 +53,7 @@ use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexS
 use datalib_unified_grid_and_search_index::hits::{
     land, IndexSummary, Landed, Quote, Quoter, SearchHit,
 };
-use datalib_unified_grid_and_search_index::kind_columns::{self, RowValue};
+use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
 use datalib_unified_grid_and_search_index::repo::{DocRow, DynIndexRepo, EdgeRowOut, MatchingRows};
 use datalib_unified_grid_and_search_index::search::SearchRow;
@@ -527,7 +527,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
     if let Some(why) = parsed.refusal() {
         return refused(why);
     }
-    let (parsed, q) = match with_people(&s.root, &q, parsed).await {
+    let (parsed, q) = match with_people(s, &q, parsed).await {
         Ok(read) => read,
         Err(why) => return refused(why),
     };
@@ -760,7 +760,7 @@ async fn groups_handler(
         out.refused.push(why);
         return Json(out);
     }
-    let (parsed, q) = match with_people(&s.root, &q, parsed).await {
+    let (parsed, q) = match with_people(&s, &q, parsed).await {
         Ok(read) => read,
         Err(why) => {
             out.refused.push(why);
@@ -949,6 +949,12 @@ async fn quote(
     let started = std::time::Instant::now();
     let documents: Vec<String> = todo.iter().map(|hit| hit.document.clone()).collect();
     let kept_in = s.repo.document_stores(&documents).await.map_err(index)?;
+    let sources = kept_in.values().map(|kept| kept.source_id.as_str());
+    let names = s
+        .repo
+        .indexed_names(&sources.collect())
+        .await
+        .map_err(index)?;
     let quoter = Quoter::new(&parsed.free_text);
     let quoting = todo.len();
     let root = (*s.root).clone();
@@ -958,7 +964,7 @@ async fn quote(
             .map(|hit| (hit.document.clone(), hit.quote.clone()))
             .collect();
         // A store that will not read leaves the hits unquoted, not lost.
-        let texts = stored_text::quoted_texts(&root, &kept_in, &wanted).unwrap_or_else(|e| {
+        let texts = stored_text::quoted_texts(&root, &kept_in, names, &wanted).unwrap_or_else(|e| {
             tracing::warn!(error = %format!("{e:#}"), "could not read what a page quotes; quoting none");
             Default::default()
         });
@@ -1669,16 +1675,28 @@ async fn said_by_sources(
 /// reaches, and each key that finds what a person said, or muted, given
 /// the rows of it, and the key its results are cached under: the query and those
 /// handles and the commits they were read at, so a search after they
-/// change is a new search.
-pub async fn with_people(
-    root: &std::path::Path,
+/// change is a new search. Then each value is read against the grid index
+/// (`IndexRepo::read_values`), and one no row matches is refused unless
+/// it names something the build or `config.toml` defines.
+async fn with_people(
+    s: &Index,
     q: &str,
     parsed: ParsedQuery,
 ) -> Result<(ParsedQuery, String), String> {
-    let (parsed, key) = with_me(root, q, parsed).await?;
-    let (parsed, key) = with_contacts(root, &key, parsed).await?;
-    let (parsed, key) = with_said(root, &key, parsed).await?;
-    mutes::with_muted(root, &key, parsed).await
+    let (parsed, key) = with_me(&s.root, q, parsed).await?;
+    let (parsed, key) = with_contacts(&s.root, &key, parsed).await?;
+    let (parsed, key) = with_said(&s.root, &key, parsed).await?;
+    let (parsed, key) = mutes::with_muted(&s.root, &key, parsed).await?;
+    let configured = columns::Sources::read(&s.root).configured();
+    let parsed = s
+        .repo
+        .read_values(parsed, &configured)
+        .await
+        .map_err(|e| format!("read the query's values: {e}"))?;
+    match parsed.refusal() {
+        Some(why) => Err(why),
+        None => Ok((parsed, key)),
+    }
 }
 
 /// Each term on a key that finds what a person said (`label:`,
@@ -1926,79 +1944,38 @@ async fn search_values(
     State(s): State<Index>,
     Query(p): Query<columns::ValuesParams>,
 ) -> Result<Json<Vec<datalib_columns::ValueSuggestion>>, (StatusCode, String)> {
-    if let Some(key) = datalib_unified_grid_and_search_index::terms_keys::key(&p.key) {
-        let (narrowed, _) = with_people(&s.root, &p.q, parse_query(&p.q))
-            .await
-            .map_err(|why| (StatusCode::BAD_REQUEST, why))?;
-        let failed = |e: String| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("suggest values: {e}"),
-            )
-        };
-        // Your contacts first: one picked reaches every handle linked to it.
-        let mut out = if key.person {
-            contacts_named(&s.root, &p.typed).await.map_err(failed)?
-        } else {
-            Vec::new()
-        };
-        let kinds: Vec<u8> = key.kinds().iter().map(|k| k.code()).collect();
-        let values = s
-            .repo
-            .term_value_counts(&narrowed, &kinds, &p.typed, key.person)
-            .await
-            .map_err(|e| failed(e.to_string()))?;
-        out.extend(columns::counted(values));
-        return Ok(Json(out));
-    }
-    if let Some(under) = datalib_unified_grid_and_search_index::under_node::key(&p.key) {
-        return s
-            .repo
-            .node_name_counts(under, &p.typed)
-            .await
-            .map(|names| Json(columns::counted(names)))
-            .map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("suggest values: {e}"),
-                )
-            });
-    }
-    if p.key == datalib_unified_grid_and_search_index::query::MUTED {
-        let words = datalib_unified_grid_and_search_index::query::MUTED_WORDS;
-        return Ok(Json(columns::words_holding(words, &p.typed)));
-    }
-    if let Some(column) = kind_columns::key(&p.key) {
-        if let Some(words) = column.vocabulary {
-            return Ok(Json(columns::words_holding(&words(), &p.typed)));
-        }
-        return s
-            .repo
-            .kind_value_counts(&parse_query(&p.q), column, &p.typed)
-            .await
-            .map(|values| Json(columns::counted(values)))
-            .map_err(|e| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("suggest values: {e}"),
-                )
-            });
-    }
-    let suggested = match columns::value_source::<DatalibNode>(&p.key) {
-        columns::ValueSource::Words(words) => Ok(columns::words_holding(&words, &p.typed)),
-        columns::ValueSource::Column(column) => s
-            .repo
-            .value_counts(&parse_query(&p.q), column, &p.typed)
-            .await
-            .map(columns::counted),
-        columns::ValueSource::Nothing => Ok(Vec::new()),
+    use datalib_unified_grid_and_search_index::keys::{self, Reads};
+    // A date, the words free text ranks by, a key the grid lacks: nothing
+    // to offer.
+    let Some(key) = keys::grid().find(&p.key) else {
+        return Ok(Json(Vec::new()));
     };
-    suggested.map(Json).map_err(|e| {
+    let (narrowed, _) = with_people(&s, &p.q, parse_query(&p.q))
+        .await
+        .map_err(|why| (StatusCode::BAD_REQUEST, why))?;
+    let failed = |e: String| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("suggest values: {e}"),
         )
-    })
+    };
+    // Your contacts first: one picked reaches every handle linked to it.
+    let mut out = match key.reads {
+        Reads::Terms(k) if k.person => contacts_named(&s.root, &p.typed).await.map_err(failed)?,
+        _ => Vec::new(),
+    };
+    let values = s
+        .repo
+        .key_values(
+            &narrowed,
+            key,
+            &p.typed,
+            &columns::Sources::read(&s.root).configured(),
+        )
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+    out.extend(columns::suggested(values));
+    Ok(Json(out))
 }
 
 async fn list_docs(State(s): State<Index>) -> Result<Json<Vec<DocRow>>, StatusCode> {
@@ -2272,7 +2249,6 @@ mod tests {
             .unwrap_or_else(|| "enterprise".to_string());
         datalib_etl_render::grid_index::RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: row.uuid.clone(),
             source_id: source,
             render_unit_key: None,
@@ -2396,12 +2372,11 @@ mod tests {
         let uuid = "00000000-0000-4000-8000-0000000000d1";
         let class = || "msg msg--claude".to_string();
         let opening = "00000000-0000-4000-8000-0000000000a1";
-        let sections = vec![
+        let mut sections = vec![
             Section::says(
                 Some(opening),
                 datalib_etl_render::blocks::markdown("# Ten Forward\n\n"),
             ),
-            Section::fold_open("tool-group", "🛠 1 tool step"),
             Section::in_box(
                 "m1",
                 class(),
@@ -2409,13 +2384,13 @@ mod tests {
                     "Tea, Earl Grey 🫖 <div style=\"display:none\">\n\n",
                 ),
             ),
-            Section::fold_close(),
             Section::in_box(
                 "m2",
                 class(),
                 datalib_etl_render::blocks::markdown("Make it so.\n\n"),
             ),
         ];
+        datalib_etl_render::section::fold("tool-group", "🛠 1 tool step", &mut sections[1..2]);
         let body = Some(datalib_etl_render::section::join(&sections));
         let mut doc = own_document(
             document_row(uuid, "2026-01-01T00:00:00Z", "Chat")
@@ -2619,23 +2594,20 @@ mod tests {
                 .build()
                 .unwrap(),
         );
-        with_pieces(
-            &mut doc,
-            vec![
-                Section::says(
-                    Some("00000000-0000-4000-8000-0000000000a2"),
-                    datalib_etl_render::blocks::markdown(
-                        "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
-                    ),
+        let mut pieces = vec![
+            Section::says(
+                Some("00000000-0000-4000-8000-0000000000a2"),
+                datalib_etl_render::blocks::markdown(
+                    "---\nname: \"Ten Forward\"\n---\n\n# Ten Forward\n\n",
                 ),
-                boxed("m1"),
-                Section::fold_open("tool-group", "🛠 2 tool steps"),
-                boxed("m2"),
-                boxed("m3"),
-                Section::fold_close(),
-                boxed("m4"),
-            ],
-        );
+            ),
+            boxed("m1"),
+            boxed("m2"),
+            boxed("m3"),
+            boxed("m4"),
+        ];
+        datalib_etl_render::section::fold("tool-group", "🛠 2 tool steps", &mut pieces[2..4]);
+        with_pieces(&mut doc, pieces);
         render_and_index(root, vec![doc]).await;
         let s = index_over(root).await;
         let ask = |params: DocumentParams| {
@@ -2770,9 +2742,12 @@ mod tests {
                 key: datalib_search_index::IndexKey::drawn_now("h"),
                 title: "Engineering".into(),
                 head: None,
+                context: String::new(),
                 sections: sections
                     .iter()
-                    .map(|s| IndexSection {
+                    .enumerate()
+                    .map(|(i, s)| IndexSection {
+                        order_key: format!("{i:06}"),
                         parts: Vec::new(),
                         uuid: s.uuid.clone(),
                         text: s.md(),
@@ -2932,7 +2907,9 @@ mod tests {
                     .rows
                     .iter()
                     .filter(|r| !r.is_document)
-                    .map(|r| IndexSection {
+                    .enumerate()
+                    .map(|(i, r)| IndexSection {
+                        order_key: format!("{i:06}"),
                         parts: Vec::new(),
                         uuid: Some(r.uuid.clone()),
                         text: text.to_string(),
@@ -2941,6 +2918,7 @@ mod tests {
                     .collect();
                 let sections = if messages.is_empty() {
                     vec![IndexSection {
+                        order_key: "0".into(),
                         parts: Vec::new(),
                         uuid: None,
                         text: text.to_string(),
@@ -2955,6 +2933,7 @@ mod tests {
                     key: datalib_search_index::IndexKey::drawn_now("h"),
                     title: title.into(),
                     head: None,
+                    context: String::new(),
                     sections,
                 }
             })
@@ -3875,7 +3854,7 @@ mod tests {
     ) -> SearchResponse {
         let parsed = parse_query(q);
         assert_eq!(parsed.refusal(), None, "{q}");
-        let (parsed, _) = with_people(&s.root, q, parsed).await.unwrap();
+        let (parsed, _) = with_people(s, q, parsed).await.unwrap();
         let ranking = match part {
             Part::Words => words_ranking(s, &parsed).await,
             Part::Meaning => meaning_ranking(s, &parsed).await.map(|m| m.text),

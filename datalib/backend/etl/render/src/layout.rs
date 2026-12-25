@@ -6,7 +6,7 @@
 //! around each run of tool steps and around each version of the
 //! conversation the account left, and a message drawn under its author's
 //! header before it. So a new message changes no other message's piece. A
-//! page's folds are kept as marks on its pieces (`folds`). Either way the
+//! page's folds are kept beside the pieces in them (`folds`). Either way the
 //! reader is handed a tree ([`Node`]): nothing reads a box or a fold back
 //! out of drawn text.
 
@@ -56,12 +56,12 @@ impl Heading {
 pub struct Placed {
     pub order_key: String,
     pub chat: ChatFacts,
-    /// The fold a page drew into it, where it opens or closes one.
+    /// Its place in a fold its page draws, where it is in one.
     pub fold: Option<Fold>,
 }
 
 impl Placed {
-    /// The piece `row` keeps, with the fold `folds` marks on it.
+    /// The piece `row` keeps, with its place in a fold from `folds`.
     pub fn of(row: &SectionRow, folds: &HashMap<String, Fold>) -> Self {
         Self {
             order_key: row.order_key.clone(),
@@ -86,17 +86,17 @@ pub fn chat_facts(row: &SectionRow) -> ChatFacts {
     }
 }
 
-/// The folds `folds` marks, by the key of the piece each marks.
+/// The place in a fold of each piece in one, by the piece's key.
 pub fn folds_at(folds: &[FoldRow]) -> HashMap<String, Fold> {
     folds
         .iter()
         .map(|f| {
             let fold = match &f.class {
-                Some(class) => Fold::Open {
+                Some(class) => Fold::First {
                     class: class.clone(),
                     summary: f.summary.clone().unwrap_or_default(),
                 },
-                None => Fold::Close,
+                None => Fold::Rest,
             };
             (f.order_key.clone(), fold)
         })
@@ -326,7 +326,7 @@ impl Outline {
 
 /// A fold being filled while its nodes are laid out.
 struct Opened<'a> {
-    /// The version of the conversation it holds, for a chat's.
+    /// The version of the conversation it holds; empty for a page's.
     branch: &'a str,
     class: String,
     summary: String,
@@ -353,35 +353,31 @@ fn close(open: &mut Vec<Opened<'_>>, top: &mut Vec<Laid>) {
     }
 }
 
-/// A page's nodes, each fold around the pieces its marks open and close
-/// it on, both inside it. A close with nothing open closes nothing, and a
-/// fold left open runs to the end.
+/// A page's nodes, each fold around the pieces in it. A piece that says it
+/// is in the fold before it, where there is none, is in none.
 fn page_nodes(pieces: &[Placed]) -> Vec<Laid> {
     let mut top = Vec::new();
     let mut open: Vec<Opened> = Vec::new();
     for p in pieces {
+        if p.fold != Some(Fold::Rest) {
+            close(&mut open, &mut top);
+        }
+        if let Some(Fold::First { class, summary }) = &p.fold {
+            open.push(Opened {
+                branch: "",
+                class: class.clone(),
+                summary: summary.clone(),
+                inside: Vec::new(),
+            });
+        }
         let piece = Laid::Piece {
             order_key: p.order_key.clone(),
             first_unread: false,
             after: None,
         };
-        match &p.fold {
-            Some(Fold::Open { class, summary }) => open.push(Opened {
-                branch: "",
-                class: class.clone(),
-                summary: summary.clone(),
-                inside: vec![piece],
-            }),
-            Some(Fold::Close) if !open.is_empty() => {
-                place(&mut open, &mut top, piece);
-                close(&mut open, &mut top);
-            }
-            _ => place(&mut open, &mut top, piece),
-        }
+        place(&mut open, &mut top, piece);
     }
-    while !open.is_empty() {
-        close(&mut open, &mut top);
-    }
+    close(&mut open, &mut top);
     top
 }
 
@@ -483,9 +479,8 @@ pub fn lay_out(
 
 /// `page` drawn from the pieces in `sections`, by key, and the nodes
 /// they read in `rows` (each item's own and its reactions'); a chat's
-/// heading as `heading` says. A piece that says nothing and is no item's
-/// (the mark a page's fold closes on) is left out. Fails on a piece kept
-/// in a form this build cannot read.
+/// heading as `heading` says. Fails on a piece kept in a form this build
+/// cannot read.
 pub fn draw(
     page: &Page,
     heading: Option<&Heading>,
@@ -530,9 +525,6 @@ fn draw_laid(
             let Some(row) = sections.get(order_key) else {
                 return Ok(None);
             };
-            if row.uuid.is_none() && row.form.is_none() && row.text.is_empty() {
-                return Ok(None);
-            }
             let before = after.as_ref().and_then(|a| sections.get(a));
             draw_piece(row, before, *first_unread, rows).map(Some)
         }
@@ -551,7 +543,7 @@ fn draw_piece(
         if let Some(form) = &row.form {
             tracing::warn!(%form, order_key = row.order_key, "an item in a form this build does not know; drawn as its body");
         }
-        let says = crate::blocks::read(&row.text_form, &row.text)
+        let says = crate::blocks::read(&row.text_form, &row.text, row.uuid.as_deref())
             .with_context(|| format!("piece {} of a document", row.order_key))?;
         return Ok(Node::Piece {
             uuid: row.uuid.clone(),

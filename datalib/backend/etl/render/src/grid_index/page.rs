@@ -1,393 +1,407 @@
-//! Writing a page of documents into a store that holds documents, a render
-//! store or the grid index: every check over the whole page first, then
-//! each table's rows in a few statements rather than one a row. The page is
-//! written as if its documents were written one after another, in order;
-//! `apply_one` writes a page of one.
+//! Writing nodes into a store that holds them, a render store or the grid
+//! index: a batch of them, of however many documents, in a few statements a
+//! table. A row is written where it differs from the one held, and what
+//! hangs off a node (its edges, filings, images) is made exactly what was
+//! handed, found by the node it hangs off. What a render store keeps beside
+//! these is written in `indexed_markdown_parts.rs`.
 
-use std::borrow::Borrow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::{bail, Context, Result};
 use datalib_etl::bulk::BulkUpsertable;
+use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::edges::EdgeRow;
+use datalib_schema::node_filings::FilingRow;
+use datalib_schema::node_renders::RenderedNodeRow;
 use datalib_schema::problem_nodes::ProblemNodeRow;
 use datalib_schema::row_images::RowImage;
 use datalib_sql::values::fetch as values;
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::{Row, SqliteConnection};
 
-use datalib_schema::node_renders::RenderedNodeRow;
-
+use crate::node_parts::{Checked, Whole};
 use crate::problem::ProblemRows;
+use crate::processor::Emitted;
 
-use super::{
-    contact_records, delete_document_rows, document_row, first_repeated, misfiled, NodeRows,
-    PieceSizes, RenderedDocument, RenderedNode, Store, WriteLock, RENDERER_VERSION,
-};
+use super::{contact_records, first_repeated, Store, WriteLock};
 
-/// Write `page`, replacing what the store held for each of its documents.
-/// A document named twice is written twice, the later over the earlier.
-/// Returns how many nodes the page holds.
-pub(super) async fn apply_page<D: Borrow<RenderedDocument>>(
-    write_lock: &WriteLock,
-    page: &[D],
-    sizes: &PieceSizes,
-) -> Result<usize> {
-    let cleaned: Vec<_> = page
-        .iter()
-        .map(|md| crate::names::cleaned(md.borrow()))
-        .collect();
-    let mut rows = 0;
-    for run in super::runs_named_once(&cleaned, |md| md.document_uuid.as_str()) {
-        let run: Vec<&RenderedDocument> = run.iter().map(|md| &**md).collect();
-        rows += apply_run(write_lock, &run, sizes).await?;
-    }
-    Ok(rows)
+/// A node as a store holds it, as far as a write over it asks.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub(crate) struct HeldNode {
+    pub uuid: String,
+    pub document_uuid: Option<String>,
+    pub source_id: Option<String>,
+    pub provider: String,
+    pub is_document: bool,
 }
 
-/// Write `nodes`, each replacing whatever the store held under its uuid: a
-/// node's earlier self, or the document that uuid was, whose rows go. Each
-/// is written as its row, with the provider and label it was emitted with;
-/// a render store also keeps its `node_renders` row.
-pub(super) async fn apply_nodes<N: Borrow<RenderedNode>>(
-    write_lock: &WriteLock,
-    nodes: &[N],
-) -> Result<()> {
-    let nodes: Vec<&RenderedNode> = nodes.iter().map(Borrow::borrow).collect();
-    if nodes.is_empty() {
-        return Ok(());
-    }
-    let mut owners: Vec<String> = Vec::with_capacity(nodes.len());
-    for n in &nodes {
-        if n.node.source_id.is_empty() {
-            bail!("node {} names no source", n.uuid());
+impl HeldNode {
+    pub fn of(row: &DatalibNode) -> Self {
+        HeldNode {
+            uuid: row.uuid.clone(),
+            document_uuid: row.document_uuid.clone(),
+            source_id: row.source_id.clone(),
+            provider: row.provider.clone(),
+            is_document: row.is_document,
         }
-        owners.push(n.uuid().to_string());
     }
-    if let Some(twice) = first_repeated(&owners.iter().map(String::as_str).collect::<Vec<_>>()) {
-        bail!("node {twice} was emitted twice in one page");
+
+    /// The document it is in, or itself where it is in none.
+    fn owner(&self) -> &str {
+        self.document_uuid.as_deref().unwrap_or(&self.uuid)
     }
-    let store = write_lock.store();
-    let mut guard = write_lock.acquire().await?;
-    let pool_conn = guard.conn();
-    delete_document_rows(pool_conn, store, &owners, NodeRows::Keep)
-        .await?
-        .note(write_lock);
-    let conn: &mut SqliteConnection = pool_conn;
-    let rows = nodes
+}
+
+/// What hangs off nodes is found by these: `(document, node)`, and
+/// `(document, none)` for what hangs off a document as a whole.
+pub(crate) type Places = BTreeSet<(String, Option<String>)>;
+
+pub(crate) fn places_of<'a>(nodes: impl IntoIterator<Item = &'a HeldNode>) -> Places {
+    let mut out = Places::new();
+    for node in nodes {
+        let Some(document) = &node.document_uuid else {
+            continue;
+        };
+        out.insert((document.clone(), Some(node.uuid.clone())));
+        if node.is_document {
+            out.insert((document.clone(), None));
+        }
+    }
+    out
+}
+
+pub(crate) const DELETE_ROWS: Sql = sql!(
+    "etl.render.nodes.delete_rows",
+    "DELETE FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+      WHERE uuid IN (SELECT value FROM json_each(?)) RETURNING uuid"
+);
+/// `?1` is a list of [`Places`], here and below; `?2` the keys to keep.
+const DELETE_EDGES: Sql = sql!(
+    "etl.render.nodes.delete_edges",
+    "DELETE FROM edges WHERE edge_uuid IN \
+        (SELECT e.edge_uuid FROM json_each(?1) p \
+          CROSS JOIN edges e INDEXED BY edges_by_src_anchor \
+             ON e.src_document_uuid = p.value ->> 0 AND e.src_anchor_uuid IS p.value ->> 1) \
+      AND edge_uuid NOT IN (SELECT value ->> 0 FROM json_each(?2))"
+);
+const DELETE_FILINGS: Sql = sql!(
+    "etl.render.nodes.delete_filings",
+    "DELETE FROM node_filings INDEXED BY sqlite_autoindex_node_filings_1 \
+      WHERE (document_uuid, node_uuid) IN \
+            (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
+        AND (document_uuid, node_uuid, under_uuid) NOT IN \
+            (SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?2))"
+);
+const DELETE_IMAGES: Sql = sql!(
+    "etl.render.nodes.delete_images",
+    "DELETE FROM row_images INDEXED BY sqlite_autoindex_row_images_1 \
+      WHERE (document_uuid, row_uuid) IN \
+            (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
+        AND (document_uuid, row_uuid, blake3) NOT IN \
+            (SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?2))"
+);
+const DELETE_PHOTOS: Sql = sql!(
+    "etl.render.nodes.delete_photos",
+    "DELETE FROM source_photos WHERE document_uuid IN (SELECT value FROM json_each(?))"
+);
+const HELD: Sql = sql!(
+    "etl.render.nodes.read_held",
+    "SELECT uuid, document_uuid, source_id, provider, is_document FROM datalib_nodes \
+      INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+      WHERE uuid IN (SELECT value FROM json_each(?))"
+);
+
+/// Every statement here that finds nodes, or what hangs off them.
+#[cfg(test)]
+pub(crate) const BY_NODE: &[Sql] = &[
+    HELD,
+    DELETE_ROWS,
+    DELETE_EDGES,
+    DELETE_FILINGS,
+    DELETE_IMAGES,
+    DELETE_PHOTOS,
+];
+
+/// A write to one store: `rows` are the rows of `parts` as the store files
+/// them, `held` what it holds of the nodes named in `parts` and `gone`, and
+/// `places` where what it holds of them hangs.
+pub(crate) struct Write<'a> {
+    pub rows: &'a [DatalibNode],
+    pub parts: &'a [Checked],
+    pub gone: &'a [String],
+    pub held: &'a [HeldNode],
+    pub places: &'a Places,
+}
+
+/// No node twice, and no edge.
+pub(crate) fn each_named_once(parts: &[Checked], gone: &[String]) -> Result<()> {
+    let mut in_document: HashMap<&str, Option<&str>> = HashMap::with_capacity(parts.len());
+    for part in parts {
+        let (uuid, document) = (part.uuid(), part.document_uuid());
+        let Some(other) = in_document.insert(uuid, document) else {
+            continue;
+        };
+        if other == document {
+            bail!("node {uuid} of document {document:?} is handed twice");
+        }
+        bail!(
+            "documents {other:?} and {document:?} both hold a node with the uuid {uuid}; \
+             two documents minted one id"
+        );
+    }
+    if let Some(both) = gone.iter().find(|u| in_document.contains_key(u.as_str())) {
+        bail!("node {both} is handed and gone at once");
+    }
+    let edges: Vec<&str> = parts
         .iter()
-        .map(|n| {
-            let row = super::nodes::node_row(&n.node, n.provider, n.source_label.clone())
-                .with_context(|| format!("node {} makes no row", n.uuid()))?;
-            let row = super::nodes::under_its_source(row, store);
-            Ok(super::nodes::differing(row, n.diff_status))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    write_datalib_nodes(conn, write_lock, &rows).await?;
-    if store == Store::Index {
-        return Ok(());
+        .flat_map(|p| p.edges.iter().map(|e| e.edge_uuid.as_str()))
+        .collect();
+    if let Some(twice) = first_repeated(&edges) {
+        bail!("edge {twice} is handed twice");
     }
-    let rows: Vec<RenderedNodeRow> = nodes.iter().map(|n| n.row()).collect();
-    insert_node_renders(conn, &rows).await
+    Ok(())
 }
 
-/// What a run of documents, each named once, writes: the checks every
-/// document has to pass, made before anything is written.
-struct Checked<'a> {
-    /// Documents that end with no rows: absent, and their rows are deleted.
-    empty: Vec<String>,
-    kept: Vec<&'a RenderedDocument>,
-}
-
-fn check<'a>(run: &[&'a RenderedDocument]) -> Result<Checked<'a>> {
-    let mut checked = Checked {
-        empty: Vec::new(),
-        kept: Vec::new(),
-    };
-    let mut holder: HashMap<&str, &str> = HashMap::new();
-    for md in run.iter().copied() {
-        if md.rows.is_empty() {
-            checked.empty.push(md.document_uuid.clone());
+/// A node held in another document is one that moved, unless this run put
+/// it there: then two documents minted one id.
+fn moves_are_sound(lock: &WriteLock, write: &Write<'_>) -> Result<()> {
+    let new: HashMap<&str, &DatalibNode> =
+        write.rows.iter().map(|r| (r.uuid.as_str(), r)).collect();
+    for held in write.held {
+        let Some(row) = new.get(held.uuid.as_str()) else {
+            continue;
+        };
+        let to = row.document_uuid.as_deref().unwrap_or(&row.uuid);
+        if to == held.owner() {
             continue;
         }
-        document_row(&md.rows, &md.document_uuid)?;
-        if let Some(why) = misfiled(md) {
-            bail!("{why}");
-        }
-        let uuids: Vec<&str> = md.rows.iter().map(|r| r.uuid.as_str()).collect();
-        if let Some(twice) = first_repeated(&uuids) {
+        // The index reads one source's nodes in any order, and its render
+        // store has already settled where each is.
+        let settled = lock.store() == Store::Index && held.source_id == row.source_id;
+        let written = !settled && lock.written_this_run(held.owner());
+        if written || held.provider != row.provider {
             bail!(
-                "document {}: two of its rows have the uuid {twice}",
-                md.document_uuid
+                "node {} of {to} ({}) is held already by {} ({}), written this run: \
+                 a node is in one document, or in none",
+                held.uuid,
+                row.provider,
+                held.owner(),
+                held.provider,
             );
         }
-        for uuid in uuids {
-            if let Some(other) = holder.insert(uuid, &md.document_uuid) {
-                bail!(
-                    "documents {other} and {} both hold a row with the uuid {uuid}; \
-                     two documents minted one id",
-                    md.document_uuid
-                );
-            }
-        }
-        if let Some(f) = md
-            .filings
-            .iter()
-            .find(|f| f.document_uuid != md.document_uuid)
-        {
-            bail!(
-                "document {} carries a filing of {} under document {}",
-                md.document_uuid,
-                f.node_uuid,
-                f.document_uuid
-            );
-        }
-        checked.kept.push(md);
+        tracing::info!(uuid = %held.uuid, from = held.owner(), to, "a node moved to another document");
     }
-    Ok(checked)
+    Ok(())
 }
 
-async fn apply_run(
-    write_lock: &WriteLock,
-    run: &[&RenderedDocument],
-    sizes: &PieceSizes,
-) -> Result<usize> {
-    if run.is_empty() {
-        return Ok(0);
-    }
-    let checked = check(run)?;
-    let store = write_lock.store();
-    // Inside `begin_transaction` every guard hands back the same
-    // connection, so the page joins the batch; otherwise it auto-commits
-    // statement by statement, as a single document does.
-    let mut guard = write_lock.acquire().await?;
-    let pool_conn = guard.conn();
-    if !checked.empty.is_empty() {
-        delete_document_rows(pool_conn, store, &checked.empty, NodeRows::Delete)
-            .await?
-            .note(write_lock);
-        for document in &checked.empty {
-            tracing::info!(%document, "this document has no rows left; dropped it");
-        }
-    }
-    let kept = &checked.kept;
-    if kept.is_empty() {
-        return Ok(0);
-    }
-    let conn: &mut SqliteConnection = pool_conn;
-    let documents = serde_json::to_string(
-        &kept
-            .iter()
-            .map(|md| md.document_uuid.as_str())
-            .collect::<Vec<_>>(),
-    )?;
-
-    put_datalib_nodes(conn, write_lock, kept, &documents, sizes).await?;
-    put_edges(conn, kept, &documents).await?;
-    put_filings(conn, kept, &documents).await?;
-    write_lock.note_documents(kept.iter().map(|md| md.document_uuid.clone()));
-    put_contacts(conn, store, kept, &documents).await?;
-    put_photos(conn, kept, &documents).await?;
-    put_images(conn, kept, &documents).await?;
-    put_documents(conn, store, kept, &documents).await?;
-    for md in kept {
-        write_lock.note_written(&md.document_uuid);
-    }
-    Ok(kept.iter().map(|md| md.rows.len()).sum())
-}
-
-/// What a store writes for each document: its rows, filed under its
-/// source, each of the size `sizes` gives it.
-fn rows_written(md: &RenderedDocument, store: Store, sizes: &PieceSizes) -> Vec<DatalibNode> {
-    md.rows
-        .iter()
-        .map(|row| {
-            super::nodes::under_its_source(
-                DatalibNode {
-                    source_id: Some(md.source_id.clone()),
-                    size_bytes: sizes.of(&md.document_uuid, row),
-                    ..row.clone()
-                },
-                store,
-            )
-        })
-        .collect()
-}
-
-/// A render store's documents keep the problems filed in them: those are
-/// replaced after the rows, against what was held.
-const DELETE_DROPPED_ROWS: Sql = sql!(
-    "etl.render.store.delete_rows_documents_dropped",
-    "DELETE FROM datalib_nodes INDEXED BY nodes_by_document \
-      WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
-        AND (document_uuid, uuid) NOT IN \
-            (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
-        AND uuid NOT IN (SELECT uuid FROM problem_nodes) \
-     RETURNING uuid"
-);
-
-/// The same in the index, which keeps the problems it filed in a document
-/// (`super::problem_filing`): the render that writes it knows none of them.
-const DELETE_DROPPED_ROWS_BUT_PROBLEMS_FILED_HERE: Sql = sql!(
-    "etl.render.grid.delete_rows_documents_dropped_but_problems_filed_here",
-    "DELETE FROM datalib_nodes INDEXED BY nodes_by_document \
-      WHERE document_uuid IN (SELECT DISTINCT value ->> 0 FROM json_each(?1)) \
-        AND (document_uuid, uuid) NOT IN \
-            (SELECT value ->> 0, value ->> 1 FROM json_each(?1)) \
-        AND uuid NOT IN (SELECT uuid FROM problems_filed_here) \
-     RETURNING uuid"
-);
-
-/// Each document's rows: only the rows it no longer has are deleted, the
-/// rest are written where they differ, and one that did not change is not
-/// written at all. A uuid another document holds is decided by who wrote
-/// that document: one an earlier run wrote means the row moved (a chat
-/// whose document id is minted from a name that changed), and this document takes it over; one this
-/// run wrote means two documents minted one id, which fails.
-async fn put_datalib_nodes(
+pub(crate) async fn write_nodes(
     conn: &mut SqliteConnection,
-    write_lock: &WriteLock,
-    kept: &[&RenderedDocument],
-    documents: &str,
-    sizes: &PieceSizes,
+    lock: &WriteLock,
+    write: Write<'_>,
 ) -> Result<()> {
-    let mut rows: Vec<DatalibNode> = Vec::new();
-    for md in kept {
-        rows.extend(rows_written(md, write_lock.store(), sizes));
-    }
-    let held: Vec<(&str, &str)> = rows
+    moves_are_sound(lock, &write)?;
+    let Write {
+        rows,
+        parts,
+        gone,
+        held,
+        places,
+    } = write;
+    let edges: Vec<_> = parts.iter().flat_map(|p| &p.edges).collect();
+    let edge_keys: Vec<[&str; 1]> = edges.iter().map(|e| [e.edge_uuid.as_str()]).collect();
+    let filings: Vec<_> = parts.iter().flat_map(|p| &p.filings).collect();
+    let filing_keys: Vec<[&str; 3]> = filings
         .iter()
-        .filter_map(|r| Some((r.document_uuid.as_deref()?, r.uuid.as_str())))
+        .map(|f| [&*f.document_uuid, &*f.node_uuid, &*f.under_uuid])
         .collect();
-    let gone: Vec<String> = match write_lock.store() {
-        Store::Render => DELETE_DROPPED_ROWS,
-        Store::Index => DELETE_DROPPED_ROWS_BUT_PROBLEMS_FILED_HERE,
+    let images: Vec<ImageOf<'_>> = parts
+        .iter()
+        .flat_map(|p| {
+            let document = p.document_uuid().unwrap_or_default();
+            let source = p.row.source_id.as_deref().unwrap_or_default();
+            p.images.iter().map(move |i| (document, source, i))
+        })
+        .collect();
+    let image_keys: Vec<[&str; 3]> = images
+        .iter()
+        .map(|(document, _, i)| [*document, &*i.row_uuid, &*i.blake3])
+        .collect();
+
+    if !gone.is_empty() {
+        let gone: Vec<String> = DELETE_ROWS
+            .query_scalar()
+            .bind(serde_json::to_string(gone)?)
+            .fetch_all(&mut *conn)
+            .await
+            .context("delete the rows of nodes gone")?;
+        lock.note_gone(gone);
     }
-    .query_scalar()
-    .bind(serde_json::to_string(&held)?)
-    .fetch_all(&mut *conn)
-    .await
-    .context("delete the rows these documents no longer have")?;
-    write_lock.note_gone(gone);
-    // A uuid that was a node in no document and is now a document: the
-    // document's row takes the node's place.
-    let were_nodes: Vec<String> = super::DELETE_NODE_ROWS
-        .query_scalar()
-        .bind(documents)
+    let had = serde_json::to_string(places)?;
+    for (sql, has) in [
+        (DELETE_EDGES, serde_json::to_string(&edge_keys)?),
+        (DELETE_FILINGS, serde_json::to_string(&filing_keys)?),
+        (DELETE_IMAGES, serde_json::to_string(&image_keys)?),
+    ] {
+        sql.query()
+            .bind(&had)
+            .bind(&has)
+            .execute(&mut *conn)
+            .await
+            .with_context(|| format!("delete what these nodes no longer have: {sql}"))?;
+    }
+    write_datalib_nodes(conn, lock, rows).await?;
+    upsert_edges(conn, &edges).await?;
+    upsert_filings(conn, &filings).await?;
+    upsert_images(conn, &images).await?;
+    let touched: BTreeSet<&str> = held
+        .iter()
+        .filter_map(|h| h.document_uuid.as_deref())
+        .chain(parts.iter().filter_map(|p| p.document_uuid()))
+        .collect();
+    lock.note_documents(touched.into_iter().map(str::to_string));
+
+    let facts = || {
+        parts
+            .iter()
+            .filter_map(|p| Some((p.uuid(), p.document.as_ref()?)))
+    };
+    let documents: BTreeSet<&str> = held
+        .iter()
+        .filter(|h| h.is_document)
+        .map(|h| h.uuid.as_str())
+        .chain(facts().map(|(uuid, _)| uuid))
+        .collect();
+    if documents.is_empty() {
+        return Ok(());
+    }
+    let documents = serde_json::to_string(&documents)?;
+    let cards: Vec<_> = facts()
+        .filter_map(|(uuid, f)| Some((uuid, f.contact.as_deref()?)))
+        .collect();
+    replace_contacts(conn, lock.store(), &documents, &cards).await?;
+    DELETE_PHOTOS
+        .query()
+        .bind(&documents)
+        .execute(&mut *conn)
+        .await
+        .context("delete the photos these documents had")?;
+    let photos: Vec<_> = facts()
+        .flat_map(|(uuid, f)| f.photos.iter().map(move |p| (uuid, p)))
+        .collect();
+    insert_photos(conn, &photos).await
+}
+
+/// Write `parts` in the index, over what it holds of those nodes, and take
+/// away `gone`. How many of `gone` were documents, or nodes in none.
+pub(super) async fn put_in_index(
+    conn: &mut SqliteConnection,
+    lock: &WriteLock,
+    parts: &[Checked],
+    gone: &[String],
+) -> Result<usize> {
+    if parts.is_empty() && gone.is_empty() {
+        return Ok(0);
+    }
+    each_named_once(parts, gone)?;
+    let uuids: Vec<&str> = parts
+        .iter()
+        .map(|p| p.uuid())
+        .chain(gone.iter().map(String::as_str))
+        .collect();
+    let held: Vec<HeldNode> = HELD
+        .query_as()
+        .bind(serde_json::to_string(&uuids)?)
         .fetch_all(&mut *conn)
         .await
-        .context("delete the rows of nodes these documents take the place of")?;
-    write_lock.note_gone(were_nodes);
-    write_datalib_nodes(conn, write_lock, &rows).await
+        .context("read the nodes held")?;
+    let rows: Vec<DatalibNode> = parts
+        .iter()
+        .map(|p| super::nodes::under_its_source(p.row.clone()))
+        .collect();
+    let write = Write {
+        rows: &rows,
+        parts,
+        gone,
+        places: &places_of(&held),
+        held: &held,
+    };
+    write_nodes(conn, lock, write).await?;
+    lock.note_written(parts.iter().map(|p| p.owner()));
+    let gone: HashSet<&str> = gone.iter().map(String::as_str).collect();
+    let owners = held.iter().filter(|h| h.owner() == h.uuid);
+    Ok(owners.filter(|h| gone.contains(h.uuid.as_str())).count())
 }
 
-/// Writes `rows`, each where it differs from what the store holds, and
-/// decides a uuid another document holds by who wrote that document (see
-/// [`put_datalib_nodes`]). The uuids in `rows` are distinct.
-pub(super) async fn write_datalib_nodes(
+/// The nodes in the documents `?`, and those of them that are in none, but
+/// for the problems the index filed there: no render store knows of those.
+pub(super) const HELD_IN: Sql = sql!(
+    "etl.render.grid.list_nodes_in",
+    "SELECT uuid FROM datalib_nodes INDEXED BY nodes_by_document \
+      WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
+        AND uuid NOT IN (SELECT uuid FROM problems_filed_here) \
+     UNION ALL \
+     SELECT uuid FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
+      WHERE uuid IN (SELECT value FROM json_each(?1)) AND document_uuid IS NULL"
+);
+
+/// The nodes the index holds that are, or are in, `owners`, documents and
+/// nodes in none.
+pub(super) async fn held_in(conn: &mut SqliteConnection, owners: &[String]) -> Result<Vec<String>> {
+    HELD_IN
+        .query_scalar()
+        .bind(serde_json::to_string(owners)?)
+        .fetch_all(conn)
+        .await
+        .context("list what the index holds of these documents")
+}
+
+/// Write `page` in the index, each of it in place of all the index held
+/// under its uuid and in it. One named twice ends as its last.
+pub(super) async fn replace_in_index(lock: &WriteLock, page: Vec<Emitted>) -> Result<()> {
+    let page = page
+        .into_iter()
+        .map(Whole::try_from)
+        .collect::<Result<Vec<_>>>()?;
+    for run in super::runs_named_once(&page, |w| w.uuid.as_str()) {
+        let owners: Vec<String> = run.iter().map(|w| w.uuid.clone()).collect();
+        let mut guard = lock.acquire().await?;
+        let mut gone = held_in(guard.conn(), &owners).await?;
+        let parts: Vec<Checked> = run.iter().flat_map(|w| w.parts.iter().cloned()).collect();
+        let handed: HashSet<&str> = parts.iter().map(|p| p.uuid()).collect();
+        gone.retain(|uuid| !handed.contains(uuid.as_str()));
+        put_in_index(guard.conn(), lock, &parts, &gone).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn remove_from_index(lock: &WriteLock, owners: &[String]) -> Result<()> {
+    let mut guard = lock.acquire().await?;
+    let gone = held_in(guard.conn(), owners).await?;
+    put_in_index(guard.conn(), lock, &[], &gone).await?;
+    Ok(())
+}
+
+/// Writes `rows`, each where it differs from what the store holds. The
+/// uuids in `rows` are distinct.
+pub(crate) async fn write_datalib_nodes(
     conn: &mut SqliteConnection,
     write_lock: &WriteLock,
     rows: &[DatalibNode],
 ) -> Result<()> {
-    let written: HashSet<String> = values(
+    let written = values(
         conn,
         sql_id!("etl.render.grid.upsert_datalib_nodes"),
-        &UPSERT_HEAD,
+        &UPSERT.0,
         DatalibNode::TYPED_COLUMNS.len() + 1,
-        &UPSERT_TAIL,
+        &UPSERT.1,
         rows,
         |q, r| r.bind_into(q),
     )
     .await
-    .context("write nodes")?
-    .iter()
-    .map(|r| r.try_get::<String, _>(0))
-    .collect::<Result<_, _>>()?;
-    let unwritten: Vec<&DatalibNode> = rows.iter().filter(|r| !written.contains(&r.uuid)).collect();
-    write_lock.note_changed(written);
-    if unwritten.is_empty() {
-        return Ok(());
-    }
-
-    // Nothing written: the row is here unchanged, or another document
-    // holds its uuid. Only the second is read back.
-    let asked: Vec<(&str, Option<&str>)> = unwritten
-        .iter()
-        .map(|r| (r.uuid.as_str(), r.document_uuid.as_deref()))
-        .collect();
-    let owners: HashMap<String, (String, String)> = sql!(
-        "etl.render.grid.find_datalib_nodes_held_elsewhere",
-        "SELECT n.uuid, n.provider, IFNULL(n.document_uuid, '') \
-           FROM json_each(?) j \
-           JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
-             ON n.uuid = j.value ->> 0 \
-          WHERE n.document_uuid IS NOT j.value ->> 1"
-    )
-    .query_as::<(String, String, String)>()
-    .bind(serde_json::to_string(&asked)?)
-    .fetch_all(&mut *conn)
-    .await
-    .context("find who holds the rows not written")?
-    .into_iter()
-    .map(|(uuid, provider, md)| (uuid, (provider, md)))
-    .collect();
-    let mut moved: Vec<&DatalibNode> = Vec::new();
-    for row in unwritten {
-        let incoming = row.document_uuid.as_deref().unwrap_or("");
-        let Some((provider, md)) = owners.get(&row.uuid) else {
-            continue;
-        };
-        if md.is_empty() || incoming.is_empty() {
-            let document = if md.is_empty() { incoming } else { md.as_str() };
-            bail!(
-                "datalib_node {} is document {document}'s row and a node emitted on its \
-                 own; a node is a row of one document, or of none",
-                row.uuid,
-            );
-        }
-        if *provider != row.provider || write_lock.written_this_run(md) {
-            bail!(
-                "insert datalib_node {}: an existing {provider} row already holds that \
-                 uuid (markdown {md}, written this run); the incoming row is a {} \
-                 from markdown {}",
-                row.uuid,
-                row.provider,
-                row.document_uuid.as_deref().unwrap_or("<none>"),
-            );
-        }
-        tracing::info!(uuid = %row.uuid, from = %md, to = incoming, "datalib_node moved to another document");
-        moved.push(row);
-    }
-    if moved.is_empty() {
-        return Ok(());
-    }
-    let moved_uuids: Vec<String> = moved.iter().map(|r| r.uuid.clone()).collect();
-    write_lock.note_documents(
-        moved
-            .iter()
-            .filter_map(|r| owners.get(&r.uuid).map(|(_, md)| md.clone())),
-    );
-    sql!(
-        "etl.render.grid.delete_moved_datalib_nodes",
-        "DELETE FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
-    )
-    .query()
-    .bind(serde_json::to_string(&moved_uuids)?)
-    .execute(&mut *conn)
-    .await
-    .context("release the moved nodes")?;
-    values(
-        conn,
-        sql_id!("etl.render.grid.insert_moved_datalib_nodes"),
-        &UPSERT_HEAD,
-        DatalibNode::TYPED_COLUMNS.len() + 1,
-        "",
-        &moved,
-        |q, r| r.bind_into(q),
-    )
-    .await
-    .context("insert the moved nodes")?;
-    write_lock.note_gone(moved_uuids);
+    .context("write nodes")?;
+    let written = written.iter().map(|r| r.try_get::<String, _>(0));
+    write_lock.note_changed(written.collect::<Result<Vec<_>, _>>()?);
     Ok(())
 }
 
@@ -395,11 +409,7 @@ pub(super) async fn write_datalib_nodes(
 /// tail)`. A row whose `key` the table already holds is rewritten only
 /// where it differs, so a row kept as it was costs no write; a table whose
 /// columns are all its key keeps the row it holds.
-pub(crate) fn upsert_where_differs(
-    table: &str,
-    key: &[&str],
-    columns: &[&str],
-) -> (String, String) {
+pub fn upsert_where_differs(table: &str, key: &[&str], columns: &[&str]) -> (String, String) {
     let head = format!("INSERT INTO {table} ({})", columns.join(", "));
     let rest: Vec<&str> = columns
         .iter()
@@ -422,76 +432,19 @@ pub(crate) fn upsert_where_differs(
     (head, tail)
 }
 
-fn column_names() -> Vec<&'static str> {
-    let mut columns = vec![DatalibNode::ID_COLUMN];
-    columns.extend(DatalibNode::TYPED_COLUMNS);
-    columns
-}
-
-/// The insert every store writes `datalib_nodes` with, every column named.
-static UPSERT_HEAD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    format!(
-        "INSERT INTO {} ({})",
-        DatalibNode::TABLE,
-        column_names().join(", ")
-    )
-});
-
-/// On a uuid its own document already holds, rewrite the row only where it
-/// differs: an unchanged row then costs no index write and, in the grid
-/// index, no new search terms. What it returns is what changed.
-static UPSERT_TAIL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let names = column_names();
-    let columns = &names[1..];
-    let list = |prefix: &str| -> String {
-        columns
-            .iter()
-            .map(|c| format!("{prefix}{c}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let set: Vec<String> = columns
-        .iter()
-        .map(|c| format!("{c} = excluded.{c}"))
+/// What every store writes `datalib_nodes` with. What it returns is what
+/// changed: in the grid index an unchanged row costs no new search terms.
+static UPSERT: std::sync::LazyLock<(String, String)> = std::sync::LazyLock::new(|| {
+    let id = DatalibNode::ID_COLUMN;
+    let columns: Vec<&str> = [id]
+        .into_iter()
+        .chain(DatalibNode::TYPED_COLUMNS.iter().copied())
         .collect();
-    format!(
-        "ON CONFLICT ({id}) DO UPDATE SET {} \
-         WHERE {table}.document_uuid IS excluded.document_uuid AND ({}) IS NOT ({}) \
-         RETURNING {id}",
-        set.join(", "),
-        list(&format!("{}.", DatalibNode::TABLE)),
-        list("excluded."),
-        id = DatalibNode::ID_COLUMN,
-        table = DatalibNode::TABLE,
-    )
+    let (head, tail) = upsert_where_differs(DatalibNode::TABLE, &[id], &columns);
+    (head, format!("{tail} RETURNING {id}"))
 });
 
-/// Each document owns the edges whose `src_document_uuid` it is, so a
-/// re-render replaces its outgoing set: the edges it no longer has go, and
-/// the rest are written where they differ. Incoming edges belong to the
-/// other document and stay.
-async fn put_edges(
-    conn: &mut SqliteConnection,
-    kept: &[&RenderedDocument],
-    documents: &str,
-) -> Result<()> {
-    let edges: Vec<_> = kept.iter().flat_map(|md| &md.edges).collect();
-    let keys: Vec<&str> = edges.iter().map(|e| e.edge_uuid.as_str()).collect();
-    if let Some(twice) = first_repeated(&keys) {
-        bail!("edge {twice} was emitted twice in one page");
-    }
-    sql!(
-        "etl.render.grid.delete_edges_gone",
-        "DELETE FROM edges INDEXED BY edges_by_src_document \
-         WHERE src_document_uuid IN (SELECT value FROM json_each(?1)) \
-           AND edge_uuid NOT IN (SELECT value FROM json_each(?2))"
-    )
-    .query()
-    .bind(documents)
-    .bind(serde_json::to_string(&keys)?)
-    .execute(&mut *conn)
-    .await
-    .context("delete the edges these documents no longer have")?;
+pub(crate) async fn upsert_edges(conn: &mut SqliteConnection, edges: &[&EdgeRow]) -> Result<()> {
     let (head, tail) = upsert_where_differs(
         "edges",
         &["edge_uuid"],
@@ -511,7 +464,7 @@ async fn put_edges(
         &head,
         7,
         &tail,
-        &edges,
+        edges,
         |q, e| {
             q.bind(&e.edge_uuid)
                 .bind(&e.src_document_uuid)
@@ -527,35 +480,10 @@ async fn put_edges(
     Ok(())
 }
 
-async fn put_filings(
+pub(crate) async fn upsert_filings(
     conn: &mut SqliteConnection,
-    kept: &[&RenderedDocument],
-    documents: &str,
+    filings: &[&FilingRow],
 ) -> Result<()> {
-    let filings: Vec<_> = kept.iter().flat_map(|md| &md.filings).collect();
-    let keys: Vec<(&str, &str, &str)> = filings
-        .iter()
-        .map(|f| {
-            (
-                f.document_uuid.as_str(),
-                f.node_uuid.as_str(),
-                f.under_uuid.as_str(),
-            )
-        })
-        .collect();
-    sql!(
-        "etl.render.grid.delete_filings_gone",
-        "DELETE FROM node_filings \
-         WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
-           AND (document_uuid, node_uuid, under_uuid) NOT IN \
-               (SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?2))"
-    )
-    .query()
-    .bind(documents)
-    .bind(serde_json::to_string(&keys)?)
-    .execute(&mut *conn)
-    .await
-    .context("delete the filings these documents no longer have")?;
     let columns = ["document_uuid", "node_uuid", "under_uuid"];
     let (head, tail) = upsert_where_differs("node_filings", &columns, &columns);
     values(
@@ -564,7 +492,7 @@ async fn put_filings(
         &head,
         3,
         &tail,
-        &filings,
+        filings,
         |q, f| {
             q.bind(&f.document_uuid)
                 .bind(&f.node_uuid)
@@ -576,31 +504,24 @@ async fn put_filings(
     Ok(())
 }
 
-/// The card each document is, in `contact_records`: a render store's row
-/// is keyed by its document, the grid index's has a `record_id` its
-/// handles and numbers name.
-async fn put_contacts(
-    conn: &mut SqliteConnection,
-    store: Store,
-    kept: &[&RenderedDocument],
-    documents: &str,
-) -> Result<()> {
-    let cards: Vec<(&str, &datalib_contact_schema::NormalizedContact)> = kept
-        .iter()
-        .filter_map(|md| Some((md.document_uuid.as_str(), md.contact.as_deref()?)))
-        .collect();
-    replace_contacts(conn, store, documents, &cards).await
-}
+const DELETE_CARDS: Sql = sql!(
+    "etl.render.store.delete_contacts_of_documents",
+    "DELETE FROM contact_records WHERE document_uuid IN (SELECT value FROM json_each(?))"
+);
 
 /// The cards of the documents in the JSON array `documents`, replaced by
 /// `cards`, `(document_uuid, contact)`.
-pub(super) async fn replace_contacts(
+pub(crate) async fn replace_contacts(
     conn: &mut SqliteConnection,
     store: Store,
     documents: &str,
     cards: &[(&str, &datalib_contact_schema::NormalizedContact)],
 ) -> Result<()> {
-    for sql in store.delete_contacts() {
+    let delete = match store {
+        Store::Index => contact_records::DELETE_OF_DOCUMENTS,
+        Store::Render => &[DELETE_CARDS],
+    };
+    for sql in delete {
         sql.query()
             .bind(documents)
             .execute(&mut *conn)
@@ -648,23 +569,13 @@ async fn put_render_contact_records(
     Ok(())
 }
 
-async fn put_photos(
+/// `photos`, each with the document it is of.
+pub(crate) async fn insert_photos(
     conn: &mut SqliteConnection,
-    kept: &[&RenderedDocument],
-    documents: &str,
+    photos: &[(&str, &NormalizedPhoto)],
 ) -> Result<()> {
-    sql!(
-        "etl.render.grid.delete_photos_of_page",
-        "DELETE FROM source_photos WHERE document_uuid IN (SELECT value FROM json_each(?))"
-    )
-    .query()
-    .bind(documents)
-    .execute(&mut *conn)
-    .await
-    .context("delete prior source photos")?;
-    let photos = kept
+    let photos = photos
         .iter()
-        .flat_map(|md| md.photos.iter().map(|p| (md.document_uuid.as_str(), p)))
         .map(|(md, p)| {
             let json = serde_json::to_string(p).context("serialize a source photo")?;
             Ok((md, p, json))
@@ -677,45 +588,20 @@ async fn put_photos(
         4,
         "",
         &photos,
-        |q, (md, p, json)| q.bind(*md).bind(&p.uuid).bind(&p.source_id).bind(json),
+        |q, (md, p, json)| q.bind(**md).bind(&p.uuid).bind(&p.source_id).bind(json),
     )
     .await
     .context("insert source photos")?;
     Ok(())
 }
 
-async fn put_images(
+/// An image, with its document and that document's source.
+pub(crate) type ImageOf<'a> = (&'a str, &'a str, &'a RowImage);
+
+pub(crate) async fn upsert_images(
     conn: &mut SqliteConnection,
-    kept: &[&RenderedDocument],
-    documents: &str,
+    images: &[ImageOf<'_>],
 ) -> Result<()> {
-    let images: Vec<(&RenderedDocument, &RowImage)> = kept
-        .iter()
-        .flat_map(|md| md.images.iter().map(move |i| (*md, i)))
-        .collect();
-    let keys: Vec<(&str, &str, &str)> = images
-        .iter()
-        .map(|(md, i)| {
-            (
-                md.document_uuid.as_str(),
-                i.row_uuid.as_str(),
-                i.blake3.as_str(),
-            )
-        })
-        .collect();
-    sql!(
-        "etl.render.grid.delete_row_images_gone",
-        "DELETE FROM row_images \
-         WHERE document_uuid IN (SELECT value FROM json_each(?1)) \
-           AND (document_uuid, row_uuid, blake3) NOT IN \
-               (SELECT value ->> 0, value ->> 1, value ->> 2 FROM json_each(?2))"
-    )
-    .query()
-    .bind(documents)
-    .bind(serde_json::to_string(&keys)?)
-    .execute(&mut *conn)
-    .await
-    .context("delete the row images these documents no longer have")?;
     let (head, tail) = upsert_where_differs(
         "row_images",
         &["document_uuid", "row_uuid", "blake3"],
@@ -735,12 +621,12 @@ async fn put_images(
         &head,
         7,
         &tail,
-        &images,
-        |q, (md, i)| {
-            q.bind(&md.document_uuid)
+        images,
+        |q, (document, source_id, i)| {
+            q.bind(*document)
                 .bind(&i.row_uuid)
                 .bind(&i.blake3)
-                .bind(&md.source_id)
+                .bind(*source_id)
                 .bind(&i.blob_step)
                 .bind(i.part_of.as_ref().map(|p| p.edge.as_str()))
                 .bind(i.part_of.as_ref().map(|p| p.message.as_str()))
@@ -749,44 +635,6 @@ async fn put_images(
     .await
     .context("write row images")?;
     Ok(())
-}
-
-/// Each document's `node_renders` row, in a render store; the index keeps
-/// a document as its rows alone. What the grid shows of a document is on
-/// its document row, which [`check`] made sure it has.
-async fn put_documents(
-    conn: &mut SqliteConnection,
-    store: Store,
-    kept: &[&RenderedDocument],
-    documents: &str,
-) -> Result<()> {
-    if store == Store::Index {
-        return Ok(());
-    }
-    for sql in store.delete_node_owners() {
-        sql.query()
-            .bind(documents)
-            .execute(&mut *conn)
-            .await
-            .context("delete what the render knew of these documents")?;
-    }
-    let rows = kept
-        .iter()
-        .map(|md| RenderedNodeRow {
-            uuid: md.document_uuid.clone(),
-            renderer_version: Some(format!("{RENDERER_VERSION}.{}", md.render_version)),
-            render_unit_key: md.render_unit_key.clone(),
-            text_hash_blake3: md.text_hash_blake3.clone().or_else(|| {
-                Some(crate::section::text_hash_blake3(
-                    md.heading.as_deref(),
-                    &md.sections,
-                ))
-            }),
-            front: (!md.front.is_empty()).then(|| md.front.to_json()),
-            heading: md.heading.clone(),
-        })
-        .collect::<Vec<_>>();
-    insert_node_renders(conn, &rows).await
 }
 
 pub(crate) const PROBLEM_NODES_OF_SCOPES: Sql = sql!(
@@ -919,14 +767,41 @@ pub(super) async fn insert_problem_nodes(
     Ok(())
 }
 
+/// `rows`, each where it is not what the store holds.
+pub(crate) async fn upsert_node_renders(
+    conn: &mut SqliteConnection,
+    rows: &[RenderedNodeRow],
+) -> Result<()> {
+    let columns = [
+        "uuid",
+        "renderer_version",
+        "render_unit_key",
+        "text_hash_blake3",
+        "front",
+        "heading",
+    ];
+    let (head, tail) = upsert_where_differs("node_renders", &["uuid"], &columns);
+    write_node_renders(conn, &head, &tail, rows).await
+}
+
 async fn insert_node_renders(conn: &mut SqliteConnection, rows: &[RenderedNodeRow]) -> Result<()> {
+    let head = "INSERT INTO node_renders \
+         (uuid, renderer_version, render_unit_key, text_hash_blake3, front, heading)";
+    write_node_renders(conn, head, "", rows).await
+}
+
+async fn write_node_renders(
+    conn: &mut SqliteConnection,
+    head: &str,
+    tail: &str,
+    rows: &[RenderedNodeRow],
+) -> Result<()> {
     values(
         conn,
         sql_id!("etl.render.grid.insert_node_renders"),
-        "INSERT INTO node_renders \
-         (uuid, renderer_version, render_unit_key, text_hash_blake3, front, heading)",
+        head,
         6,
-        "",
+        tail,
         rows,
         |q, r| {
             q.bind(&r.uuid)

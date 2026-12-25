@@ -183,11 +183,8 @@ export default function photos(appletId, uuid) {
       }
       if (p.albums.length) row("Albums", ...p.albums.map((a) => chip(a, `collection:${quoted(a)}`)));
       const places = [p.place.location, p.place.city, p.place.state, p.place.country].filter(Boolean);
-      if (places.length) row("Place", ...places.map((n) => chip(n, `place:${quoted(n)}`)));
-      if (p.h3.length) {
-        const city = p.h3.find((c) => c.resolution === 6) || p.h3[0];
-        row("Nearby", chip(`photos in this area`, `near:${city.cell}`));
-      }
+      if (places.length) row("Place", places.join(", "));
+      if (p.geo) row("Nearby", chip(`photos within 5 km`, `near:${p.geo.latitude},${p.geo.longitude},5km`));
       const exposure = [
         p.exposure.shutter_seconds && (p.exposure.shutter_seconds < 1 ? `1/${Math.round(1 / p.exposure.shutter_seconds)} s` : `${p.exposure.shutter_seconds} s`),
         p.exposure.aperture && `ƒ/${p.exposure.aperture}`,

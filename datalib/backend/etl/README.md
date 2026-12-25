@@ -111,7 +111,13 @@ Who writes the node depends on who found the problem:
 
 1. **A render** writes its own problems only as nodes: a row of
    `datalib_nodes` and one of `problem_nodes` beside it (severity, code,
-   step, sweep key). Its store has no other record of them.
+   step, sweep key). Its store has no other record of them. A problem
+   about a document is keyed by the document's uuid (`Scope::Markdown`),
+   which is what files it under the document's node and what the
+   document's next render clears it by. A walk that renders every
+   document then drops the render's problems it did not find again,
+   but for those of a document whose last render stands
+   (`IndexedMarkdownStore::drop_problems_not_found_again`).
 2. **A download** knows no node's uuid, so it writes a row of its raw
    store's `problems` table, and the source's render files a node for it.
 3. **Any other step** writes rows of the same table, in its own store or a
@@ -340,7 +346,7 @@ seconds and logs a warning; a second *live* writer in the same process
 is refused after the wait.
 
 `datalib-file-inventory` takes the lock through `RawDb::open`;
-`datalib-dirtree-diff` only reads, through `datalib_pin::open_reader`.
+`datalib-dirtree-diff` only reads, through `datalib_pin::open_reader_on_main`.
 The `datalib-doltlite` shell takes no lock of ours, so run it
 `-readonly` against a store a sync may be writing. Doltlite's own
 `.<name>.doltlite_db-lock` is another file.

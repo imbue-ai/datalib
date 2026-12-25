@@ -22,7 +22,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).absolute().parent
@@ -31,7 +30,6 @@ sys.path.insert(0, str(HERE.parents[1] / "tests" / "fixtures"))
 import curate
 import make_inputs
 from library_builder import (
-    ZIP_EPOCH,
     Source,
     config_texts,
     curated_applets,
@@ -107,6 +105,10 @@ command = "datalib-applet photos"
 network = "any"
 """
 
+# Search finds someone a record names by handle alone under the name of the
+# contact they are linked to. No source here names anyone so today.
+INDEX_PARAMS = {"resolve_names": "contact"}
+
 # What the build leaves under the root that a library has no use for.
 BUILD_ONLY = (
     "bindir",
@@ -132,17 +134,16 @@ def sources(
     novel = stage(workspace, "novel", paths["novel"])
     making_of = stage(workspace, "making_of", paths["pictures"])
     places = stage(workspace, "places", paths["places"])
-    # A note's date is its file's. The novel's carry the oldest a zip can
-    # hold; the note on the pictures, when the last of them was drawn. The
-    # zip gives every file ZIP_EPOCH in the unzipping machine's zone, and a
-    # sync that finds a note's bytes unchanged keeps the date it stored.
-    epoch = datetime(*ZIP_EPOCH, tzinfo=UTC).timestamp()
+    # A note is modified when its file is. The note on the pictures last
+    # changed when the last of them was drawn, which its copy's file would
+    # otherwise put at this build. The novel's volumes are dated by the
+    # `published:` in their properties. The zip gives every file ZIP_EPOCH
+    # in the unzipping machine's zone, and a sync that finds a note's
+    # bytes unchanged keeps the date it stored.
     pictures_drawn = max(read_drawn().values(), default=None)
-    for folder, at in (
-        (novel, epoch),
-        (making_of, pictures_drawn.timestamp() if pictures_drawn else epoch),
-    ):
-        for note in (workspace / folder).rglob("*.md"):
+    if pictures_drawn:
+        at = pictures_drawn.timestamp()
+        for note in (workspace / making_of).rglob("*.md"):
             os.utime(note, (at, at))
     kept = {"common": {"download": False}}
 
@@ -308,8 +309,9 @@ def main(
                 workspace / "playback",
                 {**env, "DATALIB_DAG_DATA_ROOT": str(workspace)},
             )
-        dag_text, library_text = config_texts(
-            PROGRAM_AND_LOCKS, built, (), IMAGE_GROUPS
+        dag_text, _ = config_texts(PROGRAM_AND_LOCKS, built, (), IMAGE_GROUPS)
+        by_contact_text, library_text = config_texts(
+            PROGRAM_AND_LOCKS, built, (), IMAGE_GROUPS, INDEX_PARAMS
         )
         driver = CliDriver(
             Path(dag_bin), workspace, step_bindir(workspace, Path(step_bin)), now, env
@@ -328,6 +330,9 @@ def main(
         serve_and_curate(
             workspace, work / "applets", applet_bin, lambda a: curate.curate(a, story)
         )
+        # The index again, now that there are contacts to name people by.
+        driver.build_config([by_contact_text])
+        driver.sync()
 
         for rel in BUILD_ONLY:
             path = workspace / rel

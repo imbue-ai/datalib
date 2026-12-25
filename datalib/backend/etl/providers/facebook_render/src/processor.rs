@@ -1,6 +1,7 @@
 //! The render step for the `facebook` source: one read of the raw store,
 //! then six feeds — posts, albums, comments, reactions, Messenger,
-//! friends — each rendered through the shared chat or contact renderer.
+//! friends — each rendered through the shared chat or contact renderer,
+//! and a page for each file no feed draws (`pages.rs`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -25,6 +26,7 @@ use datalib_etl_facebook::ingest::schema_raw::{
 };
 use datalib_etl_facebook::ingest::{db_path_for, RawDb};
 use datalib_etl_facebook_config::FacebookRenderConfig;
+use datalib_etl_files::file_checkpoint::INGESTED_FILES_TABLE;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::inputs::{changed_rows, Input, RawRange, RenderUnit, RenderUnits};
 use datalib_etl_render::not_read::{self, tables_not_read, tables_not_read_row};
@@ -41,6 +43,7 @@ use crate::albums::{albums_profile, build_albums};
 use crate::common::{str_field, RENDER_VERSION};
 use crate::friends::{build_friends, friends_profile};
 use crate::messenger::{build_conversations, messenger_profile};
+use crate::pages::{self, PageFile};
 use crate::posts::{build_posts, posts_profile, PostRows};
 
 pub fn plan_render(
@@ -143,6 +146,8 @@ pub struct Outcome {
     pub lists_people: bool,
     /// Every inbox a conversation is in and every group a post is in.
     pub places: Vec<DataNodeRow>,
+    /// Every folder of the export a page is in.
+    pub folders: Vec<DataNodeRow>,
 }
 
 /// The bundle key a chat's media is looked up under.
@@ -172,6 +177,9 @@ const ALL_TABLES: &[&str] = &[
     GROUPS_JOINED_TABLE,
 ];
 
+/// The feeds' tables that a page draws too: a feed reads them for a name.
+const READ_FOR_NAMES: &[&str] = &[PROFILE_TABLE, GROUPS_JOINED_TABLE];
+
 /// Everything one render run reads off the store, built and narrowed. Media
 /// bytes are not among it: render reads those a batch at a time.
 struct Loaded {
@@ -183,6 +191,10 @@ struct Loaded {
     friends: Vec<ContactDoc>,
     lists_people: bool,
     places: Vec<DataNodeRow>,
+    owner: Owner,
+    page_files: Vec<PageFile>,
+    /// The rows of each page to render, by table.
+    page_rows: HashMap<String, Vec<(String, Value)>>,
     render_units: RenderUnits,
     head: String,
 }
@@ -203,6 +215,9 @@ fn places(posts: &[NormalizedChat], conversations: &[NormalizedChat]) -> Vec<Dat
 /// The render unit the inboxes and groups are emitted under.
 const PLACES_RENDER_UNIT: &str = "inboxes and groups";
 
+/// The render unit the export's folders are emitted under.
+const FOLDERS_RENDER_UNIT: &str = "export folders";
+
 pub fn render_source(
     source: &Source<'_>,
     progress: &Progress,
@@ -220,9 +235,17 @@ pub fn render_source(
         return Ok(Outcome::default());
     };
     let rendered = block_on(load(&db, source))
-        .and_then(|loaded| render_loaded(&db, loaded, source, progress, on_doc))
-        .and_then(|outcome| {
-            let read: Vec<&str> = ALL_TABLES.iter().chain(READ_ALONGSIDE).copied().collect();
+        .and_then(|loaded| {
+            let paged: Vec<String> = loaded.page_files.iter().map(|f| f.table.clone()).collect();
+            Ok((paged, render_loaded(&db, loaded, source, progress, on_doc)?))
+        })
+        .and_then(|(paged, outcome)| {
+            let read: Vec<&str> = ALL_TABLES
+                .iter()
+                .chain(READ_ALONGSIDE)
+                .copied()
+                .chain(paged.iter().map(String::as_str))
+                .collect();
             let not_read = block_on(tables_not_read(db.pool(), &read))?;
             Ok(Outcome {
                 not_read,
@@ -236,14 +259,24 @@ pub fn render_source(
 async fn load(db: &RawDb, source: &Source<'_>) -> Result<Loaded> {
     let range = source.range;
     let pin = db.pin().expect("a reader is pinned at open").clone();
-    let mut tables: HashMap<&str, Vec<(String, Value)>> = HashMap::new();
-    for table in ALL_TABLES {
+    let drawn: Vec<&str> = ALL_TABLES
+        .iter()
+        .copied()
+        .filter(|t| !READ_FOR_NAMES.contains(t))
+        .collect();
+    let page_files = pages::page_files(db.pool(), &drawn).await?;
+    let mut names: Vec<&str> = ALL_TABLES.to_vec();
+    names.extend(page_files.iter().map(|f| f.table.as_str()));
+    names.sort();
+    names.dedup();
+    let mut tables: HashMap<String, Vec<(String, Value)>> = HashMap::new();
+    for table in &names {
         let rows = datalib_etl::doltlite_raw::load_payloads_with_id_if_present(db.pool(), table)
             .await
             .with_context(|| format!("load {table}"))?;
-        tables.insert(table, rows);
+        tables.insert(table.to_string(), rows);
     }
-    let changed = changed_rows(db.pool(), range, &pin, ALL_TABLES).await?;
+    let changed = changed_rows(db.pool(), range, &pin, &names).await?;
     let rows = |t: &str| tables.get(t).map(Vec::as_slice).unwrap_or(&[]);
 
     let owner = Owner::from_profile(source.name, rows(PROFILE_TABLE));
@@ -303,6 +336,17 @@ async fn load(db: &RawDb, source: &Source<'_>) -> Result<Loaded> {
         render_units.extend(narrow_chats(chats, changed.as_ref(), range, &[]));
     }
     render_units.extend(narrow_contacts(&mut friends, changed.as_ref(), range));
+    let page_units: RenderUnits = pages::Unread::of(&page_files, &tables)
+        .iter()
+        .map(|p| p.unit(&owner))
+        .collect();
+    let (wanted, emptied) = narrow_units(&page_units, changed.as_ref(), range);
+    render_units.extend(emptied);
+    let page_rows = page_files
+        .iter()
+        .filter(|f| wanted.as_ref().is_none_or(|w| w.contains(&f.unit_key())))
+        .filter_map(|f| Some((f.table.clone(), tables.get(&f.table)?.clone())))
+        .collect();
     Ok(Loaded {
         posts,
         albums,
@@ -312,6 +356,9 @@ async fn load(db: &RawDb, source: &Source<'_>) -> Result<Loaded> {
         friends,
         lists_people,
         places,
+        owner,
+        page_files,
+        page_rows,
         render_units,
         head: pin.commit().to_string(),
     })
@@ -330,6 +377,7 @@ fn render_loaded(
         not_read: Vec::new(),
         lists_people: loaded.lists_people,
         places: loaded.places,
+        folders: pages::folders(source.name, &loaded.page_files),
     };
     let projection = |_: &NormalizedChat| MEDIA_PROJECTION;
     let blobs = ChatBlobs::new(db.pool(), db.cas(), &projection);
@@ -362,6 +410,15 @@ fn render_loaded(
     )
     .context("render friends")?;
     outcome.render_units.extend(s.render_units);
+
+    let unread = pages::Unread::of(&loaded.page_files, &loaded.page_rows);
+    let media = pages::Media {
+        step: &blob_step,
+        held: block_on(pages::held_media(db.pool(), &unread))?,
+    };
+    for document in pages::documents(&loaded.owner, &unread, &media, &mut outcome.render_units) {
+        on_doc(document)?;
+    }
     Ok(outcome)
 }
 
@@ -415,6 +472,21 @@ fn narrow_contacts(
         contacts.retain(|c| render.contains(&c.doc_uuid));
     }
     empty_render_units(render)
+}
+
+/// The keys of the `units` this run has to render, every one of them for
+/// `None`, and each named with nothing first, as `narrow_chats` does.
+fn narrow_units(
+    units: &[RenderUnit],
+    changed: Option<&HashMap<String, HashSet<String>>>,
+    range: RawRange<'_>,
+) -> (Option<HashSet<String>>, RenderUnits) {
+    let forward = changed.map(|changed| {
+        let changed = units.iter().filter(|u| touched(&u.inputs, changed));
+        changed.map(|u| u.key.clone()).collect::<HashSet<String>>()
+    });
+    let render = range.narrow(forward.as_ref());
+    (render.clone(), empty_render_units(render))
 }
 
 fn touched(inputs: &[Input], changed: &HashMap<String, HashSet<String>>) -> bool {
@@ -502,6 +574,16 @@ impl SourceRender for FacebookRender {
                 render_version: RENDER_VERSION,
             },
             || Ok(outcome.places.clone()),
+        )?;
+        ctx.emit_containers(
+            &Containers {
+                render_unit_key: FOLDERS_RENDER_UNIT,
+                reads: &[INGESTED_FILES_TABLE],
+                provider: Provider::Facebook,
+                source_label: crate::common::SOURCE_LABEL,
+                render_version: RENDER_VERSION,
+            },
+            || Ok(outcome.folders.clone()),
         )?;
         // Every render unit looked at, named first with nothing and then, for
         // the rendered ones, with what they read — in that order, so a

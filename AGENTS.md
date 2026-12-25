@@ -174,6 +174,24 @@ Columns, and how to add one:
   under it. Then how search finds it.
 - **"Grid" is the table a search draws**, or the widget.
 
+### Build each node on its own
+
+**A message, an email or an event is built alone. Never load the rest of
+its chat, thread or calendar to build it.** A new message in a chat of
+10,000 should cost what it costs in a chat of ten. Work is still batched:
+a batch is nodes from many documents, not one document's nodes.
+
+- **What a document adds up to** (its first and last date, how many
+  messages, who took part, how it starts) is one query the store answers,
+  `Reader::adds_up`.
+- **What one message needs of another** (the one a reply quotes) is a
+  lookup of that one row.
+
+[`etl/organize`](datalib/backend/etl/organize/README.md) takes only nodes,
+so a source on it can't do otherwise. Discord and Calendar are on it. The
+sources that still hand over a whole `RenderedDocument` are waiting to be
+moved: don't copy them, and don't add another.
+
 ## Rendered markdown is never parsed back
 
 A document's markdown is for reading. The backend serves it verbatim;

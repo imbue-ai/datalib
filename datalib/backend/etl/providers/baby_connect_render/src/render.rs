@@ -216,7 +216,6 @@ pub fn build(
     rows.splice(0..0, doc_row);
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: id.uuid.clone(),
         source_id: source_id.to_string(),
         render_unit_key: Some(kid.to_string()),

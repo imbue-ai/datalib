@@ -3,12 +3,13 @@
 //! record points at goes into the CAS. The HTML flavour of the export is
 //! not read — ask Facebook for JSON.
 
+pub mod albums;
 pub mod messenger;
 mod migrate;
 pub mod mojibake;
 pub mod schema_raw;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -29,15 +30,16 @@ use datalib_etl_macros::RawStoreHandle;
 use datalib_problems::Reason;
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::sqlite::SqlitePool;
 use uuid::Uuid;
 
 use datalib_sql::{sql, sql_id, Sql};
 use messenger::ThreadFile;
 use schema_raw::{
-    canonical_table, facebook_ns, store_ddl, MediaBlobRow, MESSENGER_MESSAGES_TABLE,
-    MESSENGER_THREADS_TABLE,
+    canonical_table, facebook_ns, store_ddl, MediaBlobRow, ALBUMS_TABLE, CHUNK_SCOPE,
+    EXPORT_FOLDERS, MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE, NEVER_BY_FBID,
+    REACTIONS_TABLE,
 };
 
 pub use datalib_etl::doltlite_raw::db_path_for;
@@ -168,6 +170,14 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
     let mut read: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
     let export = ExportFiles::walk(&opts.input_path)?;
     let mut problems = export.walk_problems();
+    let paths: Vec<String> = export
+        .files()
+        .iter()
+        .map(|path| relative(&opts.input_path, path))
+        .collect();
+    problems.extend(
+        unknown_layout(&paths).map(|found| RunProblem::listing("the export's layout", found)),
+    );
     // Chunks of one table share it (`album/0.json`, `album/1.json`), so a
     // chunk that would not read leaves the whole table unpruned: its rows
     // are not in this run's set, and absence from it means nothing.
@@ -403,7 +413,7 @@ async fn upsert_rows(
 
 /// The `ingested_files` scope naming the chunk files a table was read from.
 fn chunk_scope(table: &str) -> String {
-    format!("facebook/{table}")
+    format!("{CHUNK_SCOPE}{table}")
 }
 
 /// Every `uri` in every record, read off disk into the CAS once. A `uri`
@@ -532,6 +542,37 @@ fn looks_like_export_path(s: &str) -> bool {
     !s.is_empty() && !s.contains("://") && !s.starts_with('/') && !s.contains("..")
 }
 
+/// What a folder holds instead of an export in a layout this reads: none
+/// of its JSON files is in a folder a Facebook export has. `paths` are
+/// relative to the export folder. What was found comes first, because a
+/// problem's sample is cut at 80 characters.
+fn unknown_layout(paths: &[String]) -> Option<String> {
+    let is = |path: &str, ext: &str| path.to_ascii_lowercase().ends_with(ext);
+    let top = |path: &str| path.split('/').next().unwrap_or_default().to_string();
+    let json: Vec<&String> = paths.iter().filter(|p| is(p, ".json")).collect();
+    // Older exports keep Messenger's folder at the root.
+    let known = |p: &str| {
+        let top = top(p);
+        EXPORT_FOLDERS.contains(&top.as_str()) || (top == "messages" && ThreadFile::of(p).is_some())
+    };
+    if json.iter().any(|p| known(p)) {
+        return None;
+    }
+    if paths.is_empty() {
+        return Some("found no files in the export folder".to_string());
+    }
+    if json.is_empty() && paths.iter().any(|p| is(p, ".html")) {
+        return Some("found an HTML export; ask Facebook for the JSON format".to_string());
+    }
+    let tops: BTreeSet<String> = paths.iter().map(|p| top(p)).collect();
+    let tops: Vec<String> = tops.into_iter().take(5).collect();
+    Some(format!(
+        "found {}, not a Facebook JSON export: its folders are {}",
+        tops.join(", "),
+        EXPORT_FOLDERS.join(", ")
+    ))
+}
+
 /// The tables one export file's records land in.
 fn tables_of(rel: &str) -> Vec<String> {
     match ThreadFile::of(rel) {
@@ -600,29 +641,44 @@ fn split_records(v: Value) -> Vec<Value> {
     }
 }
 
-/// A record's row id: Facebook's own `fbid` when the record carries one,
-/// else a uuidv5 over the table and the record's canonical JSON. Most
-/// records — posts, comments, the profile — have no id of their own.
+/// A record's row id: its own key, else a hash of the record.
 fn row_id(table: &str, record: &Value) -> String {
-    if let Some(fbid) = record
-        .get("fbid")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        return fbid.to_string();
-    }
-    content_id(table, record)
+    own_key(table, record).unwrap_or_else(|| content_id(table, record))
 }
 
-/// One table's rows by id. Facebook's `fbid` is the key where a record
-/// has one, but an `fbid` is not always one record's alone: where it
-/// names two that differ, each is keyed by its content instead, so
-/// neither overwrites the other. The same record read twice is one row.
+/// What a record says it is, whatever else in it changes: when it was
+/// made, Facebook's `fbid`, or an album's key ([`NEVER_BY_FBID`] says
+/// which has which).
+fn own_key(table: &str, record: &Value) -> Option<String> {
+    if table == REACTIONS_TABLE {
+        return None;
+    }
+    if NEVER_BY_FBID.contains(&table) {
+        let at = record.get("timestamp").and_then(Value::as_i64);
+        let at = at.filter(|at| *at > 0)?;
+        return Some(hashed(table, &json!({ "timestamp": at })));
+    }
+    let fbid = record
+        .get("fbid")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    match fbid {
+        Some(fbid) => Some(fbid.to_string()),
+        None if table == ALBUMS_TABLE => albums::album_key(table, record),
+        None => None,
+    }
+}
+
+/// One table's rows by id. An own key is not always one record's alone (two
+/// comments made in one second, two albums of one name): where it names two
+/// that differ, each is keyed by its content instead, so neither overwrites
+/// the other. The same record read twice is one row.
 fn key_rows(table: &str, rows: Vec<(String, Value)>) -> BTreeMap<String, Value> {
-    let mut by_fbid: HashMap<String, HashSet<String>> = HashMap::new();
+    let is_own_key = |id: &str, record: &Value| own_key(table, record).as_deref() == Some(id);
+    let mut by_own_key: HashMap<String, HashSet<String>> = HashMap::new();
     for (id, record) in &rows {
-        if is_fbid_key(id, record) {
-            by_fbid
+        if is_own_key(id, record) {
+            by_own_key
                 .entry(id.clone())
                 .or_default()
                 .insert(record.to_string());
@@ -630,7 +686,8 @@ fn key_rows(table: &str, rows: Vec<(String, Value)>) -> BTreeMap<String, Value> 
     }
     rows.into_iter()
         .map(|(id, record)| {
-            let shared = is_fbid_key(&id, &record) && by_fbid.get(&id).is_some_and(|v| v.len() > 1);
+            let shared =
+                is_own_key(&id, &record) && by_own_key.get(&id).is_some_and(|v| v.len() > 1);
             let id = if shared {
                 content_id(table, &record)
             } else {
@@ -641,11 +698,24 @@ fn key_rows(table: &str, rows: Vec<(String, Value)>) -> BTreeMap<String, Value> 
         .collect()
 }
 
-fn is_fbid_key(id: &str, record: &Value) -> bool {
-    record.get("fbid").and_then(Value::as_str) == Some(id)
+/// The id Facebook ends a directory's name with, after the name of what
+/// it holds (`tenforward_1000000004`), or the whole name when that is the
+/// id alone.
+fn trailing_digits(dir: &str) -> Option<&str> {
+    dir.rsplit('_')
+        .next()
+        .filter(|tail| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn content_id(table: &str, record: &Value) -> String {
+    let mut record = record.clone();
+    if let (true, Some(fields)) = (NEVER_BY_FBID.contains(&table), record.as_object_mut()) {
+        fields.remove("fbid");
+    }
+    hashed(table, &record)
+}
+
+fn hashed(table: &str, record: &Value) -> String {
     let recipe = format!("{table}\u{0}{record}");
     Uuid::new_v5(&facebook_ns(), recipe.as_bytes())
         .as_hyphenated()
@@ -681,7 +751,7 @@ fn guess_content_type(uri: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use schema_raw::{COMMENTS_TABLE, POSTS_TABLE};
 
     #[test]
     fn splits_the_three_file_shapes() {
@@ -699,6 +769,23 @@ mod tests {
         assert_eq!(split_records(album.clone()), vec![album]);
         let profile = json!({"profile_v2": {"name": {"full_name": "x"}}});
         assert_eq!(split_records(profile.clone()), vec![profile]);
+    }
+
+    #[test]
+    fn a_folder_that_is_no_known_export_says_what_it_holds() {
+        let found = |paths: &[&str]| {
+            let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+            unknown_layout(&paths)
+        };
+        let known = "connections/friends/your_friends.json";
+        assert_eq!(found(&["start_here.html", known]), None);
+        assert_eq!(found(&["something_new/a.json", known]), None);
+        assert_eq!(found(&["messages/inbox/guinan_1/message_1.json"]), None);
+        let nested = found(&["facebook-picard/connections/friends/your_friends.json"]).unwrap();
+        assert!(nested.starts_with("found facebook-picard, not"), "{nested}");
+        let html = found(&["start_here.html", "connections/friends/your_friends.html"]).unwrap();
+        assert!(html.starts_with("found an HTML export"), "{html}");
+        assert!(found(&[]).unwrap().starts_with("found no files"));
     }
 
     #[test]
@@ -730,6 +817,59 @@ mod tests {
         assert_eq!(rows.get("8"), Some(&c), "a lone fbid is still the key");
         assert!(rows.values().any(|v| v == &a) && rows.values().any(|v| v == &b));
         assert!(!rows.contains_key("9"));
+    }
+
+    /// An edit, a field Facebook adds and the `fbid` it stopped writing
+    /// each used to make a post another post.
+    #[test]
+    fn a_post_is_keyed_by_when_it_was_made() {
+        let first = json!({"timestamp": 7, "fbid": "9", "data": [{"post": "Engage"}]});
+        let later = json!({"timestamp": 7, "data": [{"post": "Engage."}], "tags": []});
+        let id = row_id(POSTS_TABLE, &first);
+        assert_eq!(row_id(POSTS_TABLE, &later), id);
+        assert_ne!(row_id(COMMENTS_TABLE, &first), id);
+        assert_ne!(row_id(POSTS_TABLE, &json!({"timestamp": 8})), id);
+    }
+
+    /// Both records of a reaction are of one second, and either file may
+    /// fail to read, so neither's key may depend on the other.
+    #[test]
+    fn a_reaction_is_keyed_by_what_it_says_but_its_fbid() {
+        let like = json!({"timestamp": 7, "fbid": "9", "title": "Riker liked it."});
+        let later = json!({"timestamp": 7, "title": "Riker liked it."});
+        let id = row_id(REACTIONS_TABLE, &like);
+        assert_eq!(row_id(REACTIONS_TABLE, &later), id);
+        assert_ne!(row_id(REACTIONS_TABLE, &json!({"timestamp": 7})), id);
+    }
+
+    #[test]
+    fn two_comments_made_in_one_second_are_both_kept() {
+        let keyed = |fbid: Option<&str>| {
+            let rows = ["Aye", "Nay"].map(|said| {
+                let mut c = json!({"timestamp": 7, "data": [{"comment": {"comment": said}}]});
+                if let Some(fbid) = fbid {
+                    c["fbid"] = fbid.into();
+                }
+                (row_id(COMMENTS_TABLE, &c), c)
+            });
+            assert_eq!(rows[0].0, rows[1].0);
+            let ids = key_rows(COMMENTS_TABLE, rows.to_vec()).into_keys();
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(keyed(None).len(), 2);
+        assert_eq!(keyed(Some("9")), keyed(None), "an older export's `fbid`");
+    }
+
+    /// Two albums of one name, neither with a photo to tell it by.
+    #[test]
+    fn two_empty_albums_of_one_name_are_both_kept() {
+        let rows = [
+            json!({"name": "Risa", "description": "a"}),
+            json!({"name": "Risa"}),
+        ]
+        .map(|album| (row_id(ALBUMS_TABLE, &album), album));
+        assert_eq!(rows[0].0, rows[1].0);
+        assert_eq!(key_rows(ALBUMS_TABLE, rows.to_vec()).len(), 2);
     }
 
     #[test]

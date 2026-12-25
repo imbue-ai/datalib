@@ -90,9 +90,10 @@ fn log_setup(setup: &LatchkeySetup) {
 /// Says at launch what the log cannot otherwise show: `/api/latchkey` and
 /// a step's `latchkey curl` go wherever these point.
 pub fn log_latchkey_setup() {
-    log_setup(&latchkey_setup(plugins::latchkey_dir(), |name| {
-        std::env::var_os(name)
-    }));
+    log_setup(&latchkey_setup(
+        datalib_runtime::cache::latchkey_dir(),
+        |name| std::env::var_os(name),
+    ));
 }
 
 /// The request's own line is `debug` and says only the time.
@@ -309,7 +310,7 @@ fn plugin_service_info(service: &str, gateway: Option<&str>) -> Option<ServiceIn
     if gateway.is_some() {
         return None;
     }
-    let dir = plugins::plugin_dir(&plugins::latchkey_dir()?, plugin);
+    let dir = plugins::plugin_dir(&datalib_runtime::cache::latchkey_dir()?, plugin);
     Some(ServiceInfo {
         service: service.to_string(),
         auth_options: plugin.auth_options.iter().map(|o| o.to_string()).collect(),
@@ -333,7 +334,7 @@ async fn install_plugin_for(service: &str) -> Result<(), String> {
     let Some(plugin) = plugins::for_service(service) else {
         return Ok(());
     };
-    let Some(latchkey_dir) = plugins::latchkey_dir() else {
+    let Some(latchkey_dir) = datalib_runtime::cache::latchkey_dir() else {
         return Err(format!(
             "neither $LATCHKEY_DIRECTORY nor $HOME is set, so there is nowhere to install \
              latchkey's {service} plugin"

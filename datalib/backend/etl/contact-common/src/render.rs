@@ -13,6 +13,7 @@ use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::without_bidi_controls;
 use datalib_etl_render::inputs::{RenderUnit, RenderUnits};
+use datalib_etl_render::node_parts::NodeParts;
 use datalib_etl_render::photo::{photo_address, with_photo_url};
 use datalib_etl_render::section::Section;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -90,6 +91,23 @@ pub fn render_all(
     Ok(summary)
 }
 
+/// The nodes of `places` and of each card.
+pub fn directory_parts(
+    profile: &ContactRenderProfile,
+    places: &[DataNodeRow],
+    cards: &[ContactDoc],
+    source_id: &str,
+) -> Result<Vec<NodeParts>> {
+    let place = |n| NodeParts::place(n, profile.provider, &profile.source_label);
+    let mut out: Vec<NodeParts> = places.iter().map(place).collect::<Result<_>>()?;
+    let mut keep = |card: RenderedDocument| {
+        out.extend(card.into_parts()?);
+        Ok(())
+    };
+    render_all(profile, cards, source_id, &Progress::noop(), &mut keep)?;
+    Ok(out)
+}
+
 /// [`render_all`]'s loop, for a provider that renders its contacts a
 /// batch at a time into one summary; it sets the progress length itself.
 pub fn render_into(
@@ -154,7 +172,6 @@ fn render_one(
     // renderer writes no projection of its own.
     on_doc_complete(RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         render_unit_key: Some(m_uuid.clone()),

@@ -382,9 +382,18 @@ class Facts:
         for node, under in db.execute("SELECT node_uuid, under_uuid FROM node_filings"):
             if node in self.id and under in self.id:
                 self.filed[self.id[under]].append(self.id[node])
-        for (contact,) in db.execute("SELECT contact_json FROM contact_records"):
+        # What a row shows as its author where it holds only their handle:
+        # the name on a card of its own source's, else on the first of any.
+        self.cards: dict[str, list[tuple[str, int, str]]] = collections.defaultdict(
+            list
+        )
+        for contact, source, record in db.execute(
+            "SELECT contact_json, source_id, record_id FROM contact_records"
+        ):
             card = json.loads(contact)
             handles = [h["handle"] for h in card["handles"] if h.get("handle")]
+            for handle in handles if card["names"] else []:
+                self.cards[handle].append((source, record, card["names"][0]))
             for handle in handles:
                 for name in card["names"]:
                     self.call(handle, name)
@@ -414,6 +423,10 @@ class Facts:
 
     def say(self, i: int, said: str, value: str) -> None:
         self.said[said][value.casefold()].append(i)
+
+    def on_card(self, source: str | None, handle: str) -> str | None:
+        cards = [(s != source, record, name) for s, record, name in self.cards[handle]]
+        return min(cards)[2] if cards else None
 
     def say_person(self, i: int, person: dict[str, str]) -> None:
         role, handle, name = person["role"], person.get("handle"), person.get("name")
@@ -457,6 +470,9 @@ class Oracle:
         )
         # The words of each piece of a document, by the row it is.
         self.drawn: dict[int, list[tuple[int, str]]] = {}
+        # The words of each document's title and the names of the places
+        # above it, which every piece of it is also found by.
+        self.context: dict[int, str] = {}
         self.drawn_whole: set[str] = set()
         self.talks: Ids | None = None
         with open(root / "config.toml", "rb") as f:
@@ -710,8 +726,10 @@ class Oracle:
     def found(self, terms: list[Term]) -> Ids:
         """The documents a search with words answers: a conversation when one
         message the filters keep holds every word, or its title does; a page
-        when they are anywhere in what is kept of it or in its title. Filters
-        that keep no message of a document keep all of it."""
+        when they are anywhere in what is kept of it or in its title. Either
+        may hold a word only in its context (its title and the places above
+        it), as long as it says one of the words itself. Filters that keep
+        no message of a document keep all of it."""
         f, kept = self.facts, self.rows(terms, handed=True)
         words = [
             f" {word} "
@@ -732,7 +750,11 @@ class Oracle:
                 seen.append(title[1] + pieces[0][1])
             if d not in conversations:
                 seen = ["".join(seen)]
-            if any(all(w in text for w in words) for text in seen):
+            context = self.context.get(d, "")
+            if any(
+                all(w in own + context for w in words) and any(w in own for w in words)
+                for own in seen
+            ):
                 out.add(d)
         return out
 
@@ -773,10 +795,14 @@ class Oracle:
         f = self.facts
         opens = re.compile(rf"^=== {re.escape(source)} ([0-9a-f-]{{36}}) ?(.*)$")
         here: int | None = None
-        row, lines = 0, []
+        row, lines, in_context = 0, [], False
 
         def done() -> None:
-            if here is not None:
+            if here is None:
+                return
+            if in_context:
+                self.context[here] = words_of("\n".join(lines))
+            else:
                 self.drawn[here].append((row, words_of("\n".join(lines))))
 
         # A session that ran `index-text` quotes these very lines, so one
@@ -785,13 +811,17 @@ class Oracle:
             if (m := opens.match(line)) and f.id.get(m[1]) in f.documents:
                 done()
                 here = row = f.id[m[1]]
-                lines = [m[2]]
+                lines, in_context = [m[2]], False
                 self.drawn[here] = []
+            elif line == "--- context" and here is not None and not self.drawn[here]:
+                done()
+                lines, in_context = [], True
             elif line == "---" or not line.startswith("--- "):
                 lines.append(line)
             elif line == "--- -" or f.document.get(f.id.get(line[4:], 0)) == here:
                 done()
                 row, lines = (here or 0) if line == "--- -" else f.id[line[4:]], []
+                in_context = False
             else:
                 lines.append(line)
         done()
@@ -1247,13 +1277,22 @@ class View:
     def __init__(self, asker: Asker, oracle: Oracle, q: str):
         self.asker, self.q = asker, q
         self.ids = oracle.rows(parse(q))
-        names = [*dict.fromkeys(BEHIND.values()), "uuid", "is_document"]
+        names = [
+            *dict.fromkeys(BEHIND.values()),
+            *["uuid", "is_document", "source_id", "author_handle"],
+        ]
+        names = [*dict.fromkeys(names)]
         rows = oracle.grid.execute(
             f"SELECT {', '.join(names)} FROM datalib_nodes "
             "WHERE rowid IN (SELECT value FROM json_each(?))",
             (json.dumps(sorted(self.ids)),),
         )
         self.rows = [dict(zip(names, r, strict=True)) for r in rows]
+        for row in self.rows:
+            if row["author"] is None and row["author_handle"]:
+                row["author"] = oracle.facts.on_card(
+                    row["source_id"], row["author_handle"]
+                )
 
     def in_order(self, sort: str, rows: list[dict[str, Any]]) -> list[str]:
         """The uuids of `rows` in the order `sort` asks for: a row with

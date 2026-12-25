@@ -3,24 +3,17 @@
 //! a table, raw HTML or a fourth-level heading is text. TRANSLATE.md §"A
 //! message's text" has the rules.
 
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use datalib_etl_chat_common::marks::{Emphasis, Runs};
-use datalib_etl_render::blocks::{self, chip, joined, link, name, tagged, text, Block, Inline};
+use datalib_etl_render::blocks::{
+    self, by_handle, joined, link, name, tagged, text, Block, Inline,
+};
 use datalib_etl_render::html::code_span_parts;
-use datalib_etl_render::inputs::Lookup;
 use datalib_handle::Handle;
 use regex::{Captures, Regex};
 
-/// What a mention resolves to, each lookup declared as an input of the
-/// conversation being rendered.
-#[derive(Clone, Copy)]
-pub struct Labels<'a> {
-    pub users: Lookup<'a, BTreeMap<String, String>>,
-    pub channels: Lookup<'a, BTreeMap<String, String>>,
-    pub roles: Lookup<'a, BTreeMap<String, String>>,
-}
+use crate::raw::Names;
 
 /// Everything in a line that is not plain typing, in the order it is
 /// looked for.
@@ -86,7 +79,7 @@ impl Line {
 }
 
 /// What `message` says.
-pub fn read(message: &str, labels: Labels<'_>) -> Vec<Block> {
+pub fn read(message: &str, names: Names<'_>) -> Vec<Block> {
     let message = Runs::clean(message).replace('\r', "");
     let mut runs = Runs::default();
     let mut lines: Vec<Line> = Vec::new();
@@ -99,7 +92,7 @@ pub fn read(message: &str, labels: Labels<'_>) -> Vec<Block> {
     };
     for (part, is_code) in code_span_parts(&message) {
         if !is_code {
-            typed.push_str(&hold_constructs(part, labels, &mut runs));
+            typed.push_str(&hold_constructs(part, names, &mut runs));
         } else if let Some(block) = code_block(part) {
             lines.extend(typed_lines(&std::mem::take(&mut typed)));
             lines.push(Line::Code(block));
@@ -237,7 +230,7 @@ fn code_block(part: &str) -> Option<Block> {
     })
 }
 
-fn hold_constructs(typed: &str, labels: Labels<'_>, runs: &mut Runs) -> String {
+fn hold_constructs(typed: &str, names: Names<'_>, runs: &mut Runs) -> String {
     CONSTRUCT
         .replace_all(typed, |c: &Captures<'_>| {
             let get = |name: &str| c.name(name).map(|m| m.as_str());
@@ -250,18 +243,15 @@ fn hold_constructs(typed: &str, labels: Labels<'_>, runs: &mut Runs) -> String {
                 let (url, after) = url_end(url);
                 return format!("{}{after}", runs.hold(blocks::url(url)));
             }
-            let run = if let Some(id) = get("user") {
-                user_mention(id, labels)
-            } else if let Some(id) = get("role") {
-                name(format!(
-                    "@{}",
-                    labels.roles.get(id).map_or(id, String::as_str)
-                ))
+            if let Some(id) = get("user") {
+                let who = Handle::discord(id).map_or_else(|| name(id), |h| by_handle(&h));
+                return format!("@{}", runs.hold(who));
+            }
+            let run = if let Some(id) = get("role") {
+                name(format!("@{}", names.role(id).as_deref().unwrap_or(id)))
             } else if let Some(id) = get("channel") {
-                name(format!(
-                    "#{}",
-                    labels.channels.get(id).map_or(id, String::as_str)
-                ))
+                let named = names.channel(id).and_then(|c| c.name);
+                name(format!("#{}", named.as_deref().unwrap_or(id)))
             } else if let Some(emoji) = get("emoji") {
                 text(format!(":{emoji}:"))
             } else if let Some(at) = get("time").and_then(stamp) {
@@ -303,14 +293,6 @@ fn url_end(url: &str) -> (&str, &str) {
     url.split_at(end)
 }
 
-fn user_mention(id: &str, labels: Labels<'_>) -> Inline {
-    let shown = format!("@{}", labels.users.get(id).map_or(id, String::as_str));
-    match Handle::discord(id) {
-        Some(handle) => chip(&shown, &handle),
-        None => name(shown),
-    }
-}
-
 static MENTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<@!?(\d+)>").unwrap());
 
 /// The people `text` names, each once, in the order first named. Not the
@@ -328,30 +310,29 @@ pub fn mentioned(text: &str) -> Vec<Handle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_render::inputs::Inputs;
+    use crate::raw::{CHANNELS, ROLES};
+    use datalib_etl_organize::Known;
 
     fn convert(text: &str) -> String {
-        let inputs = Inputs::default();
-        let users: BTreeMap<String, String> =
-            [("1702".to_string(), "Will *Riker*".to_string())].into();
-        let channels: BTreeMap<String, String> = [("71".to_string(), "bridge".to_string())].into();
-        let roles: BTreeMap<String, String> = [("81".to_string(), "officers".to_string())].into();
-        let labels = Labels {
-            users: inputs.lookup("users", &users),
-            channels: inputs.lookup("channels", &channels),
-            roles: inputs.lookup("roles", &roles),
-        };
-        datalib_etl_render::blocks::draw(&read(text, labels))
+        let known = Known::holding([
+            CHANNELS
+                .row("71")
+                .set("payload", r#"{"name": "bridge"}"#.to_string()),
+            ROLES
+                .row("81")
+                .set("payload", r#"{"name": "officers"}"#.to_string()),
+        ]);
+        datalib_etl_render::blocks::draw(&read(text, Names(&known)))
             .trim_end()
             .to_string()
     }
 
     #[test]
-    fn mentions_read_as_names_and_a_person_is_a_chip() {
+    fn a_channel_and_a_role_read_as_names_and_a_person_is_their_handle() {
         assert_eq!(
             convert("<@1702> and <@!9> to <#71>, <@&81>"),
-            "[@Will \\*Riker\\*](datalib:handle/discord/1702 \"@Will *Riker* (discord:1702)\") and \
-             [@9](datalib:handle/discord/9 \"@9 (discord:9)\") to #bridge, @officers"
+            "@[1702](datalib:handle/discord/1702 \"1702\") and \
+             @[9](datalib:handle/discord/9 \"9\") to #bridge, @officers"
         );
         assert_eq!(convert("<#404> </warp:5> <:borg:6>"), "#404 /warp :borg:");
         let handles: Vec<String> = mentioned("<@1702> <@!1702> <@&81> <@9>")

@@ -97,7 +97,6 @@ pub fn document(
     });
     RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: built.photo.uuid.clone(),
         source_id: built.photo.source_id.clone(),
         render_unit_key: Some(render_unit.to_string()),
@@ -181,16 +180,16 @@ fn pictured(person: &Person) -> Option<RowPerson> {
 /// What a photo answers to in search, beside the people its row names:
 /// its keywords and every keyword above them; its rating and its pick flag; its albums,
 /// each by its name, the folders or sets above it and its whole path; its
-/// place names; its title and its source's own id; its camera and lens,
-/// which `source_photos` keeps typed too; `time_zone:unknown` when its
-/// time was read as UTC. Its caption is in its document, for free text to
-/// find. Its location is the row's own column, which `place:<cell>` reads.
+/// title and its source's own id; its camera and lens, which
+/// `source_photos` keeps typed too; `time_zone:unknown` when its time was
+/// read as UTC. Its caption and its place names are in its document, for
+/// free text to find. Its location is the row's own column, which `h3:`,
+/// `near:` and `bbox:` read.
 /// Keywords, people and albums are labels too, so `label:` finds them.
 pub fn terms(doc: &PhotoDoc) -> Vec<SearchTerm> {
     let photo = &doc.photo;
     let term = |kind, value: &str| SearchTerm::new(kind, value);
     let label = |v: &str| term(SearchTermKind::Label, v);
-    let place = |v: &str| term(SearchTermKind::Place, v);
     let mut out: Vec<SearchTerm> = Vec::new();
     for keyword in photo.keywords.iter().flatten() {
         out.push(label(keyword));
@@ -220,7 +219,6 @@ pub fn terms(doc: &PhotoDoc) -> Vec<SearchTerm> {
             .and_then(pick_word)
             .map(|w| term(SearchTermKind::Pick, w)),
     );
-    out.extend(photo.place.names().map(place));
     out.extend(
         [&photo.title, &photo.headline]
             .into_iter()

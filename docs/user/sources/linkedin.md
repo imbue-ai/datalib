@@ -2,13 +2,14 @@
 
 ## LinkedIn
 
-`type = "linkedin"` — LinkedIn's "Get a copy of your data" export
+`type = "linkedin"` — LinkedIn's "Download your data" export
 (`export`). Mirrors messages, your posts and comments, the skills on
 your profile, and connections as contacts.
 
-**Settings & Privacy** → **Data privacy** → **Get a copy of your
-data**, request the full archive, and unzip it when the email arrives
-(it can take a day):
+Click your avatar, then **Settings & Privacy** → **Data privacy** →
+**Download your data** (under "How LinkedIn uses your data"). Request
+the full archive, and unzip it when the email arrives (it can take a
+day):
 
 ```sh
 unzip ~/Downloads/Complete_LinkedInDataExport_*.zip -d ~/backups/LinkedInDataExport
@@ -56,8 +57,11 @@ an empty one in its place.
   implementation.
 - **An edited record is a new record.** Most CSVs have no id column, so
   a row's id is a hash of its contents; when a row changes between
-  exports (a message's folder, a post's text) the old row is deleted
-  and a new one added, and its document id moves with it. Rows of the
+  exports (a comment's text) the old row is deleted and a new one added,
+  and links to the old one stop working. A message is known by its
+  conversation, time and text, so it keeps its id when the conversation
+  is archived or named, or a person in it changes their name or profile
+  link, and is a new message only when its text is edited. Rows of the
   tables keyed on a column (listed under "The raw store") keep their
   id. Cause: the export format gives most records no id.
 - **Two identical rows become one.** Two rows of a CSV with exactly the
@@ -157,7 +161,7 @@ sidecar:
 
 | column | what it holds |
 |---|---|
-| id | the row's key: the natural-key column(s) named below, joined, when the row has them; otherwise a uuid made from the table name and the row's contents |
+| id | the row's key: the natural-key column(s) named below, joined, when the row has them; for a message, a uuid made from the table name, `CONVERSATION ID`, `DATE`, `CONTENT` and the row's place among those alike in all three; otherwise a uuid made from the table name and the row's contents |
 | payload | the CSV row as JSONB: one key per header, spelled as the header is (`"CONVERSATION ID"`, `"First Name"`), every value a string with spaces trimmed. A header repeated is `"<name> (2)"`, a blank one `column_<n>` |
 
 `articles` is the exception to the CSV shape: one row per `.html` file
@@ -173,7 +177,8 @@ under a folder named `Articles`, `id` its path inside the export and
 | a skill's name | `skills.id` |
 | an address (`Email Address`) | `email_addresses.id` |
 | a conversation (`CONVERSATION ID`) | the payload's `"CONVERSATION ID"` in `messages` (and the other message tables); not an id of any row, and the same id in two tables is two conversations |
-| a message, a comment, a profile row | none: `id` is a hash of the row |
+| a message | none: `id` is made from its conversation, time and text |
+| a comment, a profile row | none: `id` is a hash of the row |
 
 The tables keyed on a column, and the column: `company_follows`
 (`Organization`), `connections` (`URL`), `email_addresses` (`Email
@@ -182,6 +187,9 @@ Address`), `instantreposts` (`Link`), `invitations` (`inviterProfileUrl`,
 `jobs_job_applications` and `jobs_saved_jobs` (`Job Url`), `reactions`
 (`Link`), `receipts_v2` (`Invoice Number`), `rich_media` (`Media Link`),
 `saved_items` (`savedItem`), `shares` (`ShareLink`), `skills` (`Name`).
+The five message tables (`messages`, `guide_messages`,
+`learning_coach_messages`, `learningcoachmessages`,
+`learning_role_play_messages`) are keyed as the `id` column above says.
 Every other table, and a row whose key column is empty, is keyed by the
 hash.
 

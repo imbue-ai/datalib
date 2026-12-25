@@ -59,24 +59,24 @@ stored stays on disk. From the command line, add the entry yourself:
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "any"
+network = "none"
 
 [[applets]]
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "any"
+network = "none"
 
 [[applets]]
 id = "photos"
 command = "datalib-applet photos"
-network = "any"
+network = "none"
 
 [[applets]]
 group = "slack"
 id = "slack_view"
 command = "datalib-applet slack"
-network = "any"
+network = "none"
 [applets.params]
 tree = "slack/render_markdown"
 workspace = "Slack"
@@ -208,7 +208,9 @@ A node is named one of these ways:
 No `node` asks for the top. What each level holds:
 
 - the top: *Data*, *Contacts* and *Annotations* (each where the config
-  runs its applet) and *Manage*, always in that order;
+  runs its applet) and *Manage*, always in that order. Where a level is
+  by name, case is set aside and a number in a name is read as a number,
+  so *Chapter 2* comes before *Chapter 10*;
 - *Data*: each source's data, in the config's order;
 - a source's data: the places at the source's top ([below](#places)),
   in the source's order and then by name; a place: the places in it,

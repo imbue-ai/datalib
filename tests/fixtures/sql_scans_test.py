@@ -238,7 +238,9 @@ def check(recorded: list[dict[str, object]], allowed: dict[str, object]) -> list
     entries = allowed.get("scan", [])
     assert isinstance(entries, list)
     why_of: dict[str, str] = {}
-    errors: list[str] = []
+    by_name = reasons(allowed, "scan_named")
+    errors = no_reason(by_name, "scan_named")
+    named_used = [False] * len(by_name)
     for entry in entries:
         assert isinstance(entry, dict)
         statement, why = str(entry["statement"]), str(entry.get("why", "")).strip()
@@ -255,11 +257,26 @@ def check(recorded: list[dict[str, object]], allowed: dict[str, object]) -> list
         ran[statement] = row
         if not row["scans"] or statement in why_of or reads_only_the_catalog(statement):
             continue
+        hits = [
+            i
+            for i, e in enumerate(by_name)
+            if re.fullmatch(str(e["name"]), name_of(statement))
+        ]
+        for i in hits:
+            named_used[i] = True
+        if hits:
+            continue
         errors.append(
             "a statement walks a whole table or index and the allowlist does not name it.\n"
             "Give it an index, or add this to tests/fixtures/sql_scans_allowed.toml "
             "with a reason:\n\n" + stanza(statement, [str(f) for f in files])
         )
+    for e, u in zip(by_name, named_used, strict=True):
+        if not u:
+            errors.append(
+                "a [[scan_named]] entry matches no statement that scans any more. Take "
+                f"it out of tests/fixtures/sql_scans_allowed.toml:\n{e['name']}"
+            )
     # An entry nothing needs any more goes, or it waves through the scan
     # its statement might grow back. The one exception is a statement judged
     # by the rows it walked (its plan could not be read afterwards), which
