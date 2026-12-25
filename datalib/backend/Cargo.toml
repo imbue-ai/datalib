@@ -60,7 +60,7 @@ h3o = "0.11"
 hex = "0.4"
 hkdf = "0.13"
 hmac = "0.13"
-htmd = "0.5"
+htmd = "0.8"
 ignore = "0.4"
 # Pictures llama.cpp's own decoder refuses, decoded for the embedder
 # (`datalib/backend/image_decode`): WebP everywhere, and on macOS HEIC and
@@ -78,7 +78,7 @@ indicatif = "0.18"
 # clock, for a stamp made now (`IsoOffsetTimestamp::now_local`).
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 kamadak-exif = "0.6"
-imagesize = "0.14"
+imagesize = "0.15"
 libc = "0.2"
 # The one set of SQLite C bindings: bindgen's, made from a real
 # `sqlite3.h`, and the crate sqlx already links (so doltlite, by the
@@ -86,7 +86,7 @@ libc = "0.2"
 # compiles them against doltlite's own header. Held at the version the
 # annotation's patch is made against, as the sqlx entry below says.
 libsqlite3-sys = "=0.40.0"
-lofty = "0.25"
+lofty = "0.26"
 log = "0.4"
 lopdf = { version = "0.45", default-features = false }
 mail-parser = "1.0"
@@ -97,14 +97,14 @@ ndarray = "0.17"
 # `mkfifo`, which rustix does not offer on macOS.
 nix = { version = "0.32", features = ["fs"] }
 # Default features: FSEvents on macOS, inotify on Linux.
-notify = "8"
+notify = "9"
 opentelemetry = "0.33"
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "trace"] }
 opentelemetry_sdk = "0.33"
 # Not the `ocr` feature, which pulls PDFium and ONNX Runtime.
 pdf-inspector = { version = "1.25", default-features = false }
 proc-macro2 = "1"
-process-wrap = { version = "10", default-features = false, features = ["process-group", "tokio1"] }
+process-wrap = { version = "11", default-features = false, features = ["process-group", "tokio1"] }
 prost = "0.14"
 prost-types = "0.14"
 # Nothing links it: //tools/prost_toolchain runs its binary, which
@@ -123,7 +123,7 @@ regex = "1.11"
 # is aws-lc plus the platform's root store, hence `rustls-no-provider` and
 # `datalib_fetch::tls_config()` on every client.
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
-runfiles = "0.3"
+runfiles = "0.5"
 # `datalib_sql_guard`'s safe way into the SQLite C API: the authorizer,
 # the progress handler and the limits, over the same `libsqlite3-sys`.
 # A rusqlite bump that moves libsqlite3-sys is a hand bump with it.
@@ -165,7 +165,7 @@ strum = { version = "0.28", features = ["derive"] }
 subtle = "2.6"
 syn = { version = "3", features = ["full"] }
 # Only `system`: the step runner reads the memory its steps hold.
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tar = "0.4"
 tempfile = "3"
 thiserror = "2.0"
