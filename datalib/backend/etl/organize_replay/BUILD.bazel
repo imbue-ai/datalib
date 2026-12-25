@@ -35,6 +35,7 @@ rust_binary(
         "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/providers/calendar_render:datalib_etl_calendar_render",
         "//datalib/backend/etl/providers/discord_render:datalib_etl_discord_render",
+        "//datalib/backend/etl/providers/granola_render:datalib_etl_granola_render",
         "//datalib/backend/etl/providers/signal_render:datalib_etl_signal_render",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",

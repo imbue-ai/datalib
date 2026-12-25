@@ -10,7 +10,7 @@ use datalib_etl_contact_common::{directory_parts, people_node};
 use datalib_etl_organize::{Function, Known, NodeParts, Output, Reader, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_signal::ingest::schema_raw::chat_item_attachment_id_recipe;
-use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_schema::problems::{Problem, Reason, Severity};
 
 use crate::ids;
 use crate::raw::{
@@ -71,7 +71,7 @@ impl Source for Signal {
 
 /// The message `id`, where it says anything a transcript can show: not a
 /// call, a sticker, a change to the group or a deleted message.
-async fn shown(source_id: &str, id: &str, read: &Reader) -> anyhow::Result<Option<Message>> {
+async fn shown(id: &str, read: &Reader) -> anyhow::Result<Option<Message>> {
     let Some(row) = read.get(&CHAT_ITEMS, id).await? else {
         return Ok(None);
     };
@@ -81,12 +81,7 @@ async fn shown(source_id: &str, id: &str, read: &Reader) -> anyhow::Result<Optio
     let said = match decode(payload) {
         Ok(said) => said,
         Err(e) => {
-            read.report(problem_with(
-                source_id,
-                &format!("{}:{id}", CHAT_ITEMS.name),
-                Severity::Error,
-                Problem::record(Reason::Undeserializable, &format!("{e:#}")),
-            ));
+            read.report_unread(&CHAT_ITEMS, id, &format!("{e:#}"));
             return Ok(None);
         }
     };
@@ -100,17 +95,6 @@ async fn shown(source_id: &str, id: &str, read: &Reader) -> anyhow::Result<Optio
     let said = &message.said;
     let shows = said.text.is_some() || !said.attachments.is_empty();
     Ok(shows.then_some(message))
-}
-
-fn problem_with(source_id: &str, row: &str, severity: Severity, what: Problem) -> ProblemRow {
-    ProblemRow::new(
-        source_id,
-        Stage::Parse,
-        Scope::Entity(row),
-        None,
-        severity,
-        what,
-    )
 }
 
 /// How a quote names the message it answers: Signal gives when that was
@@ -135,12 +119,8 @@ impl Signal {
         let payload = read.json(&row, "payload");
         let aci = payload.map(|p| aci_of(&p)).transpose();
         if let Err(sample) = &aci {
-            read.report(problem_with(
-                &self.source_id,
-                &format!("recipients:{id}"),
-                Severity::Warning,
-                Problem::field("aci", Reason::CoercionFailed, sample),
-            ));
+            let what = Problem::field("aci", Reason::CoercionFailed, sample);
+            read.report_row(&RECIPIENTS, id, Severity::Warning, what);
         }
         Ok(Some(Recipient {
             id: id.to_string(),
@@ -161,7 +141,7 @@ impl Signal {
     }
 
     async fn called(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let row = shown(&self.source_id, unit, read).await?.map(|m| {
+        let row = shown(unit, read).await?.map(|m| {
             let node = ids::message(&self.source_id, &m.chat_id, &m.author_id, m.date_sent);
             let row = MESSAGES.row(unit);
             row.set("called", sent_at(&m.chat_id, m.date_sent))
@@ -189,7 +169,7 @@ impl Signal {
     }
 
     async fn message(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let Some(m) = shown(&self.source_id, unit, read).await? else {
+        let Some(m) = shown(unit, read).await? else {
             return Ok(Output::default());
         };
         if read.get(&CHATS, &m.chat_id).await?.is_none() {
@@ -234,16 +214,12 @@ impl Signal {
 
     async fn chat(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
         let Some(row) = read.get(&CHATS, unit).await? else {
-            read.report(problem_with(
-                &self.source_id,
-                &format!("chats:{unit}"),
-                Severity::Error,
-                Problem::explained(
-                    Reason::NoIdentity,
-                    None,
-                    "messages name this chat, which the backup does not hold",
-                ),
-            ));
+            let what = Problem::explained(
+                Reason::NoIdentity,
+                None,
+                "messages name this chat, which the backup does not hold",
+            );
+            read.report_row(&CHATS, unit, Severity::Error, what);
             return Ok(Output::default());
         };
         let with = row.get("recipient_id").context("no recipient_id")?;

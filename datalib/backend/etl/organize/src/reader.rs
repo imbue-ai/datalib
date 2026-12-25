@@ -13,7 +13,6 @@ use datalib_etl::doltlite_raw::quote_ident;
 use datalib_etl::run_problems::catching_panics;
 use datalib_etl_render::grid_index::WriteLockGuard;
 use datalib_etl_render::indexed_markdown::{DocumentSum, IndexedMarkdownStore};
-use datalib_etl_render::processor::Unparsed;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_sql::{sql, sql_id, Sql};
 use futures::channel::oneshot;
@@ -132,7 +131,9 @@ impl Reader {
             let blobs = std::mem::take(&mut *known.wanted_blobs.lock().expect("blobs"));
             if wanted.is_empty() && blobs.is_empty() {
                 let unparsed = known.unparsed.into_inner().expect("unparsed");
-                unparsed.iter().for_each(|u| self.report_unparsed(u));
+                for (table, key, text) in unparsed {
+                    self.report_unread(table, &key, &text);
+                }
                 return done;
             }
             drop(done);
@@ -160,7 +161,7 @@ impl Reader {
         match serde_json::from_str(text) {
             Ok(value) => Some(value),
             Err(_) => {
-                self.report_unparsed(&Unparsed::new(row.table.name, &row.key, text));
+                self.report_unread(row.table, &row.key, text);
                 None
             }
         }
@@ -188,15 +189,25 @@ impl Reader {
         self.problems.lock().expect("problems").push(problem);
     }
 
-    fn report_unparsed(&self, unparsed: &Unparsed) {
+    /// [`Reader::report`], of the row of `table` that `key` names.
+    pub fn report_row(&self, table: &Table, key: &str, severity: Severity, what: Problem) {
+        let row = Scope::Entity(&format!("{}:{key}", table.name));
+        let source = &self.source_id;
         self.report(ProblemRow::new(
-            &self.source_id,
+            source,
             Stage::Parse,
-            Scope::Entity(&unparsed.entity_id()),
+            row,
             None,
-            Severity::Error,
-            Problem::record(Reason::Undeserializable, &unparsed.sample),
+            severity,
+            what,
         ));
+    }
+
+    /// The row of `table` that `key` names does not read as what it should
+    /// be; `sample` is what it says, or why.
+    pub fn report_unread(&self, table: &Table, key: &str, sample: &str) {
+        let what = Problem::record(Reason::Undeserializable, sample);
+        self.report_row(table, key, Severity::Error, what);
     }
 
     fn question(
@@ -251,7 +262,7 @@ pub struct Known {
     blobs: HashMap<String, Option<Described>>,
     wanted_blobs: Mutex<BTreeSet<String>>,
     parsed: Mutex<HashMap<Which, Option<Arc<Value>>>>,
-    unparsed: Mutex<Vec<Unparsed>>,
+    unparsed: Mutex<Vec<(&'static Table, String, String)>>,
 }
 
 impl Known {
@@ -307,7 +318,7 @@ impl Known {
             match serde_json::from_str(text) {
                 Ok(value) => Some(Arc::new(value)),
                 Err(_) => {
-                    let unparsed = Unparsed::new(table.name, key, text);
+                    let unparsed = (table, key.to_string(), text.to_string());
                     self.unparsed.lock().expect("unparsed").push(unparsed);
                     None
                 }

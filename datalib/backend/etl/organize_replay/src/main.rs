@@ -62,6 +62,10 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
+        "granola" => Box::new(datalib_etl_granola_render::organize::Granola {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
         "signal" => Box::new(datalib_etl_signal_render::organize::Signal {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
