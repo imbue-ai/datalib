@@ -32,7 +32,7 @@ pub static PEOPLE: Table = Table {
     columns: &[
         // What a contact is linked by; their card, which holds it too, says
         // what they are called.
-        text("handle"),
+        text("handle").indexed(),
         // What to show for one with no handle. NULL beside a handle, so that
         // renaming someone builds none of their messages again.
         text("name"),
