@@ -4,44 +4,20 @@
 use std::sync::LazyLock;
 
 use datalib_etl_linkedin::ingest::schema_raw::KNOWN_FILES;
-use datalib_etl_organize::{json, text, Column, Table};
+use datalib_etl_organize::{json, Column, Table};
 use datalib_handle::Handle;
 use serde_json::Value;
 
 const ROW: &[Column] = &[json("payload")];
 
-/// A CSV of messages: those with other members, and those with each of
-/// LinkedIn's assistants, which number their conversations on their own.
-pub struct Feed {
-    pub messages: Table,
-    /// Which conversation each of its messages is in.
-    pub chats: Table,
-    /// The function that makes the node of each conversation.
-    pub chat: &'static str,
-}
-
-macro_rules! feed {
-    ($table:literal) => {
-        Feed {
-            messages: csv($table),
-            chats: Table {
-                name: concat!("organize_", $table, "_by_chat"),
-                // The raw row of the message.
-                key: "message",
-                // Its `CONVERSATION ID`.
-                columns: &[text("chat").indexed()],
-            },
-            chat: concat!($table, "_chat"),
-        }
-    };
-}
-
-pub static FEEDS: [Feed; 5] = [
-    feed!("messages"),
-    feed!("guide_messages"),
-    feed!("learning_coach_messages"),
-    feed!("learningcoachmessages"),
-    feed!("learning_role_play_messages"),
+/// The CSVs of messages: those with other members, and those with each of
+/// LinkedIn's assistants. Each numbers its conversations on its own.
+pub static MESSAGES: [Table; 5] = [
+    csv("messages"),
+    csv("guide_messages"),
+    csv("learning_coach_messages"),
+    csv("learningcoachmessages"),
+    csv("learning_role_play_messages"),
 ];
 
 const fn csv(name: &'static str) -> Table {
@@ -76,8 +52,7 @@ pub static NOT_SHOWN: LazyLock<Vec<Table>> = LazyLock::new(|| {
 });
 
 pub fn shown() -> impl Iterator<Item = &'static Table> {
-    let feeds = FEEDS.iter().map(|feed| &feed.messages);
-    feeds.chain([&EMAILS, &CONNECTIONS, &SHARES, &COMMENTS, &SKILLS])
+    MESSAGES.iter().chain([&EMAILS, &CONNECTIONS, &SHARES, &COMMENTS, &SKILLS])
 }
 
 /// A column of a CSV row, trimmed; none where it is blank.
@@ -109,12 +84,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn every_message_table_is_a_feed() {
-        let mut feeds: Vec<&str> = FEEDS.iter().map(|f| f.messages.name).collect();
+    fn every_table_of_messages_is_read_as_one() {
+        let mut read: Vec<&str> = MESSAGES.iter().map(|t| t.name).collect();
         let mut tables = message_tables();
-        feeds.sort();
+        read.sort();
         tables.sort();
-        assert_eq!(feeds, tables);
+        assert_eq!(read, tables);
     }
 
     /// One left out would never be read, and nothing would say so.

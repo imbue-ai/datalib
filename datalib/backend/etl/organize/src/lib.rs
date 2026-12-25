@@ -70,13 +70,16 @@ impl Output {
     }
 }
 
+/// How many places a function's units may come from.
+const MOST_PLACES: usize = 8;
+
 /// One step of sorting a source: what it is run once for, and the table it
 /// alone writes, for the functions after it to read.
 #[derive(Debug, Clone, Copy)]
 pub struct Function {
     /// One word: what a unit owns is stored under this and the unit.
     pub name: &'static str,
-    units: [Option<Units>; 3],
+    units: [Option<Units>; MOST_PLACES],
     writes: Option<&'static Table>,
 }
 
@@ -84,19 +87,24 @@ impl Function {
     pub const fn new(name: &'static str, units: Units) -> Self {
         Function {
             name,
-            units: [Some(units), None, None],
+            units: [None; MOST_PLACES],
             writes: None,
         }
+        .and(units)
     }
 
     /// Run once for each of these too.
     pub const fn and(self, units: Units) -> Self {
-        let units = match self.units {
-            [a, None, _] => [a, Some(units), None],
-            [a, b, None] => [a, b, Some(units)],
-            _ => panic!("a function's units come from three places at most"),
-        };
-        Function { units, ..self }
+        let mut places = self.units;
+        let mut free = 0;
+        while places[free].is_some() {
+            free += 1;
+        }
+        places[free] = Some(units);
+        Function {
+            units: places,
+            ..self
+        }
     }
 
     pub const fn writes(self, table: &'static Table) -> Self {

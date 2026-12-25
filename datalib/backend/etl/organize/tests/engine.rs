@@ -24,6 +24,7 @@ use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
+use datalib_schema::problems::{Problem, Reason, Severity};
 use datalib_schema::providers::Provider;
 use datalib_sql::{test_sql_id, Sql};
 use serde_json::Value;
@@ -193,6 +194,10 @@ async fn message(unit: &str, read: &Reader) -> Result<Output> {
     let Some(said) = read.json(&m, "payload") else {
         return Ok(Output::default());
     };
+    for _ in 0..said["torn"].as_u64().unwrap_or(0) {
+        let torn = Problem::record(Reason::UncoveredType, "torn");
+        read.report_row(&MESSAGES, unit, Severity::Warning, torn);
+    }
     let chat = format!("talk:{}", m.get("chat_id").unwrap_or_default());
     let who = m.get("author").unwrap_or_default();
     let user = read.get(&USERS, who).await?;
@@ -772,6 +777,19 @@ async fn what_cannot_be_drawn_is_a_problem_before_anyone_opens_it() {
     );
     world.go(&[&sent("m2", "c1", "u2", "{}")]).await;
     assert_eq!(world.problems().await, Vec::<Vec<String>>::new());
+}
+
+/// One thing wrong with a row in two places is one problem that says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_problem_found_twice_says_it_was() {
+    let world = started().await;
+    world
+        .go(&[&sent("m2", "c1", "u2", "{\"torn\":2}")])
+        .await;
+    let problems = world.problems().await;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0][..2], ["messages:m2", "uncovered_type"]);
+    assert!(problems[0][2].contains("2 times"), "{problems:?}");
 }
 
 /// Every unit that reads a row that will not parse finds the one problem,

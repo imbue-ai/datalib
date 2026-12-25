@@ -17,7 +17,7 @@ use datalib_schema::providers::Provider;
 use serde_json::Value;
 
 use crate::raw::{
-    self, field, parse_date_ms, Feed, COMMENTS, CONNECTIONS, EMAILS, FEEDS, NOT_SHOWN, SHARES,
+    self, field, parse_date_ms, COMMENTS, CONNECTIONS, EMAILS, MESSAGES, NOT_SHOWN, SHARES,
     SKILLS,
 };
 use crate::render::{self, RENDER_VERSION, SOURCE_LABEL};
@@ -38,27 +38,23 @@ static ON_POSTS: Table = Table {
     ],
 };
 
-/// Each row of a CSV of messages: the message, and which conversation it
-/// is in.
-const fn message(feed: &'static Feed) -> Function {
-    Function::new(feed.messages.name, Units::Rows(&feed.messages)).writes(&feed.chats)
-}
-
-const fn chat(feed: &'static Feed) -> Function {
-    Function::new(feed.chat, Units::Values(&feed.chats, "chat"))
-}
+/// Which conversation each message is in.
+static IN_CHATS: Table = Table {
+    name: "organize_linkedin_messages",
+    // The raw row, then the CSV it is in.
+    key: "message",
+    // The CSV, then its `CONVERSATION ID`.
+    columns: &[text("chat").indexed()],
+};
 
 static FUNCTIONS: &[Function] = &[
-    message(&FEEDS[0]),
-    message(&FEEDS[1]),
-    message(&FEEDS[2]),
-    message(&FEEDS[3]),
-    message(&FEEDS[4]),
-    chat(&FEEDS[0]),
-    chat(&FEEDS[1]),
-    chat(&FEEDS[2]),
-    chat(&FEEDS[3]),
-    chat(&FEEDS[4]),
+    Function::new("message", Units::Rows(&MESSAGES[0]))
+        .and(Units::Rows(&MESSAGES[1]))
+        .and(Units::Rows(&MESSAGES[2]))
+        .and(Units::Rows(&MESSAGES[3]))
+        .and(Units::Rows(&MESSAGES[4]))
+        .writes(&IN_CHATS),
+    Function::new("chat", Units::Values(&IN_CHATS, "chat")),
     // A post of the account's, or a comment it left on one.
     Function::new("said", Units::Rows(&SHARES))
         .and(Units::Rows(&COMMENTS))
@@ -101,15 +97,9 @@ impl Source for Linkedin {
         FUNCTIONS
     }
     async fn build(&self, name: &str, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        for feed in &FEEDS {
-            if name == feed.messages.name {
-                return self.message(feed, unit, read).await;
-            }
-            if name == feed.chat {
-                return self.chat(feed, unit, read).await;
-            }
-        }
         match name {
+            "message" => self.message(unit, read).await,
+            "chat" => self.chat(unit, read).await,
             "said" => self.said(unit, read).await,
             "left_out" => self.left_out(unit, read).await,
             "post" => self.post(unit, read).await,
@@ -208,34 +198,37 @@ impl Linkedin {
         chat.message(item, order, &BlobBundle::default())
     }
 
-    async fn message(
-        &self,
-        of: &'static Feed,
-        unit: &str,
-        read: &Reader,
-    ) -> anyhow::Result<Output> {
-        let Some(said) = row(&of.messages, unit, read).await? else {
-            return Ok(Output::default());
-        };
-        let table = of.messages.name;
-        let chat = said["CONVERSATION ID"].as_str().unwrap_or("");
-        let document = ids::conversation(&self.source_id, table, chat).uuid;
-        let item = render::message(&self.source_id, table, unit, &said);
-        let order = by_date(item.date_ms, unit);
-        Ok(Output {
-            nodes: self.placed(&render::profile(), document, order, item)?,
-            rows: vec![of.chats.row(unit).set("chat", chat.to_string())],
-        })
+    async fn message(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
+        let mut out = Output::default();
+        for table in &MESSAGES {
+            let Some(said) = row(table, unit, read).await? else {
+                continue;
+            };
+            let csv = table.name;
+            let chat = said["CONVERSATION ID"].as_str().unwrap_or("");
+            let document = ids::conversation(&self.source_id, csv, chat).uuid;
+            let item = render::message(&self.source_id, csv, unit, &said);
+            let order = by_date(item.date_ms, unit);
+            let nodes = self.placed(&render::profile(), document, order, item)?;
+            out.nodes.extend(nodes);
+            let row = IN_CHATS.row(format!("{unit} {csv}"));
+            out.rows.push(row.set("chat", format!("{csv} {chat}")));
+        }
+        Ok(out)
     }
 
     /// Any message of a conversation says what it is called and lists
     /// everyone in it, so the first by key does.
-    async fn chat(&self, of: &'static Feed, unit: &str, read: &Reader) -> anyhow::Result<Output> {
-        let messages = read.list(&of.chats, "chat", unit).await?;
+    async fn chat(&self, unit: &str, read: &Reader) -> anyhow::Result<Output> {
+        let (csv, chat) = unit.split_once(' ').context("no CSV is named")?;
+        let table = MESSAGES.iter().find(|t| t.name == csv);
+        let table = table.with_context(|| format!("no messages are in {csv}"))?;
+        let messages = read.list(&IN_CHATS, "chat", unit).await?;
         let first = messages.first().context("no message is in it")?;
-        let first = row(&of.messages, first.key(), read).await?;
+        let (first, _) = first.key().rsplit_once(' ').context("no row is named")?;
+        let first = row(table, first, read).await?;
         let first = first.context("its first message does not read")?;
-        let chat = render::chat(&self.source_id, of.messages.name, unit, &first);
+        let chat = render::chat(&self.source_id, csv, chat, &first);
         let sum = read.adds_up(&chat.chat_uuid).await?;
         let own = chat_part(&render::profile(), &self.source_id, &chat, sum)?;
         Ok(Output::nodes([own]))

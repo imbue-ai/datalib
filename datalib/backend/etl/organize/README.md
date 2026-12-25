@@ -11,8 +11,8 @@ A [`Source`](src/lib.rs):
 
 - **`functions`**: an ordered list. Each says what it is run once for,
   its **units**: a row of a table, a distinct value of a column ("each
-  `channel_id` in `messages`"), or one fixed name. A unit may come from up
-  to three places, and is there for as long as one of them names it.
+  `channel_id` in `messages`"), or one fixed name. A unit may come from
+  several places, and is there for as long as one of them names it.
 - **`build(function, unit, reader)`**: returns the nodes and helper rows
   that unit owns. It sees no data but what it asks the reader for: raw
   rows, helper rows, whether the bytes of a file are held, and what a

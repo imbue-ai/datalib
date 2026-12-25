@@ -191,23 +191,24 @@ impl Reader {
 
     /// [`Reader::report`], of the row of `table` that `key` names.
     pub fn report_row(&self, table: &Table, key: &str, severity: Severity, what: Problem) {
+        self.report(self.about_row(table, key, severity, what));
+    }
+
+    fn about_row(&self, table: &Table, key: &str, severity: Severity, what: Problem) -> ProblemRow {
         let row = Scope::Entity(&format!("{}:{key}", table.name));
-        let source = &self.source_id;
-        self.report(ProblemRow::new(
-            source,
-            Stage::Parse,
-            row,
-            None,
-            severity,
-            what,
-        ));
+        ProblemRow::new(&self.source_id, Stage::Parse, row, None, severity, what)
     }
 
     /// The row of `table` that `key` names does not read as what it should
     /// be; `sample` is what it says, or why.
     pub fn report_unread(&self, table: &Table, key: &str, sample: &str) {
         let what = Problem::record(Reason::Undeserializable, sample);
-        self.report_row(table, key, Severity::Error, what);
+        let problem = self.about_row(table, key, Severity::Error, what);
+        let mut found = self.problems.lock().expect("problems");
+        // A unit that reads the row twice has found one thing wrong.
+        if !found.contains(&problem) {
+            found.push(problem);
+        }
     }
 
     fn question(

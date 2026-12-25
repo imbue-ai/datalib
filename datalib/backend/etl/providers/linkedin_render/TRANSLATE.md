@@ -6,15 +6,12 @@ on, and per connection, and one page of skills.
 ## Incrementality
 
 [`organize.rs`](src/organize.rs) is a list of functions, run by
-[`etl/organize`](/datalib/backend/etl/organize/README.md). The first two
-are there once for each of the five CSVs of messages: a function has at
-most three tables to run over, and a helper table one function that
-writes it.
+[`etl/organize`](/datalib/backend/etl/organize/README.md).
 
 | function | once for each | makes |
 |---|---|---|
-| `messages`, … | row of `messages`, … | the message, and a row of `organize_messages_by_chat`, …: its conversation |
-| `messages_chat`, … | `chat` in `organize_messages_by_chat`, … | the conversation's own node |
+| `message` | row of `messages` and the four other CSVs of messages | the message, and a row of `organize_linkedin_messages`: its conversation |
+| `chat` | `chat` in `organize_linkedin_messages` | the conversation's own node |
 | `said` | row of `shares`, row of `comments` | the post or comment, and a row of `organize_on_posts`: which post it is on |
 | `left_out` | `post` in `organize_on_posts` | what stands for a post the export does not hold |
 | `post` | `post` in `organize_on_posts` | the post's own node |

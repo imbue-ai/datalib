@@ -9,6 +9,7 @@ use anyhow::{ensure, Context, Result};
 use datalib_etl::doltlite_raw::quote_ident;
 use datalib_etl_render::indexed_markdown::ORGANIZE_PREFIX;
 use datalib_schema::organize_tables;
+use datalib_schema::problems::one_per_id;
 use datalib_sql::{sql, sql_id, Sql};
 use futures::TryStreamExt as _;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -664,13 +665,11 @@ async fn write_problems(
     .into_iter()
     .collect();
     let mut now: BTreeSet<Found> = BTreeSet::new();
-    for (b, p) in built
-        .iter()
-        .flat_map(|b| b.problems.iter().map(move |p| (b, p)))
-    {
-        let as_json = serde_json::to_string(p)?;
-        let (id, scope) = (p.problem_uuid.clone(), p.scope_key.clone());
-        now.insert((b.unit.clone(), id, scope, as_json));
+    for b in built {
+        for p in one_per_id(b.problems.iter().cloned()) {
+            let as_json = serde_json::to_string(&p)?;
+            now.insert((b.unit.clone(), p.problem_uuid, p.scope_key, as_json));
+        }
     }
     let scopes = had.iter().chain(&now).map(|f| f.2.clone()).collect();
     if had == now {
