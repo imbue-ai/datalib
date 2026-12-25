@@ -71,6 +71,16 @@ crate says it of its own tables (`SAYS` in [`store.rs`](src/store.rs)), and
 a function says it of the helper table it writes (`Function::writes`),
 which is refused if it leaves out a column.
 
+**No code reads `organize_functions`, `raw_store` or `data_dictionary` to
+do its work**; they are for a person with SQL. What keeps each right:
+
+| what | why it is right |
+|---|---|
+| `organize_functions` | each run compares it with the list of functions it is about to run, and writes it again if they differ. Tests follow every node to its row through it |
+| `raw_store` | made from the path of the file the run reads |
+| that every table and column is described | a test, over every render store of the fixture library |
+| that a description is true | **the author**: it is the column's doc comment, and nothing checks a sentence |
+
 **From a node to its raw row**, with SQL alone: its `organize_nodes` row
 gives a function and a unit, `organize_functions` the table and column that
 name the unit, and `organize_raw_cursor` the file and commit to look in.
