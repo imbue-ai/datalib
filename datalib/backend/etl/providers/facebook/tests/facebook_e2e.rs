@@ -364,7 +364,7 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             found,
             [
                 "backup_uri has a type Datalib does not read and was left empty: \
-                 string(44 chars)",
+                 2 times: string(44 chars)",
                 "call_duration has a type Datalib does not read and was left empty: int",
                 "group is not there upstream: the post names a group the export's list of \
                  groups lacks, so it is in no group here",
