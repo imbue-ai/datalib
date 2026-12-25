@@ -1,16 +1,15 @@
 //! Doltlite-backed raw store for the GitLab provider.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Sqlite, Transaction};
 
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
 use datalib_etl::doltlite_raw::{self as dr};
-use datalib_etl_forge_ingest_common::{numeric_id, prune_children, row_payload};
+use datalib_etl_forge_ingest_common::{numeric_id, prune_children};
 
 use super::canonicalize::canonicalize_payload;
 use super::schema_raw::{
@@ -65,55 +64,6 @@ impl RawDb {
             .map(|p| DiscussionRow::from_payload(proj, iid, &canonicalize_payload(p)))
             .collect::<Result<Vec<_>>>()?;
         bulk_upsert_in_tx(tx, &rows, now).await
-    }
-
-    // ── loads ───────────────────────────────────────────────────────
-
-    pub async fn load_merge_requests(&self) -> Result<Vec<LoadedMergeRequest>> {
-        let rows = sql!(
-            "gitlab.load_merge_requests",
-            "SELECT id, project_full_path, mr_iid, json(payload) AS payload
-             FROM merge_requests WHERE payload IS NOT NULL ORDER BY id"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("select merge_requests")?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let payload = row_payload(&r)?;
-            out.push(LoadedMergeRequest {
-                id: r.try_get("id")?,
-                project_full_path: r.try_get("project_full_path")?,
-                mr_iid: r.try_get::<i64, _>("mr_iid")? as u32,
-                payload,
-            });
-        }
-        Ok(out)
-    }
-
-    pub async fn load_discussions(&self) -> Result<Vec<LoadedDiscussion>> {
-        let rows = sql!(
-            "gitlab.load_discussions",
-            "SELECT id, project_full_path, mr_iid, discussion_id, json(payload) AS payload
-             FROM discussions WHERE payload IS NOT NULL ORDER BY id"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("select discussions")?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let payload = row_payload(&r)?;
-            out.push(LoadedDiscussion {
-                id: r.try_get("id")?,
-                project_full_path: r.try_get("project_full_path")?,
-                mr_iid: r.try_get::<i64, _>("mr_iid")? as u32,
-                discussion_id: r.try_get("discussion_id")?,
-                payload,
-            });
-        }
-        Ok(out)
     }
 
     /// Drop this MR's discussion rows that the fresh listing did not name.
@@ -176,46 +126,6 @@ impl RawDb {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct LoadedMergeRequest {
-    pub id: String,
-    pub project_full_path: String,
-    pub mr_iid: u32,
-    pub payload: Value,
-}
-
-#[derive(Debug, Clone)]
-pub struct LoadedDiscussion {
-    pub id: String,
-    pub project_full_path: String,
-    pub mr_iid: u32,
-    pub discussion_id: String,
-    pub payload: Value,
-}
-
-#[derive(Clone, Default)]
-pub struct LoadedRaw {
-    pub account: Option<Value>,
-    pub merge_requests: Vec<LoadedMergeRequest>,
-    pub discussions: Vec<LoadedDiscussion>,
-}
-
-pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
-    let path = db_path.to_path_buf();
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let db = RawDb::open(&path).await?;
-            Ok::<_, anyhow::Error>(LoadedRaw {
-                account: datalib_etl::account::load(db.pool())
-                    .await?
-                    .map(|(_, me)| me),
-                merge_requests: db.load_merge_requests().await?,
-                discussions: db.load_discussions().await?,
-            })
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,12 +180,13 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let mrs = db.load_merge_requests().await.unwrap();
-        assert_eq!(mrs.len(), 1);
-        assert_eq!(mrs[0].mr_iid, 12);
-        let ds = db.load_discussions().await.unwrap();
-        assert_eq!(ds.len(), 1);
-        assert_eq!(ds[0].discussion_id, "abc");
+        let held: Vec<String> =
+            test_sql!("SELECT id FROM merge_requests UNION ALL SELECT id FROM discussions")
+                .query_scalar()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(held, ["ns/proj!12", "ns/proj!12#abc"]);
     }
 
     #[tokio::test]
@@ -292,13 +203,12 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let row =
+        let t: String =
             test_sql!("SELECT typeof(payload) AS t FROM merge_requests WHERE id='ns/proj!12'")
-                .query()
+                .query_scalar()
                 .fetch_one(db.pool())
                 .await
                 .unwrap();
-        let t: String = row.try_get("t").unwrap();
         assert_eq!(t, "blob", "payload should be JSONB-encoded BLOB");
     }
 }
