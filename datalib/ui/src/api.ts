@@ -2183,16 +2183,17 @@ export async function putUiState(
 // The places map's OpenStreetMap settings, and what the server keeps of
 // its tiles (`http/src/map_tiles/`). While `on` is false the server
 // refuses every tile; past `limit_bytes` it drops the least recently
-// used. `held` is null, and `error` says why, when the store is not open.
+// used, and with it null it keeps every tile. `held` is null, and `error`
+// says why, when the store is not open.
 export type MapTiles = {
   on: boolean;
-  limit_bytes: number;
+  limit_bytes: number | null;
   held: { tiles: number; bytes: number } | null;
   error: string | null;
 };
 
-/// A field left out keeps its value.
-export type MapTilesChange = { on?: boolean; limit_bytes?: number };
+/// A field left out keeps its value; `limit_bytes: null` lifts the limit.
+export type MapTilesChange = { on?: boolean; limit_bytes?: number | null };
 
 async function mapTilesAnswer(r: Response, what: string): Promise<MapTiles> {
   if (!r.ok) throw new Error(`${what} → ${r.status}: ${await r.text()}`);

@@ -70,8 +70,8 @@
 <data_root>/system/map_tiles.json                 whether the places map may fetch
                                                   OpenStreetMap's tiles, and how many bytes
                                                   of them to keep: `{"on": bool,
-                                                  "limit_bytes": n}`, on and 500 MB when
-                                                  absent (`http/src/map_tiles/`)
+                                                  "limit_bytes": n | null}`, on and no
+                                                  limit when absent (`http/src/map_tiles/`)
 <data_root>/system/open_street_map_cache.sqlite   the OpenStreetMap tiles the places map
                                                   drew, each with the validators,
                                                   Cache-Control and lifetime upstream

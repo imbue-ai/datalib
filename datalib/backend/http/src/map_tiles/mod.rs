@@ -50,9 +50,8 @@ static FETCHING: Semaphore = Semaphore::const_new(2);
 
 /// In the units a file manager shows, as the Settings card does.
 const MB: u64 = 1_000_000;
-pub const DEFAULT_LIMIT_BYTES: u64 = 500 * MB;
-/// The sizes a person may choose: room for a few thousand tiles at
-/// least, and at most far past what anyone looks at.
+/// The sizes a person may choose besides no limit: room for a few
+/// thousand tiles at least, and at most far past what anyone looks at.
 pub const LIMIT_RANGE: std::ops::RangeInclusive<u64> = 50 * MB..=50_000 * MB;
 
 /// A tile that exists at its zoom: `x` and `y` each under `2^z`.
@@ -75,30 +74,43 @@ impl Tile {
 }
 
 /// The library's map tile settings, as `system/map_tiles.json` keeps them.
-/// The switch is on, and the limit [`DEFAULT_LIMIT_BYTES`], until a person
-/// changes them.
+/// The switch is on, and the store has no limit (`null`), until a person
+/// changes them. Tiles are their own file, so all they can crowd out is
+/// the disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     pub on: bool,
-    pub limit_bytes: u64,
+    pub limit_bytes: Option<u64>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Settings {
             on: true,
-            limit_bytes: DEFAULT_LIMIT_BYTES,
+            limit_bytes: None,
         }
     }
 }
 
-/// What `PUT /api/map_tiles` changes; a field left out keeps its value.
+/// What `PUT /api/map_tiles` changes; a field left out keeps its value,
+/// and `"limit_bytes": null` lifts the limit.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsChange {
     on: Option<bool>,
-    limit_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "present")]
+    limit_bytes: Option<Option<u64>>,
+}
+
+/// A field that is there, `null` included: serde reads a missing one as
+/// the `default` and a `null` one as `Some(None)` only this way.
+fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
 }
 
 /// What `GET /api/map_tiles` answers: the settings, what the store
@@ -243,7 +255,11 @@ pub async fn put_settings(
     State(s): State<AppState>,
     Json(change): Json<SettingsChange>,
 ) -> Response<Body> {
-    if let Some(limit) = change.limit_bytes.filter(|l| !LIMIT_RANGE.contains(l)) {
+    if let Some(limit) = change
+        .limit_bytes
+        .flatten()
+        .filter(|l| !LIMIT_RANGE.contains(l))
+    {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
             format!(
@@ -265,9 +281,9 @@ pub async fn put_settings(
     if let Err(e) = datalib_runtime::atomic::write(&path, &bytes) {
         return internal(&format!("write {}", path.display()), e);
     }
-    if change.limit_bytes.is_some() {
+    if let Some(Some(limit)) = change.limit_bytes {
         if let Ok(cache) = s.map_tiles.0.as_deref() {
-            if let Err(e) = cache.store.shrink_to(settings.limit_bytes).await {
+            if let Err(e) = cache.store.shrink_to(limit).await {
                 return internal("shrink the map tile store", e);
             }
         }
@@ -354,12 +370,13 @@ pub async fn get_tile(
         (Ok(Revalidated::Unchanged(headers)), Some(k)) => {
             cache.note_reached(true);
             let headers = still_said(headers, &k.said);
-            return keep_answer(cache, tile, k.png.clone(), &headers, &now, None).await;
+            let answered = Answered::Unchanged;
+            return keep_answer(cache, tile, k.png.clone(), &headers, &now, answered).await;
         }
         (Ok(Revalidated::Changed(fetched, headers)), _) if fetched.content_type == "image/png" => {
             cache.note_reached(true);
-            let limit = Some(settings.limit_bytes);
-            return keep_answer(cache, tile, fetched.body, &headers, &now, limit).await;
+            let answered = Answered::New(settings.limit_bytes);
+            return keep_answer(cache, tile, fetched.body, &headers, &now, answered).await;
         }
         (Ok(Revalidated::Unchanged(_)), None) => Refusal::UpstreamStatus(304),
         (Ok(Revalidated::Changed(fetched, _)), _) => Refusal::NotMedia(fetched.content_type),
@@ -425,8 +442,15 @@ async fn note_use(cache: &Cache, tile: Tile, kept: &Kept, now: &IsoOffsetTimesta
     }
 }
 
-/// Serve `bytes` and keep them as upstream's `headers` allow: written
-/// anew when `limit` is given (new bytes), else confirmed (a 304). A
+/// What upstream sent for a tile.
+enum Answered {
+    /// New bytes, kept under the store's limit, if it has one.
+    New(Option<u64>),
+    /// A 304: the kept bytes stand.
+    Unchanged,
+}
+
+/// Serve `bytes` and keep them as upstream's `headers` allow. A
 /// store that cannot be written is logged and the tile served regardless:
 /// upstream's answer is good, and the next request asks again.
 async fn keep_answer(
@@ -435,7 +459,7 @@ async fn keep_answer(
     bytes: Vec<u8>,
     headers: &CacheHeaders,
     now: &IsoOffsetTimestamp,
-    limit: Option<u64>,
+    answered: Answered,
 ) -> Response<Body> {
     let kept = match freshness::keep(headers, now.timestamp()) {
         Keep::No => cache.store.forget(tile).await.map(|()| None),
@@ -448,9 +472,9 @@ async fn keep_answer(
                 cache_control: headers.cache_control.clone(),
                 stale_at,
             };
-            match limit {
-                Some(limit) => cache.store.write(tile, &bytes, &said, now, limit).await,
-                None => cache.store.confirm(tile, &said, now).await,
+            match answered {
+                Answered::New(limit) => cache.store.write(tile, &bytes, &said, now, limit).await,
+                Answered::Unchanged => cache.store.confirm(tile, &said, now).await,
             }
             .map(|()| Some(stale_at))
         }
@@ -534,7 +558,7 @@ mod tests {
             s,
             Settings {
                 on: false,
-                limit_bytes: DEFAULT_LIMIT_BYTES
+                limit_bytes: None
             }
         );
         assert!(serde_json::from_str::<Settings>(r#"{"on":true,"size":1}"#).is_err());

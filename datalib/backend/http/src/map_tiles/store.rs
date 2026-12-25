@@ -165,14 +165,14 @@ impl TileStore {
     }
 
     /// Keep `png` for `tile` as upstream `said`, then shed the least
-    /// recently used tiles past `limit_bytes`.
+    /// recently used tiles past `limit_bytes`, if there is a limit.
     pub async fn write(
         &self,
         tile: Tile,
         png: &[u8],
         said: &Said,
         now: &IsoOffsetTimestamp,
-        limit_bytes: u64,
+        limit_bytes: Option<u64>,
     ) -> Result<()> {
         let (used_at, tz_offset) = now.to_utc_and_offset();
         sql!(
@@ -202,7 +202,9 @@ impl TileStore {
         .bind(png)
         .execute(&self.pool)
         .await?;
-        self.shrink_to(limit_bytes).await?;
+        if let Some(limit) = limit_bytes {
+            self.shrink_to(limit).await?;
+        }
         Ok(())
     }
 
@@ -314,7 +316,7 @@ impl TileStore {
     /// into the store, as current as that build held them (a week from
     /// when each was written), then delete `dir`. A tile the store already
     /// holds keeps its row. The number of tiles moved.
-    pub async fn bring_forward(&self, dir: &Path, limit_bytes: u64) -> Result<usize> {
+    pub async fn bring_forward(&self, dir: &Path, limit_bytes: Option<u64>) -> Result<usize> {
         let found = {
             let dir = dir.to_path_buf();
             tokio::task::spawn_blocking(move || files_of(&dir)).await?
@@ -356,7 +358,9 @@ impl TileStore {
             }
             tx.commit().await?;
         }
-        self.shrink_to(limit_bytes).await?;
+        if let Some(limit) = limit_bytes {
+            self.shrink_to(limit).await?;
+        }
         tokio::fs::remove_dir_all(dir)
             .await
             .with_context(|| format!("delete {}", dir.display()))?;
@@ -467,7 +471,7 @@ mod tests {
         for (tile, when) in tiles.iter().zip(["01", "02", "03", "04"]) {
             let now = at(&format!("2026-12-{when}T00:00:00Z"));
             store
-                .write(*tile, &png, &said_forever(), &now, 10_000)
+                .write(*tile, &png, &said_forever(), &now, Some(10_000))
                 .await
                 .unwrap();
         }
@@ -503,7 +507,7 @@ mod tests {
         let tile = Tile::new(0, 0, 0).unwrap();
         let now = at("2026-12-01T00:00:00Z");
         store
-            .write(tile, b"png", &said_forever(), &now, 10_000)
+            .write(tile, b"png", &said_forever(), &now, Some(10_000))
             .await
             .unwrap();
         datalib_store_meta::write(

@@ -8,7 +8,7 @@ import { computed, onMounted, ref } from "vue";
 import { emptyMapTiles, fetchMapTiles, putMapTiles, type MapTiles } from "@/api";
 import { formatBytes } from "@/config/bytes";
 import { noteMapTiles } from "./basemap";
-import { limitChoices } from "./settings";
+import { NO_LIMIT, limitChoices, limitOf, limitValue } from "./settings";
 import type { CardCtx } from "./types";
 
 const props = defineProps<{ ctx: CardCtx }>();
@@ -30,8 +30,8 @@ again.</p>
 again. With no network, it draws the tile it kept, however old, so a map
 you looked at before still works on a plane. OpenStreetMap does not allow
 fetching tiles ahead of time for offline use, so the app keeps only tiles
-a map has shown. When the kept tiles pass the size you pick, those used
-longest ago are deleted.</p>
+a map has shown. They are kept in their own file, with no limit until you
+pick one; past it, those used longest ago are deleted.</p>
 `);
 
 async function run(action: () => Promise<MapTiles>) {
@@ -57,7 +57,7 @@ function setOn(on: boolean) {
 }
 
 function setLimit(value: string) {
-  void run(() => putMapTiles({ limit_bytes: Number(value) }));
+  void run(() => putMapTiles({ limit_bytes: limitOf(value) }));
 }
 
 function empty() {
@@ -85,17 +85,17 @@ function empty() {
           that area and this machine's address. Off, it fetches nothing.
         </p>
         <label class="settings-row">
-          <span>Keep up to</span>
+          <span>Most to keep</span>
           <select
-            :value="String(tiles.limit_bytes)"
+            :value="limitValue(tiles.limit_bytes)"
             :disabled="busy"
             @change="setLimit(($event.target as HTMLSelectElement).value)"
           >
+            <option :value="NO_LIMIT">no limit</option>
             <option v-for="c in choices" :key="c" :value="String(c)">
               {{ formatBytes(c) }}
             </option>
           </select>
-          <span>of tiles</span>
         </label>
         <div class="settings-row">
           <span v-if="tiles.held">

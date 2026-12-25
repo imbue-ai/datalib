@@ -253,7 +253,7 @@ async fn the_switch_decides_whether_any_tile_is_served() {
     let (app, up) = server(tmp.path()).await;
     let s = settings(&app).await;
     assert_eq!(s["on"], true);
-    assert_eq!(s["limit_bytes"], 500_000_000);
+    assert_eq!(s["limit_bytes"], serde_json::Value::Null);
     let (status, _) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
     assert_eq!(status, StatusCode::OK);
 
@@ -262,7 +262,7 @@ async fn the_switch_decides_whether_any_tile_is_served() {
     let (again, _) = server(tmp.path()).await;
     let s = settings(&again).await;
     assert_eq!(s["on"], false);
-    assert_eq!(s["limit_bytes"], 500_000_000);
+    assert_eq!(s["limit_bytes"], serde_json::Value::Null);
     assert_eq!(s["held"]["tiles"], 1);
     for tile in ["0/0/0", "5/3/9"] {
         let (status, _) = call(&again, "GET", &format!("/api/map_tiles/{tile}"), "").await;
@@ -271,8 +271,8 @@ async fn the_switch_decides_whether_any_tile_is_served() {
     assert_eq!(up.sent(), (1, 0));
 }
 
-/// The limit is changed alone, within its range, and the store is
-/// emptied on request.
+/// The limit is changed alone, within its range or lifted, and the
+/// store is emptied on request.
 #[tokio::test]
 async fn the_limit_is_set_and_the_store_emptied() {
     let tmp = tempfile::tempdir().unwrap();
@@ -294,6 +294,17 @@ async fn the_limit_is_set_and_the_store_emptied() {
     let s: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(s["on"], true);
     assert_eq!(s["limit_bytes"], 100_000_000);
+    let (status, body) = call(&app, "PUT", "/api/map_tiles", r#"{"on":true}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    let s: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        s["limit_bytes"], 100_000_000,
+        "a change that leaves the limit out keeps it"
+    );
+    let (status, body) = call(&app, "PUT", "/api/map_tiles", r#"{"limit_bytes":null}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    let s: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(s["limit_bytes"], serde_json::Value::Null);
 
     let (status, body) = call(&app, "DELETE", "/api/map_tiles/tiles", "").await;
     assert_eq!(status, StatusCode::OK);

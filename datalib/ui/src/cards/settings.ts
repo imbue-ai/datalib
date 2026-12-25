@@ -17,9 +17,18 @@ export const LIMIT_PRESETS: readonly number[] = [
 
 /// The presets, and the limit in force among them in order when it is
 /// none of them (a settings file written by hand), so the picker shows
-/// what holds.
-export function limitChoices(current: number): number[] {
-  return LIMIT_PRESETS.includes(current)
+/// what holds. No limit (`null`) is offered beside them.
+export function limitChoices(current: number | null): number[] {
+  return current === null || LIMIT_PRESETS.includes(current)
     ? [...LIMIT_PRESETS]
     : [...LIMIT_PRESETS, current].sort((a, b) => a - b);
+}
+
+/// A limit as the picker's `<option>` value, and back.
+export const NO_LIMIT = "none";
+export function limitValue(limit: number | null): string {
+  return limit === null ? NO_LIMIT : String(limit);
+}
+export function limitOf(value: string): number | null {
+  return value === NO_LIMIT ? null : Number(value);
 }
