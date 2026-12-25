@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 15;
+pub const RENDER_VERSION: u32 = 16;
 
 /// One page of converted text.
 pub struct Page {
@@ -16,7 +16,7 @@ pub struct Page {
     /// True when this page produced no text and `text` is the
     /// placeholder note rather than content from the document. Such a
     /// page goes into the markdown so the gap is visible to a reader,
-    /// but gets no `datalib_nodes` entry — see [`note_for_page`].
+    /// and its node has no words, since each says the same.
     pub non_textual: bool,
 }
 

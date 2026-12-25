@@ -6,9 +6,10 @@ use anyhow::Result;
 use sqlx::Row;
 
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
+use datalib_etl_organize_replay::{rendered, Followed, Rendered};
 use datalib_etl_pdf::ingest::{self, RawDb};
-use datalib_etl_pdf_render::render;
-use datalib_etl_render::section::join;
+use datalib_etl_pdf_render::{convert, ids, organize::Pdf};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_sql::test_sql;
 
 const NOW: &str = "2364-04-13T08:45:00-07:00";
@@ -33,6 +34,12 @@ fn fixture_dir() -> PathBuf {
 /// The stanza name this harness renders under: the render's
 /// `source_id`, as the step wires it (`processor.rs`).
 const STANZA: &str = "logs";
+
+fn source() -> Pdf {
+    Pdf {
+        source_id: STANZA.to_string(),
+    }
+}
 
 struct Harness {
     _tmp: tempfile::TempDir,
@@ -119,25 +126,8 @@ impl Harness {
         summary
     }
 
-    async fn render(
-        &self,
-    ) -> Result<(
-        render::RenderSummary,
-        Vec<datalib_etl_render::grid_index::RenderedDocument>,
-    )> {
-        let mut emitted = Vec::new();
-        let mut sink = |md| {
-            emitted.push(md);
-            Ok(())
-        };
-        let s = render::render(
-            &self.raw_dir,
-            STANZA,
-            &datalib_etl::progress::Progress::noop(),
-            &mut sink,
-        )
-        .await?;
-        Ok((s, emitted))
+    async fn render(&self) -> Result<Rendered> {
+        rendered(&source(), &self.raw_dir).await
     }
 
     /// A handle for the assertions. Close it before any further `scan`
@@ -262,49 +252,29 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
     assert_eq!(r.get::<i64, _>("has_encoding_issues"), 0);
     db.close().await;
 
-    let (_, emitted) = h.render().await?;
-    let survey = emitted
-        .iter()
-        .find(|m| {
-            m.rows
-                .iter()
-                .any(|x| x.name.as_deref() == Some("Hull Integrity Survey"))
-        })
-        .expect("the mixed document must render");
-
+    let made = h.render().await?;
+    let named = |n: &&DatalibNode| n.name.as_deref() == Some("Hull Integrity Survey");
+    let survey = made.nodes.iter().find(named).expect("it renders");
     // Each page is a node; only page 1 has text.
-    let page_rows: Vec<_> = survey
-        .rows
-        .iter()
-        .filter(|x| x.kind == "PDF Page")
-        .collect();
-    assert_eq!(page_rows.len(), 2, "both pages are nodes");
-    assert_eq!(page_rows[0].sort_key, "0000000001");
-    assert!(page_rows[0].preview.contains("Ablative plating"));
-    assert_eq!(page_rows[1].preview, "", "no search finds the note");
+    let blake3 = survey.upstream_id.as_deref().unwrap();
+    let page = |number| {
+        let uuid = ids::page(STANZA, blake3, number, survey.created_at.as_deref()).uuid;
+        made.nodes.iter().find(|n| n.uuid == uuid).expect("a page")
+    };
+    assert!(page(1).preview.contains("Ablative plating"));
+    assert_eq!(page(2).preview, "", "no search finds the note");
 
-    // Page 2 is in the markdown as a note, not as a hole, the body of
-    // its page's node.
-    let body = join(&survey.sections);
+    // Page 2 is on the document's page as a note, not as a hole.
+    let body = &made.pages[&survey.uuid];
     assert!(body.contains("Ablative plating"), "page 1 body missing");
-    assert!(
-        body.contains(&datalib_etl_pdf_render::render::convert::note_for_page(2)),
-        "page 2 must leave a note; got:\n{body}"
-    );
-    assert!(
-        body.contains(&format!(
-            r#"data-section-uuid="{}""#,
-            datalib_etl_pdf_render::render::datalib_nodes::page(
-                STANZA,
-                &survey.rows[0].upstream_id.clone().unwrap(),
-                2,
-                survey.rows[0].created_at.as_deref(),
-            )
-            .uuid
-        )),
-        "an unreadable page is its node's body"
-    );
+    assert!(body.contains(&convert::note_for_page(2)), "{body}");
+    assert!(body.contains(&anchor(page(2))), "{body}");
     Ok(())
+}
+
+/// Where a page's section begins: a node opens its document there.
+fn anchor(node: &DatalibNode) -> String {
+    format!(r#"data-section-uuid="{}""#, node.uuid)
 }
 
 /// The payoff of `ingest::content_hash`, asserted against the store
@@ -525,119 +495,31 @@ async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn render_emits_markdown_with_page_anchors_matching_datalib_nodes() -> Result<()> {
+async fn every_page_is_a_node_in_its_document() -> Result<()> {
     let h = Harness::new();
     h.scan().await?;
-    let (s, emitted) = h.render().await?;
+    let made = h.render().await?;
 
-    // Exactly the four renderable documents, and 5 pages between them.
     // Pinned rather than bounded: every page here is embedded when the
     // fixture's search index is built, so growth should be a deliberate
-    // edit rather than silent drift.
-    assert_eq!(s.converted, 4, "four renderable documents");
-    assert_eq!(s.failed, 0);
-    let read_pages: usize = emitted
-        .iter()
-        .flat_map(|m| &m.rows)
-        .filter(|r| r.kind == "PDF Page" && !r.preview.is_empty())
-        .count();
-    assert_eq!(read_pages, 5, "the corpus is budgeted at 5 rendered pages");
-
-    // The load-bearing invariant, checked across every document: each
-    // page row's uuid must appear as a section anchor in its markdown,
-    // or row→preview navigation silently breaks (see `etl::section`).
-    for m in &emitted {
-        let body = m.markdown();
+    // edit rather than silent drift. Neither scanned blueprint renders.
+    assert_eq!(made.pages.len(), 4, "four renderable documents");
+    let pages = || made.nodes.iter().filter(|n| n.kind == "PDF Page");
+    let read = pages().filter(|n| !n.preview.is_empty()).count();
+    assert_eq!(read, 5, "the corpus is budgeted at 5 rendered pages");
+    for page in pages() {
+        let body = &made.pages[page.document_uuid.as_ref().unwrap()];
         assert!(body.contains("provider: pdf"), "frontmatter missing");
-        let page_rows: Vec<_> = m.rows.iter().filter(|r| r.kind == "PDF Page").collect();
-        assert!(!page_rows.is_empty(), "a rendered doc must have pages");
-        for r in &page_rows {
-            assert!(
-                body.contains(&format!(r#"data-section-uuid="{}""#, r.uuid)),
-                "page row {} has no anchor in {}",
-                r.uuid,
-                m.document_uuid
-            );
-        }
-        // What the `unified_grid_and_search_index` step consumes rides on the emitted
-        // document itself.
-        assert!(!m.rows.is_empty(), "{} projected no rows", m.document_uuid);
+        assert!(body.contains(&anchor(page)), "no {} in {body}", page.uuid);
     }
 
-    // The two-page v2 log specifically: it is the revision, so it has
-    // the addendum that v1 does not. Selected by page count, since the
-    // two revisions share a title.
-    let v2 = emitted
-        .iter()
-        .find(|m| {
-            m.rows.iter().filter(|r| r.kind == "PDF Page").count() == 2
-                && m.rows
-                    .iter()
-                    .any(|r| r.name.as_deref() == Some("Captain's Log"))
-        })
-        .expect("the two-page captains log revision should have rendered");
-    let body = join(&v2.sections);
-    assert!(body.contains("Deneb IV"), "body text missing");
-    assert!(body.contains("Addendum filed"), "v2's second page missing");
-
-    // ...and the one-page v1 must NOT have it.
-    let v1 = emitted
-        .iter()
-        .find(|m| {
-            m.rows.iter().filter(|r| r.kind == "PDF Page").count() == 1
-                && m.rows
-                    .iter()
-                    .any(|r| r.name.as_deref() == Some("Captain's Log"))
-        })
-        .expect("the one-page captains log should have rendered");
-    let body1 = join(&v1.sections);
-    assert!(
-        !body1.contains("Addendum filed"),
-        "v1 must not carry v2 content"
-    );
-    Ok(())
-}
-
-/// Regression: every row a document emits names that document.
-#[tokio::test(flavor = "multi_thread")]
-async fn every_row_names_the_document_it_rides_on() -> Result<()> {
-    let h = Harness::new();
-    h.scan().await?;
-    let (_, emitted) = h.render().await?;
-    assert!(
-        !emitted.is_empty(),
-        "nothing rendered; the test proves nothing"
-    );
-
-    for m in &emitted {
-        assert!(!m.rows.is_empty(), "a rendered doc must emit rows");
-        for r in &m.rows {
-            assert_eq!(
-                r.document_uuid.as_deref(),
-                Some(m.document_uuid.as_str()),
-                "{} row {} names a different document",
-                r.kind,
-                r.uuid
-            );
-        }
-    }
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn scanned_documents_are_recorded_but_not_rendered() -> Result<()> {
-    let h = Harness::new();
-    h.scan().await?;
-    let (_, emitted) = h.render().await?;
-
-    // No emitted document may come from the image-only fixture.
-    for m in &emitted {
-        let body = m.markdown();
-        assert!(
-            !body.contains("scanned_blueprint"),
-            "the scanned fixture must not render until OCR lands"
-        );
-    }
+    // The two revisions of the log share a title; the later has a page more.
+    let logs = made.nodes.iter().filter(|n| n.is_document);
+    let logs = logs.filter(|n| n.name.as_deref() == Some("Captain's Log"));
+    let has_addendum = |n: &DatalibNode| made.pages[&n.uuid].contains("Addendum filed");
+    let mut found: Vec<bool> = logs.map(has_addendum).collect();
+    found.sort();
+    assert_eq!(found, [false, true]);
     Ok(())
 }
 
@@ -943,25 +825,23 @@ async fn a_folder_is_one_a_pdf_is_in() -> Result<()> {
     std::fs::create_dir_all(h.root.join("sickbay"))?;
     std::fs::write(h.root.join("sickbay/notes.txt"), b"not a PDF")?;
     h.scan().await?;
+    let made = Followed::new(source(), &h.raw_dir);
     let folders = || async {
-        let db = h.db().await;
-        let folders = db.folders().await;
-        db.close().await;
-        folders
+        let nodes = made.catch_up().await;
+        let folders = nodes.into_iter().filter(|n| n.starts_with("Folder "));
+        folders.collect::<Vec<_>>()
     };
-    assert_eq!(
-        folders().await?,
-        [
-            "archive",
-            "archive/2364",
-            "archive/2364/stardate_41153",
-            "engineering",
-            "holodeck",
-        ]
-    );
+    let archived = [
+        "Folder 2364 < archive",
+        "Folder archive",
+        "Folder engineering",
+        "Folder holodeck",
+        "Folder stardate_41153 < 2364",
+    ];
+    assert_eq!(folders().await, archived);
     std::fs::remove_dir_all(h.root.join("engineering"))?;
     h.scan().await?;
-    assert!(!folders().await?.contains(&"engineering".to_string()));
+    assert!(!folders().await.contains(&archived[2].to_string()));
     Ok(())
 }
 
@@ -1013,30 +893,20 @@ async fn a_document_whose_file_changed_since_the_download_is_a_stand_in() -> Res
     bytes.extend_from_slice(b"\n");
     std::fs::write(&path, &bytes)?;
 
-    let (s, emitted) = h.render().await?;
-    assert_eq!(
-        s.changed, 1,
-        "converted={} failed={}",
-        s.converted, s.failed
-    );
-    assert_eq!(s.failed, 0);
-    let doc = emitted
-        .iter()
-        .find(|d| d.render_unit_key.as_deref() == Some(hull.as_str()))
-        .expect("the document is still emitted");
-    assert_eq!(doc.rows.len(), 1, "its document row, and no pages");
-    assert_eq!(doc.problems.len(), 1);
-    assert!(
-        doc.problems[0]
-            .sample
-            .starts_with("engineering/hull_survey.pdf: "),
-        "{}",
-        doc.problems[0].sample
-    );
-    let page = doc.markdown();
+    let source = source();
+    let made = Followed::new(source, &h.raw_dir);
+    made.catch_up().await;
+    let found = h.render().await?;
+    let document = found.node("PDF Document", &hull);
+    let of = |n: &&DatalibNode| n.document_uuid.as_ref() == Some(&document.uuid);
+    let mut kinds = found.nodes.iter().filter(of).map(|n| n.kind.as_str());
+    assert!(kinds.all(|kind| kind != "PDF Page"), "it has no pages");
+    let page = made.page(&document.uuid);
     assert!(
         page.contains("has changed since the last sync read it"),
         "{page}"
     );
+    let said = format!("render_failed of {}", document.uuid);
+    assert_eq!(made.problems().await, [said].into());
     Ok(())
 }

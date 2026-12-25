@@ -137,6 +137,7 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
+        "pdf" => Box::new(datalib_etl_pdf_render::organize::Pdf { source_id }),
         other => bail!("no source {other}"),
     })
 }
