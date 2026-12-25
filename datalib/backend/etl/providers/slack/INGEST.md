@@ -507,15 +507,17 @@ and that is worth knowing before you rely on it.
 ### Top-level messages: inside the refresh window, and only there
 
 `refresh_window_days` makes a run re-read the last N days of what each
-conversation has covered, at most once every `refresh_every_minutes`.
-The last re-read of each
-conversation that finished is stamped in the store (`sync_scope_state`,
-scope `slack:sweep:refresh:<channel>`), so one cut off or failed part
-way is due again on the next run. An app that syncs every few minutes
-pays for the window once an hour rather than every time. A top-level message we hold in that range that
-the re-read did not return has been deleted upstream, so we delete our
-copy. History is strictly ordered, so each page lists a stretch whole,
-and what it lacks there is deleted in that page's transaction.
+conversation has covered, at most once every `refresh_every_minutes`
+(`DEFAULT_REFRESH_EVERY_MINUTES`, 23 hours, unless set). The last
+re-read of each conversation that finished is stamped in the store
+(`sync_scope_state`, scope `slack:sweep:refresh:<channel>`), so one cut
+off or failed part way is due again on the next run. An app that syncs every few minutes
+pays for the window once a day rather than every time: at least one
+request per conversation, where a sync with nothing new otherwise makes
+almost none. A top-level message we hold in that range that the re-read
+did not return has been deleted upstream, so we delete our copy. History
+is strictly ordered, so each page lists a stretch whole, and what it
+lacks there is deleted in that page's transaction.
 
 Only top-level messages are judged this way. `conversations.history`
 lists a thread's root and never its replies, so a reply missing from the
