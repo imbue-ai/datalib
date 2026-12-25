@@ -8,25 +8,42 @@
 //! nothing for show goes in, and [`INDEX_TEXT_VERSION`] moves with every
 //! change to what is drawn.
 
+use std::ops::Range;
+
+use crate::chunk::{floor_boundary, Chunk};
 use crate::IndexSection;
 
-/// Raised with every change to what [`draw`] makes of any piece, or to
-/// where its chunks fall (`chunk.rs`). The index keeps the version a
-/// document was drawn with and draws it again when this moves;
-/// `text_tests::the_golden_draw_is_this_versions` fails when the drawing
-/// changes and this does not.
-pub const INDEX_TEXT_VERSION: u32 = 11;
+/// Raised with every change to what [`draw`] makes of any piece, to
+/// where its chunks fall (`chunk.rs`), or to what the keyword index files
+/// of a section ([`crate::without_symbols`]) or beside it ([`context`]).
+/// The index keeps the version a document was drawn with and draws it
+/// again when this moves; `text_tests::the_golden_draw_is_this_versions`
+/// fails when the drawing changes and this does not.
+pub const INDEX_TEXT_VERSION: u32 = 14;
+
+/// Where a piece's words are not what a person reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// The bytes that hold a mark and no word, such as a heading's `#`.
+    pub at: Range<usize>,
+    /// What a person reads there: for the `@` that stands for someone with
+    /// no name in the text, who it is.
+    pub reads: String,
+}
 
 /// One piece of a document as the render store keeps it, with the facts
 /// its item's row adds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Piece {
     pub uuid: Option<String>,
+    pub order_key: String,
     /// What it says, as its reader made it of the value the store keeps
     /// (`datalib_etl_render::blocks::structured_words`).
     pub words: String,
     /// Where in `words` each heading of the top two levels starts.
     pub parts: Vec<usize>,
+    /// In order (`datalib_etl_render::words::Words::marks`).
+    pub marks: Vec<Mark>,
     /// `words` are the piece whole, header and all.
     pub framed: bool,
     pub author: Option<String>,
@@ -107,25 +124,125 @@ pub fn title(name: Option<String>, facts: &Facts) -> String {
         .unwrap_or_default()
 }
 
-/// What every chunk of a document repeats: a page's facts line. `None`
-/// for a conversation, whose chunks repeat their item's envelope instead.
-pub fn head(pieces: &[Piece], facts: &Facts) -> Option<String> {
-    let page = pieces.first().is_some_and(|p| p.framed);
-    Some(facts_line(facts)).filter(|line| page && !line.is_empty())
+/// What every section of a document is also found by, beside its own
+/// words: the document's title, then the names of the places it sits in
+/// and is filed under, top down, a line apiece. Names only, never a
+/// place's text, and nothing here is embedded (`IndexDoc::context`).
+pub fn context(title: &str, facts: &Facts) -> String {
+    std::iter::once(title)
+        .chain(
+            facts
+                .places
+                .iter()
+                .flat_map(|p| p.path.iter().map(String::as_str)),
+        )
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A page's facts line: what every chunk of it repeats, and the piece
+/// whose text it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    pub line: String,
+    /// The first piece with words, so the facts share its chunk.
+    pub on: Option<String>,
+}
+
+/// `None` for a conversation, whose chunks repeat their item's envelope
+/// instead. `pieces` are the document's from its first, as far as the
+/// first with words ([`has_words`]).
+pub fn head(pieces: &[Piece], facts: &Facts) -> Option<Head> {
+    let (at, line) = opening(pieces, facts)?;
+    Some(Head {
+        line,
+        on: pieces[at].uuid.clone(),
+    })
+}
+
+fn opening(pieces: &[Piece], facts: &Facts) -> Option<(usize, String)> {
+    let line = facts_line(facts);
+    if line.is_empty() || !pieces.first()?.framed {
+        return None;
+    }
+    Some((pieces.iter().position(has_words).unwrap_or(0), line))
+}
+
+pub fn has_words(piece: &Piece) -> bool {
+    !draw_one(piece).text.is_empty()
 }
 
 /// A document's pieces as the sections the index takes.
 pub fn draw(pieces: &[Piece], facts: &Facts) -> Vec<IndexSection> {
     let mut drawn: Vec<IndexSection> = pieces.iter().map(draw_one).collect();
-    if let Some(line) = head(pieces, facts) {
-        // On the first piece with words, so the facts share its chunk.
-        let at = drawn.iter().position(|s| !s.text.is_empty()).unwrap_or(0);
-        let opening = &mut drawn[at];
-        let prefix = format!("{line}\n\n");
-        opening.parts.iter_mut().for_each(|p| *p += prefix.len());
-        opening.text.insert_str(0, &prefix);
+    if let Some((at, line)) = opening(pieces, facts) {
+        open_with(&mut drawn[at], &line);
     }
     drawn
+}
+
+/// Some of a document's pieces, each as [`draw`] makes it of them all.
+pub fn draw_some(pieces: &[Piece], head: Option<&Head>) -> Vec<IndexSection> {
+    let mut drawn: Vec<IndexSection> = pieces.iter().map(draw_one).collect();
+    if let Some(head) = head {
+        if let Some(on) = drawn.iter_mut().find(|s| s.uuid == head.on) {
+            open_with(on, &head.line);
+        }
+    }
+    drawn
+}
+
+fn open_with(section: &mut IndexSection, line: &str) {
+    let prefix = format!("{line}\n\n");
+    section.parts.iter_mut().for_each(|p| *p += prefix.len());
+    section.text.insert_str(0, &prefix);
+}
+
+/// What `pieces`, one node's from its first, say where `chunk` of the node
+/// falls: their words alone, without what [`draw`] put around them (the
+/// facts line, an envelope, the labels) or the marks in them. `drawn` is
+/// what [`draw`] made of the same pieces.
+pub fn passage(pieces: &[Piece], drawn: &[IndexSection], chunk: &Chunk) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for (piece, section) in pieces.iter().zip(drawn) {
+        // Every drawing ends in the piece's words and a line break or two.
+        let body = piece.words.trim_end();
+        let from = at + section.text.trim_end().len().saturating_sub(body.len());
+        at += section.text.len();
+        let within = |byte: usize| floor_boundary(body, byte.saturating_sub(from));
+        let (start, end) = (next_word(body, within(chunk.start)), within(chunk.end));
+        if start >= end {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        let mut next = start;
+        for mark in &piece.marks {
+            if mark.at.start >= end {
+                break;
+            }
+            out.push_str(body.get(next..mark.at.start).unwrap_or_default());
+            if mark.at.start >= start {
+                out.push_str(&mark.reads);
+            }
+            next = next.max(mark.at.end);
+        }
+        out.push_str(body.get(next..end).unwrap_or_default());
+    }
+    out
+}
+
+/// `at`, or the end of the word it falls inside: a long text is cut between
+/// the model's tokens, and a token can be part of a word.
+fn next_word(text: &str, at: usize) -> usize {
+    let inside = text[..at].ends_with(char::is_alphanumeric);
+    let rest = &text[at..];
+    let word = rest.find(|c: char| !c.is_alphanumeric());
+    at + word.filter(|_| inside).unwrap_or(0)
 }
 
 /// `In: Enterprise-D Engineering › Warp core (Folder)`; a kind the
@@ -184,6 +301,7 @@ fn draw_one(piece: &Piece) -> IndexSection {
         };
         return IndexSection {
             uuid: piece.uuid.clone(),
+            order_key: piece.order_key.clone(),
             text,
             parts: piece.parts.clone(),
             lead: None,
@@ -211,6 +329,7 @@ fn draw_one(piece: &Piece) -> IndexSection {
     }
     IndexSection {
         uuid: piece.uuid.clone(),
+        order_key: piece.order_key.clone(),
         text,
         parts,
         lead,
@@ -260,7 +379,9 @@ fn person(name: &str, handle: Option<&str>) -> Option<String> {
         .filter(|h| {
             matches!(
                 h.kind(),
-                datalib_handle::HandleKind::Email | datalib_handle::HandleKind::Tel
+                datalib_handle::HandleKind::Email
+                    | datalib_handle::HandleKind::Tel
+                    | datalib_handle::HandleKind::TelLocal
             )
         })
         .map(|h| h.value().to_string());

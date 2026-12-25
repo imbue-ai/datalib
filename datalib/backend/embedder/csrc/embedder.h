@@ -81,25 +81,38 @@ int32_t dl_embedder_embed_seqs(dl_embedder *e, const int32_t *tokens, const int3
                                int32_t n_seqs, float *out, char *err, size_t err_len);
 
 // Reads the image projector (an mmproj GGUF) made for this embedder's
-// model, onto the embedder's device. Every image is scaled, up or down,
-// to as near image_tokens tokens as its shape allows. 0 on success, -1
-// with the reason in err.
+// model, onto the embedder's device, for images of up to image_tokens
+// tokens. 0 on success, -1 with the reason in err.
 int32_t dl_embedder_open_images(dl_embedder *e, const char *mmproj_path, int32_t image_tokens,
                                 char *err, size_t err_len);
 
-// The pooled embedding of one encoded image, n_embd floats into out,
-// shown turned as EXIF's orientation (1 to 8; 1 as stored) says.
-// Returns the count of tokens it was evaluated as (more than 0); -2 when
-// the bytes are not an image llama.cpp decodes (it reads JPEG, PNG, GIF
-// and BMP); -1 on any other failure. The reason is in err either way.
-int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len, int32_t orientation,
-                                float *out, char *err, size_t err_len);
-
-// The pooled embedding of rgb, nx by ny pixels of three bytes some other
-// decoder made, turned as EXIF's orientation says; otherwise as
-// dl_embedder_embed_image, but never -2.
-int32_t dl_embedder_embed_rgb(dl_embedder *e, const uint8_t *rgb, uint32_t nx, uint32_t ny, int32_t orientation,
+// The pooled embedding of rgb, nx by ny pixels of three bytes, n_embd
+// floats into out. The model takes them as they are, so both sides are
+// multiples of DL_IMAGE_TOKEN_SIDE: what dl_image_scaled gives. Returns the
+// count of tokens they were evaluated as (more than 0), or -1 with the
+// reason in err.
+int32_t dl_embedder_embed_rgb(dl_embedder *e, const uint8_t *rgb, uint32_t nx, uint32_t ny,
                               float *out, char *err, size_t err_len);
+
+// Pixels of three bytes, row by row from the top left, that the caller
+// frees with dl_image_free. These functions read no model.
+typedef struct dl_image dl_image;
+void dl_image_free(dl_image *image);
+const uint8_t *dl_image_rgb(const dl_image *image);
+uint32_t dl_image_nx(const dl_image *image);
+uint32_t dl_image_ny(const dl_image *image);
+
+// One encoded image as stored (its EXIF is not read), or NULL when
+// stb_image does not decode it: it reads JPEG, PNG, GIF and BMP.
+dl_image *dl_image_decode(const uint8_t *bytes, size_t len);
+
+// The side, in pixels, of the square one image token stands for.
+#define DL_IMAGE_TOKEN_SIDE 48
+
+// rgb scaled, up or down, to as near image_tokens tokens as its shape
+// allows, its sides in proportion and cut to whole tokens, as the model's
+// reference processor does. NULL for no pixels.
+dl_image *dl_image_scaled(const uint8_t *rgb, uint32_t nx, uint32_t ny, int32_t image_tokens);
 
 // rgb, nx by ny pixels of three bytes, as EXIF's orientation (1 to 8)
 // says to show it, into out (as many bytes), its size into out_nx and

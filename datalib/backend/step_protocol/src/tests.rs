@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex};
 
-use crate::problems::{self, Reason, ScopeKind, Severity, Stage};
+use crate::problems::{Reason, ScopeKind, Severity};
 use crate::*;
 
 #[derive(Clone, Default)]
@@ -59,8 +59,6 @@ fn every_closed_set_reads_back_what_it_writes() {
     check_set(FailureKind::ALL);
     check_set(LogLevel::ALL);
     check_set(Severity::ALL);
-    check_set(Stage::ALL);
-    check_set(problems::Outcome::ALL);
     check_set(Reason::ALL);
     check_set(ScopeKind::ALL);
     check_set(FileSource::ALL);
@@ -153,15 +151,13 @@ fn the_event_names_are_the_wire_words() {
 
 fn problem() -> Problem {
     Problem {
-        severity: Some(Severity::Warning),
+        severity: Severity::Warning,
         sample: "HTTP 404".into(),
         upstream_entity_kind: Some("message".into()),
         upstream_id: Some("C01/1712345678.000100".into()),
         ..Problem::new(
-            Stage::Fetch,
             ScopeKind::Entity,
             "messages:C01/1712345678.000100",
-            problems::Outcome::Dropped,
             Reason::FetchFailed,
         )
     }
@@ -201,6 +197,11 @@ fn outcome() -> Outcome {
                 rows: None,
             },
         ],
+        read_files: [
+            ("app/notes".into(), Some("ab".repeat(32))),
+            ("app/none".into(), None),
+        ]
+        .into(),
         needs_rerun: true,
         store_bytes: Some(StoreBytes {
             before: 6_600_000_000,
@@ -263,8 +264,11 @@ fn the_documents_example_lines_read() {
     ] {
         assert!(matches!(read_line(line), Ok(Line::Event { .. })), "{line}");
     }
-    let problem = r#"{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"messages:C01/1712345678.000100","outcome":"dropped","reason":"fetch_failed","severity":"warning","sample":"HTTP 404","upstream_entity_kind":"message","upstream_id":"C01/1712345678.000100"}"#;
+    let problem = r#"{"event":"problem","scope_kind":"entity","scope_key":"messages:C01/1712345678.000100","reason":"fetch_failed","severity":"warning","sample":"HTTP 404","upstream_entity_kind":"message","upstream_id":"C01/1712345678.000100"}"#;
     assert_eq!(read_line(problem), Ok(Line::Problem(self::problem())));
+    // A program written for 0.63 also says these two.
+    let older = problem.replacen(',', r#","stage":"fetch","outcome":"dropped","#, 1);
+    assert_eq!(read_line(&older), Ok(Line::Problem(self::problem())));
     let covered = r#"{"event":"covered","kind":"records","table":"messages","all_but":["C01/1712345999.000200"]}"#;
     assert!(matches!(
         read_line(covered),
@@ -310,7 +314,7 @@ fn what_is_not_a_protocol_line() {
             "metric",
         ),
         (r#"{"event":"outcome","failure":"bored"}"#, "outcome"),
-        (r#"{"event":"problem","stage":"fetch"}"#, "problem"),
+        (r#"{"event":"problem","scope_kind":"entity"}"#, "problem"),
         (r#"{"event":"covered","kind":"some"}"#, "covered"),
         (
             r#"{"event":"needs_file","step":"me","from":"github","repo":"o/m","revision":"r","file":"f","sha256":"s"}"#,

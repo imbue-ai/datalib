@@ -153,6 +153,47 @@ py_test(
     main = "scripts/search_eval_test.py",
 )
 
+# `filter_eval.py`'s second reading of the query language, and its checks,
+# against a made-up library and a search the test breaks.
+py_test(
+    name = "filter_eval_test",
+    size = "small",
+    srcs = [
+        "scripts/filter_eval.py",
+        "scripts/filter_eval_test.py",
+        "scripts/search_eval.py",
+    ],
+    imports = ["scripts"],
+    main = "scripts/filter_eval_test.py",
+)
+
+# The eval itself, over the TNG library and the shipped applet: a set of
+# filters written for it, repeated ones, holes and filings among them, and
+# some drawn at random from a fixed seed. It also clones the library.
+py_test(
+    name = "filter_eval_tng_test",
+    size = "medium",
+    srcs = [
+        "scripts/filter_eval.py",
+        "scripts/filter_eval_tng_test.py",
+        "scripts/search_eval.py",
+    ],
+    args = [
+        "$(rootpath //tests/fixtures:materialize_tng_root)",
+        "$(rootpath //tests/fixtures/curated:tng)",
+        "$(rootpath //datalib/backend:bin)",
+        "$(rootpath //tests/fixtures:filter_eval_tng.json)",
+    ],
+    data = [
+        "//datalib/backend:bin",
+        "//tests/fixtures:filter_eval_tng.json",
+        "//tests/fixtures:materialize_tng_root",
+        "//tests/fixtures/curated:tng",
+    ],
+    imports = ["scripts"],
+    main = "scripts/filter_eval_tng_test.py",
+)
+
 # The readings `upgrade_timing.py` builds its report on: which process was a
 # step's --prepare, an index run's phases, a path's size at an instant.
 py_test(
@@ -164,6 +205,19 @@ py_test(
     ],
     imports = ["scripts"],
     main = "scripts/upgrade_timing_test.py",
+)
+
+# What `delta_replay.py` rests its report on: which commits it renders in
+# full, which differences it excuses, what it asks of an index's shape.
+py_test(
+    name = "delta_replay_test",
+    size = "small",
+    srcs = [
+        "scripts/delta_replay.py",
+        "scripts/delta_replay_test.py",
+    ],
+    imports = ["scripts"],
+    main = "scripts/delta_replay_test.py",
 )
 
 # What `loc_photo_corpus.py` reads from a Library of Congress record: the

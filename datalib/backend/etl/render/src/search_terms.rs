@@ -104,6 +104,10 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
             "DELETE FROM row_people INDEXED BY row_people_by_row \
              WHERE row_id IN (SELECT row_id FROM temp.cleared)"
         ),
+        sql!(
+            "etl.render.terms.write_part.delete_row_sources",
+            "DELETE FROM row_sources WHERE row_id IN (SELECT row_id FROM temp.cleared)"
+        ),
     ] {
         sql.query().execute(&mut *conn).await?;
     }
@@ -119,6 +123,17 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
     .execute(&mut *conn)
     .await?;
     write_row_people(conn, &rows).await?;
+    sql!(
+        "etl.render.terms.write_part.insert_row_sources",
+        "INSERT INTO row_sources (row_id, source_id) \
+         SELECT g.rowid, g.source_id FROM datalib_nodes g WHERE g.rowid IN (\
+           SELECT p.row_id FROM row_people p INDEXED BY row_people_by_row \
+            WHERE p.row_id IN (SELECT row_id FROM temp.cleared))"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("write the sources of the rows that name people")?;
     let terms = every_term(&rows)?;
     for chunk in terms.chunks(CHUNK) {
         // Audited: three placeholders per term, every value bound.
@@ -228,6 +243,33 @@ async fn write_row_people(conn: &mut SqliteConnection, rows: &[SearchTermSource]
             .context("write the row people")?;
     }
     Ok(())
+}
+
+/// Fill `row_sources` from the rows the index holds when it is empty and
+/// `row_people` is not: after a build added it or changed its shape.
+/// Whether it did.
+pub(crate) async fn fill_row_sources_when_empty(conn: &mut SqliteConnection) -> Result<bool> {
+    let empty: bool = sql!(
+        "etl.render.terms.row_sources_is_empty_beside_people",
+        "SELECT NOT EXISTS (SELECT 1 FROM row_sources) AND EXISTS (SELECT 1 FROM row_people)"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if !empty {
+        return Ok(false);
+    }
+    sql!(
+        "etl.render.terms.fill_row_sources",
+        "INSERT INTO row_sources (row_id, source_id) \
+         SELECT g.rowid, g.source_id FROM datalib_nodes g \
+          WHERE g.rowid IN (SELECT row_id FROM row_people)"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("fill the sources of the rows that name people")?;
+    Ok(true)
 }
 
 fn people_of(row: &SearchTermSource) -> Result<Vec<RowPerson>> {
@@ -551,6 +593,7 @@ mod tests {
             .kind(datalib_schema::kinds::Kind::new("Chat"))
             .source_label("Claude")
             .is_document(true)
+            .item_count(Some(1))
             .created_at(Some("2026-01-01T09:00:00+00:00".to_string()))
             .name(Some(title.to_string()))
             .author_handle(Some(handle.to_string()))
@@ -560,7 +603,6 @@ mod tests {
             .unwrap();
         RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: uuid.to_string(),
             source_id: "enterprise".into(),
             render_unit_key: None,
@@ -811,6 +853,48 @@ mod tests {
         for gone in ["email:riker@enterprise.org", "email:picard@enterprise.org"] {
             assert_eq!(names_of(gone).await, Vec::<String>::new(), "{gone}");
         }
+    }
+
+    /// `row_sources` has the source of each row with a line in
+    /// `row_people`, and no other: a row with nobody in it has none, one
+    /// another source takes over says so, and one removed goes.
+    #[tokio::test]
+    async fn the_sources_of_rows_that_name_people_follow_the_rows() {
+        use datalib_schema::row_people::PersonRole;
+        let g = Grid::new().await;
+        let to = |source: &str, uuid: &str| {
+            let mut md = doc(uuid, "email:picard@enterprise.org", "Away team");
+            md.source_id = source.into();
+            md.rows[0].set_people([RowPerson::new(
+                PersonRole::To,
+                Some("email:riker@enterprise.org".into()),
+                None,
+            )
+            .unwrap()]);
+            md
+        };
+        let sources = || async {
+            test_sql!(
+                "SELECT coalesce(r.uuid, 'no row'), s.source_id FROM row_sources s \
+                 LEFT JOIN rows r ON r.row_id = s.row_id ORDER BY 1"
+            )
+            .query_as::<(String, String)>()
+            .fetch_all(&g.pool)
+            .await
+            .unwrap()
+        };
+        let of = |uuid: &str, source: &str| (uuid.to_string(), source.to_string());
+
+        let nobody = doc("c-c", "email:troi@enterprise.org", "Bridge");
+        g.seal(&[to("mail", "c-a"), to("mail", "c-b"), nobody], &[])
+            .await;
+        assert_eq!(sources().await, [of("c-a", "mail"), of("c-b", "mail")]);
+
+        g.seal(&[to("slack", "c-a")], &[]).await;
+        assert_eq!(sources().await, [of("c-a", "slack"), of("c-b", "mail")]);
+
+        g.seal(&[], &["c-b"]).await;
+        assert_eq!(sources().await, [of("c-a", "slack")]);
     }
 
     fn supplied(md: &mut RenderedDocument, terms: &[(SearchTermKind, &str)]) {

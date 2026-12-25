@@ -5,7 +5,7 @@
 //! clause of the grid's own query. A key that also finds what a person
 //! said in the Annotations app ([`Said`]) is matched against those
 //! annotations by the same rules ([`TermsValue::matches`]) when the
-//! search runs.
+//! search runs. Their names are in `crate::keys`.
 
 use datalib_handle::{home_digits, Handle};
 use datalib_schema::search_terms::SearchTermKind as Kind;
@@ -20,11 +20,9 @@ pub enum Kinds {
     AnyPerson,
 }
 
+/// What a terms key reads; its names are in `crate::keys`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct TermsKey {
-    pub key: &'static str,
-    /// Other spellings it reads: older keys people have typed and saved.
-    pub aliases: &'static [&'static str],
     pub kinds: Kinds,
     /// Its values are people: a handle matches exactly and is drawn as a
     /// chip.
@@ -37,6 +35,19 @@ pub struct TermsKey {
     /// What a person said in the Annotations app that it finds too, beside
     /// what the sources said.
     pub said: Option<Said>,
+    pub handed: Handed,
+}
+
+/// When a document's term answers for the nodes in it, in a search with
+/// words (`docs/dev/search.md` §"What a node is handed").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Handed {
+    Never,
+    /// For those with no term of the key's own: a heading is by its page's
+    /// author, and a comment by whoever made it.
+    WhereUnsaid,
+    /// For every one: who is in a chat is there for each message.
+    Always,
 }
 
 /// A kind of annotation a person makes, as a key finds it: the label a
@@ -50,18 +61,20 @@ pub enum Said {
     Comment,
 }
 
-/// What a key makes of a value that is an H3 cell (`datalib_h3`).
+/// Where a key's value says a node is, read from its location column
+/// (`datalib_h3`) rather than its terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cells {
-    /// Nothing special: it is a term like any other.
+    /// Nothing: it reads terms.
     AsTerm,
-    /// The rows located inside the cell, by H3's parent links.
+    /// An H3 cell at any resolution: the nodes whose finest cell descends
+    /// from it.
     Inside,
-    /// The rows inside the cell or one of its neighbours: every row that
-    /// lies in the cell on the map, and some just outside it.
-    Near,
+    /// A circle, `lat,lng,radius` or `cell,radius`: the nodes in the H3
+    /// cells that cover it, so a few just outside it too.
+    Circle,
     /// A box of longitude and latitude, `west,south,east,north` as
-    /// GeoJSON orders it: the rows in the H3 cells that cover it, so a
+    /// GeoJSON orders it: the nodes in the H3 cells that cover it, so a
     /// few just outside it too.
     Box,
 }
@@ -90,104 +103,82 @@ impl TermsKey {
     }
 }
 
-const fn person(key: &'static str, aliases: &'static [&'static str], kinds: Kinds) -> TermsKey {
+const fn person(kinds: Kinds) -> TermsKey {
     TermsKey {
-        key,
-        aliases,
         kinds,
         person: true,
         cells: Cells::AsTerm,
         counts: None,
         said: None,
+        handed: Handed::Never,
     }
 }
 
-const fn plain(
-    key: &'static str,
-    aliases: &'static [&'static str],
-    kind: &'static [Kind],
-) -> TermsKey {
+const fn plain(kind: &'static [Kind]) -> TermsKey {
     TermsKey {
-        key,
-        aliases,
         kinds: Kinds::These(kind),
         person: false,
         cells: Cells::AsTerm,
         counts: None,
         said: None,
+        handed: Handed::Never,
     }
 }
 
-/// `author:` is an alias of `from:`, which reads both the name and the
-/// handle.
-pub const TERMS_KEYS: &[TermsKey] = &[
-    person(
-        "from",
-        &["author"],
-        Kinds::These(&[Kind::From, Kind::Author]),
-    ),
-    person("to", &[], Kinds::These(&[Kind::To])),
-    person("cc", &[], Kinds::These(&[Kind::Cc])),
-    person("bcc", &[], Kinds::These(&[Kind::Bcc])),
-    person(
-        "recipient",
-        &[],
-        Kinds::These(&[Kind::To, Kind::Cc, Kind::Bcc]),
-    ),
-    person("mention", &[], Kinds::These(&[Kind::Mention])),
-    person("with", &["involves"], Kinds::AnyPerson),
-    // `in:` is Gmail's spelling (`in:sent`, `in:inbox`); a mailbox is
-    // a label here, and so is a label a person made.
-    TermsKey {
-        said: Some(Said::Label),
-        ..plain("label", &["in"], &[Kind::Label])
-    },
-    TermsKey {
-        cells: Cells::Inside,
-        ..plain("place", &[], &[Kind::Place])
-    },
-    TermsKey {
-        cells: Cells::Near,
-        ..plain("near", &[], &[Kind::Place])
-    },
-    TermsKey {
-        cells: Cells::Box,
-        // A box is never a term: it reads the location column alone.
-        ..plain("bbox", &[], &[])
-    },
-    plain("keyword", &["tag"], &[Kind::Keyword]),
-    // A face is not a handle: `pictured:` matches it by name, and so does
-    // `with:`, which reads every person kind.
-    plain("pictured", &[], &[Kind::Pictured]),
-    TermsKey {
-        counts: Some((1, 5)),
-        said: Some(Said::Rating),
-        ..plain("rating", &[], &[Kind::Rating])
-    },
-    // Thumbs up or down: `pick:up`, `pick:down`, as a person gives one or
-    // a Lightroom photo is picked or rejected.
-    TermsKey {
-        said: Some(Said::Pick),
-        ..plain("pick", &[], &[Kind::Pick])
-    },
-    // A person's comments: no source writes one.
-    TermsKey {
-        said: Some(Said::Comment),
-        ..plain("comment", &[], &[])
-    },
-    plain("collection", &["album"], &[Kind::Collection]),
-    plain("camera", &[], &[Kind::Camera]),
-    plain("lens", &[], &[Kind::Lens]),
-    // `time_zone:unknown`: a photo read as UTC for want of a zone.
-    plain("time_zone", &[], &[Kind::TimeZone]),
-];
-
-/// The terms key a person typed, by its name or an alias.
-pub fn key(typed: &str) -> Option<&'static TermsKey> {
-    TERMS_KEYS
-        .iter()
-        .find(|k| k.key == typed || k.aliases.contains(&typed))
-}
+/// `from:` reads both the name an author was shown under and the handle.
+pub static FROM: TermsKey = TermsKey {
+    handed: Handed::WhereUnsaid,
+    ..person(Kinds::These(&[Kind::From, Kind::Author]))
+};
+pub static TO: TermsKey = person(Kinds::These(&[Kind::To]));
+pub static CC: TermsKey = person(Kinds::These(&[Kind::Cc]));
+pub static BCC: TermsKey = person(Kinds::These(&[Kind::Bcc]));
+pub static RECIPIENT: TermsKey = person(Kinds::These(&[Kind::To, Kind::Cc, Kind::Bcc]));
+pub static MENTION: TermsKey = person(Kinds::These(&[Kind::Mention]));
+pub static WITH: TermsKey = TermsKey {
+    handed: Handed::Always,
+    ..person(Kinds::AnyPerson)
+};
+pub static LABEL: TermsKey = TermsKey {
+    said: Some(Said::Label),
+    ..plain(&[Kind::Label])
+};
+// A place is never a term: these read the location column alone.
+pub static H3: TermsKey = TermsKey {
+    cells: Cells::Inside,
+    ..plain(&[])
+};
+pub static NEAR: TermsKey = TermsKey {
+    cells: Cells::Circle,
+    ..plain(&[])
+};
+pub static BBOX: TermsKey = TermsKey {
+    cells: Cells::Box,
+    ..plain(&[])
+};
+pub static KEYWORD: TermsKey = plain(&[Kind::Keyword]);
+pub static PICTURED: TermsKey = person(Kinds::These(&[Kind::Pictured]));
+pub static RATING: TermsKey = TermsKey {
+    counts: Some((1, 5)),
+    said: Some(Said::Rating),
+    ..plain(&[Kind::Rating])
+};
+/// Thumbs up or down: `pick:up`, `pick:down`, as a person gives one or a
+/// Lightroom photo is picked or rejected.
+pub static PICK: TermsKey = TermsKey {
+    said: Some(Said::Pick),
+    ..plain(&[Kind::Pick])
+};
+/// A person's comments: no source writes one.
+pub static COMMENT: TermsKey = TermsKey {
+    said: Some(Said::Comment),
+    ..plain(&[])
+};
+pub static COLLECTION: TermsKey = plain(&[Kind::Collection]);
+pub static CAMERA: TermsKey = plain(&[Kind::Camera]);
+pub static LENS: TermsKey = plain(&[Kind::Lens]);
+/// `time_zone:unknown`: a photo read as UTC for want of a zone.
+pub static TIME_ZONE: TermsKey = plain(&[Kind::TimeZone]);
 
 /// How a value on a terms key matches.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,10 +309,18 @@ pub fn value_of(key: &TermsKey, value: &str, quoted: bool, any: &str) -> TermsVa
     }
 }
 
-/// A phone number's handle as a card may write it, without its country
-/// code, in the spelling contact-common files such a number under.
+/// How a phone number is filed where a source wrote it without its country
+/// code: by its digits for a card, by their handle for whoever wrote or
+/// was called.
 pub fn spelled_at_home(handle: &str) -> Vec<String> {
-    Handle::parse(handle).map_or_else(Vec::new, |h| h.dialled_at_home())
+    let digits = Handle::parse(handle).map_or_else(Vec::new, |h| h.dialled_at_home());
+    let handles: Vec<String> = digits
+        .iter()
+        .filter_map(|d| Handle::tel_local(d))
+        .map(|h| h.as_str().to_string())
+        .filter(|h| h != handle)
+        .collect();
+    digits.into_iter().chain(handles).collect()
 }
 
 /// The whole numbers in `lo..=hi` that `value` names: `3`, `=3`, `>=3`,
@@ -367,51 +366,37 @@ mod tests {
     /// value only itself.
     #[test]
     fn a_said_value_matches_as_a_term_does() {
-        let label = key("label").unwrap();
+        let label = &LABEL;
         let words = value_of(label, "Away", true, "*");
         assert!(words.matches("Away team"));
         assert!(!words.matches("Faraway"));
         let part = value_of(label, "away", false, "*");
         assert!(part.matches("Away team") && part.matches("Faraway"));
-        let rating = value_of(key("rating").unwrap(), ">=4", false, "*");
+        let rating = value_of(&RATING, ">=4", false, "*");
         assert!(rating.matches("4") && rating.matches("5") && !rating.matches("3"));
         assert!(value_of(label, "*", false, "*").matches("anything"));
-        assert_eq!(key("pick").unwrap().said, Some(Said::Pick));
-        assert!(key("comment").unwrap().kinds().is_empty());
-    }
-
-    #[test]
-    fn the_old_author_keys_are_from_now() {
-        for typed in ["from", "author"] {
-            assert_eq!(key(typed).map(|k| k.key), Some("from"), "{typed}");
-        }
-        assert_eq!(key("author_handle"), None);
-        assert_eq!(key("involves").map(|k| k.key), Some("with"));
-        assert_eq!(key("in").map(|k| k.key), Some("label"), "Gmail's `in:sent`");
-        assert_eq!(key("channel"), None);
+        assert_eq!(PICK.said, Some(Said::Pick));
+        assert!(COMMENT.kinds().is_empty());
     }
 
     /// `with:` is every person kind, an author by name, and who a
     /// contact's card is about; `from:` is not the card.
     #[test]
     fn with_reads_every_person_kind() {
-        let kinds = key("with").unwrap().kinds();
+        let kinds = WITH.kinds();
         assert!(kinds.contains(&Kind::From) && kinds.contains(&Kind::Cc));
         assert!(kinds.contains(&Kind::Author) && kinds.contains(&Kind::About));
-        assert!(!key("from").unwrap().kinds().contains(&Kind::About));
+        assert!(!FROM.kinds().contains(&Kind::About));
         assert!(!kinds.contains(&Kind::Label) && !kinds.contains(&Kind::Title));
         assert!(kinds.contains(&Kind::Bcc) && kinds.contains(&Kind::Mention));
         assert!(kinds.contains(&Kind::Pictured), "someone in a photo");
         assert!(!kinds.contains(&Kind::Keyword) && !kinds.contains(&Kind::Collection));
-        assert_eq!(
-            key("recipient").unwrap().kinds(),
-            [Kind::To, Kind::Cc, Kind::Bcc]
-        );
+        assert_eq!(RECIPIENT.kinds(), [Kind::To, Kind::Cc, Kind::Bcc]);
     }
 
     #[test]
     fn a_handle_matches_exactly_a_quoted_value_by_its_words_and_anything_else_in_part() {
-        let from = key("from").unwrap();
+        let from = &FROM;
         let exact = |v: &[&str], by_name: Option<&str>| TermsValue::Exact {
             values: v.iter().map(|s| s.to_string()).collect(),
             by_name: by_name.map(String::from),
@@ -423,7 +408,12 @@ mod tests {
         assert_eq!(
             value_of(from, "+1 (202) 555-0101", true, "*"),
             exact(
-                &["tel:+12025550101", "+1 (202) 555-0101", "2025550101"],
+                &[
+                    "tel:+12025550101",
+                    "+1 (202) 555-0101",
+                    "2025550101",
+                    "tel_local:2025550101"
+                ],
                 None
             )
         );
@@ -472,7 +462,7 @@ mod tests {
             },
             "a quoted `me` is the text"
         );
-        let label = key("label").unwrap();
+        let label = &LABEL;
         assert_eq!(
             value_of(label, "a@b.c", false, "*"),
             TermsValue::Partial {
@@ -512,7 +502,7 @@ mod tests {
     /// be; a value that is not a comparison is matched as text.
     #[test]
     fn a_rating_compares() {
-        let rating = key("rating").unwrap();
+        let rating = &RATING;
         let exact = |v: &[&str]| TermsValue::Exact {
             values: v.iter().map(|s| s.to_string()).collect(),
             by_name: None,
@@ -539,7 +529,7 @@ mod tests {
             }
         );
         assert_eq!(
-            value_of(key("label").unwrap(), ">=3", false, "*"),
+            value_of(&LABEL, ">=3", false, "*"),
             TermsValue::Partial {
                 text: ">=3".into(),
                 by_name: false,
@@ -551,11 +541,9 @@ mod tests {
 
     #[test]
     fn the_photo_keys_read_their_own_kinds() {
-        assert_eq!(key("keyword").unwrap().kinds(), [Kind::Keyword]);
-        assert_eq!(key("tag").map(|k| k.key), Some("keyword"));
-        assert_eq!(key("pictured").unwrap().kinds(), [Kind::Pictured]);
-        assert_eq!(key("collection").unwrap().kinds(), [Kind::Collection]);
-        assert_eq!(key("album").map(|k| k.key), Some("collection"));
-        assert_eq!(key("time_zone").unwrap().kinds(), [Kind::TimeZone]);
+        assert_eq!(KEYWORD.kinds(), [Kind::Keyword]);
+        assert_eq!(PICTURED.kinds(), [Kind::Pictured]);
+        assert_eq!(COLLECTION.kinds(), [Kind::Collection]);
+        assert_eq!(TIME_ZONE.kinds(), [Kind::TimeZone]);
     }
 }

@@ -10,6 +10,10 @@ vi.mock("@/live", async (actual) => ({
   subscribeLive: () => () => {},
 }));
 vi.mock("@/toasts", () => ({ pushToast: () => {} }));
+vi.mock("./problems", async (actual) => ({
+  ...(await actual<typeof import("./problems")>()),
+  followProblems: () => {},
+}));
 
 const { default: EntityChip } = await import("./EntityChip.ce.vue");
 

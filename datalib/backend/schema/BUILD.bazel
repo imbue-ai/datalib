@@ -12,7 +12,6 @@ rust_library(
         "src/node_filings.rs",
         "src/node_renders.rs",
         "src/sections.rs",
-        "src/document_sizes.rs",
         "src/folds.rs",
         "src/search_terms.rs",
         "src/row_people.rs",
@@ -35,6 +34,7 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/h3:datalib_h3",
+        "//datalib/backend/handle:datalib_handle",
         # `PortableTable` emits `impl ::datalib_table::BulkUpsertable`.
         "//datalib/backend/problems:datalib_problems",
         # `search(...)` on a table emits `impl ::datalib_query::table::SearchTable`.
@@ -42,7 +42,6 @@ rust_library(
         "//datalib/backend/table:datalib_table",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/uuid_text:datalib_uuid_text",
-        "@datalib_crates//:blake3",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",

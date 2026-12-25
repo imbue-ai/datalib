@@ -17,7 +17,7 @@ The chips that draw a name in the app are in
 
 | Name | Names | Opens |
 | --- | --- | --- |
-| `datalib:node/<uuid>` | a node, by its uuid: one of a source's tree (a channel, a label, a folder, a page, a message or a heading in one); a folder or a link a person keeps under *Home* (`datalib/backend/home/README.md`); a label a person made in the Annotations app (`datalib/backend/annotations/README.md`); an area of the tree Datalib makes (`library::Area`); a source's data under *Data*, minted from the source's id (`library::source_data_uuid`); a `[[groups]]` or `[[steps]]` entry of the config, minted from its id (`library::group_uuid`, `library::step_uuid`) | a page: its document card. A message in one: the page, scrolled to it. A group: its source's card; a step: that card, at the step. Anything else: its node card, what is directly in it. One the index does not hold opens as the Library rooted there |
+| `datalib:node/<uuid>` | a node, by its uuid: one of a source's tree (a channel, a label, a folder, a page, a message or a heading in one); a label a person made in the Annotations app (`datalib/backend/annotations/README.md`); an area of the tree Datalib makes (`library::Area`); a source's data under *Data*, minted from the source's id (`library::source_data_uuid`); a `[[groups]]` or `[[steps]]` entry of the config, minted from its id (`library::group_uuid`, `library::step_uuid`) | what its chip's double-click opens ([`chips.md` § "A node"](../../../docs/dev/chips.md#a-node)) |
 | `datalib:photo/<uuid>` | a photo or video, by its node's uuid | its document card, whose body is drawn by whichever applet says it serves `photo` (`docs/dev/applets.md`) |
 | `datalib:applet/<id>` | an `[[applets]]` entry | its screen, where it has one |
 | `datalib:contact/<uuid>` | one of your contacts, by its id in the contacts store; one merged into another reaches the one it was merged into | the person's card |
@@ -25,8 +25,8 @@ The chips that draw a name in the app are in
 | `datalib:file/<path>` | a file in the library's folder, by its path from the library's root, each segment's bytes but `A-Z a-z 0-9 - . _ ~` written `%XX`: what a source that read files in the library gives as a node's `source_url` (`datalib_uri::file_link`) | nothing of its own: a document's ⋯ menu and the grid join the path to the library's folder, which `/api/health` names, and reveal the file there or copy its path |
 | a handle's link: `mailto:`, `tel:`, `slack://user?…`, a LinkedIn profile's address, else `datalib:handle/<kind>/<value>` | a way to reach someone (`docs/dev/contacts.md`), as `datalib_handle::Handle::to_uri` writes it | the person's card |
 
-The areas of the Library tree (*Data*, *Applets*, *Home*, *Manage*
-and what *Manage* holds) are nodes like any other: `library::Area` mints
+The areas of the Library tree (*Data*, *Bookmarks*, *Manage* and what
+*Manage* holds) are nodes like any other: `library::Area` mints
 each one's uuid from its key by the one rule
 (`docs/dev/entity_ids.md`), and the UI's copy,
 `ui/src/generated/libraryAreas.ts`, is written from it (`bazel run
@@ -41,29 +41,24 @@ name's path has no segment that is empty, `.` or `..` (`is_library_path`),
 so it stays under the library's folder. A `node` name may carry its
 title as words before the uuid, `datalib:node/Ten-Forward-<uuid>`, for a
 person reading it; a reader skips the words. A group's or a step's name
-carries its config id as words (`datalib:node/slack-ingest-<uuid>`,
-`library::group_name`, `library::step_name`), and only the server writes
-one: the UI never mints a uuid, so every answer that names a group or a
-step by its id names its node beside it (a Sources row's `node`, a log
-line's `group_node` and `step_node`, a Library child's `source_node`),
-and `/api/entities` answers a group or a step asked for by its id. A
+carries its config id as words, and only the server writes one
+([`chips.md` § "The link"](../../../docs/dev/chips.md#the-link)). A
 kind this build does not know is read as nothing, never guessed at.
 
 A handle is named as its chip links to it, mostly in a scheme another
 app follows, so that clicking an address writes an email; only a kind
 with no scheme of its own is `datalib:handle/…`. A handle can be on
 several contacts and turns up in every source, so it has no place in
-the Library tree: a link of *Home* may name one, as it may a photo.
+the Library tree: a link of *Bookmarks* may name one, as it may a photo.
 
-`datalib:contact_page/<page>` is written by `datalib_contact_schema`,
-not here: whoever a contact source's page is about, for a card
-with no handle (`docs/dev/chips.md`). The page itself is
-`datalib:node/<page>`.
+`datalib:contact_page/<page>`, whoever a card with no handle is about,
+is not written here
+([`chips.md` § "A contact's page"](../../../docs/dev/chips.md#a-contacts-page)).
 
 A name never carries a `#`, and a `datalib://…` link, with two slashes,
 is not one. Links older builds wrote, `datalib:doc/<page>#<section>`,
 `datalib:group/<id>` and `datalib:step/<id>`, open nothing: the
-Annotations and *Home* stores' migrations moved the ones they kept to
+Annotations and *Bookmarks* stores' migrations moved the ones they kept to
 `datalib:node/`.
 
 ## Which library

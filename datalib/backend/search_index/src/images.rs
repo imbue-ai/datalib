@@ -68,8 +68,8 @@ pub struct FiledImage {
     /// What the step read, in its reader's own words: which picture, at
     /// which render, size and turn. The same words mean the same bytes.
     pub render: String,
-    /// What it handed the model, when the model took it: the key of its
-    /// vector.
+    /// The hash of the pixels the model was handed, which is the key of its
+    /// vector, or why there were none.
     pub embedded: Result<String, String>,
 }
 
@@ -144,6 +144,18 @@ impl InferenceCache {
             .collect();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         for batch in rows.chunks(BATCH) {
+            let batch = serde_json::to_string(batch)?;
+            let replaced: i64 = sql!(
+                "search_index.images.count_filed_again",
+                "SELECT count(*) FROM json_each(?2) j JOIN search_images i \
+                    ON i.model = ?1 AND i.node_uuid = j.value ->> 0 AND i.picture = j.value ->> 1"
+            )
+            .query_scalar()
+            .bind(model)
+            .bind(&batch)
+            .fetch_one(&mut *tx)
+            .await?;
+            crate::chunked::discarded(&mut tx, u64::try_from(replaced)?).await?;
             sql!(
                 "search_index.images.upsert_filed",
                 "INSERT OR REPLACE INTO search_images \
@@ -155,7 +167,7 @@ impl InferenceCache {
             .query()
             .bind(model)
             .bind(source_id)
-            .bind(serde_json::to_string(batch)?)
+            .bind(batch)
             .execute(&mut *tx)
             .await
             .context("file the images")?;
@@ -168,7 +180,7 @@ impl InferenceCache {
     pub async fn delete_images(&self, source_id: &str, pictures: &[PictureKey]) -> Result<()> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         for batch in pictures.chunks(BATCH) {
-            sql!(
+            let gone = sql!(
                 "search_index.images.delete_filed_of_pictures",
                 "DELETE FROM search_images WHERE source_id = ? \
                    AND (node_uuid, picture) IN \
@@ -178,7 +190,9 @@ impl InferenceCache {
             .bind(source_id)
             .bind(serde_json::to_string(batch)?)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected();
+            crate::chunked::discarded(&mut tx, gone).await?;
         }
         tx.commit().await.context("commit the deleted images")
     }
@@ -186,16 +200,22 @@ impl InferenceCache {
     /// Deletes the filed images of every source but `sources`: one taken
     /// out of the config or out of search. Returns how many went.
     pub async fn keep_image_sources(&self, sources: &[String]) -> Result<u64> {
-        Ok(sql!(
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let gone = sql!(
             "search_index.images.delete_filed_of_dropped_sources",
             "DELETE FROM search_images WHERE source_id NOT IN (SELECT value FROM json_each(?))"
         )
         .query()
         .bind(serde_json::to_string(sources)?)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await
         .context("delete the images of sources not searched")?
-        .rows_affected())
+        .rows_affected();
+        crate::chunked::discarded(&mut tx, gone).await?;
+        tx.commit()
+            .await
+            .context("commit the images of dropped sources")?;
+        Ok(gone)
     }
 }
 
@@ -308,6 +328,10 @@ mod tests {
     #[tokio::test]
     async fn a_sweep_keeps_an_image_models_vectors_by_its_images() {
         let (_dir, cache) = open().await;
+        cache
+            .file_images(IMAGES, "lr", &[embedded("a", "stale")])
+            .await
+            .unwrap();
         cache
             .file_images(
                 IMAGES,

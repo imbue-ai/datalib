@@ -17,28 +17,58 @@ import {
 } from "@playwright/test";
 
 // The browser (src/views/BrowserView.vue): tabs along the top, the
-// Library sidebar, and in the tab shown its list column, its view and the
-// pane beside the view. Only the tab shown is drawn, so its cards are
-// every card host under the page. (Not `:visible`: a card that draws
-// nothing is zero-high.)
-export const SHOWN_CARDS = ".br-page .shadow-card-host";
+// Library tree down the side, and in the tab shown a row of panes, each a
+// card under a header of its own. Only the tab shown is drawn, so its
+// cards are every card host under the panes. (Not `:visible`: a card that
+// draws nothing is zero-high.)
+export const SHOWN_CARDS = ".br-panes .shadow-card-host";
 export const shownCards = (page: Page) => page.locator(SHOWN_CARDS);
 export const tabLabels = (page: Page) => page.locator(".br-tab .br-tab-title");
-/// The fixed entries above the Library tree, in order.
-export const SIDEBAR_ENTRIES = ["Dashboard", "Search", "Manage", "Contacts"];
-export const sidebarEntry = (page: Page, name: string) =>
-  page.locator("button.br-entry", { hasText: name });
 // The shown card whose source contains `source`.
 export const cardOf = (page: Page, source: string) =>
   page.locator(`${SHOWN_CARDS}[data-card-source*=${JSON.stringify(source)}]`);
-// What the tab shows, as the last of the crumbs over it names it.
-export const shownName = (page: Page) => page.locator(".br-crumbs .is-here");
 // The shown tab's name.
 export const shownTabName = (page: Page) => page.locator(".br-tab.is-on .br-tab-title");
-// The list column and the view of the tab shown, and the pane beside it.
-export const listColumn = (page: Page) => page.locator(".br-list");
-export const viewPane = (page: Page) => page.locator(".br-main .br-view-row > .br-view");
-export const besidePane = (page: Page) => page.locator(".br-beside");
+// The panes of the tab shown, left to right.
+export const panes = (page: Page) => page.locator(".br-pane");
+// The leftmost and the rightmost.
+export const firstPane = (page: Page) => panes(page).first();
+export const lastPane = (page: Page) => panes(page).last();
+// The pane whose card's source contains `source`.
+export const paneOf = (page: Page, source: string) =>
+  panes(page).filter({
+    has: page.locator(`.shadow-card-host[data-card-source*=${JSON.stringify(source)}]`),
+  });
+// What a pane shows, as the last of the crumbs in its header names it.
+export const nameIn = (pane: Locator) => pane.locator(".ph-crumbs .is-here");
+// The same for the rightmost pane: the only one, in most specs.
+export const shownName = (page: Page) => nameIn(panes(page).last());
+// Where a search card says which query its rows answer: its list, or its
+// table when that is the view it shows.
+export const shownQueryOf = (card: Locator) => card.locator(".sc-main, .table-view .grid-wrap");
+// One of the view tabs in a pane's header, by its name.
+export const viewTab = (pane: Locator, name: string) =>
+  pane.getByRole("tab", { name, exact: true });
+// A row of the Library tree, by how deep it is and what it is called.
+export const treeRow = (page: Page, level: number, name: string) =>
+  page.locator(`vs-tree .monaco-list-row[aria-level="${level}"][aria-label="${name}"]`);
+/// The Sources table, from the tree. Data is closed first: open, its rows
+/// push Manage out of the tree's view, and a row out of view is not drawn.
+export async function openSourcesInTree(page: Page): Promise<void> {
+  await setTreeOpen(treeRow(page, 1, "Data"), false);
+  await treeRow(page, 1, "Manage").click();
+}
+
+/// Opens or closes what is under a row of the tree with its chevron,
+/// which is the only part of the row that does; the tree comes back as it
+/// was left, so the row may be either way.
+export async function setTreeOpen(row: Locator, open: boolean): Promise<void> {
+  await expect(row).toHaveAttribute("aria-expanded", /true|false/);
+  if ((await row.getAttribute("aria-expanded")) !== String(open)) {
+    await row.locator(".monaco-tl-twistie").click();
+  }
+  await expect(row).toHaveAttribute("aria-expanded", String(open));
+}
 export const backButton = (page: Page) => page.getByRole("button", { name: "Back", exact: true });
 export const forwardButton = (page: Page) =>
   page.getByRole("button", { name: "Forward", exact: true });
@@ -46,13 +76,17 @@ export const forwardButton = (page: Page) =>
 /// The search grid's rows, wherever it is on the page.
 export const SEARCH_ROWS = ".grid-box .slick-row";
 
+/// A search as its table, which most specs are about: a search opens as
+/// its list unless its source asks for the table.
+export const GRID_CARD = 'searchView({"view":"table"})';
+
 /// The search grid on its default query, documents only. `/` opens on
 /// the Dashboard card, so a spec about the grid goes here.
-export const GRID = "/searchView()";
+export const GRID = `/${encodeURIComponent(GRID_CARD)}`;
 
 /// The search grid with its query cleared: every row, the messages
 /// inside a document included. `GRID` opens on documents only.
-export const EVERY_ROW = "/searchView()::q%3D";
+export const EVERY_ROW = `${GRID}::q%3D`;
 
 /// The Manage header's sync button, whichever way it faces: Sync
 /// everything, or Stop everything while anything syncs.
@@ -71,12 +105,16 @@ export async function groupByDragging(page: Page, colId: string) {
 }
 /// The grid itself, for a "did it paint" check.
 export const searchGrid = (page: Page) => page.locator(".grid-box .slickgrid-container");
-/// The right-click menu the grid appends to <body>.
-export const SEARCH_MENU = ".slick-context-menu";
-/// One of its entries, by its text — the text beside the icon slot,
-/// which reads as a bullet when the entry has no icon.
+/// The right-click menu, the same one on every grid, list, tree and chip.
+export const SEARCH_MENU = ".chip-menu";
+/// The menu a right-click opened, and not a submenu beside it: a row's
+/// menu opens its Label submenu when the pointer is over that entry.
+export const TOP_MENU = ".chip-menu:not(.chip-submenu)";
+/// One of its entries, by its text.
 export const searchMenuItem = (page: Page, name: string | RegExp) =>
-  page.locator(`${SEARCH_MENU} .slick-menu-content`).filter({ hasText: name });
+  page.locator(`${SEARCH_MENU} .chip-menu-item`).filter({
+    has: page.locator(".chip-menu-label").filter({ hasText: name }),
+  });
 
 /// The card's grid api on `window.__fwGridApi`, for `page.evaluate`.
 export type GridApi = {
@@ -101,7 +139,12 @@ export type GridApi = {
 export async function untilGridLoaded(page: Page) {
   await expect
     .poll(
-      () => page.evaluate(() => (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.busy()),
+      // No grid counts as loading: between two views of a search, the
+      // one card is gone before the other has made its grid.
+      () =>
+        page.evaluate(
+          () => (window as unknown as { __fwGridApi?: GridApi }).__fwGridApi?.busy() ?? true,
+        ),
       {
         message: "the grid never finished loading",
       },
@@ -237,14 +280,47 @@ export async function selectRowByUuid(page: Page, uuid: string): Promise<Locator
   return rowLocator(page, rowIndex);
 }
 
-// Open a row's document beside the grid: select it, then Enter, which
-// opens the selected row. Not a double-click: the press lands on the
-// row's first cell, and a chip there opens what the chip names instead.
-// The select's click leaves the keyboard in the grid; a row the grid
-// already had selected gets no click, and its Enter goes nowhere.
+// Open a row's document in a pane beside the grid: select it, then
+// ⌥Enter. Enter opens the selected row and ⌥ asks for the pane beside; a
+// plain Enter puts the document in the grid's place. Not a double-click:
+// the press lands on the row's first cell, and a chip there opens what
+// the chip names instead. The select's click leaves the keyboard in the
+// grid; a row the grid already had selected gets no click, and its Enter
+// goes nowhere.
 export async function openRowByUuid(page: Page, uuid: string): Promise<void> {
   await selectRowByUuid(page, uuid);
-  await page.keyboard.press("Enter");
+  // Once the grid feeds a pane, a plain Enter opens there; ⌥ would add
+  // another pane each time.
+  const fed = await page.locator('.br-link[aria-pressed="true"]').count();
+  await page.keyboard.press(fed ? "Enter" : "Alt+Enter");
+}
+
+// Whether the node of `uuid` has a box of its own in `body`, its
+// document's drawn text: a message has one, a reaction drawn inside a
+// message has none. A box opens with its node's anchor (`box_open` in
+// etl/render/src/section.rs). A search row names no parent, so this is
+// how a spec tells a message from what sits inside one.
+export const hasOwnBox = (body: string, uuid: string) => body.includes(`<div id="m-${uuid}"`);
+
+// The first of `rows` inside a document that has a box of its own there
+// (`hasOwnBox`), each document's body fetched once.
+export async function firstBoxedRow<
+  T extends { uuid: string; document_uuid: string | null; is_document: boolean },
+>(request: APIRequestContext, rows: T[]): Promise<T | undefined> {
+  const bodies = new Map<string, string>();
+  for (const r of rows) {
+    if (r.is_document || !r.document_uuid) continue;
+    let body = bodies.get(r.document_uuid);
+    if (body === undefined) {
+      const resp = await request.get(
+        `/applet/unified_grid_and_search_index/doc/${encodeURIComponent(r.document_uuid)}`,
+      );
+      body = resp.ok() ? ((await resp.json()) as { body: string }).body : "";
+      bodies.set(r.document_uuid, body);
+    }
+    if (hasOwnBox(body, r.uuid)) return r;
+  }
+  return undefined;
 }
 
 // Right-click a row located by uuid. Same virtualization dance as
@@ -255,7 +331,7 @@ export async function contextMenuRowByUuid(page: Page, uuid: string) {
   await actOnRowByUuid(page, uuid, (row) =>
     row.click({ button: "right", position: ROW_CLICK_POINT, timeout: 3_000 }),
   );
-  await expect(page.locator(SEARCH_MENU)).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(TOP_MENU)).toBeVisible({ timeout: 5_000 });
 }
 
 // Replace `navigator.clipboard.writeText` with a recorder, so a copy
@@ -317,17 +393,11 @@ export const TABLE_ROWS = ".tg-grid .slick-row";
 /// A row's Name cell.
 export const nameCell = (page: Page, key: string) =>
   page.locator(`.tg-grid .slick-row[data-key="${key}"] [col-id="name"]`);
-/// The right-click menu the grid appends to <body>, and its entries.
-export const TABLE_MENU = ".slick-context-menu";
-/// An entry by its text — the text beside the icon slot, which reads as
-/// a bullet when the entry has no icon, so the whole item never matches
-/// an anchored pattern.
-export const menuEntry = (page: Page, entry: string | RegExp) =>
-  page
-    .locator(`${TABLE_MENU} .slick-menu-item`)
-    .filter({ has: page.locator(".slick-menu-content").filter({ hasText: entry }) });
+/// The right-click menu and its entries.
+export const TABLE_MENU = SEARCH_MENU;
+export const menuEntry = searchMenuItem;
 /// The class an entry carries when it cannot be taken.
-export const MENU_DISABLED = /slick-menu-item-disabled/;
+export const MENU_DISABLED = /chip-menu-disabled/;
 /// A row the grid has selected: its cells carry the class.
 export const SELECTED_ROWS = `${TABLE_ROWS}:has(.slick-cell.selected)`;
 
@@ -364,7 +434,9 @@ export const MANAGE_WITH_CONFIG = "/sourcesView()/configView()";
 export async function gotoManageWithConfig(page: Page): Promise<void> {
   await page.goto(MANAGE_WITH_CONFIG);
   // Kept tabs are in place once the cards the address names are shown.
-  await expect(besidePane(page).locator(".m2-editor")).toBeVisible({ timeout: 15_000 });
+  await expect(paneOf(page, "configView()").locator(".m2-editor")).toBeVisible({
+    timeout: 15_000,
+  });
   await showSidebar(page, false);
 }
 
@@ -971,4 +1043,38 @@ export async function entryIdOf(page: Page, chip: Locator): Promise<string> {
   }, node);
   expect(id, `the Sources row of ${node}`).toBeTruthy();
   return id!;
+}
+
+// ---- problems ----
+
+export type Problem = {
+  uuid: string;
+  source_id: string;
+  step_id: string;
+  severity: string;
+  document_uuid: string | null;
+  above_uuid: string | null;
+  muted: string;
+};
+
+/// Every problem a search finds.
+export async function problems(request: APIRequestContext, q: string): Promise<Problem[]> {
+  const r = await request.get(
+    `/applet/unified_grid_and_search_index/search?q=${encodeURIComponent(q)}&limit=2000`,
+  );
+  expect(r.ok()).toBe(true);
+  return ((await r.json()) as { rows: Problem[] }).rows;
+}
+
+/// The search a source's count counts, and opens.
+export const problemsOf = (source: string) => `kind:Problem source:${source} muted:no`;
+
+/// The card listing problems, and the rows its table holds.
+export const problemsCard = (page: Page) => cardOf(page, 'searchView({"q":"kind:Problem');
+export async function heldProblems(page: Page): Promise<Problem[]> {
+  await problemsCard(page).locator(SEARCH_ROWS).first().waitFor({ timeout: 15_000 });
+  await untilGridLoaded(page);
+  return (await page.evaluate(() =>
+    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.rows(),
+  )) as Problem[];
 }

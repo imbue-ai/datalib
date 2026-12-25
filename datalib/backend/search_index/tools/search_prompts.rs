@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
-use datalib_search_index::{ChunkedDoc, InferenceCache, Reader};
+use datalib_search_index::{ChunkedDoc, InferenceCache, Names, Reader};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -43,7 +43,8 @@ async fn main() -> Result<()> {
         let docs = {
             let (root, source) = (root.clone(), source.clone());
             let uuids: Vec<String> = held.keys().cloned().collect();
-            tokio::task::spawn_blocking(move || docs(&root, &source, uuids)).await??
+            let names = index.names(&source).await?;
+            tokio::task::spawn_blocking(move || docs(&root, &source, names, uuids)).await??
         };
         let mut cut = Vec::with_capacity(docs.len());
         for doc in &docs {
@@ -96,12 +97,14 @@ fn sources(root: &Path) -> Result<Vec<String>> {
 fn docs(
     root: &Path,
     source: &str,
+    names: Names,
     uuids: Vec<String>,
 ) -> Result<Vec<datalib_search_index::IndexDoc>> {
     let render_root = datalib_etl::layout::render_markdown_root(root, source);
     let Some(store) = IndexedMarkdownStore::open_for_reading(&render_root, None)? else {
         return Ok(Vec::new());
     };
+    let store = store.drawn_with(names);
     let out = store.index_docs(source, &uuids);
     store.close();
     out

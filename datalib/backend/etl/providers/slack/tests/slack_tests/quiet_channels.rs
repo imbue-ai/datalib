@@ -136,7 +136,7 @@ async fn a_sync_with_nothing_new_changes_no_content() {
         "client.counts said nothing is newer, so no walk was needed to know"
     );
 
-    let reader = datalib_pin::open_reader(&store).await.unwrap();
+    let reader = datalib_pin::open_reader_on_main(&store).await.unwrap();
     let changed = datalib_etl::doltlite_raw::content_tables_changed(&reader, &first, &second)
         .await
         .unwrap();
@@ -153,8 +153,9 @@ const TS_B: &str = "1700000100.000000";
 const TS_C: &str = "1700000200.000000";
 
 /// One sync of C1, quiet at `TS_C`, at `now`: its refresh window re-reads
-/// the whole channel and Slack serves `window`. Nothing above `TS_C` is
-/// recorded, so a sync that asked for it would fail the channel.
+/// the whole channel, as often as it does by default, and Slack serves
+/// `window`. Nothing above `TS_C` is recorded, so a sync that asked for it
+/// would fail the channel.
 async fn refresh_at(out: &Path, now: &str, window: Value) {
     let dir = tempfile::tempdir().unwrap();
     let api = dir.path().join("api");
@@ -175,7 +176,6 @@ async fn refresh_at(out: &Path, now: &str, window: Value) {
     sync(&api, out, |o| FetchOptions {
         since: SINCE.to_string(),
         refresh_window_days: WHOLE_CHANNEL_DAYS,
-        refresh_every_minutes: 60,
         now: now.parse().unwrap(),
         ..o
     })
@@ -183,10 +183,10 @@ async fn refresh_at(out: &Path, now: &str, window: Value) {
 }
 
 /// The window is how a deleted message is noticed, so B going missing
-/// upstream shows exactly which syncs re-read it: the one an hour after
-/// the last re-read does, the one half an hour after does not.
+/// upstream shows exactly which syncs re-read it: one an hour after the
+/// last re-read does not, and a daily sync that starts early does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_quiet_channel_rereads_its_window_once_per_interval() {
+async fn a_quiet_channel_rereads_its_window_once_a_day_by_default() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out");
     let whole = json!([msg(TS_A, "a"), msg(TS_B, "b"), msg(TS_C, "c")]);
@@ -197,13 +197,17 @@ async fn a_quiet_channel_rereads_its_window_once_per_interval() {
     refresh_at(&out, "2026-10-27T12:01:00Z", whole).await;
     assert_eq!(stored_ts(&out), [TS_A, TS_B, TS_C]);
 
-    refresh_at(&out, "2026-10-27T12:31:00Z", without_b.clone()).await;
+    refresh_at(&out, "2026-10-27T13:01:00Z", without_b.clone()).await;
     assert_eq!(
         stored_ts(&out),
         [TS_A, TS_B, TS_C],
-        "half an hour after a re-read, the window is not read again"
+        "an hour after a re-read, the window is not read again"
     );
 
-    refresh_at(&out, "2026-10-27T13:01:00Z", without_b).await;
-    assert_eq!(stored_ts(&out), [TS_A, TS_C], "an hour after, it is");
+    refresh_at(&out, "2026-10-28T12:00:30Z", without_b).await;
+    assert_eq!(
+        stored_ts(&out),
+        [TS_A, TS_C],
+        "half a minute short of a day after, it is"
+    );
 }

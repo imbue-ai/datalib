@@ -17,7 +17,9 @@ the one after it:
    of their own, which is served as a `NormalizedContact` too and ranks
    above every source's. A link sits over the view: it changes how a chip
    is drawn and what `contact:<id>` and `me` search for, and no stored
-   document and nothing in the index.
+   document and nothing in the index, unless the config asks for contacts'
+   names there (`params.resolve_names`,
+   [`config_model.md`](config_model.md#the-fan-ins-read-exactly-their-inputs)).
 
 How a person is drawn and clicked is [`chips.md`](chips.md); the keys
 that search for one are [`searching.md`](../user/searching.md) §"People".
@@ -50,15 +52,9 @@ number. What that costs:
 - **The handle does not say which app.** The node it is on does
   (`source_id`, `provider`).
 - **A number's state is one state across apps. This is the cost to
-  watch.** `stopped_working_by` is on the link, one person's use of the
-  handle, so a person who keeps WhatsApp on a number their carrier has
-  since given away cannot be marked "stopped for texts, still works on
-  WhatsApp": marking it stopped marks it stopped everywhere. A number
-  reassigned to someone else is attributed to its first owner everywhere
-  (§"The contacts app"), and sharing one namespace spreads that mistake
-  across every app. If either matters, the fix goes on the link (a stop
-  scoped to some sources, or a validity range), not into a `tel:` per app,
-  which would undo the one link that covers them all.
+  watch.** A number marked stopped, or reassigned, is so in every app
+  that writes it; §"The contacts app" says what that costs and where a
+  fix goes.
 - **It depends on every source spelling numbers alike.** Only numbers
   written in international form get a `tel:` handle at all (below).
   WhatsApp writes a linked id (`…@lid`) as a number only where the
@@ -69,6 +65,7 @@ number. What that costs:
 |---|---|---|---|
 | `email` | the address, lowercased | `Handle::email` (takes a `mailto:` too; the domain needs a dot) | `mailto:<address>` |
 | `tel` | E.164, `+` and digits | `Handle::tel` (a number written with its `+` and country code, any separators; `Handle::whatsapp_jid` for a `<number>@s.whatsapp.net`) | `tel:<number>` |
+| `tel_local` | a number a source wrote without its country code, by its digits less any leading zero and the 1 before ten | `Handle::tel_local`; `Handle::phone` makes this or a `tel`, whichever the number is | `datalib:handle/tel_local/<digits>` |
 | `slack` | `<team_id>/<user_id>` | `Handle::slack` | `slack://user?team=<team>&id=<user>` |
 | `discord` | an account's id, the digits of a snowflake: one across every server | `Handle::discord` | `datalib:handle/discord/<id>` |
 | `signal_aci` | a Signal account id, a lowercase dashed UUID | `Handle::signal_aci` | `datalib:handle/signal_aci/<uuid>` |
@@ -79,6 +76,8 @@ number. What that costs:
 | `gitlab` | `<host>/<username>`, both lowercased: a self-hosted GitLab is a namespace of its own | `Handle::gitlab` | `datalib:handle/gitlab/<host>/<username>` |
 | `notion` | a Notion user id, a lowercase dashed UUID, for a user Notion gives no address for | `Handle::notion_user` | `datalib:handle/notion/<id>` |
 | `whatsapp` | the digits of a linked id (`…@lid`) the backup maps to no number | `Handle::whatsapp_lid` | `datalib:handle/whatsapp/<digits>` |
+| `apple_photos` | the uuid Photos mints for a person it groups faces of (`ZPERSONUUID`), lowercase and dashed | `Handle::apple_photos_person` | `datalib:handle/apple_photos/<uuid>` |
+| `lightroom` | the uuid Lightroom mints for a person keyword (`AgLibraryKeyword.id_global`), lowercase and dashed | `Handle::lightroom_person` | `datalib:handle/lightroom/<uuid>` |
 | `me` | `self`: the person whose library this is, wherever a source shows them under a stand-in | `Handle::me` | `datalib:handle/me/self` |
 | `ai_model` | a model's id, lowercased (`claude-opus-4-7`) | `Handle::ai_model` | `datalib:handle/ai_model/<id>` |
 
@@ -93,6 +92,12 @@ group are none. A `google:name/` handle is a name for the same reason: a
 comment on a Drive file names its author and nothing else. Where a
 source has the account's id, as Google Chat does, the handle is
 `google:id/<digits>` instead, and two people of one name stay two.
+
+A face tag is a handle of the app it was made in: the one person tagged
+in Photos and in Lightroom is two handles, and a contact holding both is
+what joins them. Each outlives a rename, and a Lightroom one a copy or
+an upgrade of its catalog. A person keyword deleted and made again is a
+new one.
 
 No handle holds a character that changes how it shows without showing
 itself: Unicode's format characters (`Cf`), such as a bidi control
@@ -113,11 +118,19 @@ chip copies as, `Will Riker <riker@enterprise.org>`,
 ### A number without its country code
 
 `Handle::tel` takes only a number written in international form. A
-number written the way it is dialled at home, `(202) 555-0101`, is
-refused rather than given a country by guess: the same digits are a
-different person in another country. The value is kept as the source
-wrote it (`ContactHandle::value` with `handle: None`), so nothing is
-lost, but nothing links to it either.
+number written the way it is dialled at home, `(202) 555-0101`, is never
+given a country by guess: the same digits are a different person in
+another country. It is a handle of its own kind instead,
+`tel_local:2025550101`, which says the digits and no more. A chat's or a
+call's other side takes it (`Handle::phone`, which gives a `tel` handle
+where the number has its country code), so whoever it is has a chip, is
+found by `with:` and can be linked to a contact.
+
+Two people in two countries who are dialled by the same digits are one
+`tel_local` handle, as two people of one name are one `facebook:name/…`.
+An address-book card's number does not take it: the value is kept as the
+source wrote it (`ContactHandle::value` with `handle: None`) and matched
+as below.
 
 That is not a rare case. WhatsApp and Signal always store the
 international form, but an address-book card is often typed by hand
@@ -126,7 +139,7 @@ given. Google sends its own full reading of some numbers
 (`canonicalForm`), and one typed without its country code takes its
 handle from that where there is one.
 
-**What any other such number may be is matched, never decided.** Nothing
+**Which full number such a number is, is matched, never decided.** Nothing
 sets a country, for a library or a source. The number's digits, less
 what is dialled before a number and is no part of it (`home_digits`: any
 leading zero, the 1 before ten digits), are compared with every full
@@ -135,19 +148,17 @@ country code in front (`Handle::dialled_at_home`, which knows how long
 each country code is and nothing else about it). Where that finds one
 number, adding the person to contacts takes it; where it finds two, in
 two countries, both are offered and neither is ticked. It stays a match:
-it makes no handle, names no chip and is in no stored record. Three
-places use it:
+it names no chip and is in no stored record. Three places use it:
 
 - **`POST /people`** answers the cards that write a number asked about
   this way (`same_digits`), and the full numbers each such number may be
-  (`full_numbers`). The index keeps a record's numbers for it in
+  (`full_numbers`). For a `tel_local` handle, `same_digits` has the cards
+  holding a full number it may be as well. The index keeps a record's numbers for it in
   `contact_record_numbers`, read by their last seven digits.
 - **Search**: `with:+12025550101` finds a card that says
-  `(202) 555-0101`, whose digits are among its search terms.
+  `(202) 555-0101`, whose digits are among its search terms, and the
+  texts and calls of `tel_local:2025550101`.
 - **The person's page** and adding many people at once (§"In the UI").
-
-A text thread whose other side the phone knew only by such a number
-still has no handle for them.
 
 ### Changing the rules
 
@@ -195,22 +206,29 @@ for a person (`NormalizedChatItem::author_handle`, `Recipient::handle`,
 |---|---|---|
 | email | the From address | To, Cc and Bcc (the sender's copy); an `@` or `+` mention, a `mailto:` link in the fresh part of an HTML body |
 | Slack | `slack:<team>/<user>` | a `<@U…>` mention; each reaction's user; the profile's email, on the user's card |
-| Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention; the account's own reactions, since Discord names nobody else's |
+| Discord | `discord:<user id>`; a webhook's author has none | a `<@…>` mention; who a system message says was added or removed; the account's own reactions, since Discord names nobody else's |
 | Google Chat | the address of the sender's membership, in that space or another; else the account's id (`google:id/<number>`), for a guest, an app or a deleted account | a `<users/…>` mention, by the same |
-| WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself | each reaction's sender |
+| WhatsApp | the sender's number, a linked id (`…@lid`) through `jid_map`, else the linked id itself | each reaction's sender; an `@<digits>` mention, where the digits are a jid the backup lists |
 | Signal | the number, else the account id (ACI); a recipient known by PNI alone has none | a mention (a `mentionAci` body range), by number else ACI. An ACI that will not read is a problem on the recipient (`aci`, `CoercionFailed`) |
-| Messages | the number or Apple ID address; the account's own messages by `me:self`, tied to the Apple ID or number the chat's `account_login` names | each tapback's |
+| Messages | the number (with its country code or without) or Apple ID address; the account's own messages by `me:self`, tied to the Apple ID or number the chat's `account_login` names | each tapback's; who a group event says was added or removed |
 | Google Takeout's Chat and Voice | the address or number | |
-| SMS backup | the number; an MMS by the sender its `addrs` name (`type` 137); a call by the other side's number | the numbers a text the account sent went to; every number the account sent an MMS from, as the account, tied to `me:self` |
+| SMS backup | the number, with its country code or without; an MMS by the sender its `addrs` name (`type` 137); a call by the other side's number | who the conversation is with, each member of a group no contact names; the numbers a text the account sent went to; every number the account sent an MMS from, as the account, tied to `me:self` |
 | LinkedIn | a message's sender, by `SENDER PROFILE URL`; the account's owner, by their primary address, on every post and comment | a connection's profile and email address, on their card |
 | Google Drive | a comment's author, by name; the account's own comments by its address, where the file names the account | a person chip in a Doc, by address |
 | Facebook | by name; a deleted account by its conversation, where it is that conversation's only one; a store with no profile knows the owner only as "Me", and gives them none | each Messenger reaction's |
 | Beeper | a Slack user by `slack:<team>/<user>`, read out of the bridge's Matrix id; anyone else by a number or address the app lists for them (`participant_identifiers`); a Matrix id alone has no kind | each reaction's |
 | calendar | an event's organizer, by address | each guest with an address |
+| Apple Photos | | each person someone named whose face is in the photo, by `apple_photos:<uuid>` |
+| Lightroom | by name, the photo's creator | each person tagged on a face or by a person keyword, by `lightroom:<uuid>` |
 | GitHub, GitLab | by login (GitLab's on the host the merge request's address is on) | |
 | Notion | a comment's author, and a page's last editor, by the address the users table gives, else by user id | a user mentioned in a page |
 | Todoist | a task's adder and a comment's author, by the address the account or its collaborators list gives | a task's assignee |
 | Baby Connect | whoever logged an entry, by the address the account's users list gives | |
+
+**A system line names people by their chips**: "Missed call — Worf",
+"Riker added Data to the group". A provider builds the line as one
+paragraph of `text` ([`blocks::person`](../../datalib/backend/etl/render/src/blocks.rs)),
+since a `system_note` is plain text and loses the handle.
 
 An AI chat's answers are by their model, `ai_model:<id>`, where the
 record names one.
@@ -278,7 +296,8 @@ So one forged message in a spam folder cannot rename the sender on the
 rest of their mail, and writing to someone under a name cannot rename
 them at all. Names are weighed only where no document is shown (the
 contacts list, `from:Name`, a chip's hover); a message's own header shows
-the name that message gave.
+the name that message gave, or, where it gave only a handle (Discord), the
+one on that person's card in its source.
 
 **A name that spells out someone else's address is no name.** One that
 is an address, a number, a handle's URI or its stored form
@@ -295,7 +314,7 @@ table (`search_terms::names_seen_under`) and on a chip
 node's author is its `author_handle`, and the index `nodes_by_author`
 answers how many a handle wrote in a source or a document, and the
 newest. Every place that says how much someone wrote reads it: `seen` in
-`/people`, the person page's *Seen* line and a chip's "· 4 items", the
+`/people`, each source's line on the person's page and a chip's "· 4 items", the
 order of a conversation's people, and the contacts list's *Items* and
 *Last*. A reaction, a comment and an edit's version are nodes, so they
 count. No source keeps a tally of its own.
@@ -327,26 +346,20 @@ a changed photo needs a new URL to show without a reload.
 written only by the `datalib_contacts` applet (the store is
 `datalib/backend/contacts`, the routes
 `datalib/backend/applets/src/datalib_contacts.rs`). It is a person's
-work, and nothing can rebuild it:
-
-- **Every write is a commit** on `datalib_writer`, sealed onto `main`,
-  so its commit log is an audit trail.
-- **Nothing resets it.** A reset or removal of a source or the index
-  never touches `datalib_curated/`. Every shape change is a rung on
-  `LADDER`, never a rebuild (`doltlite_raw::open_curated` refuses a
-  shape it cannot reach additively).
-- **It is optional.** Take its `[[applets]]` entry out of the config
-  and every source, the index and search keep working; chips offer
-  nothing to link (the gateway's 502 "no applet" is what
-  `contacts.ts::isAbsent` reads).
+work, which nothing can rebuild: like every curated store, each write
+is a commit and no reset touches it
+([`app_stores.md`](app_stores.md#the-curated-stores)). **It is
+optional.** Take its `[[applets]]` entry out of the config and every
+source, the index and search keep working; chips offer nothing to link
+(the gateway's 502 "no applet" is what `contacts.ts::isAbsent` reads).
 
 | table | key | holds |
 |---|---|---|
 | `contacts` | `contact_id`, a random v4 (the one id here that is a person's act, not a function of a record) | `name`, `note`, `merged_into`, `agent` (the agent that made it, if one did), stamps |
-| `handles` | `(handle, contact_id)`, the handle as `datalib_handle` spells it | `decided_how` (`manual` or `agent`), `linked_at_utc`, `stopped_working_by`, `agent`, `reason`, `confidence`, `run`, `reviewed_at_utc`; `label` ("work") and `copied_from_source` and `_key`, the card it was added from |
+| `handles` | `(handle, contact_id)`, the handle as `datalib_handle` spells it | `stopped_working_by`; `label` ("work") and `copied_from_source` and `_key`, the card it was added from; then the link's decision (below) |
 | `not_linked` | `(handle, contact_id)` | a handle a person took off a contact: `contact_name`, the `agent` and `reason` that proposed it where an agent did, `decided_at_utc`, `contact_rejected` (the agent's whole contact was rejected) |
 | `photos` | `contact_id` | `content_type`, `bytes`, `set_at_utc` |
-| `fields` | `field_id`, minted by the card | `contact_id`, `kind` (`FieldKind`), `label`, `value`, `handle`, `position`, `copied_from_source` and `_key`: everything a contact says that is not a handle |
+| `fields` | `field_id`, minted by whoever writes the draft | `contact_id`, `kind` (`FieldKind`), `label`, `value`, `handle`, `position`, `copied_from_source` and `_key`: everything a contact says that is not a handle |
 | `me` | `contact_id` | `marked_at_utc`: the person said this contact is them |
 
 Each table is a row struct in `contacts/src/schema.rs`, and its DDL
@@ -367,9 +380,13 @@ nothing better is known, and the person narrows it if they remember. It
 is a partial date (`2019`, `2019-06`, `2019-06-14`) a person remembers,
 not an instant anything measured, so it is not an `_at_utc` stamp. A
 stop is one person's: an address one of two people stopped using may
-still be the other's. A number *reassigned* to someone else is not
-covered: a link has no dates, so a handle's owners are its owners for
-all time.
+still be the other's. A link has no dates, so a number *reassigned* to
+someone else stays its first owner's for all time. Both hold in every
+app that writes the handle (§"Handles"): a number someone keeps on
+WhatsApp after their carrier gave it away cannot be "stopped for texts,
+still works on WhatsApp". If either matters, the fix goes on the link
+(a stop scoped to some sources, or a validity range), not into a `tel:`
+per app, which would undo the one link that covers them all.
 
 The routes, each behind the gateway's secret. `GET /` answers this list
 as JSON, with each one's body, answer and `kind`, and `datalib-applet
@@ -403,68 +420,71 @@ A contact is a list of lines. A **handle** on it (a row of `handles`)
 is one line, with the person's label ("work", "cell") and the card it
 was copied from, where it was. Every other line is a **field** (a title,
 a street address, a birthday, a number written without its country
-code), which links nothing. An email or a number typed into the card is
+code), which links nothing. An email or a number put in a draft is
 a field only until the save, which makes it a handle (below); a field's
-`handle` is its value as a handle meanwhile, so the card can say who
+`handle` is its value as a handle meanwhile, so the editor can say who
 else has it. A field with a `handle` that an older build saved stays a
 field until the contact's next save.
 
-The card edits a contact's name, note and fields through a **draft**
+The routes edit a contact's name, note and fields through a **draft**
 (`contacts/src/drafts.rs`, over `datalib_etl::draft`): a branch
 `draft/<contact_id>` where each autosave is an uncommitted write, which
 no reader sees. A save publishes it as one commit, the draft winning
 only the cells it changed, so a link or a rename made meanwhile
-survives. The save names the published commit the card last showed; if
-this contact's name, note or fields have moved since, nothing is saved
-and the card gets the new state to show. In the same commit, after the
-merge, each email and number among the fields becomes a handle of the
-contact, keeping the field's label and card, and stops being a field
-(`draft::Finish`). One another contact has needs the person to say
-whether both have it or it moves here: the save without that answer
-saves nothing and names who has it. Links, a handle's label and photos
-change at once, never through a draft, and Discard does not undo them.
+survives; if the contact's name, note or fields have moved since the
+published commit the editor last showed, nothing is saved and the
+answer is the new state. In the same commit each email and number
+among the fields becomes a handle of the contact, keeping the field's
+label and card (`draft::Finish`); one another contact has needs the person to say
+whether both have it or it moves here, and without that answer nothing
+is saved and the answer names who has it. Links, a handle's label and
+photos change at once, never through a draft, and Discard does not undo
+them.
 
-In the card (`ContactEditor.ce.vue`, its rules in `contactEdit.ts` and
-`contactFields.ts`):
-
-- **A draft is resumed** by any card opened on its contact, in any
-  window, after a reload or a restart.
-- **A change published elsewhere is merged into the form** with the same
-  three-way merge the save makes (`merge3`): a part the draft left alone
-  is taken, and one both changed differently is marked "changed
-  elsewhere" with *Use theirs* and *Keep mine*.
-- **The handle of a typed address comes from the store**, which answers
-  it on every autosave, so the card never repeats the handle rules.
-- **A source's section copies into the contact.** *Use* puts a thing a
-  source says in the draft, with the source and record it came from
-  (`copied_from`); typing over it makes it the person's own. A copy does
-  not follow its source: where the source now says something else, the
-  field says so, with *Take it*.
-- **An image dragged onto the photo from another site is refused**
-  rather than fetched (`photoDrop`).
+No card opens a draft today (§"Not built"). The person's page renames a
+contact with `POST /rename` and shows everything else it holds, and a
+draft an earlier build left waits in the store.
 
 ### Agents propose, a person decides
 
-An agent may curate the contacts app too: group handles into contacts.
-Nothing it says is final, and the store writes down where a person
-agreed or did not, so a later agent can learn from it
-(`contacts/src/review.rs`). Labelling people and senders is the
-Annotations app's, under the same rules for every kind of annotation
-(`datalib/backend/annotations/src/rules.rs`).
+The contacts app and the Annotations app take an agent's word the same
+way, each in its own code (`contacts/src/review.rs`,
+`annotations/src/rules.rs`). What they share is in `datalib_decision`:
+
+1. **The columns.** A link and an annotation each embed a `Decision`:
+   `decided_how`, `agent`, `reason`, `confidence`, `run`,
+   `decided_at_utc` and `reviewed_at_utc`, named, typed and ordered
+   the same in both stores (`decision_columns!`).
+2. **Whether a row counts**: it does once it has a `reviewed_at_utc`
+   (`Decision::settled`, and `settled_sql!` in a statement).
+3. **Reading the columns back**: `Decision::read`.
+
+The rules they keep:
+
+- **A person's word is final** (`decided_how` `manual`), and is
+  reviewed as it is made: its `reviewed_at_utc` is its
+  `decided_at_utc` (`Decision::manual`). The table's `CHECK` refuses
+  a `manual` row with no review. An agent's waits for a person
+  (no `reviewed_at_utc`) and counts for nothing until they say Yes.
+- **An agent writes over nothing, or over its own word no person has
+  looked at.** A person's word stands, a No included, and the store
+  keeps the No, so a later agent can learn from it.
+
+Here an agent groups handles into contacts; labelling people and
+senders is the Annotations app's. What that means for links:
 
 - **Who said so is on every row.** A link and a contact each
   name the `agent` that made them, its `reason`, how sure it was
   (`confidence`, 0 to 1) and which of its runs it was (`run`); a
   person's own say is `manual` and names none. `reviewed_at_utc` is when
-  a person looked: an agent's link without one waits for
-  review.
+  a person looked.
 - **Until a person says Yes, an agent's link is a suggestion and
-  nobody's.** A link counts when it is `manual` or has a
-  `reviewed_at_utc`; one that does not is left out of everything that
-  reads the store as the person's contacts: `POST /resolve` (so chips
+  nobody's.** A link counts when it has a `reviewed_at_utc`; one that
+  does not is left out of everything that reads the store as the
+  person's contacts: `POST /resolve` (so chips
   stay grey), a contact's handles and the list, the search's
   `contact:<id>` and `me`, the contacts list's counts, and who
-  *Unfiled* counts as filed. A contact an agent made with no link that
+  *Not in contacts* counts as filed. A contact an agent made with no link that
   counts and one that waits is a suggestion too, and is not listed or
   found by name. `Store::suggestions` (`GET /suggestions`) is what
   waits, one per subject.
@@ -479,15 +499,14 @@ Annotations app's, under the same rules for every kind of annotation
   stamps `reviewed_at_utc`. Rejecting unlinks each link the agent made,
   into `not_linked`. A contact an agent made that is left holding no
   handle goes with its links. Taking a handle off a contact anywhere else
-  (*Not theirs*, on the person card) is written down the same way,
+  (*Remove*, on the person's page) is written down the same way,
   whoever put it there, so no agent puts it back; the person linking it
   again deletes that `not_linked` row.
-- **A person's word stands.** An agent's batch skips, and names in its
-  answer, a handle someone else holds or a pair in `not_linked`; an
-  agent may re-propose over its own rows nobody has reviewed yet. A
+- **A batch skips what a person settled**, and names it in its
+  answer: a handle someone else holds, a pair in `not_linked`, and a
   new contact repeating every handle of an agent's contact the person
-  rejected whole is skipped too (`contact_rejected`); fewer of them is
-  a different claim and may be made.
+  rejected whole (`contact_rejected`); fewer of them is a different
+  claim and may be made.
 - **Merges and deletes carry them.** A merge moves the merged-away
   contact's turn-downs to the survivor; a delete keeps its turn-downs,
   which name it as it was called. What was said of a merged-away
@@ -504,7 +523,8 @@ In `datalib/ui/src/cards/`:
 
 - `contacts.ts` holds the pure rules of a person's chip and its menu,
   and `people`, the resolver ([`chips.md`](chips.md) §"Resolving") over
-  `/people` and the contacts app's `/resolve`. An edit made in another
+  `/people` and the contacts app's `/resolve`. An edit asks only
+  `/resolve` again, since the index knows no contacts. One made in another
   window or by an agent reaches it as the live stream's `curated` frame:
   after every write it forwards to an applet, the gateway sends
   `datalib-http`'s watch a message on its channel (`watch::Nudge`), and
@@ -513,18 +533,33 @@ In `datalib/ui/src/cards/`:
   none.
 - `PersonCard.ce.vue` (`personView`; its rules are `person.ts`) is about
   a handle, one of your contacts by its id, or whoever a card with no
-  handle describes (`Subject`). Your contact comes first, when they are
-  one, then each source's record that holds one of the card's handles, a
-  section per source and never merged, each saying which address, number
-  or login it was found *via*. A handle is shown as the address, number
-  or login itself, and an id a service minted as the name that service
-  gives them (`identifierText`). Opened by an address several contacts
-  share, the card is the address's own.
-- **Someone not in your contacts is offered whole**
-  (`person.ts::offers`): the handle opened and every other on any record
-  that holds it, one hop and no further, since a record is one source's
-  word that its handles are one person and two records are not. A handle
-  another contact has is offered unticked. Opening the card adds nobody.
+  handle describes (`Subject`). **A contact there is a name and the
+  handles you put on it**, and these actions change it:
+
+  | action | what it does |
+  |---|---|
+  | *Add to a contact…*, on the page of anyone in none | a search box (`PickBox.ce.vue`) lists your contacts, those of the same name first, and *New contact* last (`POST /link`, `POST /contacts`) |
+  | *Add to Riker…*, on a contact's page | finds a handle on no contact, or another contact, whose handles all come here (`POST /link`, `POST /merge`) |
+  | *Remove*, beside each handle | takes it off this contact, with *Undo* (`POST /unlink`) |
+  | *No longer works*, on the handle you point at | keeps it on the contact and dates it today; the date can be typed over, and *Works again* takes it off (`POST /stopped_working`) |
+  | *Rename* | saves the name at once (`POST /rename`) |
+
+  *This is me* and *Delete contact…* are in its ⋯ menu. Opening the page
+  adds nobody.
+- **Nothing is put on a contact unasked.** What else a source says is
+  theirs is offered with its reason, and the person picks. Someone in no
+  contact is offered whole (`person.ts::offers`): the handle opened and
+  every other on any record that holds it, one hop and no further, since a
+  record is one source's word that its handles are one person and two
+  records are not. A handle another contact has is offered unticked, to
+  keep on both or to move. On a contact's page the same handles are under
+  "Your sources say these are theirs too" (`person.ts::alsoTheirs`).
+- **Each source has one line** on the page: how much they wrote there, a
+  link to those items, and, where it says more, what it says of them,
+  opened with the arrow. Sources are never merged. A handle is shown as
+  the address, number or login itself, and an id a service minted as the
+  name that service gives them (`identifierText`). Opened by an address
+  several contacts share, the page is the address's own.
 - In a search grid, *Add to contacts* on the selected rows adds whoever
   each card is about, every handle of theirs (`contactPages.ts`,
   `POST /contacts/add`).
@@ -534,8 +569,8 @@ In `datalib/ui/src/cards/`:
 
 ### The contacts list
 
-The contacts card's list and its *Unfiled* tab say how much each person
-wrote, read from the index by two routes of the
+The contacts card's list and its *Not in contacts* tab say how much each
+person wrote, read from the index by two routes of the
 `unified_grid_and_search_index` applet
 (`applets/src/unified_grid_and_search_index/people_list.rs`). Both count
 nodes (§"How much someone wrote"), and read who is filed from the
@@ -546,19 +581,22 @@ contacts store (`ContactsReader::filing`, a detached read):
   `from:contact:<id>` finds them (a merged-away contact's too). A
   contact whose handles wrote nothing is absent. The card fetches the
   list and the counts together, because the grid keeps the layout it
-  drew and puts a later column last.
-- **`GET /people/unfiled`** answers everyone who wrote a node and is on
-  no contact, the most first: not the library's own accounts
-  (`account_handles`), `me` or a model, and no sender marked not real
+  drew and puts a later column last. Agents' suggestions are read beside
+  them, not after, so an answered one goes at once.
+- **`GET /people/unfiled`** answers everyone on no contact, whoever wrote
+  the most first: every handle that wrote a node, and every one a source
+  only gives a name (an address book's card, someone named in a
+  document), with 0 items. Left out are the library's own accounts
+  (`account_handles`), `me`, a model, and a sender marked not real
   (filed out of the Annotations app's label with the role `real`, which
   is what *Hide this sender* does) unless `?not_real=true`. One row per
   handle, named by the name it wrote the most under. Adding the rows
   selected takes every handle a source's record of them says is theirs
   (`contactsTable.ts::peopleToAdd`). Rows whose handles meet, or that
   have one name, case aside, are one person. A handle a source ties to
-  nobody else, such as a Facebook name, stays unfiled until it is added,
-  even when a contact has the same name: the name alone does not say it
-  is theirs.
+  nobody else, such as a Facebook name, stays in the list until it is
+  added, even when a contact has the same name: the name alone does not
+  say it is theirs.
 - **Suggestions.** While an agent's suggestions wait, a banner above the
   list says whose and how many, and opens them
   (`SuggestionsList.ce.vue`), least sure first.
@@ -614,15 +652,15 @@ opens the contacts stores releases left over the TNG library.
 
 ## Not built
 
-- deleting from the person card;
+- editing what a contact holds besides its name and handles, anywhere in
+  the app: its note, fields, photo and a handle's label. The store and the
+  routes do it, and the person's page shows what they hold;
+- putting a handle no source has on a contact, in the app;
 - history and undo, and an export;
 - a person's labels on their chip;
-- a handle for a text thread known only by a number without its
-  country code;
 - a handle that stopped working in some apps but not others;
-- mentions in WhatsApp and Messages (each marks them up, in a shape not
-  yet checked on real data) and in Facebook (a tag is
-  `@[<id>:2048:<Name>]` in a post);
+- mentions in Messages (marked up in a shape not yet checked on real
+  data) and in Facebook (a tag is `@[<id>:2048:<Name>]` in a post);
 - a handle for a Beeper (Matrix) user.
 
 The plans for them are `docs/dev/plans/contact_linking.md` and

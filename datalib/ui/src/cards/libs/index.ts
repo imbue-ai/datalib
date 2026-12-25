@@ -1,5 +1,5 @@
 import type { ViewLibs } from "../types";
-import { gridView, searchView } from "./gridView";
+import { searchView } from "./searchView";
 import { documentView } from "./documentView";
 import { documentPickerView } from "./documentPickerView";
 import { galleryView } from "./galleryView";
@@ -10,6 +10,7 @@ import { perseusView } from "./perseusView";
 import { sourceDagView } from "./sourceDagView";
 import { tableView } from "./tableView";
 import { sourcesView } from "./sourcesView";
+import { packagesView } from "./packagesView";
 import { configView } from "./configView";
 import { settingsView } from "./settingsView";
 import { logView } from "./logView";
@@ -42,7 +43,6 @@ export const viewLibs: ViewLibs = {
   sourcesOverviewView,
   latestActivityView,
   searchView,
-  gridView,
   documentView,
   documentPickerView,
   galleryView,
@@ -53,6 +53,7 @@ export const viewLibs: ViewLibs = {
   sourceDagView,
   tableView,
   sourcesView,
+  packagesView,
   configView,
   settingsView,
   logView,

@@ -62,6 +62,9 @@ rust_test(
     size = "small",
     crate = ":datalib_dag",
     edition = "2021",
+    # Off by default on Linux; `subprocess.rs`'s tests of the seccomp
+    # hold need it on.
+    env = {"DATALIB_STEP_SANDBOX": "on"},
     deps = [
         "@datalib_crates//:blake3",
         "//datalib/backend/sql:datalib_sql",
@@ -83,7 +86,7 @@ rust_binary(
     edition = "2021",
     # Must match [package].version in datalib/backend/Cargo.toml;
     # //datalib/backend:version_consistency_test asserts that.
-    version = "0.63.0",
+    version = "0.64.0",
     # Stamp STABLE_GIT_DESCRIBE into `datalib-pipeline --version` (release.yml
     # smoke-tests that the published tarball reports the tag). `stamp = -1`
     # defers to the --stamp flag (on under --config=release); day-to-day
@@ -224,8 +227,8 @@ insta_update(
 # A library copied as a person backs one up: the whole of it to another
 # path, an older copy put back, its raw and curated stores alone, and
 # through a backup tool that skips caches (tests/copy_restore.rs). Over
-# the Docker image's demo library, the TNG library, laid out by the
-# image's own stage_demo.sh and unpack.sh.
+# the TNG library, laid down from the fixture build with Picard's curated
+# stores.
 rust_test(
     name = "copy_restore_test",
     size = "medium",
@@ -233,18 +236,15 @@ rust_test(
     data = [
         "//datalib/backend:bin",
         "//datalib/backend/etl/providers/contacts:tng_fixture",
-        "//datalib/docker:demo/applets.toml",
-        "//datalib/docker:demo/unpack.sh",
-        "//datalib/docker:stage_demo.sh",
         "//tests/fixtures:ingested/config_body.toml",
         "//tests/fixtures:ingested/library.tar",
+        "//tests/fixtures:tng_applets.toml",
         "//tests/fixtures/curated:tng",
         "//third-party/embedding_models:embeddinggemma",
     ],
     edition = "2021",
     deps = [
         "//datalib/backend/curated_overlay:datalib_curated_overlay",
-        "//datalib/backend/migrate_config:datalib_migrate_config",
         "//datalib/backend/runtime:datalib_runtime",
         "@datalib_crates//:runfiles",
         "@datalib_crates//:serde_json",
@@ -269,6 +269,8 @@ rust_test(
         "@sample_library_0_60_0//file",
         "@sample_library_0_61_0//file",
         "@sample_library_0_62_0//file",
+        "@sample_library_0_63_0//file",
+        "@sample_library_0_64_0//file",
     ],
     edition = "2021",
     env = {
@@ -279,12 +281,15 @@ rust_test(
             "0.60.0=$(rlocationpath @sample_library_0_60_0//file)",
             "0.61.0=$(rlocationpath @sample_library_0_61_0//file)",
             "0.62.0=$(rlocationpath @sample_library_0_62_0//file)",
+            "0.63.0=$(rlocationpath @sample_library_0_63_0//file)",
+            "0.64.0=$(rlocationpath @sample_library_0_64_0//file)",
         ]),
     },
     deps = [
         "//datalib/backend/store_diff:datalib_store_diff",
         "//datalib/backend/store_meta:datalib_store_meta",
         "@datalib_crates//:runfiles",
+        "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:toml",

@@ -44,6 +44,16 @@ class Check(unittest.TestCase):
         [error] = check([row(SCAN)], {"scan": []})
         self.assertIn(f'statement = "{SCAN}"', error)
 
+    def test_a_scan_is_allowed_by_its_name_while_one_so_named_runs(self):
+        named = {"name": r"e\.list\[\w+\]", "why": "a reason"}
+        allowed: dict[str, object] = {"scan_named": [named]}
+        listed = [row(f"/* sql:e.list[{t}] */ {SCAN}") for t in ("t", "u")]
+        self.assertEqual(check(listed, allowed), [])
+        [error] = check([row(SCAN, scans=False)], allowed)
+        self.assertIn("matches no statement", error)
+        [error, _] = check([row(f"/* sql:e.list */ {SCAN}")], allowed)
+        self.assertIn("does not name it", error)
+
     def test_an_entry_the_sync_no_longer_runs_fails(self):
         [error] = check([row(SCAN)], {"scan": [entry(SCAN), entry(GONE)]})
         self.assertIn("no longer runs", error)

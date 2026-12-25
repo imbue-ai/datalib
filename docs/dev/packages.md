@@ -16,8 +16,8 @@ fetches the build for that machine.
 The code: `datalib/backend/packages/` (the manifest, the lookup, the
 fetch), `http/src/packages.rs` (the routes), `[[packages]]` in
 `datalib/backend/config/src/lib.rs`, and in the UI
-`config/packages.ts`, `components/PackageReview.vue` and
-`components/PackagesDialog.vue`. The example package is
+`config/packages.ts`, `components/PackageReview.ce.vue` and
+`cards/PackagesCard.ce.vue`, the card *Manage › Packages* opens. The example package is
 `datalib/backend/packages/example/hello/`.
 
 ## The manifest: `datalib-package.toml`

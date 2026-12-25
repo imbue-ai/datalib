@@ -65,16 +65,16 @@ pub enum SearchTermKind {
     /// source spelled it: what an id or a link copied from the source
     /// finds the row by.
     UpstreamId = 15,
-    /// Where the row was: a place's name (a city, a landmark) or an H3
-    /// cell it falls in. What `place:` finds a photo by.
-    Place = 16,
+    // 16 was a place's name or an H3 cell, which `h3:`, `near:` and
+    // `bbox:` now read from the row's location, and free text from its
+    // document; a code is never given again.
     // 17 was a photo's caption, which its document now holds for free
     // text to find; a code is never given again.
     /// A keyword the row is tagged with, or one above it in its source's
     /// keyword tree: a photo's. What `keyword:` finds it by.
     Keyword = 18,
-    /// The name of someone shown in the row: a person a photo's face or
-    /// keyword tags. What `with:` and `pictured:` find a photo by.
+    /// Someone shown in the row: a person a photo's face or keyword tags,
+    /// by their handle, or by name where its source keeps none. What `with:` and `pictured:` find a photo by.
     Pictured = 19,
     /// The row's star rating, `1` to `5`, where it has one. What
     /// `rating:` finds a photo by.
@@ -101,6 +101,10 @@ pub enum SearchTermKind {
     /// without its angle brackets. What `id:` finds it by, beside the
     /// row's own `upstream_id`; free text never matches it.
     MessageId = 26,
+    /// What people call the row where they write about it: a pull request's
+    /// `enterprise/warp-core#1701`, and `warp-core#1701`. What `id:` finds
+    /// it by, beside the row's own `upstream_id`.
+    Reference = 27,
 }
 
 impl SearchTermKind {
@@ -143,7 +147,6 @@ impl SearchTermKind {
             | SearchTermKind::Participant
             | SearchTermKind::Subject
             | SearchTermKind::Label
-            | SearchTermKind::Place
             | SearchTermKind::Keyword
             | SearchTermKind::Pictured
             | SearchTermKind::Rating
@@ -152,7 +155,8 @@ impl SearchTermKind {
             | SearchTermKind::Collection
             | SearchTermKind::Camera
             | SearchTermKind::Lens
-            | SearchTermKind::MessageId => false,
+            | SearchTermKind::MessageId
+            | SearchTermKind::Reference => false,
         }
     }
 }
@@ -458,9 +462,10 @@ mod tests {
             SearchTermKind::Mention,
             SearchTermKind::Author,
             SearchTermKind::UpstreamId,
-            SearchTermKind::Place,
             SearchTermKind::Camera,
             SearchTermKind::Lens,
+            SearchTermKind::MessageId,
+            SearchTermKind::Reference,
         ]
         .into_iter()
         .map(|k| (k, k.code()))
@@ -478,9 +483,10 @@ mod tests {
                 (SearchTermKind::Mention, 10),
                 (SearchTermKind::Author, 11),
                 (SearchTermKind::UpstreamId, 15),
-                (SearchTermKind::Place, 16),
                 (SearchTermKind::Camera, 24),
                 (SearchTermKind::Lens, 25),
+                (SearchTermKind::MessageId, 26),
+                (SearchTermKind::Reference, 27),
             ]
         );
     }

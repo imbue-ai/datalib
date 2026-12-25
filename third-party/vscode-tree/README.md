@@ -138,7 +138,7 @@ test, then whatever in `src/vs-tree.js` leaned on it.
   its own.
 - `a_click_opens_a_row_only_on_its_twistie` — `expandOnlyOnTwistieClick`
   defaults to true: a click on the label selects and does not open. The
-  element turns it off.
+  element keeps that, and turns `expandOnDoubleClick` off as well.
 - `fuzzy_type_navigation_needs_the_option` — typing moves the focus to
   a label the keys are a prefix of; to match inside a label ("ten" to
   `#ten-forward`) it needs `typeNavigationEnabled: true`, which the
@@ -165,6 +165,9 @@ test, then whatever in `src/vs-tree.js` leaned on it.
 
 ### What `<vs-tree>` does
 
+- `a_click_on_a_rows_name_shows_nothing_under_it` — a click or a
+  double-click on a row's name picks or opens the node and leaves what
+  is under it closed; only the twistie opens and closes it.
 - `children_load_a_level_at_a_time` — mounting asks for the top level
   only; opening a node asks for that node's children and nothing else.
 - `a_wide_level_draws_only_what_shows` — a level of 2,000 nodes draws

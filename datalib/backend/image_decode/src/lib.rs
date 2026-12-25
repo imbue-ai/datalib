@@ -4,7 +4,8 @@
 //! ImageIO, since every HEVC decoder is copyleft and AVIF's is a C
 //! library. A WebP's pixels come out as stored, and EXIF's turn is the
 //! caller's to apply; a HEIF file's come out turned as the file says
-//! ([`Turned`]).
+//! ([`Turned`]). [`encode_webp`] puts pixels back in a file that holds
+//! nothing else, to be sent to another machine.
 //!
 //! Also a photo's original drawn as its app shows it ([`develop_jpeg`]),
 //! on macOS only, by the same ImageIO, which reads every camera's raw
@@ -138,6 +139,20 @@ fn webp(bytes: &[u8]) -> Result<Rgb, String> {
         width,
         height,
     })
+}
+
+/// `rgb` as a lossless WebP: its pixels and nothing else.
+pub fn encode_webp(rgb: &Rgb) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    image_webp::WebPEncoder::new(&mut out)
+        .encode(
+            &rgb.pixels,
+            rgb.width,
+            rgb.height,
+            image_webp::ColorType::Rgb8,
+        )
+        .map_err(|e| format!("encode {}x{} pixels: {e}", rgb.width, rgb.height))?;
+    Ok(out)
 }
 
 #[cfg(target_os = "macos")]

@@ -2,12 +2,13 @@
 //! TNG-themed Takeout tree and assert each feed lands the rows
 //! the provider's INGEST.md promises.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use datalib_etl::progress::Progress;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_google_takeout::ingest::{self, FetchOptions, RawDb, SyncFlags};
+use datalib_etl_google_takeout::ingest::{self, schema_raw, FetchOptions, RawDb, SyncFlags};
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
 fn fixture_root() -> PathBuf {
@@ -131,9 +132,9 @@ async fn youtube_subscriptions_handles_quoted_titles() {
 #[tokio::test(flavor = "multi_thread")]
 async fn youtube_watch_history_parses_cells_and_timestamps() {
     let (_work, summary, db_path) = run_all().await;
-    assert_eq!(summary.youtube_watch_history, 3);
+    assert_eq!(summary.youtube_watch_history, 4);
     let db = RawDb::open(&db_path).await.unwrap();
-    // video_id promoted column populated for each row.
+    // The fourth is a post, which is no video.
     let count: i64 =
         test_sql!("SELECT count(*) FROM youtube_watch_history WHERE video_id IS NOT NULL")
             .query_scalar()
@@ -549,10 +550,14 @@ impl Export {
     }
 
     async fn sync(&self) -> ingest::FetchSummary {
+        self.sync_with(SyncFlags::all()).await
+    }
+
+    async fn sync_with(&self, sync: SyncFlags) -> ingest::FetchSummary {
         let db = RawDb::open(&self.db_path).await.unwrap();
         let summary = ingest::fetch(FetchOptions {
             input_path: self.root.clone(),
-            ..opts(self.work.path(), &db, SyncFlags::all()).await
+            ..opts(self.work.path(), &db, sync).await
         })
         .await
         .unwrap();
@@ -699,13 +704,16 @@ async fn a_walk_error_deletes_nothing() {
     assert_eq!(e.count("chat_messages").await, DM_MESSAGES + SPACE_MESSAGES);
 }
 
-/// Every kind of file no feed reads is one row, named by its shape: a
-/// warning where nothing reads it, a note where it is left out on
-/// purpose or its feed is off. A file a feed reads makes none.
+/// Every kind of file nothing reads is one warning, named by its shape.
+/// One left out on purpose, as the book's PDF is, makes none.
 #[tokio::test(flavor = "multi_thread")]
 async fn unread_files_are_rows_by_shape() {
     let e = Export::new();
-    e.sync().await;
+    let sync = SyncFlags {
+        other_files: false,
+        ..SyncFlags::all()
+    };
+    e.sync_with(sync).await;
     let db = RawDb::open(&e.db_path).await.unwrap();
     let rows: Vec<(String, String)> = test_sql!(
         "SELECT severity, sample FROM problems \
@@ -721,23 +729,12 @@ async fn unread_files_are_rows_by_shape() {
         rows,
         [
             (
-                "info",
-                "Chrome/History.json: 1 file (27 bytes) left out on purpose: browser history, bookmarks, settings and autofill"
+                "warning",
+                "Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads"
             ),
-            ("warning", "Gemini/gemini_gems_data.html: 1 file (14 bytes) that no feed reads"),
             (
                 "warning",
                 "Gemini/gemini_scheduled_actions_data.html: 1 file (14 bytes) that no feed reads"
-            ),
-            (
-                "info",
-                "Google Play Books/<name>/<name>.pdf: 1 file (18 bytes) left out on purpose: the books themselves"
-            ),
-            ("warning", "Keep/<name>.json: 1 file (419 bytes) that no feed reads"),
-            ("warning", "Tasks/Tasks.json: 1 file (716 bytes) that no feed reads"),
-            (
-                "info",
-                "archive_browser.html: 1 file (757 bytes) left out on purpose: Takeout's own index of the export"
             ),
         ]
     );
@@ -908,12 +905,6 @@ fn drop_first_cell(html: String) -> String {
     format!("{}{}", &html[..first], &html[second..])
 }
 
-fn drop_last_cell(html: String) -> String {
-    let last = html.rfind("<div class=\"outer-cell").unwrap();
-    let end = html.rfind("</body>").unwrap();
-    format!("{}{}", &html[..last], &html[end..])
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_review_dropped_from_a_newer_export_is_gone() {
     let e = Export::new();
@@ -954,49 +945,46 @@ async fn a_subscription_dropped_from_a_newer_export_is_gone() {
 async fn a_watch_dropped_from_a_newer_export_is_gone() {
     let e = Export::new();
     e.sync().await;
-    assert_eq!(e.count("youtube_watch_history").await, 3);
+    assert_eq!(e.count("youtube_watch_history").await, 4);
 
     e.rewrite(WATCH_HISTORY, drop_first_cell);
     let s = e.sync().await;
     assert_eq!(s.removed, 1, "{s:?}");
-    assert_eq!(e.count("youtube_watch_history").await, 2);
+    assert_eq!(e.count("youtube_watch_history").await, 3);
 }
 
 /// A history entry with no link, as Takeout writes for a video since
-/// removed, was passed over with nothing to say so. Thousands of them are
-/// one row with a count.
+/// removed, was passed over: it is a row, and two that say the same are
+/// two.
 #[tokio::test(flavor = "multi_thread")]
-async fn watch_history_entries_with_no_link_are_one_row_with_a_count() {
-    const NO_LINK: Sql =
-        test_sql!("SELECT sample FROM problems WHERE rule = 'youtube_watch_no_link'");
+async fn watch_history_entries_with_no_link_are_rows() {
     let e = Export::new();
-    e.sync().await;
-    let said = |e: &Export| {
-        let db_path = e.db_path.clone();
-        async move {
-            let db = RawDb::open(&db_path).await.unwrap();
-            let rows: Vec<String> = NO_LINK.query_scalar().fetch_all(db.pool()).await.unwrap();
-            db.close().await;
-            rows
-        }
-    };
-    assert_eq!(said(&e).await, Vec::<String>::new());
-
-    let removed = "<div class=\"outer-cell\"><div class=\"content-cell\">\
-                   Watched a video that has been removed<br>Apr 13, 2364</div></div>";
-    let original = std::fs::read_to_string(e.root.join(WATCH_HISTORY)).unwrap();
+    let removed = "<div class=\"outer-cell\"><div class=\"content-cell mdl-typography--body-1\">\
+                   Watched a video that has been removed<br>\
+                   Apr 13, 2364, 9:00:00 AM PDT<br></div></div>";
     e.rewrite(WATCH_HISTORY, |html| {
         html.replace("</body>", &format!("{removed}{removed}</body>"))
     });
     e.sync().await;
-    assert_eq!(e.count("youtube_watch_history").await, 3);
-    let rows = said(&e).await;
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert!(rows[0].starts_with("2 entries "), "{}", rows[0]);
-
-    e.rewrite(WATCH_HISTORY, |_| original);
-    e.sync().await;
-    assert_eq!(said(&e).await, Vec::<String>::new());
+    assert_eq!(e.count("youtube_watch_history").await, 6);
+    let said: Vec<(String, String)> = {
+        let db = RawDb::open(&e.db_path).await.unwrap();
+        let rows = test_sql!(
+            "SELECT payload ->> '$.lines[0][0].text', occurred_at FROM youtube_watch_history \
+             WHERE payload ->> '$.html' LIKE '%has been removed%'"
+        )
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        db.close().await;
+        rows
+    };
+    let one = (
+        "Watched a video that has been removed".to_string(),
+        "2364-04-13T09:00:00-07:00".to_string(),
+    );
+    assert_eq!(said, [one.clone(), one]);
 }
 
 /// The dropped cell is the one with the attachment, so its CAS edge must
@@ -1043,7 +1031,7 @@ async fn a_missing_single_file_feed_deletes_nothing() {
     assert_eq!(e.count("maps_reviews").await, 3);
     assert_eq!(e.count("maps_saved_places").await, 3);
     assert_eq!(e.count("youtube_subscriptions").await, 3);
-    assert_eq!(e.count("youtube_watch_history").await, 3);
+    assert_eq!(e.count("youtube_watch_history").await, 4);
     assert_eq!(e.count("gemini_activity").await, 3);
 }
 
@@ -1131,14 +1119,12 @@ const CHAT_AMBIGUOUS: &str =
 const VOICE_MISSED: &str = "Voice/Calls/Wesley Crusher - Missed - 2364-03-03T11_00_00Z.html";
 
 /// What the checked-in export makes on every run, built in on purpose:
-/// a saved place with no key, a watch-history entry that is not a
-/// video, a Chat attachment the export lacks, one Google wrote two
+/// a saved place with no key, a Chat attachment the export lacks, one Google wrote two
 /// numbered files for, and the files no feed reads
 /// (`unread_files_are_rows_by_shape` tests those).
 fn from_the_fixture(key: &str) -> bool {
     key.starts_with("skipped:unread_files:")
         || key.starts_with("skipped:maps_saved_places:")
-        || key.starts_with("skipped:youtube_watch_history:")
         || key == "chat_attachments:TNG-BRIDGE/T2/T2#TNG-BRIDGE/T2/T2/risa-shore-leave.png"
         || key == CHAT_AMBIGUOUS
 }
@@ -1397,7 +1383,7 @@ async fn a_feed_that_fails_is_a_problem_row_and_the_rest_land() {
     assert_eq!(s.feeds_failed, 1, "{s:?}");
     assert_eq!(s.maps_saved_places, 0, "{s:?}");
     assert_eq!(s.maps_reviews, 3, "{s:?}");
-    assert_eq!(s.youtube_watch_history, 3, "{s:?}");
+    assert_eq!(s.youtube_watch_history, 4, "{s:?}");
 
     let db = RawDb::open(&e.db_path).await.unwrap();
     let rows: Vec<(String, String, String)> = test_sql!(
@@ -1415,13 +1401,12 @@ async fn a_feed_that_fails_is_a_problem_row_and_the_rest_land() {
 }
 
 /// An entry read and not stored is a `problems` row, not only a `warn!`
-/// per entry in the log, where 321 saved places with no key and 36
-/// watch-history entries that are not videos reached nobody.
+/// per entry in the log, where 321 saved places with no key reached nobody.
 #[tokio::test(flavor = "multi_thread")]
 async fn entries_read_and_not_stored_are_problem_rows() {
     let (_work, summary, db_path) = run_all().await;
     assert_eq!(summary.maps_saved_places, 3);
-    assert_eq!(summary.youtube_watch_history, 3);
+    assert_eq!(summary.youtube_watch_history, 4);
     let db = RawDb::open(&db_path).await.unwrap();
     type Row = (
         String,
@@ -1441,7 +1426,7 @@ async fn entries_read_and_not_stored_are_problem_rows() {
     .await
     .unwrap();
     db.close().await;
-    let [place, watch] = rows.as_slice() else {
+    let [place] = rows.as_slice() else {
         panic!("one row per skipped entry: {rows:?}");
     };
     assert!(
@@ -1453,16 +1438,6 @@ async fn entries_read_and_not_stored_are_problem_rows() {
         ("error", "no_identity")
     );
     assert_eq!(place.4.as_deref(), Some("date"), "{place:?}");
-    assert!(
-        watch.0.starts_with("skipped:youtube_watch_history:"),
-        "{watch:?}"
-    );
-    assert_eq!(watch.1, "warning");
-    assert_eq!(watch.3.as_deref(), Some("youtube_watch_not_a_video"));
-    assert_eq!(
-        watch.5, "www.youtube.com/post",
-        "the URL's kind, not the post"
-    );
 }
 
 /// A feed whose file is unchanged reads nothing and reports nothing, so
@@ -1484,16 +1459,22 @@ async fn an_unchanged_file_keeps_its_skipped_rows() {
         db.close().await;
         n
     };
-    assert_eq!(skipped().await, 2);
+    assert_eq!(skipped().await, 1);
     e.sync().await;
-    assert_eq!(skipped().await, 2);
+    assert_eq!(skipped().await, 1);
 
-    e.rewrite(WATCH_HISTORY, drop_last_cell);
+    e.rewrite(SAVED, |json| {
+        json.replace(
+            "\"google_maps_url\": \"https://maps.google.com/?cid=4711\"",
+            "\"google_maps_url\": \"https://maps.google.com/?cid=4711\", \
+             \"date\": \"2364-06-05T20:00:00Z\"",
+        )
+    });
     e.sync().await;
     assert_eq!(
         skipped().await,
-        1,
-        "the post left the export, so its row goes"
+        0,
+        "the place has its date, so its row goes"
     );
 }
 
@@ -1585,7 +1566,7 @@ async fn a_file_in_a_layout_this_reader_does_not_know_deletes_nothing_and_says_s
             rel: WATCH_HISTORY,
             feed: "youtube_watch_history",
             table: "youtube_watch_history",
-            rows: 3,
+            rows: 4,
             edit: rename_cells,
         },
         gemini(rename_cells),
@@ -1669,7 +1650,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     e.sync().await;
     assert_eq!(
         e.schema_version().await,
-        "7",
+        "9",
         "a new store starts at the top"
     );
     assert_eq!(e.sync().await.gemini_activity, 0, "nothing changed");
@@ -1679,7 +1660,7 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "9");
     assert_eq!(
         (
             s.maps_photos,
@@ -1687,13 +1668,8 @@ async fn rung_1_reads_the_feeds_whose_reader_changed_again() {
             s.youtube_watch_history,
             s.gemini_activity
         ),
-        (1, 3, 3, 3),
+        (1, 3, 4, 3),
         "{s:?}"
-    );
-    assert_eq!(
-        (s.maps_reviews, s.youtube_subscriptions),
-        (0, 0),
-        "a feed whose reader did not change is not read again: {s:?}"
     );
 }
 
@@ -1708,21 +1684,11 @@ async fn rung_2_reads_the_feeds_with_zoned_timestamps_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "9");
     assert_eq!(
         (s.youtube_watch_history, s.gemini_activity, s.chat_messages),
-        (3, 3, (DM_MESSAGES + SPACE_MESSAGES) as usize),
+        (4, 3, (DM_MESSAGES + SPACE_MESSAGES) as usize),
         "{s:?}"
-    );
-    assert_eq!(
-        (
-            s.maps_photos,
-            s.maps_saved_places,
-            s.maps_reviews,
-            s.youtube_subscriptions
-        ),
-        (0, 0, 0, 0),
-        "a feed whose reader did not change is not read again: {s:?}"
     );
 }
 
@@ -1738,16 +1704,11 @@ async fn rung_3_reads_the_chat_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "9");
     assert_eq!(
         s.chat_messages,
         (DM_MESSAGES + SPACE_MESSAGES) as usize,
         "{s:?}"
-    );
-    assert_eq!(
-        (s.youtube_watch_history, s.gemini_activity, s.maps_photos),
-        (0, 0, 0),
-        "a feed whose reader did not change is not read again: {s:?}"
     );
 }
 
@@ -1762,13 +1723,8 @@ async fn rung_4_reads_the_voice_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "9");
     assert!(s.voice_messages > 0, "{s:?}");
-    assert_eq!(
-        (s.chat_messages, s.gemini_activity, s.maps_photos),
-        (0, 0, 0),
-        "a feed whose reader did not change is not read again: {s:?}"
-    );
 }
 
 /// Rung 5 deletes the stamps of the Voice files, whose message, bill and
@@ -1801,13 +1757,8 @@ async fn rung_5_rekeys_the_voice_records_by_reading_their_files_again() {
     ))
     .await;
     let s = e.sync().await;
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "9");
     assert!(s.voice_messages > 0, "{s:?}");
-    assert_eq!(
-        (s.chat_messages, s.gemini_activity, s.maps_photos),
-        (0, 0, 0),
-        "a feed whose reader did not change is not read again: {s:?}"
-    );
     assert_eq!(ids().await, fresh, "every record under this build's id");
 }
 
@@ -1853,7 +1804,7 @@ async fn rung_7_names_a_records_time_occurred_at_and_writes_a_maps_photos_as_rfc
     db.commit_all("an older build").await.unwrap();
     db.close().await;
 
-    assert_eq!(e.schema_version().await, "7");
+    assert_eq!(e.schema_version().await, "9");
     assert_eq!(times("occurred_at").await, fresh);
 }
 
@@ -1907,13 +1858,12 @@ async fn an_export_dated_in_central_european_time_lands_its_times() {
     let s = e.sync().await;
     assert_eq!(
         (s.gemini_activity, s.youtube_watch_history),
-        (3, 3),
+        (3, 4),
         "{s:?}"
     );
     assert_eq!(s.feeds_failed, 0, "{s:?}");
-    for table in ["gemini_activity", "youtube_watch_history"] {
-        assert_eq!(e.count_timed(table).await, 3, "{table}");
-    }
+    assert_eq!(e.count_timed("gemini_activity").await, 3);
+    assert_eq!(e.count_timed("youtube_watch_history").await, 4);
 }
 
 impl Export {
@@ -1931,6 +1881,120 @@ impl Export {
         db.close().await;
         n
     }
+}
+
+impl Export {
+    /// Put `Takeout_v2`, the same account's next export, in place of the
+    /// products it holds.
+    fn export_again(&self) {
+        let newer = fixture_root().with_file_name("Takeout_v2");
+        for product in std::fs::read_dir(&newer).unwrap() {
+            std::fs::remove_dir_all(self.root.join(product.unwrap().file_name())).unwrap();
+        }
+        copy_tree(&newer, &self.root);
+    }
+
+    async fn ids(&self) -> BTreeSet<String> {
+        let db = RawDb::open(&self.db_path).await.unwrap();
+        let mut out = BTreeSet::new();
+        for table in schema_raw::DATA_TABLES
+            .iter()
+            .chain(schema_raw::EDGE_TABLES)
+        {
+            // Audited: `table` is one of this source's own.
+            let sql = Sql::dynamic(test_sql_id!(), format!("SELECT id FROM {table}"));
+            let ids: Vec<String> = sql.query_scalar().fetch_all(db.pool()).await.unwrap();
+            out.extend(ids.into_iter().map(|id| format!("{table} {id}")));
+        }
+        db.close().await;
+        out
+    }
+}
+
+/// `Takeout_v2` holds every record of the first export, each as a later
+/// export was seen to write it: dates in the zone of the day it was made,
+/// a Keep note's time to the microsecond where it was cut to the
+/// millisecond, an app renamed, a notebook given the `id` it had none of.
+/// Any of these in a record's id deleted the record and added it again,
+/// and what was linked to it was lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_export_of_the_same_records_keeps_their_ids() {
+    let e = Export::new();
+    e.sync().await;
+    let first = e.ids().await;
+    e.export_again();
+    let s = e.sync().await;
+    assert_eq!((s.feeds_failed, s.removed), (0, 0), "{s:?}");
+    let second = e.ids().await;
+    // A file kept whole is its path, which is the export's to change.
+    let is_record = |id: &&String| !id.starts_with("export_files ");
+    let gone: Vec<&String> = first.difference(&second).filter(is_record).collect();
+    assert!(gone.is_empty(), "{gone:#?}");
+    let new: Vec<&str> = second
+        .difference(&first)
+        .filter(is_record)
+        .map(|id| id.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(
+        new,
+        ["export_records", "export_records", "youtube_watch_history"],
+        "the call, the search and the video since"
+    );
+    assert!(e.problems().await.is_empty(), "{:?}", e.problems().await);
+}
+
+/// A note's file is named after its title: the note renamed is one row,
+/// from its new file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keep_note_renamed_is_the_same_note() {
+    let e = Export::new();
+    e.sync().await;
+    e.export_again();
+    e.sync().await;
+    let titles = |file| payloads_of(&e, "export_records", file);
+    assert!(titles("Keep/Engineering.json").await.is_empty());
+    let note = titles("Keep/Main engineering.json").await;
+    assert_eq!(note[0]["title"], "Main engineering");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_keep_picture_is_held_under_its_note_and_leaves_with_it() {
+    let e = Export::new();
+    e.sync().await;
+    // Named `.jpeg` by the note and `.jpg` on disk, as Google does.
+    assert_eq!(
+        e.count("keep_attachments WHERE blake3 IS NOT NULL").await,
+        1
+    );
+    e.remove("Keep/2026-06-03T08_00_00.625Z.json");
+    e.sync().await;
+    assert_eq!(e.count("keep_attachments").await, 0);
+}
+
+/// Two notes made in one millisecond share a row: the one not held is
+/// said.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_keep_notes_made_at_once_are_a_problem() {
+    let e = Export::new();
+    let note = std::fs::read(e.root.join("Keep/Engineering.json")).unwrap();
+    std::fs::write(e.root.join("Keep/Copy.json"), note).unwrap();
+    e.sync().await;
+    assert_eq!(e.skipped_parts().await, ["skipped:keep_notes"]);
+}
+
+/// Each folder of My Activity is a product a person ticks, so an export
+/// without one deletes nothing of it, while an entry gone from a page is
+/// deleted.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_activity_product_left_out_of_an_export_keeps_its_entries() {
+    let e = Export::new();
+    e.sync().await;
+    let entries = "export_records WHERE feed = 'my_activity'";
+    assert_eq!(e.count(entries).await, 5);
+    e.remove("My Activity/Search/MyActivity.html");
+    e.rewrite("My Activity/YouTube/MyActivity.html", drop_first_cell);
+    e.sync().await;
+    assert_eq!(e.count(entries).await, 4);
 }
 
 const VOICE_TEXT: &str = "Voice/Calls/Jean-Luc Picard - Text - 2364-03-01T09_00_00Z.html";
@@ -2134,10 +2198,14 @@ async fn a_voice_file_that_will_not_open_holds_deletions_back() {
     unlock(&locked);
     assert_eq!(s.removed, 0, "{s:?}");
     assert_eq!(e.count("voice_bills").await, bills);
-    let keys = e.keys().await;
+    let keys = e.skipped_parts().await;
     assert_eq!(
         keys,
-        ["files:Voice/Bills.html", "listing:removed_records"],
+        [
+            "files:Voice/Bills.html",
+            "listing:removed_records",
+            "skipped:other_files"
+        ],
         "{keys:?}"
     );
 
@@ -2167,14 +2235,296 @@ async fn a_maps_photo_sidecar_that_will_not_open_keeps_its_row() {
     unlock(&locked);
     assert_eq!(s.removed, 0, "{s:?}");
     assert_eq!(e.count("maps_photos").await, 1);
-    let keys = e.keys().await;
-    assert!(
-        matches!(&keys[..], [only] if only.starts_with("skipped:maps_photos:")),
-        "{keys:?}"
+    assert_eq!(
+        e.skipped_parts().await,
+        ["skipped:maps_photos", "skipped:other_files"]
     );
 
     e.sync().await;
     assert_eq!(e.keys().await, Vec::<String>::new());
+}
+
+// ── What no row holds is kept whole ──────────────────────────────────
+
+/// The fixture's files whose every value is in a row. A reader that stops
+/// keeping a value takes its file off this list, and the file is kept
+/// whole instead.
+const HELD_IN_ROWS: &[&str] = &[
+    "Google Chat/Groups/DM EMPTYdm01/group_info.json",
+    "Google Chat/Groups/DM EMPTYdm01/messages.json",
+    "Google Chat/Groups/DM TNG-BRIDGE/group_info.json",
+    "Google Chat/Groups/DM TNG-BRIDGE/messages.json",
+    "Google Chat/Groups/Space AAAATenFwd/group_info.json",
+    "Google Chat/Groups/Space AAAATenFwd/messages.json",
+    "Google Chat/Users/User 1234567890/user_info.json",
+    "Google Meet/ConferenceHistory/conference_history_records.csv",
+    "Google Play Store/Installs.json",
+    "Google Play Store/Library.json",
+    "Google Play Store/Purchase History.json",
+    "Keep/2026-06-03T08_00_00.625Z.json",
+    "Keep/Away team.json",
+    "Keep/Engineering.json",
+    "Maps (your places)/Reviews.json",
+    "Maps/Photos and videos/2026-06-04-tenfwd.jpg.json",
+    "My Activity/Drive/MyActivity.html",
+    "My Activity/Gemini Apps/MyActivity.html",
+    "My Activity/Search/MyActivity.html",
+    "My Activity/YouTube/MyActivity.html",
+    "NotebookLM/Warp theory/Discovered Sources/Discovered Sources - 1.json",
+    "NotebookLM/Warp theory/Sources/Cochrane, Z. - Continuum distortion propulsion.pdf metadata.json",
+    "NotebookLM/Warp theory/Warp theory metadata.json",
+    "Saved/Away team favourites.csv",
+    "Saved/Shore leave.csv",
+    "Tasks/Tasks.json",
+    "YouTube and YouTube Music/history/watch-history.html",
+    "YouTube and YouTube Music/subscriptions/subscriptions.csv",
+];
+
+impl Export {
+    fn files(&self) -> BTreeSet<String> {
+        fn walk(dir: &Path, root: &Path, out: &mut BTreeSet<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, root, out);
+                } else {
+                    let rel = path.strip_prefix(root).unwrap();
+                    out.insert(rel.to_str().unwrap().to_string());
+                }
+            }
+        }
+        let mut out = BTreeSet::new();
+        walk(&self.root, &self.root, &mut out);
+        out
+    }
+
+    /// Each file kept whole, with its bytes out of the blob store.
+    async fn whole(&self) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let db = RawDb::open(&self.db_path).await.unwrap();
+        let rows: Vec<(String, String)> =
+            test_sql!("SELECT name, blake3 FROM export_files ORDER BY name")
+                .query_as()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        let mut out = std::collections::BTreeMap::new();
+        for (name, blake3) in rows {
+            let object = db.cas().get(&blake3).await.unwrap();
+            out.insert(name, object.expect("its bytes are stored").bytes);
+        }
+        db.close().await;
+        out
+    }
+
+    fn write(&self, rel: &str, bytes: &[u8]) {
+        let path = self.root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+}
+
+/// The export can be deleted once read: each of its files is in the store,
+/// byte for byte, unless every value in it is in a row.
+#[tokio::test(flavor = "multi_thread")]
+async fn every_file_is_in_rows_or_kept_whole() {
+    let e = Export::new();
+    let left_out = [
+        "Drive/plans.docx",
+        "Google Photos/Risa/horizon.jpg",
+        "Mail/All mail Including Spam and Trash.mbox",
+        "YouTube and YouTube Music/videos/away-mission.mp4",
+    ];
+    for rel in left_out {
+        e.write(rel, b"large");
+    }
+    e.write("Mail/User Settings/Filters.json", b"{\"filters\": []}");
+    let s = e.sync().await;
+    assert_eq!(s.feeds_failed, 0, "{s:?}");
+
+    let whole = e.whole().await;
+    assert_eq!(s.other_files, whole.len(), "{s:?}");
+    for (rel, bytes) in &whole {
+        assert!(
+            *bytes == std::fs::read(e.root.join(rel)).unwrap(),
+            "{rel} is kept as other bytes"
+        );
+    }
+    let in_neither: Vec<String> = e
+        .files()
+        .into_iter()
+        .filter(|rel| !whole.contains_key(rel))
+        .collect();
+    let mut expected: Vec<&str> = HELD_IN_ROWS.iter().chain(&left_out).copied().collect();
+    expected.sort();
+    assert_eq!(in_neither, expected);
+
+    let again = e.sync().await;
+    assert_eq!((again.other_files, again.other_files_removed), (0, 0));
+}
+
+/// A page's entry keeps the page's own HTML, so a reader that changes can
+/// read it again with the export gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_entry_of_a_page_keeps_its_html() {
+    let e = Export::new();
+    e.sync().await;
+    let db = RawDb::open(&e.db_path).await.unwrap();
+    for (table, page) in [
+        ("youtube_watch_history", WATCH_HISTORY),
+        ("gemini_activity", GEMINI),
+    ] {
+        let page = std::fs::read_to_string(e.root.join(page)).unwrap();
+        for row in db.load_payloads(table).await.unwrap() {
+            let html = row["html"].as_str().unwrap();
+            assert!(html.starts_with("<div class=\"outer-cell"), "{html}");
+            assert!(html.ends_with("</div>") && page.contains(html), "{html}");
+        }
+    }
+    db.close().await;
+}
+
+/// An entry its reader cannot store is in no row, so its file is kept, and
+/// is let go once every entry is in one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_with_an_entry_passed_over_is_kept_until_none_is() {
+    let e = Export::new();
+    let original = std::fs::read_to_string(e.root.join(REVIEWS)).unwrap();
+    e.sync().await;
+    assert!(!e.whole().await.contains_key(REVIEWS));
+
+    e.rewrite(REVIEWS, |json| json.replacen("\"date\"", "\"day\"", 1));
+    e.sync().await;
+    assert!(e.whole().await.contains_key(REVIEWS));
+
+    e.rewrite(REVIEWS, |_| original);
+    let s = e.sync().await;
+    assert!(!e.whole().await.contains_key(REVIEWS));
+    assert_eq!(s.other_files_removed, 0, "it is not gone: {s:?}");
+}
+
+/// Two notes made in one millisecond share a row, so the one that lost it
+/// is in none.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_note_another_took_the_row_of_is_kept_whole() {
+    let e = Export::new();
+    let note = std::fs::read_to_string(e.root.join("Keep/Engineering.json")).unwrap();
+    e.write(
+        "Keep/Engineering(1).json",
+        note.replace("title", "name").as_bytes(),
+    );
+    e.sync().await;
+    let whole = e.whole().await;
+    let kept: Vec<&String> = whole
+        .keys()
+        .filter(|rel| rel.starts_with("Keep/Engineering"))
+        .collect();
+    assert_eq!(kept.len(), 1, "one of the two: {kept:?}");
+}
+
+/// With a feed off its files are kept whole, and its rows take over from
+/// them when it is turned on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_feed_that_is_off_has_its_files_kept_whole() {
+    let e = Export::new();
+    e.sync_with(SyncFlags {
+        tasks: false,
+        ..SyncFlags::all()
+    })
+    .await;
+    assert!(e.whole().await.contains_key("Tasks/Tasks.json"));
+    e.sync().await;
+    assert!(!e.whole().await.contains_key("Tasks/Tasks.json"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_whole_file_goes_with_its_product_still_there() {
+    let e = Export::new();
+    e.sync().await;
+    e.remove("Keep/Labels.txt");
+    e.set_aside("Calendar");
+    let s = e.sync().await;
+    assert_eq!(s.other_files_removed, 1, "{s:?}");
+    let whole = e.whole().await;
+    assert!(!whole.contains_key("Keep/Labels.txt"));
+    assert!(
+        whole.contains_key("Calendar/Bridge duty.ics"),
+        "a product the export was asked without is not emptied"
+    );
+}
+
+/// A person deletes the export once it is read. Nothing it held may go
+/// with it, and the sync says so rather than fail.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_that_is_deleted_deletes_nothing() {
+    let e = Export::new();
+    e.sync().await;
+    let (ids, whole) = (e.ids().await, e.whole().await);
+
+    std::fs::remove_dir_all(&e.root).unwrap();
+    for recreate in [false, true] {
+        if recreate {
+            std::fs::create_dir(&e.root).unwrap();
+            std::fs::write(e.root.join(".DS_Store"), "x").unwrap();
+        }
+        let s = e.sync().await;
+        assert_eq!(
+            (s.removed, s.other_files_removed, s.feeds_failed),
+            (0, 0, 0)
+        );
+        assert_eq!(e.ids().await, ids);
+        assert_eq!(e.whole().await, whole);
+        let said = e.problems().await;
+        assert!(
+            said.contains(&(
+                "listing:export".to_string(),
+                "warning".to_string(),
+                "not_found".to_string()
+            )),
+            "{said:?}"
+        );
+    }
+}
+
+/// A folder that never held an export is a mistake in the config.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_export_never_read_and_not_there_is_an_error() {
+    let e = Export::new();
+    let db = RawDb::open(&e.db_path).await.unwrap();
+    let read = ingest::fetch(FetchOptions {
+        input_path: e.root.join("no such folder"),
+        ..opts(e.work.path(), &db, SyncFlags::all()).await
+    })
+    .await;
+    db.close().await;
+    assert!(read.is_err(), "{read:?}");
+}
+
+/// A store an earlier build synced has entries with no HTML and no word of
+/// which files its rows hold, and only a read of each file can say.
+#[tokio::test(flavor = "multi_thread")]
+async fn rung_9_reads_the_files_again_for_what_their_rows_hold() {
+    let e = Export::new();
+    e.sync().await;
+    let whole = e.whole().await;
+    for sql in [
+        test_sql!("UPDATE youtube_watch_history SET payload = json_remove(payload, '$.html')"),
+        test_sql!("DELETE FROM ingested_files WHERE scope = 'google_takeout/held_in_rows'"),
+        test_sql!("UPDATE _datalib_meta SET value = '8' WHERE key = 'schema_version'"),
+    ] {
+        e.exec(sql).await;
+    }
+    e.sync().await;
+    assert_eq!(e.schema_version().await, "9");
+    let db = RawDb::open(&e.db_path).await.unwrap();
+    let without: i64 =
+        test_sql!("SELECT count(*) FROM youtube_watch_history WHERE payload ->> '$.html' IS NULL")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    db.close().await;
+    assert_eq!(without, 0);
+    assert_eq!(e.whole().await, whole, "no file is now held twice");
 }
 
 // ── An export left zipped ───────────────────────────────────────────
@@ -2390,9 +2740,9 @@ async fn rung_6_keys_attachments_by_owner_and_maps_media_by_file() {
             ),
             (
                 test_sql!(
-                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                    "INSERT INTO problems (problem_uuid, source_id, severity, \
                      reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
-                     VALUES ('p1', 'gt', 'ingest', 'warning', 'skipped', 'not_found', 'record', \
+                     VALUES ('p1', 'gt', 'warning', 'not_found', 'entity', \
                      'chat_attachments:G/M1#bridge.png', 'bridge.png', '2026', '2026')"
                 ),
                 vec![],

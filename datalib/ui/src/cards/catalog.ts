@@ -35,18 +35,17 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     icon: "sources",
     gallery: "sourcesView()",
   },
+  packagesView: {
+    title: "Packages",
+    description: "The programs this library runs besides Datalib's own: add, update, remove.",
+    icon: "sources",
+  },
   searchView: {
     title: "Search",
     description:
       "Find anything in your library by its words or its meaning. Read results in place, or see them as a table with every column.",
     icon: "search",
     gallery: "searchView()",
-  },
-  // Not in the gallery: it needs the url of the table to show.
-  gridView: {
-    title: "Grid",
-    description: "A table over the problems, which page, sort and group the way the search does.",
-    icon: "table",
   },
   umapView: {
     title: "Embedding map",

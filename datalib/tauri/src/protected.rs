@@ -68,6 +68,23 @@ pub fn temp_dir(root: &Path) -> PathBuf {
     root.join("system").join("tmp")
 }
 
+/// Make the temp folder and write a file in it. A library on an attached
+/// volume can stat fine and still refuse every open, so only a write
+/// shows that the server will be let in.
+pub fn reach(root: &Path) -> std::io::Result<()> {
+    let dir = temp_dir(root);
+    std::fs::create_dir_all(&dir)?;
+    let probe = dir.join(".datalib-reach");
+    std::fs::write(&probe, b"")?;
+    std::fs::remove_file(&probe)
+}
+
+/// macOS refuses a path it guards with `EPERM`. A file's own permissions
+/// refuse with `EACCES`.
+pub fn refused_by_macos(e: &std::io::Error) -> bool {
+    e.raw_os_error() == Some(1)
+}
+
 /// Where the web view keeps its disk cache. The server tells it to store
 /// nothing from a protected library, but an earlier build's responses can
 /// still be here, outside the folder. Only a cache: nothing is lost.
@@ -108,6 +125,38 @@ fn keychain_item(library: &Path) -> OsString {
     name
 }
 
+/// The `PATH` the server gets once there is a protected folder: the
+/// system's folders, which only an administrator can write. Not the login
+/// shell's, which would run the person's dotfiles as a child of the app,
+/// and whose Homebrew and nvm folders any program can write.
+pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// Whether the server gets `name` from the app's own environment once
+/// there is a protected folder. The app's children can read that folder,
+/// and any program can launch the app with an environment of its choosing
+/// (`open --env`, `launchctl setenv`), so only variables that say how to
+/// write text and where the clock is pass. Left out on purpose: `DATALIB_*`
+/// and `LATCHKEY_*`, which choose programs and switch the network hold off;
+/// the CA and proxy variables, which would let a program read the traffic;
+/// `MODAL_*`, which names the server embeddings go to; `NODE_OPTIONS` and
+/// `DYLD_*`, which load code; and a source's own secret variables, which a
+/// protected library's steps no longer see.
+pub fn server_inherits(name: &str) -> bool {
+    const NAMED: &[&str] = &[
+        "USER",
+        "LOGNAME",
+        "TMPDIR",
+        "TZ",
+        "LANG",
+        "LANGUAGE",
+        "__CF_USER_TEXT_ENCODING",
+        "RUST_LOG",
+        "RUST_BACKTRACE",
+        "RUST_LIB_BACKTRACE",
+    ];
+    NAMED.contains(&name) || name.starts_with("LC_")
+}
+
 pub const SECURITY_TOOL: &str = "/usr/bin/security";
 
 /// What `SECURITY_TOOL` is run with to remove a deleted library's item.
@@ -131,6 +180,57 @@ pub fn keychain_item_is_gone(exit_code: Option<i32>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reaching_a_library_leaves_its_temp_folder_empty() {
+        let root = tempfile::tempdir().unwrap();
+        reach(root.path()).unwrap();
+        let left: Vec<_> = std::fs::read_dir(temp_dir(root.path())).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// A folder whose own permissions refuse is not the dialog's doing, and
+    /// must keep its own error rather than advice to relaunch.
+    #[test]
+    fn only_eperm_is_macos_refusing() {
+        assert!(refused_by_macos(&std::io::Error::from_raw_os_error(1)));
+        assert!(!refused_by_macos(&std::io::Error::from_raw_os_error(13)));
+        assert!(!refused_by_macos(&std::io::Error::other("no code")));
+    }
+
+    /// A program that launches the app chooses its environment, so none of
+    /// the variables that pick a program, load code or route traffic may
+    /// reach the server once there is a protected folder.
+    #[test]
+    fn the_server_inherits_only_how_to_write_text_and_the_clock() {
+        for kept in [
+            "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "USER", "RUST_LOG",
+        ] {
+            assert!(server_inherits(kept), "{kept}");
+        }
+        for refused in [
+            "PATH",
+            "HOME",
+            "SHELL",
+            "DATALIB_HTTP_BIN",
+            "DATALIB_BINARY_DIR",
+            "DATALIB_STEP_SANDBOX",
+            "DATALIB_CHILD_ENV",
+            "LATCHKEY_DIRECTORY",
+            "NODE_OPTIONS",
+            "NODE_EXTRA_CA_CERTS",
+            "SSL_CERT_FILE",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "MODAL_SERVER_URL",
+            "DYLD_INSERT_LIBRARIES",
+            "PLAYWRIGHT_BROWSERS_PATH",
+            "WHATSAPP_BACKUP_DECRYPTION_KEY",
+            "lang",
+        ] {
+            assert!(!server_inherits(refused), "{refused}");
+        }
+    }
 
     /// 10 is what macOS reports to a program built against a very old SDK,
     /// whatever it really is; that reads as unguarded, the safe way round.

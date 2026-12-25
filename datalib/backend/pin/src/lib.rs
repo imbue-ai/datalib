@@ -190,7 +190,7 @@ fn acquire_timeout_from(set: Option<&str>) -> Duration {
 /// not synced has none and the reader must not be what makes it. One
 /// connection, never recycled: doltlite's session state is per
 /// connection. The acquire timeout is [`acquire_timeout`].
-pub async fn open_reader(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
+pub async fn open_reader_on_main(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
     let opts = datalib_sqlite_open::file(db_path)
         .read_only(true)
         .create_if_missing(false);
@@ -358,7 +358,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let db = td.path().join("t.doltlite_db");
         let Some(_w) = seeded(&db).await else { return };
-        let r = open_reader(&db).await.unwrap();
+        let r = open_reader_on_main(&db).await.unwrap();
         test_sql!("ATTACH ':memory:' AS probe")
             .query()
             .execute(&r)
@@ -399,7 +399,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let db = td.path().join("t.doltlite_db");
         let Some(w) = seeded(&db).await else { return };
-        let r = open_reader(&db).await.unwrap();
+        let r = open_reader_on_main(&db).await.unwrap();
         let first = head(&r).await.unwrap().unwrap();
         assert_eq!(count_at(&r, &first).await.unwrap(), 1);
 
@@ -431,7 +431,7 @@ mod tests {
         if commit(&w).await.is_none() && head(&w).await.unwrap().is_none() {
             return;
         }
-        let r = open_reader(&db).await.unwrap();
+        let r = open_reader_on_main(&db).await.unwrap();
         let born = head(&r)
             .await
             .unwrap()
@@ -504,7 +504,46 @@ mod tests {
     async fn a_reader_does_not_create_the_file() {
         let td = tempfile::tempdir().unwrap();
         let db = td.path().join("absent.doltlite_db");
-        assert!(open_reader(&db).await.is_err());
+        assert!(open_reader_on_main(&db).await.is_err());
         assert!(!db.exists());
+    }
+
+    /// A commit read of a store that is missing, empty or not a doltlite
+    /// file fails and leaves the directory as it was. Doltlite takes such a
+    /// path as a plain file name, so an open that may create one would
+    /// leave a stray `<store>@<hash>` beside it (#1494).
+    #[tokio::test]
+    async fn a_commit_read_of_a_store_that_is_not_there_leaves_no_file() {
+        let td = tempfile::tempdir().unwrap();
+        let db = td.path().join("t.doltlite_db");
+        let Some(w) = seeded(&db).await else { return };
+        let pin = head(&w).await.unwrap().unwrap();
+        w.close().await;
+        let kept = td.path().join("kept");
+        std::fs::rename(&db, &kept).unwrap();
+        let listing = || {
+            let mut names: Vec<_> = std::fs::read_dir(td.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        for (state, bytes) in [
+            ("missing", None),
+            ("empty", Some(&b""[..])),
+            ("not a store", Some(&b"x"[..])),
+        ] {
+            if let Some(bytes) = bytes {
+                std::fs::write(&db, bytes).unwrap();
+            }
+            let before = listing();
+            assert!(
+                open_at(&db, &pin).await.is_err(),
+                "{state}: the open succeeded"
+            );
+            assert_eq!(listing(), before, "{state}: the open left a file behind");
+            let _ = std::fs::remove_file(&db);
+        }
     }
 }

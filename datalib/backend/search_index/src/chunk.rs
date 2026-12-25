@@ -300,7 +300,7 @@ fn break_in(text: &str, lo: usize, hi: usize) -> usize {
         .unwrap_or(hi)
 }
 
-fn floor_boundary(s: &str, i: usize) -> usize {
+pub(crate) fn floor_boundary(s: &str, i: usize) -> usize {
     let mut i = i.min(s.len());
     while !s.is_char_boundary(i) {
         i -= 1;
@@ -365,6 +365,7 @@ mod tests {
         let lead = "Will Riker — Tue 3 Mar 2026 14:05".to_string();
         let body = "The away team reports all clear. ".repeat(300);
         let sections = vec![crate::IndexSection {
+            order_key: String::new(),
             parts: Vec::new(),
             uuid: Some("m1".into()),
             text: format!("{lead}\n\n{body}\n\n"),
@@ -394,12 +395,14 @@ mod tests {
         let lead = "Will Riker — Tue 3 Mar 2026 14:05".to_string();
         let sections = vec![
             crate::IndexSection {
+                order_key: String::new(),
                 parts: Vec::new(),
                 uuid: None,
                 text: format!("{head}\n\n"),
                 lead: None,
             },
             crate::IndexSection {
+                order_key: String::new(),
                 parts: Vec::new(),
                 uuid: Some("m1".into()),
                 text: format!(
@@ -447,6 +450,7 @@ mod tests {
         let head = "Source: github\nRepository: ncc-1701/engineering";
         let body = "Recalibrate the warp coils before the next run.\n\n".repeat(200);
         let sections = vec![crate::IndexSection {
+            order_key: String::new(),
             parts: Vec::new(),
             uuid: None,
             text: format!("{head}\n\n{body}"),
@@ -476,12 +480,14 @@ mod tests {
         let table = "| Table | `ingest/entities.doltlite_db#crew` | 1701 rows |\n".repeat(120);
         let sections = vec![
             crate::IndexSection {
+                order_key: String::new(),
                 parts: Vec::new(),
                 uuid: None,
                 text: String::new(),
                 lead: None,
             },
             crate::IndexSection {
+                order_key: String::new(),
                 parts: vec![head.len() + 2],
                 uuid: None,
                 text: format!("{head}\n\nenterprise — storage\n\n{table}"),
@@ -541,6 +547,7 @@ mod tests {
     fn dense_text_is_cut_by_its_tokens_not_its_bytes() {
         let dense = "x1f/".repeat(1000);
         let sections = [crate::IndexSection {
+            order_key: String::new(),
             parts: Vec::new(),
             uuid: None,
             text: dense.clone(),

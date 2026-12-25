@@ -8,42 +8,43 @@ use datalib_lightroom_previews::{Level, Render};
 use datalib_photo_pictures::OnDisk;
 
 use super::*;
+use crate::modal_fake::FakeModal;
+use crate::picture_files::{exif_of, webp_file};
 
 const GROUP: &str = "lr";
 
-/// A stand-in for the embedder: each picture's vector is its length and
-/// turn, and a WebP is not decoded. Says what it was handed.
+/// A stand-in for the embedder: each picture's vector is the first bytes of
+/// its hash, as `fake_embed_pictures.mjs` answers. Says what it was handed.
 #[derive(Clone, Default)]
 struct Fake {
-    calls: Arc<Mutex<Vec<Handed>>>,
+    calls: Arc<Mutex<Vec<ModelPicture>>>,
 }
 
-/// A picture's bytes and turn, as the embedder was handed them.
-type Handed = (Vec<u8>, u16);
-
 impl EmbedImage for Fake {
-    fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
-        self.calls
-            .lock()
-            .unwrap()
-            .push((bytes.to_vec(), orientation));
-        if bytes.starts_with(b"RIFF") {
-            return Ok(Image::NotDecoded {
-                why: "a WebP".into(),
-            });
-        }
-        Ok(Image::Embedded {
-            vector: vec![bytes.len() as f32, f32::from(orientation), 1.0],
-            tokens: 285,
-        })
+    fn embed_picture(&mut self, picture: &ModelPicture) -> Result<Vec<f32>> {
+        self.calls.lock().unwrap().push(picture.clone());
+        let hash = blake3::Hash::from_hex(picture.hash()).unwrap();
+        Ok(hash.as_bytes()[..3].iter().map(|b| f32::from(*b)).collect())
     }
 }
 
 impl Fake {
-    fn taken(&self) -> Vec<Handed> {
+    fn taken(&self) -> Vec<ModelPicture> {
         std::mem::take(&mut *self.calls.lock().unwrap())
     }
 }
+
+/// What the model is handed of a file, turned by `orientation`.
+fn shown(file: &[u8], orientation: u16) -> ModelPicture {
+    ModelPicture::of(file, orientation, datalib_runtime::models::IMAGE_TOKENS).unwrap()
+}
+
+/// One of several pictures that differ, with no EXIF.
+fn plain(n: u32) -> Vec<u8> {
+    webp_file(200 + 50 * n, 200, None)
+}
+
+const NOT_AN_IMAGE: &str = "the bytes are not an image llama.cpp decodes (JPEG, PNG, GIF, BMP)";
 
 fn file_uuid(n: u8) -> String {
     format!("{n:08X}-0000-4000-8000-000000000000")
@@ -89,8 +90,8 @@ impl Catalog {
         Catalog { lrcat, pool }
     }
 
-    /// Image `n`'s current render `edit`, at 320 and 1,512 pixels, each
-    /// size's bytes `content` and its edge.
+    /// Image `n`'s current render `edit`: `content` as its size of 1,512
+    /// pixels, and a file that is no picture as its size of 320.
     async fn render(&self, n: u8, edit: u8, orientation: &str, content: &[u8]) {
         let (uuid, digest) = (file_uuid(n), digest(n, edit));
         test_sql!("DELETE FROM ImageCacheEntry WHERE imageId = ?")
@@ -124,8 +125,7 @@ impl Catalog {
                 .execute(&self.pool)
                 .await
                 .unwrap();
-            let mut bytes = content.to_vec();
-            bytes.extend(format!("@{edge}").as_bytes());
+            let bytes = if edge == 1512 { content } else { b"small" };
             std::fs::write(dir.join(format!("{uuid}-{digest}_{edge}")), bytes).unwrap();
         }
     }
@@ -237,12 +237,10 @@ async fn each_photo_is_embedded_once_per_render() {
     let root = tempfile::tempdir().unwrap();
     let here = tempfile::tempdir().unwrap();
     let catalog = Catalog::new(here.path()).await;
-    catalog.render(1, 0, "AB", b"\xFF\xD8\xFF upright").await;
-    catalog
-        .render(2, 0, "BC", b"\xFF\xD8\xFF on its side")
-        .await;
-    catalog.render(4, 0, "AB", b"RIFF....WEBP").await;
-    catalog.render(6, 0, "AB", b"\xFF\xD8\xFF upright").await;
+    catalog.render(1, 0, "AB", &plain(1)).await;
+    catalog.render(2, 0, "BC", &plain(2)).await;
+    catalog.render(4, 0, "AB", b"no picture").await;
+    catalog.render(6, 0, "AB", &plain(1)).await;
     let gone = here.path().join("on a drive not plugged in.lrcat");
     let mut photos: Vec<NormalizedPhoto> = [1, 2, 3, 4, 6].map(|n| photo(n, &catalog.lrcat)).into();
     photos.push(photo(5, &gone));
@@ -250,19 +248,7 @@ async fn each_photo_is_embedded_once_per_render() {
     let fake = Fake::default();
 
     let done = run(root.path(), &fake).await;
-    let calls = fake.taken();
-    let handed: Vec<(String, u16)> = calls
-        .iter()
-        .map(|(b, o)| (String::from_utf8_lossy(b).into_owned(), *o))
-        .collect();
-    assert_eq!(
-        handed,
-        [
-            ("\u{FFFD}\u{FFFD}\u{FFFD} upright@1512".to_string(), 1),
-            ("\u{FFFD}\u{FFFD}\u{FFFD} on its side@1512".to_string(), 6),
-            ("RIFF....WEBP@1512".to_string(), 1),
-        ]
-    );
+    assert_eq!(fake.taken(), [shown(&plain(1), 1), shown(&plain(2), 6)]);
     assert_eq!(
         (
             done.pictures,
@@ -284,13 +270,13 @@ async fn each_photo_is_embedded_once_per_render() {
     );
     assert!(held[&own("photo-2")].embedded.is_ok());
     assert_eq!(held[&own("photo-3")].render, NO_PICTURE);
-    assert_eq!(held[&own("photo-4")].embedded, Err("a WebP".into()));
+    assert_eq!(held[&own("photo-4")].embedded, Err(NOT_AN_IMAGE.into()));
 
     let again = run(root.path(), &fake).await;
     assert!(fake.taken().is_empty(), "nothing changed, nothing read");
     assert_eq!((again.embedded, again.not_embedded), (0, 0));
 
-    catalog.render(2, 1, "BC", b"\xFF\xD8\xFF edited").await;
+    catalog.render(2, 1, "BC", &plain(3)).await;
     index(
         root.path(),
         &photos
@@ -300,9 +286,7 @@ async fn each_photo_is_embedded_once_per_render() {
     )
     .await;
     let edited = run(root.path(), &fake).await;
-    let calls = fake.taken();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].1, 6);
+    assert_eq!(fake.taken(), [shown(&plain(3), 6)]);
     assert_eq!((edited.embedded, edited.gone), (1, 1));
     assert!(!filed(root.path()).await.contains_key(&own("photo-1")));
 }
@@ -311,29 +295,9 @@ fn own(node: &str) -> PictureKey {
     (node.to_string(), OWN_PICTURE.to_string())
 }
 
-/// A JPEG whose EXIF says to turn it by `orientation`, padded to `len`
-/// bytes with a comment.
-fn turned_jpeg(orientation: u16, side: u16) -> Vec<u8> {
-    jpeg(orientation, side, side)
-}
-
-/// The header of a JPEG `width` by `height`, turned by `orientation`.
-fn jpeg(orientation: u16, width: u16, height: u16) -> Vec<u8> {
-    let mut tiff = b"MM\0\x2a\0\0\0\x08\0\x01".to_vec();
-    tiff.extend([0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01]);
-    tiff.extend(orientation.to_be_bytes());
-    tiff.extend([0, 0, 0, 0, 0, 0]);
-    let mut app1 = b"Exif\0\0".to_vec();
-    app1.extend(tiff);
-    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
-    out.extend(u16::try_from(app1.len() + 2).unwrap().to_be_bytes());
-    out.extend(app1);
-    out.extend([0xFF, 0xC0, 0x00, 0x11, 0x08]);
-    out.extend(height.to_be_bytes());
-    out.extend(width.to_be_bytes());
-    out.extend([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
-    out.extend([0xFF, 0xD9]);
-    out
+/// A square picture whose EXIF says to turn it by `orientation`.
+fn turned(orientation: u16, side: u32) -> Vec<u8> {
+    webp_file(side, side, Some(orientation))
 }
 
 /// The grid index holding `carried`: (document, row, blake3) rows of the
@@ -390,9 +354,9 @@ async fn an_image_a_message_carries_is_read_from_its_blob_store() {
     )
     .await
     .unwrap();
-    let sideways = turned_jpeg(6, 480);
-    let upright = turned_jpeg(1, ICON_SIDE as u16 + 1);
-    let icon = turned_jpeg(1, ICON_SIDE as u16);
+    let sideways = turned(6, 480);
+    let upright = turned(1, ICON_SIDE as u32 + 1);
+    let icon = turned(1, ICON_SIDE as u32);
     let mut hashes = Vec::new();
     for bytes in [&sideways, &upright, &icon] {
         hashes.push(cas.put(bytes, Some("image/jpeg")).await.unwrap());
@@ -415,11 +379,7 @@ async fn an_image_a_message_carries_is_read_from_its_blob_store() {
     let fake = Fake::default();
 
     let done = run(root.path(), &fake).await;
-    let mut handed = fake.taken();
-    handed.sort();
-    let mut want = vec![(sideways.clone(), 6), (upright.clone(), 1)];
-    want.sort();
-    assert_eq!(handed, want);
+    assert_eq!(fake.taken(), [shown(&sideways, 6), shown(&upright, 1)]);
     assert_eq!(
         (
             done.pictures,
@@ -471,7 +431,7 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// An email with `image` as an attached JPEG.
+/// An email with `image` as an attachment.
 fn email_with(image: &[u8]) -> Vec<u8> {
     format!(
         "From: Riker <riker@enterprise.test>\r\n\
@@ -483,8 +443,8 @@ fn email_with(image: &[u8]) -> Vec<u8> {
          \r\n\
          From the surface.\r\n\
          --B\r\n\
-         Content-Type: image/jpeg; name=\"surface.jpg\"\r\n\
-         Content-Disposition: attachment; filename=\"surface.jpg\"\r\n\
+         Content-Type: image/webp; name=\"surface.webp\"\r\n\
+         Content-Disposition: attachment; filename=\"surface.webp\"\r\n\
          Content-Transfer-Encoding: base64\r\n\
          \r\n\
          {}\r\n\
@@ -507,9 +467,9 @@ async fn an_image_an_email_carries_is_read_from_its_message() {
     )
     .await
     .unwrap();
-    let jpeg = turned_jpeg(6, 480);
+    let file = turned(6, 480);
     let eml = cas
-        .put(&email_with(&jpeg), Some("message/rfc822"))
+        .put(&email_with(&file), Some("message/rfc822"))
         .await
         .unwrap();
     test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES ('email_blobs', 'M1', ?)")
@@ -519,7 +479,7 @@ async fn an_image_an_email_carries_is_read_from_its_message() {
         .await
         .unwrap();
     cas.close().await;
-    let part = blake3::hash(&jpeg).to_hex().to_string();
+    let part = blake3::hash(&file).to_hex().to_string();
     carry_parts(
         root.path(),
         step,
@@ -532,7 +492,7 @@ async fn an_image_an_email_carries_is_read_from_its_message() {
     let fake = Fake::default();
 
     let done = run(root.path(), &fake).await;
-    assert_eq!(fake.taken(), [(jpeg, 6)]);
+    assert_eq!(fake.taken(), [shown(&file, 6)]);
     assert_eq!((done.embedded, done.not_embedded), (1, 1));
     let held = filed(root.path()).await;
     let key = |row: &str| (row.to_string(), part.clone());
@@ -559,9 +519,9 @@ async fn an_image_in_a_message_stored_as_text_is_read_once_it_is_typed_as_one() 
     let cas = datalib_etl::blob_cas::BlobCas::open(&cas_path)
         .await
         .unwrap();
-    let jpeg = turned_jpeg(6, 480);
+    let file = turned(6, 480);
     let eml = cas
-        .put(&email_with(&jpeg), Some("text/plain; charset=utf-8"))
+        .put(&email_with(&file), Some("text/plain; charset=utf-8"))
         .await
         .unwrap();
     test_sql!("INSERT INTO refs (edge, ref, blake3) VALUES ('email_blobs', 'M1', ?)")
@@ -571,7 +531,7 @@ async fn an_image_in_a_message_stored_as_text_is_read_once_it_is_typed_as_one() 
         .await
         .unwrap();
     cas.close().await;
-    let part = blake3::hash(&jpeg).to_hex().to_string();
+    let part = blake3::hash(&file).to_hex().to_string();
     carry_parts(
         root.path(),
         step,
@@ -600,7 +560,7 @@ async fn an_image_in_a_message_stored_as_text_is_read_once_it_is_typed_as_one() 
     assert_eq!(cas.retype(&[eml], "message/rfc822").await.unwrap(), 1);
     cas.close().await;
     let again = run(root.path(), &fake).await;
-    assert_eq!(fake.taken(), [(jpeg, 6)]);
+    assert_eq!(fake.taken(), [shown(&file, 6)]);
     assert_eq!((again.embedded, again.not_embedded), (1, 0));
     assert!(filed(root.path()).await[&key].embedded.is_ok());
 }
@@ -862,9 +822,9 @@ fn a_run_reads_only_what_changed_and_drops_what_went() {
     );
 }
 
-/// Guards the size floor and the EXIF turn: a blob's bytes are handed
-/// the model turned as they say, and the same bytes turned another way
-/// are another picture.
+/// Guards the size floor, the EXIF turn and the formats: a blob's picture is
+/// handed the model turned as its bytes say, and one that does not decode is
+/// filed under what this build decodes.
 #[test]
 fn a_blob_is_read_by_its_size_and_turn() {
     let row = Kept {
@@ -872,9 +832,10 @@ fn a_blob_is_read_by_its_size_and_turn() {
         blake3: "ab".into(),
         part_of: None,
     };
-    let read = |bytes: Vec<u8>| blob_read("blob:ab".into(), &row, InStore::Bytes(bytes));
+    let blob_read = |kept: &Kept, found| decoded(blob_found("blob:ab".into(), kept, found));
+    let read = |bytes: Vec<u8>| blob_read(&row, InStore::Bytes(bytes));
     assert_eq!(
-        blob_read("blob:ab".into(), &row, InStore::Nothing),
+        blob_read(&row, InStore::Nothing),
         Read::Unread {
             why: "chat/ingest's blob store holds no bytes under ab".into(),
             render: NO_PICTURE.into(),
@@ -887,7 +848,7 @@ fn a_blob_is_read_by_its_size_and_turn() {
         }),
         ..row.clone()
     };
-    let why = |found| match blob_read("blob:ab".into(), &part, found) {
+    let why = |found| match blob_read(&part, found) {
         Read::Unread { why, render } if render == NO_PICTURE => why,
         other => panic!("{other:?} is not filed as no picture"),
     };
@@ -906,31 +867,35 @@ fn a_blob_is_read_by_its_size_and_turn() {
         "chat/ingest's blob store holds email_blobs/M1 as text/plain; charset=utf-8, \
          not message/rfc822, so no part of it is read"
     );
-    assert_eq!(read(turned_jpeg(1, ICON_SIDE as u16)), Read::TooSmall);
-    for not_an_icon in [
-        jpeg(1, ICON_SIDE as u16 + 1, 1),
-        jpeg(1, 1, ICON_SIDE as u16 + 1),
-        b"no header says its size".to_vec(),
-    ] {
-        assert!(matches!(read(not_an_icon), Read::Bytes(_)));
+    assert_eq!(read(turned(1, ICON_SIDE as u32)), Read::TooSmall);
+    for not_an_icon in [(ICON_SIDE as u32 + 1, 1), (1, ICON_SIDE as u32 + 1)] {
+        let file = webp_file(not_an_icon.0, not_an_icon.1, None);
+        assert!(matches!(read(file), Read::Pixels(_)), "{not_an_icon:?}");
     }
-    let at_floor = turned_jpeg(1, ICON_SIDE as u16 + 1);
-    let Read::Bytes(upright) = read(at_floor.clone()) else {
-        panic!("a blob at the floor is read");
-    };
     assert_eq!(
-        (upright.render.as_str(), upright.orientation, upright.bytes),
-        ("blob:ab", 1, at_floor)
+        read(b"no header says its size".to_vec()),
+        Read::Unread {
+            why: NOT_AN_IMAGE.into(),
+            render: format!("blob:ab decoders:{DECODES}"),
+        }
     );
-    let Read::Bytes(sideways) = read(turned_jpeg(6, ICON_SIDE as u16 + 1)) else {
-        panic!("a turned blob is read");
-    };
-    assert_eq!(sideways.orientation, 6);
-    assert_ne!(
-        picture_hash(&sideways.bytes, 6),
-        picture_hash(&sideways.bytes, 1)
+    let side = ICON_SIDE as u32 + 1;
+    assert_eq!(
+        read(turned(1, side)),
+        pixels("blob:ab", shown(&turned(1, side), 1))
     );
-    assert_eq!(sideways.hash, picture_hash(&sideways.bytes, 6));
+    assert_eq!(
+        read(turned(6, side)),
+        pixels("blob:ab", shown(&turned(1, side), 6))
+    );
+}
+
+fn pixels(render: &str, picture: ModelPicture) -> Read {
+    Read::Pixels(Pixels {
+        render: render.into(),
+        hash: picture.hash(),
+        picture,
+    })
 }
 
 /// A preview Lightroom names that is not on disk is filed under its
@@ -945,7 +910,7 @@ fn a_preview_not_on_disk_is_filed_under_its_render() {
         },
     };
     assert_eq!(
-        drawn_read("lightroom:x".into(), &preview, Ok(None)),
+        decoded(drawn_found("lightroom:x".into(), &preview, Ok(None))),
         Read::Unread {
             why: "the preview Lightroom names, 1512 px across, is not on disk".into(),
             render: "lightroom:x".into(),
@@ -957,7 +922,9 @@ fn a_preview_not_on_disk_is_filed_under_its_render() {
 /// cannot be read is filed as no picture, so the next run reads it again.
 #[test]
 fn a_drawn_picture_is_read_turned_or_looked_for_again() {
-    let jpeg = turned_jpeg(6, 600);
+    let file = turned(6, 600);
+    let drawn_read =
+        |words: &str, drawn, bytes| decoded(drawn_found(words.to_string(), drawn, bytes));
     let photos = Drawn::ApplePhotos {
         file: OnDisk {
             path: PathBuf::from("/P/1/A1_1_105_c.jpeg"),
@@ -967,8 +934,8 @@ fn a_drawn_picture_is_read_turned_or_looked_for_again() {
         as_shown: true,
     };
     assert_eq!(
-        drawn_read("apple_photos:x".into(), &photos, Ok(Some(jpeg.clone()))),
-        Read::Bytes(Bytes::new("apple_photos:x".into(), jpeg.clone(), 6))
+        drawn_read("apple_photos:x", &photos, Ok(Some(file.clone()))),
+        pixels("apple_photos:x", shown(&file, 6))
     );
     let preview = Drawn::Lightroom {
         render: render_of(&[1512], Some("DA")),
@@ -978,13 +945,12 @@ fn a_drawn_picture_is_read_turned_or_looked_for_again() {
         },
     };
     assert_eq!(
-        drawn_read("lightroom:x".into(), &preview, Ok(Some(jpeg.clone()))),
-        Read::Bytes(Bytes::new("lightroom:x".into(), jpeg, 8)),
+        drawn_read("lightroom:x", &preview, Ok(Some(file.clone()))),
+        pixels("lightroom:x", shown(&file, 8)),
         "Lightroom's turn, not the bytes' own"
     );
     let unreadable = Err(anyhow::anyhow!("read /P/1/A1_1_105_c.jpeg: denied"));
-    let Read::Unread { why, render } = drawn_read("apple_photos:x".into(), &photos, unreadable)
-    else {
+    let Read::Unread { why, render } = drawn_read("apple_photos:x", &photos, unreadable) else {
         panic!("a file that cannot be read is not read");
     };
     assert_eq!(
@@ -998,26 +964,26 @@ fn a_drawn_picture_is_read_turned_or_looked_for_again() {
 #[test]
 fn exif_says_the_turn_or_the_picture_is_upright() {
     let cases: [(Vec<u8>, u16); 4] = [
-        (turned_jpeg(6, 200), 6),
-        (turned_jpeg(8, 200), 8),
-        (turned_jpeg(9, 200), 1),
-        (b"\xFF\xD8\xFF no EXIF".to_vec(), 1),
+        (turned(6, 200), 6),
+        (turned(8, 200), 8),
+        (turned(9, 200), 1),
+        (plain(1), 1),
     ];
     for (bytes, want) in cases {
         assert_eq!(exif_orientation(&bytes), want);
     }
 }
 
-fn bytes(render: &str, hash: &str) -> Read {
-    Read::Bytes(Bytes {
+/// A picture read that is filed under `hash`, whatever its pixels.
+fn read_as(render: &str, hash: &str) -> Read {
+    Read::Pixels(Pixels {
         render: render.into(),
-        bytes: hash.as_bytes().to_vec(),
-        orientation: 1,
+        picture: shown(&plain(1), 1),
         hash: hash.into(),
     })
 }
 
-/// Guards handing the model each picture once: the same bytes in two
+/// Guards handing the model each picture once: the same pixels in two
 /// messages of one batch are handed it once, and a vector the cache
 /// holds is not handed it at all.
 #[test]
@@ -1033,10 +999,10 @@ fn a_batch_hands_the_model_each_missing_picture_once() {
                 render: NO_PICTURE.into(),
             },
         ),
-        (&m3, bytes("blob:held", "held")),
-        (&m4, bytes("blob:new", "new")),
-        (&m5, bytes("blob:new", "new")),
-        (&m6, bytes("blob:other", "other")),
+        (&m3, read_as("blob:held", "held")),
+        (&m4, read_as("blob:new", "new")),
+        (&m5, read_as("blob:new", "new")),
+        (&m6, read_as("blob:other", "other")),
     ];
     let missing: HashSet<String> = ["new", "other"].map(String::from).into();
 
@@ -1072,22 +1038,17 @@ fn a_batch_hands_the_model_each_missing_picture_once() {
     );
 }
 
-/// Guards the count a run reports and the filing of a picture the model
-/// could not decode, and leaves one it was never handed owed.
+/// Guards the count a run reports, and leaves a picture the model was never
+/// handed owed.
 #[test]
 fn what_the_model_made_files_each_picture_under_its_hash() {
-    let [m1, m2, m3, m4] = ["m1", "m2", "m3", "m4"].map(|m| carried(m, &format!("of-{m}")));
+    let [m1, m2, m3] = ["m1", "m2", "m3"].map(|m| carried(m, &format!("of-{m}")));
     let awaiting = [
         (&m1, "blob:a".to_string(), "a".to_string()),
         (&m2, "blob:a".to_string(), "a".to_string()),
-        (&m3, "blob:webp".to_string(), "webp".to_string()),
-        (&m4, "blob:never".to_string(), "never".to_string()),
+        (&m3, "blob:never".to_string(), "never".to_string()),
     ];
-    let made: HashMap<String, Result<Vec<f32>, String>> = [
-        ("a".to_string(), Ok(vec![1.0])),
-        ("webp".to_string(), Err("a WebP".to_string())),
-    ]
-    .into();
+    let made: HashMap<String, Vec<f32>> = [("a".to_string(), vec![1.0])].into();
 
     let (filings, tally) = settle(&awaiting, &made);
     let filed: Vec<(&str, &str, Result<String, String>)> = filings
@@ -1099,11 +1060,6 @@ fn what_the_model_made_files_each_picture_under_its_hash() {
         [
             ("m1", "blob:a", Ok("a".to_string())),
             ("m2", "blob:a", Ok("a".to_string())),
-            (
-                "m3",
-                &*format!("blob:webp decoders:{DECODES}"),
-                Err("a WebP".to_string())
-            ),
         ]
     );
     assert_eq!(
@@ -1111,8 +1067,7 @@ fn what_the_model_made_files_each_picture_under_its_hash() {
         Tally {
             embedded: 1,
             already_held: 1,
-            not_embedded: 1,
-            too_small: 0,
+            ..Tally::default()
         }
     );
 }
@@ -1172,4 +1127,262 @@ fn each_picture_not_embedded_is_its_own_problem() {
             ),
         ]
     );
+}
+
+/// A chat whose messages carry `pictures`, in order, one each.
+async fn chat(root: &Path, pictures: &[Vec<u8>]) {
+    let step = "chat/ingest";
+    std::fs::create_dir_all(root.join(step)).unwrap();
+    let cas =
+        datalib_etl::blob_cas::BlobCas::open(&root.join(step).join(datalib_blob_store::BLOBS_DB))
+            .await
+            .unwrap();
+    let mut carried = Vec::new();
+    for (i, bytes) in pictures.iter().enumerate() {
+        let blake3 = cas.put(bytes, None).await.unwrap();
+        carried.push((format!("m{i}"), blake3));
+    }
+    cas.close().await;
+    let rows: Vec<(&str, &str, &str)> = carried
+        .iter()
+        .map(|(message, blake3)| ("bridge", message.as_str(), blake3.as_str()))
+        .collect();
+    carry(root, step, &rows).await;
+}
+
+async fn run_on(root: &Path, fake: &Fake, on_modal: Modal) -> Result<Done> {
+    let fake = fake.clone();
+    embed_or_send(
+        root,
+        GROUP,
+        move || Ok(fake),
+        Some(on_modal),
+        &Progress::noop(),
+        &StopFlag::new(),
+    )
+    .await
+}
+
+fn counts(d: &Done) -> [usize; 5] {
+    [
+        d.pictures,
+        d.embedded,
+        d.already_held,
+        d.not_embedded,
+        d.too_small,
+    ]
+}
+
+/// Over the threshold every picture goes to Modal, and what is filed and
+/// counted is what a run here files and counts: one carried by two
+/// messages is sent once, turned as its EXIF says; one that does not decode
+/// is filed with why and not sent; nor is an icon. The next run owes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_on_modal_files_what_a_run_here_files() {
+    let pictures = [
+        turned(6, 480),
+        turned(1, 300),
+        turned(6, 480),
+        b"no picture".to_vec(),
+        turned(1, ICON_SIDE as u32),
+    ];
+    let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    chat(here.path(), &pictures).await;
+    chat(there.path(), &pictures).await;
+    let local = run(here.path(), &Fake::default()).await;
+
+    let modal = FakeModal::of(What::Pictures);
+    let model = Fake::default();
+    let done = run_on(there.path(), &model, modal.modal(2, true, &[]))
+        .await
+        .unwrap();
+    assert!(model.taken().is_empty(), "nothing was embedded here");
+    assert_eq!(counts(&done), counts(&local));
+    assert_eq!(counts(&done), [5, 2, 1, 1, 1]);
+    assert_eq!(
+        done.read, 5,
+        "each picture read once, none again to send it"
+    );
+    assert_eq!(filed(there.path()).await, filed(here.path()).await);
+    let hashes = [(0, 6), (1, 1)].map(|(i, turn)| shown(&pictures[i], turn).hash());
+    for hash in &hashes {
+        let mut vectors = Vec::new();
+        for root in [here.path(), there.path()] {
+            let cache = InferenceCache::open(&layout::inference_cache_db(root))
+                .await
+                .unwrap();
+            vectors.push(
+                cache
+                    .get(
+                        &datalib_search_index::image_key(),
+                        std::slice::from_ref(hash),
+                    )
+                    .await
+                    .unwrap(),
+            );
+            cache.close().await;
+        }
+        assert_eq!(vectors[0].len(), 1, "{hash}");
+        assert_eq!(vectors[0], vectors[1], "{hash}");
+    }
+    let sent: u64 = modal
+        .sandboxes()
+        .iter()
+        .map(|s| s["lines"].as_u64().unwrap())
+        .sum();
+    assert_eq!(sent, 2, "each picture once, and no icon");
+
+    let made = modal.sandboxes().len();
+    let again = run_on(there.path(), &model, modal.modal(0, true, &[]))
+        .await
+        .unwrap();
+    assert_eq!(again.embedded, 0);
+    assert_eq!(modal.sandboxes().len(), made, "nothing owed, nothing sent");
+}
+
+/// Icons are never filed, so every run lists them all again: counted as
+/// owed, a chat of a thousand custom emoji would go to Modal every sync
+/// for the two pictures posted since.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_threshold_counts_what_is_owed_not_what_is_read() {
+    let root = tempfile::tempdir().unwrap();
+    let icon = |n: u32| turned(1, n);
+    let pictures = [icon(16), icon(32), icon(64), turned(1, 300), turned(1, 400)];
+    chat(root.path(), &pictures).await;
+    let modal = FakeModal::of(What::Pictures);
+    let model = Fake::default();
+    let done = run_on(root.path(), &model, modal.modal(3, true, &[]))
+        .await
+        .unwrap();
+    assert_eq!(counts(&done), [5, 2, 0, 0, 3]);
+    assert_eq!(
+        done.read, 5,
+        "each picture read once, none again to embed it here"
+    );
+    assert_eq!(model.taken().len(), 2);
+    assert!(modal.sandboxes().is_empty());
+}
+
+/// The same picture in two files that share no byte, one stored on its side
+/// and turned back by its EXIF, is embedded once and filed under one hash.
+/// A run that finds only the second owes the model nothing.
+#[tokio::test]
+async fn pixels_already_embedded_are_not_embedded_again() {
+    let root = tempfile::tempdir().unwrap();
+    let file = plain(1);
+    let rgb = match datalib_image_decode::decode(&file) {
+        datalib_image_decode::Decoded::Pixels(rgb, _) => rgb,
+        other => panic!("{other:?}"),
+    };
+    let (pixels, width, height) =
+        datalib_embedder::turn_rgb(&rgb.pixels, rgb.width, rgb.height, 3).unwrap();
+    let mut on_its_side = Vec::new();
+    let mut encoder = image_webp::WebPEncoder::new(&mut on_its_side);
+    encoder.set_exif_metadata(exif_of(3));
+    encoder
+        .encode(&pixels, width, height, image_webp::ColorType::Rgb8)
+        .unwrap();
+    assert_ne!(file, on_its_side);
+
+    let fake = Fake::default();
+    chat(root.path(), std::slice::from_ref(&file)).await;
+    assert_eq!(counts(&run(root.path(), &fake).await), [1, 1, 0, 0, 0]);
+    let vector_at = shown(&file, 1).hash();
+    chat(root.path(), &[on_its_side]).await;
+    let again = run(root.path(), &fake).await;
+    assert_eq!(counts(&again), [1, 0, 1, 0, 0]);
+    assert_eq!(fake.taken().len(), 1);
+    let held: Vec<_> = filed(root.path()).await.into_values().collect();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].embedded, Ok(vector_at));
+}
+
+/// A Sandbox is Linux, which decodes no HEIC, so a mac once kept them all
+/// to itself. The mac decodes one and sends its pixels like any other's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_heic_is_decoded_here_and_its_pixels_are_sent() {
+    let heic = std::fs::read(
+        runfiles::Runfiles::create()
+            .unwrap()
+            .rlocation("_main/datalib/backend/image_decode/testdata/warp_core.heic")
+            .unwrap(),
+    )
+    .unwrap();
+    let root = tempfile::tempdir().unwrap();
+    chat(root.path(), &[heic, plain(1)]).await;
+    let modal = FakeModal::of(What::Pictures);
+    let model = Fake::default();
+    let done = run_on(root.path(), &model, modal.modal(1, true, &[]))
+        .await
+        .unwrap();
+    let sent: u64 = modal
+        .sandboxes()
+        .iter()
+        .map(|s| s["lines"].as_u64().unwrap())
+        .sum();
+    assert!(model.taken().is_empty(), "nothing was embedded here");
+    if cfg!(target_os = "macos") {
+        assert_eq!((counts(&done), sent), ([2, 2, 0, 0, 0], 2));
+    } else {
+        assert_eq!((counts(&done), sent), ([2, 1, 0, 1, 0], 1));
+    }
+}
+
+/// The last release's image, which a build between releases runs, may lack
+/// `embed-pictures` or hold another model. Either ends the run with what to
+/// do about it, without trying every slice twice, and files nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_that_cannot_embed_pictures_ends_the_run() {
+    let pictures: Vec<Vec<u8>> = (0..12).map(plain).collect();
+    for (env, says) in [
+        (
+            ("FAKE_MODAL_REFUSE", "1"),
+            "does not run `datalib-step embed-pictures`",
+        ),
+        (("FAKE_EMBED_MODEL", "another@1"), "embedded with another@1"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        chat(root.path(), &pictures).await;
+        let modal = FakeModal::of(What::Pictures);
+        let err = run_on(
+            root.path(),
+            &Fake::default(),
+            modal.modal_with(1, true, &[env], 1),
+        )
+        .await
+        .unwrap_err();
+        let err = format!("{err:#}");
+        for want in [says, modal::IMAGE_ENV, What::Pictures.param()] {
+            assert!(err.contains(want), "{want}: {err}");
+        }
+        assert!(filed(root.path()).await.is_empty(), "{says}");
+        assert!(modal.sandboxes().len() < 6, "{says}: not every slice ran");
+    }
+}
+
+/// The slices share the machine's uplink, and a Sandbox is billed while it
+/// waits for its own: none is asked for until one may be sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandbox_is_asked_for_only_when_its_slice_can_be_sent() {
+    let root = tempfile::tempdir().unwrap();
+    let pictures: Vec<Vec<u8>> = (0..12).map(plain).collect();
+    chat(root.path(), &pictures).await;
+    let modal = FakeModal::of(What::Pictures);
+    let mut on_modal = modal.modal_with(1, true, &[], 6);
+    let driver = on_modal.driver;
+    on_modal.driver = Box::new(move || {
+        let mut driver = driver()?;
+        driver.options.uploads = 1;
+        Ok(driver)
+    });
+    let done = run_on(root.path(), &Fake::default(), on_modal)
+        .await
+        .unwrap();
+    assert_eq!(done.embedded, 12);
+    let unsent: Vec<u64> = modal
+        .sandboxes()
+        .iter()
+        .map(|s| s["unsent"].as_u64().unwrap())
+        .collect();
+    assert_eq!(unsent, [1; 6], "no Sandbox waited beside another");
 }

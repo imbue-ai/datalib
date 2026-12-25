@@ -90,22 +90,6 @@ export function unquoteValue(v: string): string {
   return inner.replace(/\\(["\\])/g, "$1");
 }
 
-/// The words of `query` that are not `key:value` filters, in order: what
-/// a search ranks as free text. The grammar itself is the backend's; this
-/// only times a search, never decides one.
-export function plainWords(query: string): string {
-  return (query.match(WORD) ?? []).filter((w) => !FILTER.test(w)).join(" ");
-}
-
-/// How long to wait after a keystroke before searching. A change to the
-/// free text is a ranked search when `ranked`: up to seconds long, and its
-/// embedding is finished even once the page has moved on. So it waits
-/// for a real pause; a filter is a quick read and keeps up.
-export function searchDelay(before: string, after: string, ranked: boolean): number {
-  const words = plainWords(after);
-  return ranked && words !== "" && words !== plainWords(before) ? 600 : 150;
-}
-
 /// Whether two queries ask the same: a space typed before the next word
 /// asks nothing new.
 export function sameSearch(a: string, b: string): boolean {

@@ -58,6 +58,11 @@ pub struct ForgeProfile {
     pub hosts: &'static Hosts,
     pub attachments: &'static str,
     pub remote_media: &'static str,
+    /// The id of a part of the document Datalib composes (its
+    /// description, a list, a thread of inline comments), from the
+    /// change request's own `id` and what the part is (the provider's
+    /// `ids::part`).
+    pub part_id: fn(&str, i64, &[&str]) -> datalib_id::Identity,
     pub render_version: u32,
 }
 
@@ -91,6 +96,24 @@ pub struct ChangeRequest {
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
     pub merged_at: Option<String>,
+}
+
+impl ChangeRequest {
+    /// What people call it: `enterprise/warp-core#1701`, `!` on GitLab.
+    pub(crate) fn reference(&self, profile: &ForgeProfile) -> String {
+        format!("{}{}{}", self.container, profile.number_sigil, self.number)
+    }
+
+    /// The same without the owner or group: `warp-core#1701`.
+    pub(crate) fn short_reference(&self, profile: &ForgeProfile) -> String {
+        let full = self.reference(profile);
+        full.rsplit('/').next().unwrap_or(&full).to_string()
+    }
+
+    /// Its name wherever one is shown: its title, then which one it is.
+    pub(crate) fn name(&self, profile: &ForgeProfile) -> String {
+        format!("{} ({})", self.title, self.short_reference(profile))
+    }
 }
 
 /// A repository or a project: the place its change requests are in.
@@ -319,13 +342,14 @@ pub fn render_all(
     progress.set_length(Some(parsed.change_requests.len() as u64));
     for cr in &parsed.change_requests {
         let comments = by_parent.remove(cr.row_id.as_str()).unwrap_or_default();
-        let sections = markdown::render(profile, cr, &comments, blob_step);
-        let mut problems: Vec<ProblemRow> = Vec::new();
         let tree = tree::of(profile, cr, stanza);
-        let rows = datalib_nodes::rows_for(profile, cr, &comments, stanza, &tree, &mut problems);
+        let (sections, parts) =
+            markdown::render(profile, cr, &comments, blob_step, stanza, &tree.inside);
+        let mut problems: Vec<ProblemRow> = Vec::new();
+        let rows =
+            datalib_nodes::rows_for(profile, cr, &comments, stanza, &tree, &parts, &mut problems);
         on_doc_complete(RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: cr.uuid.clone(),
             source_id: stanza.to_string(),
             render_unit_key: Some(cr.row_id.clone()),
@@ -492,6 +516,7 @@ mod tests {
             hosts: &markdown::tests::HOSTS,
             attachments: "test_attachments",
             remote_media: "test_remote_media",
+            part_id: markdown::tests::test_part_id,
             render_version: 1,
         };
         let cr = ChangeRequest {
@@ -550,30 +575,51 @@ mod tests {
         .unwrap();
         let doc = &docs[0];
         let own = doc.own_node().unwrap();
+        assert_eq!(own.name.as_deref(), Some("Realign the nacelles (warp#7)"));
         assert_eq!(
             (own.uuid.as_str(), own.parent_uuid.as_deref(), own.is_place),
             ("pr", Some("repo"), false)
         );
-        type At<'a> = (&'a str, Option<&'a str>, Option<&'a str>, Option<&'a str>);
+        // A part is named by what it is called; a comment by its uuid.
+        let called = |uuid: &str| {
+            doc.rows
+                .iter()
+                .find(|r| r.uuid == uuid && r.kind.as_str() == "Part")
+                .and_then(|r| r.name.clone())
+                .unwrap_or_else(|| uuid.to_string())
+        };
+        type At<'a> = (String, Option<String>, Option<&'a str>, Option<&'a str>);
         let at: Vec<At<'_>> = doc
             .rows
             .iter()
             .map(|r| {
                 (
-                    r.uuid.as_str(),
-                    r.parent_uuid.as_deref(),
+                    called(&r.uuid),
+                    r.parent_uuid.as_deref().map(called),
                     r.document_uuid.as_deref(),
                     r.place_uuid.as_deref(),
                 )
             })
             .collect();
+        let row = |own: &str, parent: &str| {
+            (
+                own.to_string(),
+                Some(parent.to_string()),
+                Some("pr"),
+                Some("repo"),
+            )
+        };
         assert_eq!(
             at,
             vec![
-                ("pr", Some("repo"), Some("pr"), Some("repo")),
-                ("u1-issue", Some("pr"), Some("pr"), Some("repo")),
-                ("u1", Some("pr"), Some("pr"), Some("repo")),
-                ("u2", Some("pr"), Some("pr"), Some("repo")),
+                row("pr", "repo"),
+                row("Reviews", "pr"),
+                row("General discussion", "pr"),
+                row("Inline comments", "pr"),
+                row("f1.rs:1", "Inline comments"),
+                row("u1-issue", "General discussion"),
+                row("u1", "f1.rs:1"),
+                row("u2", "f1.rs:1"),
             ]
         );
         let edges: Vec<(i64, Option<&str>, Option<&str>)> = doc

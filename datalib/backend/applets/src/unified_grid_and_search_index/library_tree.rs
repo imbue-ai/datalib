@@ -2,8 +2,6 @@
 //! answers it, for a golden (`datalib-applet tree`): one node a line,
 //! indented by depth, and under each place what opening it shows, the
 //! threads, documents and photos `at:<place>` finds there, held or filed.
-//! A link of *Home* is drawn with what it names and not opened, as `ls -l`
-//! draws a symlink: a link to a folder holding it would open forever.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -29,7 +27,7 @@ pub enum Contents {
 
 pub async fn text(s: &Index, config: &Sources, contents: Contents) -> Result<String> {
     let mut out = String::new();
-    let top = level_of(s, config, Node::Top, true).await?;
+    let top = level_of(s, config, Node::Top).await?;
     walk(s, config, top, 0, contents, &mut out).await?;
     Ok(out)
 }
@@ -45,10 +43,10 @@ async fn walk(
     let indent = "  ".repeat(depth);
     for child in level {
         writeln!(out, "{indent}{}", line(&child))?;
-        let below = if child.has_children && child.target.is_none() {
+        let below = if child.has_children {
             let node = Node::parse(Some(&child.name))
                 .with_context(|| format!("{} names no node", child.name))?;
-            level_of(s, config, node, true).await?
+            level_of(s, config, node).await?
         } else {
             Vec::new()
         };
@@ -63,16 +61,14 @@ async fn walk(
 }
 
 /// `label  [kind]`, then what else the tree draws of it: that it is a
-/// document, how many things are filed under a label, what a link names.
+/// document, how many things are filed under a label.
 fn line(c: &Child) -> String {
-    let kind = match (&c.kind, c.home, &c.target) {
-        (_, true, Some(_)) => "link".to_string(),
-        (_, true, None) => "folder".to_string(),
-        (Some(k), _, _) => k.clone(),
-        (None, _, _) if c.source.is_some() => "data".to_string(),
-        (None, _, _) if c.group.is_some() => "group".to_string(),
-        (None, _, _) if c.step.is_some() => "step".to_string(),
-        (None, _, _) => match Name::parse(&c.name) {
+    let kind = match &c.kind {
+        Some(k) => k.clone(),
+        None if c.source.is_some() => "data".to_string(),
+        None if c.group.is_some() => "group".to_string(),
+        None if c.step.is_some() => "step".to_string(),
+        None => match Name::parse(&c.name) {
             Some(Name::Applet { .. }) => "applet",
             _ => "area",
         }
@@ -85,32 +81,21 @@ fn line(c: &Child) -> String {
     if let Some(n) = &c.description {
         let _ = write!(l, " · {n} filed");
     }
-    if let Some(t) = &c.target {
-        let _ = write!(l, " → {t}");
-    }
-    if c.gone {
-        l.push_str(" (gone)");
-    }
     l
 }
 
 /// The uuid of a place of a source's tree; `None` for anything else the
 /// tree draws (an area, a source's data, a group, a step, an applet, a
-/// person's label, a folder or link of *Home*).
+/// person's label).
 fn place_uuid(c: &Child) -> Option<String> {
-    let is_place = c.kind.is_some() && !c.annotation_label && !c.home;
+    let is_place = c.kind.is_some() && !c.annotation_label;
     match Name::parse(&c.name)? {
         Name::Node { id } if is_place => Some(id),
         _ => None,
     }
 }
 
-fn write_items(
-    out: &mut String,
-    indent: &str,
-    items: &BTreeSet<(String, String)>,
-    contents: Contents,
-) {
+fn write_items(out: &mut String, indent: &str, items: &[(String, String)], contents: Contents) {
     match contents {
         Contents::Named => {
             for (kind, name) in items {
@@ -131,12 +116,13 @@ fn write_items(
 
 /// What `at:<place>` finds, one item per thread, document or photo it
 /// belongs to, as `(kind, name)` in order; the place's own document and
-/// the places in it (`below`) are none.
+/// the places in it (`below`) are none. Two items may share a name: two
+/// reviews of one place are two items.
 async fn items_at(
     s: &Index,
     place: &str,
     below: &BTreeSet<String>,
-) -> Result<BTreeSet<(String, String)>> {
+) -> Result<Vec<(String, String)>> {
     let lookup = |e: RepoError| {
         e.into_anyhow()
             .context(format!("read what at:{place} finds"))
@@ -157,7 +143,7 @@ async fn items_at(
         .collect();
     let items = s.repo.rows_by_uuids(&conversations).await.map_err(lookup)?;
     let named: BTreeSet<String> = items.iter().map(|r| r.uuid.clone()).collect();
-    let mut out: BTreeSet<(String, String)> = items
+    let mut out: Vec<(String, String)> = items
         .into_iter()
         .map(|r| {
             let name = r
@@ -168,7 +154,8 @@ async fn items_at(
         })
         .collect();
     for missing in conversations.iter().filter(|c| !named.contains(*c)) {
-        out.insert(("(no row)".to_string(), missing.clone()));
+        out.push(("(no row)".to_string(), missing.clone()));
     }
+    out.sort();
     Ok(out)
 }

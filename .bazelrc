@@ -42,6 +42,14 @@ test --test_env=DATALIB_TEST_NETWORK=blocked
 # which refuses all but loopback (datalib/backend/step_sandbox).
 test:macos --test_env=DATALIB_OUTER_SANDBOX=1
 
+# Bazel gives every test a private TEST_TMPDIR, deleted with the test's
+# sandbox or before the test runs again, but sets no TMPDIR. So
+# `tempfile::tempdir()`, `mktemp` and Node's `tmpdir()` wrote to the
+# machine's temp folder, where a test that kept its folder left it for
+# good: 32 GB from one test on one laptop. This runs every test with
+# TMPDIR=$TEST_TMPDIR. docs/dev/testing.md §"A test's temporary files".
+test --run_under=//tools:test_tmpdir
+
 # Every bazel action inherits a fixed PATH, not the developer's host
 # PATH. Build and test actions resolve `perl`, `make`, etc. against
 # this PATH, so those tools must be installed somewhere here

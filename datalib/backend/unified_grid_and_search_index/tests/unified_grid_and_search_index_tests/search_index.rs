@@ -7,10 +7,9 @@ use std::sync::Arc;
 
 use datalib_runtime::layout;
 use datalib_search_index::chunk::{chunk_hash, four_bytes_a_token};
+use datalib_search_index::Kept;
 use datalib_search_index::{model_key, ChunkedDoc, Index, IndexDoc, IndexSection, InferenceCache};
 use datalib_sql::test_sql;
-use datalib_unified_grid_and_search_index::hits::mapping::Place;
-use datalib_unified_grid_and_search_index::hits::vectors::Kept;
 use datalib_unified_grid_and_search_index::search_index::HeldVectors;
 
 fn doc(source: &str, uuid: &str, messages: &[(&str, &str)]) -> IndexDoc {
@@ -20,9 +19,12 @@ fn doc(source: &str, uuid: &str, messages: &[(&str, &str)]) -> IndexDoc {
         key: datalib_search_index::IndexKey::drawn_now(format!("h-{uuid}")),
         title: uuid.into(),
         head: None,
+        context: String::new(),
         sections: messages
             .iter()
-            .map(|(m, text)| IndexSection {
+            .enumerate()
+            .map(|(i, (m, text))| IndexSection {
+                order_key: format!("{i:06}"),
                 parts: Vec::new(),
                 uuid: Some(m.to_string()),
                 text: format!("{text}\n"),
@@ -96,7 +98,7 @@ async fn the_nearest_documents_come_first_of_the_sources_asked() {
     let held = HeldVectors::default();
     let query = [2.0, 0.0, 0.0];
     let all = held
-        .nearest(root, &query, None, None, 10)
+        .nearest(root, &query, None, None, -1.0)
         .await
         .unwrap()
         .unwrap();
@@ -104,16 +106,14 @@ async fn the_nearest_documents_come_first_of_the_sources_asked() {
     let (_, top) = &all[0];
     assert!((top.score - 0.995).abs() < 0.001, "cosine: {}", top.score);
     assert_eq!(
-        top.place,
-        Some(Place::Item {
-            uuid: Some("n1".to_string())
-        }),
+        top.item.as_deref(),
+        Some("n1"),
         "a Meaning hit names the first item its chunk covers"
     );
 
     let mail = ["mail".to_string()];
     let only_mail = held
-        .nearest(root, &query, Some(&mail), None, 1)
+        .nearest(root, &query, Some(&mail), None, 0.5)
         .await
         .unwrap()
         .unwrap();
@@ -144,7 +144,7 @@ async fn a_chunk_covering_no_kept_message_does_not_rank_its_document() {
     };
     for (kept, found) in [(keep("m2"), 1), (keep("someone-else"), 0)] {
         let hits = held
-            .nearest(root, &query, None, Some(&kept), 10)
+            .nearest(root, &query, None, Some(&kept), -1.0)
             .await
             .unwrap()
             .unwrap();
@@ -166,14 +166,19 @@ async fn a_chunk_of_text_that_is_no_rows_is_its_documents_row() {
         key: datalib_search_index::IndexKey::drawn_now("h-page"),
         title: "page".into(),
         head: None,
+        context: String::new(),
         sections: [(None, "the warp core design"), (Some("c1"), "a comment")]
             .into_iter()
-            .map(|(uuid, text): (Option<&str>, &str)| IndexSection {
-                parts: Vec::new(),
-                uuid: uuid.map(str::to_string),
-                text: format!("{text}\n"),
-                lead: uuid.map(|u| format!("**{u}** wrote")),
-            })
+            .enumerate()
+            .map(
+                |(i, (uuid, text)): (usize, (Option<&str>, &str))| IndexSection {
+                    order_key: format!("{i:06}"),
+                    parts: Vec::new(),
+                    uuid: uuid.map(str::to_string),
+                    text: format!("{text}\n"),
+                    lead: uuid.map(|u| format!("**{u}** wrote")),
+                },
+            )
             .collect(),
     };
     let chunks = page.prompted(&four_bytes_a_token).unwrap();
@@ -194,7 +199,7 @@ async fn a_chunk_of_text_that_is_no_rows_is_its_documents_row() {
             Kept::Sections(rows.iter().map(|r| r.to_string()).collect()),
         )]);
         let hits = held
-            .nearest(root, &query, None, Some(&kept), 10)
+            .nearest(root, &query, None, Some(&kept), -1.0)
             .await
             .unwrap()
             .unwrap();
@@ -216,9 +221,11 @@ async fn a_filtered_meaning_search_ranks_by_the_kept_messages() {
         key: datalib_search_index::IndexKey::drawn_now("h-thread"),
         title: "thread".into(),
         head: None,
+        context: String::new(),
         sections: ["m1", "m2"]
             .into_iter()
             .map(|m| IndexSection {
+                order_key: m.into(),
                 parts: Vec::new(),
                 uuid: Some(m.to_string()),
                 text: format!("words of {m}\n"),
@@ -242,7 +249,7 @@ async fn a_filtered_meaning_search_ranks_by_the_kept_messages() {
         let held = &held;
         async move {
             let hits = held
-                .nearest(root, &query, None, kept.as_ref(), 10)
+                .nearest(root, &query, None, kept.as_ref(), -1.0)
                 .await
                 .unwrap()
                 .unwrap();
@@ -250,14 +257,8 @@ async fn a_filtered_meaning_search_ranks_by_the_kept_messages() {
             hits.into_iter().next().unwrap().1
         }
     };
-    let item = |m: &str| {
-        Some(Place::Item {
-            uuid: Some(m.to_string()),
-        })
-    };
-
     let whole = top(Some(HashMap::from([("thread".to_string(), Kept::Whole)]))).await;
-    assert_eq!(whole.place, item("m1"));
+    assert_eq!(whole.item.as_deref(), Some("m1"));
     assert!((whole.score - 1.0).abs() < 1e-3, "{}", whole.score);
 
     let second = top(Some(HashMap::from([(
@@ -265,7 +266,7 @@ async fn a_filtered_meaning_search_ranks_by_the_kept_messages() {
         Kept::Sections(HashSet::from(["m2".to_string()])),
     )])))
     .await;
-    assert_eq!(second.place, item("m2"));
+    assert_eq!(second.item.as_deref(), Some("m2"));
     assert!(second.score.abs() < 1e-3, "{}", second.score);
 }
 
@@ -284,7 +285,7 @@ async fn a_removed_document_is_no_longer_found() {
     )
     .await;
     let held = HeldVectors::default();
-    let ask = || held.nearest(root, &[1.0, 0.0, 0.0], None, None, 10);
+    let ask = || held.nearest(root, &[1.0, 0.0, 0.0], None, None, -1.0);
     assert_eq!(documents(&ask().await.unwrap().unwrap()), ["near", "far"]);
 
     let index = Index::open(&layout::grid_index_db(root)).await.unwrap();
@@ -299,7 +300,7 @@ async fn held_vectors_are_read_again_when_the_index_moves() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let held = HeldVectors::default();
-    let ask = || held.nearest(root, &[1.0, 0.0, 0.0], None, None, 10);
+    let ask = || held.nearest(root, &[1.0, 0.0, 0.0], None, None, -1.0);
     assert!(ask().await.unwrap().is_none());
     write(
         root,

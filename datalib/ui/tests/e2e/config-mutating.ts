@@ -21,8 +21,10 @@ export const CONFIG_MUTATING = [
   // Collects every store, then folds the render stores' history.
   "compact-library",
   // Links handles to contacts in the contacts app's store, on a root
-  // that has the app (`contactsRoot` in playwright.config.ts).
+  // that has the app (`peopleAppsRoot` in playwright.config.ts).
   "contacts",
-  // Mutes problem rows, in a store under the root's `datalib_curated/`.
+  // Mutes problems, in the Annotations app's store.
   "problem-mutes",
+  // Labels and rates results, in the Annotations app's store.
+  "bulk-select",
 ] as const;

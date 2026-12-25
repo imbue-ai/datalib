@@ -317,11 +317,12 @@ says `where the render's time went`, in `load_ms` (the store's answer),
 `write_ms`, with a `debug` line for each page.
 
 **The index step says which pass it is in.** After each source's
-keywords, `unified_grid_and_search_index` makes three passes over the
-whole search index: it removes the sources no longer searched, deletes
-the vectors no chunk names, and counts what search holds. Each is the
-step's status while it runs, and each ends with a line of its own with
-its `took_ms`, whether or not it changed anything.
+keywords, `unified_grid_and_search_index` makes two passes over the
+whole search index: it removes the sources no longer searched, then
+deletes the vectors no chunk names, once enough chunks have been
+discarded to be worth looking. Each is the step's status while it runs,
+and each ends with a line of its own with its `took_ms`, whether or not
+it changed anything.
 
 ## What is not a log line
 
@@ -332,8 +333,8 @@ its `took_ms`, whether or not it changed anything.
   A person sees it there; a `warn!` reaches nobody who is not reading
   the log, so do not write one beside a problem. The step logs what is
   new, once, at its end: one `problems_recorded` line per kind of
-  problem (stage, reason, rule, field) with its `count`, at its loudest
-  row's severity (`error`, `warn`, or `debug` for a finding), and never
+  problem (reason, rule, field) with its `count`, at its loudest
+  row's severity (`error` or `warn`), and never
   a row's `sample` or key, which hold the record's own contents. A row
   that says what it said last run is not news and says nothing in the
   log. A writer that stores a row it made, new or changed
@@ -404,12 +405,14 @@ GET /api/log?q=&limit=&after_seq=|before_seq=  lines, oldest first
 GET /api/log/{seq}                            one line, with its process row
 ```
 
-On `/api/log`, `q` is the whole of what is asked, in the search bar's
-grammar; any parameter but `q`, `limit`, `after_seq` and `before_seq`
-is refused. With no cursor the answer is the newest `limit` lines;
-`before_seq` pages back from the oldest one held, and `after_seq` is
-the tail cursor: remember the last `seq`, ask again on the live
-stream's `table_changed: log` frame.
+On `/api/runs`, a run an older build recorded has `"old": true`. On
+`/api/log`, `q` is the whole of what is asked, in the search bar's
+grammar (`process:http` is what the server itself said: its sync loop,
+the applets, requests that failed); any parameter but `q`, `limit`,
+`after_seq` and `before_seq` is refused. With no cursor the answer is
+the newest `limit` lines; `before_seq` pages back from the oldest one
+held, and `after_seq` is the tail cursor: remember the last `seq`, ask
+again on the live stream's `table_changed: log` frame.
 
 **From a shell**, since it is plain SQLite:
 
@@ -441,6 +444,7 @@ Where each question shows, one row per line to look for:
 | where a render's time went | `msg LIKE 'the render took%'` for any source, and `msg LIKE 'where the render%'` for Claude Code and Codex (above, "A render says where its time went") |
 | who a step reached | `target = 'http.outbound'` at `info`: per host, at the first request, each minute and in all |
 | where a download's time went | `event = 'http_request'` (`debug`), one line per request with its `url` (without the query), `status` and `duration_ms`. Summed per ten minutes, a sum close to the wall time means one request at a time. A Slack download also logs each batch of threads and of files with its `elapsed_ms` |
+| where a SQLite file's mirror spent its time (Lightroom, Apple Photos, Apple Messages, Beeper, WhatsApp) | `msg = "sqlite_mirror: where the mirror's time went"`, one per file mirrored: `snapshot_by` (`vacuum_into`, `file_copy`, `none`), `gc_ms`, `snapshot_ms`, `tables_ms` and the three `slowest_tables`; `msg = 'sqlite_mirror: copied a table'` (`debug`) for each table's `rows` and `elapsed_ms`. Lightroom adds `lightroom: unpacked the backup's catalog` and `lightroom: committed the mirror`, each with `elapsed_ms`; the backups folder's hashing is `file_changes_scan`'s lines |
 | how fast an embed ran | its last line, `the search index's embeddings are done`: its chunks and KB per second |
 | what rate limits cost | `msg LIKE 'HTTP 429%'`, with its `retry_after_ms` |
 | would the ETA have been right | `event = 'eta_shown'` (`debug`): what a running step's Manage row showed, once a minute. `invocation_metric_samples` for `queued` and `done_total` say why: a flat `queued` while `done_total` climbs never converges, and a jump in `done_total` is free work inflating the pace |

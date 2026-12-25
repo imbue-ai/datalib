@@ -6,6 +6,7 @@ use axum::http::{Request, StatusCode};
 use datalib_core::app_store::AppStore;
 use datalib_http::applets::AppletRegistry;
 use datalib_http::frontend::frontend_dir;
+use datalib_http::ReadOnly;
 use datalib_http::{router, ApiToken, AppState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -92,7 +93,13 @@ async fn app_for(root: &Path) -> axum::Router {
         api_token: ApiToken::from_value(TEST_TOKEN, root.as_path()),
         frame_ancestors: Default::default(),
         allowed_hosts: Default::default(),
-        applets: Arc::new(AppletRegistry::build(Vec::new(), (*root).clone(), None)),
+        read_only: Default::default(),
+        applets: Arc::new(AppletRegistry::build(
+            Vec::new(),
+            (*root).clone(),
+            None,
+            ReadOnly::Off,
+        )),
     })
 }
 
@@ -339,8 +346,8 @@ async fn put_rejects_names_that_are_not_identifiers() {
     }
 }
 
-/// Builtin view names need no reserving: a component called `gridView` is
-/// `comp.user.gridView`, which cannot shadow the builtin `gridView()`.
+/// Builtin view names need no reserving: a component called `searchView` is
+/// `comp.user.searchView`, which cannot shadow the builtin `searchView()`.
 #[tokio::test]
 async fn a_component_may_take_a_builtin_view_name() {
     let tmp = tempfile::tempdir().unwrap();
@@ -348,13 +355,13 @@ async fn a_component_may_take_a_builtin_view_name() {
     let (status, _) = json_req(
         &app,
         "PUT",
-        "/api/lib/gridView",
+        "/api/lib/searchView",
         serde_json::json!({ "source": "export default 1;", "title": "Mine" }),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     let entries = user_entries(&app).await;
-    assert_eq!(entries["gridView"]["title"], "Mine");
+    assert_eq!(entries["searchView"]["title"], "Mine");
 }
 
 #[tokio::test]

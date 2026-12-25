@@ -1,19 +1,17 @@
 <script setup lang="ts">
 // The app as a browser (views/browser.ts holds the rules). Tabs run along
 // the top, each a history of steps that Back and Forward walk. The sidebar
-// down the left holds a few fixed entries above the Library tree, where
-// Home's Favorites folder keeps what ☆ in the bar adds (views/favorites.ts). In a tab, the
-// list column (a place's contents, or a search) sits beside the view (the
-// card picked in the list or followed to), and a pane beside the view
-// holds a card opened with ⌥. Over the view, the breadcrumbs say where it
-// lives in the Library; a click beside them types an address. What is
-// open is kept in the library (`/api/ui/state/browser`), so it survives a
-// restart.
+// down the left holds the Library tree, where
+// Bookmarks keeps what ☆ adds (views/bookmarks.ts). A tab is
+// a row of panes, each a card under a header of its own (PaneHeader.vue);
+// the mark between two says whether the left one feeds the right one. What
+// is open is kept in the library (`/api/ui/state/browser`), so it survives
+// a restart.
 import {
   computed,
-  nextTick,
   onBeforeUnmount,
   onMounted,
+  reactive,
   ref,
   shallowRef,
   watch,
@@ -22,87 +20,66 @@ import {
 import { useRoute, useRouter } from "vue-router";
 import ShadowCard from "@/components/ShadowCard.vue";
 import CardIcon from "@/components/CardIcon.vue";
-import CardControls from "@/components/CardControls.vue";
-import {
-  fetchLibraryChildren,
-  fetchLibraryNode,
-  fetchLibraryPath,
-  fetchUiState,
-  healthSnapshot,
-  makeHomeFolder,
-  makeHomeLink,
-  putUiState,
-  removeHomeEntry,
-} from "@/api";
+import PaneHeader from "@/views/PaneHeader.vue";
+import { whereIs } from "@/views/whereIs";
+import { titleOfNode } from "@/cards/nodeChip";
+import { fetchUiState, putUiState } from "@/api";
 import { createBus } from "@/cards/bus";
 import { parseCardSource } from "@/cards/cardCall";
 import { chainHref } from "@/cards/chainHref";
 import { newCardId } from "@/cards/cardId";
 import { setCardHelp } from "@/cards/help";
-import { contactsSource, librarySource } from "@/cards/cardSources";
-import { HOME, knowTreeName, leadOf, treeNameOf, withinOf } from "@/cards/library";
-import { entries } from "@/cards/entities";
-import { onNodeChipsMoved, titleOfNode, treeChipCell } from "@/cards/nodeChip";
-import { treeChip, treeNode, type TreeChip } from "@/cards/library";
+import { librarySource } from "@/cards/cardSources";
+import { hasWords } from "@/cards/library";
+import { DASHBOARD, queryNow, viewIdOf, viewsOf } from "@/cards/nodeViews";
 import ChipMenu from "@/cards/ChipMenu.ce.vue";
-import {
-  chipElAt,
-  chipMenuOf,
-  chipOf,
-  runChipAction,
-  type Chip,
-  type ChipEntryId,
-  type MenuItem,
-} from "@/cards/chipActions";
 import { adoptStyles } from "@/cards/documentStyles";
 import "@/cards/chip.css";
-import { changed, subscribeLive } from "@/live";
-import { writeNode } from "@/uri";
-import { favoriteLink, favoritesFolder, FAVORITES_FOLDER } from "@/views/favorites";
 import { noteClick, takeHow } from "@/cards/openHow";
+import { asksToUndo, undoLast } from "@/undo";
 import { cardMeta } from "@/cards/catalog";
+import { loadViewOrder, VIEW_LOOKS } from "@/cards/viewOrder";
+import { loadSeriesNodes } from "@/cards/seriesNodes";
 import { displayTitle } from "@/cards/title";
 import { TOPIC_LIBRARY_REVEAL, type CardCtx, type HostCommands } from "@/cards/types";
-import { cardOfName } from "@/router/cardOfName";
 import { decodeColumns } from "@/router/columns";
-import { registerSurface, SEARCH_CARD, SOURCES_CARD } from "@/surface";
+import { registerSurface } from "@/surface";
 import { pushToast } from "@/toasts";
 import { isMainWindow } from "@/views/mainWindow";
 import {
   activeTab,
   cardsOf,
-  closeBeside,
+  closePane,
   closeTab,
+  expandPane,
+  focused,
+  focusPane,
   go,
-  isListSource,
+  isCollection,
   makeBrowser,
   makeCard,
   makeTab,
   open,
-  listOfPlace,
-  listOnceFound,
+  paneOf,
   parseBrowser,
-  readAddress,
-  partOf,
   reopenTab,
+  resizePanes,
   select,
-  setList,
-  setListShown,
   shownCard,
   step,
+  switchView,
   tabOf,
+  toggleFeed,
   updateCard,
-  trailOf,
   type Browser,
-  crumbPane,
-  type Crumb,
   type Card,
   type From,
   type How,
+  type Pane,
   type Tab,
 } from "@/views/browser";
 
-// The crumbs draw chips and their menu outside every card.
+// The panes' headers draw chips and their menu outside every card.
 adoptStyles(ChipMenu);
 
 const route = useRoute();
@@ -120,15 +97,6 @@ const SESSION_KEY = "datalib-browser";
 // How long the browser sits unchanged before it is written: a resize drag
 // or a burst of card state is one write, not dozens.
 const SAVE_DELAY_MS = 400;
-const DASHBOARD = "dashboardView()";
-
-/// The sidebar's fixed entries, above the tree.
-const ENTRIES: { source: string; name: string }[] = [
-  { source: DASHBOARD, name: "Dashboard" },
-  { source: SEARCH_CARD, name: "Search" },
-  { source: SOURCES_CARD, name: "Manage" },
-  { source: contactsSource(), name: "Contacts" },
-];
 
 function freshTab(source = DASHBOARD): Tab {
   return makeTab(newCardId(), makeCard(newCardId(), source));
@@ -145,7 +113,8 @@ function set(next: Browser) {
 }
 
 const tab = computed(() => activeTab(b.value));
-const now = computed(() => step(tab.value));
+const panes = computed(() => step(tab.value).panes);
+const inUse = computed(() => focused(tab.value).id);
 const cards = computed(() => cardsOf(b.value));
 
 // ---- keeping it ----
@@ -240,7 +209,17 @@ watch(
 let unmounted = false;
 async function start() {
   keeps = (await isMainWindow()) && storedItem(() => localStorage, UNSAVED_KEY) !== "1";
-  const read = await readKept();
+  // Not waited for: until it answers, no node has a Time series view.
+  loadSeriesNodes().catch((e: unknown) => {
+    console.warn("could not read which nodes have time series", e);
+  });
+  const [read] = await Promise.all([
+    readKept(),
+    loadViewOrder().catch((e: unknown) => {
+      console.warn("could not read the order of the views", e);
+      pushToast("Could not read the order you keep views in; using the usual one.");
+    }),
+  ]);
   if (unmounted) return;
   const kept = parseBrowser(read, b.value.tree);
   if (kept.browser) set(kept.browser);
@@ -262,8 +241,11 @@ void start();
 // ---- the cards ----
 
 const ctxCache = new Map<string, CardCtx>();
+// By card id (`HostCommands.keepSelection`).
+const selections = new Map<string, ReadonlySet<string>>();
 watch(cards, (live) => {
   for (const id of [...ctxCache.keys()]) if (!live.has(id)) ctxCache.delete(id);
+  for (const id of [...selections.keys()]) if (!live.has(id)) selections.delete(id);
 });
 
 function ctxFor(card: Card): CardCtx {
@@ -272,6 +254,12 @@ function ctxFor(card: Card): CardCtx {
   const cardId = card.id;
   const host: HostCommands = {
     open: (source) => openFrom(cardId, source),
+    feeds: () => {
+      const at = tabOf(b.value, cardId);
+      return at !== undefined && paneOf(at, cardId)?.feeds != null;
+    },
+    keepSelection: (ids) => void selections.set(cardId, ids),
+    selectionKept: () => selections.get(cardId) ?? null,
     hrefFor: (source) => chainHref([source]),
     setSource: (source) => set(updateCard(b.value, cardId, (c) => ({ ...c, source, state: "" }))),
     close: () => closeCard(cardId),
@@ -312,177 +300,140 @@ function cardTypeOf(source: string): string {
   }
 }
 
-/// A card not drawn yet (one opened behind) has only its kind's name.
+/// What the node a card is about is called, and which of its views the
+/// card is when it has several, by the card's source: for the cards that
+/// are a view of a node the tree lists.
+const nodeTitles = reactive(new Map<string, string>());
+const nodeAsked = new Set<string>();
+watch(
+  cards,
+  (live) => {
+    for (const { source } of live.values()) {
+      if (nodeAsked.has(source)) continue;
+      nodeAsked.add(source);
+      whereIs(source).then(
+        ({ name, crumbs, viewed }) => {
+          const last = crumbs.at(-1);
+          if (!name || last?.name !== name) return;
+          const view = viewed && viewsOf(viewed).length > 1 ? viewIdOf(source) : null;
+          const node = titleOfNode(name, last.label);
+          nodeTitles.set(source, view ? `${node} · ${VIEW_LOOKS[view].label}` : node);
+        },
+        // The card titles the tab itself until the next card asks again.
+        () => nodeAsked.delete(source),
+      );
+    }
+  },
+  { immediate: true },
+);
+
+/// Any other card names itself, and one not drawn yet (opened behind) has only
+/// its kind's name.
 function titleOf(card: Card): string {
+  const node = nodeTitles.get(card.source);
+  // A node searched for words is titled by its card, which says what for.
+  if (node && !hasWords(queryNow(card.source, card.state) ?? null)) return node;
   return card.title || cardMeta(card.source)?.title || displayTitle(card.source, null);
 }
 
 /// A card asking for `source`, from wherever it is.
 function openFrom(cardId: string, source: string) {
   const how = takeHow();
-  const inTree = cardId === b.value.tree.id;
-  const at = inTree ? tab.value : (tabOf(b.value, cardId) ?? tab.value);
-  openIn(at.id, inTree ? "tree" : partOf(at, cardId), source, how);
+  if (cardId === b.value.tree.id) return openIn(tab.value.id, "tree", source, how);
+  const at = tabOf(b.value, cardId);
+  const pane = at && paneOf(at, cardId);
+  openIn(at?.id ?? tab.value.id, pane ? { pane: pane.id } : "elsewhere", source, how);
 }
 
 function openIn(tabId: string, from: From, source: string, how: How, state = "") {
+  set(open(b.value, tabId, from, makeCard(newCardId(), source, state), how, newCardId));
+}
+
+/// What a pane's header asks for goes in that pane, whatever it feeds.
+function openFromHeader(pane: Pane, source: string) {
+  const how = takeHow();
+  openIn(tab.value.id, { pane: pane.id }, source, how === "here" ? "self" : how);
+}
+
+/// Another view of what `pane` shows goes in its place, or where the click
+/// asked, on its own there.
+function viewFromHeader(pane: Pane, source: string, state: string) {
+  const how = takeHow();
+  if (how !== "here") return openIn(tab.value.id, "elsewhere", source, how, state);
   const card = makeCard(newCardId(), source, state);
-  const lead = leadOf(source);
-  set(open(b.value, tabId, from, card, how, newCardId, lead ? makeCard(newCardId(), lead) : null));
-  if (how === "beside" || from === "beside" || from === "list" || isListSource(source)) return;
-  void findPlace(card);
+  const selected = selections.get(pane.card.id);
+  if (selected) selections.set(card.id, selected);
+  set(switchView(b.value, tab.value.id, pane.id, card));
 }
 
 function closeCard(cardId: string) {
   const at = tabOf(b.value, cardId);
-  if (!at) return;
-  if (partOf(at, cardId) === "beside") set(closeBeside(b.value, at.id));
+  const pane = at && paneOf(at, cardId);
+  if (!at || !pane) return;
+  if (step(at).panes.length > 1) set(closePane(b.value, at.id, pane.id));
   else closeTabNow(at.id);
 }
 
-// ---- where a card lives ----
+// ---- the panes ----
 
-type Where = { crumbs: Crumb[]; place: Crumb | null };
-
-const crumbOf = new Map<string, Promise<Crumb>>();
-function crumbNamed(name: string): Promise<Crumb> {
-  let crumb = crumbOf.get(name);
-  if (!crumb) {
-    crumb = fetchLibraryNode(name).then(
-      (n) => ({
-        name,
-        label: n.label,
-        ...(n.group ? { group: n.group } : {}),
-        ...(n.step ? { step: n.step } : {}),
-        child: n,
-      }),
-      () => ({ name, label: name }),
-    );
-    crumbOf.set(name, crumb);
-  }
-  return crumb;
+const headers = new Map<string, InstanceType<typeof PaneHeader>>();
+function keepHeader(id: string, header: unknown) {
+  if (header) headers.set(id, header as InstanceType<typeof PaneHeader>);
+  else headers.delete(id);
 }
 
-/// Where the tree says `name` lives: the nodes from the top down to it,
-/// and the place that holds it, whose contents the list column shows.
-async function whereIs(name: string): Promise<Where | null> {
-  let at;
-  try {
-    at = await fetchLibraryPath(name);
-  } catch {
-    return null;
-  }
-  const crumbs = await Promise.all(at.path.map(crumbNamed));
-  // A thing the tree does not list (a document) is at the last node of
-  // its path; one it lists is that last node, held by the one before.
-  const place = (at.open === undefined ? crumbs.at(-2) : crumbs.at(-1)) ?? null;
-  return { crumbs, place };
+function usePane(id: string) {
+  if (inUse.value !== id) set(focusPane(b.value, tab.value.id, id));
 }
 
-/// Puts the place `view` lives in beside it, once the tree says where.
-async function findPlace(view: Card) {
-  await knowTreeName(view.source);
-  const name = treeNameOf(view.source);
-  if (!name) return;
-  const where = await whereIs(name);
-  if (!where) return;
-  const shown = b.value.tabs.flatMap((t) => t.steps).find((s) => s.view?.id === view.id);
-  const list = listOnceFound(shown?.list ?? null, listOfPlace(where.place));
-  if (list === undefined) return;
-  set(setList(b.value, view.id, list ? makeCard(newCardId(), list) : null));
+/// A click in a document's frame never reaches the window; the frame
+/// taking the keyboard does.
+function onBlur() {
+  const id = document.activeElement?.closest<HTMLElement>("[data-pane-id]")?.dataset.paneId;
+  if (id) usePane(id);
 }
 
-const crumbs = ref<Crumb[]>([]);
-let crumbsFor = 0;
-watch(
-  () => (now.value.view ?? now.value.list)?.source ?? null,
-  async (source) => {
-    const run = ++crumbsFor;
-    if (source) await knowTreeName(source);
-    // A search held to a place is under it, as a document is.
-    const name = source ? (treeNameOf(source) ?? withinOf(source)) : null;
-    const where = name ? await whereIs(name) : null;
-    if (run === crumbsFor) crumbs.value = where?.crumbs ?? [];
-  },
-  { immediate: true },
-);
-
-/// The crumbs, and last the view itself when the tree does not list it;
-/// a node's crumb called what it is called now, a conversation by its
-/// people.
-const nodesMoved = ref(0);
-onBeforeUnmount(onNodeChipsMoved(() => nodesMoved.value++));
-const trail = computed(() => {
-  void nodesMoved.value;
-  const shown = now.value.view ?? now.value.list;
-  const named = crumbs.value.map((c) => ({ ...c, label: titleOfNode(c.name, c.label) }));
-  return trailOf(named, shown ? { source: shown.source, title: titleOf(shown) } : null);
-});
-
-function openCrumb(c: Crumb) {
-  const source = crumbPane(c);
-  if (source) openIn(tab.value.id, "elsewhere", source, takeHow());
-  else locate(c.name);
+type Link = "fed" | "can" | "no";
+/// Between the pane `i` and the next: whether it feeds it, could, or has
+/// nothing to feed it with.
+function linkAfter(i: number): Link {
+  const [left, right] = [panes.value[i], panes.value[i + 1]];
+  if (left.feeds === right.id) return "fed";
+  return isCollection(left.card.source) ? "can" : "no";
 }
 
-/// A crumb the tree draws as a chip is that chip (`treeChipCell`): a
-/// double-click opens it here, a right-click its menu. One the tree draws
-/// as words (an area, an applet, a folder of Home) stays a button.
-function crumbChip(c: Crumb): TreeChip | null {
-  return c.child ? treeChip(treeNode(c.child)) : null;
-}
-
-const drawnCrumb = new WeakMap<Element, string>();
-function drawCrumb(el: Element | null, chip: TreeChip) {
-  if (!el) return;
-  const key = `${nodesMoved.value}:${JSON.stringify(chip)}`;
-  if (drawnCrumb.get(el) === key) return;
-  drawnCrumb.set(el, key);
-  el.replaceChildren(treeChipCell(chip) ?? chip.kind);
-}
-
-const crumbHost = {
-  openCard: (source: string) => openIn(tab.value.id, "elsewhere", source, takeHow()),
+const LINK_TITLES: Record<Link, string> = {
+  fed: "What you pick on the left opens on the right. Click to unlink.",
+  can: "Click to open on the right what you pick on the left.",
+  no: "",
 };
-const crumbMenu = ref<{ chip: Chip; entries: MenuItem[]; x: number; y: number } | null>(null);
-function openCrumbMenu(ev: MouseEvent) {
-  const el = chipElAt(ev.target as Element);
-  const chip = el ? chipOf(el) : null;
-  if (!chip) return;
-  crumbMenu.value = { chip, entries: chipMenuOf(chip), x: ev.clientX, y: ev.clientY };
-}
-async function pickCrumbMenu(id: string) {
-  const menu = crumbMenu.value;
-  crumbMenu.value = null;
-  if (menu) await runChipAction(id as ChipEntryId, menu.chip, crumbHost);
-}
 
-// ---- the address ----
+const MIN_PANE = 220;
 
-const addressing = ref(false);
-const address = ref("");
-const addressEl = ref<HTMLInputElement | null>(null);
-
-function editAddress() {
-  const shown = now.value.view ?? now.value.list;
-  address.value = shown ? (treeNameOf(shown.source) ?? shown.source) : "";
-  addressing.value = true;
-  void nextTick(() => {
-    addressEl.value?.focus();
-    addressEl.value?.select();
+/// Drag the edge after the pane `i`: it and the next trade width, and the
+/// others keep theirs.
+function startPaneResize(i: number, ev: PointerEvent) {
+  const [left, right] = [panes.value[i], panes.value[i + 1]];
+  const width = (id: string) =>
+    document.querySelector(`[data-pane-id="${CSS.escape(id)}"]`)!.getBoundingClientRect().width;
+  const was = width(left.id);
+  const both = was + width(right.id);
+  const grow = left.grow + right.grow;
+  const tabId = tab.value.id;
+  onDrag(ev, (dx) => {
+    const px = Math.max(MIN_PANE, Math.min(both - MIN_PANE, was + dx));
+    const share = (grow * px) / both;
+    set(
+      resizePanes(
+        b.value,
+        tabId,
+        new Map([
+          [left.id, share],
+          [right.id, grow - share],
+        ]),
+      ),
+    );
   });
-}
-
-async function goTo(text: string) {
-  addressing.value = false;
-  const asked = readAddress(text, healthSnapshot()?.library_id ?? null);
-  if (!asked) return;
-  if ("refused" in asked) {
-    pushToast(asked.refused);
-    return;
-  }
-  const source = "source" in asked ? asked.source : await cardOfName(asked.open);
-  if (source) openIn(tab.value.id, "elsewhere", source, "here");
 }
 
 // ---- tabs ----
@@ -513,18 +464,10 @@ function onTabAux(ev: MouseEvent, tabId: string) {
   if (ev.button === 1) closeTabNow(tabId);
 }
 
-// ---- the sidebar and the columns ----
+// ---- the sidebar ----
 
 function toggleSidebar() {
   set({ ...b.value, sidebarShown: !b.value.sidebarShown });
-}
-
-function toggleList() {
-  set(setListShown(b.value, tab.value.id, !tab.value.listShown));
-}
-
-function openEntry(source: string) {
-  openIn(tab.value.id, "elsewhere", source, takeHow());
 }
 
 function locate(name: string) {
@@ -532,28 +475,35 @@ function locate(name: string) {
   bus.publish(TOPIC_LIBRARY_REVEAL, { name });
 }
 
-/// Drag the edge after the sidebar or the list column to resize it.
-function startResize(which: "sidebarWidth" | "listWidth", ev: PointerEvent) {
+function startSidebarResize(ev: PointerEvent) {
+  const was = b.value.sidebarWidth;
+  onDrag(ev, (dx) => {
+    const width = Math.max(160, Math.min(window.innerWidth * 0.6, was + dx));
+    set({ ...b.value, sidebarWidth: Math.round(width) });
+  });
+}
+
+/// Calls `moved` with how far the pointer has gone, until it lets go.
+function onDrag(ev: PointerEvent, moved: (dx: number) => void) {
   const el = ev.currentTarget as HTMLElement;
   el.setPointerCapture(ev.pointerId);
   const from = ev.clientX;
-  const was = b.value[which];
-  const move = (e: PointerEvent) => {
-    const width = Math.max(160, Math.min(window.innerWidth * 0.6, was + e.clientX - from));
-    set({ ...b.value, [which]: Math.round(width) });
-  };
+  const move = (e: PointerEvent) => moved(e.clientX - from);
   const up = () => {
     el.removeEventListener("pointermove", move);
     el.removeEventListener("pointerup", up);
+    el.removeEventListener("pointercancel", up);
   };
   el.addEventListener("pointermove", move);
   el.addEventListener("pointerup", up);
+  el.addEventListener("pointercancel", up);
 }
 
 // ---- keys, and how a click asks to open ----
 
 function onKey(e: KeyboardEvent) {
   if (e.key === "Enter") noteClick(e);
+  if (asksToUndo(e) && undoLast()) return e.preventDefault();
   if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
   const key = e.key.toLowerCase();
   const act = (f: () => void) => {
@@ -566,7 +516,7 @@ function onKey(e: KeyboardEvent) {
   if (key === "w") return act(() => closeTabNow(tab.value.id));
   if (key === "[") return act(() => set(go(b.value, tab.value.id, -1)));
   if (key === "]") return act(() => set(go(b.value, tab.value.id, 1)));
-  if (key === "l") return act(editAddress);
+  if (key === "l") return act(() => headers.get(inUse.value)?.editAddress());
   if (key === "b") return act(toggleSidebar);
   const n = Number(key);
   if (n >= 1 && n <= 9) {
@@ -584,6 +534,7 @@ onMounted(() => {
   window.addEventListener("click", onClick, true);
   window.addEventListener("auxclick", onClick, true);
   window.addEventListener("dblclick", onClick, true);
+  window.addEventListener("blur", onBlur);
   window.addEventListener("pagehide", flush);
 });
 function showCard(source: string) {
@@ -599,6 +550,7 @@ onBeforeUnmount(() => {
   window.removeEventListener("click", onClick, true);
   window.removeEventListener("auxclick", onClick, true);
   window.removeEventListener("dblclick", onClick, true);
+  window.removeEventListener("blur", onBlur);
   window.removeEventListener("pagehide", flush);
   registerSurface(null);
   flush();
@@ -611,62 +563,6 @@ watchEffect(() => {
 
 const canBack = computed(() => tab.value.at > 0);
 const canForward = computed(() => tab.value.at < tab.value.steps.length - 1);
-// ---- favorites: links in Home's Favorites folder ----
-
-/// The `datalib:` name of what the tab shows, which ☆ links to; null for
-/// a card with no place in the Library (a search, the logs).
-const entriesAnswered = ref(0);
-onBeforeUnmount(entries.subscribe(() => entriesAnswered.value++));
-const shownName = computed(() => {
-  void entriesAnswered.value;
-  const shown = now.value.view ?? now.value.list;
-  return shown ? treeNameOf(shown.source) : null;
-});
-/// The link in Favorites to a name, which ★ removes, as last read.
-const favoriteRead = ref<{ name: string; link: string | null } | null>(null);
-/// What was read for what is shown now; null until that read lands, so ☆
-/// never acts on the link of what was shown before.
-const favorite = computed(() =>
-  favoriteRead.value && favoriteRead.value.name === shownName.value ? favoriteRead.value : null,
-);
-let reads = 0;
-
-async function readFavorite() {
-  const run = ++reads;
-  const name = shownName.value;
-  if (!name) return;
-  const folder = favoritesFolder(await fetchLibraryChildren(HOME));
-  const link = folder ? favoriteLink(await fetchLibraryChildren(writeNode(folder)), name) : null;
-  if (run === reads) favoriteRead.value = { name, link };
-}
-watch(shownName, () => void readFavorite(), { immediate: true });
-const stopLive = subscribeLive({
-  root: (e) => {
-    if (changed(e, "curated")) void readFavorite();
-  },
-  resync: () => void readFavorite(),
-});
-onBeforeUnmount(stopLive);
-
-async function toggleFavorite() {
-  const known = favorite.value;
-  const shown = now.value.view ?? now.value.list;
-  if (!known || !shown) return;
-  const name = known.name;
-  try {
-    if (known.link) {
-      await removeHomeEntry(known.link);
-    } else {
-      const folder =
-        favoritesFolder(await fetchLibraryChildren(HOME)) ??
-        (await makeHomeFolder(null, FAVORITES_FOLDER));
-      await makeHomeLink(folder, name, titleOf(shown));
-    }
-  } catch (e) {
-    pushToast(`Could not change your favorites: ${(e as Error).message}`);
-  }
-  await readFavorite();
-}
 </script>
 
 <template>
@@ -681,6 +577,26 @@ async function toggleFavorite() {
       >
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM9 4v16" /></svg>
       </button>
+      <span class="br-history">
+        <button
+          class="br-icon"
+          :disabled="!canBack"
+          title="Back (⌘[)"
+          aria-label="Back"
+          @click="set(go(b, tab.id, -1))"
+        >
+          ‹
+        </button>
+        <button
+          class="br-icon"
+          :disabled="!canForward"
+          title="Forward (⌘])"
+          aria-label="Forward"
+          @click="set(go(b, tab.id, 1))"
+        >
+          ›
+        </button>
+      </span>
       <div
         v-for="t in b.tabs"
         :key="t.id"
@@ -710,14 +626,6 @@ async function toggleFavorite() {
 
     <div class="br-body">
       <aside v-show="b.sidebarShown" class="br-sidebar" :style="{ width: `${b.sidebarWidth}px` }">
-        <ul class="br-entries">
-          <li v-for="f in ENTRIES" :key="f.source">
-            <button class="br-entry" @click="openEntry(f.source)">
-              <CardIcon :source="f.source" />
-              <span>{{ f.name }}</span>
-            </button>
-          </li>
-        </ul>
         <div class="br-tree">
           <ShadowCard :source="b.tree.source" :ctx="ctxFor(b.tree)" />
         </div>
@@ -727,144 +635,60 @@ async function toggleFavorite() {
         class="br-resize"
         role="separator"
         aria-label="Resize the sidebar"
-        @pointerdown.prevent="startResize('sidebarWidth', $event)"
+        @pointerdown.prevent="startSidebarResize($event)"
       />
 
-      <div class="br-page">
-        <header class="br-bar">
-          <button
-            class="br-icon"
-            :disabled="!canBack"
-            title="Back (⌘[)"
-            aria-label="Back"
-            @click="set(go(b, tab.id, -1))"
+      <main class="br-panes">
+        <template v-for="(p, i) in panes" :key="p.id">
+          <section
+            class="br-pane"
+            :class="{ 'is-in-use': panes.length > 1 && p.id === inUse }"
+            :style="{ flexGrow: p.grow }"
+            :aria-label="titleOf(p.card)"
+            :data-pane-id="p.id"
+            data-testid="pane"
+            @pointerdown.capture="usePane(p.id)"
+            @focusin="usePane(p.id)"
           >
-            ‹
-          </button>
-          <button
-            class="br-icon"
-            :disabled="!canForward"
-            title="Forward (⌘])"
-            aria-label="Forward"
-            @click="set(go(b, tab.id, 1))"
-          >
-            ›
-          </button>
-          <button
-            v-if="now.list"
-            class="br-icon"
-            :aria-pressed="tab.listShown"
-            title="Show or hide the list"
-            @click="toggleList"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 4h18v16H3zM10 4v16M5 8h3M5 12h3M5 16h3" />
-            </svg>
-          </button>
-          <form v-if="addressing" class="br-address" @submit.prevent="goTo(address)">
-            <input
-              ref="addressEl"
-              v-model="address"
-              aria-label="Address"
-              data-testid="address"
-              spellcheck="false"
-              @keydown.esc.prevent="addressing = false"
-              @blur="addressing = false"
+            <PaneHeader
+              :ref="(el) => keepHeader(p.id, el)"
+              :source="p.card.source"
+              :state="p.card.state"
+              :title="titleOf(p.card)"
+              :ctx="ctxFor(p.card)"
+              :alone="panes.length === 1"
+              :in-use="p.id === inUse"
+              :brief="p.sent && panes.some((o) => o.feeds === p.id)"
+              @open="openFromHeader(p, $event)"
+              @view="(source, state) => viewFromHeader(p, source, state)"
+              @expand="set(expandPane(b, tab.id, p.id))"
+              @locate="locate"
             />
-          </form>
-          <ol
-            v-else
-            class="br-crumbs"
-            aria-label="Where this is"
-            data-testid="crumbs"
-            title="Click beside the path to type an address (⌘L)"
-            @click.self="editAddress"
-          >
-            <li v-for="(c, i) in trail" :key="i" class="br-crumb">
-              <span
-                v-if="crumbChip(c)"
-                :ref="(el) => drawCrumb(el as Element | null, crumbChip(c)!)"
-                class="br-crumb-chip"
-                :class="{ 'is-here': c.here }"
-                @click.prevent.stop
-                @dblclick.prevent.stop="openCrumb(c)"
-                @contextmenu.prevent.stop="openCrumbMenu"
-              />
-              <button v-else-if="!c.here && c.name" @click="openCrumb(c)">{{ c.label }}</button>
-              <span v-else class="is-here">{{ c.label }}</span>
-            </li>
-          </ol>
-          <button
-            v-if="shownName"
-            class="br-icon"
-            :disabled="!favorite"
-            :title="favorite?.link ? 'Remove from Home › Favorites' : 'Add to Home › Favorites'"
-            :aria-label="favorite?.link ? 'Remove from favorites' : 'Add to favorites'"
-            @click="toggleFavorite"
-          >
-            {{ favorite?.link ? "★" : "☆" }}
-          </button>
-          <CardControls
-            v-if="now.view ?? now.list"
-            :source="(now.view ?? now.list)!.source"
-            :ctx="ctxFor((now.view ?? now.list)!)"
-          />
-        </header>
-        <div class="br-page-row">
-          <template v-if="tab.listShown && now.list">
-            <section
-              class="br-list"
-              aria-label="List"
-              :style="{ width: now.view ? `${b.listWidth}px` : undefined }"
-              :class="{ 'is-alone': !now.view }"
-            >
-              <ShadowCard :key="now.list.id" :source="now.list.source" :ctx="ctxFor(now.list)" />
-            </section>
+            <div class="br-card">
+              <ShadowCard :key="p.card.id" :source="p.card.source" :ctx="ctxFor(p.card)" />
+            </div>
+          </section>
+          <div v-if="i < panes.length - 1" class="br-between" :data-link="linkAfter(i)">
             <div
-              v-if="now.view"
               class="br-resize"
               role="separator"
-              aria-label="Resize the list"
-              @pointerdown.prevent="startResize('listWidth', $event)"
+              aria-label="Resize the panes"
+              @pointerdown.prevent="startPaneResize(i, $event)"
             />
-          </template>
-
-          <main v-if="now.view || tab.beside || !(tab.listShown && now.list)" class="br-main">
-            <div class="br-view-row">
-              <section v-if="now.view || !tab.beside" class="br-view" aria-label="View">
-                <ShadowCard
-                  v-if="now.view"
-                  :key="now.view.id"
-                  :source="now.view.source"
-                  :ctx="ctxFor(now.view)"
-                />
-              </section>
-              <section v-if="tab.beside" class="br-beside" aria-label="Beside">
-                <header class="br-bar">
-                  <span class="br-beside-title">{{ titleOf(tab.beside) }}</span>
-                  <CardControls :source="tab.beside.source" :ctx="ctxFor(tab.beside)" closable />
-                </header>
-                <div class="br-view">
-                  <ShadowCard
-                    :key="tab.beside.id"
-                    :source="tab.beside.source"
-                    :ctx="ctxFor(tab.beside)"
-                  />
-                </div>
-              </section>
-            </div>
-          </main>
-        </div>
-      </div>
+            <button
+              v-if="linkAfter(i) !== 'no'"
+              class="br-link"
+              :aria-pressed="linkAfter(i) === 'fed'"
+              :title="LINK_TITLES[linkAfter(i)]"
+              aria-label="What is picked on the left opens on the right"
+              @click="set(toggleFeed(b, tab.id, p.id))"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" /></svg>
+            </button>
+          </div>
+        </template>
+      </main>
     </div>
-    <ChipMenu
-      v-if="crumbMenu"
-      :entries="crumbMenu.entries"
-      :x="crumbMenu.x"
-      :y="crumbMenu.y"
-      @pick="pickCrumbMenu"
-      @close="crumbMenu = null"
-    />
   </div>
 </template>
 
@@ -978,37 +802,7 @@ async function toggleFavorite() {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--datalib-sidebar);
-}
-.br-entries {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 6px;
-  list-style: none;
-  border-bottom: 1px solid var(--datalib-border-soft);
-}
-.br-entry {
-  width: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 6px;
-  border: none;
-  border-radius: var(--datalib-radius);
-  background: none;
-  color: var(--datalib-fg);
-  cursor: pointer;
-  font: inherit;
-  text-align: left;
-}
-.br-entry:hover {
-  background: var(--datalib-hover);
-}
-.br-entry span {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  background: var(--datalib-bg);
 }
 .br-tree {
   position: relative;
@@ -1025,147 +819,84 @@ async function toggleFavorite() {
 .br-resize:hover {
   border-left-color: var(--datalib-accent);
 }
-.br-page {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.br-page-row {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-}
-.br-list {
-  position: relative;
+.br-history {
   flex: 0 0 auto;
-  min-width: 0;
-}
-.br-list.is-alone {
-  flex: 1 1 auto;
-}
-.br-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-.br-bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 32px;
-  padding: 2px 8px;
-  border-bottom: 1px solid var(--datalib-border-soft);
-}
-.br-crumbs {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  margin: 0;
-  padding: 0 4px;
-  list-style: none;
-  overflow: hidden;
-  white-space: nowrap;
-  cursor: text;
-  align-self: stretch;
-}
-/* The places give way before the view's own name does. */
-.br-crumb {
-  display: flex;
-  flex: 0 4 auto;
-  align-items: center;
-  min-width: 1.5em;
-}
-.br-crumb:last-child {
-  flex-shrink: 1;
-  min-width: 3em;
-}
-.br-crumb + .br-crumb::before {
-  content: "›";
-  flex: none;
-  padding: 0 6px;
-  color: var(--datalib-muted);
-}
-.br-crumb button,
-.br-crumb .is-here {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.br-crumb button {
-  border: none;
-  background: none;
-  padding: 2px 4px;
-  border-radius: var(--datalib-radius);
-  color: var(--datalib-muted);
-  cursor: pointer;
-  font: inherit;
-}
-.br-crumb button:hover {
-  background: var(--datalib-hover);
-  color: var(--datalib-fg);
-}
-.br-crumb .is-here {
-  padding: 2px 4px;
-  font-weight: 600;
-}
-.br-crumb .br-crumb-chip {
   display: inline-flex;
-  min-width: 0;
-  max-width: 100%;
-  padding: 0;
-  font-weight: normal;
-  cursor: default;
+  align-items: center;
+  margin-right: 4px;
 }
-.br-address {
+.br-panes {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
+  overflow-x: auto;
 }
-.br-address input {
-  flex: 1 1 auto;
-  font: inherit;
-  font-family: var(--datalib-font-mono, ui-monospace, monospace);
-  padding: 3px 6px;
-  color: var(--datalib-fg);
-  background: var(--datalib-surface);
-  border: 1px solid var(--datalib-accent);
-  border-radius: var(--datalib-radius);
-}
-.br-view-row {
-  flex: 1 1 auto;
-  min-height: 0;
+.br-pane {
+  flex: 1 1 0;
+  min-width: 220px;
   display: flex;
+  flex-direction: column;
+  box-shadow: inset 0 2px 0 transparent;
 }
-.br-view {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
+.br-pane.is-in-use {
+  box-shadow: inset 0 2px 0 var(--datalib-accent);
 }
 /* Each card fills the box it is drawn in. */
+.br-card {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
 .br-tree > :deep(.shadow-card-host),
-.br-list > :deep(.shadow-card-host),
-.br-view > :deep(.shadow-card-host) {
+.br-card > :deep(.shadow-card-host) {
   position: absolute;
   inset: 0;
 }
-.br-beside {
-  flex: 1 1 0;
-  min-width: 0;
+.br-between {
+  position: relative;
+  flex: 0 0 auto;
   display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--datalib-border);
+  z-index: 2;
 }
-.br-beside-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-weight: 600;
+.br-between .br-resize {
+  border-left-color: var(--datalib-border);
+}
+/* On the edge, level with the headers it joins. */
+.br-link {
+  position: absolute;
+  z-index: 2;
+  top: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--datalib-border);
+  border-radius: 50%;
+  background: var(--datalib-bg);
+  color: var(--datalib-faint);
+  cursor: pointer;
+}
+.br-link[aria-pressed="true"] {
+  border-color: var(--datalib-accent);
+  color: var(--datalib-accent);
+}
+.br-link[aria-pressed="false"] {
+  border-style: dashed;
+  opacity: 0.6;
+}
+.br-link:hover {
+  opacity: 1;
+  background: var(--datalib-hover);
+}
+.br-link svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
 }
 </style>

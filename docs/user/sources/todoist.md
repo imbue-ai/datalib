@@ -130,7 +130,8 @@ section's completed tasks, newest first, folded under "✓ N completed".
 Tasks in no section, or in a deleted section, come first, under no
 heading. A subtask whose parent is completed, deleted or in another
 project is shown at the top level. Nodes have the kinds
-`Todoist Project` (the document), `Todoist Task` and `Todoist Comment`.
+`Todoist Project` (the document), `Todoist Task` and `Todoist Comment`;
+the project's own comments sit in a `Part` "Comments on the project".
 A task in a section sits under the section, a node of kind `Todoist
 section`; a project sits under the project above it; `project:` finds a
 project by name, with everything under it. Nothing is rendered as a

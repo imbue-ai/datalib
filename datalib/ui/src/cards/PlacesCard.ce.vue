@@ -2,10 +2,11 @@
 // The places map as a card: a search's located rows counted in H3 cells,
 // drawn by MapLibre GL from vector tiles the index applet answers at
 // `/cells/{z}/{x}/{y}` (`datalib/backend/h3_tiles/README.md`). MapLibre
-// pans, zooms, fetches and keeps the tiles. Double-clicking a cell opens
+// pans, zooms, fetches and keeps the tiles. Clicking a cell shows the
+// cards of what is in it (`PlacesPopup.ce.vue`); double-clicking it opens
 // the search narrowed to it.
 // What the card decides is in `placesMap.ts`; this file draws and listens.
-import type { Map as MapLibre, MapLayerMouseEvent } from "maplibre-gl";
+import type { LngLat, Map as MapLibre, MapLayerMouseEvent, MapMouseEvent } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { subscribeLive } from "@/live";
@@ -13,26 +14,35 @@ import { track } from "@/telemetry";
 import { basemapOn, loadBasemap, loadOutlinesGeoJson, setBasemap } from "./basemap";
 import { useApi } from "./cardApi";
 import { searchSource } from "./cardSources";
+import { holdsPlace, type Place } from "./library";
 import { noteClick } from "./openHow";
+import PlacesPopup from "./PlacesPopup.ce.vue";
 import {
   bboxTerm,
   boundsOf,
   cellsTileUrl,
   decodeState,
   encodeState,
+  inRoom,
   isDarkColor,
   outlineCorners,
   PIN_ZOOM,
   pinGeoJson,
-  placeTerm,
+  cellTerm,
+  popupBox,
   shortCount,
   withTerm,
   type Pin,
+  type PopupBox,
   type View,
 } from "./placesMap";
 import type { CardCtx } from "./types";
 
-const props = defineProps<{ ctx: CardCtx; opts: { q?: string; pin?: Pin | null } }>();
+const props = defineProps<{
+  ctx: CardCtx;
+  opts: { q?: string; pin?: Pin | null };
+  place?: Place;
+}>();
 const pin = props.opts.pin ?? null;
 const api = useApi();
 
@@ -64,6 +74,9 @@ const dark = window.matchMedia("(prefers-color-scheme: dark)");
 
 // --- the title, the help, the state -----------------------------------
 function retitle() {
+  if (props.place && holdsPlace(applied.value, props.place)) {
+    return props.ctx.setTitle(props.place.name || "Places");
+  }
   const named = pin ? pin.name || `${pin.lat}, ${pin.lng}` : "";
   props.ctx.setTitle(
     applied.value ? `Places: ${applied.value}` : named ? `Places: ${named}` : "Places",
@@ -80,7 +93,7 @@ them on screen, and get smaller as you zoom in; <b>Finer</b> and
 matches, not every mention.</p>
 <p>The land, lakes and borders come with the app, from Natural Earth, and
 need no network.</p>
-<p>With <b>OpenStreetMap</b> on, the map underneath is OpenStreetMap's:
+<p><b>OpenStreetMap</b> starts off. With it on, the map underneath is OpenStreetMap's:
 the app fetches the tiles for what you look at from tile.openstreetmap.org,
 which sees that area, and keeps each for as long as OpenStreetMap says it
 is current. With no network, an area you looked at before draws from the
@@ -88,8 +101,10 @@ tiles kept. Turn it off and the app fetches nothing; the switch holds for
 every map in this library. <b>Manage › Settings</b> sets how much the app
 keeps, and empties it.</p>
 <p>Drag to pan, scroll or pinch to zoom, <b>Fit</b> to see everything.
-Hover a hexagon to see what is in it; double-click it to open the search
-narrowed to it (<code>place:&lt;cell&gt;</code>), with a modifier key in a
+Hover a hexagon to see what is in it, and click it to see the cards of
+the things there, over the map: swipe sideways through them, or use the
+arrows. <b>Esc</b> closes them. Double-click a hexagon to open the search
+narrowed to it (<code>h3:&lt;cell&gt;</code>), with a modifier key in a
 new tab. <b>Search this area</b> opens the search narrowed to what the map
 shows (<code>bbox:west,south,east,north</code>).</p>
 <p>Opened from a place in a document (its <b>Show on the map</b>), the map
@@ -134,6 +149,7 @@ function reloadCells() {
   loadError.value = null;
   hovered.value = null;
   tip.value = null;
+  popup.value = null;
   const source = map?.getSource("cells");
   if (source && "setTiles" in source)
     (source as { setTiles(t: string[]): void }).setTiles([tileUrl()]);
@@ -195,7 +211,7 @@ function fitToData() {
 /// the map's own events never reach the window, so the click is noted here.
 function openSearch(q: string, ev: MouseEvent) {
   noteClick(ev);
-  props.ctx.host.open(searchSource(q));
+  props.ctx.host.open(searchSource(q, "list"));
 }
 
 function searchThisArea(ev: MouseEvent) {
@@ -470,9 +486,12 @@ async function buildMap() {
   map.on("moveend", () => {
     if (!autoFit) saveSoon();
   });
-  map.on("mousemove", "cells-fill", onHover);
-  map.on("mouseleave", "cells-fill", onLeave);
-  map.on("dblclick", "cells-fill", onDblClick);
+  map.on("mousemove", CELL_LAYERS, onHover);
+  map.on("mouseleave", CELL_LAYERS, onLeave);
+  map.on("click", onClick);
+  map.on("dblclick", CELL_LAYERS, onDblClick);
+  map.on("move", placePopup);
+  map.on("resize", placePopup);
   // A style change before the style has loaded throws, so what arrives
   // sooner (the switch, the outlines) is applied once it has.
   map.on("load", () => {
@@ -503,6 +522,9 @@ function countInView() {
 }
 
 // --- pointer -------------------------------------------------------------
+/// A cell's count can be drawn larger than the cell, so it counts as the cell.
+const CELL_LAYERS = ["labels", "cells-fill"];
+
 function setHoverState(cell: string | null, on: boolean) {
   if (cell && map)
     map.setFeatureState({ source: "cells", sourceLayer: "cells", id: cell }, { hover: on });
@@ -529,11 +551,38 @@ function onLeave() {
   if (map) map.getCanvas().style.cursor = "";
 }
 
+/// The cards of what is in the clicked cell, over the map where it was
+/// clicked: the popup keeps to that spot as the map moves.
+const popup = shallowRef<{ q: string; spot: LngLat; box: PopupBox } | null>(null);
+
+function onClick(e: MapMouseEvent) {
+  const [f] = map?.queryRenderedFeatures(e.point, { layers: CELL_LAYERS }) ?? [];
+  popup.value = null;
+  const box = f && boxAt(e.lngLat);
+  if (!box) return;
+  const q = withTerm(applied.value, cellTerm(String(f.properties.cell)));
+  popup.value = { q, spot: e.lngLat, box };
+}
+
+function boxAt(spot: LngLat): PopupBox | null {
+  if (!map || !host.value) return null;
+  const room = { width: host.value.clientWidth, height: host.value.clientHeight };
+  const point = map.project(spot);
+  return inRoom(point, room) ? popupBox(point, room) : null;
+}
+
+function placePopup() {
+  if (!popup.value) return;
+  const box = boxAt(popup.value.spot);
+  popup.value = box && { ...popup.value, box };
+}
+
 function onDblClick(e: MapLayerMouseEvent) {
   const f = e.features?.[0];
   if (!f) return;
   e.preventDefault();
-  openSearch(withTerm(applied.value, placeTerm(String(f.properties.cell))), e.originalEvent);
+  popup.value = null;
+  openSearch(withTerm(applied.value, cellTerm(String(f.properties.cell))), e.originalEvent);
 }
 
 let sampleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -544,7 +593,7 @@ function loadSample(cell: string) {
   if (samples.has(key)) return;
   sampleTimer = setTimeout(async () => {
     try {
-      const r = await api.fetchSearch(withTerm(applied.value, placeTerm(cell)), 4, undefined, {
+      const r = await api.fetchSearch(withTerm(applied.value, cellTerm(cell)), 4, undefined, {
         toast: false,
       });
       samples.set(
@@ -670,9 +719,18 @@ onBeforeUnmount(() => {
       <span v-if="loading" class="places-muted">loading…</span>
       <span v-if="basemapError" class="places-error">{{ basemapError }}</span>
     </div>
-    <div ref="wrap" class="places-canvas-wrap">
+    <div ref="wrap" class="places-canvas-wrap" @keydown.esc="popup = null">
       <div ref="host" class="places-map"></div>
-      <div v-if="hovered && tip" class="places-tip" :style="tipStyle">
+      <PlacesPopup
+        v-if="popup"
+        :key="`${popup.spot.lng},${popup.spot.lat}`"
+        :ctx="ctx"
+        :q="popup.q"
+        :box="popup.box"
+        @close="popup = null"
+        @search="openSearch(popup.q, $event)"
+      />
+      <div v-if="hovered && tip && !popup" class="places-tip" :style="tipStyle">
         <div class="places-tip-title">
           {{ hovered.count.toLocaleString() }} {{ hovered.count === 1 ? "row" : "rows" }}
         </div>
@@ -680,7 +738,9 @@ onBeforeUnmount(() => {
           <li v-for="(t, i) in sample" :key="i">{{ t }}</li>
         </ul>
         <div v-else-if="sample === null" class="places-muted">loading…</div>
-        <div class="places-tip-meta">{{ hovered.cell }} · double-click to search it</div>
+        <div class="places-tip-meta">
+          {{ hovered.cell }} · click to see them, double-click to search
+        </div>
       </div>
       <div v-if="loadError" class="places-empty places-error">{{ loadError }}</div>
       <div v-if="basemapOn" class="places-attribution">

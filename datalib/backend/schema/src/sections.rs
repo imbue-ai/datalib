@@ -15,13 +15,14 @@ use serde::{Deserialize, Serialize};
 #[derive(
     Debug, Clone, Default, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow,
 )]
-#[portable_table(table = "sections", primary_key = "document_uuid, seq")]
+#[portable_table(table = "sections", primary_key = "document_uuid, order_key")]
 pub struct SectionRow {
     #[col(sql = "TEXT")]
     pub document_uuid: String,
-    /// Its place in the document, from 0.
-    #[col(sql = "INTEGER")]
-    pub seq: i64,
+    /// Where it sits in the document: pieces are read in this column's
+    /// order (`datalib_etl_render::order_key`).
+    #[col(sql = "TEXT")]
+    pub order_key: String,
     /// The item it is, its `data-section-uuid`; null for a piece that is
     /// no item's.
     #[col(sql = "TEXT")]
@@ -29,11 +30,8 @@ pub struct SectionRow {
     /// What the piece says, in the form `text_form` names.
     #[col(sql = "TEXT")]
     pub text: String,
-    /// How `text` holds what the piece says (`datalib_etl_render::blocks`):
-    /// `plain`, text as a person typed it; `markdown`, markdown someone
-    /// else wrote; `blocks`, a JSON list of blocks built from a record's
-    /// fields. Drawn as markdown, and read for its words, only when the
-    /// document is read.
+    /// How `text` holds what the piece says ([`TextForm`]). Drawn as
+    /// markdown, and read for its words, only when the document is read.
     #[col(sql = "TEXT")]
     pub text_form: String,
     /// How an item's piece is drawn around its body ([`ItemForm`]); null
@@ -97,6 +95,43 @@ pub struct SectionRow {
     /// (`Section::in_box`). Null for a piece in no box.
     #[col(sql = "TEXT")]
     pub class: Option<String>,
+}
+
+/// How a piece's `text` holds what it says.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum TextForm {
+    /// Text as a person typed it.
+    Plain,
+    /// Markdown someone else wrote.
+    Markdown,
+    /// A JSON list of blocks built from a record's fields
+    /// (`datalib_etl_render::blocks`).
+    Blocks,
+    /// A calendar event's facts, as JSON (`datalib_etl_render::event`).
+    Event,
+}
+
+impl TextForm {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+    /// `None` for a spelling this build does not know.
+    pub fn parse(s: &str) -> Option<Self> {
+        s.parse().ok()
+    }
 }
 
 /// How an item's piece is drawn around its body.
@@ -276,6 +311,12 @@ mod tests {
             assert_eq!(ItemForm::parse(form.as_str()), Some(*form));
         }
         assert_eq!(ItemForm::parse("page"), None);
+        for form in TextForm::VARIANTS {
+            let json = serde_json::to_string(form).unwrap();
+            assert_eq!(json, format!("\"{}\"", form.as_str()));
+            assert_eq!(TextForm::parse(form.as_str()), Some(*form));
+        }
+        assert_eq!(TextForm::parse("html"), None);
     }
 
     /// A reaction is kept as its node's uuid, its emoji, and what is

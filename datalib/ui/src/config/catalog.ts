@@ -370,12 +370,6 @@ export const CATALOG: CatalogEntry[] = [
         help: "Choosing an earlier date later brings in the older messages on the next sync.",
       },
       {
-        kind: "date",
-        target: "api.until",
-        label: "Copy until",
-        help: "Last day to copy. Empty keeps up with today; a past day fixes the window.",
-      },
-      {
         kind: "bool",
         target: "api.media",
         label: "Download them",
@@ -450,8 +444,10 @@ export const CATALOG: CatalogEntry[] = [
         target: "api.refresh_every_minutes",
         label: "Re-query that window every (minutes)",
         help:
-          "How long after the last re-query a sync re-queries a conversation's window again. " +
-          "New messages are fetched on every sync either way. Empty is 60; 0 re-queries every sync.",
+          "How long after the last re-query a sync re-queries a conversation's window again. Lower " +
+          "shows edits, reactions and deletions sooner, and makes more requests, which Slack limits. " +
+          "New messages are fetched on every sync either way. Empty is 1380 (23 hours); 0 " +
+          "re-queries every sync.",
       },
       {
         kind: "int",
@@ -2410,8 +2406,20 @@ export const CATALOG: CatalogEntry[] = [
   {
     type: "google_takeout",
     label: "Google Takeout",
-    blurb: "Google Chat, Voice, Gemini, Maps and YouTube from an export.",
-    keywords: ["google", "takeout", "chat", "voice", "youtube", "maps", "gemini"],
+    blurb: "Google Chat, Voice, Gemini, Keep, Maps and YouTube from an export.",
+    keywords: [
+      "google",
+      "takeout",
+      "chat",
+      "voice",
+      "youtube",
+      "maps",
+      "gemini",
+      "keep",
+      "tasks",
+      "notebooklm",
+      "meet",
+    ],
     kind: "export",
     icon: "google_takeout",
     defaultName: "google-takeout",
@@ -2436,12 +2444,20 @@ export const CATALOG: CatalogEntry[] = [
           "export.maps_saved_places",
           "export.maps_photos",
           "export.gemini_apps",
+          "export.my_activity",
+          "export.play_store",
+          "export.google_meet",
         ],
+      },
+      {
+        heading: "Notes and tasks",
+        fields: ["export.keep", "export.tasks", "export.notebooklm"],
       },
       {
         heading: "Lists, maps and books",
         fields: ["export.maps_saved_lists", "export.my_maps", "export.play_books"],
       },
+      { heading: "Everything else", fields: ["export.other_files"] },
     ],
     fields: [
       {
@@ -2535,6 +2551,58 @@ export const CATALOG: CatalogEntry[] = [
         default: true,
         help: "What you highlighted, noted and bookmarked, a page per book.",
       },
+      {
+        kind: "bool",
+        target: "export.keep",
+        label: "Keep notes",
+        default: true,
+        help: "Your notes and checklists, with the pictures and recordings on them.",
+      },
+      {
+        kind: "bool",
+        target: "export.tasks",
+        label: "Google Tasks",
+        default: true,
+        help: "Your task lists, with what is done and when it is due.",
+      },
+      {
+        kind: "bool",
+        target: "export.my_activity",
+        label: "My Activity",
+        default: true,
+        help: "What Google logged you doing: searches, videos, files opened. A page per product.",
+      },
+      {
+        kind: "bool",
+        target: "export.notebooklm",
+        label: "NotebookLM",
+        default: true,
+        help: "Your chats with each notebook, and which sources it has.",
+      },
+      {
+        kind: "bool",
+        target: "export.play_store",
+        label: "Google Play",
+        default: true,
+        help: "The apps you installed, the ones in your library, and what you bought.",
+      },
+      {
+        kind: "bool",
+        target: "export.google_meet",
+        label: "Google Meet",
+        default: true,
+        help: "The calls you were on, with when and how long.",
+      },
+      {
+        kind: "bool",
+        target: "export.other_files",
+        label: "Keep every other file",
+        default: true,
+        help:
+          "Copies the rest of the export as it is (Calendar, Contacts, Chrome, Timeline and so " +
+          "on), so you can delete the download. Not Drive, Mail, Google Photos or videos you " +
+          "uploaded to YouTube: keep those yourself.",
+      },
     ],
   },
   {
@@ -2583,7 +2651,7 @@ export const CATALOG: CatalogEntry[] = [
         target: "export.path",
         label: "Export folder",
         help:
-          'The unzipped "Get a copy of your data" export: the folder of CSV files, ~/Downloads/LinkedInDataExport say. Every CSV in' +
+          'The unzipped "Download your data" export: the folder of CSV files, ~/Downloads/LinkedInDataExport say. Every CSV in' +
           " it is read.",
       },
     ],
@@ -2712,10 +2780,28 @@ export const CATALOG: CatalogEntry[] = [
     wizard: true,
     intro:
       "Copies the chats the Beeper desktop app keeps on this Mac, for every network you " +
-      "connected in it. Only what Beeper has downloaded is here: a chat you never opened in " +
-      "Beeper may have only its latest messages.",
+      "connected in it. Beeper keeps only what it has downloaded, which for most chats is " +
+      "their latest messages, unless you have it download the older ones too.",
     sections: [
       { heading: "Beeper folder", fields: ["texts.path"] },
+      {
+        heading: "How far back?",
+        answers: [
+          {
+            label: "What Beeper has downloaded",
+            sets: { "texts.fetch_history": false },
+          },
+          {
+            label: "Everything Beeper can download",
+            help:
+              "Each sync first scrolls every chat back to its start, so Beeper downloads its " +
+              "older messages. Beeper limits how far back some networks go, such as Slack " +
+              "channels. The first sync can take hours.",
+            sets: { "texts.fetch_history": true },
+            fields: ["texts.token_env_var"],
+          },
+        ],
+      },
       {
         heading: "Which networks?",
         answers: [
@@ -2753,6 +2839,35 @@ export const CATALOG: CatalogEntry[] = [
         label: "Copy photos and files",
         default: true,
         help: "Only the ones Beeper has downloaded. Off, a message still says what was attached.",
+      },
+      {
+        kind: "bool",
+        target: "texts.fetch_history",
+        label: "Fetch older messages",
+        default: false,
+        help:
+          "Before copying index.db, page every chat back through the Beeper Client API " +
+          "(GET /v1/chats/<chat>/messages) until Beeper has nothing older.",
+      },
+      {
+        kind: "text",
+        target: "texts.token_env_var",
+        requires: "texts.fetch_history",
+        label: "Beeper API token",
+        envVar: { default: "BEEPER_API_TOKEN", holds: "token" },
+        help:
+          "Name of the environment variable holding the token, not the token itself. In " +
+          "Beeper, open Settings, then Beeper Desktop API: turn on Allow connections and " +
+          "create a token. Choose Never under Expires In, or syncs stop when it expires.",
+      },
+      {
+        kind: "text",
+        target: "texts.url",
+        requires: "texts.fetch_history",
+        label: "Beeper API address",
+        help:
+          "Where the Beeper Client API answers. Empty is the desktop app's, " +
+          "http://127.0.0.1:23373; Beeper Server prints its own when it starts.",
       },
     ],
   },

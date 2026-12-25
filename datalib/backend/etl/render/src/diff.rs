@@ -5,6 +5,7 @@
 //! in the markdown — so a diff tree is an ordinary render tree that
 //! happens to say how it differs from another.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 
 use datalib_schema::datalib_nodes::DatalibNode;
@@ -50,7 +51,10 @@ pub fn diff_document(
 ) -> DocumentDiff {
     let (from_rows, from_sections) = from.unwrap_or((&[], &[]));
     let (to_rows, to_sections) = to.unwrap_or((&[], &[]));
-    let (rows, counts) = diff_rows(from_rows, to_rows);
+    let (rows, counts) = diff_rows(
+        (from_rows, &pieces_by_node(from_sections)),
+        (to_rows, &pieces_by_node(to_sections)),
+    );
     DocumentDiff {
         rows,
         sections: diff_sections(from_sections, to_sections),
@@ -58,11 +62,23 @@ pub fn diff_document(
     }
 }
 
+/// What each node says, by its uuid: its piece's blocks.
+fn pieces_by_node(sections: &[Section]) -> HashMap<&str, Cow<'_, [Block]>> {
+    sections
+        .iter()
+        .filter_map(|s| Some((s.uuid.as_deref()?, s.body())))
+        .collect()
+}
+
+/// One side of a diff: its rows, and what each of their nodes says.
+type Side<'a> = (&'a [DatalibNode], &'a HashMap<&'a str, Cow<'a, [Block]>>);
+
 /// Rows keyed by `uuid`: in `to` only is added, in `from` only is
-/// removed, in both with any cell different is modified — the differing
-/// columns named — otherwise unchanged. The result keeps `to`'s order,
-/// then the removed rows in `from`'s.
-pub fn diff_rows(from: &[DatalibNode], to: &[DatalibNode]) -> (Vec<DatalibNode>, Counts) {
+/// removed, in both with any cell different or what the node says
+/// different (`text`) is modified, the differing columns named; otherwise
+/// unchanged. The result keeps `to`'s order, then the removed rows in
+/// `from`'s.
+fn diff_rows((from, from_says): Side<'_>, (to, to_says): Side<'_>) -> (Vec<DatalibNode>, Counts) {
     let mut counts = Counts::default();
     let from_by_uuid: HashMap<&str, &DatalibNode> =
         from.iter().map(|r| (r.uuid.as_str(), r)).collect();
@@ -76,7 +92,12 @@ pub fn diff_rows(from: &[DatalibNode], to: &[DatalibNode]) -> (Vec<DatalibNode>,
                 (DiffStatus::Added, None)
             }
             Some(before) => {
-                let changed = changed_columns(before, row);
+                let mut changed = changed_columns(before, row);
+                let uuid = row.uuid.as_str();
+                if from_says.get(uuid) != to_says.get(uuid) {
+                    changed.push(TEXT_CHANGED.to_string());
+                    changed.sort();
+                }
                 if changed.is_empty() {
                     counts.unchanged += 1;
                     (DiffStatus::Unchanged, None)
@@ -101,6 +122,10 @@ pub fn diff_rows(from: &[DatalibNode], to: &[DatalibNode]) -> (Vec<DatalibNode>,
     }
     (out, counts)
 }
+
+/// The name a modified row's changed columns give what its node says:
+/// `sections.text`, which holds it.
+pub const TEXT_CHANGED: &str = "text";
 
 fn marked(row: &DatalibNode, status: DiffStatus, changed: Option<String>) -> DatalibNode {
     DatalibNode {
@@ -140,8 +165,19 @@ const WRAP_CLOSE: &str = "</div>\n\n";
 /// marked inside. An unkeyed section — a page's text between its items —
 /// is structure rather than content and comes through from `to` as it
 /// is. A marked section keeps what a chat's reader lays it out by, so a
-/// diff of a chat is laid out as the chat is.
+/// diff of a chat is laid out as the chat is. Each is kept at its
+/// position: the two sides' order keys may tie where they interleave.
 pub fn diff_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
+    marked_sections(from, to)
+        .into_iter()
+        .map(|s| Section {
+            order_key: None,
+            ..s
+        })
+        .collect()
+}
+
+fn marked_sections(from: &[Section], to: &[Section]) -> Vec<Section> {
     if to.is_empty() {
         // No `to` side at all: the document is gone, and what is shown
         // is `from`'s, its structure included, every section removed.
@@ -232,11 +268,12 @@ fn mark_section(uuid: &str, like: &Section, open: &str, drawn: String) -> Sectio
         md: format!("{open}{drawn}{WRAP_CLOSE}"),
         draws: match &like.kept {
             Kept::Item(item) => item.headed(),
-            Kept::Whole => like.says.clone(),
+            Kept::Whole | Kept::Event(_) => like.body().into_owned(),
         },
     };
     Section {
         class: like.class.clone(),
+        fold: like.fold.clone(),
         ..Section::says(Some(uuid), vec![marked])
     }
     .in_chat(like.chat.clone())
@@ -517,6 +554,7 @@ mod tests {
     use crate::blocks::markdown;
     use crate::section::join;
     use datalib_schema::providers::Provider;
+    use datalib_schema::sections::ItemForm;
 
     fn row(uuid: &str, text: &str, author: &str) -> DatalibNode {
         DatalibNode::builder()
@@ -534,20 +572,42 @@ mod tests {
         r.diff_status.as_deref().unwrap()
     }
 
+    /// `rows` as a renderer hands them, `(uuid, text, author)`, each
+    /// node's piece saying its text.
+    fn side(rows: &[(&str, &str, &str)]) -> (Vec<DatalibNode>, Vec<Section>) {
+        let nodes = rows.iter().map(|(u, t, a)| row(u, t, a)).collect();
+        let pieces = rows
+            .iter()
+            .map(|(u, t, _)| Section::says(Some(u), markdown(t)))
+            .collect();
+        (nodes, pieces)
+    }
+
+    fn diffed(from: &[(&str, &str, &str)], to: &[(&str, &str, &str)]) -> DocumentDiff {
+        let (from_rows, from_pieces) = side(from);
+        let (to_rows, to_pieces) = side(to);
+        diff_document(
+            Some((&from_rows, &from_pieces)),
+            Some((&to_rows, &to_pieces)),
+        )
+    }
+
     #[test]
     fn rows_fall_on_every_side_of_the_table() {
-        let from = vec![
-            row("kept", "same", "Picard"),
-            row("edited", "before", "Riker"),
-            row("gone", "bye", "Data"),
-        ];
-        let to = vec![
-            row("kept", "same", "Picard"),
-            row("edited", "after", "Riker"),
-            row("new", "hi", "Worf"),
-        ];
-        let (rows, counts) = diff_rows(&from, &to);
-        let got: Vec<(&str, &str, Option<&str>)> = rows
+        let diff = diffed(
+            &[
+                ("kept", "same", "Picard"),
+                ("edited", "before", "Riker"),
+                ("gone", "bye", "Data"),
+            ],
+            &[
+                ("kept", "same", "Picard"),
+                ("edited", "after", "Riker"),
+                ("new", "hi", "Worf"),
+            ],
+        );
+        let got: Vec<(&str, &str, Option<&str>)> = diff
+            .rows
             .iter()
             .map(|r| {
                 (
@@ -561,13 +621,13 @@ mod tests {
             got,
             vec![
                 ("kept", "unchanged", None),
-                ("edited", "modified", Some("body_hash_blake3|preview")),
+                ("edited", "modified", Some("preview|text")),
                 ("new", "added", None),
                 ("gone", "removed", None),
             ]
         );
         assert_eq!(
-            counts,
+            diff.counts,
             Counts {
                 added: 1,
                 removed: 1,
@@ -575,18 +635,55 @@ mod tests {
                 unchanged: 1
             }
         );
-        assert_eq!(rows[3].preview, "bye", "a removed row is the from side's");
+        assert_eq!(
+            diff.rows[3].preview, "bye",
+            "a removed row is the from side's"
+        );
     }
 
     #[test]
     fn several_changed_columns_are_named_sorted() {
-        let from = vec![row("m", "before", "Riker")];
-        let to = vec![row("m", "after", "William Riker")];
-        let (rows, _) = diff_rows(&from, &to);
-        assert_eq!(
-            rows[0].diff_changed_columns.as_deref(),
-            Some("author|body_hash_blake3|preview")
+        let diff = diffed(
+            &[("m", "before", "Riker")],
+            &[("m", "after", "William Riker")],
         );
+        assert_eq!(
+            diff.rows[0].diff_changed_columns.as_deref(),
+            Some("author|preview|text")
+        );
+    }
+
+    /// A change past what the preview shows still marks the row: what the
+    /// node says is compared, not its row alone.
+    #[test]
+    fn an_edit_past_the_preview_is_a_change_of_text() {
+        let head = "Make it so. ".repeat(40);
+        let (before, after) = (format!("{head}Engage."), format!("{head}Belay that."));
+        let diff = diffed(&[("m", &before, "Picard")], &[("m", &after, "Picard")]);
+        assert_eq!(diff.rows[0].preview, row("m", &before, "Picard").preview);
+        assert_eq!(status(&diff.rows[0]), "modified");
+        assert_eq!(diff.rows[0].diff_changed_columns.as_deref(), Some("text"));
+    }
+
+    /// A chat's message is kept as an item, what it says in its body, and
+    /// an edit to that body is a change of its text too.
+    #[test]
+    fn an_edit_to_an_items_body_is_a_change_of_text() {
+        let head = "Make it so. ".repeat(40);
+        let side = |said: &str| {
+            let item = crate::item::Item::new(ItemForm::Message, markdown(said));
+            (
+                vec![row("m", said, "Picard")],
+                vec![Section::item("m", "msg".into(), item)],
+            )
+        };
+        let (from_rows, from_pieces) = side(&format!("{head}Engage."));
+        let (to_rows, to_pieces) = side(&format!("{head}Belay that."));
+        let diff = diff_document(
+            Some((&from_rows, &from_pieces)),
+            Some((&to_rows, &to_pieces)),
+        );
+        assert_eq!(diff.rows[0].diff_changed_columns.as_deref(), Some("text"));
     }
 
     /// A message marked added, removed or changed is still drawn in its
@@ -603,6 +700,18 @@ mod tests {
             "{}\n\n{MODIFIED_OPEN}",
             crate::section::box_open("m", "msg msg--slack")
         )));
+    }
+
+    /// A message gone from before one that stays: the two sides' keys tie
+    /// where they interleave, so the diff is kept in its own order.
+    #[test]
+    fn a_diff_of_keyed_pieces_is_kept_in_its_own_order() {
+        let key = |n| crate::order_key::OrderKey::default().number(5).number(n);
+        let boxed =
+            |uuid: &str, n| Section::in_box(uuid, "msg".into(), markdown("hi\n\n")).at(key(n));
+        let d = diff_sections(&[boxed("a", 0), boxed("b", 1)], &[boxed("b", 0)]);
+        assert_eq!(d.len(), 2);
+        crate::section::order_keys("doc", &d).unwrap();
     }
 
     #[test]

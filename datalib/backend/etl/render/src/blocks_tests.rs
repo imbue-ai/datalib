@@ -8,7 +8,7 @@ fn page() -> Vec<Block> {
             text(" Ten [Forward] & *aft*"),
         ]),
         bullets(vec![vec![Inline::Chip {
-            shown: "Data".into(),
+            shown: Some("Data".into()),
             handle: "email:data@enterprise.starfleet".into(),
         }]]),
         Block::Table(vec![
@@ -124,6 +124,58 @@ fn structured_words_keep_what_a_line_is() {
     assert_eq!(structured_words(&markdown(theirs)).text, w.text);
 }
 
+/// What structured words say without their marks is the plain words: what
+/// a search quotes of the text it embedded. A cell's divider stays, as
+/// plain words have one of their own.
+#[test]
+fn structured_words_without_their_marks_are_the_plain_words() {
+    let md = "## Warp core\n\n**Now** *and* ~~then~~: run `purge`\n\n- Coolant\n  1. Vent\n  2. Refill\n\n\
+              > Aye.\n>\n> Sir.\n\n| Deck | | Who |\n|---|---|---|\n| 36 | | |\n\n\
+              ```python\nif hot:\n    vent()\n```\n\n**Red ** alert";
+    let w = structured_words(&markdown(md));
+    let mut said = String::new();
+    let mut at = 0;
+    for mark in &w.marks {
+        said.push_str(&w.text[at..mark.at.start]);
+        at = mark.at.end;
+    }
+    said.push_str(&w.text[at..]);
+    let words = |s: &str| -> Vec<String> {
+        s.split_whitespace()
+            .filter(|w| !["|", "·"].contains(w))
+            .map(String::from)
+            .collect()
+    };
+    let plain = super::words(&markdown(md));
+    assert_eq!(words(&said), words(&plain.text), "{:?}", w.text);
+    assert!(plain.marks.is_empty());
+}
+
+/// Someone with no name in the record is drawn by their handle, named by it
+/// in plain words, and marked in what search reads, which does not say it.
+#[test]
+fn someone_with_no_name_is_their_handle() {
+    let riker = Handle::discord("1702").unwrap();
+    let says = [Block::Para(vec![
+        text("Hail @"),
+        by_handle(&riker),
+        text(", now"),
+    ])];
+    assert!(draw(&says).starts_with("Hail @[1702](datalib:handle/discord/1702 "));
+    assert_eq!(
+        super::words(&says).text,
+        "Hail @<datalib:handle/discord/1702>, now"
+    );
+    let found_by = structured_words(&says);
+    assert_eq!(found_by.text, "Hail @, now");
+    assert_eq!(found_by.marks.len(), 1);
+    assert_eq!(found_by.marks[0].at, 6..6);
+    assert_eq!(found_by.marks[0].reads, "discord:1702");
+    let (form, kept) = stored(&says);
+    assert!(!kept.contains("shown"), "{kept}");
+    assert_eq!(read(form.as_str(), &kept, None).unwrap(), says);
+}
+
 /// A mark goes against the words it is around, and around none is none.
 #[test]
 fn a_mark_around_no_words_is_not_written() {
@@ -178,8 +230,11 @@ fn a_value_round_trips_through_the_store() {
         Vec::new(),
     ] {
         let (form, text) = stored(&value);
-        assert_eq!(read(form, &text).unwrap(), value);
+        assert_eq!(read(form.as_str(), &text, None).unwrap(), value);
     }
-    assert_eq!(stored(&[Block::Plain("hi".into())]), ("plain", "hi".into()));
-    assert!(read("rot13", "uv").is_err());
+    assert_eq!(
+        stored(&[Block::Plain("hi".into())]),
+        (TextForm::Plain, "hi".into())
+    );
+    assert!(read("rot13", "uv", None).is_err());
 }

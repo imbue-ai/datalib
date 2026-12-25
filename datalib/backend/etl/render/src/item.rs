@@ -107,8 +107,11 @@ impl Item {
 
     /// What it says under who said it and when.
     pub fn headed(&self) -> Vec<Block> {
-        let who = self.author.as_deref().or(self.heading.as_deref());
-        let who = blocks::name(who.unwrap_or_default());
+        let handle = self.author_handle.as_deref().and_then(Handle::parse);
+        let who = match (self.author.as_deref().or(self.heading.as_deref()), handle) {
+            (None, Some(handle)) => blocks::by_handle(&handle),
+            (who, _) => blocks::name(who.unwrap_or_default()),
+        };
         let mut out = vec![Block::Para(vec![who, blocks::text(" "), self.stamp()])];
         out.extend(self.body.iter().cloned());
         out
@@ -153,17 +156,17 @@ impl Item {
         .render()
     }
 
-    /// The item as the render store keeps it, at `seq` of `document_uuid`:
-    /// what its node does not hold.
-    pub fn row(&self, document_uuid: &str, seq: i64, uuid: Option<String>) -> SectionRow {
+    /// The item as the render store keeps it, at `order_key` of
+    /// `document_uuid`: what its node does not hold.
+    pub fn row(&self, document_uuid: &str, order_key: String, uuid: Option<String>) -> SectionRow {
         let count = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
         let (text_form, text) = crate::blocks::stored(&self.body);
         SectionRow {
             document_uuid: document_uuid.to_string(),
-            seq,
+            order_key,
             uuid,
             text,
-            text_form: text_form.to_string(),
+            text_form: text_form.as_str().to_string(),
             form: Some(self.form.as_str().to_string()),
             heading: self.heading.clone(),
             link: self.link.clone(),
@@ -183,7 +186,7 @@ impl Item {
     /// is not drawn.
     pub fn of_row(row: &SectionRow, rows: &HashMap<String, RowFacts>) -> Option<Self> {
         let form = ItemForm::parse(row.form.as_deref()?)?;
-        let body = crate::blocks::read(&row.text_form, &row.text).ok()?;
+        let body = crate::blocks::read(&row.text_form, &row.text, row.uuid.as_deref()).ok()?;
         let count = |n: Option<i64>| u64::try_from(n.unwrap_or(0)).unwrap_or(0);
         let own = row.uuid.as_ref().and_then(|uuid| rows.get(uuid));
         let reactions = row
@@ -407,7 +410,14 @@ mod tests {
     }
 
     fn read_back(item: &Item) -> Option<Item> {
-        Item::of_row(&item.row("doc", 0, Some("m1".into())), &rows_of(item, "m1"))
+        Item::of_row(
+            &item.row(
+                "doc",
+                crate::order_key::OrderKey::position(0).into_string(),
+                Some("m1".into()),
+            ),
+            &rows_of(item, "m1"),
+        )
     }
 
     fn spock(uuid: &str, emoji: &str, name: &str) -> Reaction {
@@ -544,7 +554,11 @@ mod tests {
         );
         assert!(drawn.contains("🖖 4<span"), "{drawn}");
         assert!(drawn.contains("\">3 people</span>"), "{drawn}");
-        let row = item.row("doc", 0, Some("m1".into()));
+        let row = item.row(
+            "doc",
+            crate::order_key::OrderKey::position(0).into_string(),
+            Some("m1".into()),
+        );
         assert_eq!(row.heading.as_deref(), Some("Custom instructions"));
         assert_eq!(
             row.reactions.as_deref(),
@@ -560,7 +574,15 @@ mod tests {
         let item = riker();
         let mut rows = rows_of(&item, "m1");
         rows.remove("r1");
-        let back = Item::of_row(&item.row("doc", 0, Some("m1".into())), &rows).unwrap();
+        let back = Item::of_row(
+            &item.row(
+                "doc",
+                crate::order_key::OrderKey::position(0).into_string(),
+                Some("m1".into()),
+            ),
+            &rows,
+        )
+        .unwrap();
         assert!(back.reactions.is_empty());
     }
 
@@ -595,7 +617,11 @@ mod tests {
     #[test]
     fn an_item_round_trips_through_its_row() {
         let item = riker();
-        let row = item.row("doc", 3, Some("m1".into()));
+        let row = item.row(
+            "doc",
+            crate::order_key::OrderKey::position(3).into_string(),
+            Some("m1".into()),
+        );
         assert_eq!(row.form.as_deref(), Some("message"));
         assert_eq!(row.heading, None);
         assert_eq!(read_back(&item), Some(item.clone()));
@@ -606,7 +632,11 @@ mod tests {
     /// A row kept whole, or in a form a newer build wrote, is no item.
     #[test]
     fn a_whole_piece_or_an_unknown_form_is_no_item() {
-        let mut row = riker().row("doc", 0, None);
+        let mut row = riker().row(
+            "doc",
+            crate::order_key::OrderKey::position(0).into_string(),
+            None,
+        );
         row.form = None;
         assert_eq!(Item::of_row(&row, &HashMap::new()), None);
         row.form = Some("page".into());

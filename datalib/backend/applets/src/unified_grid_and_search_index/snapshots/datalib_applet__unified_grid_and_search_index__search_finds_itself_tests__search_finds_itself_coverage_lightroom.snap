@@ -5,9 +5,14 @@ expression: coverage.render(&sources)
 created_at:
   checked: tng_lightroom 5
   never: (none), unified_grid_and_search_index
+h3: its own cell
+  checked: tng_lightroom 1
+  never: (none), unified_grid_and_search_index
 id:
   checked: tng_lightroom 26
   never: (none), unified_grid_and_search_index
+id: its own uuid
+  checked: (none) 5, tng_lightroom 38, unified_grid_and_search_index 2
 item_count:
   checked: tng_lightroom 4
   never: (none), unified_grid_and_search_index
@@ -24,8 +29,8 @@ pasted: its document
   never: (none), unified_grid_and_search_index
 pasted: its own uuid
   checked: (none) 5, tng_lightroom 38, unified_grid_and_search_index 2
-place: its own cell
-  checked: tng_lightroom 1
+size_bytes:
+  checked: tng_lightroom 4
   never: (none), unified_grid_and_search_index
 source:
   checked: tng_lightroom 38, unified_grid_and_search_index 2
@@ -48,14 +53,8 @@ terms: label:
 terms: lens:
   checked: tng_lightroom 2
   never: (none), unified_grid_and_search_index
-terms: near:
-  checked: tng_lightroom 3
-  never: (none), unified_grid_and_search_index
 terms: pictured:
   checked: tng_lightroom 5
-  never: (none), unified_grid_and_search_index
-terms: place:
-  checked: tng_lightroom 3
   never: (none), unified_grid_and_search_index
 terms: rating:
   checked: tng_lightroom 3

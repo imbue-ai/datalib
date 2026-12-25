@@ -127,10 +127,12 @@ the first place it was seen.
 `src/comments.rs`. Each thread is a collapsed
 `<details class="comment-thread">`. Its summary says how many messages
 it holds, whether it was resolved, and the start of the text it was made
-on. Inside are that text as a quote, then the comment and every reply.
-Each message is a `<div class="msg">` section with the header every chat
-uses: author, then time. A reply that resolved or reopened the thread
-says so, and a deleted one says it was deleted.
+on. Inside are the comment and every reply, each a `<div class="msg">`
+section with the header every chat uses: author, then time. The text
+the thread was made on is a quote in the first comment's box, above its
+header, since the thread's node is that comment's. A reply that
+resolved or reopened the thread says so, and a deleted one says it was
+deleted.
 
 **Where a thread goes.** Drive's `anchor` is an id only the Docs editor
 can resolve, but a comment carries the text that was selected
@@ -140,7 +142,10 @@ follows the block sharing the longest opening of it, at least 24
 characters. A thread on a list item waits for the end of the list, so
 the list stays one list. A thread with no quote, or whose text is gone,
 goes under "Comments not tied to the text" at the end. On one real
-account about four in five threads were placed.
+account about four in five threads were placed. The text that goes on
+after a thread, up to the next heading or thread, is a `Part` named for
+its first line (`Text` when it has none), under the heading that holds
+it, else in the file.
 
 **Who wrote it.** Drive names a comment's author by display name only:
 no address. The author's handle is `google:name/<the name>`. The
@@ -172,6 +177,14 @@ so a thread follows the table or the block holding that text.
 | the deck | `Google Slides` | as above | as above |
 | each comment and reply | `Google Doc Comment`, `Google Sheet Comment`, `Google Slides Comment` | its own `createdTime` | as above |
 
+Every piece of a document is one node's body: the file's title line
+and the text above its first heading are the file's own, a heading's
+or a slide's part is its node's, and a comment is its own. For the
+rest Datalib composes nodes keyed on the file id (`ids::part`): a
+`Part` for each run of text after a comment thread, and a `Part`
+"Comments not tied to the text", holding those threads, where there
+are any.
+
 Each node's `source_url` opens the file in Docs, Sheets or Slides; a comment's
 opens that comment (`?disco=<comment id>`). The document's id is minted from the
 file id alone, so a fetch problem keyed `files:<id>` lands on it.
@@ -196,7 +209,9 @@ Drive. A run narrowed to one file reads that one file's rows.
 
 **Where a file sits** (`datalib_nodes.md` §"`parent_uuid`…"; `src/tree.rs`).
 The file is in its folder, under the folders above that one, each a
-place of kind `Folder`, named. A file's folders are its
+place of kind `Folder`, named. The file is a place as well, and so is each
+heading or slide in it, so the tree opens a Doc down to its last heading;
+files sort by name, after the folders. A file's folders are its
 `file_parents` row, from the newest listing, else its `files` row's
 `parents`, as of its capture. The row's own `parents` come first, then
 the folders of each shortcut that points at the file, each folder once
@@ -224,8 +239,10 @@ unit that reads `folders`, `drives`, `file_parents`, `files` and
 A folder no rendered file is
 under is left out: the raw store keeps a folder Drive deleted, which
 would stay in the tree for good. A file in no folder sits at
-the top of the source. Each comment thread sits in the
-file; the thread is its first comment's node, and its replies sit in it.
+the top of the source. Each comment thread sits under the heading
+whose part it was made in, else in the file, or in "Comments not tied
+to the text";
+the thread is its first comment's node, and its replies sit in it.
 The thread's node is named for the first line of the text it was made
 on; a thread with no quote is named for its first comment's first line,
 or `(empty thread)` when that has no text.

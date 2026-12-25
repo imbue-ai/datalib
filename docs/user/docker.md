@@ -6,9 +6,10 @@ neither do the credentials you give them. The image is
 `ghcr.io/imbue-ai/datalib`, built for Linux on x86_64 and arm64, and it
 runs on macOS and Linux under Docker Desktop, Docker Engine, or Colima.
 
-It ships with a small demo data library already synced — two dozen
-sources of Star Trek: TNG-themed fixture data — so you can see the app
-before you hand it anything of yours.
+It ships with a demo library already synced, so you can see the app
+before you hand it anything of yours: Elizabeth Bennet's, from *Pride
+and Prejudice*, the same one as the
+[sample library](sample_library.md) each release publishes.
 
 ## The short version
 
@@ -18,7 +19,7 @@ Generate a token, start the demo, open it — on macOS, in one go:
 export DATALIB_TOKEN=$(openssl rand -hex 16)
 docker run -d --rm --name datalib-demo \
   -p 127.0.0.1:8731:8731 -e DATALIB_TOKEN \
-  ghcr.io/imbue-ai/datalib@sha256:26763e110664187f7ff84fdaee735b0cb2d651d673177240a5c5b6ddb509d0ea datalib-http /opt/datalib/demo &&
+  ghcr.io/imbue-ai/datalib@sha256:1efc0bacea35f533906f621aaba88b4bc562732eb27de704d156bc4e361bfed0 datalib-http /opt/datalib/demo &&
   sleep 3 && open "http://127.0.0.1:8731/?token=$DATALIB_TOKEN"
 ```
 
@@ -56,7 +57,7 @@ page:
 
 <!-- doc-test: setup -->
 ```sh
-IMG=ghcr.io/imbue-ai/datalib@sha256:26763e110664187f7ff84fdaee735b0cb2d651d673177240a5c5b6ddb509d0ea
+IMG=ghcr.io/imbue-ai/datalib@sha256:1efc0bacea35f533906f621aaba88b4bc562732eb27de704d156bc4e361bfed0
 PORT=8731                        # host port the web UI will be on
 TOKEN="$(openssl rand -hex 16)"  # the API token; the URL below carries it
 DATA_ROOT="$HOME/datalib-docker" # where your own data will go (step 2)
@@ -87,20 +88,16 @@ way a Jupyter server's URL carries one; your browser trades it for a
 cookie on the first load. The port is published on loopback only, so
 nothing else on your network can reach it.
 
-You are looking at the crew of the Enterprise's mail, chats, texts,
-calls, notes, calendars, contacts, PDFs and more, from two dozen
-sources, all in one grid. The sources that read files on disk read
-them again when you sync. The ones that stand in for a web service
-(Slack, Notion, GitHub and the like) cannot reach it, so their
-downloads are turned off and they keep what they already hold, as a
-source of yours does once its export is gone. The contacts app
-already knows a few of the crew, with Picard marked as you, so
-`from:me` and the person chips work; most of the people in the grid are
-linked to nobody yet, for you to try linking. The Annotations app holds
-Picard's labels, stars and comments. Search by words and by
-meaning both work right away: the image was built with every step run,
-the embeddings included. To sync from the command line, the same as
-**Sync everything** on the Manage tab:
+You are looking at Elizabeth Bennet's letters, chats, photographs,
+walks, calendar, contacts and Drive, with Jane Austen's novel itself,
+all in one grid; sorted by date, they tell the novel from her side.
+The sources that read files on disk read them again when you sync; the
+rest keep what they already hold, as a source of yours does once its
+export is gone. The contacts app has Elizabeth marked as you, so
+`from:me` and the person chips work, and the Annotations app holds her
+labels, stars and comments. Search by words and by meaning both work
+right away: the image carries the embeddings. To sync from the command
+line, the same as **Sync everything** on the Manage tab:
 
 <!-- doc-test: run demo-index -->
 ```sh
@@ -172,7 +169,7 @@ is_personal = true
 [[steps]]
 id = "gmail/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 inputs = ["gmail/ingest"]
 reads = "pinned"
 [steps.params]
@@ -185,7 +182,7 @@ id = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
 config_entries = true
-network = "any"
+network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
@@ -203,6 +200,12 @@ group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
 network = "any"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "none"
 EOF
 if [ "$(uname)" = Linux ] && [ "$(id -u)" != 1000 ]; then
   docker run --rm --user 0 --entrypoint chown -v "$DATA_ROOT:/data" "$IMG" -R 1000:1000 /data
@@ -365,25 +368,10 @@ beside the model, at `/root/.cache/datalib/models/NOTICE`.
 ## Checking who built the image
 
 The digest says which image you run, and this page names the one the
-release made. To see for yourself that an image was built by Datalib's
-release workflow from a release's own commit, ask for its *build
-provenance attestation*, a statement that workflow signed when it
-pushed the image. You need GitHub's CLI, `gh`, signed in to any
-account, and the release tag (its version):
-
-```sh
-tag=v0.55.0
-gh attestation verify "oci://$IMG" -R imbue-ai/datalib \
-  --signer-workflow imbue-ai/datalib/.github/workflows/release.yml \
-  --source-ref "refs/tags/$tag"
-```
-
-The attestation is also stored next to the image on ghcr.io, so adding
-`--bundle-from-oci` reads it from there rather than from GitHub. Check
-the digest you run, as `$IMG` does: given a tag, `gh` checks whatever
-image the tag points at when you ask. Images up to v0.54.1 carry no
-attestation. The check says where the image came from, not that the
-code in it is good.
+release made. To see for yourself that Datalib's release workflow built
+it from the release's own commit, run the check in
+[Checking who built what you downloaded](first_time_user.md#checking-who-built-what-you-downloaded)
+with `IMG` set as above.
 
 ## What the container can see
 

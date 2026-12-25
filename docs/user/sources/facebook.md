@@ -4,8 +4,11 @@
 
 `type = "facebook"` — Facebook's "Download your information" export,
 in JSON (`export`). Mirrors posts, photo albums, comments, reactions
-and Messenger conversations; friends as contacts; every other file of the export goes to
-the raw store.
+and Messenger conversations; friends as contacts; and nearly every other
+file of the export as a page of its own (search history, notifications,
+settings, logins, what advertisers know). Exports of either format are
+read: the older one, whose records carry an `fbid`, and the newer one,
+whose records don't.
 
 **Settings & privacy** → **Settings** → **Accounts Center** → **Your
 information and permissions** → **Download your information**. Choose
@@ -65,12 +68,20 @@ and every photo or video a record points at is copied into the store.
   least 60% alike; a version that matches nothing is shown as a post of
   its own with a note. Cause: the export format; the matching rule is
   Datalib's. Nothing changes it.
-- **A post whose text changes between two exports becomes a new
-  document, and links to the old one stop working.** Your own posts
-  carry no Facebook id in the export, so each is identified by a hash of
-  its whole record; any change to the record (an edit, a field Facebook
-  adds) gives it a new identity. Cause: the export format gives no id;
-  hashing the record is Datalib's choice. Nothing changes it.
+- **Two posts, comments or edits made in the same second lose their
+  links when one of them changes.** The export gives a post no id, so
+  each is known by the second it was made in, and keeps its identity
+  when its text is edited or Facebook adds a field. Two made in one
+  second are told apart by their whole records instead, so a change to
+  one makes it a new document. The same goes for friends added in the
+  same second. Cause: the export format gives no id. Nothing changes it.
+- **An album with no photos is known by its name.** An album with photos
+  keeps its identity, and its photos theirs, when photos are added or
+  captioned, its description is edited or it is renamed: the export
+  names its media folder and each photo's file by Facebook's own ids. An
+  album with no photo and no cover has only its name, so renaming it, or
+  adding its first photo, makes it a new document, and links to the old
+  one stop working. Cause: the export format.
 - **Comments and reactions are not attached to the post they were left
   on.** All your comments are one document and all your reactions are
   another, oldest first, because a comment record names no post and a
@@ -88,14 +99,19 @@ and every photo or video a record points at is copied into the store.
   since shows as "Facebook user". In a group conversation with several
   deleted accounts, their messages cannot be told apart. Cause: the
   export format. Nothing changes it.
-- **Only part of the export is rendered and searchable.** Posts (yours,
-  on other pages, in groups), photo albums, comments, reactions,
-  Messenger conversations and friends are rendered. Everything else —
-  photos and videos outside posts and albums
-  (`your_uncategorized_photos.json`, `your_videos.json`), places, search
-  history, ad and login records, settings — is kept in the raw store only
-  and is not searchable. Cause: Datalib's implementation. Nothing in the
-  config changes it; read those tables from the raw store.
+- **Two files are never shown, and a cookie never is.**
+  `device_login_cookies.json` holds a whole browser cookie, which signs
+  in to your account, and `browser_cookies.json` a masked one. They stay
+  in the raw store, and a warning in the render step's `problems` names
+  them. A cookie field in
+  another file (`datr_cookie` beside a login) reads "kept in the raw
+  store, not shown here". Any other file of `security_and_login_information/`
+  Datalib does not know, and any file of a top folder it does not know,
+  is kept back and named the same way. Cause: Datalib's choice. Nothing
+  in the config changes it; read those tables from the raw store.
+- **A page of an export file shows the fields as Facebook names them,
+  less those it leaves empty.** The page says when there were some.
+  Cause: Datalib's implementation. Read the raw store for the rest.
 - **Some photos and videos the export mentions are missing.** Facebook
   leaves some media files (often videos) out of the export while its
   JSON still names them; each one is a warning in `problems`. Media
@@ -119,15 +135,22 @@ and every photo or video a record points at is copied into the store.
 The render step makes one document per post (your timeline posts,
 posts on other pages, group posts), one per photo album, one per
 Messenger conversation, one document holding every comment you made,
-one holding every reaction, and one contact per friend. The grid kinds
-are `Facebook Post` with `Facebook Post Message` and `Facebook Post
+one holding every reaction, and one contact per friend. Every other
+file (but those above) is one page, named for the file, which says in a
+sentence what it holds and where in the export it was. Each record in
+the file is a node on its page, newest first: its time, its photo or
+video, and its fields beside their names, with a long list folded under
+its name. The page sits under the top folder of the export it came from
+(`Logged information`, `Preferences`, …). The kinds are `Facebook Post` with `Facebook Post Message` and `Facebook Post
 Version` rows; `Facebook Album` with `Facebook Album Message` (the
 description) and `Facebook Photo` rows; `Facebook Comments` with
 `Facebook Comment` and `Facebook Comment Version`; `Facebook Reactions`
 with `Facebook Reaction`; `Facebook Conversation` with `Facebook
 Message` (and `Facebook Reaction` for a reaction on a message); and
 `Contact` for a friend, each under the source's one `People` place
-(kind `People`), which has no record in the export. A conversation
+(kind `People`), which has no record in the export; and `Facebook Export
+Page` with `Facebook Export Record` (or `Facebook Photo` and `Facebook
+Video`, where the record is one), under a `Facebook Export Folder`. A conversation
 sits under the Messenger folder Facebook filed it in, a node of kind
 `Facebook Inbox` (`Messenger`, `Messenger · requests`, `Messenger ·
 filtered`, `Messenger · end-to-end encrypted`, …), and a group post
@@ -156,13 +179,17 @@ digit gets a `t_` prefix. Each table has two columns:
 
 | column | what it holds |
 |---|---|
-| `id` | the record's `fbid` where it has one; otherwise a uuidv5 of the table name and the record's JSON |
+| `id` | for a post, a comment, a saved version or a friend, a uuidv5 of the table name and the record's `timestamp`; for an album, its id (below); otherwise the record's `fbid` where it has one, else a uuidv5 of the table name and the record's JSON |
 | `payload` | the record as the export wrote it (JSONB), with Facebook's mis-encoded non-ASCII text repaired |
 
 One record is one element of the file's top-level array, or of the
 single array an object wraps (`{"comments_v2": […]}`); a file that is
-one object (an album, the profile) is one row. Where one `fbid` names
-two records that differ, both are kept, each keyed by its content.
+one object (an album, the profile) is one row. An album's `id` is the
+digits ending the name of the media folder most of its photos are in,
+else its cover's; for an album with neither, a uuidv5 of the table name
+and the album's name. Where one `timestamp`, `fbid` or album's id names
+two records that differ, both are kept, each keyed by its content. A
+reaction is always keyed by its content, less any `fbid`.
 
 The tables most people want:
 
@@ -202,6 +229,8 @@ millisecond, from the oldest.
 | upstream id | where it is |
 |---|---|
 | a record's `fbid` (reactions, posts on other pages, edits) | `<table>.id` |
+| an album's id (the digits ending its media folder's name, `TenForwardNights_100000000000001` → `100000000000001`) | `your_facebook_activity_posts_album.id` |
+| a photo's id | the file name in its `uri`, without the extension |
 | a Messenger conversation id (the digits ending its folder name, `williamriker_1000000001` → `1000000001`) | `messenger_threads.id`, `json_extract(payload, '$.thread_id')` in both Messenger tables, and the first part of `messenger_messages.id` |
 | an export-relative media path (`uri`) | `media_blobs.name` |
 | a record that references a media file | `media_blobs.owner_id` = that record's `id` |
@@ -263,6 +292,10 @@ problem. The newest `sync_runs` row says how the last read ended.
      a numbered part of a table whose other parts are present but it is
      not (an export unzipped only in part). Its table kept last sync's
      rows.
+   - `listing:the export's layout`: none of the folders Facebook puts in a
+     JSON export is there. The sample says what was found: another
+     folder (often an export unpacked one level too deep), or an export
+     in HTML. Nothing already stored was deleted.
    - `listing:files`: a folder under the export could not be listed, or
      a symbolic link was found (links are not followed). No table was
      pruned that run.
@@ -280,7 +313,8 @@ problem. The newest `sync_runs` row says how the last read ended.
    (`<data_root>/<source id>/render_markdown/indexed_markdown.doltlite_db`):
 
    ```sql
-   SELECT severity, field, sample, count(*) FROM problems
+   SELECT p.severity, p.code, n.name, count(*)
+     FROM problem_nodes p JOIN datalib_nodes n ON n.uuid = p.uuid
     GROUP BY 1, 2, 3 ORDER BY 4 DESC
    ```
 

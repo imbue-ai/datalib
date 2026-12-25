@@ -3,6 +3,7 @@
 // `open` should not pull the card's components in with it.
 import { annotationsSource } from "./annotations";
 import { parseCardSource } from "./cardCall";
+import { viewOrder, type ViewId } from "./viewOrder";
 
 export type LogViewOpts = {
   run?: string | null;
@@ -87,9 +88,13 @@ export function contactsSource(): string {
 }
 
 /// The source of the Time series card.
-export function timeSeriesSource(): string {
-  return "timeSeriesView()";
+export function timeSeriesSource(of?: TimeSeriesViewOpts): string {
+  return of ? `timeSeriesView(${JSON.stringify(of)})` : "timeSeriesView()";
 }
+
+/// The node whose time series the card lists: with `source`, every one of
+/// that source, else those about the node or a node under it.
+export type TimeSeriesViewOpts = { node: string; name?: string; source?: string };
 
 /// What an applet row's Browse opens: the view of an applet whose rows
 /// are its own (the server enables Browse on exactly those), else
@@ -101,20 +106,21 @@ export function appletBrowseSource(appletId: string): string | null {
   return null;
 }
 
-/// The source of a search card on `q`.
-export function searchSource(q: string): string {
-  return `searchView(${JSON.stringify({ q })})`;
+/// The source of a search on `q`, in the view searches open in unless
+/// `view` names one.
+export function searchSource(q: string, view: ViewId = viewOrder("search")[0]): string {
+  if (view === "map") return placesSource({ q });
+  return `searchView(${JSON.stringify(view === "table" ? { q, view } : { q })})`;
 }
 
 /// What a node card shows, by its `datalib:` name (`datalib:node/<uuid>`):
-/// a place, a source's data among them. `name` titles it, and `doc` is the
-/// document the place is, when it is one.
+/// a place, a source's data among them. `name` titles it.
 export type NodeViewOpts = {
   node: string;
   name?: string | null;
-  doc?: string | null;
   /// The search it opens on; its place's documents when none is given.
   q?: string | null;
+  view?: "list" | "table";
 };
 
 /// The source of a node card.
@@ -122,10 +128,12 @@ export function nodeSource(opts: NodeViewOpts): string {
   return `nodeView(${JSON.stringify(opts)})`;
 }
 
-/// What the places map shows: the located rows of `q`, and for a place a
-/// chip names, the map centred `at` it with a pin, titled by its `name`.
+/// What the places map shows: the located rows of `q`, of one `node` of
+/// the Library when it names one, and for a place a chip names, the map
+/// centred `at` it with a pin. `name` is what either is called.
 export type PlacesViewOpts = {
   q?: string;
+  node?: string;
   at?: { lat: number; lng: number };
   name?: string;
 };
@@ -145,17 +153,4 @@ export function librarySource(): string {
 export function documentSource(page: string, section: string | null = null): string {
   const args = section === null ? [page] : [page, section];
   return `documentView(${args.map((a) => JSON.stringify(a)).join(", ")})`;
-}
-
-/// The problems grid listing exactly the rows a Manage row's red and
-/// yellow numbers count: `query` is the one the server sent with the row
-/// (`problems_query`, `http/src/manage/problems.rs`), so the list is the
-/// number. `problemsUrl` is the applet's `/problems`.
-export function problemsSource(problemsUrl: string, query: string, name: string): string {
-  return `gridView(${JSON.stringify({
-    url: problemsUrl,
-    q: query,
-    name,
-    placeholder: "search problems…  (try: severity:error, -stage:fetch, muted:yes)",
-  })})`;
 }

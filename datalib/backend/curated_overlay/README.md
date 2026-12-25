@@ -1,12 +1,14 @@
 # A curated overlay: a person's own stores over synced data
 
-`datalib_curated/` holds what a person made and nothing can rebuild:
+`datalib_curated/` holds what a person made, which nothing can rebuild
+([`app_stores.md`](../../../docs/dev/app_stores.md#the-curated-stores)):
 their contacts (`datalib_contacts/contacts.doltlite_db`), their labels
 and what they said about things
-(`datalib_annotations/annotations.doltlite_db`), the problem rows they
-muted (`datalib_problem_mutes/mutes.doltlite_db`) and their folders and
-links under *Home* (`datalib_home/home.doltlite_db`). No sync writes
-them. After an upgrade, the new build opens files the previous one
+the problems they muted and their bookmarks
+(`datalib_annotations/annotations.doltlite_db`). No sync writes
+them. A set frozen at release 0.63 or before also holds the bookmarks
+store of its day (`datalib_home/home.doltlite_db`), which the
+Annotations store's first open copies. After an upgrade, the new build opens files the previous one
 wrote, and has to bring them forward and fit them to the new data.
 
 Two kinds of store come into a test, and each checks what the other
@@ -16,11 +18,12 @@ cannot:
    lays down the TNG root, serves the applets that write
    `datalib_curated/` over it, and runs
    [`curate_tng.py`](../../../tests/fixtures/curated/curate_tng.py)
-   against their routes: Picard's contacts, a merge, `me`, mutes, *Home*
-   folders and links, and in the Annotations app bookmarks, a label
+   against their routes: Picard's contacts, a merge, `me`, mutes, and
+   in the Annotations app bookmarks, some under a label inside
+   *Bookmarks*, a label
    inside a label, stars, a thumb up and down, comments with a reply and
    an agent's suggestions waiting for him. Every build's routes make
-   them, so they check the routes and are what the demo image,
+   them, so they check the routes and are what the TNG sample library,
    `dev_tng` and the copy-restore test take
    (`datalib_curated.tar`). They are always in this build's shape, so
    they cannot show an upgrade.
@@ -48,8 +51,7 @@ Both go through this crate, in this order:
    exceptions and why. The made stores must also be all the stores the
    app has (`assert_every_store_is_there`).
 3. **`open_as_owners`** opens each the way its one writer does at
-   launch: the contacts and Annotations applets' `Store::open`, the index applet's opens
-   of the mutes and of *Home*. That runs each store's migrations up to this build's
+   launch: the contacts and Annotations applets' `Store::open`. That runs each store's migrations up to this build's
    shape, as an upgrade would. A frozen set must then be in the shape
    the made stores are in, as `_datalib_meta` records it (`shapes`).
 4. **`overlay`** asks the shipped search (`datalib-applet search`), as
@@ -65,18 +67,18 @@ Both go through this crate, in this order:
      `pick:` or `comment:` finds nothing for;
    - `from:me` misses a row that one of the "me" contact's handles
      finds;
-   - a mute names no problem the root has, or the Manage counts still
-     count it;
-   - a link under *Home* names something the root does not have: a node
-     or a photo the index holds, a source or step it holds rows of, an
-     applet the config runs, a label the Annotations store places. A
-     place's uuid is minted from upstream ids, so this is the check that
-     a link made on one render still finds its place on a root rendered
-     afresh.
+   - a mute names no problem the root has, or a search for the
+     ones not muted, which every count is, still finds it;
+   - a bookmark (a filing under *Bookmarks* or a label inside it) names
+     something the root does not have: a node or a photo the index
+     holds, a source or step it holds rows of, an applet the config
+     runs, a label the Annotations store places. A place's uuid is
+     minted from upstream ids, so this is the check that a bookmark made
+     on one render still finds its place on a root rendered afresh.
 
    It answers with the sources each contact, handle, label, rating,
    thumb, comment and `from:` reaches, each mute's problem and what each
-   link names. The TNG test snapshots it for the made stores
+   bookmark names. The TNG test snapshots it for the made stores
    (`overlay.snap`) and for each frozen set (`frozen_<X.Y.Z>.snap`), with
    a dump of each made store and the Library tree as the app opens it
    (`library_tree.snap`, `datalib-applet tree`); the bake snapshots the

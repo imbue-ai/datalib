@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 14;
+pub const RENDER_VERSION: u32 = 15;
 
 /// One page of converted text.
 pub struct Page {

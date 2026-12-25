@@ -24,7 +24,7 @@ no artifacts: it reads what steps already wrote.
 [[applets]]
 id = "slack_work"
 command = "datalib-applet slack"
-network = "any"
+network = "none"
 [applets.params]
 tree = "slack/render_markdown"
 ```
@@ -49,7 +49,10 @@ a step, but none of latchkey's `LATCHKEY_*` variables.
 `network` is what the applet may reach over the network, as for a step
 ([`config_model.md`](config_model.md#what-a-step-may-reach-network)): left
 out it is `"any"`. With `"none"` the gateway starts the applet so that it
-can open no socket but a unix one, which is all the gateway needs. Each
+can open no socket but a unix one, which is all the gateway needs. On a
+mac, whatever its `network`, it also writes only its library, the
+temp and cache folders and its socket's folder
+([`config_model.md`](config_model.md#what-a-step-may-write-on-a-mac)). Each
 attempt the sandbox refuses is an error line in the server's log naming
 the applet, the program and what it tried, as far as the platform reports
 it ([`config_model.md`](config_model.md#what-a-step-may-reach-network)).
@@ -97,7 +100,7 @@ grid.
 One invocation, one process:
 
 ```
-<command> --socket /tmp/datalib-<random>/s --frontend-dir <root>/system/frontend/<id>
+<command> [--read-only] --socket /tmp/datalib-<random>/s --frontend-dir <root>/system/frontend/<id>
 ```
 
 **Write the directory, listen on the unix socket `--socket` names, then
@@ -174,8 +177,26 @@ fixing, one line from the exit that fixes it. Write best-effort
 (`let _ = writeln!(…)`), the way `print_ready` and
 `datalib_parent_watch::report` do.
 
-That is the whole contract. There is no protocol version, no handshake,
-and no registration call.
+### A library served read-only
+
+When the server runs as `datalib-http --read-only`, it adds
+`--read-only` to each applet's command line, beside `--socket` and
+`--frontend-dir`. The applet must then refuse every route that changes
+anything, with a `403`, and print `DATALIB_APPLET_READY read_only`
+instead of the bare line. The gateway starts no applet that prints the
+bare line, and refuses one that prints `read_only` when it was not
+asked to, so an applet that has never heard of the mode is not proxied
+to at all; one whose argument parser refuses an unknown flag stops
+before it is ready, which comes to the same. A read that is sent as a `POST`,
+because its question is long, is still a read.
+
+In `datalib-applet` the gate does this (`applets/src/gate.rs`): each
+applet hands it the routes it answers read-only, by method and by the
+path its router spells. The contacts and Annotations applets hand it
+their routes of kind `read`.
+
+That is the whole contract. There is no protocol version and no
+registration call; the `read_only` word is the one reply an applet owes.
 
 ## Applets are started eagerly and kept running
 
@@ -239,25 +260,18 @@ exactly like ones a user dropped in by hand. Writing the two files
 yourself into `system/frontend/user/` defines a component with no
 applet and no config entry involved.
 
-**A component's card writes a date as `<time datetime="…">`** and the
-app draws it as the date chip a document draws, with its clicks
-([`chips.md`](chips.md#a-date)). A component has none of the app's code,
-so this is how its dates follow the status bar's clock. A `datetime`
-the chip cannot read stays as written.
+**A component's card writes a date as `<time datetime="…">`**, and the
+app draws it as a date chip ([`chips.md`](chips.md#a-date)).
 
-### Why the name is a hash and the metadata is separate
+The name is a hash because the browser never evicts a module: a new
+URL is the only way an edited component is evaluated again, and
+byte-identical components in two namespaces share one `/modules/<hash>`.
+So the `.js` stays byte-identical to what the browser evaluates, and
+title, description and arguments live in the sibling `<name>.json`.
 
-Addressing code by content buys two things. The browser keeps one
-module instance per resolved URL, so byte-identical components in two
-namespaces resolve to the same `/modules/<hash>` and are evaluated
-once. And editing a component becomes an ordinary write of a new file
-plus a one-line metadata update — the old bytes stay addressable for
-anything mid-render, and the URL changes, which is the only way a
-module registry that never evicts will re-evaluate anything.
-
-The `.js` therefore has to stay byte-identical to what the browser
-evaluates, which is why title, description and arguments live in a
-sibling `<name>.json` rather than as frontmatter.
+Components come from a directory, not an endpoint, because the
+gallery lists them and card source resolves against them before
+anything knows to ask a particular applet.
 
 ## Starting an applet is destructive to its namespace, and `user` is reserved
 
@@ -279,14 +293,6 @@ exactly why an applet may not take that id. The config loader rejects
 it (`datalib_config::RESERVED_APPLET_ID`); an applet allowed to
 claim `user` would have the user's own work deleted on the next
 reload.
-
-## Why components come from a directory, not an endpoint
-
-The gallery lists components, card source resolves against them, and
-the browser imports their code — all of which has to work before
-anything knows to ask a particular applet for anything. Reading them
-off the filesystem is what makes that possible; an endpoint would mean
-you could not list a component until something had already opened it.
 
 ## Authentication
 
@@ -312,16 +318,10 @@ weaker guard against a stray local process (see the table above).
 
 ## Two instances of one command
 
-The case the design is built around:
-
-- Both write **byte-identical component code**, so the store holds one
-  address and the browser evaluates it once.
-- Both write **different `component_args`**, each naming its own
-  instance, so the gallery shows two rows that call the same component
-  with different arguments.
-- If the two are on **drifted builds**, they write different bytes,
-  get different hashes, and stop sharing. That is correct rather than a
-  special case, and nothing has to detect it.
+The case the design is built around: two instances write one
+component's bytes, so the browser evaluates it once, and each its own
+`component_args`, so the gallery shows a row for each. Two on drifted
+builds write different bytes and simply stop sharing.
 
 ## When the store is re-read
 

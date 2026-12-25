@@ -2,18 +2,33 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
-Facebook Post "Two views of the bridge before alpha shift."  00000000-0000-80d5-a95b-fe11f630248a [document] [place]
-  Facebook Post Message  0b751fcc-e1c0-8cfc-af76-63e50c166b7e
+Facebook Post "Tea, Earl Grey, hot. ☕ Evening in Ten Forward with the senior staff."  00000000-0000-8088-b5a6-68dc3c8a0b72 [document] [place]
+  Facebook Post Version  0b751ce7-4e00-8339-8254-0a0066ada353
+  Facebook Post Message  0b751ce7-4e00-8701-a07c-c72390a9087e
 Facebook Group "Ten Forward Regulars"  00000000-0000-8134-8ad9-ee28afaf5209 [place]
-  Facebook Post "Guinan's new menu — try the Saurian brandy."  00000000-0000-83eb-9997-79540a4520c8 [document]
-    Facebook Post Message  0b754532-3f00-8241-8f48-e40ad1f7d630
+  Facebook Post "Guinan's new menu — try the Saurian brandy."  00000000-0000-8ba6-96ff-ed6d9a4180bf [document]
+    Facebook Post Message  0b754532-3f00-8541-853a-16bc6a8c1501
+Facebook Post "Jean-Luc Picard added a life event from January 5, 2364: Took command of the En…"  00000000-0000-8221-a031-50be43bdb93c [document] [place]
+  Facebook Post Message  0b7534ef-a600-8bb1-a3e8-b22394d38187
 Facebook Inbox "Messenger · end-to-end encrypted"  00000000-0000-826c-9a9b-43f4c21839e6 [place]
   Facebook Conversation "Deanna Troi"  00000000-0000-8c30-82a5-bc6ccada3dd3 [document]
     Facebook Message  0b75aae1-bd80-88f9-9b00-f89fa636a47f
     Facebook Message  0b75aae2-a7e0-8549-9308-872ca2740d0b
+Facebook Export Folder "Security and login information"  00000000-0000-827c-a720-741752febe32 [place]
+  Facebook Export Page "Account activity"  00000000-0000-88d0-9656-eb47bcad637b [document]
+    Facebook Export Record "Session updated"  0b756eeb-6600-8687-8c42-f72208664a52
+    Facebook Export Record "Login"  0b4ef672-98e0-8773-bdd2-162349d717f5
+Facebook Post "Ten Forward Nights"  00000000-0000-836a-a661-226127bc1f68 [document] [place]
+  Facebook Post Message  0b7574aa-5880-8c5c-86a8-4a947548d16a
 Facebook Group "Starfleet Academy Alumni"  00000000-0000-8375-9912-22ff7bb2363e [place]
-  Facebook Post "Class of 2327: reunion at Boothby's garden. Bring your own trowel."  00000000-0000-88f7-a8ca-8020c717b96b [document]
-    Facebook Post Message  0b753f3c-5e00-8e06-b236-c6aac8793f4d
+  Facebook Post "Class of 2327: reunion at Boothby's garden. Bring your own trowel."  00000000-0000-8943-b89b-d9d66566f6a7 [document]
+    Facebook Post Message  0b753f3c-5e00-8d11-afc0-5252dbdb0613
+Facebook Export Folder "Logged information"  00000000-0000-8404-8e79-1b8efe7f2270 [place]
+  Facebook Export Page "Your search history"  00000000-0000-8c67-b0c5-0bcf2f9a41ac [document]
+    Facebook Export Record "You searched Facebook"  0b750139-1f80-8f4d-81b4-b13eafe9aa80
+  Facebook Export Page "Notifications"  00000000-0000-8288-83c9-9a478487f0c2 [document]
+    Facebook Export Record "Guinan commented on your album."  0b757ad7-2800-8fda-9d12-89f20f6b06a8
+    Facebook Export Record "You have a new friend suggestion: Reginald Barclay."  0b7574e1-4700-8f60-8753-a7e1e5083077
 Facebook Inbox "Messenger"  00000000-0000-848f-b236-937c94be725c [place]
   Facebook Conversation "William Riker"  00000000-0000-8c82-8a32-5b80abc87553 [document]
     Facebook Message  0b75aa86-33e8-8605-8827-b1fa570515aa
@@ -46,40 +61,63 @@ Facebook Inbox "Messenger"  00000000-0000-848f-b236-937c94be725c [place]
     Facebook Message  0b75aab7-a040-8974-a9fa-b864d208d924
     Facebook Message  0b75aab8-8aa0-8f88-9479-99e31bf0a1f1
     Facebook Message  0b75aab9-7500-8649-a7c9-bcf2a91acd15
+Facebook Export Folder "Your Facebook activity"  00000000-0000-854d-bf93-19bf0f7ea1c9 [place]
+  Facebook Export Page "Your group membership activity"  00000000-0000-89db-ab29-87fdecc7016e [document]
+    Facebook Export Record "Jean-Luc Picard became a member of Ten Forward Regulars."  0b739215-1600-8286-bc69-8cb3f1efd3bd
+    Facebook Export Record "Jean-Luc Picard became a member of Starfleet Academy Alumni."  0b73567a-4c00-8586-87cd-7657d49efebc
+  Facebook Export Page "Places you have been tagged in"  00000000-0000-8757-974a-f1773f4958c7 [document]
+    Facebook Export Record "Farpoint Station"  0b7534ef-a600-8d75-9200-bcf475fe5e6d
+    Facebook Export Record "Ten Forward"  0b751ce7-4e00-81b4-897c-1163232ac82d
+  Facebook Export Page "Your uncategorized photos"  00000000-0000-8701-90da-89062751d307 [document]
+    Facebook Photo  0b751fc9-3840-81fc-8603-fa890f593d0e
+  Facebook Export Page "Your videos"  00000000-0000-8c08-a75b-b60158b57097 [document]
+    Facebook Video  0b7534ef-a600-8fd9-ae89-35544c3a8908
+Facebook Post "Jean-Luc Picard posted in Away Team Photographers."  00000000-0000-8564-b689-38aea5a850f0 [document] [place]
+  Facebook Post Message  0b754b28-2000-827c-82a8-0f6f7a861820
+    Problem "group is not there upstream: the post names a group the export's list of groups lacks, so it is in no group here"  00000000-0000-8f5a-9355-d5b92e381ac1
 Facebook Inbox "Messenger · requests"  00000000-0000-85a3-9915-c5e6beb8d809 [place]
   Facebook Conversation "Lwaxana Troi"  00000000-0000-840e-933b-7e3c0a96ee52 [document]
     Facebook Message  0b75aad2-7b40-8083-8869-7d21b7e58885
-Facebook Post "Away team to Risa. Bring the horga'hn, Number One."  00000000-0000-8709-9b9f-6daf23a20dfe [document] [place]
-  Facebook Post Version  0b758cb8-cb00-8cdb-9093-e1e57b64491b
+Problem "1 row in 1 table is stored, but no page shows it and search cannot find it: security_and_login_information_device_login_cookies"  00000000-0000-85bc-89b7-94cd8230867f
+Facebook Album "Ten Forward Nights"  00000000-0000-86a5-989f-dfad99a29905 [document] [place]
+  Facebook Album Message  00000000-0000-8183-8a02-3ac7e52082b7
+  Facebook Photo  0b7574a1-30c0-869b-9530-d95880c92e1e
+  Facebook Photo  0b7574a3-0580-82aa-ba7a-a2cd08676b0c
+Facebook Export Folder "Connections"  00000000-0000-8726-bc68-df29bea7323d [place]
+  Facebook Export Page "People you may know"  00000000-0000-8295-ad37-bc328e33f2d1 [document]
+    Facebook Export Record  0b756eec-eca0-88a0-96ab-08e5bd4719ff
 People "People"  00000000-0000-8838-b699-727ad66cb76e [place]
-  Contact "William Riker"  00000000-0000-8a3c-a66b-d2616975dbfc [document]
-  Contact "Data"  00000000-0000-8a95-8e69-5d9ef0dcdf0c [document]
-  Contact "Beverly Crusher"  00000000-0000-8768-85df-b763ceaebe85 [document]
+  Contact "William Riker"  00000000-0000-8471-bc32-01f32c28cb03 [document]
+  Contact "Data"  00000000-0000-80d6-a7af-bad3d7e0a965 [document]
+  Contact "Beverly Crusher"  00000000-0000-808e-9668-57926a313f7a [document]
+Facebook Post "Happy birthday, Number One. The bridge is yours for the day."  00000000-0000-887e-b742-120d6837535b [document] [place]
+  Facebook Post Message  0b752b10-cb00-8f94-a16b-d11430068dc8
+Facebook Post "Two views of the bridge before alpha shift."  00000000-0000-88f4-9a16-63af024ab2b1 [document] [place]
+  Facebook Post Message  0b751fcc-e1c0-8b02-b1f3-fab4902e4593
+Facebook Export Folder "Personal information"  00000000-0000-8901-bdce-cdcb13f7785f [place]
+  Facebook Export Page "Profile information"  00000000-0000-859b-9305-448933ad6978 [document]
+    Facebook Export Record  00000000-0000-8c94-8c48-48a3d4103f59
+Facebook Export Folder "Apps and websites off of Facebook"  00000000-0000-8a87-9f26-a47e28dc9f53 [place]
+  Facebook Export Page "Your activity off Meta technologies"  00000000-0000-8381-9814-1148664ed883 [document]
+    Facebook Export Record "risa.example"  00000000-0000-81f1-9619-61c95dad7af8
 Facebook Comments "Comments"  00000000-0000-8b03-b202-0ecc96ba797c [document] [place]
-  Facebook Comment  0b751fe8-5900-8112-b919-93e76f91f97d
-  Facebook Comment Version  0b752b47-b980-89c3-8b3d-65ba6f7c2be4
-  Facebook Comment  0b752b47-b980-8eb3-812f-5dde417cd6e2
-  Facebook Comment  0b754237-4e80-8957-a001-e0281126f4a1
-  Facebook Comment  0b757706-9800-8486-823f-6cdc07d0b538
-Facebook Post "Happy birthday, Number One. The bridge is yours for the day."  00000000-0000-8ba6-97c6-f48500bf8e47 [document] [place]
-  Facebook Post Message  0b752b10-cb00-884d-9f04-a02d1c74c917
+  Facebook Comment  0b751fe8-5900-85a2-b150-13d2bbc74156
+  Facebook Comment Version  0b752b47-b980-813b-8d33-5421afa13398
+  Facebook Comment  0b752b47-b980-8a5d-8928-e0733cb93bc2
+  Facebook Comment  0b754237-4e80-8ed0-b055-0d568b7bec43
+  Facebook Comment  0b757706-9800-8dd2-ac2a-d84f15716054
 Facebook Inbox "Messenger · filtered"  00000000-0000-8bcb-90f5-7f0a3f14696c [place]
   Facebook Conversation "Facebook user · 1000000005"  00000000-0000-8f0b-a18a-78e2d79f491a [document]
     Facebook Message  0b75aac3-3900-8d45-bdd9-d3ed4ddb44df
-Facebook Post "Jean-Luc Picard added a life event from January 5, 2364: Took command of the En…"  00000000-0000-8c76-a058-06e137cfac2d [document] [place]
-  Facebook Post Message  0b7534ef-a600-8bc7-8639-c45c24950327
 Facebook Reactions "Reactions"  00000000-0000-8cc5-baf1-845294bad07e [document] [place]
-  Facebook Reaction  0b752b2c-4240-8fed-b7ba-2a2e745b3546
-  Facebook Reaction  0b75770b-2be0-8c1b-84b2-0eacd016df5e
-Facebook Album "Ten Forward Nights"  00000000-0000-8d5b-9ccc-4069d9d92992 [document] [place]
-  Facebook Album Message  0b7574a1-30c0-81cf-8ff9-c592d6aff132
-  Facebook Photo  0b7574a1-30c0-83d2-959f-e96abe351f0f
-  Facebook Photo  0b7574a3-0580-8e3d-8a8e-02920d2e9d3c
+  Facebook Reaction  0b752b2c-4240-83ff-a9cd-5cd9770e96ca
+  Facebook Reaction  0b75770b-2be0-850a-ab6a-9df43e8ae349
+Facebook Export Folder "Preferences"  00000000-0000-8ce5-982b-8e1e612b0fdc [place]
+  Facebook Export Page "Privacy settings"  00000000-0000-87c7-8adf-6f74dcfc5034 [document]
+    Facebook Export Record  00000000-0000-8d5c-8609-8154e883b363
+Facebook Post "Away team to Risa. Bring the horga'hn, Number One."  00000000-0000-8d1f-bef3-b586dbad6042 [document] [place]
+  Facebook Post Version  0b758cb8-cb00-8f3e-886b-2de2f4364276
 Problem "A record of media_blobs is not there upstream: media file not in the export (459de207-00ca-5ade-a05e-095a6835da4d#your_facebook_activity/posts/media/videos/600000000000001.mp4)"  00000000-0000-8d82-8d58-d0d660a619e6
-Facebook Post "Tea, Earl Grey, hot. ☕ Evening in Ten Forward with the senior staff."  00000000-0000-8dca-8614-69a1a3d92c28 [document] [place]
-  Facebook Post Version  0b751ce7-4e00-813b-a3e3-ef94b9216c94
-  Facebook Post Message  0b751ce7-4e00-8aa3-96fc-fc3bb74c0111
-Facebook Post "Ten Forward Nights"  00000000-0000-8e1c-8c2e-c30f42ab6c8b [document] [place]
-  Facebook Post Message  0b7574aa-5880-8869-a53f-321f7cade7cd
-Facebook Post "Jean-Luc Picard posted in Away Team Photographers."  00000000-0000-8f4d-b0a7-cfeb302ede83 [document] [place]
-  Facebook Post Message  0b754b28-2000-83b2-9916-69a95bb3c612
+Facebook Export Folder "Ads information"  00000000-0000-8f10-967d-2354c6e4e2f9 [place]
+  Facebook Export Page "Story views in past 7 days"  00000000-0000-81c8-88a6-0ce5ad72574e [document]
+    Facebook Export Record  00000000-0000-86c6-8d01-1f1c4799e5d8

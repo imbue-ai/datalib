@@ -18,6 +18,17 @@
           "task_type": "PERSONAL_TASK",
           "updated": "2364-03-01T09:00:00.000000Z",
           "selfLink": "https://www.googleapis.com/tasks/v1/lists/MTAtng/tasks/t1"
+        },
+        {
+          "kind": "tasks#task",
+          "id": "t2",
+          "title": "Water the bonsai",
+          "status": "completed",
+          "task_type": "PERSONAL_TASK",
+          "due": "2364-03-02T00:00:00Z",
+          "completed": "2364-03-01T08:30:00.000Z",
+          "updated": "2364-03-01T08:30:00.000000Z",
+          "selfLink": "https://www.googleapis.com/tasks/v1/lists/MTAtng/tasks/t2"
         }
       ]
     }

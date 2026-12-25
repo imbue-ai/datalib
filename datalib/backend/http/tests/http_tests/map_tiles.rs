@@ -66,8 +66,18 @@ async fn tile(State(up): State<Arc<Upstream>>, headers: HeaderMap) -> axum::resp
     (cache, [(header::CONTENT_TYPE, "image/png")], PNG).into_response()
 }
 
-/// A server for a fresh root whose tiles come from a stand-in host.
+/// A server for a fresh root whose tiles come from a stand-in host, with
+/// the switch turned on.
 async fn server(root: &std::path::Path) -> (axum::Router, Arc<Upstream>) {
+    let (app, up) = server_as_found(root).await;
+    let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":true}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    (app, up)
+}
+
+/// A server for a root, its settings as they are, whose tiles come from a
+/// stand-in host.
+async fn server_as_found(root: &std::path::Path) -> (axum::Router, Arc<Upstream>) {
     let up = Arc::new(Upstream::default());
     up.answer_with("max-age=3600");
     let host = axum::Router::new()
@@ -239,31 +249,38 @@ async fn a_tile_an_older_build_kept_is_brought_forward() {
         map_tiles: tiles,
         ..st
     });
+    let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":true}"#).await;
+    assert_eq!(status, StatusCode::OK);
     let (status, body) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, b"\x89PNG kept");
     assert!(!tmp.path().join("system/map_tiles").exists());
 }
 
-/// Once a person turns the switch off, no tile is served, kept or not,
-/// and the switch holds for the next launch; the limit is kept beside it.
+/// A library starts with the switch off and no limit: no tile is served,
+/// kept or not, and upstream is asked nothing. Once a person turns it on,
+/// tiles are served, and the switch holds for the next launch.
 #[tokio::test]
-async fn the_switch_decides_whether_any_tile_is_served() {
+async fn the_switch_starts_off_and_decides_whether_any_tile_is_served() {
     let tmp = tempfile::tempdir().unwrap();
-    let (app, up) = server(tmp.path()).await;
+    let (app, up) = server_as_found(tmp.path()).await;
     let s = settings(&app).await;
-    assert_eq!(s["on"], true);
+    assert_eq!(s["on"], false);
     assert_eq!(s["limit_bytes"], serde_json::Value::Null);
+    let (status, _) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":true}"#).await;
+    assert_eq!(status, StatusCode::OK);
     let (status, _) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
     assert_eq!(status, StatusCode::OK);
 
-    let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":false}"#).await;
-    assert_eq!(status, StatusCode::OK);
-    let (again, _) = server(tmp.path()).await;
+    let (again, _) = server_as_found(tmp.path()).await;
     let s = settings(&again).await;
-    assert_eq!(s["on"], false);
-    assert_eq!(s["limit_bytes"], serde_json::Value::Null);
+    assert_eq!(s["on"], true);
     assert_eq!(s["held"]["tiles"], 1);
+    let (status, _) = call(&again, "PUT", "/api/map_tiles", r#"{"on":false}"#).await;
+    assert_eq!(status, StatusCode::OK);
     for tile in ["0/0/0", "5/3/9"] {
         let (status, _) = call(&again, "GET", &format!("/api/map_tiles/{tile}"), "").await;
         assert_eq!(status, StatusCode::FORBIDDEN, "{tile}");
@@ -317,7 +334,7 @@ async fn the_limit_is_set_and_the_store_emptied() {
 #[tokio::test]
 async fn a_tile_outside_its_zoom_and_bad_settings_are_refused() {
     let tmp = tempfile::tempdir().unwrap();
-    let (app, up) = server(tmp.path()).await;
+    let (app, up) = server_as_found(tmp.path()).await;
     for tile in ["1/2/0", "20/0/0", "1/0/x"] {
         let (status, _) = call(&app, "GET", &format!("/api/map_tiles/{tile}"), "").await;
         assert!(status.is_client_error(), "{tile}: {status}");

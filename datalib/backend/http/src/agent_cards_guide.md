@@ -8,28 +8,26 @@ instead? Read `<origin>/agent/config.md`.)
 
 ## Authentication (do this first)
 
-Every `/api/*` route requires the server's API token — the same scheme
-Jupyter uses, and for the same reason: without it any web page the user
-has open could drive this API. (This guide itself is public, so you can
-read it before you have the token.)
-
-The token is minted per server process and published to a file:
+Every `/api/*` route needs the server's API token; without it, any web
+page the user has open could call this API, change the config and run
+the commands in it. This guide needs no token.
 
 ```sh
 TOKEN=$(cat <data root>/system/api-token)
 curl -H "Authorization: Bearer $TOKEN" "<origin>/api/health"
 ```
 
-Your wayfinder names the exact path. **Read it fresh** rather than
-caching it: a 401 from any call below almost always means the server
-restarted and minted a new one.
+`<data root>` is the folder `config.toml` is in; your wayfinder names
+the file's full path. The server writes a new token to that file each
+time it starts, so read it fresh rather than keeping it: a 401 almost
+always means the server restarted.
 
 ## The model
 
 The UI is a stack of **cards**. Each card has a **card source**: one
-call of a builtin view (`gridView`, `documentView`, …) or a component
+call of a builtin view (`searchView`, `documentView`, …) or a component
 (`comp.<namespace>.<name>`), with JSON5 values as its arguments, such as
-`gridView({ q: "picard" })` or `comp.user.tetris()`. Card source is
+`searchView({ q: "picard" })` or `comp.user.tetris()`. Card source is
 never evaluated: anything that is not such a call does not open. What
 it calls returns a `CardRender`:
 
@@ -94,7 +92,7 @@ export default (args) => (root, ctx) => {
 ## Rules for the component
 
 - **It sees only browser globals.** The module is imported:
-  `gridView`, `comp` and other components are not in scope inside it.
+  `searchView`, `comp` and other components are not in scope inside it.
 - **Opening a card never writes.** Your arguments come from whoever
   wrote the card source, which can be a link from anywhere. Read and
   show what they name; save, sync or delete only when the person acts
@@ -118,7 +116,7 @@ export default (args) => (root, ctx) => {
   automatically; the token is deliberately not reachable from page JS.
 
 A pre-filtered grid needs no component at all: a card whose source is
-`gridView({ q: "…" })` is one.
+`searchView({ q: "…" })` is one.
 
 ## Publishing to the new-card gallery
 

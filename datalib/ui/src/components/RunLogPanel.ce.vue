@@ -26,14 +26,14 @@ import type {
   Formatter,
   GridOption,
   GroupingFormatterItem,
-  MenuFromCellCallbackArgs,
   SlickDraggableGrouping,
   SlickGrid,
 } from "@slickgrid-universal/common";
 import { filterToken, replaceToken, tokenValue, withToken } from "@/grid/query";
 import SearchField from "@/search/SearchField.vue";
 import { KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
-import { menuSlots, type MenuEntry } from "@/grid/menu";
+import { groupEntries, menuOnCells, noMenu, type MenuCell, type MenuEntry } from "@/grid/menu";
+import ChipMenu from "@/cards/ChipMenu.ce.vue";
 import { keepActiveOnRecord } from "@/grid/activeCell";
 import { redrawChanged } from "@/grid/redrawChanged";
 import { openRowsOn, selectAllRowsOnKey } from "@/grid/rowIdioms";
@@ -287,28 +287,21 @@ function onPointerUp() {
   // been handled before the rows are rebuilt.
   setTimeout(done);
 }
-/// This grid's right-click menu while it is open. The menu library puts
-/// it on `document.body`, named by the grid's uid.
-function openMenu(): Element | null {
-  const uid = bundle?.slickGrid.getUID();
-  return uid ? document.body.querySelector(`.slick-context-menu.${uid}`) : null;
+const menuOpen = noMenu();
+function pickEntry(id: string) {
+  const menu = menuOpen.value;
+  menuOpen.value = null;
+  menu?.run(id);
 }
 
-/// Resolves once `el` has left the page. Watched rather than heard
-/// from: the menu library removes a menu by more than one path, and not
-/// every one of them calls the close hook.
-function gone(el: Element): Promise<void> {
+/// Resolves once the menu has closed.
+function menuGone(): Promise<void> {
   return new Promise((done) => {
-    const watch = new MutationObserver(() => {
-      if (el.isConnected) return;
-      watch.disconnect();
+    const stop = watch(menuOpen, (open) => {
+      if (open) return;
+      stop();
       done();
     });
-    watch.observe(document.body, { childList: true });
-    if (!el.isConnected) {
-      watch.disconnect();
-      done();
-    }
   });
 }
 
@@ -320,9 +313,8 @@ async function untilLetAlone() {
       await pressed;
       continue;
     }
-    const menu = openMenu();
-    if (!menu) return;
-    await gone(menu);
+    if (!menuOpen.value) return;
+    await menuGone();
   }
 }
 
@@ -1010,27 +1002,23 @@ const QUERY_KEYS: Partial<Record<keyof RunLogLine, string>> = {
   msg: "msg",
 };
 
-/// The column and the line under the right-click. `onBeforeMenuShow` is
-/// handed the cell's coordinates and nothing else; the command callbacks
-/// get the column and the row as well.
-function underMenu(args: MenuFromCellCallbackArgs) {
-  const column = (args.column ?? args.grid.getColumns()[args.cell ?? -1]) as
-    Column<RunLogLine> | undefined;
-  const line = (args.dataContext ?? args.grid.getDataItem(args.row ?? -1)) as
-    RunLogLine | undefined;
-  return { column, line };
+/// The column and the line under the right-click; no line on a group row.
+function underMenu(cell: MenuCell) {
+  const item = bundle?.dataView.getItem(cell.row) as RunLogLine | undefined;
+  const line = item && typeof item.seq === "number" ? item : undefined;
+  return { column: cell.column as Column<RunLogLine> | undefined, line };
 }
 
 /// The cell under the right-click, as the menu needs it: the query key
 /// for its column, the raw value and the value as shown. Null when the
 /// column has no key or the cell is empty.
-function cellUnderMenu(args: MenuFromCellCallbackArgs): {
+function cellUnderMenu(at: MenuCell): {
   header: string;
   key: string;
   value: string;
   shown: string;
 } | null {
-  const { column, line } = underMenu(args);
+  const { column, line } = underMenu(at);
   const field = column?.field as keyof RunLogLine | undefined;
   const key = field && QUERY_KEYS[field];
   if (!column || !line || !field || !key) return null;
@@ -1042,10 +1030,8 @@ function cellUnderMenu(args: MenuFromCellCallbackArgs): {
 }
 
 /// The chip in the cell under the right-click, the Group's or the Step's.
-function chipUnderMenu(args: MenuFromCellCallbackArgs): Chip | null {
-  const node =
-    args.row != null && args.cell != null ? args.grid.getCellNode(args.row, args.cell) : null;
-  const el = node?.querySelector<HTMLElement>(CHIP_SELECTOR);
+function chipUnderMenu(at: MenuCell): Chip | null {
+  const el = at.el?.querySelector<HTMLElement>(CHIP_SELECTOR);
   return el ? chipOf(el) : null;
 }
 
@@ -1056,14 +1042,13 @@ function chipEntries(chip: Chip): MenuEntry[] {
 }
 
 /// The menu for the cell under the right-click: its chip's entries, then
-/// the cell's. Read on each opening, since the entries name the cell's
-/// value.
-function menuEntries(args: MenuFromCellCallbackArgs): MenuEntry[] {
-  const cell = cellUnderMenu(args);
-  const chip = chipUnderMenu(args);
+/// the cell's.
+function menuEntries(at: MenuCell): MenuEntry[] {
+  const cell = cellUnderMenu(at);
+  const chip = chipUnderMenu(at);
   const entries: MenuEntry[] = chip ? chipEntries(chip) : [];
-  const { column, line } = underMenu(args);
-  if (line && typeof line.seq === "number") {
+  const { column, line } = underMenu(at);
+  if (line) {
     if (entries.length) entries.push({ name: "", separator: true });
     const seq = line.seq;
     entries.push({ name: "Open this line", action: () => emit("line-opened", seq) });
@@ -1081,7 +1066,7 @@ function menuEntries(args: MenuFromCellCallbackArgs): MenuEntry[] {
       },
     );
   }
-  const text = column && line && typeof line.seq === "number" ? copyCell(column, line) : "";
+  const text = column && line ? copyCell(column, line) : "";
   if (text) {
     if (entries.length) entries.push({ name: "", separator: true });
     entries.push({
@@ -1093,6 +1078,13 @@ function menuEntries(args: MenuFromCellCallbackArgs): MenuEntry[] {
     if (entries.length) entries.push({ name: "", separator: true });
     entries.push({ name: "Clear the query", action: () => setQuery("") });
   }
+  entries.push(
+    ...groupEntries((groupingPlugin?.columnsGroupBy.length ?? 0) > 0, {
+      collapse: () => bundle?.dataView.collapseAllGroups(),
+      expand: () => bundle?.dataView.expandAllGroups(),
+      clear: () => groupingPlugin?.clearDroppedGroups(),
+    }),
+  );
   return entries;
 }
 
@@ -1161,16 +1153,7 @@ function gridOptions(): GridOption {
     // here, the way the Explore grid's are.
     enableGridMenu: true,
     enableColumnPicker: true,
-    enableContextMenu: true,
-    contextMenu: {
-      // Following the tail scrolls, and a menu open on a line stays
-      // open until the reader is done with it.
-      hideMenuOnScroll: false,
-      // Ours copies the cell as a copied line has it; the grid's copies
-      // the raw field, the whole of `fields` for Source.
-      hideCommands: ["copy"],
-      ...menuSlots(28, menuEntries),
-    },
+    enableContextMenu: false,
   };
 }
 
@@ -1204,8 +1187,8 @@ function createGrid(first: RunLogLine[]) {
   });
   b.slickGrid.onDblClick.subscribe((e) => {
     const el = entityAt(e);
-    const chip = el ? chipOf(el) : null;
-    if (!chip || !openChip(chip.ref, null, (source) => emit("open-card", source))) return;
+    const chip = el ? chipOf(el, e.getNativeEvent<MouseEvent>()?.target) : null;
+    if (!chip || !openChip(chip, null, (source) => emit("open-card", source))) return;
     e.stopImmediatePropagation();
   });
   const lineAt = (row: number): RunLogLine | null => {
@@ -1216,6 +1199,7 @@ function createGrid(first: RunLogLine[]) {
   openRowsOn(b.slickGrid, lineAt, (line) => emit("line-opened", line.seq));
   selectAllRowsOnKey(b.slickGrid, lineAt);
   copySelectedRowsOnKey(b.slickGrid, lineAt, copyCell);
+  menuOnCells(b.slickGrid, menuOpen, menuEntries);
   (window as unknown as { __fwRunLogApi?: unknown }).__fwRunLogApi = {
     // Whether lines older than the oldest held are still to be read: a
     // test scrolls up until they are not, and the top is the log's start.
@@ -1385,6 +1369,14 @@ onUnmounted(() => {
     <div v-show="lineCount > 0" class="rl-grid" @pointerdown="onGridPointerDown">
       <div ref="boxEl" class="rl-box" />
     </div>
+    <ChipMenu
+      v-if="menuOpen"
+      :entries="menuOpen.items"
+      :x="menuOpen.x"
+      :y="menuOpen.y"
+      @pick="pickEntry"
+      @close="menuOpen = null"
+    />
   </div>
 </template>
 

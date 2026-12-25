@@ -84,7 +84,7 @@ describe("the card catalog", () => {
   });
 
   it("answers for a builtin by the factory the source calls", () => {
-    expect(cardMeta('gridView({ q: "x" })')?.icon).toBe("table");
+    expect(cardMeta('searchView({ q: "x" })')?.icon).toBe("search");
   });
 
   /** A custom component's icon comes from its own metadata, the same field a builtin fills. */

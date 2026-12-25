@@ -850,6 +850,53 @@ mod diffs {
         );
     }
 
+    /// `dolt_patch` names every difference in the database, whatever
+    /// table it is in: its statements turn the one tree into the other.
+    #[tokio::test]
+    async fn a_patch_run_on_the_first_commit_makes_the_second() {
+        let (s, _) = store_with_rows().await;
+        let mut w = s.rw().await;
+        ok(&mut w, "CREATE TABLE goes (id TEXT PRIMARY KEY)").await;
+        ok(&mut w, "INSERT INTO goes VALUES ('g')").await;
+        let from = commit(&mut w, "before").await;
+        ok(&mut w, "DELETE FROM t WHERE id = 'a'").await;
+        ok(&mut w, "UPDATE t SET v = 20 WHERE id = 'b'").await;
+        ok(&mut w, "INSERT INTO t VALUES ('it''s new', 3)").await;
+        ok(&mut w, "DROP TABLE goes").await;
+        ok(&mut w, "CREATE TABLE comes (id TEXT PRIMARY KEY, n INT)").await;
+        ok(&mut w, "INSERT INTO comes VALUES ('c', 1)").await;
+        let to = commit(&mut w, "after").await;
+
+        let statements = |args: &str| {
+            format!("SELECT statement FROM dolt_patch({args}) ORDER BY statement_order")
+        };
+        let patch = texts(&mut w, &statements(&format!("'{from}', '{to}'"))).await;
+        ok(
+            &mut w,
+            &format!("SELECT dolt_checkout('-b', 'patched', '{from}')"),
+        )
+        .await;
+        for statement in &patch {
+            ok(&mut w, statement).await;
+        }
+        let made = commit(&mut w, "patched").await;
+        let tree = |at: &str| format!("SELECT dolt_hashof_db('{at}')");
+        assert_eq!(
+            text(&mut w, &tree(&made)).await,
+            text(&mut w, &tree(&to)).await,
+            "{patch:#?}"
+        );
+
+        let one_table = texts(&mut w, &statements(&format!("'{from}', '{to}', 'comes'"))).await;
+        assert!(!one_table.is_empty() && one_table.len() < patch.len());
+        assert!(
+            one_table.iter().all(|s| s.contains("comes")),
+            "{one_table:?}"
+        );
+        let range = texts(&mut w, &statements(&format!("'{from}..{to}'"))).await;
+        assert_eq!(range, patch);
+    }
+
     #[tokio::test]
     async fn an_unchanged_row_is_no_change() {
         let (s, _) = store_with_rows().await;
@@ -1319,15 +1366,25 @@ mod drafts {
     }
 
     #[tokio::test]
-    async fn a_squash_merge_is_one_commit_with_one_parent() {
+    async fn a_squash_merge_stages_and_the_commit_after_it_has_one_parent() {
         let (s, _) = store_with_draft().await;
         both_edit_riker(&s, "note", "first officer").await;
         let mut m = s.rw().await;
+        err_contains(
+            exec(&mut m, "SELECT dolt_merge('--squash', '--commit', 'draft')").await,
+            "cannot be used together",
+        );
         let main_before = head(&mut m).await;
-        let squashed = text(&mut m, "SELECT dolt_merge('--squash', 'draft')")
-            .await
-            .expect("a squash returns its commit");
-        assert_eq!(head(&mut m).await, squashed, "committed, not staged");
+        assert_eq!(
+            int(&mut m, "SELECT dolt_merge('--squash', 'draft')").await,
+            0
+        );
+        assert_eq!(head(&mut m).await, main_before, "staged, not committed");
+        assert_eq!(
+            texts(&mut m, "SELECT table_name FROM dolt_status WHERE staged").await,
+            ["p"]
+        );
+        commit(&mut m, "save").await;
         assert_eq!(parents_of_head(&mut m).await, 1);
         assert_eq!(
             text(
@@ -1344,22 +1401,21 @@ mod drafts {
                 "SELECT message FROM dolt_log() WHERE message NOT LIKE 'Initialize data repository%'"
             )
             .await,
-            [
-                "Merge branch 'draft' into main",
-                "base",
-                "edit on main"
-            ],
+            ["base", "edit on main", "save"],
             "the draft's own commits are not on main"
         );
     }
 
     #[tokio::test]
     async fn a_merge_commit_and_a_squash_both_revert() {
-        for how in ["'draft'", "'--squash', 'draft'"] {
+        for (how, staged) in [("'draft'", false), ("'--squash', 'draft'", true)] {
             let (s, _) = store_with_draft().await;
             both_edit_riker(&s, "note", "first officer").await;
             let mut m = s.rw().await;
             ok(&mut m, &format!("SELECT dolt_merge({how})")).await;
+            if staged {
+                commit(&mut m, "save").await;
+            }
             let save = head(&mut m).await;
             ok(&mut m, &format!("SELECT dolt_revert('{save}')")).await;
             let row: (String, String) = test_sql!("SELECT name, note FROM p WHERE id = 'r'")
@@ -2833,6 +2889,157 @@ mod compat {
                 Some(limit) => assert!(wal <= limit, "the -wal was not cut back: {wal} bytes"),
             }
         }
+    }
+
+    /// `VACUUM INTO` of a plain WAL file another process keeps writing is
+    /// one moment, even when the reader may not write the `-shm`: the
+    /// Lightroom ingest's snapshot of a running catalog on a mac, where the
+    /// step hold refuses the write (`lightroom/INGEST.md` §"Reading a live
+    /// catalog"). `readonly_shm=1` puts the reader in the mode a refused
+    /// write does. The writer, the pinned CLI, moves a value between two
+    /// tables in each transaction and folds its `-wal` back in every 50
+    /// pages, so a snapshot that mixed moments would not sum to zero.
+    #[tokio::test]
+    async fn a_snapshot_of_a_busy_wal_file_is_one_moment_with_a_read_only_shm() {
+        const ROWS: u64 = 20_000;
+        let s = Store::new();
+        let plain = s.path.with_file_name("busy.sqlite");
+        let mut c = connect(
+            &format!("file:{}?doltlite_engine=sqlite", plain.display()),
+            false,
+            Duration::from_secs(5),
+        )
+        .await;
+        text(&mut c, "PRAGMA journal_mode = wal").await;
+        for t in ["a", "b"] {
+            ok(
+                &mut c,
+                &format!("CREATE TABLE {t} (id INTEGER PRIMARY KEY, v, pad)"),
+            )
+            .await;
+            ok(
+                &mut c,
+                &format!(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {ROWS}) \
+                     INSERT INTO {t} SELECT i, 0, randomblob(300) FROM n"
+                ),
+            )
+            .await;
+        }
+        c.close().await.expect("close");
+
+        let held = |path: &Path| format!("file:{}?mode=ro&readonly_shm=1", path.display());
+        // Honoured: a plain read-only read makes the `-shm`, this one never does.
+        for (name, query) in [
+            ("plain.sqlite", "mode=ro"),
+            ("held.sqlite", "mode=ro&readonly_shm=1"),
+        ] {
+            let copy = s.path.with_file_name(name);
+            std::fs::copy(&plain, &copy).unwrap();
+            let read = match try_connect(
+                &format!("file:{}?{query}", copy.display()),
+                true,
+                Duration::from_secs(5),
+            )
+            .await
+            {
+                Ok(mut r) => {
+                    let read = exec(&mut r, "SELECT COUNT(*) FROM a").await;
+                    r.close().await.expect("close");
+                    read
+                }
+                Err(e) => Err(e),
+            };
+            let made_shm = copy.with_file_name(format!("{name}-shm")).exists();
+            assert_eq!(
+                made_shm,
+                name == "plain.sqlite",
+                "{name}: read {read:?}, made a -shm: {made_shm}"
+            );
+        }
+
+        let mut seed: u64 = 7;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n + 1
+        };
+        let mut script = String::from(
+            ".timeout 60000\nPRAGMA synchronous = OFF;\nPRAGMA wal_autocheckpoint = 50;\n",
+        );
+        for _ in 0..20_000 {
+            let (id, d) = (next(ROWS), next(9));
+            script.push_str(&format!(
+                "BEGIN; UPDATE a SET v = v + {d}, pad = randomblob(300) WHERE id = {id}; \
+                 UPDATE b SET v = v - {d}, pad = randomblob(300) WHERE id = {id}; COMMIT;\n"
+            ));
+        }
+        let script_path = s.path.with_file_name("writer.sql");
+        std::fs::write(&script_path, script).unwrap();
+        let mut writer = Command::new(cli())
+            .arg(&plain)
+            .stdin(std::fs::File::open(&script_path).unwrap())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("start the CLI");
+        let shm = plain.with_file_name("busy.sqlite-shm");
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !shm.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the writer never made busy.sqlite-shm"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let mut moments = std::collections::BTreeSet::new();
+        let mut round = 0;
+        while writer.try_wait().unwrap().is_none() {
+            round += 1;
+            let snap = s.path.with_file_name(format!("snap-{round}.sqlite"));
+            let snapped = match try_connect(&held(&plain), true, Duration::from_secs(30)).await {
+                Ok(mut r) => {
+                    let done = exec(&mut r, &format!("VACUUM INTO '{}'", snap.display())).await;
+                    r.close().await.expect("close");
+                    done
+                }
+                Err(e) => Err(e),
+            };
+            // The writer's last close folds its `-wal` in and deletes it and
+            // the `-shm`, and a reader that may not make a `-shm` cannot open
+            // the file in that moment.
+            if let Err(e) = snapped {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while writer.try_wait().unwrap().is_none() {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "snapshot {round} failed while the writer ran: {e}"
+                    );
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                break;
+            }
+            let mut k = connect(&snap.display().to_string(), true, Duration::from_secs(5)).await;
+            assert_eq!(
+                int(
+                    &mut k,
+                    "SELECT (SELECT SUM(v) FROM a) + (SELECT SUM(v) FROM b)"
+                )
+                .await,
+                0,
+                "snapshot {round} mixed two moments"
+            );
+            moments.insert(int(&mut k, "SELECT SUM(v) FROM a").await);
+            k.close().await.expect("close");
+            std::fs::remove_file(&snap).unwrap();
+        }
+        assert!(writer.wait().unwrap().success());
+        assert!(
+            moments.len() >= 3,
+            "only {} distinct moments in {round} snapshots: the writer was not busy during them",
+            moments.len()
+        );
     }
 
     /// A writer waiting on a plain WAL file gets in between another

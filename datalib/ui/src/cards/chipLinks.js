@@ -11,6 +11,7 @@
 const KINDS = new Set([
   "email",
   "tel",
+  "tel_local",
   "slack",
   "discord",
   "signal_aci",
@@ -21,9 +22,15 @@ const KINDS = new Set([
   "gitlab",
   "notion",
   "whatsapp",
+  "apple_photos",
+  "lightroom",
   "me",
   "ai_model",
 ]);
+
+/** Kinds whose value is a uuid, spelled lowercase with dashes: a Signal
+ *  account, a Notion user, a person tagged in Apple Photos or Lightroom. */
+const UUID_KINDS = new Set(["signal_aci", "notion", "apple_photos", "lightroom"]);
 
 // A character that changes how a handle shows without showing itself:
 // a bidi control reorders the text around it, and a zero-width one makes
@@ -85,6 +92,7 @@ function readHandle(href) {
     } catch {
       return null;
     }
+    if (kind === "tel_local") return localTelHandle(value);
     if (kind === "facebook") return facebookHandle(value);
     if (kind === "google") return googleHandle(value);
     if (kind === "linkedin") return linkedinHandle(value);
@@ -104,9 +112,7 @@ function readHandle(href) {
       // A linked id's digits (`Handle::whatsapp_lid`).
       return /^\d+$/.test(value) ? `whatsapp:${value}` : null;
     }
-    if (kind === "signal_aci" || kind === "notion") {
-      // A Signal account id or a Notion user id: a UUID, spelled
-      // lowercase with dashes (`Handle::signal_aci`, `Handle::notion_user`).
+    if (UUID_KINDS.has(kind)) {
       const dashed = dashedUuid(value);
       return dashed ? `${kind}:${dashed}` : null;
     }
@@ -138,15 +144,15 @@ export function uriFromHandle(handle) {
     const [team, user] = value.split("/");
     return `slack://user?team=${team}&id=${user}`;
   }
-  if (kind === "signal_aci") return `datalib:handle/signal_aci/${value}`;
+  if (UUID_KINDS.has(kind)) return `datalib:handle/${kind}/${value}`;
   if (kind === "facebook") return `datalib:handle/facebook/${percentEncode(value)}`;
   if (kind === "linkedin") return `https://www.linkedin.com/in/${percentEncode(value)}`;
   if (
+    kind === "tel_local" ||
     kind === "discord" ||
     kind === "google" ||
     kind === "github" ||
     kind === "gitlab" ||
-    kind === "notion" ||
     kind === "whatsapp" ||
     kind === "me" ||
     kind === "ai_model"
@@ -175,6 +181,16 @@ function telHandle(raw) {
     ? digits.length === 11
     : digits.length >= 7 && digits.length <= 15 && !digits.startsWith("0");
   return plausible ? `tel:+${digits}` : null;
+}
+
+/** `Handle::tel_local`: a number with no country code, by its digits less
+ *  what is dialled before it (any leading zero, the 1 before ten digits).
+ *  @param {string} value
+ *  @returns {string | null} */
+function localTelHandle(value) {
+  if (!/^\d+$/.test(value)) return null;
+  const digits = value.replace(/^0+/, "").replace(/^1(?=[1-9]\d{9}$)/, "");
+  return digits.length >= 7 && digits.length <= 15 ? `tel_local:${digits}` : null;
 }
 
 /** `rest` (what follows the `+`) without a `(0)` after the country code.

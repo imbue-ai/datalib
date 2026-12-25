@@ -7,16 +7,14 @@ use async_trait::async_trait;
 
 use crate::db::ChatMeta;
 use crate::group::{Grouping, Within};
-use crate::hits::DatalibNodeRef;
-use crate::kind_columns::{KindColumn, RowValue};
-use crate::problems::{Ids, ProblemsQuery};
+use crate::keys::{Configured, Key};
+use crate::kind_columns::RowValue;
 use crate::query::ParsedQuery;
 use crate::search::SearchRow;
 use crate::sort::Sort;
 use datalib_core::repo::RepoError;
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::edges::EdgeRow;
-use datalib_schema::problems::{ProblemRow, ProblemRowColumn};
 
 /// Where a document's text is kept: its source's render store, and the
 /// commit of it the grid index read, so the text and the grid's rows are
@@ -37,18 +35,29 @@ pub struct Listing {
     pub at: Option<String>,
 }
 
-/// A problem and the document it is about: its scope's, when that is a
-/// document, else the document its item is a row of. `None` when it has
-/// neither.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LocatedProblem {
-    pub row: ProblemRow,
-    pub document_uuid: Option<String>,
-    /// That document's title, where it has one.
-    pub document_title: Option<String>,
+/// A problem in a document, as the document shows it above its body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentProblem {
+    pub uuid: String,
+    pub severity: String,
+    pub code: String,
+    /// What happened, for a person.
+    pub message: String,
+    /// The node it is filed under: the document, or a row of it.
+    pub about: Option<String>,
+    pub first_seen_at: Option<String>,
 }
 
 /// Reads of the grid index: `datalib_nodes`, `documents`, `edges`.
+/// The rows of one document that a search's structured terms match.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchingRows {
+    pub document_uuid: String,
+    pub uuids: Vec<String>,
+    /// Whether the document's own row is one of them.
+    pub own_row: bool,
+}
+
 #[async_trait]
 pub trait IndexRepo: Send + Sync {
     /// The commit the index is at now, or `None` when it has none yet.
@@ -77,12 +86,12 @@ pub trait IndexRepo: Send + Sync {
     /// Which of `nodes` have a place directly under them.
     async fn holding_places(&self, nodes: &[String]) -> Result<Vec<String>, RepoError>;
 
-    /// How many rows are below each of `nodes` ([`crate::places::ITEMS_BELOW_SQL`]),
-    /// keyed by uuid; a node the index holds nothing below is absent.
-    async fn items_below(
+    /// What is below each of `nodes` ([`crate::places::BELOW_SQL`]), keyed
+    /// by uuid; a node the index holds nothing below is absent.
+    async fn below(
         &self,
         nodes: &[String],
-    ) -> Result<std::collections::HashMap<String, i64>, RepoError>;
+    ) -> Result<std::collections::HashMap<String, crate::places::Below>, RepoError>;
 
     /// The node `uuid` names, `None` when the index holds none.
     async fn node(&self, uuid: &str) -> Result<Option<crate::places::Node>, RepoError>;
@@ -102,13 +111,11 @@ pub trait IndexRepo: Send + Sync {
         within: &[Within],
     ) -> Result<Listing, RepoError>;
 
-    /// How many of the rows [`ordered_uuids`](Self::ordered_uuids) lists
-    /// for `query` and `within` are stamped after `utc` in `column`: the
-    /// head of an order newest first by it that is still to come.
+    /// How many of `listed`, rows in an order newest first by `column`, are
+    /// stamped after `utc`: the head of it that is still to come.
     async fn count_after(
         &self,
-        query: &ParsedQuery,
-        within: &[Within],
+        listed: &[&str],
         column: DatalibNodeColumn,
         utc: &str,
     ) -> Result<usize, RepoError>;
@@ -134,45 +141,31 @@ pub trait IndexRepo: Send + Sync {
         among: Option<&[String]>,
     ) -> Result<Grouping, RepoError>;
 
-    /// The values `column` takes among the rows `query`'s structured terms
-    /// match, those holding `typed` (case-blind), most rows first: what the
-    /// search bar suggests for a key's value.
-    async fn value_counts(
+    /// The values `key` holds that hold `typed` (case-blind), among the
+    /// rows `query`'s structured terms match, most rows first with how many
+    /// hold each, then the rest of the key's set (`configured` holds the
+    /// config's): what the search bar suggests for a key, and what a
+    /// refusal of a value it does not hold names. A key of words gives
+    /// those words, uncounted; one that reads a form, none.
+    async fn key_values(
         &self,
         query: &ParsedQuery,
-        column: datalib_schema::datalib_nodes::DatalibNodeColumn,
+        key: &Key<DatalibNodeColumn>,
         typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError>;
+        configured: &Configured,
+    ) -> Result<Vec<(String, Option<u64>)>, RepoError>;
 
-    /// The names of the nodes `under` starts from that hold `typed`
-    /// (case-blind), with how many nodes have each: what the search bar
-    /// suggests for `channel:` and `subject:`.
-    async fn node_name_counts(
+    /// `query` with each term's value read against what the library holds
+    /// (`crate::held`): a folded key's as the spellings held, and the
+    /// query refused, naming the values there are, for a value no row
+    /// matches and the key's set (`configured` holds the config's) lacks.
+    /// Run after the terms are given what the person's stores say
+    /// (`FilterTerm::handles`, `FilterTerm::said`).
+    async fn read_values(
         &self,
-        under: crate::under_node::Under,
-        typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError>;
-
-    /// The values the search terms of `kinds` (their codes) hold that
-    /// hold `typed`, or, `by_name`, that were seen under a name holding it,
-    /// among the rows `query`'s structured terms match, most rows first:
-    /// what the search bar suggests for a terms key. Empty before the
-    /// first index pass writes the terms.
-    async fn term_value_counts(
-        &self,
-        query: &ParsedQuery,
-        kinds: &[u8],
-        typed: &str,
-        by_name: bool,
-    ) -> Result<Vec<(String, u64)>, RepoError>;
-
-    /// [`IndexRepo::value_counts`], over the problems.
-    async fn problem_value_counts(
-        &self,
-        query: &ProblemsQuery,
-        column: ProblemRowColumn,
-        typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError>;
+        query: ParsedQuery,
+        configured: &Configured,
+    ) -> Result<ParsedQuery, RepoError>;
 
     /// How many located rows `q`'s structured terms keep in each cell at
     /// `resolution`, as `(stored cell, count)`: inside `ranges` of stored
@@ -211,11 +204,12 @@ pub trait IndexRepo: Send + Sync {
         document_uuids: &[String],
     ) -> Result<std::collections::HashMap<String, DocumentStore>, RepoError>;
 
-    /// The rows of the documents the search's hits name, by `document_uuid`.
-    async fn datalib_node_refs_for_documents(
+    /// The names each of `sources` was indexed with, for one that has any:
+    /// what a passage of it has to be drawn with again.
+    async fn indexed_names(
         &self,
-        document_uuids: &[String],
-    ) -> Result<Vec<DatalibNodeRef>, RepoError>;
+        sources: &std::collections::BTreeSet<&str>,
+    ) -> Result<std::collections::HashMap<String, datalib_search_index::Names>, RepoError>;
 
     /// Every row that is a whole document, with just what the embedding
     /// map shows of it. Empty for a root with no index yet.
@@ -229,18 +223,14 @@ pub trait IndexRepo: Send + Sync {
         q: &ParsedQuery,
     ) -> Result<std::collections::HashSet<String>, RepoError>;
 
-    /// Each row in a document that a query's structured terms match, as
-    /// `(uuid, document_uuid, is_document)`. Free text is left out.
-    async fn matching_rows(
-        &self,
-        q: &ParsedQuery,
-    ) -> Result<Vec<(String, String, bool)>, RepoError>;
+    /// The rows a query's structured terms match, by document. Free text is
+    /// left out.
+    async fn matching_rows(&self, q: &ParsedQuery) -> Result<Vec<MatchingRows>, RepoError>;
 
-    /// Which of `document_uuids` hold a row `q`'s structured terms match.
-    async fn documents_kept(
+    /// Which of `uuids` are no row of the index.
+    async fn missing_rows(
         &self,
-        q: &ParsedQuery,
-        document_uuids: &[String],
+        uuids: &[String],
     ) -> Result<std::collections::HashSet<String>, RepoError>;
 
     /// List outgoing edges originating from `document_uuid`. Each
@@ -264,46 +254,24 @@ pub trait IndexRepo: Send + Sync {
     /// wrote and the name it wrote the most under.
     async fn authors(&self) -> Result<Vec<crate::authors::Author>, RepoError>;
 
+    /// Each of `uuids` with every node it, or the document it is in, is at
+    /// or under, as `(node, ancestor)`.
+    async fn nodes_above(&self, uuids: &[String]) -> Result<Vec<(String, String)>, RepoError>;
+
+    /// Every handle a source gave a name, whether it wrote anything or
+    /// not, with one of its names.
+    async fn named(&self) -> Result<Vec<(String, String)>, RepoError>;
+
     /// List rendered documents (their document rows), newest first,
     /// for the document-picker card. Returns an empty Vec for an empty
-    /// or missing store — like [`datalib_node_refs_for_documents`](Self::datalib_node_refs_for_documents),
-    /// a bare data root just means there's nothing to pick yet.
+    /// or missing store: a bare data root has nothing to pick yet.
     async fn list_docs(&self, limit: usize) -> Result<Vec<DocRow>, RepoError>;
 
-    /// [`Self::value_counts`] of what only one kind of row has.
-    async fn kind_value_counts(
+    /// The problems filed in one document, errors first.
+    async fn document_problems(
         &self,
-        query: &ParsedQuery,
-        column: &'static KindColumn,
-        typed: &str,
-    ) -> Result<Vec<(String, u64)>, RepoError>;
-
-    /// Every problem `query` matches, in the group `within` names, as
-    /// their ids in `sort`'s order, or the table's own (last changed first).
-    /// Empty for a root with no index, or an index without the table.
-    async fn problem_keys(
-        &self,
-        query: &ProblemsQuery,
-        ids: &Ids,
-        sort: &[Sort<ProblemRowColumn>],
-        within: &[Within<ProblemRowColumn>],
-    ) -> Result<Listing, RepoError>;
-
-    /// The problems `keys` name, in that order; one the index no longer
-    /// has is left out.
-    async fn problems_by_keys(&self, keys: &[String]) -> Result<Vec<LocatedProblem>, RepoError>;
-
-    /// The groups the problems `query` matches fall into, by `by`.
-    async fn problem_groups(
-        &self,
-        query: &ProblemsQuery,
-        ids: &Ids,
-        by: &[RowValue<ProblemRowColumn>],
-    ) -> Result<Grouping<LocatedProblem>, RepoError>;
-
-    /// The problems on one document: the markdown-scoped rows keyed on
-    /// it, plus any entity-scoped row about one of its items.
-    async fn document_problems(&self, document_uuid: &str) -> Result<Vec<ProblemRow>, RepoError>;
+        document_uuid: &str,
+    ) -> Result<Vec<DocumentProblem>, RepoError>;
 }
 
 /// One outgoing edge, joined with the destination markdown's metadata

@@ -1,30 +1,33 @@
-// Embeds prompts on Modal's GPUs for `datalib-step`'s `embed` step
-// (docs/dev/embed_on_modal.md § "How the step drives Modal"). Run by
-// the step on the bundled Node with `--input-type=module --eval`.
+// Embeds prompts or pictures on Modal's GPUs for `datalib-step`'s `embed`
+// and `embed_images` steps (docs/dev/embed_on_modal.md § "How the step
+// drives Modal"). Run by the step on the bundled Node with
+// `--input-type=module --eval`.
 //
-// Reads `{"hash","prompt"}` lines on stdin, cut into slices by
-// `{"slice":{"prompts","chunk_bytes","expected_ms"}}` lines, each ending the
-// slice before it: the step decides where (`modal::Slicer`). Runs each
-// slice through `embed-prompts` in a Modal Sandbox of its own, a few at
-// once. On stdout, as each Sandbox returns: the
-// `{"hash","vector","cut","model"}` lines it brought back, `model` as
-// `embed-prompts` named it (null where it named none), for the step to
-// check against its own; for the prompts of a slice still missing after a
-// second Sandbox, one `{"failed":[…],"error":…}`; as each Sandbox ends,
+// Reads a line for each on stdin, JSON with a `hash`, which it passes on as
+// it came, cut into slices by `{"slice":{"items","bytes","expected_ms"}}`
+// lines, each ending the slice before it: the step decides where
+// (`modal::Slicer`). Runs each slice through `options.command` in a Modal
+// Sandbox of its own, a few at once. On stdout, as each Sandbox returns: the
+// `{"hash","vector","cut","model"}` lines it brought back, `model` as the
+// command named it (null where it named none), for the step to check against
+// its own; for what is still missing of a slice after a second Sandbox, one
+// `{"failed":[…],"error":…}`; as each Sandbox ends,
 // `{"sandbox_ms":…,"ok":<bool>}`, its life from when Modal placed it to its
-// end, what Modal bills; or, when nothing could start, one `{"fatal":…,"sign_in":<bool>}`
-// and exit 1. On stderr, what it is doing, never a prompt's text. SIGTERM
-// ends every Sandbox it asked for, then the driver: those still waiting for
-// a GPU too, found by the tag each is made with, since the SDK names a
-// Sandbox only once Modal has placed it.
+// end, what Modal bills; or, when nothing could start, one
+// `{"fatal":…,"sign_in":<bool>}` and exit 1, with `"refused":true` when the
+// image's `datalib-step` does not take the command. On stderr, what it is
+// doing, never what it was sent. SIGTERM ends every Sandbox it asked for,
+// then the driver: those still waiting for a GPU too, found by the tag each
+// is made with, since the SDK names a Sandbox only once Modal has placed it.
 //
 // A slice goes in and its vectors come out as files in the Sandbox, never
-// through the Sandbox's stdin and stdout: on a GPU Sandbox, stdout lost most
-// of a large answer and still ended cleanly (docs/dev/embed_on_modal.md
-// § "How the step drives Modal"). So the Sandbox idles, the slice is written to it,
-// `embed-prompts` runs with its stdin and stdout on files, and the answer is
-// read once it has exited. Whatever comes back is checked line by line
-// against what was sent, and what is missing is sent again once.
+// through the Sandbox's stdin and stdout: on a GPU Sandbox, a 32 MB answer
+// written to stdout arrived as 702 of its 4,096 lines and still ended
+// cleanly, where the same bytes read as a file arrived whole. So the
+// Sandbox idles, the slice is written to it, the command runs with its
+// stdin and stdout on files, and the answer is read once it has exited.
+// Whatever comes back is checked line by line against what was sent, and
+// what is missing is sent again once.
 //
 // A Sandbox that does not answer is not a Sandbox that died: one still
 // starting, and a laptop with no network, look the same to the SDK. So a
@@ -34,11 +37,10 @@
 //
 // DATALIB_MODAL_SDK_ENTRY names Modal's SDK (npm `modal`, from the runtime
 // tree) or a test's stand-in; DATALIB_MODAL_OPTIONS holds `image`, `gpu`,
-// `command`, `app`, `sandboxes`, `timeoutMs`, `pauseMs`, `reachMs` and
-// `offlineMs`.
+// `command`, `app`, `sandboxes`, `uploads`, `timeoutMs`, `pauseMs`,
+// `reachMs` and `offlineMs`.
 
 import { randomUUID } from "node:crypto";
-import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
@@ -70,12 +72,23 @@ async function fatal(message, signIn) {
   process.exit(1);
 }
 
+/// Ends the run: no other Sandbox would take the command either. The first
+/// caller does it, and the rest wait for it.
+let refusing = false;
+async function refuse(message) {
+  if (refusing) return new Promise(() => {});
+  refusing = true;
+  await emit({ fatal: message, sign_in: false, refused: true });
+  await endAll();
+  process.exit(1);
+}
+
 // Every Sandbox this run asks for carries this tag.
 const TAGS = { datalib_embed_run: randomUUID().replaceAll("-", "") };
 
 /// The boxes of the Sandboxes placed and not yet ended.
 const live = new Set();
-process.on("SIGTERM", async () => {
+async function endAll() {
   const ending = new Map([...live].map(({ sb }) => [sb.sandboxId, sb]));
   const placed = ending.size;
   try {
@@ -87,6 +100,9 @@ process.on("SIGTERM", async () => {
   }
   say(`stopping: ending ${placed} Sandbox(es) placed and ${ending.size - placed} not yet`);
   await Promise.all([...ending.values()].map((sb) => sb.terminate().catch(() => {})));
+}
+process.on("SIGTERM", async () => {
+  await endAll();
   process.exit(143);
 });
 
@@ -109,11 +125,12 @@ try {
   await fatal(message, /credential|token|unauthenticated|not authorized/i.test(message));
 }
 
+const NEWLINE = Buffer.from("\n");
 const WORK = "/tmp/datalib-embed";
 const IN = `${WORK}/in.jsonl`;
 const ERR = `${WORK}/err.log`;
 
-/// The rows of `out` that answer a prompt of `lines`, each hash once.
+/// The rows of `out` that answer one of `lines`, each hash once.
 function answers(out, lines) {
   const wanted = new Set(lines.map((l) => l.hash));
   const rows = [];
@@ -125,7 +142,7 @@ function answers(out, lines) {
     } catch {
       continue;
     }
-    if (wanted.delete(row?.hash) && Array.isArray(row.vector)) rows.push(row);
+    if (Array.isArray(row?.vector) && wanted.delete(row.hash)) rows.push(row);
   }
   return rows;
 }
@@ -164,10 +181,12 @@ async function place(n) {
     try {
       const sb = await client.sandboxes.create(app, image, {
         gpu: options.gpu,
+        // Idles for its whole life: a slice not done by then is lost, and
+        // the second Sandbox does it again.
         command: ["sleep", String(Math.ceil(options.timeoutMs / 1000))],
         timeoutMs: options.timeoutMs,
         tags: TAGS,
-        // The model is in the image and the prompts arrive as files, so
+        // The model is in the image and the slice arrives as a file, so
         // the code reading them is given no network to send them on.
         blockNetwork: true,
       });
@@ -236,8 +255,10 @@ async function reach(n, box, call, { sameHandle = false } = {}) {
       if (said) say(`slice ${n}: ${sandboxId} answered after ${((Date.now() - first) / 1000).toFixed(1)} s`);
       return answer;
     } catch (e) {
-      // The SDK's file calls throw one NotFoundError for every transient
-      // code, whether the Sandbox is gone or only not there yet.
+      // The SDK retries a call for about ten seconds (ten tries from 10 ms,
+      // doubling), then throws the same error for a Sandbox that is gone
+      // and one only not answering yet; its file calls throw one
+      // NotFoundError for every transient code. So `poll` asks Modal which.
       if (!transient(e) && e?.name !== "NotFoundError") throw e;
       const [known, ended] = await withinLife(box, box.sb.poll()).then(
         (code) => [true, code],
@@ -276,10 +297,32 @@ async function end(box) {
   }
 }
 
+/// Slices on their way into a Sandbox, and those waiting to be. The slices
+/// share this machine's uplink, and a Sandbox is billed while it waits for
+/// its own.
+let uploading = 0;
+const waiting = [];
+async function takeUpload() {
+  if (uploading >= options.uploads) await new Promise((go) => waiting.push(go));
+  else uploading += 1;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const next = waiting.shift();
+    if (next) next();
+    else uploading -= 1;
+  };
+}
+
 /// What one Sandbox brought back of `lines`, which may be short of them
-/// all; a throw when its `embed-prompts` did not finish.
+/// all; a throw when its command did not finish.
 async function runSandbox(n, lines) {
-  const box = await place(n);
+  const uploaded = await takeUpload();
+  const box = await place(n).catch((e) => {
+    uploaded();
+    throw e;
+  });
   const { sandboxId } = box.sb;
   live.add(box);
   let ok = false;
@@ -288,8 +331,9 @@ async function runSandbox(n, lines) {
     // file call does not.
     await reach(n, box, (sb) => sb.exec(["true"]));
     await reach(n, box, (sb) =>
-      sb.filesystem.writeText(lines.map((l) => l.text).join("\n") + "\n", IN),
+      sb.filesystem.writeBytes(Buffer.concat(lines.flatMap((l) => [l.line, NEWLINE])), IN),
     );
+    uploaded();
     // Each try writes a file of its own: one whose answer was lost may be
     // running.
     let out;
@@ -307,13 +351,18 @@ async function runSandbox(n, lines) {
     if (code !== 0) {
       const err = await box.sb.filesystem.readText(ERR).catch(() => "");
       const tail = err.trim().split("\n").slice(-3).join(" | ");
-      throw new Error(`${sandboxId} exited ${code}: ${tail}`);
+      const error = new Error(`${sandboxId} exited ${code}: ${tail}`);
+      // How a command line that does not parse exits, and nothing else the
+      // command does.
+      error.refused = code === 2;
+      throw error;
     }
     const rows = answers(await reach(n, box, (sb) => sb.filesystem.readText(out)), lines);
     ok = rows.length === lines.length;
     const secs = ((Date.now() - box.placed) / 1000).toFixed(1);
     return { rows, sandboxId, secs };
   } finally {
+    uploaded();
     await end(box);
     live.delete(box);
     await emit({ sandbox_ms: Math.min(Date.now(), box.limit) - box.placed, ok });
@@ -330,19 +379,21 @@ async function handle(n, lines, planned) {
     try {
       const { rows, sandboxId, secs } = await runSandbox(n, pending);
       for (const row of rows) {
-        await emit({ hash: row.hash, vector: row.vector, cut: row.cut, model: row.model ?? null });
+        const { hash, vector, cut } = row;
+        await emit({ hash, vector, cut, model: row.model ?? null });
       }
       const came = new Set(rows.map((r) => r.hash));
       const sent = pending.length;
       pending = pending.filter((l) => !came.has(l.hash));
       const expected =
         attempt === 1 && planned
-          ? `, expected ${(planned.expected_ms / 1000).toFixed(1)} s for ${planned.chunk_bytes} bytes`
+          ? `, expected ${(planned.expected_ms / 1000).toFixed(1)} s for ${planned.bytes} bytes`
           : "";
-      say(`slice ${n}: ${rows.length} of ${sent} prompts on ${options.gpu} in ${secs} s${expected} (${sandboxId})`);
+      say(`slice ${n}: ${rows.length} of ${sent} on ${options.gpu} in ${secs} s${expected} (${sandboxId})`);
       if (pending.length === 0) return;
-      error = `${sandboxId} returned ${rows.length} vectors for ${sent} prompts`;
+      error = `${sandboxId} answered ${rows.length} of ${sent}`;
     } catch (e) {
+      if (e.refused) await refuse(messageOf(e));
       error = messageOf(e);
       say(`slice ${n}, attempt ${attempt}: ${error}`);
     }
@@ -361,18 +412,35 @@ async function launch(lines, planned) {
   inflight.add(p);
 }
 
+/// Each line of `stream` as bytes, without its newline. `node:readline`
+/// reads on while nothing takes its lines, a thousand of them and more,
+/// which is gigabytes of pictures.
+async function* linesOf(stream) {
+  let parts = [];
+  for await (const chunk of stream) {
+    let from = 0;
+    for (let at; (at = chunk.indexOf(NEWLINE, from)) !== -1; from = at + 1) {
+      parts.push(chunk.subarray(from, at));
+      yield Buffer.concat(parts);
+      parts = [];
+    }
+    if (from < chunk.length) parts.push(chunk.subarray(from));
+  }
+  if (parts.length > 0) yield Buffer.concat(parts);
+}
+
 let slice = [];
-for await (const text of createInterface({ input: process.stdin, crlfDelay: Infinity })) {
-  if (text.length === 0) continue;
-  const row = JSON.parse(text);
+for await (const line of linesOf(process.stdin)) {
+  if (line.length === 0) continue;
+  const row = JSON.parse(line);
   if (row.slice) {
     if (slice.length > 0) await launch(slice, row.slice);
     slice = [];
   } else {
-    slice.push({ text, hash: row.hash });
+    slice.push({ line, hash: row.hash });
   }
 }
-// The step ends every slice it sends; prompts after the last end are a
+// The step ends every slice it sends; what comes after the last end is a
 // slice too.
 if (slice.length > 0) await launch(slice, null);
 await Promise.all(inflight);

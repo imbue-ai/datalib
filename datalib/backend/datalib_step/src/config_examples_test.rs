@@ -36,6 +36,32 @@ pub(crate) fn assert_current_shape(name: &str, path: &std::path::Path) {
             .map(|(why, e)| format!("{why}: {e:#}"))
             .collect::<Vec<_>>()
     );
+    let (_, held) = datalib_migrate_config::held_network::rewrite(&text)
+        .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+    assert!(
+        held.is_empty(),
+        "{name}: these reach the network though they fetch nothing: {held:?}"
+    );
+}
+
+/// The one-time rewrite holds a library's steps to what this build
+/// writes for them.
+#[test]
+fn the_one_time_rewrite_holds_a_step_as_its_entry_is_written() {
+    use strum::VariantArray;
+    let types = crate::source_type::SourceType::VARIANTS
+        .iter()
+        .map(|t| Some(t.as_str()))
+        .chain([None]);
+    for group_type in types {
+        for &function in crate::function::Function::VARIANTS {
+            assert_eq!(
+                datalib_migrate_config::held_network::step_network(function.as_str(), group_type),
+                crate::step_entry::network(function, group_type),
+                "{function} under {group_type:?}"
+            );
+        }
+    }
 }
 
 /// `name` is only used for panic messages.

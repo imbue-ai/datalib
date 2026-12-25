@@ -54,12 +54,11 @@ what each column holds:
 | `edges`, `node_filings` | a document's outgoing links, and what it is filed under besides its parent |
 | `sections` | what each piece of a document says, in order, kept apart from how it is drawn (below) |
 | `folds` | where a page draws a `<details>` around a run of its pieces, marked at the piece that opens it and the one that closes it |
-| `document_sizes` | the bytes of text each document's sections hold |
 | `contact_records` | the person or group a card is, as its source describes them ([`contacts.md`](contacts.md)) |
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
-| `problems`, `problem_nodes` | what render could not do getting there (§4); each of those, and of what the download could not do, as a node |
-| `entity_items` | which node a raw record a download's problem names belongs to |
+| `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |
 | `render_inputs`, `render_cursor`, `kept_documents` | how the next run decides what to do (§5) |
+| `organize_*` | the same for a source that is a list of functions, which Calendar and Discord are ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
 
 What the store promises whoever reads it:
 
@@ -78,7 +77,7 @@ What the store promises whoever reads it:
   for structure: a structured fact is a column
   ([AGENTS.md](/AGENTS.md) §"Rendered markdown is never parsed back").
 - **A document whose every row was dropped is not stored**: its
-  `problems` rows are the whole record of it.
+  problems are the whole record of it.
 
 **Front matter says what the document is, never where it sits.** It is
 handed over as facts in order (`front_matter::Front`): its `name`, its
@@ -96,7 +95,25 @@ reactions and the replies line from both. A chat's layout (its heading,
 the folds around its tool steps, a message drawn under the header of the
 one before it) is worked out each time it is read
 (`etl/render/src/layout.rs`), so a new message changes no other
-message's piece. Any other piece is kept as its renderer wrote it.
+message's piece.
+
+**A calendar event is kept as facts too**: `sections.text` is its
+`EventPage` (`etl/render/src/event.rs`) as JSON, and its page and its
+search text are drawn from that. How an event looks can change without
+building any event again. A change to its *words* also needs
+`INDEX_TEXT_VERSION` raised, since nothing in the store changes; a test
+holds it to that. Any other piece is kept as its renderer wrote it.
+
+**A piece is kept at a key, not a number.** `sections` and `folds` are
+keyed by `(document_uuid, order_key)` and read in key order. A renderer
+that knows an order of its own names each piece's key (`Section::at`,
+`etl/render/src/order_key.rs`), so a piece put before others changes no
+other piece's row; one that names none is kept at each piece's
+position. Every chat-common source keys a message by when it was sent
+(`by_time` in `chat-common/src/render.rs`). No node holds its position
+either, so a message that arrives late rewrites its own piece and row
+and no other. A page of a document is asked for by a key a page gave
+(`before=`, `after=`).
 
 **A file is linked by its address, never copied beside the page**
 ([the addresses](../user/rendered_documents.md#attachments-and-images)).
@@ -115,7 +132,7 @@ markdown.** What a piece says is a list of blocks
 (`datalib_etl_render::blocks`): text a person typed (`blocks::typed`),
 markdown someone else wrote (`blocks::markdown`), or headings, tables,
 links and chips built from a record's fields. The store keeps that value
-(`sections.text_form` says in which of the three forms), and three things
+(`sections.text_form` says in which `TextForm`), and three things
 are made of it each time it is read, so nothing gets words by parsing
 markdown Datalib drew:
 
@@ -182,16 +199,32 @@ wrapper, `<div id="m-…" data-section-uuid="…">`, could pose as it. So
 Where one message ends and the next begins comes from the sections, never
 from the text.
 
-- **A message is one keyed, boxed piece** (`Section::in_box`, or
-  `Section::item` for an `Item`), its key its node's uuid. The store
-  keeps what is inside the box and the box's class; the box, `<div
-  id="m-{uuid}" data-section-uuid="{uuid}" class="…">`, is drawn when the
-  document is read. A box that is part of a page rather than a message on
-  it (a PDF's page) also carries `section::PAGE_PART`.
+- **Every piece is the body of one node of its document**: it names
+  that node's uuid, and no two pieces name the same node. Only the
+  document's first piece may name the document itself.
+- **A message is one boxed piece** (`Section::in_box`, or `Section::item`
+  for an `Item`), named for its own node. The store keeps what is inside
+  the box and the box's class; the box, `<div id="m-{uuid}"
+  data-section-uuid="{uuid}" class="…">`, is drawn when the document is
+  read. A box that is part of a page rather than a message on it (a
+  PDF's page) also carries `section::PAGE_PART`.
+- **What a document shows above its first heading or message** (a
+  title, a state line, the text before the first heading) **is the
+  document's own body**: its first piece, naming the document. A
+  document drawn as one piece is that piece alone.
+- **Other text that is no upstream record is the body of a node
+  Datalib composes** (`etl/render/src/parts.rs`): a group's heading, or
+  text that goes on after a thread, is a part (`parts::named`, kind
+  `Part`) that holds what follows it.
+- **A link to any node below the document opens the document at it.**
+  A piece in no box whose node is not the document, and that draws no
+  element naming its node itself, is drawn in a plain box,
+  `<div id="m-{uuid}" data-section-uuid="{uuid}">` with no class, so it
+  looks as it did and a link to its node still finds it
+  (`renderDocument.ts`, `ui/tests/node_anchors.test.ts`).
 - **A fold around a run of pieces** is `Section::fold_open` and
-  `fold_close`, never `<details>` written into a piece.
-- **Anything else is an unkeyed piece** (the title, a heading between
-  messages).
+  `fold_close`, never `<details>` written into a piece. A fold's mark
+  that says nothing names no node.
 - **Whatever draws a document** renders and sanitizes each piece as a
   fragment of its own, draws the boxes and folds itself, takes only the
   outermost element naming an id as that message (`sectionEl` in
@@ -199,9 +232,8 @@ from the text.
   can cover another. `ui/tests/section_isolation.test.ts` and
   `ui/tests/e2e/section-isolation.spec.ts` hold this.
 
-A renderer that keys none of its sections still works, as pieces nothing
-can link to or isolate. `grep -rlnE 'Section::(in_box|item)'
-datalib/backend/etl` lists the ones that key theirs.
+The render store refuses a document that breaks the first rule
+(`section::not_node_bodies`), naming each piece that does.
 
 ## 3. The projection
 
@@ -272,20 +304,21 @@ The rules for a new provider:
 
 ## 4. Data-quality rules
 
-What render could not do to a record is a row of the store's `problems`
-table (`datalib_problems`), one per problem per record. How each stage
-files one, and what clears it:
+What render could not do to a record is a node under it, one per problem
+per record, with a row of `problem_nodes`. How each part of it files one, and
+what clears it:
 
-| stage | how a problem gets in | swept by |
+| part | how a problem gets in | swept by |
 | --- | --- | --- |
 | node | `DatalibNodeBuilder::build_or_record` | the document, when re-rendered |
 | parse, in a document | `NormalizedChatItem::problems` (`own_stamp_ms` for a stamp) | the document |
 | parse, no document yet | `RenderCtx::report_unparsed` with a `ReadScope` | the tables the parse read whole |
 | render, whole document | `RenderCtx::report_document_failed` | the document, when it next renders |
+| drawing what is stored | a trial draw as each document is written (`etl/render/src/trial.rs`); the piece that will not draw says "This could not be shown." | the document |
 
 The download's are in its raw store, by its own rules
 ([ingestion § "Error handling"](data_architecture_ingestion.md#error-handling)),
-and who reads them all is
+and where each is filed is
 [`etl/README.md` §"Problems stay in the step that found them"](/datalib/backend/etl/README.md#problems-stay-in-the-step-that-found-them).
 
 ### R1 — Drop, count, log; never abort, never hide
@@ -298,8 +331,7 @@ and who reads them all is
 | a value whose type the contract does not cover | null that field; never pass it through untyped |
 
 Each is a problem that names the record, the field, the reason and a
-sample of the value (the row's columns:
-[`step_protocol.md`](step_protocol.md#problems-what-you-could-not-do)).
+sample of the value, which are the node's name and its code.
 The test of one: reading it tells you what to change in the projection.
 
 ### R2 — Three failure categories, not two
@@ -335,6 +367,13 @@ rule both rest on:
 
 A document's absence from a run has three meanings (gone, not looked at,
 could not look), and reading it as "gone" deletes live data.
+
+There are two ways a source does this. **A source that is a list of
+functions** says what one unit is and what it reads, and
+[`etl/organize`](../../datalib/backend/etl/organize/README.md) works out
+the rest: it hands over nodes, each built on its own, never a whole
+document. Calendar and Discord are two. **Every other source**
+does what the rest of this section says.
 
 ### What is recorded
 
@@ -577,6 +616,14 @@ How the step gets there (`datalib_step/lib/src/render_diff.rs`):
   no render unit at `to`, so only the pass at `from` names it, and an
   added row only the pass at `to`. Each pass is handed an empty stale set,
   so the provider's forward scan alone decides.
+- **A source organized node by node gives only the nodes that changed.**
+  For Discord a chat in a diff holds its own node and the messages added,
+  removed or changed, without the messages around them, and its count and
+  dates are of those. Each side is built in a store of its own, which is
+  thrown away.
+  **A diff of a calendar is incomplete for the same reason**: an event
+  whose series, changed occurrences or Calendly guests are in other rows
+  is built without those rows, or left out where only they changed.
 - **Every run is a full walk of its pair.** A document that renders the
   same on both sides is not a document of the diff. A removed row is the
   `from` side's row as it was.

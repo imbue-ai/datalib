@@ -507,15 +507,17 @@ and that is worth knowing before you rely on it.
 ### Top-level messages: inside the refresh window, and only there
 
 `refresh_window_days` makes a run re-read the last N days of what each
-conversation has covered, at most once every `refresh_every_minutes`.
-The last re-read of each
-conversation that finished is stamped in the store (`sync_scope_state`,
-scope `slack:sweep:refresh:<channel>`), so one cut off or failed part
-way is due again on the next run. An app that syncs every few minutes
-pays for the window once an hour rather than every time. A top-level message we hold in that range that
-the re-read did not return has been deleted upstream, so we delete our
-copy. History is strictly ordered, so each page lists a stretch whole,
-and what it lacks there is deleted in that page's transaction.
+conversation has covered, at most once every `refresh_every_minutes`
+(`DEFAULT_REFRESH_EVERY_MINUTES`, 23 hours, unless set). The last
+re-read of each conversation that finished is stamped in the store
+(`sync_scope_state`, scope `slack:sweep:refresh:<channel>`), so one cut
+off or failed part way is due again on the next run. An app that syncs every few minutes
+pays for the window once a day rather than every time: at least one
+request per conversation, where a sync with nothing new otherwise makes
+almost none. A top-level message we hold in that range that the re-read
+did not return has been deleted upstream, so we delete our copy. History
+is strictly ordered, so each page lists a stretch whole, and what it
+lacks there is deleted in that page's transaction.
 
 Only top-level messages are judged this way. `conversations.history`
 lists a thread's root and never its replies, so a reply missing from the
@@ -659,11 +661,11 @@ warning or an error after every sync, though nothing else was missing.
 So a refusal is remembered: a `refused:<method>` sweep marker
 (`slack:sweep:refused:client.counts` in `sync_scope_state`), stamped
 with the run's `now`. While it is younger than `REFUSAL_REMEMBERED_FOR`
-(a week) the call is not made, and the run writes one `info` row,
-`listing:<method>`, saying when it was refused, when it will be asked
-again, and what goes without it. Once the marker is a week old the
-next run asks again: a call that succeeds deletes the marker and the
-row goes, a refusal stamps it anew. A failure that may pass (an HTTP
+(a week) the call is not made. That is no problem, since no sync and no
+setting of ours mends it: the run logs `slack_refused_call_skipped`,
+saying what the mirror goes without and when the call is asked again.
+Once the marker is a week old the next run asks again: a call that
+succeeds deletes the marker, a refusal stamps it anew. A failure that may pass (an HTTP
 5xx, curl failing, Slack's `internal_error` or `fatal_error`) is not a
 refusal. The ones the shared `latchkey_curl` retries ([Rate limits and
 transient errors](#rate-limits-and-transient-errors)) are asked again
@@ -749,7 +751,7 @@ messages. They are fetched after the conversation listing and before
 the message walk. A listing that fails becomes a `problems` row (a
 warning when Slack refused the token, an error otherwise), leaves that table as it was, and does not stop the sync.
 A refused `client.counts` or `saved.list` is not asked again for a week
-and is an `info` row instead
+and is only logged
 ([A call this token may not make](#a-call-this-token-may-not-make)).
 
 - **`channel_read_states`**, from one `client.counts` call: each

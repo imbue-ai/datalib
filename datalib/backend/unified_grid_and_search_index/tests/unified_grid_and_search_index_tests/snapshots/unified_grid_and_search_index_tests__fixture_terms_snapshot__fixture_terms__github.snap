@@ -21,35 +21,56 @@ expression: source.render()
 0b75b9f9-4400-8626-ba5d-6e1ccc589fe2  GitHub PR
   from: github:jlpicard
   title: Recalibrate replicator templates for Earl Grey, hot
+  title: Recalibrate replicator templates for Earl Grey, hot (replicator-firmware#42)
   author: jlpicard
-0b75ba67-2100-8529-bfb2-1f76fc06af93  GitHub Review
-  from: github:wtriker
-  author: wtriker
+  reference: enterprise-d/replicator-firmware#42
+  reference: replicator-firmware#42
+00000000-0000-89ee-b1af-ddeae24f034c  Part
+  from: github:jlpicard
+  author: jlpicard
+00000000-0000-8143-8788-06d2aa025409  Part
 0b75ba4b-a9c0-8db8-923a-37f6d1340777  GitHub PR Comment
   from: github:geordi-laforge
   author: geordi-laforge
+0b75ba67-2100-8529-bfb2-1f76fc06af93  GitHub Review
+  from: github:wtriker
+  author: wtriker
 0b75ba67-24e8-810e-ae1f-11d11fc457fc  GitHub Review Comment
   from: github:wtriker
   author: wtriker
 0b75ba6b-b4e0-8bbe-a39d-9d3fa8b537eb  GitHub Review Comment
   from: github:jlpicard
   author: jlpicard
+00000000-0000-84bb-b3bb-b5f7d33e62de  Part
+00000000-0000-842f-8053-13001ff07284  Part
+00000000-0000-8ebf-88d4-333c0becc2fa  Part
 0b75bad4-fe00-853f-a230-2a0dcdf8413f  GitHub PR
   from: github:jlpicard
   title: Add holodeck safety interlock for live phaser fire
+  title: Add holodeck safety interlock for live phaser fire (replicator-firmware#43)
   author: jlpicard
+  reference: enterprise-d/replicator-firmware#43
+  reference: replicator-firmware#43
 00000000-0000-864d-8bb4-9f653c5db5b9  GitHub Review
   from: github:jlpicard
   author: jlpicard
-0b75bb42-db00-86c8-9414-f1f6c6b6413f  GitHub Review
-  from: github:data-soong
-  author: data-soong
+00000000-0000-8b4c-91fc-483c2997db7f  Part
+  from: github:jlpicard
+  author: jlpicard
+00000000-0000-87eb-af0c-4263b2e88581  Part
 0b75bb27-63c0-8b91-8ef1-28589ea8aad9  GitHub PR Comment
   from: github:worf-rozhenko
   author: worf-rozhenko
+0b75bb42-db00-86c8-9414-f1f6c6b6413f  GitHub Review
+  from: github:data-soong
+  author: data-soong
 0b75bb42-dee8-8912-9122-7e7b7f3315a2  GitHub Review Comment
   from: github:data-soong
   author: data-soong
 0b75bb42-e2d0-86e7-9fca-190572126bb0  GitHub Review Comment
   from: github:data-soong
   author: data-soong
+00000000-0000-8b14-9c2d-f955695bc21f  Part
+00000000-0000-8da2-83ab-e0d4dd1fed2a  Part
+00000000-0000-8793-b891-30e82241fae0  Part
+00000000-0000-8ce0-b9a4-f8cd65abd720  Part

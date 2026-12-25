@@ -1,6 +1,8 @@
-//! What the activity feeds share. Gemini, YouTube and Google Maps are
-//! each a timeline of things the account did, so each is one chat datalib
+//! What the activity feeds share. Gemini, YouTube and the photos put on
+//! Google Maps are each a timeline of things the account did, so each is one chat datalib
 //! composes, one document per feed.
+
+use std::collections::BTreeMap;
 
 use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
@@ -21,9 +23,8 @@ pub const GEMINI: &str = "feed:gemini";
 pub const YOUTUBE_HISTORY: &str = "feed:youtube_history";
 pub const YOUTUBE_SUBSCRIPTIONS: &str = "feed:youtube_subscriptions";
 pub const MAPS: &str = "feed:maps";
-/// One page per Saved list, My Maps map and Play Books book: the prefix,
-/// then the export file it comes from.
-pub const SAVED_LIST: &str = "feed:saved_list:";
+/// One page per My Maps map and Play Books book: the prefix, then the
+/// export file it comes from.
 pub const MY_MAP: &str = "feed:my_map:";
 pub const PLAY_BOOK: &str = "feed:play_book:";
 
@@ -37,6 +38,23 @@ pub struct Row {
     pub id: String,
     pub payload: Value,
     pub when: Option<String>,
+}
+
+/// A raw row as a page reads it: its table's row and the file it is from.
+pub struct FileRow {
+    pub row: Row,
+    pub file: String,
+}
+
+pub fn by_file(rows: &[FileRow]) -> BTreeMap<&str, Vec<&FileRow>> {
+    let mut out: BTreeMap<&str, Vec<&FileRow>> = BTreeMap::new();
+    for r in rows {
+        out.entry(r.file.as_str()).or_default().push(r);
+    }
+    for list in out.values_mut() {
+        list.sort_by_key(|r| r.row.payload.get("position").and_then(Value::as_u64));
+    }
+    out
 }
 
 pub fn is_feed(chat_id: &str) -> bool {
@@ -63,12 +81,6 @@ pub fn profile(chat_id: &str) -> RenderProfile {
             crate::kinds::YOUTUBE_SUBSCRIPTION,
             crate::kinds::YOUTUBE_REACTION,
         ),
-        id if id.starts_with(SAVED_LIST) => (
-            "Google Maps",
-            crate::kinds::GOOGLE_MAPS_LIST,
-            crate::kinds::GOOGLE_MAPS_SAVED_ITEM,
-            crate::kinds::GOOGLE_MAPS_REACTION,
-        ),
         id if id.starts_with(MY_MAP) => (
             "My Maps",
             crate::kinds::MY_MAPS_MAP,
@@ -82,9 +94,9 @@ pub fn profile(chat_id: &str) -> RenderProfile {
             crate::kinds::PLAY_BOOKS_REACTION,
         ),
         _ => (
-            "Google Maps",
-            crate::kinds::GOOGLE_MAPS_ACTIVITY,
-            crate::kinds::GOOGLE_MAPS_PLACE,
+            crate::maps::PRODUCT,
+            crate::kinds::GOOGLE_MAPS_PHOTOS,
+            crate::kinds::GOOGLE_MAPS_PHOTO,
             crate::kinds::GOOGLE_MAPS_REACTION,
         ),
     };
@@ -152,8 +164,8 @@ pub fn own_item(
     }
 }
 
-/// A line at the top of a page saying what it is — a list's description,
-/// a book's author — as a system note.
+/// A line at the top of a page saying what it is — a
+/// book's author — as a system note.
 pub fn note_item(source_id: &str, chat_id: &str, note: String) -> NormalizedChatItem {
     let id = ids::feed_item(source_id, ids::KIND_FEED_NOTE, chat_id, None);
     NormalizedChatItem {
@@ -163,7 +175,7 @@ pub fn note_item(source_id: &str, chat_id: &str, note: String) -> NormalizedChat
     }
 }
 
-/// What the account wrote about a whole page — a list's or a map's
+/// What the account wrote about a whole page — a map's
 /// description — as its first entry, so it is searched with the rest.
 pub fn description_item(source_id: &str, chat_id: &str, text: Vec<Block>) -> NormalizedChatItem {
     let id = ids::feed_item(source_id, ids::KIND_FEED_NOTE, chat_id, None);
@@ -174,14 +186,23 @@ pub fn description_item(source_id: &str, chat_id: &str, text: Vec<Block>) -> Nor
 }
 
 /// HTML someone wrote: a pin's description, Gemini's answer. Pictures
-/// are left to the attachments that carry them.
-pub fn html(html: &str) -> Vec<Block> {
-    let md = htmd::HtmlToMarkdown::builder()
+/// are left to the attachments that carry them. HTML nested too deep to
+/// convert is left out, and said in `problems`.
+pub fn html(html: &str, problems: &mut Vec<Problem>) -> Vec<Block> {
+    let converter = htmd::HtmlToMarkdown::builder()
         .skip_tags(vec!["script", "style", "img"])
-        .build()
-        .convert(html)
-        .unwrap_or_default();
-    blocks::markdown(md.trim())
+        .build();
+    match datalib_etl_chat_common::html::markdown(&converter, html) {
+        Ok(md) => blocks::markdown(md.trim()),
+        Err(too_deep) => {
+            problems.push(Problem::lossy_explained(
+                datalib_etl_chat_common::html::RULE,
+                None,
+                &too_deep.to_string(),
+            ));
+            Vec::new()
+        }
+    }
 }
 
 /// `value` as a person typed it, or nothing.

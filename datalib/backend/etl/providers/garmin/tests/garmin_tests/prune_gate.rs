@@ -141,7 +141,7 @@ impl Account {
     }
 
     pub(crate) async fn count(&self, sql: Sql) -> i64 {
-        let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
+        let pool = datalib_pin::open_reader_on_main(&db_path_for(&self.raw))
             .await
             .unwrap();
         let n: i64 = sql.query_scalar().fetch_one(&pool).await.unwrap();
@@ -149,25 +149,24 @@ impl Account {
         n
     }
 
-    /// Every fetch-stage `problems` row, `scope_key → sample`.
+    /// Every `problems` row, `scope_key → sample`.
     pub(crate) async fn problems(&self) -> BTreeMap<String, String> {
-        let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
+        let pool = datalib_pin::open_reader_on_main(&db_path_for(&self.raw))
             .await
             .unwrap();
-        let rows: Vec<(String, String)> = test_sql!(
-            "SELECT scope_key, sample FROM problems WHERE stage = 'fetch' ORDER BY scope_key"
-        )
-        .query_as()
-        .fetch_all(&pool)
-        .await
-        .unwrap();
+        let rows: Vec<(String, String)> =
+            test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+                .query_as()
+                .fetch_all(&pool)
+                .await
+                .unwrap();
         pool.close().await;
         rows.into_iter().collect()
     }
 
     /// `(id, blake3)` pairs, as `sql` selects them.
     pub(crate) async fn pairs(&self, sql: Sql) -> Vec<(String, Option<String>)> {
-        let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
+        let pool = datalib_pin::open_reader_on_main(&db_path_for(&self.raw))
             .await
             .unwrap();
         let rows = sql.query_as().fetch_all(&pool).await.unwrap();

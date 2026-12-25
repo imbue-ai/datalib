@@ -8,6 +8,11 @@ vi.mock("@/components/RunLogPanel.ce.vue", () => ({ default: {} }));
 vi.mock("./GridCard.ce.vue", () => ({ default: {} }));
 vi.mock("./TimeChart.ce.vue", () => ({ default: {} }));
 vi.mock("./EntityChip.ce.vue", () => ({ default: {} }));
+// Counting the problems goes on for the life of the page, whatever card is open.
+vi.mock("./problems", async (actual) => ({
+  ...(await actual<typeof import("./problems")>()),
+  followProblems: () => {},
+}));
 import type { CardCtx } from "./types";
 
 /// The live stream, counted: one is open while anything listens.

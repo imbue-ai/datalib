@@ -38,6 +38,7 @@ rust_library(
         "src/connect.rs",
         "src/data.rs",
         "src/disk_free.rs",
+        "src/edited_files.rs",
         "src/frontend.rs",
         "src/embed.rs",
         "src/history.rs",
@@ -67,6 +68,7 @@ rust_library(
         "src/plugins.rs",
         "src/probe.rs",
         "src/prometheus.rs",
+        "src/read_only.rs",
         "src/remote_media.rs",
         "src/request_log.rs",
         "src/request_progress.rs",
@@ -92,7 +94,7 @@ rust_library(
     # desktop app's version. Must match [package].version in
     # datalib/backend/Cargo.toml; the
     # //datalib/backend:version_consistency_test asserts that.
-    version = "0.63.0",
+    version = "0.64.0",
     # The rust-embed proc macro reads `$DATALIB_UI_DIST` (env-var
     # interpolation via the `interpolate-folder-path` feature). We
     # point it at the hermetic Bazel-built dist (via `:ui_dist_host`,
@@ -126,8 +128,6 @@ rust_library(
         "//datalib/backend/log_filter:datalib_log_filter",
         "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/metrics:datalib_metrics",
-        "//datalib/backend/problems:datalib_problems",
-        "//datalib/backend/problem_mutes:datalib_problem_mutes",
         "//datalib/backend/source_common:datalib_source_common",
         "//datalib/backend/parent_watch:datalib_parent_watch",
         "//datalib/backend/process_memory:datalib_process_memory",
@@ -237,7 +237,6 @@ rust_test(
         "DATALIB_PIPELINE_BIN": "$(rootpath //datalib/backend/dag:datalib_pipeline_bin)",
     },
     deps = [
-        "//datalib/backend/decided_how:datalib_decided_how",
         "//datalib/backend/app_schema:app_schema",
         ":datalib_http",
         "//datalib/backend/blob_store:datalib_blob_store",
@@ -249,18 +248,13 @@ rust_test(
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/metrics:datalib_metrics",
         "//datalib/backend/packages:datalib_packages",
-        "//datalib/backend/problem_mutes:datalib_problem_mutes",
-        "//datalib/backend/problems:datalib_problems",
         "//datalib/backend/remote_fetch:datalib_remote_fetch",
         "//datalib/backend/runs:datalib_runs",
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/sql_work:datalib_sql_work",
-        "//datalib/backend/step_problems:datalib_step_problems",
         "//datalib/backend/step_protocol:datalib_step_protocol",
-        "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/supervisor_store:datalib_supervisor_store",
-        "//datalib/backend/table:datalib_table",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:axum",

@@ -63,6 +63,7 @@ impl Shrink {
 #[derive(Debug, Default)]
 struct WireOutcome {
     outputs: Vec<WireArtifactState>,
+    read_files: datalib_step_protocol::ReadFiles,
     needs_rerun: bool,
     store_bytes: Option<crate::step::StoreBytes>,
     warnings: Vec<String>,
@@ -77,7 +78,24 @@ struct WireArtifactState {
 }
 
 impl WireOutcome {
-    fn read(outcome: datalib_step_protocol::Outcome) -> anyhow::Result<WireOutcome> {
+    fn read(outcome: datalib_step_protocol::Outcome, step: &str) -> anyhow::Result<WireOutcome> {
+        let of_its_own = |path: &str| {
+            path == step || path.strip_prefix(step).is_some_and(|p| p.starts_with('/'))
+        };
+        let is_blake3 = |hash: &str| {
+            hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        for (path, hash) in &outcome.read_files {
+            crate::ArtifactPath::parse(path)?;
+            anyhow::ensure!(
+                !of_its_own(path),
+                "`read_files` names {path:?}, which the step writes: it would never be up to date"
+            );
+            anyhow::ensure!(
+                hash.as_deref().is_none_or(is_blake3),
+                "`read_files` gives {hash:?} for {path:?}, not a BLAKE3 in lowercase hex"
+            );
+        }
         let outputs = outcome
             .outputs
             .into_iter()
@@ -91,6 +109,7 @@ impl WireOutcome {
             .collect::<anyhow::Result<_>>()?;
         Ok(WireOutcome {
             outputs,
+            read_files: outcome.read_files,
             needs_rerun: outcome.needs_rerun,
             store_bytes: outcome.store_bytes,
             warnings: outcome.warnings,
@@ -136,7 +155,7 @@ fn holds() -> Result<datalib_step_sandbox::Holds, String> {
     HOLDS
         .get_or_init(|| {
             let holds = datalib_step_sandbox::Holds::from_env();
-            if holds == Ok(datalib_step_sandbox::Holds::Off) {
+            if datalib_step_sandbox::Holds::turned_off_by_env() {
                 tracing::warn!("{}", datalib_step_sandbox::Holds::OFF_NOTE);
             }
             holds
@@ -173,12 +192,23 @@ pub(crate) async fn run_subprocess(
     };
     let outer = datalib_step_sandbox::Outer::from_env();
     let holds = holds().map_err(|e| internal(anyhow::anyhow!(e)))?;
-    let hold =
-        tokio::task::spawn_blocking(move || datalib_step_sandbox::Hold::new(network, outer, holds))
-            .await
-            .context("start the step's sandbox")
-            .and_then(|held| held.context("start the step's sandbox"))
-            .map_err(internal)?;
+    let data_root = ctx.data_root.clone();
+    let hold = tokio::task::spawn_blocking(move || {
+        let limits = datalib_step_sandbox::Limits {
+            network,
+            writes: datalib_step_sandbox::Writes::for_library(
+                &data_root,
+                datalib_step_sandbox::Held::Step,
+                network,
+                &[],
+            ),
+        };
+        datalib_step_sandbox::Hold::new(&limits, outer, holds)
+    })
+    .await
+    .context("start the step's sandbox")
+    .and_then(|held| held.context("start the step's sandbox"))
+    .map_err(internal)?;
     let (program, args) = hold.argv(program, args);
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
@@ -457,6 +487,7 @@ pub(crate) async fn run_subprocess(
             store_bytes: w.store_bytes,
             warnings: w.warnings.clone(),
             needs_files,
+            read_files: w.read_files.clone(),
             outputs: w.into_outputs(sink, &ctx.step_id),
             exit: Some(status.into()),
         })
@@ -643,7 +674,7 @@ fn read_stdout_line(step: &str, line: &str) -> StdoutLine {
         Ok(Line::Event { event, .. }) => StdoutLine::Event(Event::from_step(step, event)),
         Ok(Line::Problem(p)) => StdoutLine::Problem(p),
         Ok(Line::Covered(c)) => StdoutLine::Covered(c),
-        Ok(Line::Outcome(o)) => match WireOutcome::read(o) {
+        Ok(Line::Outcome(o)) => match WireOutcome::read(o, step) {
             Ok(w) => StdoutLine::Outcome(w),
             Err(e) => StdoutLine::MalformedOutcome(e.to_string()),
         },
@@ -821,10 +852,8 @@ mod tests {
         let problem = wire::Problem {
             sample: "HTTP 404".into(),
             ..wire::Problem::new(
-                wire::problems::Stage::Fetch,
                 wire::problems::ScopeKind::Entity,
                 "messages:1",
-                wire::problems::Outcome::Dropped,
                 wire::problems::Reason::FetchFailed,
             )
         };
@@ -865,6 +894,7 @@ mod tests {
                     rows: None,
                 },
             ],
+            read_files: [("app/notes".into(), None)].into(),
             needs_rerun: true,
             store_bytes: Some(wire::StoreBytes {
                 before: 10,
@@ -1019,7 +1049,7 @@ mod tests {
                 other => panic!("{line}: {other:?}"),
             }
         }
-        match read_stdout_line("g/out", r#"{"event":"problem","stage":"fetch"}"#) {
+        match read_stdout_line("g/out", r#"{"event":"problem","scope_kind":"entity"}"#) {
             StdoutLine::Event(Event::Log {
                 level: LogLevel::Error,
                 msg,
@@ -1033,6 +1063,9 @@ mod tests {
         for line in [
             r#"{"event":"outcome","failure":"bored"}"#,
             r#"{"event":"outcome","outputs":[{"path":"a/../b","version":"v"}]}"#,
+            r#"{"event":"outcome","read_files":{"../notes":null}}"#,
+            r#"{"event":"outcome","read_files":{"g/out/store":null}}"#,
+            r#"{"event":"outcome","read_files":{"app/notes":"2026-07-21"}}"#,
         ] {
             assert!(
                 matches!(
@@ -1130,7 +1163,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let p = |key: &str| {
             format!(
-                r#"echo '{{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"{key}","severity":"warning","outcome":"dropped","reason":"fetch_failed","sample":"404"}}'"#
+                r#"echo '{{"event":"problem","scope_kind":"entity","scope_key":"{key}","severity":"warning","reason":"fetch_failed","sample":"404"}}'"#
             )
         };
         let all = r#"echo '{"event":"covered","kind":"all"}'"#;
@@ -1155,7 +1188,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let seen = root.path().join("seen");
         let script = format!(
-            r#"echo '{{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"t:1","severity":"error","outcome":"dropped","reason":"fetch_failed"}}'
+            r#"echo '{{"event":"problem","scope_kind":"entity","scope_key":"t:1","severity":"error","reason":"fetch_failed"}}'
                i=0; while [ ! -e '{}' ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done"#,
             seen.display()
         );
@@ -2185,7 +2218,6 @@ mod tests {
         assert_eq!(
             (
                 row.source_id.as_str(),
-                row.stage,
                 row.reason,
                 row.severity,
                 row.scope_key.as_str(),
@@ -2193,7 +2225,6 @@ mod tests {
             ),
             (
                 "held",
-                datalib_problems::Stage::Run,
                 datalib_problems::Reason::NetworkRefused,
                 datalib_problems::Severity::Error,
                 "process:bash",

@@ -2,17 +2,21 @@
 //! per query, sort and commit, then every page of it is a slice of the
 //! list: the second page of a search does not run it again.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::IndexStamp;
-use datalib_unified_grid_and_search_index::hits::SearchHit;
+use datalib_unified_grid_and_search_index::hits::{Landed, Quote};
 use datalib_unified_grid_and_search_index::sort::Sort;
 
-/// Searches kept. A list of every row of a large root is a few MB of
-/// uuids; this many of those is the most it holds.
+/// Searches kept.
 const CAPACITY: usize = 16;
+
+/// The most rows the kept searches hold between them. A row is about 100
+/// bytes and one that words found about 300, and a common word finds a
+/// hundred thousand.
+const ROWS_HELD: usize = 2_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Key {
@@ -30,47 +34,51 @@ pub struct Key {
     pub vectors: Option<IndexStamp>,
 }
 
-/// One row of a search's result, in order: a row, or a document a
-/// free-text ranking found, which a page lands on one of its messages.
+/// One row of a search's result, in order.
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub uuid: String,
-    /// What the search matched, for a free-text search.
-    pub hit: Option<Hit>,
-    /// The message a document's hit landed on and the lines quoted from
-    /// it, set the first time a page shows it.
-    pub landed: Arc<OnceLock<(String, String)>>,
+    /// What free text found there; `None` for a search with none. Shared by
+    /// every list the row is in, so each quotes it once.
+    pub hit: Option<Arc<Hit>>,
 }
 
-/// A free-text ranking's score for a row or document, and the words it
-/// matched, shown as the row's Contents.
-#[derive(Debug, Clone)]
+/// What free text found in a document, landed on one of its rows.
+#[derive(Debug)]
 pub struct Hit {
+    pub document: String,
     pub score: f64,
-    pub snippet: String,
-    /// A hit on a whole document, still to be landed on a message.
-    pub document: Option<Arc<SearchHit>>,
+    /// What to quote, and the lines quoted from it, read the first time a
+    /// page shows the row.
+    pub quote: Quote,
+    pub quoted: OnceLock<String>,
 }
 
 impl Entry {
-    pub fn new(uuid: String, hit: Option<Hit>) -> Self {
+    pub fn listed(uuid: String) -> Self {
+        Self { uuid, hit: None }
+    }
+
+    pub fn found(document: String, score: f64, landed: Landed) -> Self {
         Self {
-            uuid,
-            hit,
-            landed: Arc::default(),
+            uuid: landed.row,
+            hit: Some(Arc::new(Hit {
+                document,
+                score,
+                quote: landed.quote,
+                quoted: OnceLock::new(),
+            })),
         }
     }
 
-    /// The row this entry shows: the message its hit landed on, once a
-    /// page has landed it, else its own uuid.
-    pub fn row(&self) -> &str {
-        self.landed.get().map_or(&self.uuid, |(uuid, _)| uuid)
+    /// The document free text found, or the row itself.
+    pub fn document(&self) -> &str {
+        self.hit.as_ref().map_or(&self.uuid, |h| &h.document)
     }
 
-    /// Whether a page must still land this entry before showing it.
-    pub fn unlanded(&self) -> Option<&SearchHit> {
-        let document = self.hit.as_ref()?.document.as_deref()?;
-        self.landed.get().is_none().then_some(document)
+    /// Whether `uuid` is this row, or the document found at it.
+    fn names(&self, uuid: &str) -> bool {
+        self.uuid == uuid || self.document() == uuid
     }
 }
 
@@ -110,6 +118,16 @@ impl ResultCache {
         entries.retain(|(k, _)| k != &key);
         entries.push_front((key, list));
         entries.truncate(CAPACITY);
+        let mut rows = 0;
+        let fit = entries
+            .iter()
+            .take_while(|(_, list)| {
+                rows += list.len();
+                rows <= ROWS_HELD
+            })
+            .count();
+        // The newest stays, however long, for its next page.
+        entries.truncate(fit.max(1));
     }
 }
 
@@ -118,31 +136,7 @@ impl ResultCache {
 /// a page lands only on its rows.
 /// Asked of the index each time, one person key cost seconds per ask, and
 /// one search asked four or five times.
-pub struct Keyed {
-    pub rows: HashSet<String>,
-    pub documents: HashSet<String>,
-    pub kept: HashMap<String, datalib_unified_grid_and_search_index::hits::vectors::Kept>,
-}
-
-impl Keyed {
-    /// What it keeps, as the search index's words read it.
-    pub fn kept_rows(&self) -> datalib_search_index::KeptRows<'_> {
-        use datalib_unified_grid_and_search_index::hits::vectors::Kept;
-        let mut out = datalib_search_index::KeptRows {
-            whole: Vec::new(),
-            messages: Vec::new(),
-        };
-        for (document, kept) in &self.kept {
-            match kept {
-                Kept::Whole => out.whole.push(document),
-                Kept::Sections(messages) => {
-                    out.messages.extend(messages.iter().map(String::as_str))
-                }
-            }
-        }
-        out
-    }
-}
+pub type Keyed = datalib_search_index::KeptDocuments;
 
 /// A search's terms, written out, and the commit they were read at.
 pub type KeyedKey = (String, Option<String>);
@@ -181,8 +175,7 @@ pub const MAX_PAGE: usize = 100_000;
 /// that row is past `offset`: a grid re-reading the rows it holds, or
 /// seeking a selected row, asks for them in one request.
 pub fn reaching(list: &[Entry], offset: usize, limit: usize, through: Option<&str>) -> usize {
-    let target =
-        through.and_then(|uuid| list.iter().position(|e| e.uuid == uuid || e.row() == uuid));
+    let target = through.and_then(|uuid| list.iter().position(|e| e.names(uuid)));
     let needed = target.map_or(0, |i| (i + 1).saturating_sub(offset));
     limit.max(needed).min(MAX_PAGE)
 }
@@ -193,7 +186,7 @@ pub fn reaching(list: &[Entry], offset: usize, limit: usize, through: Option<&st
 pub fn among(list: &[Entry], ids: &[String]) -> Vec<String> {
     let held: std::collections::HashSet<&str> = list
         .iter()
-        .flat_map(|e| [e.uuid.as_str(), e.row()])
+        .flat_map(|e| [e.uuid.as_str(), e.document()])
         .collect();
     ids.iter()
         .filter(|id| held.contains(id.as_str()))
@@ -215,7 +208,7 @@ mod tests {
     use super::*;
 
     fn list(n: usize) -> Vec<Entry> {
-        (0..n).map(|i| Entry::new(format!("u{i}"), None)).collect()
+        (0..n).map(|i| Entry::listed(format!("u{i}"))).collect()
     }
 
     fn key(q: &str, at: &str) -> Key {
@@ -302,6 +295,21 @@ mod tests {
             cache.get(&key("q1", "c")).is_none(),
             "least recently used, so gone"
         );
+    }
+
+    #[test]
+    fn long_lists_make_room_for_each_other_but_the_newest_stays() {
+        let cache = ResultCache::default();
+        let long = Arc::new(list(ROWS_HELD / 2));
+        for q in ["a", "b", "c"] {
+            cache.put(key(q, "c"), long.clone());
+        }
+        assert!(cache.get(&key("a", "c")).is_none());
+        assert!(cache.get(&key("b", "c")).is_some());
+        assert!(cache.get(&key("c", "c")).is_some());
+        cache.put(key("longest", "c"), Arc::new(list(ROWS_HELD + 1)));
+        assert!(cache.get(&key("longest", "c")).is_some());
+        assert!(cache.get(&key("c", "c")).is_none());
     }
 
     /// The search card's rows and groups arrive together for one query;

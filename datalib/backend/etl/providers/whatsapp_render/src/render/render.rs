@@ -26,7 +26,7 @@ use super::parse::{ChatRow, Dropped, Msgstore};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 23;
+pub const RENDER_VERSION: u32 = 25;
 
 pub(crate) const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -805,10 +805,10 @@ mod tests {
                 (typed("Ten Forward"), ItemKind::System),
             ]
         );
-        let dropped: Vec<(String, Reason, Option<Severity>)> = parsed
+        let dropped: Vec<(String, Reason, Severity)> = parsed
             .dropped
             .iter()
-            .map(|d| (d.entity_id(), d.problem.reason, d.problem.severity))
+            .map(|d| (d.entity_id(), d.problem.reason, d.severity))
             .collect();
         assert_eq!(
             dropped,
@@ -816,11 +816,11 @@ mod tests {
                 (
                     "message:4".to_string(),
                     Reason::DeliberateLoss,
-                    Some(Severity::Info)
+                    Severity::Warning
                 ),
-                ("message:5".to_string(), Reason::NoIdentity, None),
+                ("message:5".to_string(), Reason::NoIdentity, Severity::Error),
             ],
-            "a notice without its chat is noted; a message without one is lost"
+            "a notice without its chat is a warning; a message without one is lost"
         );
     }
 
@@ -982,57 +982,37 @@ mod tests {
         let parsed = parsed(&raw_dir).await;
 
         let items = &parsed.chats[0].render_units[0].items;
-        let drawn: Vec<(ItemKind, String, Option<&str>)> = items
+        let riker = datalib_etl_render::message::chip_link(
+            "+17015550101",
+            &datalib_handle::Handle::tel("+17015550101").unwrap(),
+        );
+        let drawn: Vec<(ItemKind, String)> = items
             .iter()
             .map(|i| {
                 (
                     i.kind,
-                    datalib_etl_render::blocks::draw(&i.text),
-                    i.system_note.as_deref(),
+                    datalib_etl_render::blocks::draw(&i.text)
+                        .trim_end()
+                        .to_string(),
                 )
             })
             .collect();
         assert_eq!(
             drawn,
             [
-                (ItemKind::Text, "Number One.\n\n".to_string(), None),
+                (ItemKind::Text, "Number One.".to_string()),
+                (ItemKind::System, format!("Missed voice call from {riker}")),
+                (ItemKind::System, format!("Video call to {riker}, 4:12")),
+                (ItemKind::System, format!("{riker} deleted a message")),
+                (ItemKind::System, "You deleted a message".to_string()),
+                (ItemKind::Text, String::new()),
+                (ItemKind::Text, String::new()),
                 (
                     ItemKind::System,
-                    String::new(),
-                    Some("Missed voice call from +17015550101")
+                    "A WhatsApp message of a kind Datalib cannot show yet (type 87)".to_string()
                 ),
-                (
-                    ItemKind::System,
-                    String::new(),
-                    Some("Video call to +17015550101, 4:12")
-                ),
-                (
-                    ItemKind::System,
-                    String::new(),
-                    Some("+17015550101 deleted a message")
-                ),
-                (
-                    ItemKind::System,
-                    String::new(),
-                    Some("You deleted a message")
-                ),
-                (ItemKind::Text, String::new(), None),
-                (ItemKind::Text, String::new(), None),
-                (
-                    ItemKind::System,
-                    String::new(),
-                    Some("A WhatsApp message of a kind Datalib cannot show yet (type 87)")
-                ),
-                (
-                    ItemKind::Text,
-                    "Photo, not in this backup\n\n".to_string(),
-                    None
-                ),
-                (
-                    ItemKind::System,
-                    String::new(),
-                    Some("+17015550101 sent an album")
-                ),
+                (ItemKind::Text, "Photo, not in this backup".to_string()),
+                (ItemKind::System, format!("{riker} sent an album")),
             ]
         );
         let places: Vec<Option<SharedPlace>> = items.iter().map(|i| i.place.clone()).collect();

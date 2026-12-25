@@ -68,7 +68,7 @@ async fn sync(db_path: &Path, mbox_path: &Path) -> usize {
             ..mbox::FetchOptions::new(db.clone())
         })
         .await?;
-        let n = tokio::time::timeout(Duration::from_secs(60), list(&db))
+        let n = tokio::time::timeout(Duration::from_secs(60), list(&db, &Progress::noop()))
             .await
             .expect("listing the remote images ends")?;
         counted.store(n, Ordering::SeqCst);
@@ -140,8 +140,8 @@ async fn an_mbox_message_with_new_bytes_keeps_one_eml_edge() {
     let old = before[0].1.as_deref().expect("held");
     assert_eq!(
         held(&db_path, old).await,
-        (true, 1),
-        "nothing makes the old bytes again, so the blob store keeps them"
+        (true, 0),
+        "nothing makes the old bytes again, so the blob store keeps them, under no key"
     );
 
     assert_eq!(

@@ -1,5 +1,5 @@
 //! The nodes of the Library tree Datalib makes rather than a source: the
-//! areas (*Data*, *Applets*, *Home*, *Manage* and what *Manage* holds), a
+//! areas (*Data*, *Applets*, *Manage* and what *Manage* holds), a
 //! source's data, and each `[[groups]]` and `[[steps]]` entry of the
 //! config. Each is a node like any other, named `datalib:node/<uuid>`, its
 //! uuid minted from its key or its config id by the one rule
@@ -17,14 +17,12 @@ use crate::Name;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, VariantArray)]
 pub enum Area {
     /// *Data*, each source's data. Its key is the one it had when it was
-    /// called *Sources*: the key mints the uuid a pin or a link of *Home*
-    /// names it by.
+    /// called *Sources*: the key mints the uuid a pin or a filing names
+    /// it by.
     #[strum(serialize = "sources")]
     Data,
     #[strum(serialize = "applets")]
     Applets,
-    #[strum(serialize = "home")]
-    Home,
     #[strum(serialize = "manage")]
     Manage,
     /// *Manage › Sources*, the Sources table.

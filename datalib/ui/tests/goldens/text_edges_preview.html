@@ -1166,6 +1166,39 @@ code.hljs {
   padding: 0 1rem;
 }
 
+/* A section's problems, under its heading (`sectionProblems.ts`): the
+   banner's lines, drawn where the trouble is. */
+.section-problems {
+  list-style: none;
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-left: 2px solid var(--datalib-log-warn);
+  font-size: 0.85em;
+  user-select: none;
+}
+.section-problems:has(.section-problem-error) {
+  border-left-color: var(--datalib-log-error);
+}
+.section-problem {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.section-problem-severity {
+  flex: 0 0 auto;
+  font-size: 0.75em;
+  font-weight: 600;
+}
+.section-problem-error .section-problem-severity {
+  color: var(--datalib-log-error);
+}
+.section-problem-warning .section-problem-severity {
+  color: var(--datalib-log-warn);
+}
+.section-problem-muted {
+  opacity: 0.6;
+}
+
 /* A state's colour, one class per `Tone` (cards/dashboard.ts::statusTone):
    the text in `color`, its dot in `--tone-dot`. Every place that colours
    a step's or a source's state takes these, so a state reads the same on
@@ -1306,6 +1339,13 @@ a.chip {
   color: inherit;
   text-decoration: none;
 }
+/* A node chip naming no node of this library (`absentNodeLook`): what it
+   was written as, struck through. */
+a.chip.node-chip-absent .chip-text {
+  text-decoration: line-through;
+  color: var(--datalib-muted, #6e6e73);
+}
+
 /* A date (dates.ts): no fill, since there is nothing to link it to; the
    hover outline and the menu say it is a chip. */
 time.date-chip {
@@ -1525,14 +1565,11 @@ time.date-from-t0 {
 .problem-warning .problem-severity {
   color: var(--datalib-log-warn);
 }
-.problem-info .problem-severity {
-  color: var(--datalib-muted);
-}
 .problem-text {
   flex: 1 1 auto;
   min-width: 0;
 }
-/* Muted from the problems grid: still listed, faded. */
+/* Muted from a search: still listed, faded. */
 .problem-muted {
   opacity: 0.6;
 }
@@ -1557,17 +1594,6 @@ time.date-from-t0 {
 .problem-jump {
   color: inherit;
   text-decoration: underline dotted;
-}
-.problem-sample {
-  display: inline-block;
-  margin-left: 0.4rem;
-  font-size: 0.75rem;
-  opacity: 0.8;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
 }
 /* The remote-images banner: above the body with the problems, since
    what the document would fetch from elsewhere is something to know
@@ -2060,20 +2086,20 @@ tea, Earl Grey, hot
 <pre class="preview-typed">Recalibrates the deflector.
 
 &lt;div style=&quot;display:none&quot;&gt;</pre>
-<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (#1701)</h1>
+<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (enterprise#1701)</h1>
 <p><em>open</em> — <a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> — <code>?</code> → <code>?</code></p>
 <h2>Description</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0001" data-section-uuid="00000000-0000-8000-8000-0000000e0001" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
+<div id="m-00000000-0000-86af-be75-0f2444baea5b" data-section-uuid="00000000-0000-86af-be75-0f2444baea5b" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
 <p>Recalibrates the deflector.</p>
 <div>
-</div></div><h2>Reviews</h2>
+</div></div><div id="m-00000000-0000-8973-8caf-835e9a4f948c" data-section-uuid="00000000-0000-8973-8caf-835e9a4f948c"><h2>Reviews</h2>
 <p><em>(no reviews)</em></p>
-<h2>General discussion</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
+</div><div id="m-00000000-0000-8dbe-b4d4-27707c4a8150" data-section-uuid="00000000-0000-8dbe-b4d4-27707c4a8150"><h2>General discussion</h2>
+</div><div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
 <p>Make it so.</p>
-</div><h2>Inline comments</h2>
+</div><div id="m-00000000-0000-8d0d-9e08-4afea96b1d39" data-section-uuid="00000000-0000-8d0d-9e08-4afea96b1d39"><h2>Inline comments</h2>
 <p><em>(no inline comments)</em></p>
-</div>
+</div></div>
 </div>
 <div class="preview-doc" id="case-forge-details-fold">
 <h3 class="preview-name">forge-details-fold</h3>
@@ -2086,43 +2112,43 @@ tea, Earl Grey, hot
 Fixes a subspace harmonic.
 
 &lt;/details&gt;</pre>
-<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (#1701)</h1>
+<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (enterprise#1701)</h1>
 <p><em>open</em> — <a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> — <code>?</code> → <code>?</code></p>
 <h2>Description</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0001" data-section-uuid="00000000-0000-8000-8000-0000000e0001" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
+<div id="m-00000000-0000-86af-be75-0f2444baea5b" data-section-uuid="00000000-0000-86af-be75-0f2444baea5b" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
 <p>Bumps warp-field from 1.2 to 1.3.</p>
 <details>
 <summary>Release notes</summary>
 <p>Fixes a subspace harmonic.</p>
 </details>
-</div><h2>Reviews</h2>
+</div><div id="m-00000000-0000-8973-8caf-835e9a4f948c" data-section-uuid="00000000-0000-8973-8caf-835e9a4f948c"><h2>Reviews</h2>
 <p><em>(no reviews)</em></p>
-<h2>General discussion</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
+</div><div id="m-00000000-0000-8dbe-b4d4-27707c4a8150" data-section-uuid="00000000-0000-8dbe-b4d4-27707c4a8150"><h2>General discussion</h2>
+</div><div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
 <p>Make it so.</p>
-</div><h2>Inline comments</h2>
+</div><div id="m-00000000-0000-8d0d-9e08-4afea96b1d39" data-section-uuid="00000000-0000-8d0d-9e08-4afea96b1d39"><h2>Inline comments</h2>
 <p><em>(no inline comments)</em></p>
-</div>
+</div></div>
 </div>
 <div class="preview-doc" id="case-forge-template-comment">
 <h3 class="preview-name">forge-template-comment</h3>
 <p class="preview-edge">A pull request template leaves its instructions in an HTML comment, which GitHub does not show; since #1694 they showed.</p>
 <pre class="preview-typed">&lt;!-- Describe what this away mission changes. --&gt;
 Beam down at 0800 to survey the ruins.</pre>
-<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (#1701)</h1>
+<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (enterprise#1701)</h1>
 <p><em>open</em> — <a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> — <code>?</code> → <code>?</code></p>
 <h2>Description</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0001" data-section-uuid="00000000-0000-8000-8000-0000000e0001" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
+<div id="m-00000000-0000-86af-be75-0f2444baea5b" data-section-uuid="00000000-0000-86af-be75-0f2444baea5b" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
 
 <p>Beam down at 0800 to survey the ruins.</p>
-</div><h2>Reviews</h2>
+</div><div id="m-00000000-0000-8973-8caf-835e9a4f948c" data-section-uuid="00000000-0000-8973-8caf-835e9a4f948c"><h2>Reviews</h2>
 <p><em>(no reviews)</em></p>
-<h2>General discussion</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
+</div><div id="m-00000000-0000-8dbe-b4d4-27707c4a8150" data-section-uuid="00000000-0000-8dbe-b4d4-27707c4a8150"><h2>General discussion</h2>
+</div><div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
 <p>Make it so.</p>
-</div><h2>Inline comments</h2>
+</div><div id="m-00000000-0000-8d0d-9e08-4afea96b1d39" data-section-uuid="00000000-0000-8d0d-9e08-4afea96b1d39"><h2>Inline comments</h2>
 <p><em>(no inline comments)</em></p>
-</div>
+</div></div>
 </div>
 <div class="preview-doc" id="case-forge-screenshot">
 <h3 class="preview-name">forge-screenshot</h3>
@@ -2130,38 +2156,38 @@ Beam down at 0800 to survey the ruins.</pre>
 <pre class="preview-typed">The viewscreen after the fix:
 
 &lt;img width=&quot;480&quot; alt=&quot;viewscreen&quot; src=&quot;https://images.example.invalid/viewscreen.png&quot;&gt;</pre>
-<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (#1701)</h1>
+<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (enterprise#1701)</h1>
 <p><em>open</em> — <a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> — <code>?</code> → <code>?</code></p>
 <h2>Description</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0001" data-section-uuid="00000000-0000-8000-8000-0000000e0001" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
+<div id="m-00000000-0000-86af-be75-0f2444baea5b" data-section-uuid="00000000-0000-86af-be75-0f2444baea5b" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
 <p>The viewscreen after the fix:</p>
 <img width="480" alt="viewscreen" data-remote-keyed="https://images.example.invalid/viewscreen.png" data-remote-src="https://images.example.invalid/viewscreen.png" class="remote-blocked">
-</div><h2>Reviews</h2>
+</div><div id="m-00000000-0000-8973-8caf-835e9a4f948c" data-section-uuid="00000000-0000-8973-8caf-835e9a4f948c"><h2>Reviews</h2>
 <p><em>(no reviews)</em></p>
-<h2>General discussion</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
+</div><div id="m-00000000-0000-8dbe-b4d4-27707c4a8150" data-section-uuid="00000000-0000-8dbe-b4d4-27707c4a8150"><h2>General discussion</h2>
+</div><div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
 <p>Make it so.</p>
-</div><h2>Inline comments</h2>
+</div><div id="m-00000000-0000-8d0d-9e08-4afea96b1d39" data-section-uuid="00000000-0000-8d0d-9e08-4afea96b1d39"><h2>Inline comments</h2>
 <p><em>(no inline comments)</em></p>
-</div>
+</div></div>
 </div>
 <div class="preview-doc" id="case-forge-inline-formatting">
 <h3 class="preview-name">forge-inline-formatting</h3>
 <p class="preview-edge">`&lt;kbd&gt;`, `&lt;sub&gt;` and `&lt;br&gt;` in a description; since #1694 they showed as typed tags.</p>
 <pre class="preview-typed">Press &lt;kbd&gt;Ctrl&lt;/kbd&gt;+&lt;kbd&gt;S&lt;/kbd&gt; to raise shields.&lt;br&gt;Coolant is H&lt;sub&gt;2&lt;/sub&gt;O.</pre>
-<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (#1701)</h1>
+<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8000-8000-0000000e0001">Recalibrate the deflector (enterprise#1701)</h1>
 <p><em>open</em> — <a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> — <code>?</code> → <code>?</code></p>
 <h2>Description</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0001" data-section-uuid="00000000-0000-8000-8000-0000000e0001" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
+<div id="m-00000000-0000-86af-be75-0f2444baea5b" data-section-uuid="00000000-0000-86af-be75-0f2444baea5b" class="msg msg--github"><h2><a href="datalib:handle/github/glaforge" title="Geordi La Forge (github:glaforge)" class="chip" data-handle="github:glaforge">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-15T08:30:00+00:00" title="2369-04-15 08:30:00 UTC">Tue Apr 15th, 2369 at 08:30</time></h2>
 <p>Press <kbd>Ctrl</kbd>+<kbd>S</kbd> to raise shields.<br>Coolant is H<sub>2</sub>O.</p>
-</div><h2>Reviews</h2>
+</div><div id="m-00000000-0000-8973-8caf-835e9a4f948c" data-section-uuid="00000000-0000-8973-8caf-835e9a4f948c"><h2>Reviews</h2>
 <p><em>(no reviews)</em></p>
-<h2>General discussion</h2>
-<div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
+</div><div id="m-00000000-0000-8dbe-b4d4-27707c4a8150" data-section-uuid="00000000-0000-8dbe-b4d4-27707c4a8150"><h2>General discussion</h2>
+</div><div id="m-00000000-0000-8000-8000-0000000e0002" data-section-uuid="00000000-0000-8000-8000-0000000e0002" class="msg msg--github"><h2><span class="msg-author">@Picard</span> <time class="msg-ts" datetime="2369-04-15T09:00:00+00:00" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
 <p>Make it so.</p>
-</div><h2>Inline comments</h2>
+</div><div id="m-00000000-0000-8d0d-9e08-4afea96b1d39" data-section-uuid="00000000-0000-8d0d-9e08-4afea96b1d39"><h2>Inline comments</h2>
 <p><em>(no inline comments)</em></p>
-</div>
+</div></div>
 </div>
 </section>
 <section class="preview-source" id="src-email-html">

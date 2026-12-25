@@ -273,6 +273,8 @@ class Prepared:
     carddav_v2: Path
     playback_live: Path
     playback_v2: Path
+    takeout_work: Path
+    takeout_v2: Path
 
 
 def _stage_embed_model(models: Path) -> None:
@@ -394,12 +396,14 @@ def prepare(argv: list[str]) -> Prepared:
     if reset:
         # The raw stores are about to be thrown away, and the commits the
         # diff groups named with them: start both stories over from the
-        # first address books and the first Slack capture.
-        shutil.rmtree(workspace / "inputs" / "tng_contacts", ignore_errors=True)
+        # first address books, Slack capture and Takeout export.
+        for name in ("tng_contacts", TAKEOUT):
+            shutil.rmtree(workspace / "inputs" / name, ignore_errors=True)
         for group in DIFF_GROUPS.values():
             shutil.rmtree(workspace / group, ignore_errors=True)
         _diff_pairs_file(workspace).unlink(missing_ok=True)
     carddav_work = staged("tng_contacts", carddav_fx, "carddav_work")
+    takeout_work = staged(TAKEOUT, gtk_fx)
 
     # Materialize a BeeperTexts-shaped directory from the SQL +
     # media fixtures. Beeper doesn't go through the synth/playback
@@ -488,7 +492,7 @@ def prepare(argv: list[str]) -> Prepared:
         "google-takeout": (
             "google_takeout",
             gtk_fx,
-            staged("google-takeout", gtk_fx),
+            takeout_work,
         ),
         "linkedin": ("linkedin", linkedin_fx, staged("linkedin", linkedin_fx)),
         "sms-backup-restore": (
@@ -704,6 +708,8 @@ def prepare(argv: list[str]) -> Prepared:
         carddav_v2=carddav_v2,
         playback_live=playback_live,
         playback_v2=playback_v2,
+        takeout_work=workspace / takeout_work,
+        takeout_v2=gtk_fx.parent / "Takeout_v2",
     )
 
 
@@ -739,11 +745,6 @@ def main() -> int:
         # run the pipeline as usual.
         if fx.reset:
             driver.reset(fx.ingest_ids)
-            snapshot = os.environ.get("INGESTED_TNG_AFTER_RESET")
-            if snapshot:
-                Path(snapshot).write_text(
-                    json.dumps(_latest_problem_counts(workspace, fx.ingest_ids))
-                )
         driver.sync()
 
         _run_pipeline_twice_and_diff(
@@ -752,6 +753,8 @@ def main() -> int:
             fx.carddav_v2,
             fx.playback_live,
             fx.playback_v2,
+            fx.takeout_work,
+            fx.takeout_v2,
             driver,
             write_config,
         )
@@ -788,6 +791,8 @@ def _lay_vault(workspace: Path, fixture: Path) -> Path:
     return rel
 
 
+TAKEOUT = "google-takeout"
+
 # The diff group each source gets, by the source's id — the delta
 # between its first ingest and its second (`docs/dev/config_model.md`).
 DIFF_GROUPS = {"tng_contacts": "tng_contacts-diff", "slack": "slack-diff"}
@@ -799,10 +804,12 @@ def _run_pipeline_twice_and_diff(
     carddav_v2: Path,
     playback_live: Path,
     playback_v2: Path,
+    takeout_work: Path,
+    takeout_v2: Path,
     driver,
     write_config,
 ) -> None:
-    """Give two raw stores a second commit, then a diff group for each.
+    """Give three raw stores a second commit, then two of them a diff group.
 
     The first pipeline run has ingested `carddav_tng` and replayed
     `slack_api`. Make the contacts working copy `carddav_tng_v2`, point
@@ -811,8 +818,10 @@ def _run_pipeline_twice_and_diff(
     added, one removed, one edited) and drops the deleted `Maquis.vcf`'s
     two, and the Slack ingest replays the
     second capture (a message added, one edited with a reaction, a thread
-    grown by a reply). Then write a diff group per source with its two
-    commits and sync the chains once more, so the render trees are there
+    grown by a reply). The Takeout copy becomes the account's next export,
+    whose dates are in winter time: every record of the first must keep its
+    id (`_assert_a_later_takeout_export_keeps_every_id`). Then write a diff
+    group for contacts and for Slack with its two commits and sync the chains once more, so the render trees are there
     for the index and the goldens. Every run is a sync of named chains
     — what "Compare…" on a source does — so nothing else in the workspace
     re-runs, and a test reading one full run's events sees exactly one.
@@ -833,10 +842,13 @@ def _run_pipeline_twice_and_diff(
             f.unlink()
     for f in carddav_v2.glob("*.vcf"):
         shutil.copy(f, carddav_work / f.name)
+    for product in takeout_v2.iterdir():
+        shutil.rmtree(takeout_work / product.name)
+        shutil.copytree(product, takeout_work / product.name)
     chains = [f"{s}/ingest" for s in DIFF_GROUPS]
     point_playback(playback_live, playback_v2)
     print("[run_sync_pipeline] second ingest → v2", flush=True)
-    driver.sync(chains)
+    driver.sync([*chains, f"{TAKEOUT}/ingest"])
     after = {s: _ingest_commit(workspace, s) for s in DIFF_GROUPS}
     for s in DIFF_GROUPS:
         if before[s] == after[s]:
@@ -856,30 +868,6 @@ def _run_pipeline_twice_and_diff(
     # incremental requests now ask past everything v2 holds, and v2
     # answers each with an empty page, so the store does not move.
     driver.sync(chains)
-
-
-def _latest_problem_counts(
-    workspace: Path, steps: list[str]
-) -> dict[str, dict[str, int]]:
-    """`step -> {labels: value}`: each step's newest `problems` sample,
-    picked the way `datalib_runs::latest_metric` picks what the Manage
-    screen's Problems cell shows."""
-    store = workspace / "system" / "runs" / "runs.sqlite"
-    con = sqlite3.connect(f"file:{store}?mode=ro", uri=True)
-    try:
-        rows = con.execute(
-            "SELECT m.step, m.labels, m.value FROM invocation_metrics m "
-            "LEFT JOIN invocations i USING (invocation_id) WHERE m.name = 'problems' "
-            "ORDER BY m.step, m.labels, "
-            "COALESCE(i.started_at_utc, m.updated_at_utc) DESC, m.invocation_id DESC"
-        ).fetchall()
-    finally:
-        con.close()
-    out: dict[str, dict[str, int]] = {}
-    for step_id, labels, value in rows:
-        if step_id in steps:
-            out.setdefault(step_id, {}).setdefault(labels, value)
-    return out
 
 
 def _diff_pairs_file(workspace: Path) -> Path:
@@ -1011,6 +999,13 @@ def _source_config(
             "maps_saved_lists": True,
             "my_maps": True,
             "play_books": True,
+            "keep": True,
+            "tasks": True,
+            "my_activity": True,
+            "notebooklm": True,
+            "play_store": True,
+            "google_meet": True,
+            "other_files": True,
         }
     elif type_str == "sms_backup_restore":
         source["backup"] = {"path": str(input_path)}

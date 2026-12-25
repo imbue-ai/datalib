@@ -9,6 +9,13 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+# The same account's next export: only the files that differ, for a test
+# to lay over the first.
+filegroup(
+    name = "tng_fixture_v2",
+    srcs = glob(["tests/fixtures/facebook_tng_v2/**/*"]),
+)
+
 rust_library(
     name = "datalib_etl_facebook",
     srcs = glob(["src/**/*.rs"]),
@@ -52,7 +59,10 @@ rust_test(
     size = "medium",
     srcs = ["tests/facebook_e2e.rs"],
     crate_root = "tests/facebook_e2e.rs",
-    data = [":tng_fixture"],
+    data = [
+        ":tng_fixture",
+        ":tng_fixture_v2",
+    ],
     edition = "2021",
     env = {"FACEBOOK_TNG_FIXTURE": "datalib/backend/etl/providers/facebook/tests/fixtures/facebook_tng"},
     deps = [

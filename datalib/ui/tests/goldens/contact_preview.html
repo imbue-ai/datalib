@@ -1166,6 +1166,39 @@ code.hljs {
   padding: 0 1rem;
 }
 
+/* A section's problems, under its heading (`sectionProblems.ts`): the
+   banner's lines, drawn where the trouble is. */
+.section-problems {
+  list-style: none;
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-left: 2px solid var(--datalib-log-warn);
+  font-size: 0.85em;
+  user-select: none;
+}
+.section-problems:has(.section-problem-error) {
+  border-left-color: var(--datalib-log-error);
+}
+.section-problem {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.section-problem-severity {
+  flex: 0 0 auto;
+  font-size: 0.75em;
+  font-weight: 600;
+}
+.section-problem-error .section-problem-severity {
+  color: var(--datalib-log-error);
+}
+.section-problem-warning .section-problem-severity {
+  color: var(--datalib-log-warn);
+}
+.section-problem-muted {
+  opacity: 0.6;
+}
+
 /* A state's colour, one class per `Tone` (cards/dashboard.ts::statusTone):
    the text in `color`, its dot in `--tone-dot`. Every place that colours
    a step's or a source's state takes these, so a state reads the same on
@@ -1306,6 +1339,13 @@ a.chip {
   color: inherit;
   text-decoration: none;
 }
+/* A node chip naming no node of this library (`absentNodeLook`): what it
+   was written as, struck through. */
+a.chip.node-chip-absent .chip-text {
+  text-decoration: line-through;
+  color: var(--datalib-muted, #6e6e73);
+}
+
 /* A date (dates.ts): no fill, since there is nothing to link it to; the
    hover outline and the menu say it is a chip. */
 time.date-chip {
@@ -1525,14 +1565,11 @@ time.date-from-t0 {
 .problem-warning .problem-severity {
   color: var(--datalib-log-warn);
 }
-.problem-info .problem-severity {
-  color: var(--datalib-muted);
-}
 .problem-text {
   flex: 1 1 auto;
   min-width: 0;
 }
-/* Muted from the problems grid: still listed, faded. */
+/* Muted from a search: still listed, faded. */
 .problem-muted {
   opacity: 0.6;
 }
@@ -1557,17 +1594,6 @@ time.date-from-t0 {
 .problem-jump {
   color: inherit;
   text-decoration: underline dotted;
-}
-.problem-sample {
-  display: inline-block;
-  margin-left: 0.4rem;
-  font-size: 0.75rem;
-  opacity: 0.8;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
 }
 /* The remote-images banner: above the body with the problems, since
    what the document would fetch from elsewhere is something to know
@@ -2095,8 +2121,8 @@ time.date-from-t0 {
 <section class="preview-source" id="src-facebook">
 <h2 class="preview-source-name">facebook <span class="preview-count">3 documents</span></h2>
 <div class="preview-doc">
-<h3 class="preview-name">facebook/00000000-0000-8768-85df-b763ceaebe85.md</h3>
-<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8768-85df-b763ceaebe85">
+<h3 class="preview-name">facebook/00000000-0000-808e-9668-57926a313f7a.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-808e-9668-57926a313f7a">
 <div class="contact-who">
 <h1><a href="datalib:handle/facebook/name/Beverly%20Crusher" title="Beverly Crusher (facebook:name/Beverly Crusher)" class="chip" data-handle="facebook:name/Beverly Crusher">Beverly Crusher</a></h1>
 </div>
@@ -2108,21 +2134,8 @@ time.date-from-t0 {
 </div>
 </div>
 <div class="preview-doc">
-<h3 class="preview-name">facebook/00000000-0000-8a3c-a66b-d2616975dbfc.md</h3>
-<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8a3c-a66b-d2616975dbfc">
-<div class="contact-who">
-<h1><a href="datalib:handle/facebook/name/William%20Riker" title="William Riker (facebook:name/William Riker)" class="chip" data-handle="facebook:name/William Riker">William Riker</a></h1>
-</div>
-</div>
-<dl class="contact-fields">
-<dt>Friends since</dt>
-<dd>2364-01-06T10:00:00+00:00</dd>
-</dl>
-</div>
-</div>
-<div class="preview-doc">
-<h3 class="preview-name">facebook/00000000-0000-8a95-8e69-5d9ef0dcdf0c.md</h3>
-<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8a95-8e69-5d9ef0dcdf0c">
+<h3 class="preview-name">facebook/00000000-0000-80d6-a7af-bad3d7e0a965.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-80d6-a7af-bad3d7e0a965">
 <div class="contact-who">
 <h1><a href="datalib:handle/facebook/name/Data" title="Data (facebook:name/Data)" class="chip" data-handle="facebook:name/Data">Data</a></h1>
 </div>
@@ -2130,6 +2143,19 @@ time.date-from-t0 {
 <dl class="contact-fields">
 <dt>Friends since</dt>
 <dd>2364-01-06T10:05:00+00:00</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">facebook/00000000-0000-8471-bc32-01f32c28cb03.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-8471-bc32-01f32c28cb03">
+<div class="contact-who">
+<h1><a href="datalib:handle/facebook/name/William%20Riker" title="William Riker (facebook:name/William Riker)" class="chip" data-handle="facebook:name/William Riker">William Riker</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Friends since</dt>
+<dd>2364-01-06T10:00:00+00:00</dd>
 </dl>
 </div>
 </div>

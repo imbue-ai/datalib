@@ -35,6 +35,9 @@ pub struct ContactDoc {
     pub upstream_account: Option<String>,
     /// Every raw row the card was built from, for incrementality.
     pub inputs: Vec<datalib_etl_render::inputs::Input>,
+    /// The names of the address books whose copy of this card says
+    /// something else of it, which this page does not show.
+    pub differs_in: Vec<String>,
     /// What the provider could not do with the card: a photo its blob
     /// store lacks.
     pub problems: Vec<Problem>,

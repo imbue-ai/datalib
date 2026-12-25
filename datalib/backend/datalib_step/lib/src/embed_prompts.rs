@@ -1,7 +1,8 @@
 //! `datalib-step embed-prompts`: prompts on stdin, vectors on stdout,
 //! through the embedder the `embed` step uses, so a vector made here is
 //! the one the step would have made. What a rented GPU runs for a source
-//! embedded elsewhere (docs/dev/embed_on_modal.md). One JSON object
+//! embedded elsewhere (docs/dev/embed_on_modal.md), as
+//! `embed_pictures.rs` is for its pictures. One JSON object
 //! a line each way, `{"hash", "prompt"}` in and `{"hash", "vector", "cut",
 //! "model"}` out, in order; stdout holds nothing else. `model` is the key
 //! the inference cache files the vector under, of the model this process

@@ -11,8 +11,11 @@ thread, a chat, a page, a PDF, a photo. Most nodes are not documents:
 they are read inside one, as a message is, or hold others and have no
 page, as a channel does. **A place is a node a person browses to**
 (`is_place`): a channel, a mailbox, a calendar, a folder. The two are
-independent: a Notion page and a Todoist project are both, and a message
-is neither.
+independent: a Notion page, a note and a Todoist project are both, and a
+message is neither. A document's headings are places too, so a person
+opens the tree from a folder down to a section; `doc-common`'s `outline`
+makes both for every source whose documents have headings
+(`doc-common/README.md` §"Headings as nodes").
 
 Every node of every source is one row of one table, **`datalib_nodes`**,
 told apart by `provider` and `kind`. Each source's render store holds its
@@ -20,8 +23,8 @@ own nodes, and the grid index,
 `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
 holds all of them. So adding a provider adds rows and no query.
 
-Beside the nodes, the grid index keeps a copy of every step's problems,
-and files the nodes of those no render store does:
+The grid index also files the nodes of the problems no render store
+does:
 `etl/README.md` §"Problems stay in the step that found them".
 
 ## Source of truth
@@ -45,49 +48,18 @@ lists every store's tables and columns. On a data root, ask a store for
 its `.schema`: the grid index is plain SQLite, and a render store opens
 as [`doltlite.md`](doltlite.md) says.
 
-## Producer side
+## Where the rows are written and read
 
 A source's render crate (`datalib/backend/etl/providers/<p>_render/`)
 builds its rows with `DatalibNode::builder()`, most of them through a
 shared layer ([parse and render §3](data_architecture_parse_and_render.md#unified-where-possible-per-provider-where-not)),
-and they are written to that source's render store.
-
-The `unified_grid_and_search_index` step (`build_grid_index` in
-`datalib/backend/etl/render/src/grid_index.rs`) copies them into the grid
-index. It asks each store for the `dolt_diff` between the commit the index
-last consumed and the store's HEAD, and applies each changed document's
-rows, 500 documents at a time (`LOAD_PAGE`). The cursor keeps that
-commit's tree too: when the store's history has been folded and the commit
-is gone, the diff starts from the commit that holds the same tree. Each
-source is one transaction with its cursor inside it, so a pass that stops
-or fails keeps every source it finished.
-
-**Each part of the file keeps its own cursor.** The file is in parts
-(`grid_index::Part`), and a part whose tables change shape is emptied
-alone. So each part records how far it has read each store in a table that
-is emptied with it; one table for all of them would go on saying a part
-holds rows it no longer does:
-
-1. `source_cursors`, in the nodes' part: the commit and tree the nodes are
-   in line with.
-2. `contact_cursors`, in the contacts' part: written in the same
-   transaction with the same commit. It is missing only after the
-   contacts' part alone was emptied, and the next pass then fills the
-   source's cards without reading its nodes again.
-3. `search_sources`, in the keyword part: the commit and text version the
-   keyword pass read the source at. That pass writes a source in many
-   short transactions, so it deletes this row before it writes anything of
-   the source and writes it again once every document is in. A pass that
-   stops halfway leaves no row, and the next one compares each of the
-   source's documents with what the index holds.
-
-## Consumer side
-
-How the index is searched, and which index answers which key, is
-[`search.md`](search.md). The keys are declared on the struct's own
-columns (`#[col(…, search = "source")]`; `etl/macros/README.md` §"Searched
-tables"), so a key, its column and the SQL that reads it cannot drift
-apart.
+and they are written to that source's render store. The
+`unified_grid_and_search_index` step copies every render store's rows
+into the grid index, reading only what each store changed since the
+commit it last read, and search reads them there
+([`search.md`](search.md)). The search keys are declared on the struct's
+own columns (`#[col(…, search = "source")]`), so a key, its column and
+the SQL that reads it cannot drift apart.
 
 ## Adding a column
 
@@ -169,6 +141,12 @@ To add one, add the column and its index to the kind's table, and a
 `KindColumn` (`kind_columns.rs` in `unified_grid_and_search_index`), then
 the table column as in step 5 above.
 
+A search of that kind alone, grouped by the source and such columns (the
+Manage screen's counts of problems), reads the kind's table and none of
+the nodes' rows, so the kind's table holds a row for every node of the
+kind and for no other. Its `KindTable::counted_by` index holds the source
+and every such column; add a new column to it too.
+
 ## Column conventions
 
 The rules every provider follows. What one provider puts in a column is in
@@ -190,14 +168,20 @@ where it has no stable one.
 ### `kind` and `source_label`
 
 `kind` is the label a person reads ("LLM Thinking", "GitHub PR", "Notion
-Comment Thread"), and what `kind:` matches, exactly. It is not
+Comment Thread"), and what `kind:` matches, in any case. It is not
 `upstream_entity_kind`, which the id depends on. It is set from a
 `datalib_schema::kinds::Kind` constant, defined once by the crate that
 writes it (AGENTS.md §"Name a closed set of strings"). Every kind is in
 title case (`Address Book`), the product's own capitals kept (`GitHub PR`).
-A kind put in other capitals keeps its old spelling on `kinds::RESPELLED`,
-so a saved `kind:` still finds it; a kind renamed outright gets no such
-entry.
+A kind put in other capitals is still found by a saved `kind:`, which
+folds case; one renamed outright is not.
+
+One kind is shared across sources, for a piece of a document that is
+no upstream record: `Part`, for a group such as a day, a list of
+comments or a heading over the records under it
+(`datalib_etl_render::parts`). A document's title and what comes before
+its first part are the document's own body. So every piece of a
+document's page is the body of one of its nodes.
 
 `search_key` is the search key that finds nodes of this kind by name
 (`channel`, `project`, `org`, `account`, `calendar`), which its `Kind` says
@@ -261,8 +245,16 @@ a clock that really was UTC, and lose that the clock is unknown.
 
 The name of whoever wrote the row, as the source showed it (the model's
 slug on an assistant's reply), and their identifier (`email:…`, `tel:…`,
-`slack:T/U`; [`contacts.md`](contacts.md)) where the source has one. Null
-where nobody wrote it: a heading, a device, a contact's card.
+`slack:T/U`; [`contacts.md`](contacts.md)) where the source has one. Both
+null where nobody wrote it: a heading, a device, a contact's card.
+
+**A name goes in `author` only where the record itself carries one**: an
+email's `From`, the name a webhook posted under. A Discord message has only
+its writer's id, so its `author` is null and the name is on the person's
+card, which a rename changes and no message. The grid reads it there, for
+showing, sorting and grouping alike (`read` on the column in
+`datalib_nodes.rs`): the row's own source's card first, then any other. Slack's
+and most other chats' rows still hold a name their render looked up.
 
 ### `email` and `phone`
 
@@ -289,7 +281,8 @@ and each keeps every node under it.
 project, organization or channel: each is a node further up that chain, and
 `account:`, `project:`, `org:`, `channel:` and `calendar:` keep the rows
 under one. A reaction to a message the mirror does not hold (Beeper keeps a
-reaction as its own event) sits under the document, as a message does.
+reaction as its own event) sits under a `Part` that stands for that
+message, which sits under the document, as a message does.
 
 `document_uuid` names the document a row is read in:
 
@@ -302,12 +295,14 @@ reaction as its own event) sits under the document, as a message does.
 `place_uuid` is the nearest place above the row. A place lives in one place
 only. Besides its parent, a document may be filed under other nodes, an
 email thread under each of its labels: those are `node_filings` rows, and a
-place has none.
+place that is no document has none. The tree lists a document under its
+parent alone; a search at any node it is filed under finds it.
 
 `sort_key` is how a row sorts among its parent's children: its
 `created_at` in UTC, unless the source orders children without times, as a
-page orders its blocks. It is never a position counted by us, so a row that
-arrives late moves none of its siblings. A row with neither has `""`, which
+page orders its blocks and a folder its files: a note, a Google file and a
+Notion page each have their name, lowercased. It is never a position
+counted by us, so a row that arrives late moves none of its siblings. A row with neither has `""`, which
 sorts first; the column is never null, because a page of children is read
 past a `(sort_key, uuid)` pair, and a null in that comparison would put the
 row on no page.
@@ -317,12 +312,11 @@ A document's items have two orders, which need not agree:
 - **`(sort_key, uuid)` is the time order.** Siblings may share a sort key,
   as the blocks of one Claude reply do, and `uuid` breaks the tie. Nothing
   renumbers siblings to make a sort key unique.
-- **`message_index` is the page order**: where the item sits on its
-  document's page, from 0, unique within the document. It follows time
-  except where the page does not: a Google Doc's comment sits after the text
-  it is on, and a GitHub pull request shows its reviews before its comments.
-  It is null on the document's own row and on an item the page shows inside
-  another, as a reaction is shown under its message.
+- **The page order is the order of the document's pieces**, each keyed by
+  `sections.order_key`, not a column of the node. It follows time except
+  where the page does not: a Google Doc's comment sits after the text it is
+  on, and a GitHub pull request shows its reviews before its comments. No
+  node holds a position: one arriving late would move every node after it.
 
 **How a render hands a node over.** One of two ways, and a node goes one way
 only:
@@ -384,7 +378,8 @@ so a thread filed under three labels is under its account and all three.
 `under:`, `channel:` and the like read it, and go down from a row inside a
 document by its children (`unified_grid_and_search_index/src/under_node.rs`).
 Beside it, `node_counts` holds how many rows are below each node, documents'
-inner rows included. The writer keeps both as it writes rows, walking up
+inner rows included, and the sum of their `size_bytes`, which the Library's
+`/library/children` answers as `bytes`. The writer keeps both as it writes rows, walking up
 again from each row a write touched (`grid_index/descendants.rs`); they are
 a part of the file of their own, so a build that changes them refills them
 alone, from the rows the index holds.
@@ -393,14 +388,16 @@ alone, from the rows the index holds.
 `place_uuid` it is, those filed under it, and its own document when it is
 one (`at_node.rs`).
 
-### `preview`, `body_hash_blake3`
+### `preview`
 
 A producer hands the builder the node's whole text as plain words
-(`.words(…)`), and the builder keeps two things from it: `preview`, the
-first 240 characters of it on one line (`PREVIEW_CHARS`), and
-`body_hash_blake3`, the BLAKE3 of the whole of it, so a change past the
-preview still changes the row. The text itself is in its document's
-`sections`, which is what free text searches.
+(`.words(…)`), and the builder keeps the first 240 characters of it on
+one line (`PREVIEW_CHARS`). Someone the record names by handle alone is
+`<datalib:handle/discord/1702>` there (`Handle::in_text`), which the grid
+shows as the name on their card. The text itself is in its document's
+`sections`, which is what free text searches. A diff names `text` among
+a node's changed columns when its piece of the document changed, so an
+edit past the preview is still a change.
 
 The words come from the value the document keeps
 (`datalib_etl_render::blocks::words`), never from its markdown: a link
@@ -424,11 +421,16 @@ the writer then files each row under the group whose store holds it.
 
 ### `size_bytes`, `item_count`
 
-Two nullable measurements, whose meaning `kind` decides.
+Two nullable measurements.
 
-**`size_bytes`** is set by `chat-common` alone: a message's is its words'
-UTF-8 length, not its attachments' or its raw payload's, and a
-conversation's is the sum of its messages'.
+**`size_bytes`** is the UTF-8 length of the node's own piece of its
+document, as the render store keeps it, and NULL for a node with no piece.
+The render store sets it whatever the renderer handed over, for every
+source: a message's is its own text, not its attachments' or its raw
+payload's, and a chat's is its own piece's, not its messages' summed.
+What a document holds in all is its nodes' sizes summed.
+
+**`item_count`**'s meaning is `kind`'s to decide.
 
 **Every document row has an `item_count`**, and the render store refuses one
 without. It is what a source's count of items sums, so a new renderer has to
@@ -479,7 +481,7 @@ its bytes and the step whose blob store keeps them
 The finest [H3](https://h3geo.org) cell holding where the thing was, as an
 integer, which the builder sets from the latitude and longitude a render
 hands `.geo(…)`; the row keeps no other copy of them. Any coarser cell is a
-range of this one indexed column, which is what `place:`, `near:` and
+range of this one indexed column, which is what `h3:`, `near:` and
 `bbox:` read, so nothing is stored per resolution
 (`datalib/backend/h3/README.md`).
 
@@ -511,22 +513,30 @@ and each once; NULL for nobody. `handle` or `name` may be missing, not both.
 |---|---|
 | `to`, `cc`, `bcc` | who an email went to |
 | `mentioned` | who a message mentions |
+| `guest` | who is invited to an event, whatever they answered; the organizer is its author |
+| `pictured` | who is shown in a photo, tagged on their face or by a person keyword |
 | `reacted` | who reacted to it |
 | `subject`, on a document's own row | who a conversation with no title of its own is named after: a DM's other party, an untitled group's members |
 | `account`, on a document's own row | the handles of the account that holds it |
 
-chat-common writes it with `DatalibNode::set_people`. Who took part in a
+chat-common, calendar-common and photo-common write it with
+`DatalibNode::set_people`. Who took part in a
 conversation is not here but in its `participant` terms. A render that is
 not a chat names no account on its rows; where it knows the account, it
 writes a card for it marked as the account (`account_directory` in
 contact-common), and `me` reads that card's handles too.
 
 The row's person search terms come from it: `to`, `cc`, `bcc` and `mention`
-by handle, `subject` by handle, else by name. A reactor and the account give
+by handle, `subject` and `pictured` by handle, else by name, and a guest as a
+`participant`, the same way. A reactor and the account give
 none: `from:` finds a reaction by its own row, and `me` reads the account
 through `account_handles`. The grid index also keeps it as
 `row_people(row_id, role, handle, name)`, one line per person, so a message
-added to a long chat writes only its own.
+added to a long chat writes only its own, and the source of each row with a
+line as `row_sources(row_id, source_id)`. Who a handle is, and in which
+sources, reads those two and never the rows themselves: a person can be
+named by hundreds of thousands of rows, and a row of `datalib_nodes` is wide
+enough that each one read is a page from the disk.
 
 What may be a term:
 

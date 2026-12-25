@@ -39,7 +39,6 @@ export type SearchRow = {
   // `is_document` row. What `{UNIFIED_GRID_AND_SEARCH_INDEX}/doc/{document_uuid}` is
   // asked for when the user clicks a row in the preview pane.
   document_uuid: string | null;
-  message_index: number | null;
   snippet: string;
   sender: string;
   // When the thing came into being, as the source wrote it. Null when
@@ -137,11 +136,15 @@ export type SearchRow = {
   severity: string | null;
   code: string | null;
   step_id: string | null;
+  // On a problem's own row: `yes` where a person muted it, else `no`. The
+  // Muted cell the applet draws from it says who and when.
+  muted?: "yes" | "no" | null;
+  muted_chip?: Chip[];
   // Rank score. Present when the row came from a ranked free-text
   // search; omitted for a query of structured terms alone.
   score?: number;
   // The row's own name, `datalib:node/<uuid>` (`uri.ts`), for an agent
-  // reading the rows; the grid opens a row by `RowsSpec.document`.
+  // reading the rows; what a row opens is `cards/rowCard.ts`'s to say.
   link?: string;
 };
 
@@ -160,34 +163,21 @@ export type QueryEcho = {
   [key: string]: unknown;
 };
 
-/// What a paged grid reads of its rows beyond their columns — see
-/// `datalib_columns::RowsSpec`.
-export type RowsSpec = {
-  // The field that names a row.
+/// One page of the search's rows.
+export type SearchResponse = {
+  query_echo: QueryEcho;
+  // The field that names a row, for a table drawn from its columns.
   row_key: string;
-  // The document a selected row opens: the first of `fields` the row has
-  // a value in, at the section its `anchor` field names.
-  document: { fields: string[]; anchor: string };
-  // The search index ranks free text, best first; `like` matches a substring and keeps
-  // the rows' order.
-  free_text: "ranked" | "like";
-};
-
-/// One page of a paged table's rows: the search's, or the problems'.
-export type RowsResponse<Row> = RowsSpec & {
-  // Only the search has one.
-  query_echo?: QueryEcho;
   // The columns the rows carry, typed — see `ColumnSpec`.
   columns: ColumnSpec[];
   // One page of the rows, from `offset`.
-  rows: Row[];
+  rows: SearchRow[];
   // Every row the search holds, not just this page's.
   total: number;
   // Where the next page starts; null when this one reaches the end.
   next_offset: number | null;
-  // The search's alone, on its first page in an order newest first by a
-  // date: how many rows are still to come. Null for any other order or
-  // for free text.
+  // On the first page in an order newest first by a date: how many rows
+  // are still to come. Null for any other order or for free text.
   now_at?: number | null;
   // The index commit the search was read at; null with no index yet.
   at: string | null;
@@ -198,18 +188,13 @@ export type RowsResponse<Row> = RowsSpec & {
   errors?: string[];
   // The errors are a refusal, until an upgrade has rebuilt the index.
   not_now?: boolean;
-  // Why the query cannot be read as typed (the search's alone). Not an
-  // error: mid-keystroke it is usually a filter not finished yet.
+  // Why the query cannot be read as typed. Not an error: mid-keystroke
+  // it is usually a filter not finished yet.
   refused?: string[];
-  // The search's alone: which of the ids the request named in `among` are
-  // among its rows. Absent when it named none.
+  // Which of the ids the request named in `among` are among its rows.
+  // Absent when it named none.
   among?: string[];
-  // The problems' alone: each row carries `muted` (`yes` or `no`), and
-  // `POST <url>/mute` mutes or unmutes rows (`muteProblems`).
-  mutes?: boolean;
 };
-
-export type SearchResponse = RowsResponse<SearchRow> & { query_echo: QueryEcho };
 
 // Rendered markdown is write-only output. The backend ships the body verbatim
 // (it holds no front matter) and the UI runs markdown-it on it. Per-section
@@ -234,48 +219,18 @@ export type EdgeOut = {
   dst_title: string | null;
 };
 
-/// The words a problem's closed vocabularies take. Mirrors
-/// `datalib_problems`; change both halves together.
-export type ProblemSeverity = "error" | "warning" | "info";
-export type ProblemStage =
-  "fetch" | "parse" | "render" | "datalib_node" | "time_series" | "occurrences" | "embed" | "run";
-export type ProblemOutcome = "dropped" | "nulled" | "ok";
-export type ProblemReason =
-  | "undeserializable"
-  | "no_identity"
-  | "coercion_failed"
-  | "uncovered_type"
-  | "unsupported_json"
-  | "deliberate_loss"
-  | "render_failed"
-  | "fetch_failed"
-  | "blob_missing"
-  | "over_size_limit"
-  | "not_found"
-  | "forbidden"
-  | "ignored"
-  | "no_document"
-  | "silent"
-  | "network_refused"
-  | "noted"
-  | "no_picture"
-  | "not_decoded";
-
 /// One problem on a document, as the document view lists it above the
-/// body. Mirrors the applet's `DocProblem`.
+/// body: its node. Mirrors the applet's `DocProblem`.
 export type DocProblem = {
-  problem_uuid: string;
-  severity: ProblemSeverity;
-  stage: ProblemStage;
-  outcome: ProblemOutcome;
-  reason: ProblemReason;
-  field: string | null;
-  rule: string | null;
-  sample: string;
-  /// The section this is about, when the record survived as a row; a
+  uuid: string;
+  severity: string;
+  code: string;
+  /// What went wrong, in a sentence.
+  message: string;
+  /// The section this is about, when the record survived as one; a
   /// dropped record has no section to jump to.
   item_uuid: string | null;
-  first_seen_at_utc: string;
+  first_seen_at: string | null;
   /// A person muted it: still listed, and counted nowhere.
   muted: boolean;
 };
@@ -311,10 +266,10 @@ export type DocumentResponse = {
   pieces: BodyNode[];
   /// Asked for a page: the cursor of the page above it, or null at the
   /// document's start.
-  before?: number | null;
+  before?: string | null;
   /// Asked for a page: the cursor of the page below it, or null at the
   /// document's end.
-  after?: number | null;
+  after?: string | null;
   /// The render store's commit the pieces were read at; a cursor is good
   /// for that version only.
   version?: string | null;
@@ -467,27 +422,24 @@ export type LibraryChild = {
   /// `under:` it finds besides itself. Absent for a node the index holds
   /// nothing below.
   items?: number;
+  /// The bytes of the text of its subtree, itself included. Absent where
+  /// `items` is.
+  bytes?: number;
   has_children: boolean;
   /// The document a place is, when it is one.
   doc?: string;
   /// A source's mark, by its icon name.
   mark?: string;
-  /// The source whose data this node is, or a link names: drawn as that
-  /// source's group, which lives under Manage › Sources.
+  /// The source whose data this node is: drawn as that source's group,
+  /// which lives under Manage › Sources.
   source?: string;
   /// That source's group's node, as its chip names it.
   source_node?: string;
-  /// A folder or a link a person keeps under Home.
-  home?: boolean;
-  /// What a link names, a `datalib:` name.
-  target?: string;
-  /// A link whose target the library no longer has.
-  gone?: boolean;
-  /// A label a person made, in the Annotations app: drawn with ✊.
+  /// A label a person made, in the Annotations app: its row is drawn with a tag.
   annotation_label?: boolean;
-  /// The group of the config this node is, or a link names, by its id.
+  /// The group of the config this node is, by its id.
   group?: string;
-  /// The step of the config this node is, or a link names, by its id.
+  /// The step of the config this node is, by its id.
   step?: string;
   /// Who a conversation with no name of its own is named after, the most
   /// active first: by handle, and the name it showed for each.
@@ -536,67 +488,14 @@ export async function fetchLibraryNodes(names: string[]): Promise<Map<string, Li
 
 /// Where a node of the Library tree lives, its canonical path: the nodes
 /// to open from the top down to it, and, for one the tree does not list
-/// (a thread, a contact), its name, to show at the last of them. A link
-/// of Home answers where what it names lives. An `ApiError` with status
-/// 404 for a node the library does not have.
+/// (a thread, a contact), its name, to show at the last of them. An
+/// `ApiError` with status 404 for a node the library does not have.
 export async function fetchLibraryPath(node: string, signal?: AbortSignal): Promise<LibraryPath> {
   const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/path?node=${encodeURIComponent(node)}`;
   return getJson<LibraryPath>(path, signal, { toast: false });
 }
 
 export type LibraryPath = { path: string[]; open?: string };
-
-/// One change to Home (`applets/src/unified_grid_and_search_index/home.rs`):
-/// `POST …/library/<what>`, answered with what it made or did, or refused
-/// with why (`{"error": …}`).
-async function changeHome<T>(what: string, body: unknown): Promise<T> {
-  const url = `${UNIFIED_GRID_AND_SEARCH_INDEX}/library/${what}`;
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const text = await r.text();
-  if (!r.ok) {
-    let why = text.trim();
-    try {
-      why = (JSON.parse(text) as { error?: string }).error ?? why;
-    } catch {
-      // Not the applet's own JSON: say what came.
-    }
-    throw new Error(why || `POST ${url} → ${r.status}`);
-  }
-  return JSON.parse(text) as T;
-}
-
-/// Makes a folder in `parent` (null: Home itself); answers its uuid.
-export async function makeHomeFolder(parent: string | null, name: string): Promise<string> {
-  return (await changeHome<{ uuid: string }>("folder", { parent, name })).uuid;
-}
-
-/// Puts a link to `target` in `parent`, called `name` until the target is
-/// gone; answers its uuid.
-export async function makeHomeLink(
-  parent: string | null,
-  target: string,
-  name: string,
-): Promise<string> {
-  return (await changeHome<{ uuid: string }>("link", { parent, target, name })).uuid;
-}
-
-export async function renameHomeEntry(uuid: string, name: string): Promise<void> {
-  await changeHome("rename", { uuid, name });
-}
-
-export async function moveHomeEntry(uuid: string, parent: string | null): Promise<void> {
-  await changeHome("move", { uuid, parent });
-}
-
-/// Removes a folder or a link, and everything in a folder; answers how
-/// many entries went.
-export async function removeHomeEntry(uuid: string): Promise<number> {
-  return (await changeHome<{ removed: number }>("remove", { uuid })).removed;
-}
 
 // --- The embedding map ------------------------------------------------------
 // `unified_grid_and_search_index/embedding_map`, joined to the grid by the applet
@@ -827,7 +726,18 @@ export type SearchKeySpec = {
 /// `datalib_columns::KeyValues`: what decides how a value is offered and
 /// drawn. A source, group or step is drawn as its chip.
 export type KeyValues = {
-  kind: "text" | "words" | "source" | "group" | "step" | "stamp" | "person" | "node" | "box";
+  kind:
+    | "text"
+    | "words"
+    | "source"
+    | "group"
+    | "step"
+    | "stamp"
+    | "person"
+    | "node"
+    | "cell"
+    | "circle"
+    | "box";
   words?: string[];
 };
 
@@ -872,39 +782,26 @@ export type SearchPageSpec = {
   through?: string | null;
   within?: string | null;
   /// Record ids the answer says are or are not among the search's rows,
-  /// wherever they fall (`RowsResponse.among`).
+  /// wherever they fall (`SearchResponse.among`).
   among?: string[];
 };
 
 export const SEARCH = `${UNIFIED_GRID_AND_SEARCH_INDEX}/search`;
 
-export function fetchSearch(
+export async function fetchSearch(
   q: string,
   limit = 200,
   signal?: AbortSignal,
   options: GetOptions = {},
   spec: SearchPageSpec = {},
 ): Promise<SearchResponse> {
-  return fetchRows<SearchRow>(SEARCH, q, limit, signal, options, spec) as Promise<SearchResponse>;
-}
-
-/// A page of the table `url` serves: `/search`, or another table that
-/// pages the way it does.
-export async function fetchRows<Row>(
-  url: string,
-  q: string,
-  limit = 200,
-  signal?: AbortSignal,
-  options: GetOptions = {},
-  spec: SearchPageSpec = {},
-): Promise<RowsResponse<Row>> {
   const params = new URLSearchParams({ q, limit: String(limit) });
   if (spec.offset) params.set("offset", String(spec.offset));
   if (spec.sort) params.set("sort", spec.sort);
   if (spec.through) params.set("through", spec.through);
   if (spec.within) params.set("within", spec.within);
   if (spec.among?.length) params.set("among", JSON.stringify(spec.among));
-  const r = await getJson<RowsResponse<Row>>(`${url}?${params.toString()}`, signal, options);
+  const r = await getJson<SearchResponse>(`${SEARCH}?${params.toString()}`, signal, options);
   // Backend returned 200 but is telling us something went sideways
   // (schema mismatch, fallback path errored, etc.). Surface each entry
   // as its own toast — the dedupe window in `pushToast` keeps repeated
@@ -915,28 +812,16 @@ export async function fetchRows<Row>(
   return r;
 }
 
-/// Mutes or unmutes problem rows, by id, at a problems table's `url`
-/// (`RowsResponse.mutes`). A muted row stays in the table and counts
-/// toward nothing: not a Manage row's count, not the Dashboard's Needs you.
-export async function muteProblems(url: string, ids: string[], muted: boolean): Promise<void> {
-  const r = await fetch(`${url}/mute`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ problem_uuids: ids, muted }),
-  });
-  if (!r.ok) throw new Error(`POST ${url}/mute → ${r.status}: ${await r.text()}`);
-}
-
 /// One group of a table's rows: its value in each grouped column, how
-/// many rows it holds, and its newest row, which its labels are read from.
+/// many rows it holds, and one of its rows, which its labels are read from
+/// (its newest, but in a count of problems by what only a problem has).
 export type RowGroup<Row> = { values: (string | null)[]; count: number; sample: Row };
 
-export type GroupsResponse<Row = SearchRow> = {
-  groups: RowGroup<Row>[];
+export type GroupsResponse = {
+  groups: RowGroup<SearchRow>[];
   // More groups than one answer carries; the rest are left out.
   truncated: boolean;
   at: string | null;
-  // Only the search has these two.
   search_error?: string | null;
   search_index_missing?: boolean;
   errors: string[];
@@ -944,19 +829,20 @@ export type GroupsResponse<Row = SearchRow> = {
   refused?: string[];
 };
 
-/// The groups the rows of `url` (the search's, by default) fall into by
-/// `by`, grid column ids outermost first and comma-joined
-/// (`source_ref,kind`), each with its true count.
-export async function fetchGroups<Row = SearchRow>(
+/// The groups the search's rows fall into by `by`, grid column ids
+/// outermost first and comma-joined (`source_ref,kind`), each with its
+/// true count. `quiet` is for a caller that says itself what went wrong.
+export async function fetchGroups(
   q: string,
   by: string,
   signal?: AbortSignal,
-  url: string = SEARCH,
-): Promise<GroupsResponse<Row>> {
+  { quiet = false }: { quiet?: boolean } = {},
+): Promise<GroupsResponse> {
   const params = new URLSearchParams({ q, by });
-  const r = await getJson<GroupsResponse<Row>>(`${url}/groups?${params.toString()}`, signal, {
+  const r = await getJson<GroupsResponse>(`${SEARCH}/groups?${params.toString()}`, signal, {
     toast: false,
   });
+  if (quiet) return r;
   for (const e of r.errors) pushToast(e, "error", null, r.not_now);
   if (r.truncated)
     pushToast("There are more groups than the grid can show; the rest are left out.");
@@ -965,7 +851,7 @@ export async function fetchGroups<Row = SearchRow>(
 
 /// Where a page of a document starts: at an item's piece, or before or
 /// after a cursor a page gave; the first page with none.
-export type DocumentPage = { limit: number; at?: string; before?: number; after?: number };
+export type DocumentPage = { limit: number; at?: string; before?: string; after?: string };
 
 export function fetchDocument(
   documentUuid: string,
@@ -977,8 +863,8 @@ export function fetchDocument(
   if (page) {
     q.set("limit", String(page.limit));
     if (page.at !== undefined) q.set("at", page.at);
-    if (page.before !== undefined) q.set("before", String(page.before));
-    if (page.after !== undefined) q.set("after", String(page.after));
+    if (page.before !== undefined) q.set("before", page.before);
+    if (page.after !== undefined) q.set("after", page.after);
   }
   return getJson<DocumentResponse>(
     `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}?${q}`,
@@ -1630,21 +1516,18 @@ export type ManageRow = {
   /// ended: work the next sync starts on. A group's is its first step
   /// that owes.
   owed: Quantity;
-  /// The error and warning rows of the problems list the step found,
-  /// less the muted ones: a red and a yellow chip, each only when above
-  /// zero; and a grey one for what only its log holds. A group sums its
-  /// steps'.
+  /// What the server itself knows went wrong: a grey chip for passes that
+  /// failed and left only a log, and on System the config's warnings. The
+  /// errors and warnings a step or a source has are counted from the
+  /// problems themselves (`cards/problems.ts`).
   problems: Chip[];
-  /// The problems grid's query for exactly the rows the red and yellow
-  /// chips count; null when they count none.
-  problems_query: string | null;
   /// The items the step's store holds, as of the run it last counted
   /// in, with the series behind them. No value — drawn blank — for
   /// every row but a render step and the group above it.
   items: Timeseries;
   /// What its Modal Sandboxes cost, in millionths of a dollar at list
   /// price, over the runs the run store keeps. Blank for every row but
-  /// an `embed` step that used Modal and the group above it.
+  /// a step that used Modal and the group above it.
   spend: Timeseries;
   last_synced: string | null;
   last_success: string | null;

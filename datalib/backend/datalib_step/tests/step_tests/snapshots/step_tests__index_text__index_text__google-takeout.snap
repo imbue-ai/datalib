@@ -41,6 +41,19 @@ title: +12025550190 | text: Ferengi Commerce Authority <+12025550190> — Wed 4 
 🔊  - Voicemail - 2364-03-04T12_00_00Z.mp3 — 23 B
 
 
+=== google-takeout 00000000-0000-8220-9b1e-6e2c5d64505b YouTube activity
+--- chunk 0
+title: YouTube activity | text: Source: My Activity
+In: My Activity (Google Product)
+
+YouTube activity
+
+What Google logged this account doing, newest first.
+Liked The Best of Both Worlds · Mon Jun 8th, 2026 at 03:00
+Watched The Measure of a Man · Sat Jun 6th, 2026 at 04:00
+
+Lt. Cmdr. Data
+
 === google-takeout 00000000-0000-825b-8782-6b584a2e75c1 YouTube history
 --- chunk 0
 title: YouTube history | text: Me — Thu 4 Jun 2026 18:48
@@ -59,6 +72,51 @@ title: YouTube history | text: Me — Sat 6 Jun 2026 16:00
 
 Watched Sins of the Father · Brüder 1234
 
+
+--- chunk 3
+title: YouTube history | text: Me — Mon 8 Jun 2026 03:00
+
+Viewed A post from Ten Forward
+
+Guinan
+
+
+--- chunk 4
+title: YouTube history | text: Me — Wed 2 Dec 2026 03:00
+
+Watched The Inner Light · Captain's Log Official
+
+
+=== google-takeout 00000000-0000-8262-b413-aa052879c6be Google Play library
+--- chunk 0
+title: Google Play library | text: Source: Google Play
+In: Google Play (Google Product)
+
+Google Play library
+
+What this account owns on Google Play.
+## Tricorder
+
+| Document type | Android Apps |
+| Acquisition time | Sat May 2nd, 2026 at 07:59 |
+
+=== google-takeout 00000000-0000-82b9-9b02-646a2242f97b Starred places
+--- chunk 0
+title: Starred places | text: Source: Google Maps
+In: Google Maps (Google Product)
+
+Starred places
+## Mount Seleya
+
+Starred Sun Jan 4th, 2026 at 08:00
+## Risa Beach Resort
+
+Location: Risa
+
+Starred Sat Feb 14th, 2026 at 08:00
+## Quark's Bar, Deep Space Nine
+
+Starred Sun Mar 1st, 2026 at 08:00
 
 === google-takeout 00000000-0000-834d-9821-4417ae4affd7 Group Conversation
 --- chunk 0
@@ -100,74 +158,53 @@ title: The Art of Diplomacy | text: Me — Fri 21 Feb 2364 06:15
 > Chapter 7: The Cardassian Question
 
 
-=== google-takeout 00000000-0000-84b4-80af-50ab120b27f4 Google Maps
+=== google-takeout 00000000-0000-84b4-80af-50ab120b27f4 Photos and videos
 --- chunk 0
-title: Google Maps | text: Me — Sun 4 Jan 2026 08:00
-
-**Mount Seleya**
-
-
---- chunk 1
-title: Google Maps | text: Me — Sat 14 Feb 2026 08:00
-
-**Risa Beach Resort**
-
-Risa
-
-
---- chunk 2
-title: Google Maps | text: Me — Sun 1 Mar 2026 08:00
-
-**Quark's Bar, Deep Space Nine**
-
-
---- chunk 3
-title: Google Maps | text: Me — Sat 11 Apr 2026 10:00
-
-★★☆☆☆
-
-The station at Farpoint was not what it seemed.
-
-
---- chunk 4
-title: Google Maps | text: Me — Sat 2 May 2026 12:00
-
-**Resort Lounge** ★★★★☆
-
-Risa
-
-Lovely beaches. The horga'hn shop was crowded.
-
-
---- chunk 5
-title: Google Maps | text: Me — Wed 3 Jun 2026 19:30
-
-**Ten Forward** ★★★★★
-
-Deck 10, USS Enterprise-D
-
-Excellent place to relax after duty shift. Synthehol is acceptable; the view of warp transit is unmatched.
-
-- **Service:** ★★★★★
-- **Price per person:** Replicated, free
-- **Recommended dishes:** Tea, Earl Grey, hot; Gagh
-- **Anything else?:** Ask Guinan for the green drink.
-
-
---- chunk 6
-title: Google Maps | text: Me — Thu 4 Jun 2026 19:30
+title: Photos and videos | text: Me — Thu 4 Jun 2026 19:30
 
 View from Picard's usual table
 
 Ten Forward bar
+
+Location: 51.5, -0.1
 
 
 === google-takeout 00000000-0000-858d-8592-42d8db3d75d5 Lieutenant Commander Geordi La Forge, Chief Engineer
 --- chunk 0
 title: Lieutenant Commander Geordi La Forge, Chief Engineer | text: Lieutenant Commander Geordi La Forge, Chief Engineer <+12025550153> — Thu 5 Mar 2364 17:30
 
-Placed call — Lieutenant Commander Geordi La Forge, Chief Engineer
+Placed call — Lieutenant Commander Geordi La Forge, Chief Engineer <+12025550153>
 
+
+=== google-takeout 00000000-0000-876d-b81f-5a6c8c368358 Google Play purchases
+--- chunk 0
+title: Google Play purchases | text: Source: Google Play
+In: Google Play (Google Product)
+
+Google Play purchases
+
+What was bought on Google Play.
+## Dabo wheel
+
+| Document type | Android Apps |
+| Invoice price | 2 strips of latinum |
+| Purchase time | Sun May 3rd, 2026 at 09:30 |
+| User country | US |
+| User language code | en_US |
+
+=== google-takeout 00000000-0000-87d0-a97e-284867b52049 Search activity
+--- chunk 0
+title: Search activity | text: Source: My Activity
+In: My Activity (Google Product)
+
+Search activity
+
+What Google logged this account doing, newest first.
+Searched for andorian ale · Thu Dec 3rd, 2026 at 03:30
+Visited Mutara Nebula · Sat Jun 6th, 2026 at 16:15
+Searched for risa horga'hn · Sat Jun 6th, 2026 at 04:00
+
+| Details | From IP 10.17.1.1 |
 
 === google-takeout 00000000-0000-8841-8b6d-116feade3563 Jean-Luc Picard, William Riker
 --- chunk 0
@@ -218,26 +255,20 @@ moriarty.png
 
 === google-takeout 00000000-0000-885c-86c6-d4a3cb9a45c2 Away team favourites
 --- chunk 0
-title: Away team favourites | text: Me
+title: Away team favourites | text: Source: Google Maps
+In: Google Maps (Google Product)
+
+Away team favourites
 
 Places the away team keeps going back to
-
-
---- chunk 1
-title: Away team favourites | text: Me
-
-**Mount Seleya**
+## Mount Seleya
 
 Bring water
+## Mount Seleya
 
-
---- chunk 2
-title: Away team favourites | text: Me
-
-**Mount Seleya**
+Approximate location: 35.34, 138.74
 
 Second climb
-
 
 === google-takeout 00000000-0000-886c-849f-4206f438cee1 Tales of the Picard Maneuver
 --- chunk 0
@@ -302,6 +333,31 @@ A warp coil generates an asymmetric subspace field around the ship, allowing fas
 - The coils fire in sequence, front to back.
 
 
+=== google-takeout 00000000-0000-88eb-8826-0628c49c0467 Google Meet calls
+--- chunk 0
+title: Google Meet calls | text: Source: Google Meet
+In: Google Meet (Google Product)
+
+Google Meet calls
+
+The calls this account was on, newest first.
+## Meeting ten-forw-ard
+
+| Duration | 0:10:00 |
+| End Time | 2026-12-01 18:10:00 UTC |
+| Item Type | MEETING |
+| Meeting Media Type | VIDEO |
+| Participation State | JOINED |
+| Start Time | 2026-12-01 18:00:00 UTC |
+## Meeting ncc-1701-d
+
+| Duration | 0:30:00 |
+| End Time | 2026-04-11 14:30:00 UTC |
+| Item Type | MEETING |
+| Meeting Media Type | VIDEO |
+| Participation State | JOINED |
+| Start Time | 2026-04-11 14:00:00 UTC |
+
 === google-takeout 00000000-0000-8911-b4f4-e7022a921136 Away missions
 --- chunk 0
 title: Away missions | text: Me
@@ -319,9 +375,9 @@ Labels: Shore leave
 Horga'hn optional.
 Bring sunscreen.
 
-📍 37.7749295, -122.4194155
-
 🖼 https://memory-alpha.example/risa.jpg
+
+Location: 37.7749295, -122.4194155
 
 
 --- chunk 2
@@ -331,7 +387,7 @@ Labels: Shore leave
 
 **Ten Forward**
 
-📍 51.5, -0.1
+Location: 51.5, -0.1
 
 
 --- chunk 3
@@ -360,7 +416,7 @@ Labels: Patrol routes
 --- chunk 0
 title: Wesley Crusher | text: Wesley Crusher <+12025550142> — Tue 3 Mar 2364 19:00
 
-Missed call — Wesley Crusher
+Missed call — Wesley Crusher <+12025550142>
 
 
 === google-takeout 00000000-0000-8a5c-92c1-f761ed74e325 +12025550147
@@ -370,29 +426,63 @@ title: +12025550147 | text: +12025550147 — Thu 5 Mar 2364 16:00
 Placed call — +12025550147
 
 
+=== google-takeout 00000000-0000-8abe-99f7-bc39172b45b2 Apps installed
+--- chunk 0
+title: Apps installed | text: Source: Google Play
+In: Google Play (Google Product)
+
+Apps installed
+
+Every app installed from Google Play.
+## Hailing Frequencies
+
+| Document type | Android Apps |
+| Device attribute: device display name | PADD |
+| Device attribute: manufacturer | Starfleet |
+| Device attribute: model | PADD 7 |
+| First installation time | Sun May 3rd, 2026 at 09:00 |
+| Last update time | Tue Dec 1st, 2026 at 10:00 |
+## Tricorder
+
+| Document type | Android Apps |
+| Device attribute: device display name | PADD |
+| Device attribute: manufacturer | Starfleet |
+| Device attribute: model | PADD 7 |
+| First installation time | Sat May 2nd, 2026 at 08:00 |
+| Last update time | Tue Dec 1st, 2026 at 10:00 |
+
 === google-takeout 00000000-0000-8c4c-ac1c-6428fa2456b3 Shore leave
 --- chunk 0
-title: Shore leave | text: Me
+title: Shore leave | text: Source: Google Maps
+In: Google Maps (Google Product)
 
-**Ten Forward**
+Shore leave
+## Ten Forward
+
+Location: Deck 10, USS Enterprise-D
 
 Guinan's bar, Deck 10.
 Ask for the green drink.
 
+Reviewed ★★★★★ Wed Jun 3rd, 2026 at 19:30
+## Risa
 
---- chunk 1
-title: Shore leave | text: Me
+Location: Risa
 
-**Risa**
-
-
---- chunk 2
-title: Shore leave | text: Me
-
-**Holodeck 3**
+Starred Sat Feb 14th, 2026 at 08:00
+## Holodeck 3
 
 Reserved for Dixon Hill programs
 
+=== google-takeout 00000000-0000-8c65-a95e-c92f015b5e69 Drive activity
+--- chunk 0
+title: Drive activity | text: Source: My Activity
+In: My Activity (Google Product)
+
+Drive activity
+
+What Google logged this account doing, newest first.
+Opened Duty roster · Thu Jun 4th, 2026 at 18:48
 
 === google-takeout 00000000-0000-8cce-a52f-e56db2f9fc70 YouTube subscriptions
 --- chunk 0
@@ -482,3 +572,148 @@ title: Reginald E Barclay | text: Reginald E Barclay <+12025550148> — Sat 7 Ma
 The transporter logs, sir.
 
 Reginald E Barclay - Text - 2364-03-07T12_00_00Z-1.jpg
+
+
+=== google-takeout 019d7667-b3e8-80c7-89ae-8a393ad41b15 🚀 Warp theory
+--- chunk 0
+title: 🚀 Warp theory | text: Source: NotebookLM
+In: NotebookLM (Google Product)
+
+🚀 Warp theory
+
+| Create time | Fri Apr 10th, 2026 at 08:00 |
+| Is shared | no |
+| Last viewed | Fri Apr 10th, 2026 at 08:00 |
+## Cochrane, Z. - Continuum distortion propulsion.pdf
+
+A source of this notebook.
+
+| Original source content type | application/pdf |
+| Revision data: date added | Fri Apr 10th, 2026 at 08:05 |
+| Source added timestamp | Fri Apr 10th, 2026 at 08:05 |
+## Searched the web for: dilithium recrystallization
+
+Two pages on dilithium and its recrystallization.
+
+- Dilithium (added to the notebook): What it is and how it regulates the reaction.
+- Rura Penthe: Where the Klingons mine it.
+
+| Last update time | Fri Apr 10th, 2026 at 08:10 |
+### You asked
+
+What trapped Dr. Crusher?
+### NotebookLM answered
+
+A **static warp shell**: a subspace bubble that collapsed around the ship.
+
+- It was made by a warp field experiment.
+### You asked
+
+What is the speed limit?
+### NotebookLM answered
+
+Warp 5, by order of the Federation Council.
+
+=== google-takeout 019d7bfb-e900-8c1a-ac59-68c305cf0bb0 Unnamed place
+--- chunk 0
+title: Unnamed place | text: Source: Google Maps
+In: Google Maps (Google Product)
+
+Unnamed place
+
+★★☆☆☆ · Reviewed Sat Apr 11th, 2026 at 10:00
+
+The station at Farpoint was not what it seemed.
+
+=== google-takeout 019de88f-5200-8217-b99b-9bb64b57e86e Resort Lounge
+--- chunk 0
+title: Resort Lounge | text: Source: Google Maps
+In: Google Maps (Google Product)
+
+Resort Lounge
+
+Approximate location: Risa
+
+★★★★☆ · Reviewed Sat May 2nd, 2026 at 12:00
+
+Lovely beaches. The horga'hn shop was crowded.
+
+=== google-takeout 019e8232-6000-88ac-8e70-c1b8b742251f Away team
+--- chunk 0
+title: Away team | text: Source: Google Keep
+In: Google Keep (Google Product)
+
+Away team
+
+Archived
+
+- ☑ Tricorder
+- ☐ Phaser, type 2
+
+| Labels | Away missions |
+
+=== google-takeout 019e8758-bc00-84b6-aa48-76d3df8db398 Main engineering
+--- chunk 0
+title: Main engineering | text: Source: Google Keep
+In: Google Keep (Google Product)
+
+Main engineering
+
+Ask Geordi about the warp core.
+Bring tea, Earl Grey, hot.
+
+| Annotations: description | How a warp core is kept stable |
+| Annotations: source | WEBLINK |
+| Annotations: title | Warp core |
+| Annotations: url | https://memory-alpha.example/wiki/Warp_core |
+
+=== google-takeout 019e8c7f-1800-8ea5-be03-891d0c9a50d1 Untitled note
+--- chunk 0
+title: Untitled note | text: Source: Google Keep
+In: Google Keep (Google Product)
+
+Untitled note
+
+Pinned
+
+1780473590001.170100001.jpeg
+
+| Color | BLUE |
+
+=== google-takeout 019e8ef6-cec0-865d-8c5e-ee0ba8fe30da Ten Forward
+--- chunk 0
+title: Ten Forward | text: Source: Google Maps
+In: Google Maps (Google Product)
+
+Ten Forward
+
+Location: Deck 10, USS Enterprise-D
+
+★★★★★ · Reviewed Wed Jun 3rd, 2026 at 19:30
+
+Excellent place to relax after duty shift. Synthehol is acceptable; the view of warp transit is unmatched.
+
+- **Service:** ★★★★★
+- **Price per person:** Replicated, free
+- **Recommended dishes:** Tea, Earl Grey, hot; Gagh
+- **Anything else?:** Ask Guinan for the green drink.
+
+=== google-takeout 0b50169e-e000-8b5d-baeb-087a5496fcbb Bridge duties
+--- chunk 0
+title: Bridge duties | text: Source: Google Tasks
+In: Google Tasks (Google Product)
+
+Bridge duties
+
+1 of 2 tasks done
+## Calibrate the sensors
+
+☐ To do
+
+Ask Geordi first.
+## Water the bonsai
+
+☑ Done
+
+| Completed | Sun Mar 1st, 2364 at 08:30 |
+| Due | Mon Mar 2nd, 2364 at 00:00 |

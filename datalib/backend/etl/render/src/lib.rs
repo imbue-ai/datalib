@@ -9,8 +9,11 @@
 //! not rebuild the code that fetches from Slack.
 
 pub mod blocks;
+mod card_names;
 pub mod diff;
+mod document_key;
 pub mod emitted_page;
+pub mod event;
 pub mod folders;
 pub mod front_matter;
 pub mod grid_index;
@@ -22,8 +25,11 @@ pub mod kinds;
 pub mod layout;
 pub mod message;
 mod names;
+pub mod node_parts;
 pub mod not_read;
+pub mod order_key;
 pub mod pages;
+pub mod parts;
 pub mod photo;
 pub mod problem;
 pub mod processor;
@@ -31,11 +37,12 @@ pub mod search_terms;
 pub mod section;
 pub mod sources;
 pub mod title;
+mod trial;
 pub mod words;
 
 /// Bump when what this crate writes into every source's documents
 /// changes — a shared writer (`title`, `message`, `html`,
-/// `front_matter`) or what `names` cleans — so every source renders
-/// again. It is in every source's render params; a provider's own
-/// change bumps its own version.
-pub const SHARED_RULES_VERSION: u32 = 2;
+/// `front_matter`) or what `names` cleans — so every source renders again.
+/// It is in every source's render params; a provider's own change bumps its
+/// own version.
+pub const SHARED_RULES_VERSION: u32 = 3;

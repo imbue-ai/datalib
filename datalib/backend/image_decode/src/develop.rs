@@ -46,6 +46,18 @@ pub fn plan(stored: (f64, f64), shown: Option<&Shown>, long_edge: u32) -> Result
     })
 }
 
+/// Whether a picture a file holds beside its image, `held` across, can
+/// stand for the image `stored` across drawn `long_edge` long: as long,
+/// and of its shape to the pixel, so a crop's corners fall where they
+/// would on the image. A file's own drawing of another shape (a camera's
+/// 4:3 preview of a 3:2 sensor) or of the image turned is not.
+pub fn held_is_enough(stored: (f64, f64), held: (usize, usize), long_edge: i32) -> bool {
+    let (w, h) = (held.0 as f64, held.1 as f64);
+    let long_enough = held.0.max(held.1) as f64 >= f64::from(long_edge);
+    let same_shape = h >= 1.0 && (w / h - stored.0 / stored.1).abs() * h <= 1.0;
+    long_enough && same_shape
+}
+
 /// `plan`'s transform as CoreGraphics draws it: y up, an image drawn
 /// into `(0, 0, stored)` with its first row at the top, and a bitmap's
 /// first row the top of the picture.
@@ -74,6 +86,25 @@ mod tests {
 
     fn shown(turn: u16, crop: Option<Crop>) -> Shown {
         Shown { turn, crop }
+    }
+
+    /// A real DNG's 1024x683 preview of its 5472x3648 image, the 683
+    /// rounded from 682.7.
+    #[test]
+    fn a_held_picture_stands_for_the_image_when_as_long_and_of_its_shape() {
+        let stored = (5472.0, 3648.0);
+        assert!(held_is_enough(stored, (1024, 683), 1024));
+        assert!(held_is_enough(stored, (1024, 683), 800));
+        assert!(
+            !held_is_enough(stored, (1024, 683), 1025),
+            "shorter than asked"
+        );
+        assert!(!held_is_enough(stored, (683, 1024), 1024), "turned");
+        assert!(
+            !held_is_enough(stored, (1024, 768), 1024),
+            "4:3 of a 3:2 image"
+        );
+        assert!(!held_is_enough(stored, (0, 0), 1), "no pixels");
     }
 
     /// EXIF 6 is a camera held upright: the stored top left is shown top

@@ -14,7 +14,7 @@ use datalib_schema::data_nodes::NOT_INSIDE_A_DOCUMENT;
 use datalib_schema::kinds::NodeKey;
 use datalib_sql::{sql, Sql};
 
-use crate::db::ANY_VALUE;
+use crate::db::{is_one_of, json_array, ANY_VALUE};
 
 /// Which nodes a key starts from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,24 +25,6 @@ pub enum Under {
     Subject,
     /// The nodes of this name whose kind `NodeKey` finds.
     Key(NodeKey),
-}
-
-/// The key `key` is, when it is one of these.
-pub fn key(key: &str) -> Option<Under> {
-    match key {
-        "under" => Some(Under::Id),
-        "subject" => Some(Under::Subject),
-        _ => NodeKey::parse(key).map(Under::Key),
-    }
-}
-
-/// The keys, as the search bar names them.
-pub fn names() -> impl Iterator<Item = &'static str> {
-    ["under", "subject"].into_iter().chain(
-        <NodeKey as strum::VariantArray>::VARIANTS
-            .iter()
-            .map(|k| k.as_str()),
-    )
 }
 
 /// The names of the nodes `under` starts from that hold the `LIKE`
@@ -66,13 +48,14 @@ pub fn names_sql(under: Under) -> Option<Sql> {
     }
 }
 
-/// The rows under the nodes `under` and `value` name, as one clause over
-/// `datalib_nodes` and the values it binds.
+/// The rows under the nodes `under` and `values` name, as one clause over
+/// `datalib_nodes` and the values it binds: a node by its uuid, or by any
+/// of the names `values` holds.
 /// `*` starts from every node of the key's sort, so it keeps the rows under
 /// any of them; that set is tested against the rows another key reads,
 /// never read from (`+`).
-pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) {
-    if value == ANY_VALUE {
+pub fn clause(under: Under, values: &[String], negate: bool) -> (String, Vec<String>) {
+    if values == [ANY_VALUE] {
         let start = match under {
             Under::Id => format!("SELECT uuid FROM datalib_nodes WHERE {NOT_INSIDE_A_DOCUMENT}"),
             Under::Subject => "SELECT uuid FROM datalib_nodes WHERE is_document = 1".to_string(),
@@ -84,29 +67,52 @@ pub fn clause(under: Under, value: &str, negate: bool) -> (String, Vec<String>) 
         };
         return (rows_under(&start, None, "+", negate), Vec::new());
     }
+    let (named, by_name) = is_one_of("name", values);
     let (start, bound) = match under {
-        Under::Id => ("?".to_string(), vec![value.to_string()]),
+        Under::Id => match values {
+            [one] => ("?".to_string(), vec![one.clone()]),
+            _ => (
+                "SELECT value FROM json_each(?)".to_string(),
+                vec![json_array(values)],
+            ),
+        },
         Under::Subject => (
             format!(
                 "SELECT uuid FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
-                 WHERE name = ? AND {NOT_INSIDE_A_DOCUMENT} AND is_document = 1"
+                 WHERE {named} AND {NOT_INSIDE_A_DOCUMENT} AND is_document = 1"
             ),
-            vec![value.to_string()],
+            by_name,
         ),
         Under::Key(key) => (
             format!(
                 "SELECT uuid FROM datalib_nodes INDEXED BY nodes_outside_documents_by_name \
-                 WHERE name = ? AND search_key = ? AND {NOT_INSIDE_A_DOCUMENT}"
+                 WHERE {named} AND search_key = ? AND {NOT_INSIDE_A_DOCUMENT}"
             ),
-            vec![value.to_string(), key.as_str().to_string()],
+            by_name
+                .into_iter()
+                .chain([key.as_str().to_string()])
+                .collect(),
         ),
     };
     // Only a uuid can name a row inside a document.
-    let inside = (under == Under::Id).then_some("?");
+    let inside = (under == Under::Id).then_some(start.as_str());
     let times = if inside.is_some() { 4 } else { 3 };
     (
         rows_under(&start, inside, "", negate),
         std::iter::repeat_n(bound, times).flatten().collect(),
+    )
+}
+
+/// [`clause`] with a `-`, for a search that walks every row by date. The
+/// index it walks has none of the columns the clause reads, and fetching
+/// them from the table for each row of a large library takes most of a
+/// minute; a set of row ids it can test as it walks. Any other search reads
+/// few enough rows that gathering the set first is the slower way.
+pub fn left_out_of_a_walk(under: Under, values: &[String]) -> (String, Vec<String>) {
+    let (kept, bound) = clause(under, values, false);
+    (
+        format!("rowid NOT IN (SELECT rowid FROM datalib_nodes WHERE {kept})"),
+        bound,
     )
 }
 
@@ -157,20 +163,17 @@ mod tests {
     /// Every placeholder has its value, the start read in each arm.
     #[test]
     fn a_clause_binds_each_placeholder() {
+        let names = |n: &[&str]| -> Vec<String> { n.iter().map(|s| s.to_string()).collect() };
         for under in [Under::Id, Under::Subject, Under::Key(NodeKey::Channel)] {
-            let (sql, bound) = clause(under, "bridge", false);
-            assert_eq!(sql.matches('?').count(), bound.len(), "{sql}");
+            for values in [names(&["bridge"]), names(&["Bridge", "BRIDGE"])] {
+                let (sql, bound) = clause(under, &values, false);
+                assert_eq!(sql.matches('?').count(), bound.len(), "{sql}");
+            }
         }
-        let (sql, bound) = clause(Under::Key(NodeKey::Channel), ANY_VALUE, false);
+        let (sql, bound) = clause(Under::Key(NodeKey::Channel), &names(&[ANY_VALUE]), false);
         assert!(
             sql.contains("search_key = 'channel'") && bound.is_empty(),
             "{sql}"
         );
-        assert_eq!(key("channel"), Some(Under::Key(NodeKey::Channel)));
-        assert_eq!(key("under"), Some(Under::Id));
-        assert_eq!(key("node"), None);
-        assert_eq!(key("project"), Some(Under::Key(NodeKey::Project)));
-        assert_eq!(key("org"), Some(Under::Key(NodeKey::Org)));
-        assert_eq!(key("calendar"), Some(Under::Key(NodeKey::Calendar)));
     }
 }

@@ -34,6 +34,7 @@ pub mod config_upgrade;
 pub mod connect;
 mod data;
 pub mod disk_free;
+mod edited_files;
 mod embed;
 pub mod frontend;
 pub mod history;
@@ -50,6 +51,7 @@ mod params_check;
 pub mod plugins;
 pub mod probe;
 pub mod prometheus;
+pub mod read_only;
 pub mod remote_media;
 pub mod request_log;
 pub mod request_progress;
@@ -67,6 +69,7 @@ pub use allowed_hosts::AllowedHosts;
 pub use auth::ApiToken;
 pub use boot::build_state;
 pub use embed::FrameAncestors;
+pub use read_only::ReadOnly;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -105,6 +108,9 @@ pub struct AppState {
     /// when a request carries no token (`$DATALIB_ALLOWED_HOSTS`); see
     /// [`crate::allowed_hosts`].
     pub allowed_hosts: AllowedHosts,
+    /// Whether the library is served read-only (`--read-only`); see
+    /// [`crate::read_only`].
+    pub read_only: ReadOnly,
     /// Bytes on disk, over time. A background task folds what it finds in
     /// here so `GET /api/pipeline/storage` reads a snapshot rather than
     /// walking the disk per open tab. See [`crate::usage`].
@@ -177,6 +183,9 @@ pub struct Health {
     /// A latchkey run from a person's terminal signs in to `~/.latchkey`,
     /// not this library, so the wizard offers no command to run.
     pub protected_library: bool,
+    /// The server answers only reads (`crate::read_only`), so the UI shows
+    /// no control that writes.
+    pub read_only: bool,
 }
 
 fn protected_library() -> bool {
@@ -217,7 +226,8 @@ fn routes(state: AppState) -> Router {
     let gate = state.api_token.clone();
     let allowed_hosts = state.allowed_hosts.clone();
     let echoes = state.echoes.clone();
-    Router::new()
+    let read_only = state.read_only;
+    let routes = Router::new()
         .route("/api/health", get(health))
         .route("/api/config", get(get_config).put(put_config))
         .route("/api/config/check", post(check_config))
@@ -346,7 +356,15 @@ fn routes(state: AppState) -> Router {
         .route(
             "/data/{group}/{function}/{kind}/{*rest}",
             get(data::get_data),
-        )
+        );
+    // Last, so it covers every route above. The SPA fallback below only
+    // serves the UI's own files.
+    let routes = if read_only.is_on() {
+        routes.route_layer(axum::middleware::from_fn(read_only::only_reads))
+    } else {
+        routes
+    };
+    routes
         // SPA fallback — anything not matched above is served from the
         // embedded Vite bundle. Client-side routing turns unknown paths
         // into `index.html`.
@@ -398,6 +416,7 @@ async fn health(State(s): State<AppState>) -> Json<Health> {
         token_file: s.api_token.token_file().display().to_string(),
         library_id: crate::library_id::read(&s.root).ok().flatten(),
         protected_library: protected_library(),
+        read_only: s.read_only.is_on(),
     })
 }
 
@@ -489,13 +508,6 @@ async fn proxy_impl(
         Err(e) => return applet_error(StatusCode::BAD_REQUEST, &format!("read body: {e}")),
     };
     let target = format!("{path}{query}");
-    // Card scripts and agents written before a rename still call an old prefix.
-    let id = match id.as_str() {
-        "unified_index" | "unified_document_index" => {
-            UNIFIED_GRID_AND_SEARCH_INDEX_APPLET.to_string()
-        }
-        _ => id,
-    };
     let registry = s.applets.clone();
     // Dropped with this handler when the browser gives the request up
     // (a search typed past): the applet sees its connection close and
@@ -523,6 +535,7 @@ async fn proxy_impl(
         // lines becoming its error message.
         Ok(Err(applets::ProxyError::TimedOut(e))) => applet_error(StatusCode::GATEWAY_TIMEOUT, &e),
         Ok(Err(applets::ProxyError::Failed(e))) => applet_error(StatusCode::BAD_GATEWAY, &e),
+        Ok(Err(e @ applets::ProxyError::NoSuchApplet { .. })) => no_such_applet(&e),
         Err(e) => applet_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("proxy task: {e}"),
@@ -542,6 +555,21 @@ fn proxied_response(r: applets::ProxyResponse) -> Response<Body> {
         sql_work: r.sql_work,
     });
     resp
+}
+
+fn no_such_applet(e: &applets::ProxyError) -> Response<Body> {
+    let applets::ProxyError::NoSuchApplet { configured, .. } = e else {
+        unreachable!("called only with NoSuchApplet")
+    };
+    let msg = e.to_string();
+    tracing::warn!("applet proxy: {msg}");
+    Response::builder()
+        .status(StatusCode::BAD_GATEWAY)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "error": msg, "applets": configured }).to_string(),
+        ))
+        .expect("static response builds")
 }
 
 fn applet_error(status: StatusCode, msg: &str) -> Response<Body> {
@@ -1417,17 +1445,14 @@ pub struct DagSnapshot {
     pub steps: std::collections::BTreeMap<String, datalib_supervisor_store::record::StepRow>,
     /// step id → what its newest invocation has reported.
     pub progress: std::collections::HashMap<String, DagStepProgress>,
-    /// step id → what it last reported of its problems, and the streaming
-    /// processes of its last run that failed and were started again.
-    pub problems: std::collections::HashMap<String, manage::ProblemCounts>,
-    /// The grid index's error and warning rows, by whose they are and
-    /// whether muted: what a row's red and yellow numbers are.
-    pub problem_rows: manage::IndexCounts,
+    /// step id → the streaming processes of its last run that failed and
+    /// were started again.
+    pub failed_passes: std::collections::HashMap<String, manage::FailedPasses>,
     /// step id → the Items cell: what its store held the last time it
     /// counted, and the series behind that. Only render steps report it.
     pub items: std::collections::HashMap<String, datalib_columns::Timeseries>,
     /// step id → the Modal spend cell: what its Sandboxes cost over the
-    /// runs the store keeps. Only an `embed` that used Modal reports it.
+    /// runs the store keeps. Only a step that used Modal reports it.
     pub spend: std::collections::HashMap<String, datalib_columns::Timeseries>,
     /// step id → what its own queue still held when its last run ended.
     pub owed: std::collections::HashMap<String, manage::Owed>,
@@ -1440,7 +1465,7 @@ pub struct SnapshotTimings {
     /// The loop's store, `system/supervisor.sqlite`.
     pub loop_store: std::time::Duration,
     /// The rest is the run store, `system/runs/runs.sqlite`: the newest
-    /// invocations' progress, then the metrics behind Problems, Items and
+    /// invocations' progress, then the metrics behind failed passes, Items and
     /// what a step owes.
     pub run_progress: std::time::Duration,
     pub run_metrics: std::time::Duration,
@@ -1481,19 +1506,9 @@ pub async fn dag_snapshot(
     let progress = live_progress(root).await?;
     let run_progress = started.elapsed() - loop_store;
 
-    let problems = manage::counts_by_step(
-        &datalib_runs::latest_metric(root, datalib_problems::METRIC).await?,
+    let failed_passes = manage::failed_passes_by_step(
         &datalib_runs::latest_metric(root, datalib_metrics::FAILED_PROCESSES).await?,
     );
-    // Read-only, from every step's stores and the mutes store; a running
-    // step's own stores are not opened (problem_mutes/README.md).
-    let writing = manage::writing(&state.steps, &problems);
-    let problem_rows = datalib_problem_mutes::counts(root, &writing)
-        .await
-        .unwrap_or_else(|e| {
-            tracing::warn!("could not count the problems in the index, so none are drawn: {e:#}");
-            None
-        });
     let (since, _) = datalib_time::IsoOffsetTimestamp::now_local()
         .bump_micros(-(manage::ITEMS_WINDOW.as_micros() as i64))
         .to_utc_and_offset();
@@ -1521,8 +1536,7 @@ pub async fn dag_snapshot(
         states,
         steps: state.steps,
         progress,
-        problems,
-        problem_rows,
+        failed_passes,
         items,
         spend,
         owed,
@@ -1596,8 +1610,7 @@ async fn get_dag(State(s): State<AppState>) -> Result<Json<DagResponse>, Refusal
         states,
         steps: records,
         progress,
-        problems: _,
-        problem_rows: _,
+        failed_passes: _,
         items: _,
         spend: _,
         owed: _,

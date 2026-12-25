@@ -103,13 +103,15 @@ class Source:
     """One source of a made-up library: its group `id` and `type`, the
     ingest params the build syncs it with, and those the library's own
     config gives it. `params` is None for a source whose raw store the
-    build writes itself, which then has no ingest step to run."""
+    build writes itself, which then has no ingest step to run. Without a
+    `name` the app shows the id."""
 
     id: str
     type: str
     params: dict | None
     library_params: dict
     render_params: dict | None = None
+    name: str | None = None
 
 
 @dataclass
@@ -134,9 +136,10 @@ def _source_blocks(source: Source) -> tuple[str, str]:
     library's. In the library every source has an ingest, if only one that
     keeps what it holds, so each render reads it."""
     name, type_str = source.id, source.type
+    shown_as = f"name = {json.dumps(source.name)}\n" if source.name else ""
     group_block = f"""[[groups]]
 id = "{name}"
-type = "{type_str}"
+{shown_as}type = "{type_str}"
 
 """
     ingest_head = step(name, "ingest", run("ingest", type_str), None, None)
@@ -198,13 +201,15 @@ def config_texts(
     sources: Sequence[Source],
     extra_groups: Sequence[ExtraGroup] = (),
     image_groups: Sequence[str] = (),
+    index_params: dict | None = None,
 ) -> tuple[str, str]:
     """Two config texts over `sources`: the build's, which syncs them under
     `DISK_FLOOR`, and the library's, which adds an `embed` per group, an
     `embed_images` for each of `image_groups`, and leaves out `data_root`, the applets and where its inputs are, which
     only whoever lays it down knows. Every group renders into the grid and
     search index, and every time-series source into the time-series
-    index, by pattern, as the starter config writes them."""
+    index, by pattern, as the starter config writes them. `index_params` are
+    the grid and search index's own."""
     blocks = [preamble, DISK_FLOOR]
     root_blocks = [preamble]
     for source in sources:
@@ -228,6 +233,7 @@ def config_texts(
             "index",
         )
         + "\nconfig_entries = true"
+        + (f"\nparams = {toml_value(index_params)}" if index_params else "")
     )
     blocks.append(
         f"""[[groups]]

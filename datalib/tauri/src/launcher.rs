@@ -83,7 +83,7 @@ pub fn deletable(root: &Path, libraries_dirs: &[PathBuf]) -> bool {
 /// disk and not only on the path's text: `<dir>/..` names `dir`'s parent
 /// and a symlink names wherever it points, and a delete must reach
 /// neither.
-fn directly_inside(root: &Path, dir: &Path) -> bool {
+pub fn directly_inside(root: &Path, dir: &Path) -> bool {
     let named_plainly = matches!(root.components().next_back(), Some(Component::Normal(_)))
         && root.parent() == Some(dir);
     let is_symlink = std::fs::symlink_metadata(root)
@@ -269,6 +269,11 @@ fn write_recents(file: &Path, roots: &[PathBuf]) -> std::io::Result<()> {
         .collect();
     let text = serde_json::to_string_pretty(&json).map_err(std::io::Error::other)?;
     std::fs::write(file, text)
+}
+
+/// The libraries the app has opened, most recent first.
+pub fn recents(file: &Path) -> Vec<PathBuf> {
+    parse_recents(&std::fs::read_to_string(file).unwrap_or_default())
 }
 
 fn parse_recents(text: &str) -> Vec<PathBuf> {

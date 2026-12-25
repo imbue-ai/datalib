@@ -2,7 +2,8 @@
 //! [`render_one`] and hands each rendered document to the
 //! `on_doc_complete` callback its caller passes in.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap};
 
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::edges::{EdgeKind, EdgeRow};
@@ -31,7 +32,7 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// the rows' people and search terms among them: a change only there
 /// still needs every document rendered again for an existing root to
 /// hold it.
-pub const LAYOUT_VERSION: u32 = 34;
+pub const LAYOUT_VERSION: u32 = 35;
 
 /// What every chat-common provider declares through
 /// `RenderProcessor::render_params`, merged with its own knobs: the
@@ -56,11 +57,14 @@ use datalib_etl::blob_cas::{BlobBundle, Held};
 use datalib_etl::progress::Progress;
 use datalib_etl::remote_media::Text;
 use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::indexed_markdown::DocumentSum;
 use datalib_etl_render::item::{self, Item};
+use datalib_etl_render::node_parts::{DocumentFacts, NodeParts};
+use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::section::{msg_class, ChatFacts, Section};
 use datalib_etl_render::title::{first_line, first_line_name};
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::row_images::{PartOf, RowImage};
 use datalib_schema::row_people::{PersonRole, RowPerson};
@@ -68,7 +72,7 @@ use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
 use crate::types::{
     AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    SharedPlace,
+    OrphanReactions, SharedPlace,
 };
 use datalib_etl_render::blocks::{self, Block, Inline};
 use datalib_etl_render::front_matter::Front;
@@ -366,25 +370,13 @@ fn render_one(
     files: &Files<'_>,
     on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<(usize, usize)> {
-    // Point each attachment at its file. Mutates a local copy of `doc` —
-    // the same chat may be re-rendered into another render unit later.
-    let mut resolved_doc = link_attachments(doc, files);
-    the_account_as_me(&mut resolved_doc);
-    doc_names_shown(&mut resolved_doc);
-    let doc = &resolved_doc;
+    let doc = &as_shown(doc, files);
 
     let chat_title = chat_heading(chat);
-    let sections = match profile.remote_media {
-        Some(edge) => {
-            let shown = with_remote_media_named(doc, files.step, edge);
-            render_markdown(profile, &shown)
-        }
-        _ => render_markdown(profile, doc),
-    };
+    let sections = render_markdown(profile, &drawn(profile, doc, files));
 
     let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows = build_datalib_nodes(profile, chat, doc, &chat_title, source_id, &mut problems);
-    put_people_and_terms(chat, doc, &mut rows);
+    let mut rows = build_datalib_nodes(profile, chat, doc, source_id, &mut problems);
     let tree = tree_of(profile, chat, doc, source_id);
     place_rows(&mut rows, doc, &tree);
     let edges = reply_edges(doc);
@@ -398,14 +390,13 @@ fn render_one(
     let reactions_rendered = doc.items.iter().map(|i| i.reactions.len()).sum();
 
     on_doc_complete(RenderedDocument {
-        text_hash_blake3: None,
         document_uuid: doc.document_uuid.clone(),
         source_id: source_id.to_string(),
         render_unit_key: Some(chat.id.clone()),
         render_version: profile.render_version,
         rows,
         sections,
-        front: front(profile, chat, doc),
+        front: front(profile, chat, doc, message_count(doc)),
         heading: Some(chat_title),
         edges,
         contact: None,
@@ -417,6 +408,126 @@ fn render_one(
     .with_context(|| format!("on_doc_complete {}", doc.document_uuid))?;
 
     Ok((items_rendered, reactions_rendered))
+}
+
+/// Where the messages of one chat go, all a message knows of it.
+pub struct InChat<'a> {
+    pub profile: &'a RenderProfile,
+    pub source_id: &'a str,
+    /// The step whose blob store holds its files.
+    pub files_in: &'a str,
+    pub document_uuid: String,
+    /// The place the chat is in, or the chat where nothing above it is one.
+    pub place_uuid: String,
+    pub upstream_account: Option<String>,
+}
+
+impl InChat<'_> {
+    /// `item` as its node, and a node under it for each reaction, knowing
+    /// nothing of the rest of the chat. `order` is where it comes among the
+    /// chat's messages; what it says it answers, the chat holds.
+    pub fn message(
+        &self,
+        item: NormalizedChatItem,
+        order: OrderKey,
+        bundle: &BlobBundle,
+    ) -> Result<Vec<NodeParts>> {
+        let InChat {
+            profile, source_id, ..
+        } = *self;
+        let files = Files {
+            step: self.files_in,
+            bundle,
+            carried: &[],
+        };
+        let uuid = item.message_uuid.clone();
+        let doc = NormalizedDoc {
+            document_uuid: self.document_uuid.clone(),
+            source_ref: None,
+            items: vec![item],
+            orphan_reactions: Vec::new(),
+        };
+        let doc = as_shown(&doc, &files);
+        let section = render_markdown(profile, &drawn(profile, &doc, &files)).remove(0);
+        let mut problems = Vec::new();
+        let account = self.upstream_account.as_deref();
+        let mut rows = item_rows(profile, account, &doc, source_id, &mut problems);
+        let inside = Lineage {
+            parent_uuid: Some(self.document_uuid.clone()),
+            place_uuid: Some(self.place_uuid.clone()),
+        };
+        place_item_rows(&mut rows, &doc, &inside);
+        let images = carried_images(&doc, &files, &rows);
+        let mut parts: Vec<NodeParts> = rows.into_iter().map(|r| sourced(source_id, r)).collect();
+        let message = parts.first_mut().filter(|p| p.uuid() == uuid);
+        let message = message.with_context(|| format!("message {uuid}: {problems:?}"))?;
+        message.section = Some(section.at(order));
+        message.edges = reply_edge(&doc.document_uuid, &doc.items[0])
+            .into_iter()
+            .collect();
+        message.images = images;
+        message.problems = problems;
+        Ok(parts)
+    }
+}
+
+/// `chat`'s own node, `sum` being what its messages add up to.
+pub fn chat_part(
+    profile: &RenderProfile,
+    source_id: &str,
+    chat: &NormalizedChat,
+    sum: DocumentSum,
+) -> Result<NodeParts> {
+    let chat = &chat_names_shown(chat);
+    let doc = &NormalizedDoc {
+        document_uuid: chat.chat_uuid.clone(),
+        source_ref: None,
+        items: Vec::new(),
+        orphan_reactions: Vec::new(),
+    };
+    let item_count = sum.item_count;
+    let mut problems = Vec::new();
+    let row = chat_row(profile, chat, doc, sum, source_id, &mut problems);
+    let mut row = row.with_context(|| format!("chat {}: {problems:?}", doc.document_uuid))?;
+    let tree = tree_of(profile, chat, doc, source_id);
+    row.set_node(&tree.own);
+    Ok(NodeParts {
+        document: Some(DocumentFacts {
+            front: front(profile, chat, doc, item_count),
+            heading: Some(chat_heading(chat)),
+            ..DocumentFacts::default()
+        }),
+        filings: tree.filings,
+        problems,
+        ..sourced(source_id, row)
+    })
+}
+
+fn sourced(source_id: &str, row: DatalibNode) -> NodeParts {
+    NodeParts::of(DatalibNode {
+        source_id: Some(source_id.to_string()),
+        ..row
+    })
+}
+
+/// `doc` with its files linked, and its names as they are shown.
+fn as_shown(doc: &NormalizedDoc, files: &Files<'_>) -> NormalizedDoc {
+    let mut out = link_attachments(doc, files);
+    the_account_as_me(&mut out);
+    doc_names_shown(&mut out);
+    out
+}
+
+/// `doc` as it is drawn; its nodes keep the text as written.
+fn drawn<'d>(
+    profile: &RenderProfile,
+    doc: &'d NormalizedDoc,
+    files: &Files<'_>,
+) -> Cow<'d, NormalizedDoc> {
+    match profile.remote_media {
+        Some(edge) => Cow::Owned(with_remote_media_named(doc, files.step, edge)),
+        None => Cow::Borrowed(doc),
+    }
 }
 
 /// Where a document's files are: the step whose blob store holds them,
@@ -516,8 +627,8 @@ fn carried_images(doc: &NormalizedDoc, files: &Files<'_>, rows: &[DatalibNode]) 
     out
 }
 
-/// `doc` as it is drawn, each remote image a message's markdown loads
-/// pointing at its key; its nodes keep the text as written.
+/// `doc`, each remote image a message's markdown loads pointing at its
+/// key.
 fn with_remote_media_named(doc: &NormalizedDoc, step: &str, edge: &str) -> NormalizedDoc {
     let mut out = doc.clone();
     for block in out.items.iter_mut().flat_map(|i| i.text.iter_mut()) {
@@ -554,7 +665,12 @@ fn report_missing_bytes(doc: &mut NormalizedDoc, blobs: &BlobBundle) {
 
 /// The document's front matter. Where the chat sits (its account, its
 /// workspace, its channel) is the tree's to say, not the front matter's.
-fn front(profile: &RenderProfile, chat: &NormalizedChat, doc: &NormalizedDoc) -> Front {
+fn front(
+    profile: &RenderProfile,
+    chat: &NormalizedChat,
+    doc: &NormalizedDoc,
+    item_count: i64,
+) -> Front {
     Front::new()
         .name("name", chat_name(chat))
         .name_if("title", chat_name_uncut(chat))
@@ -562,26 +678,58 @@ fn front(profile: &RenderProfile, chat: &NormalizedChat, doc: &NormalizedDoc) ->
         .text("source_label", &profile.source_label)
         .plain("document_uuid", &doc.document_uuid)
         .text_if("external_id", chat.external_id.as_deref())
-        .plain("item_count", message_count(doc))
+        .plain("item_count", item_count)
 }
 
 /// A chat's messages, each with what its reader lays it out by
 /// (`datalib_etl_render::layout`): its heading, its folds and the runs
 /// drawn under one header are the reader's. Reactions the provider could
-/// not place go last, as text.
+/// not place go last, as text. Each is keyed by when it was sent
+/// ([`by_time`]).
 fn render_markdown(profile: &RenderProfile, doc: &NormalizedDoc) -> Vec<Section> {
     if doc.items.is_empty() {
         return Vec::new();
     }
-    let mut sections: Vec<Section> = doc
+    let sent = doc
+        .items
+        .iter()
+        .map(|item| item.date_ms)
+        .chain(doc.orphan_reactions.iter().map(|_| Some(i64::MAX)));
+    let pieces = doc
         .items
         .iter()
         .map(|item| render_item(profile, item))
-        .collect();
-    if let Some(orphans) = render_orphan_reactions(doc) {
-        sections.push(Section::says(None, orphans));
-    }
-    sections
+        .chain(
+            doc.orphan_reactions
+                .iter()
+                .map(|group| Section::says(Some(&group.target_uuid), orphan_reactions(group))),
+        );
+    pieces
+        .zip(by_time(sent))
+        .map(|(piece, key)| piece.at(key))
+        .collect()
+}
+
+/// The order key of each of a document's pieces, `sent` being when each
+/// was sent, in the order they are drawn: the latest time at or before
+/// it, then how many pieces before it have that same time. A
+/// message that arrives late moves only the keys it ties with, where its
+/// position would move every key after it. Undated pieces take the time
+/// before them, or the least key where none is.
+fn by_time(sent: impl IntoIterator<Item = Option<i64>>) -> Vec<OrderKey> {
+    let mut last: Option<(i64, i64)> = None;
+    sent.into_iter()
+        .map(|at| {
+            let latest = last.map(|(latest, _)| latest);
+            let at = at.max(latest).unwrap_or(i64::MIN);
+            let tied = match last {
+                Some((latest, tied)) if latest == at => tied + 1,
+                _ => 0,
+            };
+            last = Some((at, tied));
+            OrderKey::default().number(at).number(tied)
+        })
+        .collect()
 }
 
 /// Who reacted: a chip where the provider has their handle, so the
@@ -590,31 +738,24 @@ fn render_markdown(profile: &RenderProfile, doc: &NormalizedDoc) -> Vec<Section>
 fn reactor(r: &crate::types::NormalizedReaction) -> Inline {
     match &r.reactor_handle {
         Some(h) => Inline::Chip {
-            shown: r.reactor_display.clone(),
+            shown: non_empty(&r.reactor_display),
             handle: h.as_str().to_string(),
         },
         None => blocks::text(r.reactor_display.clone()),
     }
 }
 
-/// Reactions the provider could not place on any message in this
-/// document, listed at the end under the upstream id they name, each
-/// anchored by its own uuid so its node's click lands on it.
-fn render_orphan_reactions(doc: &NormalizedDoc) -> Option<Vec<Block>> {
-    if doc.orphan_reactions.is_empty() {
-        return None;
-    }
-    let mut out = vec![Block::Heading(
-        2,
-        vec![blocks::text("Reactions to messages not in this mirror")],
-    )];
-    for group in &doc.orphan_reactions {
-        out.push(Block::Para(vec![
-            blocks::text("target "),
+/// Reactions to a message this document does not hold, listed at the
+/// end under the upstream id they name, each anchored by its own uuid so
+/// its node's click lands on it.
+fn orphan_reactions(group: &OrphanReactions) -> Vec<Block> {
+    vec![
+        Block::Para(vec![
+            blocks::text("Reactions to a message not in this mirror, "),
             Inline::Code(group.target_native_id.clone()),
             blocks::text(":"),
-        ]));
-        out.push(blocks::bullets(
+        ]),
+        blocks::bullets(
             group
                 .reactions
                 .iter()
@@ -643,9 +784,8 @@ fn render_orphan_reactions(doc: &NormalizedDoc) -> Option<Vec<Block>> {
                     ]
                 })
                 .collect(),
-        ));
-    }
-    Some(out)
+        ),
+    ]
 }
 
 /// One message, in its box: its class says what it is (a chat's message,
@@ -663,7 +803,10 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
         aside: item.is_aside,
         branch: item.branch.clone(),
         unread: item.unread,
-        author_named: matches!(item.author_kind, AuthorKind::Named | AuthorKind::Account),
+        author_named: matches!(
+            item.author_kind,
+            AuthorKind::Named | AuthorKind::ByHandle | AuthorKind::Account
+        ),
     };
     let class = msg_class(profile.provider, &classes);
     let at = record_stamp_from_unix_millis_at(
@@ -675,19 +818,9 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
     if item.kind == ItemKind::System {
         // Kept visible as one small line, without dominating the
         // transcript; left out of the node's text (build_datalib_nodes).
-        let summary = item
-            .system_note
-            .clone()
-            .unwrap_or_else(|| blocks::words(&item.text).text);
-        let summary = Some(summary)
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "(system event)".to_string());
         let event = Item {
             at,
-            ..Item::new(
-                ItemForm::Event,
-                vec![Block::Para(vec![blocks::text(summary)])],
-            )
+            ..Item::new(ItemForm::Event, vec![Block::Para(event_line(item))])
         };
         return Section::item(&item.message_uuid, class, event).in_chat(facts);
     }
@@ -748,6 +881,22 @@ fn render_item(profile: &RenderProfile, item: &NormalizedChatItem) -> Section {
         )
     };
     Section::item(&item.message_uuid, class, message).in_chat(facts)
+}
+
+/// What a system event's one line says: its note, or its text, which
+/// keeps its chips and links where it is already a single paragraph.
+fn event_line(item: &NormalizedChatItem) -> Vec<Inline> {
+    if let (None, [Block::Para(line)]) = (&item.system_note, item.text.as_slice()) {
+        return line.clone();
+    }
+    let summary = item
+        .system_note
+        .clone()
+        .unwrap_or_else(|| blocks::words(&item.text).text);
+    let summary = Some(summary)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "(system event)".to_string());
+    vec![blocks::text(summary)]
 }
 
 /// A shared place as its own line: `Live location: [name](geo:…)`.
@@ -955,143 +1104,178 @@ fn filed(chat: &NormalizedChat, md: &str) -> Vec<FilingRow> {
 
 /// The document's own row where the document sits; every message inside
 /// it, and a reaction under its message. A reaction to a message the
-/// mirror does not hold sits inside the document as a message does.
+/// mirror does not hold sits under the node that stands for it, which
+/// sits inside the document as a message does.
 fn place_rows(rows: &mut [DatalibNode], doc: &NormalizedDoc, tree: &Tree) {
-    let reacted_to: std::collections::HashMap<&str, &str> = doc
+    if let Some(own) = rows.iter_mut().find(|r| r.uuid == doc.document_uuid) {
+        own.set_node(&tree.own);
+    }
+    place_item_rows(rows, doc, &tree.inside);
+}
+
+fn place_item_rows(rows: &mut [DatalibNode], doc: &NormalizedDoc, inside: &Lineage) {
+    let held = doc
         .items
         .iter()
-        .flat_map(|i| {
-            i.reactions
+        .map(|i| (i.message_uuid.as_str(), &i.reactions));
+    let absent = doc
+        .orphan_reactions
+        .iter()
+        .map(|g| (g.target_uuid.as_str(), &g.reactions));
+    let reacted_to: std::collections::HashMap<&str, &str> = held
+        .chain(absent)
+        .flat_map(|(target, reactions)| {
+            reactions
                 .iter()
-                .map(|r| (r.reaction_uuid.as_str(), i.message_uuid.as_str()))
+                .map(move |r| (r.reaction_uuid.as_str(), target))
         })
         .collect();
-    for row in rows {
-        if row.uuid == doc.document_uuid {
-            row.set_node(&tree.own);
-            continue;
-        }
+    for row in rows.iter_mut().filter(|r| !r.is_document) {
         row.parent_uuid = match reacted_to.get(row.uuid.as_str()) {
             Some(message) => Some(message.to_string()),
-            None => tree.inside.parent_uuid.clone(),
+            None => inside.parent_uuid.clone(),
         };
-        row.place_uuid = tree.inside.place_uuid.clone();
+        row.place_uuid = inside.place_uuid.clone();
     }
 }
 
 /// A reply edge from each item that answers another in this document. One
 /// whose target is not here keeps only what its body says.
 fn reply_edges(doc: &NormalizedDoc) -> Vec<EdgeRow> {
-    let md = &doc.document_uuid;
     let held: std::collections::HashSet<&str> =
         doc.items.iter().map(|i| i.message_uuid.as_str()).collect();
-    doc.items
-        .iter()
-        .filter_map(|item| {
-            let to = item.reply_to.as_deref().filter(|to| held.contains(to))?;
-            Some(EdgeRow {
-                kind: EdgeKind::ReplyTo.as_i64(),
-                edge_uuid: datalib_id::edge_id(md, Some(&item.message_uuid), md, Some(to), None),
-                src_document_uuid: md.clone(),
-                src_anchor_uuid: Some(item.message_uuid.clone()),
-                dst_document_uuid: md.clone(),
-                dst_anchor_uuid: Some(to.to_string()),
-                label: None,
-            })
-        })
+    let answers = |i: &&NormalizedChatItem| i.reply_to.as_deref().is_some_and(|t| held.contains(t));
+    let answering = doc.items.iter().filter(answers);
+    answering
+        .filter_map(|item| reply_edge(&doc.document_uuid, item))
         .collect()
+}
+
+fn reply_edge(md: &str, item: &NormalizedChatItem) -> Option<EdgeRow> {
+    let to = item.reply_to.as_deref()?;
+    Some(EdgeRow {
+        kind: EdgeKind::ReplyTo.as_i64(),
+        edge_uuid: datalib_id::edge_id(md, Some(&item.message_uuid), md, Some(to), None),
+        src_document_uuid: md.to_string(),
+        src_anchor_uuid: Some(item.message_uuid.clone()),
+        dst_document_uuid: md.to_string(),
+        dst_anchor_uuid: Some(to.to_string()),
+        label: None,
+    })
+}
+
+/// What a document's items add up to, for its own row.
+fn sum_of(profile: &RenderProfile, doc: &NormalizedDoc) -> DocumentSum {
+    // The earliest *real* stamp in it and the latest — a reaction counts, it
+    // is a change to the thread — so a document with no dated item at all
+    // has `None` rather than a 1970 stamp. Each on the clock its own
+    // message was written on; a reaction names none.
+    let dated = || {
+        doc.items
+            .iter()
+            .filter_map(|i| Some((i.date_ms?, i.date_offset_secs)))
+    };
+    let reacted = doc.items.iter().flat_map(|i| &i.reactions);
+    let reacted = reacted.filter_map(|r| Some((r.date_ms?, None)));
+    let stamp = |at: Option<(i64, Option<i32>)>| {
+        let (ms, offset) = at?;
+        record_stamp_from_unix_millis_at(Some(ms), offset, profile.stamp_precision)
+    };
+    // What was said: no system events, none of the asides — a tool call, a
+    // harness's injected preamble — no thinking, and no version of the
+    // conversation the account left; the page folds those away.
+    let said = doc
+        .items
+        .iter()
+        .filter(|i| i.is_message() && !blocks::all_folded(&i.text) && i.branch.is_empty());
+    let bodies = said.map(message_body).filter(|body| !body.is_empty());
+    DocumentSum {
+        first: stamp(dated().min_by_key(|(ms, _)| *ms)),
+        last: stamp(dated().chain(reacted).max_by_key(|(ms, _)| *ms)),
+        item_count: message_count(doc),
+        participants: participants(doc),
+        words: bodies.collect::<Vec<_>>().join("\n"),
+    }
 }
 
 fn build_datalib_nodes(
     profile: &RenderProfile,
     chat: &NormalizedChat,
     doc: &NormalizedDoc,
-    chat_title: &str,
     source_id: &str,
     problems: &mut Vec<ProblemRow>,
 ) -> Vec<DatalibNode> {
+    let sum = sum_of(profile, doc);
     let mut rows: Vec<DatalibNode> = Vec::with_capacity(1 + doc.items.len());
+    rows.extend(chat_row(profile, chat, doc, sum, source_id, problems));
+    let account = chat.upstream_account.as_deref();
+    rows.extend(item_rows(profile, account, doc, source_id, problems));
+    rows
+}
 
-    // The document row brackets the render unit: created at the earliest
-    // *real* stamp in it, modified at the latest — a reaction counts, it
-    // is a change to the thread. `min()`/`max()` over the items that
-    // have a stamp rather than the first and last items', because an
-    // undated item sorts to the front (`None < Some` in every provider's
-    // `sort_by_key`), and a render unit with no dated item at all — including
-    // the empty render unit `render_markdown` renders as "_(no messages)_" —
-    // then gets `None` rather than a 1970 stamp.
-    // Each on the clock its own message was written on; a reaction names none.
-    let dated = || {
-        doc.items
-            .iter()
-            .filter_map(|i| Some((i.date_ms?, i.date_offset_secs)))
-    };
-    let stamp = |at: Option<(i64, Option<i32>)>| {
-        let (ms, offset) = at?;
-        record_stamp_from_unix_millis_at(Some(ms), offset, profile.stamp_precision)
-    };
-    let first_ts = stamp(dated().min_by_key(|(ms, _)| *ms));
-    let last_ts = stamp(
-        dated()
-            .chain(
-                doc.items
-                    .iter()
-                    .flat_map(|i| i.reactions.iter().filter_map(|r| Some((r.date_ms?, None)))),
-            )
-            .max_by_key(|(ms, _)| *ms),
-    );
-    let name = Some(chat_name(chat));
+/// The document's own row, `sum` being what its items add up to. It names
+/// who the conversation is with as its people, and who took part as its
+/// terms.
+fn chat_row(
+    profile: &RenderProfile,
+    chat: &NormalizedChat,
+    doc: &NormalizedDoc,
+    sum: DocumentSum,
+    source_id: &str,
+    problems: &mut Vec<ProblemRow>,
+) -> Option<DatalibNode> {
     let (entity_kind, upstream_id) = upstream_of(profile, chat, doc);
-    let bodies: Vec<String> = doc.items.iter().map(message_body).collect();
-
-    rows.extend(
-        DatalibNode::builder()
-            .uuid(doc.document_uuid.clone())
-            .provider(profile.provider)
-            .kind(chat.kind.unwrap_or(profile.chat_kind))
-            .source_label(profile.source_label.clone())
-            .is_document(true)
-            .created_at(first_ts)
-            .modified_at(last_ts)
-            .size_bytes(Some(bodies.iter().map(|b| b.len() as i64).sum()))
-            .item_count(Some(message_count(doc)))
-            .author(chat.author.clone())
-            .name(name.clone())
-            // What was said: no system events, none of the asides — a
-            // tool call, a harness's injected preamble — no thinking, and no
-            // version of the conversation the account left; the page folds
-            // those away.
-            .words(
-                doc.items
-                    .iter()
-                    .zip(&bodies)
-                    .filter(|(i, _)| {
-                        !matches!(i.kind, ItemKind::System)
-                            && !i.is_aside
-                            && !blocks::all_folded(&i.text)
-                            && i.branch.is_empty()
-                    })
-                    .map(|(_, body)| body.as_str())
-                    .filter(|body| !body.is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-            .source_url(chat.source_url.clone())
-            .upstream_id(upstream_id)
-            .upstream_entity_kind(Some(entity_kind))
-            .upstream_account(chat.upstream_account.clone())
-            .document_uuid(Some(doc.document_uuid.clone()))
-            .build_or_record(
-                source_id,
-                &doc.document_uuid,
-                profile.render_version,
-                problems,
-            ),
+    let mut row = DatalibNode::builder()
+        .uuid(doc.document_uuid.clone())
+        .provider(profile.provider)
+        .kind(chat.kind.unwrap_or(profile.chat_kind))
+        .source_label(profile.source_label.clone())
+        .is_document(true)
+        .created_at(sum.first)
+        .modified_at(sum.last)
+        .item_count(Some(sum.item_count))
+        .author(chat.author.clone())
+        .name(Some(chat_name(chat)))
+        .words(sum.words)
+        .source_url(chat.source_url.clone())
+        .upstream_id(upstream_id)
+        .upstream_entity_kind(Some(entity_kind))
+        .upstream_account(chat.upstream_account.clone())
+        .document_uuid(Some(doc.document_uuid.clone()))
+        .build_or_record(source_id, &doc.document_uuid, problems)?;
+    let took_part = sum.participants.into_iter();
+    row.set_supplied_terms(took_part.map(|p| SearchTerm::new(SearchTermKind::Participant, p)));
+    let members = chat.named_after.iter().filter_map(|p| {
+        RowPerson::new(
+            PersonRole::Subject,
+            handle_text(p.handle.as_ref()),
+            shown_name(p.handle.as_ref(), &p.shown),
+        )
+    });
+    let orphan_reactors = doc.orphan_reactions.iter().flat_map(|o| &o.reactions);
+    let account = datalib_etl_render::grid_index::account_people(&chat.account_handles);
+    row.set_people(
+        members
+            .chain(orphan_reactors.filter_map(reactor_person))
+            .chain(account),
     );
+    Some(row)
+}
 
-    let _ = chat_title; // reserved for future per-message title context
-
-    for (idx, (item, text)) in doc.items.iter().zip(bodies).enumerate() {
+/// A row for each item and each reaction to one. An item's names who it was
+/// addressed to and who it mentions, with the name it showed beside each,
+/// as its people, and where it is filed as its terms.
+fn item_rows(
+    profile: &RenderProfile,
+    // A chat belongs to exactly one workspace or account, and every row
+    // inside it was minted under that same one.
+    account: Option<&str>,
+    doc: &NormalizedDoc,
+    source_id: &str,
+    problems: &mut Vec<ProblemRow>,
+) -> Vec<DatalibNode> {
+    let mut rows: Vec<DatalibNode> = Vec::new();
+    for item in &doc.items {
         // What the provider could not do with the item while
         // normalizing it: a document-scoped row per problem, keyed to
         // the item, swept with the document like the builder's own.
@@ -1101,114 +1285,70 @@ fn build_datalib_nodes(
                 Stage::Parse,
                 Scope::Markdown(&doc.document_uuid),
                 Some(&item.message_uuid),
-                Outcome::Nulled,
+                Severity::Warning,
                 p.clone(),
-                Some(profile.render_version),
             )
         }));
-        rows.extend(
-            DatalibNode::builder()
-                .uuid(item.message_uuid.clone())
-                .provider(profile.provider)
-                // Per-item role override (ChatGPT/Claude) or the profile default.
-                .kind(item.kind_label.unwrap_or(profile.message_kind))
-                .source_label(profile.source_label.clone())
-                .upstream_id(item.source_ref.as_ref().map(|r| r.native_id.clone()))
-                .upstream_entity_kind(item.source_ref.as_ref().map(|r| r.entity_kind.clone()))
-                // Items inherit the chat's account: a chat belongs to
-                // exactly one workspace/account, and every row inside
-                // it was minted under that same one.
-                .upstream_account(chat.upstream_account.clone())
-                .created_at(record_stamp_from_unix_millis_at(
-                    item.date_ms,
-                    item.date_offset_secs,
-                    profile.stamp_precision,
-                ))
-                .size_bytes(Some(text.len() as i64))
-                .item_count(item.is_message().then_some(1))
-                .author(row_author(&item.author_display, item.author_kind))
-                .author_handle(item.author_handle.as_ref().map(|h| h.as_str().to_string()))
-                .message_index(Some(idx as i64))
-                .geo(item.place.as_ref().map(|p| (p.lat, p.lon)))
-                .words(text)
-                // Per-message linkout wins; fall back to an attachment's URL.
-                .source_url(
-                    item.source_url
-                        .clone()
-                        .or_else(|| item.attachments.iter().find_map(|a| a.source_url.clone())),
-                )
-                .document_uuid(Some(doc.document_uuid.clone()))
-                .build_or_record(
-                    source_id,
-                    &doc.document_uuid,
-                    profile.render_version,
-                    problems,
-                ),
-        );
+        let row = DatalibNode::builder()
+            .uuid(item.message_uuid.clone())
+            .provider(profile.provider)
+            // Per-item role override (ChatGPT/Claude) or the profile default.
+            .kind(item.kind_label.unwrap_or(profile.message_kind))
+            .source_label(profile.source_label.clone())
+            .upstream_id(item.source_ref.as_ref().map(|r| r.native_id.clone()))
+            .upstream_entity_kind(item.source_ref.as_ref().map(|r| r.entity_kind.clone()))
+            .upstream_account(account.map(String::from))
+            .created_at(record_stamp_from_unix_millis_at(
+                item.date_ms,
+                item.date_offset_secs,
+                profile.stamp_precision,
+            ))
+            .item_count(item.is_message().then_some(1))
+            .author(row_author(&item.author_display, item.author_kind))
+            .author_handle(item.author_handle.as_ref().map(|h| h.as_str().to_string()))
+            .geo(item.place.as_ref().map(|p| (p.lat, p.lon)))
+            .words(message_body(item))
+            // Per-message linkout wins; fall back to an attachment's URL.
+            .source_url(
+                item.source_url
+                    .clone()
+                    .or_else(|| item.attachments.iter().find_map(|a| a.source_url.clone())),
+            )
+            .document_uuid(Some(doc.document_uuid.clone()))
+            .build_or_record(source_id, &doc.document_uuid, problems);
+        rows.extend(row.map(|mut row| {
+            let labels = item.labels.iter().map(|l| l.trim());
+            let labels = labels.filter(|l| !l.is_empty());
+            let id = item.message_id_header.as_deref();
+            row.set_supplied_terms(
+                labels
+                    .map(|l| SearchTerm::new(SearchTermKind::Label, l))
+                    .chain(id.map(|id| SearchTerm::new(SearchTermKind::MessageId, id))),
+            );
+            row.set_people(message_people(item));
+            row
+        }));
         for r in &item.reactions {
-            rows.extend(reaction_row(profile, chat, doc, r, source_id, problems));
+            rows.extend(reaction_row(profile, account, doc, r, source_id, problems));
         }
     }
     for group in &doc.orphan_reactions {
+        rows.extend(
+            DatalibNode::builder()
+                .uuid(group.target_uuid.clone())
+                .provider(profile.provider)
+                .kind(datalib_etl_render::kinds::PART)
+                .name(Some("A message not in this mirror".to_string()))
+                .source_label(profile.source_label.clone())
+                .words(group.target_native_id.clone())
+                .document_uuid(Some(doc.document_uuid.clone()))
+                .build_or_record(source_id, &doc.document_uuid, problems),
+        );
         for r in &group.reactions {
-            rows.extend(reaction_row(profile, chat, doc, r, source_id, problems));
+            rows.extend(reaction_row(profile, account, doc, r, source_id, problems));
         }
     }
     rows
-}
-
-/// Who each message was addressed to and who it mentions, with the name
-/// it showed beside each, as its row's `people`, and where it is filed as
-/// its search terms. The document's own row names who the conversation is
-/// with as its people, and who took part as its terms.
-fn put_people_and_terms(chat: &NormalizedChat, doc: &NormalizedDoc, rows: &mut [DatalibNode]) {
-    let participants = {
-        let kept: std::collections::HashSet<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
-        participants(doc, &kept)
-    };
-    let items: std::collections::HashMap<&str, &NormalizedChatItem> = doc
-        .items
-        .iter()
-        .map(|i| (i.message_uuid.as_str(), i))
-        .collect();
-    for row in rows.iter_mut() {
-        if row.uuid == doc.document_uuid {
-            row.set_supplied_terms(
-                participants
-                    .iter()
-                    .map(|value| SearchTerm::new(SearchTermKind::Participant, value.clone())),
-            );
-            let members = chat.named_after.iter().filter_map(|p| {
-                RowPerson::new(
-                    PersonRole::Subject,
-                    handle_text(p.handle.as_ref()),
-                    shown_name(p.handle.as_ref(), &p.shown),
-                )
-            });
-            let orphan_reactors = doc
-                .orphan_reactions
-                .iter()
-                .flat_map(|o| &o.reactions)
-                .filter_map(reactor_person);
-            row.set_people(members.chain(orphan_reactors).chain(
-                datalib_etl_render::grid_index::account_people(&chat.account_handles),
-            ));
-        } else if let Some(item) = items.get(row.uuid.as_str()) {
-            row.set_supplied_terms(
-                item.labels
-                    .iter()
-                    .map(|l| l.trim())
-                    .filter(|l| !l.is_empty())
-                    .map(|l| SearchTerm::new(SearchTermKind::Label, l))
-                    .chain(
-                        item.message_id_header
-                            .as_deref()
-                            .map(|id| SearchTerm::new(SearchTermKind::MessageId, id)),
-                    ),
-            );
-            row.set_people(message_people(item));
-        }
-    }
 }
 
 fn message_people(item: &NormalizedChatItem) -> impl Iterator<Item = RowPerson> + '_ {
@@ -1263,12 +1403,12 @@ fn person_term(handle: Option<&datalib_handle::Handle>, shown: &str) -> Option<S
 /// Everyone who took part in a document's kept messages — who wrote
 /// each, who it was addressed to, who it mentions, who reacted — by
 /// handle, else by the name shown: the document row's `participant`
-/// terms. In first-seen order, each once. A tool call or a system note
-/// is not a message, and a stand-in label names nobody.
-fn participants(doc: &NormalizedDoc, kept: &std::collections::HashSet<&str>) -> Vec<String> {
+/// terms. A tool call or a system note is not a message, and a stand-in
+/// label names nobody.
+fn participants(doc: &NormalizedDoc) -> BTreeSet<String> {
     let person = |handle: Option<&datalib_handle::Handle>, shown: &str, kind: AuthorKind| match kind
     {
-        AuthorKind::Named => person_term(handle, shown),
+        AuthorKind::Named | AuthorKind::ByHandle => person_term(handle, shown),
         // `me:self` is in every conversation the account wrote in, so it
         // tells none apart; a handle the source has for the account does.
         AuthorKind::Account | AuthorKind::Unknown | AuthorKind::NoAuthor => person_term(
@@ -1276,12 +1416,8 @@ fn participants(doc: &NormalizedDoc, kept: &std::collections::HashSet<&str>) -> 
             "",
         ),
     };
-    let mut out: Vec<String> = Vec::new();
-    for item in doc
-        .items
-        .iter()
-        .filter(|i| i.is_message() && kept.contains(i.message_uuid.as_str()))
-    {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    for item in doc.items.iter().filter(|i| i.is_message()) {
         let author = person(
             item.author_handle.as_ref(),
             &item.author_display,
@@ -1306,16 +1442,8 @@ fn participants(doc: &NormalizedDoc, kept: &std::collections::HashSet<&str>) -> 
                 r.reactor_kind,
             )
         });
-        for value in author
-            .into_iter()
-            .chain(recipients)
-            .chain(mentions)
-            .chain(reactors)
-        {
-            if !out.contains(&value) {
-                out.push(value);
-            }
-        }
+        out.extend(author);
+        out.extend(recipients.chain(mentions).chain(reactors));
     }
     out
 }
@@ -1323,7 +1451,7 @@ fn participants(doc: &NormalizedDoc, kept: &std::collections::HashSet<&str>) -> 
 #[allow(clippy::too_many_arguments)]
 fn reaction_row(
     profile: &RenderProfile,
-    chat: &NormalizedChat,
+    account: Option<&str>,
     doc: &NormalizedDoc,
     r: &crate::types::NormalizedReaction,
     source_id: &str,
@@ -1336,7 +1464,7 @@ fn reaction_row(
         .source_label(profile.source_label.clone())
         .upstream_id(r.source_ref.as_ref().map(|s| s.native_id.clone()))
         .upstream_entity_kind(r.source_ref.as_ref().map(|s| s.entity_kind.clone()))
-        .upstream_account(chat.upstream_account.clone())
+        .upstream_account(account.map(String::from))
         // A reaction names no clock of its own.
         .created_at(record_stamp_from_unix_millis_at(
             r.date_ms,
@@ -1348,12 +1476,7 @@ fn reaction_row(
         .item_count((r.reactor_kind == AuthorKind::NoAuthor).then_some(i64::from(r.count)))
         .words(r.emoji.clone())
         .document_uuid(Some(doc.document_uuid.clone()))
-        .build_or_record(
-            source_id,
-            &doc.document_uuid,
-            profile.render_version,
-            problems,
-        )
+        .build_or_record(source_id, &doc.document_uuid, problems)
 }
 
 /// A row's `author`: the label shown, unless it names no one. An empty
@@ -1361,7 +1484,9 @@ fn reaction_row(
 fn row_author(shown: &str, kind: AuthorKind) -> Option<String> {
     match kind {
         AuthorKind::NoAuthor => None,
-        AuthorKind::Named | AuthorKind::Account | AuthorKind::Unknown => non_empty(shown),
+        AuthorKind::Named | AuthorKind::ByHandle | AuthorKind::Account | AuthorKind::Unknown => {
+            non_empty(shown)
+        }
     }
 }
 
@@ -1370,7 +1495,9 @@ fn row_author(shown: &str, kind: AuthorKind) -> Option<String> {
 fn no_author_label(shown: &str, kind: AuthorKind) -> Option<String> {
     match kind {
         AuthorKind::NoAuthor => non_empty(shown),
-        AuthorKind::Named | AuthorKind::Account | AuthorKind::Unknown => None,
+        AuthorKind::Named | AuthorKind::ByHandle | AuthorKind::Account | AuthorKind::Unknown => {
+            None
+        }
     }
 }
 
@@ -1378,9 +1505,6 @@ fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-/// The message-level row's `text`, and the bytes its `size_bytes` counts:
-/// the body alone, never an attachment's bytes, so the number means one
-/// thing on every provider whether or not it knows its attachments' sizes.
 fn message_count(doc: &NormalizedDoc) -> i64 {
     doc.items.iter().filter(|i| i.is_message()).count() as i64
 }
@@ -1435,13 +1559,12 @@ fn human_bytes(n: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::problems::{Outcome, Reason, ScopeKind, Severity, Stage};
+    use datalib_schema::problems::{Reason, ScopeKind, Severity};
 
     /// `(row uuid, kind, value)` for every term the render puts on `chat`'s
     /// rows, in row order and each row's terms sorted.
     fn row_terms_of(chat: &NormalizedChat) -> Vec<(String, SearchTermKind, String)> {
-        let mut rows = rows_of(&test_profile(), chat);
-        put_people_and_terms(chat, &chat.render_units[0], &mut rows);
+        let rows = rows_of(&test_profile(), chat);
         rows.iter()
             .flat_map(|r| {
                 let people: Vec<SearchTerm> = r
@@ -1471,14 +1594,13 @@ mod tests {
             profile,
             chat,
             &chat.render_units[0],
-            "Test",
             "test_source",
             &mut problems,
         );
         assert!(problems.is_empty(), "unexpected drops: {problems:?}");
         rows
     }
-    use crate::types::{NormalizedAttachment, NormalizedReaction, OrphanReactions};
+    use crate::types::{NormalizedAttachment, NormalizedReaction};
     use datalib_etl_render::layout::{joined, lay_out, Heading, Node};
     use datalib_etl_render::section::Kept;
 
@@ -1577,6 +1699,49 @@ mod tests {
     fn whole(mut chat: NormalizedChat) -> NormalizedChat {
         chat.render_units[0].document_uuid = chat.chat_uuid.clone();
         chat
+    }
+
+    /// Reactions to a message the mirror does not hold sit under a node
+    /// that stands for it, whose body lists them; every piece of the
+    /// chat is one node's body.
+    #[test]
+    fn reactions_to_an_absent_message_sit_under_its_node() {
+        let mut chat = whole(mk_chat());
+        let absent = "66666666-6666-6666-6666-666666666666";
+        let reaction = "55555555-5555-5555-5555-555555555555";
+        chat.render_units[0].orphan_reactions = vec![OrphanReactions {
+            target_uuid: absent.to_string(),
+            target_native_id: "gone-upstream".to_string(),
+            reactions: vec![NormalizedReaction {
+                count: 1,
+                reaction_uuid: reaction.to_string(),
+                reactor_handle: None,
+                reactor_kind: AuthorKind::Named,
+                reactor_display: "Will Riker".to_string(),
+                emoji: "\u{1fae1}".to_string(),
+                image: None,
+                date_ms: Some(12442118410000),
+                source_ref: None,
+            }],
+        }];
+        let doc = &chat.render_units[0];
+        let tree = tree_of(&test_profile(), &chat, doc, "src");
+        let mut rows = rows_of(&test_profile(), &chat);
+        place_rows(&mut rows, doc, &tree);
+        let parent = |uuid: &str| {
+            rows.iter()
+                .find(|r| r.uuid == uuid)
+                .unwrap_or_else(|| panic!("no row {uuid}"))
+                .parent_uuid
+                .clone()
+        };
+        assert_eq!(parent(reaction).as_deref(), Some(absent));
+        assert_eq!(parent(absent), tree.inside.parent_uuid);
+        let sections = render_markdown(&test_profile(), doc);
+        let nodes: Vec<&str> = rows.iter().map(|r| r.uuid.as_str()).collect();
+        let strays =
+            datalib_etl_render::section::not_node_bodies(&doc.document_uuid, &sections, &nodes);
+        assert!(strays.is_empty(), "{strays:?}");
     }
 
     /// A chat with nothing above it is its own place; its messages sit in
@@ -1918,8 +2083,7 @@ mod tests {
         );
         // The row keeps each recipient with the name the message showed,
         // one without a handle too, though it gives no term.
-        let mut rows = rows_of(&test_profile(), &chat);
-        put_people_and_terms(&chat, &chat.render_units[0], &mut rows);
+        let rows = rows_of(&test_profile(), &chat);
         let shown: Vec<(PersonRole, Option<String>, Option<String>)> = rows
             .iter()
             .find(|r| r.uuid == message)
@@ -2077,8 +2241,7 @@ mod tests {
             datalib_handle::Handle::me(),
             datalib_handle::Handle::email("picard@enterprise.org").unwrap(),
         ];
-        let mut rows = rows_of(&test_profile(), &chat);
-        put_people_and_terms(&chat, &chat.render_units[0], &mut rows);
+        let rows = rows_of(&test_profile(), &chat);
         let lines = |uuid: &str| -> Vec<(PersonRole, Option<String>, Option<String>)> {
             rows.iter()
                 .find(|r| r.uuid == uuid)
@@ -2124,7 +2287,6 @@ mod tests {
             &profile,
             &chat,
             &chat.render_units[0],
-            "Test",
             "test_source",
             &mut problems,
         );
@@ -2146,16 +2308,13 @@ mod tests {
 
         assert_eq!(problems.len(), 1, "exactly one problem: {problems:?}");
         let p = &problems[0];
-        assert_eq!(p.outcome, Outcome::Dropped);
         assert_eq!(p.severity, Severity::Error);
-        assert_eq!(p.stage, Stage::DatalibNode);
         assert_eq!(p.source_id, "test_source");
         assert_eq!(
             p.scope_key, chat.render_units[0].document_uuid,
             "swept with the document it belongs to"
         );
         assert_eq!(p.scope_kind, ScopeKind::Markdown);
-        assert_eq!(p.render_version, Some(i64::from(profile.render_version)));
         // A row with no uuid names no item; its id comes from the scope
         // and the field, so the same bad record does not accumulate a
         // new row every run.
@@ -2168,7 +2327,7 @@ mod tests {
     }
 
     /// A problem the provider found while normalizing an item — a
-    /// stamp that would not parse — reaches the store as a parse-stage
+    /// stamp that would not parse — reaches the store as a
     /// row on the document, keyed to the item, beside the builder's
     /// own rows.
     #[test]
@@ -2190,13 +2349,11 @@ mod tests {
             &profile,
             &chat,
             &chat.render_units[0],
-            "Test",
             "test_source",
             &mut problems,
         );
         assert_eq!(problems.len(), 1, "{problems:?}");
         let p = &problems[0];
-        assert_eq!(p.stage, Stage::Parse);
         assert_eq!(p.severity, Severity::Warning);
         assert_eq!(p.reason, Reason::CoercionFailed);
         assert_eq!(p.field.as_deref(), Some("created_at"));
@@ -2232,7 +2389,6 @@ mod tests {
             &profile,
             &chat,
             &chat.render_units[0],
-            "Test",
             "test_source",
             &mut a,
         );
@@ -2240,19 +2396,17 @@ mod tests {
             &profile,
             &chat,
             &chat.render_units[0],
-            "Test",
             "test_source",
             &mut b,
         );
         assert_eq!(a[0].problem_uuid, b[0].problem_uuid);
     }
 
-    /// A message weighs its body in bytes, the document weighs the sum
-    /// of its items and counts only what was said — a system note and a
-    /// tool call are in the transcript but are not messages — and a
-    /// reaction is neither.
+    /// A document counts only what was said: a system note and a tool call
+    /// are in the transcript but are not messages, and a reaction is
+    /// neither.
     #[test]
-    fn document_size_is_every_item_and_its_count_is_the_messages() {
+    fn a_documents_count_is_its_messages() {
         let profile = test_profile();
         let mut chat = mk_chat();
         chat.render_units[0].items.push(NormalizedChatItem {
@@ -2291,24 +2445,16 @@ mod tests {
         let by_kind = |k: &str| rows.iter().filter(|r| r.kind == k).collect::<Vec<_>>();
         let messages = by_kind(profile.message_kind.label());
         assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0].size_bytes, Some("Make it so.".len() as i64));
-        // Bytes, not characters: the vulcan salute is four of them.
-        assert_eq!(messages[1].size_bytes, Some("Worf joined 🖖".len() as i64));
-        assert_eq!(messages[1].size_bytes, Some(16));
         let counts: Vec<_> = messages.iter().map(|m| m.item_count).collect();
         assert_eq!(counts, [Some(1), None], "a system note is not a message");
         let tool = &by_kind("Tool Call")[0];
         assert_eq!(tool.item_count, None, "nor is a tool call");
 
         let doc = &by_kind(profile.chat_kind.label())[0];
-        assert_eq!(
-            doc.size_bytes,
-            Some(11 + 16 + "tricorder scan".len() as i64)
-        );
         assert_eq!(doc.item_count, Some(1));
 
         let reaction = &by_kind(profile.reaction_kind.label())[0];
-        assert_eq!((reaction.size_bytes, reaction.item_count), (None, None));
+        assert_eq!(reaction.item_count, None);
     }
 
     /// Bumping the shared layout must re-render every chat provider
@@ -2516,8 +2662,7 @@ mod tests {
         let rows = rows_of(&profile, &chat);
         assert!(
             rows.iter()
-                .any(|r| r.body_hash_blake3
-                    == datalib_schema::datalib_nodes::body_hash_blake3(&typed)),
+                .any(|r| r.preview == datalib_schema::datalib_nodes::preview(&typed)),
             "the grid's text is the text as typed"
         );
     }
@@ -2577,11 +2722,40 @@ mod tests {
             "{md}"
         );
         assert!(
-            docs[0].rows.iter().any(|r| r.body_hash_blake3
-                == datalib_schema::datalib_nodes::body_hash_blake3(
+            docs[0].rows.iter().any(|r| r.preview
+                == datalib_schema::datalib_nodes::preview(
                     &datalib_etl_render::words::of_markdown(typed).text
                 )),
             "the grid's words are the words of the text as typed"
+        );
+    }
+
+    /// A system line built as one paragraph keeps what is in it: a call's
+    /// line names who it was with by their chip.
+    #[test]
+    fn a_system_line_keeps_the_chip_in_it() {
+        let mut chat = mk_chat();
+        let item = &mut chat.render_units[0].items[0];
+        item.kind = ItemKind::System;
+        item.system_note = None;
+        item.text = vec![Block::Para(vec![
+            blocks::text("Missed call — "),
+            blocks::chip(
+                "Worf",
+                &datalib_handle::Handle::tel("+12025550102").unwrap(),
+            ),
+        ])];
+        let md = page(
+            &test_profile(),
+            &chat,
+            &chat.render_units[0],
+            "Test · Bridge Crew",
+        );
+        assert!(
+            md.contains(
+                "— system: Missed call — [Worf](tel:+12025550102 \"Worf (+12025550102)\")</small>*"
+            ),
+            "{md}"
         );
     }
 
@@ -2595,6 +2769,7 @@ mod tests {
         chat.render_units[0].items[0].kind = ItemKind::System;
         chat.render_units[0].items[0].system_note = Some("Worf joined".to_string());
         chat.render_units[0].orphan_reactions = vec![OrphanReactions {
+            target_uuid: "66666666-6666-6666-6666-666666666666".to_string(),
             target_native_id: "gone-upstream".to_string(),
             reactions: vec![NormalizedReaction {
                 count: 1,
@@ -2920,6 +3095,62 @@ mod tests {
             ["aside-1", "aside-2"]
         );
         assert_eq!(boxed(last), spoken.message_uuid);
+    }
+
+    /// A message that arrives late, between two that are held, keeps
+    /// every other piece's key and every other message's row, so the store
+    /// rewrites only its own and the chat's.
+    #[test]
+    fn a_message_put_mid_chat_changes_no_other_message() {
+        let chat = mk_chat();
+        let first = chat.render_units[0].items[0].clone();
+        let at = |uuid: &str, minutes: Option<i64>| NormalizedChatItem {
+            message_uuid: uuid.to_string(),
+            date_ms: minutes.map(|m| first.date_ms.unwrap() + m * 60_000),
+            reactions: Vec::new(),
+            ..first.clone()
+        };
+        let rendered = |items: Vec<NormalizedChatItem>| {
+            let mut chat = chat.clone();
+            chat.render_units[0].items = items;
+            let keys: Vec<_> = render_markdown(&test_profile(), &chat.render_units[0])
+                .into_iter()
+                .map(|s| (s.uuid.unwrap(), s.order_key.unwrap()))
+                .collect();
+            let doc = chat.render_units[0].document_uuid.clone();
+            let rows: Vec<_> = rows_of(&test_profile(), &chat)
+                .into_iter()
+                .filter(|r| r.uuid != doc)
+                .collect();
+            (keys, rows)
+        };
+        let held = vec![
+            at("undated", None),
+            at("a", Some(0)),
+            at("b", Some(0)),
+            at("c", Some(10)),
+            at("d", Some(20)),
+        ];
+        let (keys_before, rows_before) = rendered(held.clone());
+        let mut late = held;
+        late.insert(3, at("late", Some(5)));
+        let (keys_after, rows_after) = rendered(late);
+        assert!(
+            keys_after.windows(2).all(|w| w[0].1 < w[1].1),
+            "{keys_after:?}"
+        );
+        let moved: Vec<_> = keys_after
+            .iter()
+            .filter(|k| !keys_before.contains(k))
+            .map(|(uuid, _)| uuid.as_str())
+            .collect();
+        assert_eq!(moved, ["late"]);
+        let changed: Vec<_> = rows_after
+            .iter()
+            .filter(|r| !rows_before.contains(r))
+            .map(|r| r.uuid.as_str())
+            .collect();
+        assert_eq!(changed, ["late"]);
     }
 
     #[test]
@@ -3794,7 +4025,7 @@ mod tests {
         chat.display = "a\n---\nb".into();
         chat.external_id = Some("e\nname: forged".into());
         let doc = &chat.render_units[0];
-        let front = front(&test_profile(), &chat, doc).draw()
+        let front = front(&test_profile(), &chat, doc, message_count(doc)).draw()
             + &page(&test_profile(), &chat, doc, "t\n---");
         let lines: Vec<&str> = front.lines().collect();
         let close = lines[1..].iter().position(|l| *l == "---").expect("closes") + 1;

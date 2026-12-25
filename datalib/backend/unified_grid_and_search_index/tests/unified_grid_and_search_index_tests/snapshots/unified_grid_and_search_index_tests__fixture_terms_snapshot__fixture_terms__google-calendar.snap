@@ -27,3 +27,7 @@ expression: source.render()
   from: email:picard@enterprise.starfleet
   title: Senior staff briefing: the Risa survey
   author: picard@enterprise.starfleet
+  participant: email:data@enterprise.starfleet
+  participant: email:laforge@enterprise.starfleet
+  participant: email:picard@enterprise.starfleet
+  participant: email:riker@enterprise.starfleet

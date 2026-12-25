@@ -98,7 +98,8 @@ under a different path and HOME than it was built with, with zero
 downloads. CI follows none of these tags, because a push to `main`
 runs in this image holding the release org's write key: `test.yml` and
 `cargo-update.yml` name it by digest, and `pin_release.py` moves them
-to each release's image in the PR it prepares
+to each release's image, or to a `sha-` build when the release's own
+failed, in the PR it prepares
 (`release_steps.md` §"Pinning what people get by default"). To move CI
 between releases, write the digest of a `sha-` tag into both. The
 image build is a workflow of its own, not a job of `release.yml`, so
@@ -123,7 +124,9 @@ assemble the assets are scripts under `scripts/release/`, run by
 `bazel test //...` before any tag runs them, and no job that builds
 holds a write token or the signing key: `release_steps.md`.
 
-The other workflows: **`reader-wheels.yml`** builds the
+The other workflows: **`pages.yml`** builds the landing page in
+`site/` on a PR that could break it, and on `main` publishes it to GitHub
+Pages ([`site/README.md`](../../site/README.md)); **`reader-wheels.yml`** builds the
 `imbue-datalib-reader` wheels and, on a tag, publishes them to PyPI
 (`release_steps.md` §"The reader wheels"); **`cuda.yml`** builds what
 CUDA adds to a release, on a PR that could change it

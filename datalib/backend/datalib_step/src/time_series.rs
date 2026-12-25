@@ -8,7 +8,6 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::{self, StoreKind};
 use datalib_etl_time_series::{index, store, Summary};
-use datalib_schema::problems::{metric_label, Severity, METRIC};
 use datalib_time_series_schema::{TimeSeries, Unreadable};
 
 use crate::events::{Emitter, OutputClaim};
@@ -64,13 +63,9 @@ pub async fn run_render(
     let raw = data_root.join(env.raw_store_rel()?);
     let (wanted, unreadable) = read(source_type, &raw, &env.group)?;
     // A file that could not be read costs its own time series and
-    // nothing else; it is a warning row in this step's own store, where
-    // the Manage row counts it (`datalib_step_problems::of_step`).
+    // nothing else; it is a warning row in this step's own store, which
+    // the index files a node for (`datalib_step_problems::of_step`).
     let problems = datalib_etl_time_series::unreadable_problems(&env.group, &unreadable);
-    let progress = emitter.progress();
-    for (severity, n) in [(Severity::Error, 0), (Severity::Warning, problems.len())] {
-        progress.metric(METRIC, &[metric_label(severity)], n as i64);
-    }
     let db = datalib_etl::layout::render_time_series_db(data_root, &env.group);
     let pool = store::open(&db, StoreKind::TimeSeries).await?;
     let written = async {
@@ -340,20 +335,19 @@ mod tests {
             .unwrap();
         let read = datalib_step_problems::of_step(root, "riker/render_time_series").await;
         assert!(read.unread.is_empty(), "{:?}", read.unread);
-        let rows: Vec<(&str, &str, &str, &str)> = read
+        let rows: Vec<(&str, &str, &str)> = read
             .rows
             .iter()
             .map(|kept| &kept.row)
             .map(|r| {
                 (
                     r.source_id.as_str(),
-                    r.stage.as_str(),
                     r.severity.as_str(),
                     r.scope_key.as_str(),
                 )
             })
             .collect();
-        assert_eq!(rows, [("riker", "time_series", "warning", "17010414002")]);
+        assert_eq!(rows, [("riker", "warning", "17010414002")]);
 
         crate::unified_grid_and_search_index::run(
             root,
@@ -376,7 +370,7 @@ mod tests {
             datalib_step_problems::of_step(root, &crate::unified_grid_and_search_index::out_rel())
                 .await;
         assert!(index.rows.is_empty(), "the index took {:?}", index.rows);
-        let pool = datalib_pin::open_reader(&datalib_core::layout::grid_index_db(root))
+        let pool = datalib_pin::open_reader_on_main(&datalib_core::layout::grid_index_db(root))
             .await
             .unwrap();
         let copied: Vec<(String, String)> = datalib_sql::test_sql!(

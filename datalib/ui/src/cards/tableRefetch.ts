@@ -6,8 +6,7 @@ import { changed, type RootEvent } from "@/live";
 
 export function refetchesOn(url: string, e: RootEvent): boolean {
   const path = url.split("?")[0];
-  // The document-index applet serves from the index: the grid's rows,
-  // the `problems` table.
+  // The search reads the index.
   if (path.startsWith("/applet/unified_grid_and_search_index/")) return e.kind === "index_changed";
   if (path === "/api/manage/rows") return changed(e, "manage.rows");
   // No frame names the rest (the remote-media allow rows); any frame is a

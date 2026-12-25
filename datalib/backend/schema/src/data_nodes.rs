@@ -35,7 +35,7 @@ pub const UNDER_INDEXES: &[&str] = &[
      ON datalib_nodes (name, search_key, uuid) \
      WHERE (document_uuid IS NULL OR document_uuid = uuid)",
     "CREATE INDEX IF NOT EXISTS nodes_by_parent \
-     ON datalib_nodes (parent_uuid, touched_at_utc, is_document, uuid, source_id)",
+     ON datalib_nodes (parent_uuid, touched_at_utc, is_document, uuid, source_id, kind)",
 ];
 
 /// Each node beside every row not inside a document that is under it, at
@@ -61,21 +61,23 @@ pub const DESCENDANTS_BY_NODE: &str = "CREATE INDEX IF NOT EXISTS node_descendan
 /// top). `items` is the `own` of every node it is an ancestor of, itself
 /// included: the rows `under:` the node finds, but for a row inside a
 /// document filed apart from its document, which no source writes. The
-/// Library's tree shows `items` less the node's own row.
+/// Library's tree shows `items` less the node's own row. `own_bytes` and
+/// `bytes` are the same sums of the rows' `size_bytes`.
 pub const COUNTS_DDL: &str = "CREATE TABLE IF NOT EXISTS node_counts (\
-     node_uuid TEXT NOT NULL PRIMARY KEY, own INTEGER NOT NULL, items INTEGER NOT NULL) \
+     node_uuid TEXT NOT NULL PRIMARY KEY, own INTEGER NOT NULL, items INTEGER NOT NULL, \
+     own_bytes INTEGER NOT NULL, bytes INTEGER NOT NULL) \
      WITHOUT ROWID";
 
 /// What `at:<node>` reads a place's rows off, newest first and from the
 /// index alone, as the indexes of the search's own keys are. In the grid
 /// index alone.
 pub const PLACE_INDEX: &str = "CREATE INDEX IF NOT EXISTS nodes_by_place \
-     ON datalib_nodes (place_uuid, touched_at_utc, is_document, uuid, source_id)";
+     ON datalib_nodes (place_uuid, touched_at_utc, is_document, uuid, source_id, kind)";
 
 /// What `at:` reads a document's rows off, and the rows of every document
 /// filed under a label, in the same way. In the grid index alone.
 pub const IN_DOCUMENT_INDEX: &str = "CREATE INDEX IF NOT EXISTS nodes_in_document \
-     ON datalib_nodes (document_uuid, touched_at_utc, is_document, uuid, source_id)";
+     ON datalib_nodes (document_uuid, touched_at_utc, is_document, uuid, source_id, kind)";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DataNodeRow {

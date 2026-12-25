@@ -7,7 +7,7 @@
 // grouped column, with the grouping's sort and a way to drop it.
 
 import { test, expect, type Page } from "@playwright/test";
-import { GRID, groupByDragging, SEARCH_ROWS, type GridApi } from "./grid-helpers";
+import { GRID, groupByDragging, SEARCH_ROWS } from "./grid-helpers";
 
 /// Our placeholder, in the grid's own drop zone.
 const placeholder = (page: Page) => page.locator(".grid-box .slick-draggable-dropzone-placeholder");
@@ -40,11 +40,7 @@ test("once grouped, the bar holds a chip for the column and the rows fold under 
   await expect(placeholder(page)).toBeHidden();
 
   // …and the rows sit under group rows that say what they share and
-  // how many there are. From the top: the grid lands at its end, where
-  // the group row the last rows sit under is above the viewport.
-  await page.evaluate(() =>
-    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.scrollToRow(0),
-  );
+  // how many there are.
   const group = page.locator(".grid-box .slick-group").first();
   await expect(group).toBeVisible();
   await expect(group).toContainText(/Source: .+ \(\d+\)/);

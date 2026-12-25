@@ -293,8 +293,11 @@ gets one stores what it read and deletes every email no file holds,
 every name-keyed label no message carries (when no label filter is
 set), and everything filed under an account other than the configured
 one: its emails, threads and name-keyed labels, then its row. That is
-how a changed `account_id` (configured, or made from the input's name)
-moves the mail. A changed `only_extract_labels` changes the stamp, so
+how a changed `account_id` moves the mail. With none configured, a store
+that holds one account keeps it, and only a store that holds none, or
+several, takes one made from the input's name: the account is part of
+every email's, thread's and label's id, and a newer export often has
+another name. A changed `only_extract_labels` changes the stamp, so
 the next run reads everything, and the prune counts every message it
 met, filtered or not, so narrowing the filter deletes nothing.
 
@@ -393,7 +396,9 @@ whatever the method, ends with one pass (`ingest/remote_images.rs`):
    them is read once: every image its HTML parts load from another host
    becomes an edge in `email_remote_media` keyed by its URL, without
    bytes. `email_remote_scans` keeps which `.eml` each email was read
-   from, so a replaced `.eml` is read again.
+   from, so a replaced `.eml` is read again. They are read 200 at a
+   time in email id order, each batch starting after the last email of
+   the one before, and the step's status line counts them.
 2. **Fetch what a person let load.** That fetch reaches only public
    addresses, keeps only an image, video or audio answer, and holds it to
    `common.blob_size_limit_bytes` and 50 MiB. The same URL under another

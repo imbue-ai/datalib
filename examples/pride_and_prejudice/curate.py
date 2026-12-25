@@ -125,20 +125,46 @@ class Found:
 
 
 def contacts(a, story: Story) -> dict[str, str]:
-    """A contact for each person, with every handle the story gives them
-    but Lydia's married address, which an agent finds; each with the face
-    drawn for them."""
+    """A contact for each person, with every handle a source writes them
+    by: the addresses and the number the story gives them, their name on a
+    comment in Drive, where Google says no more, and the person Photos has
+    their face tagged as. Lydia's married
+    address is held back for an agent to find. Each has the face drawn for
+    them."""
     held_back = {"email:mrs.wickham@newcastle-quarters.example"}
+    commenters = {
+        handle
+        for (handle,) in rows(
+            a,
+            "SELECT DISTINCT author_handle FROM datalib_nodes "
+            "WHERE author_handle LIKE 'google:name/%'",
+        )
+    }
+    tagged = {
+        name: handle
+        for handle, name in rows(
+            a, "SELECT DISTINCT handle, name FROM row_people WHERE role = 'pictured'"
+        )
+    }
     made = {}
     order = [story.me] + [pid for pid in story.people if pid != story.me]
     for pid in order:
         p = story.people[pid]
         handles = [f"email:{e}" for e in p.emails] + ([f"tel:{p.tel}"] if p.tel else [])
+        on_drive = f"google:name/{p.name}"
+        if on_drive in commenters:
+            handles.append(on_drive)
+            commenters.remove(on_drive)
+        if p.name in tagged:
+            handles.append(tagged.pop(p.name))
         made[pid] = a.make(p.name, [h for h in handles if h not in held_back])
         avatar = story.images[f"avatar_{pid}"].file
         a.contacts(
             "PUT", f"/photo/{made[pid]}", raw=avatar.read_bytes(), ctype="image/jpeg"
         )
+    if commenters or tagged:
+        strangers = sorted(commenters) + sorted(tagged)
+        raise SystemExit(f"no one in cast.toml is who {strangers} is")
     a.contacts("POST", "/me", {"contact_id": made[story.me], "me": True})
     # Charlotte's Lucas Lodge address, from before she married.
     a.contacts(
@@ -269,6 +295,28 @@ def chapters(a, story: Story, found: Found) -> None:
     )
 
 
+FAMILY = [
+    "mr_bennet",
+    "mrs_bennet",
+    "jane",
+    "mary",
+    "kitty",
+    "lydia",
+    "mr_gardiner",
+    "mrs_gardiner",
+    "collins",
+]
+
+
+def label_people(a, made: dict[str, str]) -> None:
+    """Who is who among her contacts."""
+    for name, people in [
+        ("Family", FAMILY),
+        ("Not to be believed", ["wickham", "caroline"]),
+    ]:
+        file(a, [f"datalib:contact/{made[pid]}" for pid in people], label(a, name))
+
+
 def annotate(a, found: Found) -> None:
     letter = found.by_id("darcys-letter")
     reveal = found.by_id("aunt-gardiner-reveals")
@@ -374,16 +422,16 @@ def annotate(a, found: Found) -> None:
         },
     )
 
-    # Home: the novel, and Pemberley.
-    reading = a.folder("Reading alongside")
+    # Bookmarks: the novel, and Pemberley.
+    reading = a.label("Reading alongside", parent=a.bookmarks())
     for v in ("I", "II", "III"):
-        a.link(found.volume(v), f"Volume {v}", parent=reading)
-    a.link(
-        a.place("Applets", "Annotations", "Pride and Prejudice"),
+        a.bookmark(found.volume(v), f"Volume {v}", label=reading)
+    a.bookmark(
+        a.place("Annotations", "Pride and Prejudice"),
         "Chapter by chapter",
-        parent=reading,
+        label=reading,
     )
-    derbyshire = a.folder("Pemberley")
+    derbyshire = a.label("Pemberley", parent=a.bookmarks())
     for target, name in [
         (found.chapter(43), "Chapter 43, in the novel"),
         (pemberley, "From the top of the rise"),
@@ -401,13 +449,14 @@ def annotate(a, found: Found) -> None:
             "How that picture was drawn",
         ),
     ]:
-        a.link(target, name, parent=derbyshire)
-    a.link(letter, "His letter")
-    a.link(found.made(NOTE_TITLE), NOTE_TITLE)
+        a.bookmark(target, name, label=derbyshire)
+    a.bookmark(letter, "His letter")
+    a.bookmark(found.made(NOTE_TITLE), NOTE_TITLE)
 
 
 def curate(a, story: Story) -> None:
-    contacts(a, story)
+    made = contacts(a, story)
+    label_people(a, made)
     found = Found(a, story)
     chapters(a, story, found)
     annotate(a, found)

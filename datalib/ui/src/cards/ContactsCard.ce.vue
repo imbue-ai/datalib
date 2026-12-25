@@ -7,16 +7,17 @@
 // opens the person card, a right-click offers the card, everything with
 // them, copying the name, merging the selected rows into the one
 // clicked, and deleting. A new contact is made from the box at the top.
-// Unfiled lists everyone else who wrote (`UnfiledList.ce.vue`). While an
+// *Not in contacts* lists everyone else (`UnfiledList.ce.vue`). While an
 // agent's suggestions wait, a banner opens them (`SuggestionsList.ce.vue`).
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { copyToClipboard } from "@/clipboard";
 import { confirmAction } from "@/desktop";
 import { filterToken } from "@/grid/query";
-import type { MenuEntry } from "@/grid/menu";
+import type { MenuEntry, MenuMake } from "@/grid/menu";
 import { subscribeLive } from "@/live";
 import { CONTACT } from "@/search/queryText";
 import { pushToast } from "@/toasts";
+import { writeContact } from "@/uri";
 import type { ColumnSpec } from "@/api";
 import { contactSubject, personSource, searchSource } from "./cardSources";
 import {
@@ -45,6 +46,10 @@ import {
 import { loadSuggestions, type Suggestion } from "./suggestions";
 import SuggestionsList from "./SuggestionsList.ce.vue";
 import UnfiledList from "./UnfiledList.ce.vue";
+import { annotating, ensureAnnotations, knownAbout } from "./annotating";
+import type { Subject } from "./annotateMany";
+import NameDialog from "./NameDialog.ce.vue";
+import { useNameDialog } from "./nameDialog";
 import TableGrid from "./TableGrid.ce.vue";
 import type { TableGridApi } from "./tableGridApi";
 import type { CardCtx } from "./types";
@@ -53,17 +58,18 @@ const props = defineProps<{ ctx: CardCtx }>();
 props.ctx.setTitle("Contacts");
 props.ctx.setHelp(`
 <p>The people you have added, and nobody else: no source fills this list.
-To add someone, double-click them anywhere and choose <em>Add to
-contacts</em>, pick them from <b>Unfiled</b>, or type a new name above.
-Double-click a row for the person's page: your contact, and what every
-source says about them. Right-click for everything with them, or to
-delete the contact. To merge duplicates, select them all and right-click
-the one to keep.</p>
+A contact is a name and the handles you put on it. To add someone,
+double-click them anywhere and choose <em>Add to a contact…</em>, pick
+them from <b>Not in contacts</b>, or type a new name above. Double-click a
+row for the person's page: their handles, which you add to and remove
+from there, and what every source says about them. Right-click for
+everything with them, or to delete the contact. To merge duplicates,
+select them all and right-click the one to keep.</p>
 <p><em>Items</em> is how much someone wrote, which is what
 <code>from:</code> finds, and <em>Last</em> when they last did; sort by
 either, or by name.</p>
-<p><b>Unfiled</b> lists everyone else who wrote something here, the most
-first. Select some and <em>Add selected to contacts</em>: each comes with
+<p><b>Not in contacts</b> lists everyone else your sources know, whoever
+wrote the most first. Select some and <em>Add selected to contacts</em>: each comes with
 every handle a source says is theirs. Right-click a sender and <em>Hide
 this sender</em> to say they are not real (spam). Senders you or an agent
 marked not real are left out unless you ask for them.</p>
@@ -105,6 +111,9 @@ const grid = shallowRef<TableGridApi<ContactRow> | null>(null);
 let asked = 0;
 async function load() {
   const mine = ++asked;
+  // Beside the counts, not after them: those can be slow on a large
+  // library, and an answered suggestion should go at once.
+  void loadWaiting();
   try {
     // Together, so the grid's first columns hold the counts: a column
     // that comes later goes after any the grid has laid out.
@@ -128,17 +137,16 @@ async function load() {
   } finally {
     if (mine === asked) loaded.value = true;
   }
-  void loadWaiting();
 }
 
+let askedWaiting = 0;
 /** What agents suggested that waits for the person, for the banner. */
 async function loadWaiting() {
-  try {
-    suggestions.value = await loadSuggestions();
-  } catch {
-    // An applet from before suggestions answers 404: no banner.
-    suggestions.value = [];
-  }
+  const mine = ++askedWaiting;
+  // An applet from before suggestions answers 404: no banner.
+  const waiting = await loadSuggestions().catch(() => []);
+  if (mine !== askedWaiting) return;
+  suggestions.value = waiting;
   if (mode.value === "suggestions" && suggestions.value.length === 0) mode.value = "contacts";
 }
 
@@ -162,6 +170,12 @@ async function create() {
   } finally {
     creating.value = false;
   }
+}
+
+/** Every person's card in the sources: select some and right-click to add
+ *  them. */
+function openAddressBooks() {
+  props.ctx.host.open(searchSource(filterToken("kind", "Contact", false)));
 }
 
 function openPerson(row: ContactRow) {
@@ -196,7 +210,24 @@ async function remove(rows: ContactRow[]) {
   await load();
 }
 
-function menu(row: ContactRow, targets: ContactRow[]): MenuEntry[] {
+const { asking, askName } = useNameDialog();
+void ensureAnnotations();
+const subject = (r: ContactRow): Subject => ({
+  target: writeContact(r.key),
+  name: r.contact_ref.label,
+});
+
+/// Its own entries, and labels, stars and a thumb for every row aimed at.
+function menu(row: ContactRow, targets: ContactRow[]): MenuMake {
+  const subjects = targets.map(subject);
+  const own = entriesOn(row, targets);
+  return {
+    entries: () => [...own, { separator: true, name: "" }, ...annotating(subjects, askName)],
+    until: knownAbout(subjects),
+  };
+}
+
+function entriesOn(row: ContactRow, targets: ContactRow[]): MenuEntry[] {
   const name = row.contact_ref.label;
   const others = mergeInto(row, targets);
   return [
@@ -280,7 +311,7 @@ onBeforeUnmount(() => {
         :aria-selected="mode === 'unfiled'"
         @click="mode = 'unfiled'"
       >
-        Unfiled
+        Not in contacts
       </button>
     </div>
     <UnfiledList v-if="!absent && mode === 'unfiled'" :ctx="props.ctx" @added="load" />
@@ -330,8 +361,14 @@ onBeforeUnmount(() => {
       <div v-if="error" class="contacts-error">{{ error }}</div>
       <p v-if="!loaded && !error" class="contacts-empty">Loading…</p>
       <p v-if="loaded && !error && rows.length === 0" class="contacts-empty">
-        No contacts yet. Double-click anyone in a message and choose <em>Add to contacts</em>, or
-        pick people from <b>Unfiled</b>.
+        No contacts yet: nobody is one until you add them. Pick people from
+        <button type="button" class="contacts-link" @click="mode = 'unfiled'">
+          Not in contacts
+        </button>
+        or from
+        <button type="button" class="contacts-link" @click="openAddressBooks">
+          your address books</button
+        >, or double-click anyone in a message and choose <em>Add to a contact…</em>
       </p>
       <div class="contacts-grid">
         <TableGrid
@@ -341,12 +378,14 @@ onBeforeUnmount(() => {
           :selectable="true"
           :chips="chips"
           :menu="(anchor, targets) => menu(anchor, targets)"
+          :subject="subject"
           @ready="(api) => (grid = api)"
           @cellDoubleClick="(row) => openPerson(row)"
           @openCard="(source) => props.ctx.host.open(source)"
         />
       </div>
     </template>
+    <NameDialog v-if="asking" :asking="asking" />
   </div>
 </template>
 
@@ -424,6 +463,17 @@ onBeforeUnmount(() => {
   background: var(--datalib-surface);
   color: var(--datalib-fg);
   cursor: pointer;
+}
+.contacts-link {
+  font: inherit;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--datalib-accent);
+  cursor: pointer;
+}
+.contacts-link:hover {
+  text-decoration: underline;
 }
 .contacts-button:disabled {
   cursor: default;

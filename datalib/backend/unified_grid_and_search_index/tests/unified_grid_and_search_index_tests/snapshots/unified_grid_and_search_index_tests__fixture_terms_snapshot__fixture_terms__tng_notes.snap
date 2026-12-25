@@ -35,9 +35,9 @@ expression: source.render()
 00000000-0000-8364-981d-c5681b13aec7  Heading
 00000000-0000-8a8b-b97f-9bc9dc02c83c  Note
   title: Medical log
-00000000-0000-855c-b699-15141b498f4a  Problem
 00000000-0000-8351-b765-a078e1f0e0e1  Heading
 00000000-0000-8db4-a4c2-9ad0dd121224  Heading
+00000000-0000-855c-b699-15141b498f4a  Problem
 00000000-0000-8ca4-9bae-01a6b1db131e  Note
   title: Warp core
 00000000-0000-8df6-ad6b-5f8e627df84f  Heading

@@ -8,13 +8,16 @@ use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::blocks::{heading, joined, note, para, text as plain, Block, Inline};
+use datalib_etl_render::blocks::{
+    heading, joined, note, para, row_words, text as plain, Block, Inline,
+};
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::parts;
 use datalib_etl_render::processor::RenderCtx;
 use datalib_etl_render::section::{Section, PAGE_PART};
 use datalib_etl_render::title::Title;
-use datalib_id::{entity_id_str, IdNamespace};
+use datalib_id::{entity_id_str, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::problems::ProblemRow;
@@ -27,6 +30,7 @@ use crate::units::{series_label, spec_in, Axis, MetricSpec, Quantity};
 
 const KIND_PAGE: &str = "timeseries";
 const KIND_DEVICE: &str = "device";
+const KIND_PART: &str = "part";
 
 /// How one sensor provider names and words its page.
 pub struct PageProfile {
@@ -128,6 +132,19 @@ impl PageProfile {
         )
     }
 
+    /// A part of the page Datalib composes, by what it is: there is one
+    /// page per source. No stamp: a part has no time of its own.
+    fn part_id(&self, source_id: &str, part: &str) -> Identity {
+        Identity::mint(
+            self.id_namespace,
+            source_id,
+            None,
+            KIND_PART,
+            part.to_string(),
+            None,
+        )
+    }
+
     fn page_title(&self, source_id: &str) -> String {
         format!("{} — {source_id}", self.title_prefix)
     }
@@ -204,7 +221,9 @@ pub fn render_all(
     }
 
     let m_uuid = profile.document_uuid(source_id);
-    let (front, sections) = render_markdown(profile, page, source_id, &m_uuid, &rendered_plots);
+    let parts = Parts::of(profile, source_id, &m_uuid);
+    let (front, sections, composed) =
+        render_markdown(profile, page, source_id, &m_uuid, &parts, &rendered_plots);
     let node = page_node(profile, source_id, &m_uuid);
 
     write_page(
@@ -214,7 +233,21 @@ pub fn render_all(
         sections,
         profile.render_version,
         node,
-        |problems| build_datalib_nodes(profile, page, source_id, &m_uuid, problems),
+        |problems| {
+            let mut rows = build_datalib_nodes(profile, page, source_id, &m_uuid, &parts, problems);
+            for (node, words) in composed {
+                rows.extend(
+                    DatalibNode::builder()
+                        .node(&node)
+                        .provider(profile.provider)
+                        .source_label(profile.source_label)
+                        .words(words)
+                        .document_uuid(Some(m_uuid.clone()))
+                        .build_or_record(source_id, &m_uuid, problems),
+                );
+            }
+            rows
+        },
         on_doc_complete,
     )?;
     progress.inc(1);
@@ -249,7 +282,6 @@ pub fn write_page(
 
     on_doc_complete(RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: m_uuid.to_string(),
         source_id: source_id.to_string(),
         // Not the raw HEAD: it moves on every ingest, and a row whose
@@ -332,15 +364,45 @@ fn plot_facts(
     }))
 }
 
+/// The nodes Datalib composes on the page, so that every piece of it is
+/// one node's body: the Devices group the devices sit in, and the Store.
+/// What the page shows above them is the page's own.
+struct Parts {
+    in_page: Lineage,
+    devices: DataNodeRow,
+    store: DataNodeRow,
+}
+
+impl Parts {
+    fn of(profile: &PageProfile, source_id: &str, m_uuid: &str) -> Self {
+        let in_page = Lineage::top().below(&page_node(profile, source_id, m_uuid));
+        let id = |part: &str| profile.part_id(source_id, part);
+        Parts {
+            devices: parts::named(id("devices"), source_id, &in_page, "Devices", "1 devices"),
+            store: parts::named(id("store"), source_id, &in_page, "Store", "2 store"),
+            in_page,
+        }
+    }
+
+    fn in_devices(&self) -> Lineage {
+        self.in_page.below(&self.devices)
+    }
+}
+
 // ---------------------------------------------------------------- markdown
+
+/// The front matter, the pieces, and each composed node with its search
+/// words.
+type Drawn = (Front, Vec<Section>, Vec<(DataNodeRow, String)>);
 
 fn render_markdown(
     profile: &PageProfile,
     page: &Page<'_>,
     source_id: &str,
     m_uuid: &str,
+    parts: &Parts,
     plots: &[(&Quantity, PlotFacts)],
-) -> (Front, Vec<Section>) {
+) -> Drawn {
     let earliest = earliest_ts_ms(page.series);
     let latest = latest_ts_ms(page.series);
     let title = profile.page_title(source_id);
@@ -373,10 +435,19 @@ fn render_markdown(
 
     let mut top = vec![title.block(), Block::Para(summary), para(profile.intro)];
     top.extend(plot_blocks(profile, plots));
-    let mut sections = vec![Section::says(None, top)];
-    sections.extend(device_sections(profile, page, source_id));
-    sections.push(Section::says(None, page.store_section.clone()));
-    (front, sections)
+    let (devices_top, devices) = device_sections(profile, page, source_id);
+    let store = page.store_section.clone();
+    let composed = vec![
+        (parts.devices.clone(), row_words(&devices_top)),
+        (parts.store.clone(), row_words(&store)),
+    ];
+    let mut sections = vec![
+        Section::says(parts.in_page.parent_uuid.as_deref(), top),
+        Section::says(Some(&parts.devices.uuid), devices_top),
+    ];
+    sections.extend(devices);
+    sections.push(Section::says(Some(&parts.store.uuid), store));
+    (front, sections, composed)
 }
 
 fn span(from: i64, to: i64) -> [Inline; 3] {
@@ -409,14 +480,19 @@ fn plot_blocks(profile: &PageProfile, plots: &[(&Quantity, PlotFacts)]) -> Vec<B
     out
 }
 
-fn device_sections(profile: &PageProfile, page: &Page<'_>, source_id: &str) -> Vec<Section> {
+/// The Devices group's body, and a piece per device.
+fn device_sections(
+    profile: &PageProfile,
+    page: &Page<'_>,
+    source_id: &str,
+) -> (Vec<Block>, Vec<Section>) {
     let mut top = vec![heading(2, "Devices")];
     if page.devices.is_empty() {
         top.push(note(profile.no_devices));
-        return vec![Section::says(None, top)];
+        return (top, Vec::new());
     }
     top.extend(profile.devices_preamble.map(para));
-    let mut out = vec![Section::says(None, top)];
+    let mut out = Vec::new();
 
     let by_device = by_device(page.series);
     for dev in &page.devices {
@@ -453,10 +529,9 @@ fn device_sections(profile: &PageProfile, page: &Page<'_>, source_id: &str) -> V
         line.extend(joined(keys, plain(", ")));
         let hint = profile.orphan_hint;
         line.push(plain(format!(". Their series still plot; {hint}")));
-        let said = Block::Quote(vec![Block::Para(line)]);
-        out.push(Section::says(None, vec![said]));
+        top.push(Block::Quote(vec![Block::Para(line)]));
     }
-    out
+    (top, out)
 }
 
 fn device_blocks(profile: &PageProfile, dev: &Device, series: Option<&[&Series]>) -> Vec<Block> {
@@ -545,12 +620,12 @@ fn build_datalib_nodes(
     page: &Page<'_>,
     source_id: &str,
     m_uuid: &str,
+    parts: &Parts,
     problems: &mut Vec<ProblemRow>,
 ) -> Vec<DatalibNode> {
     let title = profile.page_title(source_id);
     let by_device = by_device(page.series);
-    let version = profile.render_version;
-    let in_page = Lineage::top().below(&page_node(profile, source_id, m_uuid));
+    let in_devices = parts.in_devices();
 
     let mut doc_text = format!(
         "{title}\n{} devices, {} {}",
@@ -577,11 +652,11 @@ fn build_datalib_nodes(
         .document_uuid(Some(m_uuid.to_string()))
         .upstream_id(Some(source_id.to_string()))
         .upstream_entity_kind(Some(KIND_PAGE.to_string()))
-        .build_or_record(source_id, m_uuid, version, problems)
+        .build_or_record(source_id, m_uuid, problems)
         .into_iter()
         .collect();
 
-    for (idx, dev) in page.devices.iter().enumerate() {
+    for dev in page.devices.iter() {
         let series = by_device.get(dev.key.as_str());
         let mut text = dev.grid_text.clone();
         if let Some(list) = series {
@@ -603,13 +678,12 @@ fn build_datalib_nodes(
                 .kind(crate::kinds::SENSOR_DEVICE)
                 .source_label(profile.source_label)
                 .created_at(when)
-                .message_index(Some(idx as i64))
                 .words(text)
                 .upstream_id(Some(dev.key.clone()))
                 .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
                 .document_uuid(Some(m_uuid.to_string()))
-                .lineage(&in_page)
-                .build_or_record(source_id, m_uuid, version, problems),
+                .lineage(&in_devices)
+                .build_or_record(source_id, m_uuid, problems),
         );
     }
     rows
@@ -658,12 +732,13 @@ mod tests {
             sample_count: 0,
             store_section: Vec::new(),
         };
-        let sections = device_sections(&PROFILE, &page, "s");
+        let (top, sections) = device_sections(&PROFILE, &page, "s");
         assert_eq!(
-            sections[1].uuid.as_deref(),
+            sections[0].uuid.as_deref(),
             Some(PROFILE.device_uuid("s", "k1").as_str())
         );
-        let out = datalib_etl_render::section::join(&sections);
+        let mut out = datalib_etl_render::blocks::draw(&top);
+        out.push_str(&datalib_etl_render::section::join(&sections));
         assert!(
             out.contains("### &lt;script&gt;x&lt;/script&gt; &amp; co\n"),
             "{out}"
@@ -672,7 +747,8 @@ mod tests {
         assert!(out.contains("row:** `` a`b ``."), "{out}");
     }
 
-    /// The page is read together, and each device's row sits in it.
+    /// The page is read together, and each device's row sits in its
+    /// Devices group.
     #[test]
     fn a_device_sits_in_its_page() {
         let page = Page {
@@ -691,9 +767,14 @@ mod tests {
         let m_uuid = PROFILE.document_uuid("s");
         let node = page_node(&PROFILE, "s", &m_uuid);
         assert!(node.parent_uuid.is_none());
-        let rows = build_datalib_nodes(&PROFILE, &page, "s", &m_uuid, &mut Vec::new());
+        let parts = Parts::of(&PROFILE, "s", &m_uuid);
+        let rows = build_datalib_nodes(&PROFILE, &page, "s", &m_uuid, &parts, &mut Vec::new());
         assert_eq!(rows[0].parent_uuid, None);
-        assert_eq!(rows[1].parent_uuid.as_deref(), Some(m_uuid.as_str()));
+        assert_eq!(parts.devices.parent_uuid.as_deref(), Some(m_uuid.as_str()));
+        assert_eq!(
+            rows[1].parent_uuid.as_deref(),
+            Some(parts.devices.uuid.as_str())
+        );
         assert_eq!(rows[1].document_uuid.as_deref(), Some(m_uuid.as_str()));
     }
 }

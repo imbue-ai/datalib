@@ -103,7 +103,7 @@ def plan(story) -> dict[str, dict]:
             continue
         out[img.id] = {
             "model": MODEL,
-            "seed": seed_of(img.id),
+            "seed": img.seed if img.seed is not None else seed_of(img.id),
             "prompt": f"{references(story, img.people)}{img.style or story.scene_style}"
             f"\n\n{img.prompt}",
         }

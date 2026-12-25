@@ -2,6 +2,7 @@
 //! checked-in TNG export, commit, render every feed, and read back what
 //! landed — the tables, the CAS'd media, the documents.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -10,8 +11,8 @@ use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::progress::Progress;
 use datalib_etl_facebook::ingest::schema_raw::{
     MediaBlobRow, ALBUMS_TABLE, COMMENTS_TABLE, COMMENT_EDITS_TABLE, FRIENDS_TABLE,
-    MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE, POSTS_TABLE, POST_EDITS_TABLE,
-    PROFILE_TABLE, REACTIONS_TABLE,
+    MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE, NEVER_BY_FBID, POSTS_TABLE,
+    POST_EDITS_TABLE, PROFILE_TABLE, REACTIONS_TABLE,
 };
 use datalib_etl_facebook::ingest::{self, db_path_for, FetchOptions, RawDb};
 use datalib_etl_facebook_render::ids;
@@ -63,10 +64,10 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         .context("fetch")?;
         datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "test: facebook fetch").await?;
 
-        // 23 JSON files, seven of them Messenger conversations, two of
+        // 31 JSON files, seven of them Messenger conversations, two of
         // them edits, three of them groups;
         // `no-data.txt` and the HTML are not files to us.
-        assert_eq!(summary.files, 23, "json files ingested");
+        assert_eq!(summary.files, 31, "json files ingested");
         assert_eq!(summary.parse_errors, 0);
         // Seven PNGs (four posted, two Messenger photos and a sticker), each
         // stored once however many records point at it; the video the
@@ -148,8 +149,9 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
 
         // 5 posts (4 timeline + 1 on another page) + 1 album + the
         // comments + the reactions + 3 friends + 7 Messenger conversations
-        // + the edit of a post deleted since + 3 group posts.
-        assert_eq!(docs.len(), 5 + 1 + 1 + 1 + 3 + 7 + 1 + 3, "documents rendered");
+        // + the edit of a post deleted since + 3 group posts + a page for
+        // each of 12 files.
+        assert_eq!(docs.len(), 5 + 1 + 1 + 1 + 3 + 7 + 1 + 3 + 12, "documents rendered");
         let all_rows: Vec<_> = docs.iter().flat_map(|d| d.rows.iter()).collect();
         assert!(all_rows.iter().all(|r| r.provider == "facebook"));
 
@@ -309,23 +311,6 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
             "three messages and a reaction from accounts that cannot be told apart: {md}"
         );
         assert!(!md.contains("facebook/deleted/"), "{md}");
-        let noted: Vec<(&str, &str)> = ten_forward
-            .problems
-            .iter()
-            .filter_map(|p| Some((p.field.as_deref()?, p.sample.as_str())))
-            .collect();
-        assert!(
-            noted.contains(&(
-                "participants",
-                "3 deleted accounts among 7 participants; their messages cannot be told apart"
-            )),
-            "{noted:?}"
-        );
-        assert_eq!(
-            noted.iter().filter(|(f, _)| *f == "sender_name").count(),
-            1,
-            "Wesley, who left, is noted once: {noted:?}"
-        );
         assert!(
             md.contains("(datalib:handle/facebook/name/Wesley%20Crusher"),
             "one who left is still named: {md}"
@@ -362,16 +347,11 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
         assert_eq!(
             found,
             [
-                "info Text - = an edit of a post the export no longer has; rendered as a \
-                 post of its own",
-                "info participants - = 3 deleted accounts among 7 participants; \
-                 their messages cannot be told apart",
-                "info sender_name - = a sender the conversation's participants do not \
-                 list (left the conversation?)",
-                "info title - = a group post whose group the membership file does not name",
                 "warning backup_uri /message/photos/0/backup_uri = string(44 chars)",
                 "warning backup_uri /message/photos/1/backup_uri = string(44 chars)",
                 "warning call_duration /message/call_duration = int",
+                "warning group - = the post names a group the export's list of groups lacks, \
+                 so it is in no group here",
             ]
         );
         // A post on another page edited after it was posted says so.
@@ -600,6 +580,33 @@ async fn a_walk_error_deletes_nothing() {
     e.db.clone().close().await;
 }
 
+/// An export unpacked one folder too deep read as an export with other
+/// tables, and the sync said it had succeeded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_in_no_known_layout_is_a_problem_and_deletes_nothing() {
+    const KEY: &str = "listing:the export's layout";
+    let e = Export::new().await;
+    e.sync().await;
+    let posts = rows(&e.db, POSTS_TABLE).await.len();
+    assert!(e.problems().await.iter().all(|p| p.0 != KEY));
+
+    let good = e.root.with_file_name("good");
+    fs::rename(&e.root, &good).unwrap();
+    copy_tree(&good, &e.root.join("facebook-picard"));
+    e.sync().await;
+    let problems = e.problems().await;
+    let layout = problems.iter().find(|p| p.0 == KEY).expect("a problem");
+    assert_eq!(layout.1, "error");
+    assert!(layout.3.starts_with("found facebook-picard"), "{layout:?}");
+    assert_eq!(rows(&e.db, POSTS_TABLE).await.len(), posts);
+
+    fs::remove_dir_all(&e.root).unwrap();
+    fs::rename(&good, &e.root).unwrap();
+    e.sync().await;
+    assert!(e.problems().await.iter().all(|p| p.0 != KEY), "it clears");
+    e.db.clone().close().await;
+}
+
 /// A media file the export left out is a warning on its edge — the
 /// export is what it is, nothing failed — and says what the read said.
 #[tokio::test(flavor = "multi_thread")]
@@ -684,6 +691,431 @@ async fn a_table_missing_one_of_its_chunks_deletes_nothing() {
     let keys: Vec<String> = e.problems().await.into_iter().map(|r| r.0).collect();
     assert!(keys.iter().all(|k| !k.starts_with("listing:")), "{keys:?}");
     e.db.clone().close().await;
+}
+
+// ── the next export of the same account ────────────────────────────
+
+impl Export {
+    /// Put `facebook_tng_v2`, the same account's next export, in place of
+    /// the albums and the album's media folder. No record of it has an
+    /// `fbid`, as in a newer real export.
+    fn export_again(&self) {
+        let posts = self.root.join("your_facebook_activity/posts");
+        fs::remove_dir_all(posts.join("album")).unwrap();
+        fs::remove_dir_all(posts.join("media/TenForwardNights_100000000000001")).unwrap();
+        copy_tree(&fixture().with_file_name("facebook_tng_v2"), &self.root);
+    }
+
+    /// The uuid of every row of every album's document, with its kind.
+    async fn album_nodes(&mut self) -> BTreeSet<(String, String)> {
+        let docs = self.rendered().await;
+        let albums = docs
+            .iter()
+            .filter(|d| d.rows.iter().any(|r| r.kind == "Facebook Album"));
+        albums
+            .flat_map(|d| &d.rows)
+            .map(|r| (r.kind.clone(), r.uuid.clone()))
+            .collect()
+    }
+
+    async fn rendered(&mut self) -> Vec<RenderedDocument> {
+        datalib_etl::store_handle::RawStoreHandle::commit_all(&self.db, "test")
+            .await
+            .unwrap();
+        // The render opens the file itself, and it takes one connection.
+        self.db.clone().close().await;
+        let raw_dir = self._tmp.path().join("raw");
+        let source = Source {
+            raw_dir: &raw_dir,
+            name: "facebook",
+            range: RawRange::cold(),
+            blob_bytes: 1,
+        };
+        let mut docs = Vec::new();
+        render_source(&source, &Progress::noop(), &mut |d: RenderedDocument| {
+            docs.push(d);
+            Ok(())
+        })
+        .unwrap();
+        self.db = RawDb::open(&db_path_for(&raw_dir)).await.unwrap();
+        docs
+    }
+}
+
+/// A newer export writes no `fbid`, and may hold a post, a comment or a
+/// friend's name in other words. Each record was keyed by its `fbid` or
+/// by a hash of all of it, so all of them came back under other ids.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_export_in_the_newer_format_keeps_the_ids_of_what_it_still_holds() {
+    let mut e = Export::new().await;
+    e.sync().await;
+    let nodes = |docs: &[RenderedDocument]| -> BTreeSet<(String, String)> {
+        let rows = docs.iter().flat_map(|d| &d.rows);
+        rows.map(|r| (r.kind.clone(), r.uuid.clone())).collect()
+    };
+    let first = nodes(&e.rendered().await);
+
+    e.export_again();
+    let s = e.sync().await;
+    assert_eq!(s.removed, 0, "{s:?}");
+    let docs = e.rendered().await;
+    let second = nodes(&docs);
+    let gone: Vec<_> = first.difference(&second).collect();
+    assert!(gone.is_empty(), "{gone:#?}");
+    let new: Vec<&str> = second.difference(&first).map(|n| n.0.as_str()).collect();
+    assert_eq!(
+        new,
+        [
+            "Contact",
+            "Facebook Comment Version",
+            "Facebook Export Record",
+            "Facebook Photo",
+            "Facebook Post Version"
+        ],
+        "a friend made, a search and a photo added since, and what the post \
+         and the comment said before their edits"
+    );
+
+    let bodies: Vec<String> = docs.iter().map(|d| d.body()).collect();
+    for said in [
+        "Data won at poker.",
+        "Mind the armrests.",
+        "📍 Main Bridge — Deck 1, USS Enterprise",
+        "| barclay |",
+    ] {
+        assert_eq!(
+            bodies.iter().filter(|b| b.contains(said)).count(),
+            1,
+            "{said}"
+        );
+    }
+    let names = docs
+        .iter()
+        .flat_map(|d| &d.rows)
+        .filter_map(|r| r.name.as_deref());
+    assert!(names.clone().any(|n| n == "Beverly Howard"));
+    assert!(names.clone().all(|n| n != "Beverly Crusher"));
+    e.db.clone().close().await;
+}
+
+/// The ids of every record of the tables rung 3 rekeys, and the owners of
+/// every media edge.
+async fn dated_state(db: &RawDb) -> (Vec<(String, String)>, Vec<Edge>) {
+    let mut records = Vec::new();
+    for table in NEVER_BY_FBID {
+        let ids: Vec<String> = Sql::dynamic(
+            test_sql_id!(),
+            format!("SELECT id FROM {table} ORDER BY id"),
+        )
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        records.extend(ids.into_iter().map(|id| (table.to_string(), id)));
+    }
+    let edges = test_sql!("SELECT id, owner_id, blake3 FROM media_blobs ORDER BY id")
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    (records, edges)
+}
+
+/// Rung 3 gives what an older build stored under an `fbid` or a hash of
+/// the record the key a sync gives it now, with its media.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_post_stored_by_its_hash_is_rekeyed_on_open() {
+    use datalib_etl::store_handle::RawStoreHandle as _;
+
+    let e = Export::new().await;
+    e.sync().await;
+    let synced = dated_state(&e.db).await;
+    let with_media = synced.1.iter().any(|(_, owner, _)| {
+        let owned = (POSTS_TABLE.to_string(), owner.clone());
+        synced.0.contains(&owned)
+    });
+    assert!(with_media, "a post's photo is among the edges");
+
+    let mut conn = e.db.pool().acquire().await.unwrap();
+    for (nth, (table, id)) in synced.0.iter().enumerate() {
+        let old = format!("0b4e2f1a-0000-5000-8000-{nth:012}");
+        for sql in [
+            format!("UPDATE {table} SET id = ?1 WHERE id = ?2"),
+            "UPDATE media_blobs SET owner_id = ?1, id = ?1 || '#' || name WHERE owner_id = ?2"
+                .into(),
+            "UPDATE media_blobs_bookkeeping SET id = replace(id, ?2 || '#', ?1 || '#') \
+             WHERE id LIKE ?2 || '#%'"
+                .into(),
+        ] {
+            Sql::dynamic(test_sql_id!(), sql)
+                .query()
+                .bind(&old)
+                .bind(id)
+                .execute(&mut *conn)
+                .await
+                .unwrap();
+        }
+    }
+    test_sql!("UPDATE _datalib_meta SET value = '2' WHERE key = 'schema_version'")
+        .query()
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    assert_ne!(dated_state(&e.db).await, synced);
+    e.db.commit_all("an earlier build").await.unwrap();
+    e.db.clone().close().await;
+
+    let db = RawDb::open(&db_path_for(&e._tmp.path().join("raw")))
+        .await
+        .expect("the rung carries it");
+    assert_eq!(dated_state(&db).await, synced);
+    db.close().await;
+}
+
+// ── a page for each file no feed draws ─────────────────────────────
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_no_feed_draws_is_a_page_and_its_records_are_nodes() {
+    let mut e = Export::new().await;
+    e.sync().await;
+    let docs = e.rendered().await;
+    let page = |name: &str| {
+        let page = docs.iter().find(|d| {
+            let itself = &d.rows[0];
+            itself.kind == "Facebook Export Page" && itself.name.as_deref() == Some(name)
+        });
+        let page = page.unwrap_or_else(|| panic!("no page {name}"));
+        let records: Vec<(&str, Option<&str>)> = page.rows[1..]
+            .iter()
+            .map(|r| (r.kind.as_str(), r.name.as_deref()))
+            .collect();
+        (page.body(), records)
+    };
+
+    let (body, records) = page("Notifications");
+    let record = "Facebook Export Record";
+    assert_eq!(
+        records,
+        [
+            (record, Some("Guinan commented on your album.")),
+            (
+                record,
+                Some("You have a new friend suggestion: Reginald Barclay.")
+            ),
+        ],
+        "newest first"
+    );
+    assert!(
+        body.contains("Notifications Facebook sent to this account."),
+        "{body}"
+    );
+    assert!(
+        body.contains("`logged_information/notifications/notifications.json`"),
+        "{body}"
+    );
+    assert!(body.contains("| Unread | yes |"), "{body}");
+    assert!(body.contains("(https://www.facebook.com/guinan)"), "{body}");
+
+    let (body, records) = page("Your activity off Meta technologies");
+    assert_eq!(records, [(record, Some("risa.example"))]);
+    assert!(body.contains("| PURCHASE |"), "{body}");
+
+    let (body, _) = page("People you may know");
+    assert!(
+        body.contains("<summary>Friend suggestions (13)</summary>"),
+        "{body}"
+    );
+    assert!(body.contains("Miles O'Brien"), "{body}");
+
+    let (body, _) = page("Privacy settings");
+    assert!(
+        body.contains("| Who can see your hometown? | Your friends |"),
+        "{body}"
+    );
+    assert!(
+        body.contains("Fields it leaves empty are not listed."),
+        "{body}"
+    );
+
+    let (_, records) = page("Places you have been tagged in");
+    assert_eq!(
+        records,
+        [
+            (record, Some("Farpoint Station")),
+            (record, Some("Ten Forward"))
+        ]
+    );
+
+    let (body, records) = page("Your uncategorized photos");
+    assert_eq!(records, [("Facebook Photo", None)]);
+    assert!(
+        body.contains("![The bridge, an hour later.](/data/"),
+        "{body}"
+    );
+
+    let (body, records) = page("Your videos");
+    assert_eq!(records, [("Facebook Video", None)]);
+    assert!(
+        body.contains("600000000000001.mp4 (not in the export)"),
+        "{body}"
+    );
+
+    let (body, _) = page("Profile information");
+    assert!(body.contains("picard@enterprise.starfleet"), "{body}");
+    e.db.clone().close().await;
+}
+
+/// `device_login_cookies.json` holds a browser's whole cookie, which signs
+/// in to the account: no page is made of it, and a field like it in another
+/// file is named and not shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browsers_cookie_reaches_no_page() {
+    const TABLE: &str = "security_and_login_information_device_login_cookies";
+    let mut e = Export::new().await;
+    e.sync().await;
+    assert_eq!(rows(&e.db, TABLE).await.len(), 1, "stored as it came");
+    let docs = e.rendered().await;
+    for d in &docs {
+        let said = d.markdown();
+        assert!(!said.contains("tng-browser-cookie"), "{said}");
+        assert!(!said.contains("tngc****"), "{said}");
+        assert_ne!(d.rows[0].name.as_deref(), Some("Device login cookies"));
+    }
+    let activity = docs
+        .iter()
+        .find(|d| d.rows[0].name.as_deref() == Some("Account activity"));
+    let body = activity
+        .expect("the other files of the folder have pages")
+        .body();
+    assert!(
+        body.contains("| Datr cookie | kept in the raw store, not shown here |"),
+        "{body}"
+    );
+    e.db.clone().close().await;
+}
+
+/// An album was keyed by a hash of its whole record, so one more photo,
+/// a caption, an edited description or a new name deleted the album and
+/// every photo in it and added them again under other ids. The next
+/// export has all four, and an album with no photos whose description
+/// and modified time moved.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_export_keeps_the_ids_of_albums_and_their_photos() {
+    let mut e = Export::new().await;
+    e.sync().await;
+    let first = e.album_nodes().await;
+    assert_eq!(first.len(), 6, "two albums, their descriptions, two photos");
+
+    e.export_again();
+    let s = e.sync().await;
+    assert_eq!(s.removed, 0, "{s:?}");
+    let second = e.album_nodes().await;
+    let gone: Vec<_> = first.difference(&second).collect();
+    assert!(gone.is_empty(), "{gone:#?}");
+    let new: Vec<&str> = second.difference(&first).map(|n| n.0.as_str()).collect();
+    assert_eq!(new, ["Facebook Photo"], "the photo added since");
+    e.db.clone().close().await;
+}
+
+type Edge = (String, String, Option<String>);
+
+/// The album rows' ids, every media edge, its sidecar's ids, and every
+/// problem with its own id.
+async fn album_state(db: &RawDb) -> (Vec<String>, Vec<Edge>, Vec<String>, Vec<(String, String)>) {
+    let albums = Sql::dynamic(
+        test_sql_id!(),
+        format!("SELECT id FROM {ALBUMS_TABLE} ORDER BY id"),
+    )
+    .query_scalar()
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    let edges = test_sql!("SELECT id, owner_id, blake3 FROM media_blobs ORDER BY id")
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    let stamps = test_sql!("SELECT id FROM media_blobs_bookkeeping ORDER BY id")
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    let problems = test_sql!("SELECT scope_key, problem_uuid FROM problems ORDER BY scope_key")
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    (albums, edges, stamps, problems)
+}
+
+/// Rung 2 of the ladder gives an album stored under a hash of its record
+/// the key a sync of the same export gives it, and brings its photos'
+/// edges and the problem of the one the export left out.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_album_stored_by_its_hash_is_rekeyed_on_open() {
+    use datalib_etl::doltlite_raw as dr;
+    use datalib_etl::store_handle::RawStoreHandle as _;
+
+    const OLD_ID: &str = "0b4e2f1a-0000-5000-8000-000000000002";
+    const NEW_ID: &str = "100000000000001";
+    const LEFT_OUT: &str = "TenForwardNights_100000000000001/200000000000002.png";
+    let e = Export::new().await;
+    let media = e.root.join("your_facebook_activity/posts/media");
+    fs::remove_file(media.join(LEFT_OUT)).unwrap();
+    e.sync().await;
+    let synced = album_state(&e.db).await;
+    assert!(synced.0.contains(&NEW_ID.to_string()), "{:?}", synced.0);
+    assert!(
+        synced.3.iter().any(|(key, _)| {
+            key.starts_with(&format!("media_blobs:{NEW_ID}#")) && key.ends_with(LEFT_OUT)
+        }),
+        "{:?}",
+        synced.3
+    );
+
+    // The store as an older build left it: the album under its hash.
+    let mut conn = e.db.pool().acquire().await.unwrap();
+    for sql in [
+        format!("UPDATE {ALBUMS_TABLE} SET id = ?1 WHERE id = ?2"),
+        "UPDATE media_blobs SET owner_id = ?1, id = ?1 || '#' || name WHERE owner_id = ?2".into(),
+        "UPDATE media_blobs_bookkeeping SET id = replace(id, ?2 || '#', ?1 || '#') \
+         WHERE id LIKE ?2 || '#%'"
+            .into(),
+    ] {
+        Sql::dynamic(test_sql_id!(), sql)
+            .query()
+            .bind(OLD_ID)
+            .bind(NEW_ID)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
+    dr::rekey_problems_of(&mut conn, "media_blobs", |edge| {
+        let uri = edge.strip_prefix(NEW_ID)?;
+        Some(datalib_etl::download_problems::ProblemKey::record(
+            "media_blobs",
+            &format!("{OLD_ID}{uri}"),
+        ))
+    })
+    .await
+    .unwrap();
+    test_sql!("UPDATE _datalib_meta SET value = '1' WHERE key = 'schema_version'")
+        .query()
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    let older = album_state(&e.db).await;
+    assert!(older.0.contains(&OLD_ID.to_string()), "{:?}", older.0);
+    e.db.commit_all("an earlier build").await.unwrap();
+    e.db.clone().close().await;
+
+    let db = RawDb::open(&db_path_for(&e._tmp.path().join("raw")))
+        .await
+        .expect("the rung carries it");
+    assert_eq!(album_state(&db).await, synced);
+    db.close().await;
 }
 
 // ── media edges follow their records ───────────────────────────────

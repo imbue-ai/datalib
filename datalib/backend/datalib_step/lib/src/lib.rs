@@ -14,6 +14,7 @@
 pub mod compact;
 pub mod config_backup;
 pub mod embed_images;
+pub mod embed_pictures;
 pub mod embed_prompts;
 pub mod embedding_map;
 pub mod events;
@@ -26,6 +27,12 @@ pub mod ingest;
 pub mod items;
 pub mod markdown;
 pub mod modal;
+#[cfg(test)]
+mod modal_fake;
+mod modal_run;
+mod organize;
+#[cfg(test)]
+mod picture_files;
 pub mod planned_source;
 pub mod published;
 pub mod render;

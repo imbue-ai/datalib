@@ -7,23 +7,32 @@
 
 pub mod store;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::Result;
-use datalib_etl_calendar::ical::{self, Component};
-use datalib_etl_calendar::ingest::db::{LoadedCalendlyEvent, LoadedGoogleEvent, LoadedIcsObject};
+use datalib_etl_calendar::ical::Component;
+use datalib_etl_calendar::ingest::db::{
+    LoadedCalendar, LoadedCalendlyEvent, LoadedGoogleEvent, LoadedIcsObject, RawDb,
+};
 use datalib_etl_calendar_common::occurrences::{self, Occurrence, Series, Window};
-use datalib_etl_calendar_common::when::Zone;
-use datalib_etl_calendar_common::EventTime;
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_render::event::{Event, EventTime};
 use datalib_time::IsoOffsetTimestamp;
-use jiff::tz::Offset;
 use jiff::Timestamp;
 use serde_json::{json, Value};
 
-use crate::render::parse::{self, Parsed};
-use crate::render::{google, ics};
+use crate::{calendly, google, ics};
+
+/// The raw store's rows that hold events.
+#[derive(Debug, Default)]
+pub struct Raw {
+    pub calendars: Vec<LoadedCalendar>,
+    pub ics: Vec<LoadedIcsObject>,
+    pub google: Vec<LoadedGoogleEvent>,
+    pub calendly: Vec<LoadedCalendlyEvent>,
+    /// The keys of those that would not read.
+    pub unread: Vec<String>,
+}
 
 /// One occurrence, as `occurrences` stores it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +79,7 @@ impl Unlisted {
             .event_row
             .strip_prefix(&self.calendar_id)?
             .strip_prefix('#')?;
-        Some(crate::render::ids::event(source_id, event).uuid)
+        Some(crate::ids::event(source_id, event).uuid)
     }
 }
 
@@ -86,9 +95,7 @@ impl Listed {
     /// rest are not. Two reasons for one event are one row
     /// (`datalib_step_problems::replace`).
     pub fn problems(&self, source_id: &str) -> Vec<datalib_schema::problems::ProblemRow> {
-        use datalib_schema::problems::{
-            Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage,
-        };
+        use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
         self.unlisted
             .iter()
             .map(|u| ProblemRow {
@@ -99,10 +106,8 @@ impl Listed {
                     Stage::Occurrences,
                     Scope::Entity(&u.event_row),
                     None,
-                    Outcome::Dropped,
-                    Problem::explained(Reason::RenderFailed, None, &u.reason)
-                        .severity(Severity::Warning),
-                    None,
+                    Severity::Warning,
+                    Problem::explained(Reason::RenderFailed, None, &u.reason),
                 )
             })
             .collect()
@@ -112,46 +117,129 @@ impl Listed {
 /// Every occurrence the raw store at `raw_path` holds in `window`, read
 /// at its head; `None` when there is no raw store yet.
 pub fn read(raw_path: &Path, window: &Window) -> Result<Option<Listed>> {
-    let db = datalib_etl_calendar::ingest::db_path_for(raw_path);
-    let range = RawRange {
-        cursor: None,
-        pin: None,
-        stale: None,
-    };
-    Ok(parse::parse(&db, range)?.map(|parsed| list(&parsed, window)))
+    let path = datalib_etl_calendar::ingest::db_path_for(raw_path);
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(async {
+            let Some(db) = RawDb::open_reader(&path, None).await? else {
+                return Ok(None);
+            };
+            let raw = load(&db).await;
+            db.close().await;
+            raw.map(Some)
+        })
+    })?;
+    Ok(raw.map(|raw| list(&raw, window)))
 }
 
-/// Every occurrence `parsed` holds in `window`, in order of start.
-pub fn list(parsed: &Parsed, window: &Window) -> Listed {
-    let zones: HashMap<&str, Option<&str>> = parsed
-        .calendars
-        .iter()
-        .map(|c| (c.id.as_str(), c.time_zone.as_deref()))
-        .collect();
-    let zone_of = |calendar: &str| zones.get(calendar).copied().flatten();
+async fn load(db: &RawDb) -> Result<Raw> {
+    let (ics, bad_ics) = db.load_ics_objects().await?;
+    let (google, bad_google) = db.load_google_events().await?;
+    let (calendly, bad_calendly) = db.load_calendly_events().await?;
+    let unread = bad_ics.into_iter().chain(bad_google).chain(bad_calendly);
+    Ok(Raw {
+        calendars: db.load_calendars().await?,
+        ics,
+        google,
+        calendly,
+        unread: unread.map(|r| r.id).collect(),
+    })
+}
+
+/// An event of a raw row, and what the row says of it.
+struct Held<'a> {
+    calendar_id: &'a str,
+    row: &'a str,
+    /// The calendar's.
+    zone: Option<&'a str>,
+    event: Event,
+    said: Said<'a>,
+}
+
+enum Said<'a> {
+    Ics(Component),
+    Google(&'a Value),
+    Calendly(Value),
+}
+
+impl Raw {
+    fn events(&self) -> Vec<Held<'_>> {
+        let zones: HashMap<&str, &str> = self
+            .calendars
+            .iter()
+            .filter_map(|c| Some((c.id.as_str(), c.time_zone.as_deref()?)))
+            .collect();
+        let held = |calendar_id, row, event, said| Held {
+            calendar_id,
+            row,
+            zone: zones.get(calendar_id).copied(),
+            event,
+            said,
+        };
+        let ics = self.ics.iter().flat_map(|o| {
+            let zone = zones.get(o.calendar_id.as_str()).copied();
+            let vevents = ics::vevents(&o.ics).into_iter();
+            vevents.filter_map(move |v| {
+                let event = ics::event(&o.uid, &v, zone)?;
+                Some(held(&o.calendar_id, &o.id, event, Said::Ics(v)))
+            })
+        });
+        let google = self.google.iter().filter_map(|e| {
+            let event = google::event(&e.event)?;
+            Some(held(&e.calendar_id, &e.id, event, Said::Google(&e.event)))
+        });
+        let calendly = self.calendly.iter().filter_map(|e| {
+            let event = calendly::event(&e.event, &[], None, None)?;
+            let mut said = e.event.clone();
+            if let Some(invitees) = &e.invitees {
+                said["invitees"] = json!(invitees);
+            }
+            Some(held(&e.calendar_id, &e.id, event, Said::Calendly(said)))
+        });
+        ics.chain(google).chain(calendly).collect()
+    }
+}
+
+/// Every occurrence `raw` holds in `window`, in order of start.
+pub fn list(raw: &Raw, window: &Window) -> Listed {
     let mut out = Listed::default();
-    for u in &parsed.unparsed {
+    for row in &raw.unread {
         out.unlisted.push(Unlisted {
-            calendar_id: u.id.split('#').next().unwrap_or_default().to_string(),
-            event_row: u.id.clone(),
+            calendar_id: row.split('#').next().unwrap_or_default().to_string(),
+            event_row: row.clone(),
             reason: "the raw row would not read".into(),
         });
     }
-    let mut by_calendar: BTreeMap<&str, Vec<&LoadedGoogleEvent>> = BTreeMap::new();
-    for e in &parsed.google {
-        by_calendar
-            .entry(e.calendar_id.as_str())
-            .or_default()
-            .push(e);
+    let events = raw.events();
+    let mut series: HashMap<(&str, &str), &Event> = HashMap::new();
+    // The dates of each series that a record of their own stands in for,
+    // or cancels.
+    let mut taken: HashMap<(&str, &str), Vec<EventTime>> = HashMap::new();
+    for h in &events {
+        match &h.event.series {
+            Some(of) => {
+                let taken = taken.entry((h.calendar_id, of)).or_default();
+                taken.extend(h.event.original_start.clone());
+            }
+            None => {
+                series.insert((h.calendar_id, &h.event.id), &h.event);
+            }
+        }
     }
-    for (calendar, events) in by_calendar {
-        google_calendar(&events, zone_of(calendar), window, &mut out);
-    }
-    for obj in &parsed.ics {
-        ics_object(obj, zone_of(&obj.calendar_id), window, &mut out);
-    }
-    for e in &parsed.calendly {
-        calendly_event(e, window, &mut out);
+    for h in events.iter().filter(|h| !h.event.is_cancelled()) {
+        let of = h.event.series.as_deref();
+        let series = of.and_then(|of| series.get(&(h.calendar_id, of)).copied());
+        let taken = taken.get(&(h.calendar_id, h.event.id.as_str()));
+        match h.occurrences(series, taken.map_or(&[], Vec::as_slice), window) {
+            Ok(rows) => out.rows.extend(rows),
+            Err(reason) => out.unlisted.push(Unlisted {
+                calendar_id: h.calendar_id.to_string(),
+                event_row: h.row.to_string(),
+                reason,
+            }),
+        }
     }
     out.rows.sort_by(|a, b| {
         (&a.start_utc, &a.calendar_id, &a.instance_id).cmp(&(
@@ -183,12 +271,12 @@ pub fn google_bounded(rule: &str) -> String {
     }
 }
 
-/// Google's id for an occurrence of `series_id` the rule put at
-/// `original`: `<id>_20261022T160000Z`, or `<id>_20261224` for an
-/// all-day one. A series split by "this and following" is
+/// The id of the occurrence of `series_id` its rule puts at `original`,
+/// as Google spells it: `<id>_20261022T160000Z`, or `<id>_20261224` for an
+/// all-day one. A Google series split by "this and following" is
 /// `<id>_R20261001T160000`, and its occurrences drop the `_R…`.
-pub fn google_instance_id(series_id: &str, original: &EventTime) -> String {
-    format!("{}_{}", unsplit(series_id), original.key(None))
+pub fn instance_id(series_id: &str, original: &EventTime, zone: Option<&str>) -> String {
+    format!("{}_{}", unsplit(series_id), original.key(zone))
 }
 
 fn unsplit(series_id: &str) -> &str {
@@ -204,103 +292,90 @@ fn unsplit(series_id: &str) -> &str {
     }
 }
 
-fn google_calendar(
-    events: &[&LoadedGoogleEvent],
-    zone: Option<&str>,
-    window: &Window,
-    out: &mut Listed,
-) {
-    let mut changed: HashMap<&str, Vec<&LoadedGoogleEvent>> = HashMap::new();
-    let mut titles: HashMap<&str, String> = HashMap::new();
-    for e in events {
-        match google::str_of(&e.event, "recurringEventId") {
-            Some(series) => changed.entry(series).or_default().push(e),
-            None => {
-                if let (Some(id), Some(title)) = (
-                    google::str_of(&e.event, "id"),
-                    google::text(&e.event, "summary"),
-                ) {
-                    titles.insert(id, title);
-                }
-            }
-        }
-    }
-    for e in events {
-        let v = &e.event;
-        if google::str_of(v, "status") == Some("cancelled") {
-            continue;
-        }
-        let Some(id) = google::str_of(v, "id") else {
-            continue;
+impl Held<'_> {
+    /// The event's occurrences in `window`, or why they cannot be listed.
+    /// `series` is the one it is an occurrence of, and `taken` the dates of
+    /// its own rule that other records say something else of.
+    fn occurrences(
+        &self,
+        series: Option<&Event>,
+        taken: &[EventTime],
+        window: &Window,
+    ) -> Result<Vec<OccurrenceRow>, String> {
+        let event = &self.event;
+        let start = event.start.as_ref().or(event.original_start.as_ref());
+        let start = start.ok_or("no start")?;
+        // A changed occurrence that does not say how long it is keeps the
+        // series' length.
+        let length = || same_length(start, series?.start.as_ref()?, series?.end.as_ref()?);
+        let end = event.end.clone().or_else(length);
+        let rules: Vec<String> = match &self.said {
+            Said::Google(_) => event.rules.iter().map(|r| google_bounded(r)).collect(),
+            _ => event.rules.clone(),
         };
-        let unlisted = |reason: String| Unlisted {
-            calendar_id: e.calendar_id.clone(),
-            event_row: e.id.clone(),
-            reason,
+        let removed: Vec<EventTime> = match event.repeats() {
+            true => event.exdates.iter().chain(taken).cloned().collect(),
+            false => Vec::new(),
         };
-        let Some(start) = google::time_at(v, "start") else {
-            out.unlisted.push(unlisted("no start".into()));
-            continue;
-        };
-        let end = google::time_at(v, "end");
-        let row = |occ: &Occurrence, instance: Option<(String, &str, &EventTime)>| {
-            let mut payload = match &instance {
-                Some((instance_id, series_id, original)) => {
-                    google_instance(v, instance_id, series_id, original, occ)
-                }
-                None => v.clone(),
-            };
-            on_calendar_clock(&mut payload, zone);
-            let original = match &instance {
-                Some((_, _, original)) => Some(time_text(original, zone)),
-                None => google::time_at(v, "originalStartTime").map(|t| time_text(&t, zone)),
-            };
-            occurrence_row(
-                &e.calendar_id,
-                instance.as_ref().map_or(id, |(i, _, _)| i.as_str()),
-                instance
-                    .as_ref()
-                    .map(|(_, s, _)| *s)
-                    .or(google::str_of(v, "recurringEventId")),
-                original,
-                occ,
-                zone,
-                google::str_of(v, "status"),
-                google::text(v, "summary").or_else(|| {
-                    let series = google::str_of(v, "recurringEventId")?;
-                    titles.get(series).cloned()
-                }),
-                &e.id,
-                payload.to_string(),
-            )
-        };
-        let (rules, rdates, exdates) = google::recurrence(v);
-        let rules: Vec<String> = rules.iter().map(|r| google_bounded(r)).collect();
-        let recurs = !(rules.is_empty() && rdates.is_empty());
-        let mut removed = exdates;
-        removed.extend(
-            changed
-                .get(id)
-                .into_iter()
-                .flatten()
-                .filter_map(|c| google::time_at(&c.event, "originalStartTime")),
-        );
-        let series = Series {
-            start: &start,
+        let run = Series {
+            start,
             end: end.as_ref(),
             rules: &rules,
-            rdates: &rdates,
-            removed: if recurs { &removed } else { &[] },
+            rdates: &event.rdates,
+            removed: &removed,
         };
-        match occurrences::expand(&series, window, zone) {
-            Ok(occs) => {
-                for occ in &occs {
-                    let instance =
-                        recurs.then(|| (google_instance_id(id, &occ.start), id, &occ.start));
-                    out.rows.push(row(occ, instance));
-                }
+        let occurrences = occurrences::expand(&run, window, self.zone);
+        let occurrences = occurrences.map_err(|why| why.to_string())?;
+        let title = event
+            .title
+            .as_ref()
+            .or(series.and_then(|s| s.title.as_ref()));
+        Ok(occurrences.iter().map(|o| self.row(o, title)).collect())
+    }
+
+    fn row(&self, occ: &Occurrence, title: Option<&String>) -> OccurrenceRow {
+        let (event, zone) = (&self.event, self.zone);
+        let (instance_id, series_id, original) = match (&event.series, &event.original_start) {
+            _ if event.repeats() => {
+                let id = instance_id(&event.id, &occ.start, zone);
+                (id, Some(&event.id), Some(&occ.start))
             }
-            Err(why) => out.unlisted.push(unlisted(why.to_string())),
+            (Some(of), Some(was)) if matches!(self.said, Said::Ics(_)) => {
+                (instance_id(of, was, zone), Some(of), Some(was))
+            }
+            (of, was) => (event.id.clone(), of.as_ref(), was.as_ref()),
+        };
+        let payload = match &self.said {
+            Said::Ics(vevent) => json!({ "ics": vevent_text(vevent) }),
+            Said::Calendly(v) => v.clone(),
+            Said::Google(v) => {
+                let mut v = match event.repeats() {
+                    true => google_instance(v, &instance_id, &event.id, occ),
+                    false => (*v).clone(),
+                };
+                on_calendar_clock(&mut v, zone);
+                v
+            }
+        };
+        let (s, e) = occurrences::span(&occ.start, occ.end.as_ref(), zone)
+            .expect("expand only returns occurrences whose span it read");
+        let day_zone = zone.filter(|_| occ.start.is_all_day());
+        OccurrenceRow {
+            calendar_id: self.calendar_id.to_string(),
+            instance_id,
+            series_id: series_id.cloned(),
+            original_start_time: original.map(|t| time_text(t, zone)),
+            start_time: time_text(&occ.start, zone),
+            end_time: occ.end.as_ref().map(|t| time_text(t, zone)),
+            start_utc: utc_text(s),
+            end_utc: utc_text(e),
+            all_day: occ.start.is_all_day(),
+            time_zone: occ.start.zone_name().or(day_zone).map(str::to_string),
+            // RFC 5545 has no default; an event that does not say is on.
+            status: event.status.clone().unwrap_or("confirmed".into()),
+            title: title.cloned(),
+            event_row: self.row.to_string(),
+            payload: payload.to_string(),
         }
     }
 }
@@ -308,13 +383,7 @@ fn google_calendar(
 /// What `singleEvents=true` returns for an occurrence the rule gives:
 /// the series' resource, without its rule, under the occurrence's id
 /// and times.
-fn google_instance(
-    series: &Value,
-    instance_id: &str,
-    series_id: &str,
-    original: &EventTime,
-    occ: &Occurrence,
-) -> Value {
+fn google_instance(series: &Value, instance_id: &str, series_id: &str, occ: &Occurrence) -> Value {
     let zone_of = |key: &str| series.pointer(&format!("/{key}/timeZone")).cloned();
     let mut v = series.clone();
     if let Some(o) = v.as_object_mut() {
@@ -323,7 +392,7 @@ fn google_instance(
         o.insert("recurringEventId".into(), json!(series_id));
         o.insert(
             "originalStartTime".into(),
-            google_time(original, zone_of("start")),
+            google_time(&occ.start, zone_of("start")),
         );
         o.insert("start".into(), google_time(&occ.start, zone_of("start")));
         match &occ.end {
@@ -366,168 +435,6 @@ fn on_calendar_clock(payload: &mut Value, calendar_zone: Option<&str>) {
         let there = tz.at(at.timestamp());
         if there.offset() != at.offset() {
             *slot = json!(there.to_rfc3339_secs());
-        }
-    }
-}
-
-fn ics_object(obj: &LoadedIcsObject, zone: Option<&str>, window: &Window, out: &mut Listed) {
-    let vevents: Vec<Component> = ical::parse(&obj.ics)
-        .into_iter()
-        .flat_map(|c| c.children_named("VEVENT").cloned().collect::<Vec<_>>())
-        .collect();
-    let master = vevents.iter().find(|v| v.prop("RECURRENCE-ID").is_none());
-    let overrides: Vec<(&Component, EventTime)> = vevents
-        .iter()
-        .filter_map(|v| Some((v, ics::time_of(v.prop("RECURRENCE-ID")?)?)))
-        .collect();
-    let cancelled = |v: &Component| ics::status(v).as_deref() == Some("cancelled");
-    let unlisted = |reason: String| Unlisted {
-        calendar_id: obj.calendar_id.clone(),
-        event_row: obj.id.clone(),
-        reason,
-    };
-    let start_end = |v: &Component| {
-        let start = v.prop("DTSTART").and_then(ics::time_of);
-        let end = v
-            .prop("DTEND")
-            .and_then(ics::time_of)
-            .or_else(|| ics::end_from_duration(start.as_ref(), v.prop("DURATION")?));
-        (start, end)
-    };
-    let row = |v: &Component,
-               instance_id: &str,
-               series: bool,
-               original: Option<&EventTime>,
-               occ: &Occurrence| {
-        occurrence_row(
-            &obj.calendar_id,
-            instance_id,
-            series.then_some(obj.uid.as_str()),
-            original.map(|t| time_text(t, zone)),
-            occ,
-            zone,
-            ics::status(v).as_deref(),
-            v.text("SUMMARY").or_else(|| master?.text("SUMMARY")),
-            &obj.id,
-            json!({ "ics": vevent_text(v) }).to_string(),
-        )
-    };
-    let master_times = master.map(start_end);
-
-    if let Some(m) = master.filter(|m| !cancelled(m)) {
-        let (Some(start), end) = start_end(m) else {
-            out.unlisted.push(unlisted("no DTSTART".into()));
-            return;
-        };
-        let rules: Vec<String> = m.props_named("RRULE").map(|p| p.value.clone()).collect();
-        let rdates = ics::times_in(m, "RDATE");
-        let recurs = !(rules.is_empty() && rdates.is_empty());
-        let mut removed = ics::times_in(m, "EXDATE");
-        removed.extend(overrides.iter().map(|(_, rid)| rid.clone()));
-        let series = Series {
-            start: &start,
-            end: end.as_ref(),
-            rules: &rules,
-            rdates: &rdates,
-            removed: if recurs { &removed } else { &[] },
-        };
-        match occurrences::expand(&series, window, zone) {
-            Ok(occs) => {
-                for occ in &occs {
-                    let id = match recurs {
-                        true => format!("{}_{}", obj.uid, occ.start.key(zone)),
-                        false => obj.uid.clone(),
-                    };
-                    let original = recurs.then_some(&occ.start);
-                    out.rows.push(row(m, &id, recurs, original, occ));
-                }
-            }
-            Err(why) => out.unlisted.push(unlisted(why.to_string())),
-        }
-    }
-
-    for (v, rid) in &overrides {
-        if cancelled(v) {
-            continue;
-        }
-        let (start, end) = start_end(v);
-        let start = start.unwrap_or_else(|| rid.clone());
-        // A changed occurrence that does not say how long it is keeps
-        // the series' length.
-        let end = end.or_else(|| match &master_times {
-            Some((Some(ms), Some(me))) => same_length(&start, ms, me),
-            _ => None,
-        });
-        let one = Series {
-            start: &start,
-            end: end.as_ref(),
-            rules: &[],
-            rdates: &[],
-            removed: &[],
-        };
-        match occurrences::expand(&one, window, zone) {
-            Ok(occs) => {
-                let id = format!("{}_{}", obj.uid, rid.key(zone));
-                for occ in &occs {
-                    out.rows.push(row(v, &id, true, Some(rid), occ));
-                }
-            }
-            Err(why) => out.unlisted.push(unlisted(why.to_string())),
-        }
-    }
-}
-
-/// A meeting booked on Calendly: a one-off, under its Calendly uuid,
-/// its payload the scheduled event with its invitees.
-fn calendly_event(e: &LoadedCalendlyEvent, window: &Window, out: &mut Listed) {
-    let v = &e.event;
-    if google::str_of(v, "status") == Some("canceled") {
-        return;
-    }
-    let at = |key: &str| {
-        let t = datalib_time::parse_strict(google::str_of(v, key)?).ok()?;
-        Some(EventTime::At {
-            local: Offset::UTC.to_datetime(t.timestamp()),
-            zone: Zone::Utc,
-        })
-    };
-    let Some(start) = at("start_time") else {
-        out.unlisted.push(Unlisted {
-            calendar_id: e.calendar_id.clone(),
-            event_row: e.id.clone(),
-            reason: "no start_time".into(),
-        });
-        return;
-    };
-    let end = at("end_time");
-    let instance_id = google::str_of(v, "uri")
-        .and_then(datalib_etl_calendar::ingest::schema_raw::calendly_uuid)
-        .unwrap_or(&e.id);
-    let mut payload = v.clone();
-    if let Some(invitees) = &e.invitees {
-        payload["invitees"] = json!(invitees);
-    }
-    let one = Series {
-        start: &start,
-        end: end.as_ref(),
-        rules: &[],
-        rdates: &[],
-        removed: &[],
-    };
-    if let Ok(occs) = occurrences::expand(&one, window, None) {
-        for occ in &occs {
-            out.rows.push(occurrence_row(
-                &e.calendar_id,
-                instance_id,
-                None,
-                None,
-                occ,
-                None,
-                Some("confirmed"),
-                google::text(v, "name"),
-                &e.id,
-                payload.to_string(),
-            ));
         }
     }
 }
@@ -580,49 +487,6 @@ fn vevent_text(c: &Component) -> String {
     write(c, &mut lines);
     lines.push(String::new());
     lines.join("\r\n")
-}
-
-#[allow(clippy::too_many_arguments)]
-fn occurrence_row(
-    calendar_id: &str,
-    instance_id: &str,
-    series_id: Option<&str>,
-    original_start_time: Option<String>,
-    occ: &Occurrence,
-    zone: Option<&str>,
-    status: Option<&str>,
-    title: Option<String>,
-    event_row: &str,
-    payload: String,
-) -> OccurrenceRow {
-    let (s, e) = occurrences::span(&occ.start, occ.end.as_ref(), zone)
-        .expect("expand only returns occurrences whose span it read");
-    OccurrenceRow {
-        calendar_id: calendar_id.to_string(),
-        instance_id: instance_id.to_string(),
-        series_id: series_id.map(str::to_string),
-        original_start_time,
-        start_time: time_text(&occ.start, zone),
-        end_time: occ.end.as_ref().map(|t| time_text(t, zone)),
-        start_utc: utc_text(s),
-        end_utc: utc_text(e),
-        all_day: occ.start.is_all_day(),
-        time_zone: occ
-            .start
-            .zone_name()
-            .or(match occ.start {
-                EventTime::Date(_) => zone,
-                EventTime::At { .. } => None,
-            })
-            .map(str::to_string),
-        // RFC 5545 has no default; an event that does not say is on.
-        status: status
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_else(|| "confirmed".into()),
-        title,
-        event_row: event_row.to_string(),
-        payload,
-    }
 }
 
 /// A time as the event has it: a date for an all-day one, else the

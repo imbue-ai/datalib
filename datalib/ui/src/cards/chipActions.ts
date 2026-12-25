@@ -12,7 +12,7 @@ import { rowMenu, type MenuAction } from "@/config/rowMenu";
 import { setT0 } from "@/config/timeView";
 import { isDesktopApp, revealActionLabel } from "@/desktop";
 import { openExternal } from "@/externalLinks";
-import type { MenuEntry } from "@/grid/menu";
+import type { MenuEntry, MenuItem } from "@/grid/menu";
 import { filterToken } from "@/grid/query";
 import { pushToast } from "@/toasts";
 import { menuTarget, rowActions, withBrowse } from "./rowActions";
@@ -39,6 +39,7 @@ import {
   entities,
   entryOf,
   entityCardSource,
+  entityProblemsSource,
   entityCopyText,
   entityLogSource,
   entityMenu,
@@ -69,7 +70,12 @@ export type { ChipRef };
 
 /** A chip as it was drawn: what it names, and the name its producer
  *  showed before the resolver answered. */
-export type Chip = { ref: AnyChipRef; shownAs: string };
+export type Chip = {
+  ref: AnyChipRef;
+  shownAs: string;
+  /** The press was on the red or amber count in it, not on its name. */
+  onCount?: boolean;
+};
 
 /** Every menu entry any chip offers, in the one order every menu shows
  *  them: open what it names first (the double-click's card) and a step's
@@ -95,35 +101,7 @@ export type ChipAction = (typeof CHIP_ACTIONS)[number];
 /** An entry of a group's or step's Sources row, offered on its chip. */
 export type RowEntryId = `row:${MenuAction}`;
 export type ChipEntryId = ChipAction | RowEntryId;
-export type ChipEntry = {
-  id: ChipEntryId;
-  label: string;
-  separator?: boolean;
-  /** Why the entry cannot be taken now, shown on hover; null when it can. */
-  disabled?: string | null;
-  /** It stops or empties something. */
-  danger?: boolean;
-};
-
-/** An entry of a chip's menu as `ChipMenu` draws it: a chip's own, or one
- *  the surface adds, as the search field and the log-line card do. */
-export type MenuItem = Omit<ChipEntry, "id"> & { id: string };
-
-type Size = { width: number; height: number };
-
-/** Where a menu of `size` opens for a press at `at`: there, or moved
- *  left and up just enough to stay on screen. */
-export function menuPlacement(
-  at: { x: number; y: number },
-  size: Size,
-  viewport: Size,
-): { left: number; top: number } {
-  const MARGIN = 8;
-  return {
-    left: Math.max(0, Math.min(at.x, viewport.width - size.width - MARGIN)),
-    top: Math.max(0, Math.min(at.y, viewport.height - size.height - MARGIN)),
-  };
-}
+export type ChipEntry = Omit<MenuItem, "id"> & { id: ChipEntryId };
 
 /** The row's entries a chip leaves out, since the chip's own entries
  *  already are them: its id is the chip's Copy, and a step's sync
@@ -192,8 +170,15 @@ export function chipElAt(target: EventTarget | null | undefined): HTMLElement | 
   return el?.closest?.<HTMLElement>(CHIP_SELECTOR) ?? null;
 }
 
-/** What a chip element names. */
-export function chipOf(el: HTMLElement): Chip | null {
+/** What a chip element names, and, given where in it a press landed,
+ *  whether that was one of its counts. */
+export function chipOf(el: HTMLElement, at?: EventTarget | null): Chip | null {
+  const chip = namedBy(el);
+  const onCount = !!(at as Element | null | undefined)?.closest?.(".chip-count");
+  return chip && onCount ? { ...chip, onCount } : chip;
+}
+
+function namedBy(el: HTMLElement): Chip | null {
   const shownAs = el.dataset.shownAs ?? "";
   if (el.dataset.entity) return { ref: { kind: "entity", uri: el.dataset.entity }, shownAs };
   if (el.dataset.handle) return { ref: { kind: "person", handle: el.dataset.handle }, shownAs };
@@ -302,7 +287,7 @@ function ownMenuOf(chip: Chip): ChipEntry[] {
     }
     case "page": {
       const add: ChipEntry[] = hasContactsApp()
-        ? [{ id: "add", label: "Add to contacts…", separator: true }]
+        ? [{ id: "add", label: "Add to a contact…", separator: true }]
         : [];
       return withLocate(ref, [
         { id: "open", label: "Open" },
@@ -411,17 +396,19 @@ function subjectOf(ref: PersonRef): string {
   }
 }
 
-/** The person a chip just opened, as their page's source names them. Their
- *  page takes the keyboard from it, so Enter adds them; a page opened any
- *  other way leaves it alone. */
-export const justOpened = shallowRef<{ subject: string } | null>(null);
+/** The person a chip just opened, as their page's source names them, and
+ *  whether to add them. Their page takes the keyboard from it, so Enter
+ *  adds them; a page opened any other way leaves it alone. */
+export const justOpened = shallowRef<{ subject: string; adding: boolean } | null>(null);
 
-/** Open what a chip names; false for one that names nothing to open. A
- *  node chip's card opens once `nodes` has said what the node is. */
+/** Open what a chip names, or the problems behind the count in it that
+ *  was pressed; false for one that names nothing to open. A node chip's
+ *  card opens once `nodes` has said what the node is. */
 export function openChip(
-  ref: AnyChipRef,
+  { ref, onCount }: Chip,
   seenIn: string | null,
   openCard: (source: string) => void,
+  adding = false,
 ): boolean {
   if (ref.kind === "node") {
     const id = parseNode(ref.uri);
@@ -435,7 +422,7 @@ export function openChip(
     // have answered yet for a chip drawn a moment ago.
     justOpened.value = null;
     void entities.ask([ref.uri]).then(() => {
-      const source = entityCardSource(ref.uri);
+      const source = (onCount && entityProblemsSource(ref.uri)) || entityCardSource(ref.uri);
       if (source) openCard(source);
     });
     return true;
@@ -443,7 +430,7 @@ export function openChip(
   const source = chipCardSource(ref, seenIn);
   if (!source) return false;
   const person = ref.kind === "person" || ref.kind === "contact" || ref.kind === "page";
-  justOpened.value = person ? { subject: subjectOf(ref) } : null;
+  justOpened.value = person ? { subject: subjectOf(ref), adding } : null;
   openCard(source);
   return true;
 }
@@ -517,7 +504,7 @@ export async function runChipAction(id: ChipEntryId, chip: Chip, host: ChipHost)
   switch (id) {
     case "open":
     case "add":
-      openChip(ref, host.seenIn ?? null, host.openCard);
+      openChip(chip, host.seenIn ?? null, host.openCard, id === "add");
       return;
     case "annotate": {
       const target = annotationTarget(ref);

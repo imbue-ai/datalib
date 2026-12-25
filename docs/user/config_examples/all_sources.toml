@@ -70,7 +70,7 @@ name = "Grid and Search Index"
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
 config_entries = true
-network = "any"
+network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
@@ -88,7 +88,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "any"
+network = "none"
 
 # The Annotations app: labels, stars, thumbs and comments on anything, the
 # contacts' labels among them. `datalib-step help annotations-app`.
@@ -96,7 +96,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "any"
+network = "none"
 
 # The time-series index reads every source's time series, without copying
 # the points, for the charts.
@@ -107,7 +107,7 @@ name = "Time Series Index"
 [[steps]]
 id = "unified_time_series_index/time_series_index"
 command = "datalib-step run time_series_index"
-network = "any"
+network = "none"
 inputs = ["*/render_time_series"]
 reads = "pinned"
 locks = ["index"]
@@ -116,7 +116,7 @@ locks = ["index"]
 group = "unified_time_series_index"
 id = "unified_time_series_index"
 command = "datalib-applet unified_time_series_index"
-network = "any"
+network = "none"
 
 # --- airvisual by `export` ----------------------------------------------
 
@@ -151,7 +151,7 @@ path = "~/Downloads/airvisual-export/ten-forward"
 [[steps]]
 id = "airvisual/render_markdown"
 command = "datalib-step run render_markdown airvisual"
-network = "any"
+network = "none"
 inputs = ["airvisual/ingest"]
 reads = "pinned"
 
@@ -159,7 +159,7 @@ reads = "pinned"
 [[steps]]
 id = "airvisual/render_time_series"
 command = "datalib-step run render_time_series airvisual"
-network = "any"
+network = "none"
 inputs = ["airvisual/ingest"]
 reads = "pinned"
 
@@ -201,7 +201,7 @@ path = "~/Library/Messages"
 [[steps]]
 id = "apple_messages/render_markdown"
 command = "datalib-step run render_markdown apple_messages"
-network = "any"
+network = "none"
 inputs = ["apple_messages/ingest"]
 reads = "pinned"
 
@@ -262,7 +262,7 @@ path = "~/Pictures/Photos Library.photoslibrary"
 [[steps]]
 id = "apple_photos/render_markdown"
 command = "datalib-step run render_markdown apple_photos"
-network = "any"
+network = "none"
 inputs = ["apple_photos/ingest"]
 reads = "pinned"
 [steps.params]
@@ -308,7 +308,7 @@ until = "2372-12-31"
 [[steps]]
 id = "baby_connect/render_markdown"
 command = "datalib-step run render_markdown baby_connect"
-network = "any"
+network = "none"
 inputs = ["baby_connect/ingest"]
 reads = "pinned"
 
@@ -328,7 +328,8 @@ locks = ["embedder"]
 # --- beeper by `texts` --------------------------------------------------
 
 # The Beeper Texts desktop app's local data, with every option set, and
-# searchable. No sign-in; it reads the app's data directory.
+# searchable. It reads the app's data directory, after paging every chat
+# back through Beeper's local API so the app downloads the older messages.
 [[groups]]
 id = "beeper"
 name = "Beeper"
@@ -344,11 +345,17 @@ path = "~/Library/Application Support/BeeperTexts"  # the app's data directory; 
                                                     # the default on macOS
 media = true         # copy the app's cached media into blobs; false keeps the
                      # attachments' names without their bytes; default true
+fetch_history = true  # first page every chat back through Beeper's API, so
+                      # Beeper downloads its older messages; default false
+token_env_var = "BEEPER_API_TOKEN"  # the environment variable holding the
+                                    # API token; this is the default
+url = "http://127.0.0.1:23373"  # where the API answers; this is the desktop
+                                # app's, the default
 
 [[steps]]
 id = "beeper/render_markdown"
 command = "datalib-step run render_markdown beeper"
-network = "any"
+network = "none"
 inputs = ["beeper/ingest"]
 reads = "pinned"
 
@@ -409,7 +416,7 @@ until = "+21d"  # last day mirrored, included, the same way; omit for no end. Wi
 [[steps]]
 id = "calendar-google/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-google/ingest"]
 reads = "pinned"
 
@@ -430,7 +437,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-google/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-google/ingest"]
 reads = "pinned"
 
@@ -483,7 +490,7 @@ until = "2026-12-31"  # last day mirrored, included; omit for no end. With eithe
 [[steps]]
 id = "calendar-fastmail/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-fastmail/ingest"]
 reads = "pinned"
 
@@ -504,7 +511,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-fastmail/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-fastmail/ingest"]
 reads = "pinned"
 
@@ -557,7 +564,7 @@ until = "2026-12-31"  # last day mirrored, included; omit for no end. With eithe
 [[steps]]
 id = "calendar-caldav/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-caldav/ingest"]
 reads = "pinned"
 
@@ -578,7 +585,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-caldav/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-caldav/ingest"]
 reads = "pinned"
 
@@ -627,7 +634,7 @@ until = "+21d"        # last day mirrored, included, the same way; omit for no e
 [[steps]]
 id = "calendar-calendly/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-calendly/ingest"]
 reads = "pinned"
 
@@ -648,7 +655,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-calendly/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-calendly/ingest"]
 reads = "pinned"
 
@@ -681,7 +688,7 @@ path = "~/Downloads/calendar-export"  # the folder; each `.ics` file in it is on
 [[steps]]
 id = "calendar-ics/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-ics/ingest"]
 reads = "pinned"
 
@@ -702,7 +709,7 @@ locks = ["embedder"]
 [[steps]]
 id = "calendar-ics/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-ics/ingest"]
 reads = "pinned"
 
@@ -769,7 +776,7 @@ path = "~/Downloads/chatgpt-export.zip"
 [[steps]]
 id = "chatgpt-api/render_markdown"
 command = "datalib-step run render_markdown chatgpt"
-network = "any"
+network = "none"
 inputs = ["chatgpt-api/ingest"]
 reads = "pinned"
 
@@ -813,7 +820,7 @@ path = "~/Downloads/chatgpt-export.zip"  # the .zip, or the folder it was unzipp
 [[steps]]
 id = "chatgpt-export/render_markdown"
 command = "datalib-step run render_markdown chatgpt"
-network = "any"
+network = "none"
 inputs = ["chatgpt-export/ingest"]
 reads = "pinned"
 
@@ -886,7 +893,7 @@ cowork_session_ids = [                # only these Cowork tasks, by id or pasted
 [[steps]]
 id = "claude-api/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "any"
+network = "none"
 inputs = ["claude-api/ingest"]
 reads = "pinned"
 
@@ -931,7 +938,7 @@ path = "~/Downloads/claude-export"  # the folder holding `conversations.json`
 [[steps]]
 id = "claude-export/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "any"
+network = "none"
 inputs = ["claude-export/ingest"]
 reads = "pinned"
 
@@ -972,7 +979,7 @@ path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
 [[steps]]
 id = "claude_code/render_markdown"
 command = "datalib-step run render_markdown claude_code"
-network = "any"
+network = "none"
 inputs = ["claude_code/ingest"]
 reads = "pinned"
 
@@ -1015,7 +1022,7 @@ path = "~/Downloads/codex-backup"  # a copy of another machine's Codex home, the
 [[steps]]
 id = "codex/render_markdown"
 command = "datalib-step run render_markdown codex"
-network = "any"
+network = "none"
 inputs = ["codex/ingest"]
 reads = "pinned"
 
@@ -1077,7 +1084,7 @@ labels = ["Bridge crew", "Away team"]
 [[steps]]
 id = "contacts-google/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "any"
+network = "none"
 inputs = ["contacts-google/ingest"]
 reads = "pinned"
 
@@ -1131,7 +1138,7 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
 [[steps]]
 id = "contacts-fastmail/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "any"
+network = "none"
 inputs = ["contacts-fastmail/ingest"]
 reads = "pinned"
 
@@ -1185,7 +1192,7 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
 [[steps]]
 id = "contacts-carddav/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "any"
+network = "none"
 inputs = ["contacts-carddav/ingest"]
 reads = "pinned"
 
@@ -1227,7 +1234,7 @@ path = "~/Downloads/contacts-export"
 [[steps]]
 id = "contacts-vcf/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "any"
+network = "none"
 inputs = ["contacts-vcf/ingest"]
 reads = "pinned"
 
@@ -1296,7 +1303,7 @@ list_every_hours = 6           # list roles and threads at most this often; defa
 [[steps]]
 id = "discord/render_markdown"
 command = "datalib-step run render_markdown discord"
-network = "any"
+network = "none"
 inputs = ["discord/ingest"]
 reads = "pinned"
 
@@ -1354,7 +1361,7 @@ blob_download_concurrency = 8  # .eml files downloaded at once; default 8, 1 is 
 [[steps]]
 id = "email-jmap/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 inputs = ["email-jmap/ingest"]
 reads = "pinned"
 
@@ -1436,7 +1443,7 @@ path = "~/Takeout/Mail"
 [[steps]]
 id = "email-gmail/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 inputs = ["email-gmail/ingest"]
 reads = "pinned"
 
@@ -1481,7 +1488,7 @@ whole_threads = true  # also keep the rest of the thread of a message the labels
 # Everything but `path` names the account row the mailbox is filed under.
 [steps.params.mbox]
 path = "~/Downloads/email-export/All mail Including Spam and Trash.mbox"  # the file, a folder holding one, or a Takeout's .zip or folder of parts
-account_id = "picard_gmail"           # the account's id; default made from the file's name
+account_id = "picard_gmail"           # the account's id; default made from the file's name at the first sync
 display_name = "Picard's Gmail"       # the account's name; default its account_id
 email_address = "picard@example.com"  # the account's address; unset by default
 is_personal = true                    # a personal (not work) account; default true
@@ -1489,7 +1496,7 @@ is_personal = true                    # a personal (not work) account; default t
 [[steps]]
 id = "email-mbox/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 inputs = ["email-mbox/ingest"]
 reads = "pinned"
 
@@ -1543,7 +1550,7 @@ is_personal = true                               # a personal (not work) account
 [[steps]]
 id = "email-apple_mail/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 inputs = ["email-apple_mail/ingest"]
 reads = "pinned"
 
@@ -1581,7 +1588,7 @@ path = "~/Downloads/facebook-export"  # the folder the export's zips were unzipp
 [[steps]]
 id = "facebook/render_markdown"
 command = "datalib-step run render_markdown facebook"
-network = "any"
+network = "none"
 inputs = ["facebook/ingest"]
 reads = "pinned"
 
@@ -1620,7 +1627,7 @@ path = "~/Documents/starfleet"  # the tree to scan; `~` is your home folder
 [[steps]]
 id = "file_inventory/render_markdown"
 command = "datalib-step run render_markdown file_inventory"
-network = "any"
+network = "none"
 inputs = ["file_inventory/ingest"]
 reads = "pinned"
 
@@ -1672,7 +1679,7 @@ wellness_files = false     # each day's wellness FIT bundle (one zip a day, sens
 [[steps]]
 id = "garmin/render_markdown"
 command = "datalib-step run render_markdown garmin"
-network = "any"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"
 
@@ -1680,7 +1687,7 @@ reads = "pinned"
 [[steps]]
 id = "garmin/render_time_series"
 command = "datalib-step run render_time_series garmin"
-network = "any"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"
 
@@ -1722,7 +1729,7 @@ pull_requests = [         # only these PRs, as `owner/repo#NUM` or a github.com 
 [[steps]]
 id = "github/render_markdown"
 command = "datalib-step run render_markdown github"
-network = "any"
+network = "none"
 inputs = ["github/ingest"]
 reads = "pinned"
 
@@ -1775,7 +1782,7 @@ merge_requests = [        # only these MRs, as `namespace/project!IID` or a gitl
 [[steps]]
 id = "gitlab/render_markdown"
 command = "datalib-step run render_markdown gitlab"
-network = "any"
+network = "none"
 inputs = ["gitlab/ingest"]
 reads = "pinned"
 
@@ -1897,7 +1904,7 @@ file_ids = [               # only these files, as a bare id or a pasted docs.goo
 [[steps]]
 id = "google_drive/render_markdown"
 command = "datalib-step run render_markdown google_drive"
-network = "any"
+network = "none"
 inputs = ["google_drive/ingest"]
 reads = "pinned"
 
@@ -1943,11 +1950,18 @@ my_maps = true                     # My Maps maps: pins, lines, shapes and their
 play_books = true                  # Play Books highlights, notes, bookmarks, listening positions
 youtube_watch_history = true       # every video you watched
 youtube_subscriptions = true       # the channels you subscribe to
+keep = true                        # Keep notes and lists, with the pictures on them
+tasks = true                       # Google Tasks lists
+my_activity = true                 # My Activity pages: searches, files opened (Gemini has its own feed)
+notebooklm = true                  # NotebookLM chats, and what each notebook's sources are
+play_store = true                  # what you installed, acquired and bought on Google Play
+google_meet = true                 # the Meet calls you were on
+other_files = true                 # every other file, kept whole, so the export can be deleted
 
 [[steps]]
 id = "google_takeout/render_markdown"
 command = "datalib-step run render_markdown google_takeout"
-network = "any"
+network = "none"
 inputs = ["google_takeout/ingest"]
 reads = "pinned"
 
@@ -2000,7 +2014,7 @@ workspace_notes = true
 [[steps]]
 id = "granola/render_markdown"
 command = "datalib-step run render_markdown granola"
-network = "any"
+network = "none"
 inputs = ["granola/ingest"]
 reads = "pinned"
 
@@ -2058,7 +2072,7 @@ path = "~/Pictures/Lightroom/Enterprise.lrcat"
 [[steps]]
 id = "lightroom-catalog/render_markdown"
 command = "datalib-step run render_markdown lightroom"
-network = "any"
+network = "none"
 inputs = ["lightroom-catalog/ingest"]
 reads = "pinned"
 
@@ -2109,7 +2123,7 @@ path = "~/Pictures/Lightroom/Backups"
 [[steps]]
 id = "lightroom-backups/render_markdown"
 command = "datalib-step run render_markdown lightroom"
-network = "any"
+network = "none"
 inputs = ["lightroom-backups/ingest"]
 reads = "pinned"
 
@@ -2150,13 +2164,13 @@ projects = ["Warp core refit"]  # by name, as Linear shows it
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"
-network = "any"
+network = "none"
 inputs = ["linear/ingest"]
 reads = "pinned"
 
 # --- linkedin by `export` -----------------------------------------------
 
-# LinkedIn's "Get a copy of your data" export, unzipped, with every option
+# LinkedIn's "Download your data" export, unzipped, with every option
 # set, and searchable. Render emits the message threads, your posts and
 # comments, your skills, and your connections as contacts. Unzip each
 # newer export over the folder.
@@ -2176,7 +2190,7 @@ path = "~/Downloads/linkedin-export"  # the unzipped export: the folder of CSVs
 [[steps]]
 id = "linkedin/render_markdown"
 command = "datalib-step run render_markdown linkedin"
-network = "any"
+network = "none"
 inputs = ["linkedin/ingest"]
 reads = "pinned"
 
@@ -2223,7 +2237,7 @@ path = "~/Documents/Notes"  # the folder to scan, and everything under it
 [[steps]]
 id = "markdown/render_markdown"
 command = "datalib-step run render_markdown markdown"
-network = "any"
+network = "none"
 inputs = ["markdown/ingest"]
 reads = "pinned"
 
@@ -2270,7 +2284,7 @@ path = "~/Music"  # the folder to scan
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"
-network = "any"
+network = "none"
 inputs = ["media/ingest"]
 reads = "pinned"
 
@@ -2318,7 +2332,7 @@ attachments = true       # files attached to pages; default true
 [[steps]]
 id = "notion/render_markdown"
 command = "datalib-step run render_markdown notion"
-network = "any"
+network = "none"
 inputs = ["notion/ingest"]
 reads = "pinned"
 
@@ -2366,7 +2380,7 @@ path = "~/Documents/papers"  # the folder to scan, and everything under it
 [[steps]]
 id = "pdf/render_markdown"
 command = "datalib-step run render_markdown pdf"
-network = "any"
+network = "none"
 inputs = ["pdf/ingest"]
 reads = "pinned"
 
@@ -2465,7 +2479,7 @@ aep_env_var = "SIGNAL_BACKUP_PASSPHRASE_PICARD"  # env var holding the passphras
 [[steps]]
 id = "signal/render_markdown"
 command = "datalib-step run render_markdown signal"
-network = "any"
+network = "none"
 inputs = ["signal/ingest"]
 reads = "pinned"
 
@@ -2533,8 +2547,8 @@ dm_conversations = ["D024BE7LH", "https://enterprise.slack.com/archives/G0ABC12D
                                # shows it open with new messages, and daily if closed
 refresh_window_days = 30       # re-walk this many trailing days for edits, reactions
                                # and deletions; default 30, 0 turns it off
-refresh_every_minutes = 60     # re-walk that window at most this often; default 60,
-                               # 0 re-walks it on every sync
+refresh_every_minutes = 1380   # re-walk that window at most this often; default 1380
+                               # (23 hours), 0 re-walks it on every sync
 list_every_hours = 6           # re-read the user list and bookmarks at most this often;
                                # default 6, 0 re-reads them on every sync. New authors are
                                # looked up as their messages land either way
@@ -2550,7 +2564,7 @@ context_after = "+2d"          # walk only this long after each one; unset walks
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
-network = "any"
+network = "none"
 inputs = ["slack/ingest"]
 reads = "pinned"
 
@@ -2591,7 +2605,7 @@ path = "~/Downloads/sms-backup"
 [[steps]]
 id = "sms_backup_restore/render_markdown"
 command = "datalib-step run render_markdown sms_backup_restore"
-network = "any"
+network = "none"
 inputs = ["sms_backup_restore/ingest"]
 reads = "pinned"
 
@@ -2644,7 +2658,7 @@ since = "2024-01-01"
 [[steps]]
 id = "todoist/render_markdown"
 command = "datalib-step run render_markdown todoist"
-network = "any"
+network = "none"
 inputs = ["todoist/ingest"]
 reads = "pinned"
 
@@ -2691,7 +2705,7 @@ key_env_var = "WHATSAPP_ENTERPRISE_PHONE_KEY"  # the variable holding the key as
 [[steps]]
 id = "whatsapp/render_markdown"
 command = "datalib-step run render_markdown whatsapp"
-network = "any"
+network = "none"
 inputs = ["whatsapp/ingest"]
 reads = "pinned"
 
@@ -2756,7 +2770,7 @@ device_udid = "ffeeddccbbaa99887766554433221100"
 [[steps]]
 id = "yolink/render_markdown"
 command = "datalib-step run render_markdown yolink"
-network = "any"
+network = "none"
 inputs = ["yolink/ingest"]
 reads = "pinned"
 
@@ -2764,6 +2778,6 @@ reads = "pinned"
 [[steps]]
 id = "yolink/render_time_series"
 command = "datalib-step run render_time_series yolink"
-network = "any"
+network = "none"
 inputs = ["yolink/ingest"]
 reads = "pinned"

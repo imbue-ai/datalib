@@ -48,8 +48,9 @@
 //! 16. `backup_secrets.rs`: a WhatsApp or Signal ingest names the
 //!     variable holding its backup secret.
 //! 17. `check_verb.rs`: the `datalib-step` entry's `verbs` take `check`.
-//! 18. `annotations_applet.rs`: a config with the contacts app gets the
-//!     Annotations app beside it, which holds the contacts' labels.
+//! 18. `annotations_applet.rs`: a config with the contacts app or the
+//!     grid applet gets the Annotations app, which holds the contacts'
+//!     labels and the bookmarks.
 //!
 //! Every rewrite after `convert.rs` is also one `datalib-http` makes by
 //! itself ([`UNATTENDED`]), and every one before `explicit_steps.rs`
@@ -64,6 +65,7 @@ pub mod config_entries;
 pub mod conversation_settings;
 pub mod convert;
 pub mod explicit_steps;
+pub mod held_network;
 pub mod index_name;
 pub mod index_step_name;
 pub mod input_patterns;
@@ -342,8 +344,9 @@ pub fn upgrade_backup_secrets(text: &str) -> Result<Option<String>> {
 
 /// Add `check` to `datalib-step`'s verbs (`check_verb.rs`). Refused,
 /// naming the program, when its `verbs` spans lines.
-/// Add the Annotations app beside the contacts app, which no longer holds
-/// labels (`annotations_applet.rs`).
+/// Add the Annotations app to a config that runs the contacts app or the
+/// grid applet: it holds the labels and bookmarks they no longer do
+/// (`annotations_applet.rs`).
 pub fn upgrade_annotations_applet(text: &str) -> Result<Option<String>> {
     if !annotations_applet::is_retired(text).unwrap_or(false) {
         return Ok(None);
@@ -655,9 +658,9 @@ pub const UNATTENDED: [Rewrite; 21] = [
         run: upgrade_check_verb,
     },
     Rewrite {
-        why: "has the contacts app and no Annotations app",
-        what: "labels on contacts and senders are the Annotations app's, so it is turned on \
-               beside the contacts app, which no longer holds them",
+        why: "has the contacts app or the grid applet, and no Annotations app",
+        what: "labels on contacts and senders, and bookmarks, are the Annotations app's, so \
+               it is turned on beside the applet that used to hold them",
         run: upgrade_annotations_applet,
     },
     Rewrite {

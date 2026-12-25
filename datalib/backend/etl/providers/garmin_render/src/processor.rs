@@ -45,11 +45,7 @@ impl SourceRender for GarminRender {
         }
         let parsed = parse(raw_path, ctx.raw_range())
             .with_context(|| format!("garmin parse {}", raw_path.display()))?;
-        ctx.report_unparsed(
-            &ReadScope::Whole(TABLES.to_vec()),
-            &parsed.unparsed,
-            Some(self.render_version()),
-        )?;
+        ctx.report_unparsed(&ReadScope::Whole(TABLES.to_vec()), &parsed.unparsed)?;
         ctx.declare_render_unit(&page, &inputs())?;
         let mut on_doc = |md| ctx.emit_doc(md);
         let s = render_all(&parsed, ctx.name, ctx.progress, &mut on_doc)

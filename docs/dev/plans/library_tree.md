@@ -17,6 +17,14 @@ the code does was read from the tree on 2026-11-29, after #2112, #2113,
 #2120 and #2124 landed. Thad's answers are written into the sections
 they settle; §"Questions" lists what is still open.*
 
+*Since revised (2026-12-18), and not written into the sections below:
+the top of the tree is Data, Contacts, Annotations, Bookmarks and
+Manage. There is no Applets level at the top (§2 put Contacts,
+Annotations and Time series under one); Time series is a view of Data
+and of the nodes that have one; and Home is shown as Bookmarks. What
+the tree does today is in
+[`applets.md`](../../user/applets.md#the-library-tree).*
+
 ## The idea
 
 Unix lets one program list, open and link anything because everything
@@ -435,7 +443,7 @@ datalib:node/<uuid>                       (the same node as either, if the uuid 
 
 Built (step 5) as **a store of its own under `datalib_curated/`**,
 `datalib_curated/datalib_home/home.doltlite_db`, beside the contacts
-and the problem mutes (`datalib/backend/home/README.md`).
+and the annotations (`datalib/backend/home/README.md`).
 
 - It is a person's work, which no step can rebuild, and resets never
   touch `datalib_curated/`.

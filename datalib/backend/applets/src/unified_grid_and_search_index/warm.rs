@@ -164,7 +164,7 @@ pub(super) async fn warm_once(s: &Index) -> Warming {
     }
     for query in WARMING_SEARCHES {
         let parsed = parse_query(query);
-        let Ok((parsed, _)) = with_people(&s.root, query, parsed).await else {
+        let Ok((parsed, _)) = with_people(s, query, parsed).await else {
             continue;
         };
         match meaning_ranking(s, &parsed).await {

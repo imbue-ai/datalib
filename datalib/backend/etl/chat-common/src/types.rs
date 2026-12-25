@@ -83,6 +83,11 @@ pub enum AuthorKind {
     /// Whoever the label names: a person, an assistant, a tool.
     #[default]
     Named,
+    /// Whoever the handle names. The record gives no name, and neither
+    /// does the label, which is empty: the source keeps a card for the
+    /// person, keyed by the handle, and whoever shows the item reads the
+    /// name there.
+    ByHandle,
     /// The account itself, under a stand-in such as "Me" or "User".
     Account,
     /// Someone the source does not name, under a stand-in such as
@@ -227,7 +232,9 @@ pub struct NormalizedChatItem {
     /// What the item says, in the form its text came in
     /// (`datalib_etl_render::blocks`): typed text, someone's markdown, or
     /// blocks the provider built. Text items always carry this; attachment
-    /// items use it as the caption; system items use it as the summary.
+    /// items use it as the caption. A system item with no `system_note` is
+    /// drawn as its one line: one paragraph, where the line names someone
+    /// by their chip.
     pub text: Vec<Block>,
     pub kind: ItemKind,
     pub attachments: Vec<NormalizedAttachment>,
@@ -293,7 +300,7 @@ pub struct NormalizedChatItem {
     pub replies: Option<Replies>,
     /// A place the item shares (a pinned location, a live location), drawn
     /// after its text as a `geo:` link and kept on its row, so the map and
-    /// `place:` find it. `None` for an item that shares none.
+    /// `near:` find it. `None` for an item that shares none.
     pub place: Option<SharedPlace>,
     /// What the provider could not do with this item while normalizing
     /// it — a stamp upstream sent that would not parse, a field left
@@ -403,6 +410,10 @@ impl UpstreamRef {
 /// dropping a real event with nothing to say it happened.
 #[derive(Debug, Clone, Serialize)]
 pub struct OrphanReactions {
+    /// The node that stands for the message being reacted to, minted by
+    /// the provider: its body says it is not here, and its reactions sit
+    /// under it.
+    pub target_uuid: String,
     /// The upstream's id for the message being reacted to. Shown as-is:
     /// there is nothing to link it to.
     pub target_native_id: String,

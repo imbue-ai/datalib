@@ -94,7 +94,7 @@ impl SourceRender for PdfRender {
         // render unit is declared failed, so the page stays, even on a full
         // walk, and the problem says why.
         for f in &s.failures {
-            ctx.report_document_failed(&f.doc_uuid, &f.error, Some(self.render_version()))?;
+            ctx.report_document_failed(&f.doc_uuid, &f.error)?;
             ctx.fail_render_unit(&f.blake3, &f.error)?;
         }
 

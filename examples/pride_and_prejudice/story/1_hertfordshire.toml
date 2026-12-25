@@ -123,6 +123,19 @@ place = "longbourn"
 description = "Up Oakham Mount alone. The only quiet hour of the day."
 
 [[beat]]
+kind = "photo"
+at = 1811-10-04T07:05:00+00:00
+image = "longbourn_mist"
+title = "The meadow at sunrise"
+caption = "Up before anyone. The whole meadow was under a sea of mist, and the sheep were wading in it."
+place = "longbourn"
+album = "Hertfordshire"
+favorite = true
+spot = "The meadow below the house"
+lat = 51.7993
+lon = -0.129
+
+[[beat]]
 kind = "event"
 at = 1811-10-15T19:30:00+00:00
 end = 1811-10-16T02:00:00+00:00
@@ -219,6 +232,16 @@ at = 1811-10-15T23:47:00+00:00
 chat = "jane"
 from = "jane"
 text = "Dear Lizzy! 🙈"
+
+[[beat]]
+kind = "review"
+at = 1811-10-16T11:20:00+00:00
+place = "meryton"
+stars = 3
+text = """A good floor, tolerable punch and three fiddles that keep time. Gentlemen
+are scarce: I sat out two dances for want of a partner, and was pronounced
+tolerable myself by one who would not ask me. Go for the fiddles."""
+answers = [["Atmosphere", 4], ["Wait time", "Two dances"]]
 
 [[beat]]
 kind = "email"
@@ -592,6 +615,16 @@ so I have! Do say you will all come.
 C. B."""
 
 [[beat]]
+kind = "photo"
+at = 1811-11-22T15:30:00+00:00
+image = "rainy_window"
+title = "Rain, and rain"
+caption = """The fourth day of rain. No walking to Meryton, no news, and Kitty and Lydia
+have nothing to do but make shoe-roses for the ball. The cat alone is content."""
+place = "longbourn"
+album = "Hertfordshire"
+
+[[beat]]
 kind = "event"
 at = 1811-11-26T20:00:00+00:00
 end = 1811-11-27T03:00:00+00:00
@@ -810,6 +843,20 @@ place = "longbourn"
 organizer = "mrs_bennet"
 attendees = ["mr_gardiner", "mrs_gardiner"]
 notes = "Aunt Gardiner has offered to take Jane back to Gracechurch Street with them."
+
+[[beat]]
+kind = "photo"
+at = 1811-12-25T10:15:00+00:00
+image = "christmas_snow"
+title = "Snow for Christmas"
+caption = """Snow for Christmas. My aunt Gardiner brought all the news of London; the robin
+brought none, and was better company."""
+place = "longbourn"
+album = "Hertfordshire"
+favorite = true
+spot = "The walled garden, Longbourn"
+lat = 51.8013
+lon = -0.1264
 
 [[beat]]
 kind = "email"

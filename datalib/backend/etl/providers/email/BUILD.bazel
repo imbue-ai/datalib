@@ -115,6 +115,7 @@ rust_test(
         "//datalib/backend/etl/web:datalib_etl_web",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sql_work:datalib_sql_work",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/app_schema:app_schema",
         "//datalib/backend/remote_fetch:datalib_remote_fetch",

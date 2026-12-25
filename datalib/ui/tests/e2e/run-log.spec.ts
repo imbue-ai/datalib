@@ -333,8 +333,9 @@ test("a clicked line is only selected; a double-click opens it, and it can narro
   await page.keyboard.press("Escape");
   await expect(openEntry).toBeHidden();
 
-  await first.locator('.slick-cell[col-id="msg"]').dblclick();
-  // The card mounts in a new column after the double-click; on a loaded
+  // ⌥, so the line opens beside the log and not in its place.
+  await first.locator('.slick-cell[col-id="msg"]').dblclick({ modifiers: ["Alt"] });
+  // The card mounts in a new pane after the double-click; on a loaded
   // runner give it what the first row got above.
   await expect(inspector).toBeVisible({ timeout: 10_000 });
   await expect(inspector.locator(".ll-msg")).toHaveText(msg);

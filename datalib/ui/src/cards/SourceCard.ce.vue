@@ -8,7 +8,6 @@
 // `rowActions.ts`); the series are `GET /api/manage/groups/{id}/dashboard`.
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Directive } from "vue";
 import {
-  UNIFIED_GRID_AND_SEARCH_INDEX,
   type Dashboard,
   type InvocationInfo,
   type ManageResponse,
@@ -23,6 +22,7 @@ import { formatBytes } from "@/config/bytes";
 import RunLogPanel from "@/components/RunLogPanel.ce.vue";
 import TimeChart from "./TimeChart.ce.vue";
 import { groupCharts, groupSpan, stepCharts, type Chart } from "./dashboardCharts";
+import { followProblems } from "./problems";
 import { rowActions, withBrowse, type ActionRow } from "./rowActions";
 import { renderBadges, renderQuantity, renderStatus } from "./cellRenderers";
 import { logSource, sourceCardOpts, type SourceViewOpts } from "./cardSources";
@@ -289,6 +289,7 @@ let clock: ReturnType<typeof setInterval> | null = null;
 const refreshRows = oneAtATime(() => loadRows());
 
 onMounted(async () => {
+  followProblems();
   // Listen before the first load: a card closed while that load is out
   // has already run its unmount, and would never stop listening.
   clock = setInterval(() => {
@@ -350,16 +351,7 @@ onUnmounted(() => {
           <span
             v-if="groupRow.problems.length"
             v-cell="renderBadges('problems', groupRow.problems)"
-            :title="
-              groupRow.problems_query
-                ? 'Double-click the counts for the problems'
-                : 'Double-click the counts for the log'
-            "
-            @dblclick="
-              groupRow.problems_query
-                ? actions.openProblems(groupRow, `${UNIFIED_GRID_AND_SEARCH_INDEX}/problems`)
-                : actions.openStepLog(groupRow)
-            "
+            @dblclick="actions.openProblems(groupRow)"
           />
         </span>
         <span v-cell="renderStatus(groupRow.status)" class="sd-status" />

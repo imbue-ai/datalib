@@ -124,7 +124,7 @@ pub enum Table {
     #[strum(serialize = "disk")]
     Disk,
     /// What a person curated: a store under `datalib_curated/` (the
-    /// contacts app's, the problem mutes) published a new commit. A
+    /// contacts app's, the Annotations app's) published a new commit. A
     /// draft's autosave is no commit, so it sends none.
     #[serde(rename = "curated")]
     #[strum(serialize = "curated")]
@@ -438,7 +438,7 @@ async fn index_head(root: &Path) -> anyhow::Result<Option<String>> {
     if !path.exists() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(&path).await?;
+    let pool = datalib_pin::open_reader_on_main(&path).await?;
     let generation = datalib_pin::generation(&pool).await;
     pool.close().await;
     Ok(generation?)
@@ -458,7 +458,7 @@ async fn store_head(path: &Path) -> anyhow::Result<Option<String>> {
     if !path.exists() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(path).await?;
+    let pool = datalib_pin::open_reader_on_main(path).await?;
     let head = datalib_pin::head(&pool).await;
     pool.close().await;
     Ok(head?.map(|pin| pin.commit().to_string()))
@@ -483,7 +483,7 @@ async fn curated_heads(root: &Path) -> BTreeMap<PathBuf, String> {
                 continue;
             }
             let head = async {
-                let pool = datalib_pin::open_reader(&path).await?;
+                let pool = datalib_pin::open_reader_on_main(&path).await?;
                 let head = datalib_pin::head(&pool).await;
                 pool.close().await;
                 anyhow::Ok(head?.map(|pin| pin.commit().to_string()))
@@ -568,9 +568,6 @@ async fn expand(
                 Ok(head) if head != seen.index_head => {
                     seen.index_head = head;
                     out.insert(RootEvent::IndexChanged);
-                    // A row's count leaves out the muted problems the
-                    // index holds, which this may have changed.
-                    out.insert(table(Table::ManageRows));
                 }
                 Ok(_) => {}
                 Err(e) => tracing::debug!("watch: the grid index's head is unreadable now: {e:#}"),
@@ -588,7 +585,7 @@ async fn expand(
             Moved::Curated => {
                 if curated_moved(curated_heads(root).await, &mut seen.curated_heads) {
                     out.insert(table(Table::Curated));
-                    // The mutes store is curated, and a mute moves a count.
+                    // A mute is a filing in a curated store, and moves a count.
                     out.insert(table(Table::ManageRows));
                 }
             }

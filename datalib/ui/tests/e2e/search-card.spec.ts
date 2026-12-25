@@ -12,13 +12,16 @@ import {
   shownCards,
   stubStream,
   SEARCH_TIMEOUT,
+  firstPane,
+  viewTab as paneTab,
+  backButton,
 } from "./grid-helpers";
 
 const input = (page: Page) => page.getByTestId("search-input");
-const viewTab = (page: Page, name: string) =>
-  shownCards(page).getByRole("tab", { name, exact: true });
+// A view tab of the leftmost pane, which is the search's in this spec.
+const viewTab = (page: Page, name: string) => paneTab(firstPane(page), name);
 const results = (page: Page) =>
-  shownCards(page).getByRole("list", { name: "Results" }).locator(".sc-result");
+  shownCards(page).getByRole("listbox", { name: "Results" }).locator(".sc-result");
 const listShows = (page: Page) => shownCards(page).locator(".sc-main");
 const tableShows = (page: Page) => shownCards(page).locator(".grid-wrap");
 const panel = (page: Page) => page.getByTestId("search-panel");
@@ -54,61 +57,26 @@ async function asksFor(page: Page, sort: string, act: () => Promise<unknown>) {
 }
 
 test("the list and the table are two views of one query", async ({ page }) => {
-  // As a browser that has never picked a view: the suite's own pick of
-  // the table (playwright.config.ts) is taken out once, not on each load.
-  await page.addInitScript(() => {
-    if (sessionStorage.getItem("view-pick-cleared")) return;
-    localStorage.removeItem("datalib-search-view");
-    sessionStorage.setItem("view-pick-cleared", "1");
-  });
-  await page.goto(GRID);
+  await page.goto("/searchView()");
   await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
-  // The table asks nothing until it is shown.
+  // A list draws no table.
   await expect(shownCards(page).locator(".grid-box .slickgrid-container")).toHaveCount(0);
 
-  await runSearch(page, "is:document -kind:nothing");
-  await expect(listShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:nothing");
+  await runSearch(page, "is:document -kind:Problem");
+  await expect(listShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:Problem");
 
+  // The table is the same search in the same pane, and a step of the tab.
   await viewTab(page, "Table").click();
-  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:nothing");
+  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:Problem");
   await expect(shownCards(page).locator(".grid-box .slickgrid-container")).toBeVisible();
-  await expect(results(page).first()).toBeHidden();
-  await expect(input(page)).toHaveAttribute("data-query", "is:document -kind:nothing");
-
-  // The view is kept with the card.
-  await page.reload();
+  await expect(results(page)).toHaveCount(0);
+  await expect(input(page)).toHaveAttribute("data-query", "is:document -kind:Problem");
   await expect(viewTab(page, "Table")).toHaveAttribute("aria-selected", "true");
-  await expect(tableShows(page)).toHaveAttribute("data-shown-query", "is:document -kind:nothing");
 
-  await viewTab(page, "List").click();
-  await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
-  await expect(shownCards(page).locator(".grid-box .slickgrid-container")).toBeHidden();
-});
-
-test("a new search opens on the view picked last", async ({ page }) => {
-  // The suite's pick is the table.
-  await page.goto(GRID);
-  await expect(viewTab(page, "Table")).toHaveAttribute("aria-selected", "true");
-  await viewTab(page, "List").click();
-  await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
-
-  await page.goto(`${GRID}::q%3D`);
+  await backButton(page).click();
   await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
   await expect(results(page).first()).toBeVisible({ timeout: 10_000 });
-});
-
-test("gridView is the grid over a table it is given, and says so when given none", async ({
-  page,
-}) => {
-  await page.goto(
-    `/${encodeURIComponent('gridView({"url":"/applet/unified_grid_and_search_index/problems"})')}`,
-  );
-  await expect(shownCards(page).locator(".grid-wrap")).toHaveAttribute("data-shown-query", "");
-  await expect(shownCards(page).getByRole("tablist", { name: "View" })).toHaveCount(0);
-
-  await page.goto("/gridView()");
-  await expect(shownCards(page)).toContainText("gridView needs the url of the table to show");
 });
 
 test("a source chip in the panel writes the filter, and goes once one source is picked", async ({
@@ -170,7 +138,7 @@ test("the panel writes the query a person could have typed", async ({ page }) =>
   await expect(tableShows(page)).toHaveAttribute("data-shown-query", shown ?? "");
 
   // A click outside puts it away.
-  await page.locator(".br-page").click({ position: { x: 5, y: 5 } });
+  await page.locator(".br-panes").click({ position: { x: 5, y: 5 } });
   await expect(panel(page)).toHaveCount(0);
 });
 
@@ -219,7 +187,10 @@ test("the list keeps what is loaded and picked when the index moves", async ({ p
   // Scrolling to the end of the list reads the next page.
   await results(page).last().scrollIntoViewIfNeeded();
   await expect(results(page)).toHaveCount(100);
-  await results(page).nth(70).click();
+  // Beside the list, which a plain click would put the result in place of.
+  await results(page)
+    .nth(70)
+    .click({ modifiers: ["Alt"] });
   // textContent, as toHaveText reads it: innerText breaks a title of chips
   // into lines.
   const title = (await pickedResult(page).locator(".sc-title").textContent()) ?? "";

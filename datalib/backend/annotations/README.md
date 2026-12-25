@@ -5,8 +5,9 @@ the labels they make to say it with. The `datalib_annotations` applet
 (`applets/src/datalib_annotations.rs`) is its one writer; the grid
 applet reads it to draw the Library tree and answer a search, the
 contacts applet to show a contact's labels. Its store is
-`datalib_curated/datalib_annotations/annotations.doltlite_db`, and like
-every curated store nothing can rebuild it: every write is a commit.
+`datalib_curated/datalib_annotations/annotations.doltlite_db`, a
+curated store, which nothing can rebuild
+([`app_stores.md`](../../../docs/dev/app_stores.md#the-curated-stores)).
 
 What an agent is told about it is
 [`docs/user/annotations_app.md`](../../../docs/user/annotations_app.md);
@@ -43,23 +44,82 @@ for the outer one finds what is filed under the inner one
 remove those first.
 
 A **role** names a label the app makes and finds by what it is for, never
-by its name, as JMAP marks its special mailboxes (`Role`). The one role
-is `real`: a person or a sender filed in is not spam, filed out is; the
-contacts card's *Unfiled* hides the senders filed out. The first open
-also makes the label *Bookmarks*, an ordinary label a person may rename
-or remove; the `once` table records that it was made, so it is never
-made again.
+by its name, as JMAP marks its special mailboxes (`Role`). An open makes
+the label of each role that has none, under its first free name. There
+are two:
+
+- `real`: a person or a sender filed in is not spam, filed out is; the
+  contacts card's *Not in contacts* hides the senders filed out.
+- `muted`: a problem filed in counts toward nothing (§"Muting a
+  problem"). It is first called *Muted problems*.
+- `bookmarks`: what a person keeps to come back to (§"Bookmarks"). It is
+  first called *Bookmarks*.
+
+## Bookmarks
+
+A bookmark is a filing under the label with the role `bookmarks`, or
+under a label a person made inside it. The app's ☆ in a pane's header
+files what the pane shows there and ★ takes the filing away
+(`datalib/ui/src/views/bookmarks.ts`); anything a filing may be about
+may be bookmarked.
+
+Releases up to 0.63 kept bookmarks apart, as folders and links in
+`datalib_curated/datalib_home/home.doltlite_db`
+([`home/README.md`](../home/README.md)), and made *Bookmarks* as an
+ordinary label. Two things bring such a library forward:
+
+1. Rung 4 of the ladder gives the top-level label called *Bookmarks*
+   the role, if the store recorded making it. Where a person removed or
+   renamed it, the open makes a new one, as for any role.
+2. The first open copies the old store, once (`bookmarks.rs`, and the
+   `once` table records it): a folder becomes a label inside *Bookmarks*
+   with the folder's uuid, so a pin or a filing naming the folder names
+   the label; a link becomes a filing of what it named under its
+   folder's label, with the link's name as `shown_as`. Two folders in
+   one place whose names differ only by case get a number, and a name
+   longer than a label's is cut. The old file is left where it is and
+   never read again.
+
+## Muting a problem
+
+A **problem** is a node saying what a step could not fully do to one
+record, filed under what it is about (`etl/README.md` §"Problems stay in
+the step that found them"). Many are true and cannot be fixed: a
+corrupt PDF, a date written in a form nobody can parse, a file no source
+reads. Counted for as long as they hold, they would keep the Dashboard's
+"Needs you" from ever emptying, and hide among them a problem that does
+need someone, such as an expired sign-in.
+
+So a person can **mute** a problem they have seen: in a search's table
+they select problems, right-click, and pick **Mute**. That files each in
+the label with the role `muted`; **Unmute** takes the filing away.
+
+- **The problem stays.** A search still finds it and the document's
+  banner still lists it, both faded. `muted:no` leaves the muted ones
+  out and `muted:yes` finds only them, whatever the label is called.
+- **It counts toward nothing**: not its source, not the step that found
+  it ([how a count is made](../etl/README.md#how-problems-are-counted)).
+- **It lasts until the problem changes.** A filing names the problem's
+  node, minted (`datalib_id::problem_node_id`) from what names the
+  problem (the source, the record, the field, the reason) and never from
+  its message or its stamps. A sync or a reset that finds the same
+  problem again finds it muted; a problem that became another comes back
+  unmuted.
+- **An agent's waits for a person**, as anything an agent says does.
+- **Only what is filed directly in the label is muted**, not what is in a
+  label a person made inside it, so Unmute always undoes it.
+
+Muting a whole kind (every "file no feed reads" from one source) and a
+mute that expires are not built.
 
 ## Who said so
 
-The rules are the ones the contacts app kept for its links, for every
-kind (`rules.rs`, pure functions over values):
+An agent proposes and a person decides, by the rules
+[`contacts.md`](../../../docs/dev/contacts.md#agents-propose-a-person-decides)
+gives for both apps; `rules.rs` holds them for annotations, as pure
+functions over values (`plan_agent` decides what an agent may write).
+What is particular to annotations:
 
-- A person's word is final (`decided_how` `manual`). An agent's waits
-  for a person (`reviewed_at_utc` none) and counts for nothing until Yes:
-  no listing, count or search reads it.
-- An agent writes over nothing, or over its own word no person has
-  looked at; a person's word stands, a No included (`plan_agent`).
 - A person saying what an agent said confirms it, and the row still
   names the agent; saying something else makes the row the person's
   (`person_says`).

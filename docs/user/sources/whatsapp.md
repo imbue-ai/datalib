@@ -95,10 +95,14 @@ The options that choose what is kept:
   shows with no text. Cause: Datalib's implementation (an accidental
   limitation of the render). Nothing changes it; the raw store holds
   the full rows.
-- **A reply is not linked to the message it quotes, and @-mentions are
-  not recognised.** The quoted message is copied into the store but not
-  drawn. Cause: Datalib's implementation (the render sets no reply or
-  mention). Nothing changes it.
+- **A reply is not linked to the message it quotes.** The quoted message
+  is copied into the store but not drawn. Cause: Datalib's
+  implementation (the render sets no reply). Nothing changes it.
+- **An @-mention is drawn as the person only where the backup knows
+  them.** WhatsApp writes one as `@` and the digits of the person's
+  account; where the backup lists that account it is a chip with their
+  name, and `with:` finds the message. Digits it does not list stay as
+  written. This has been tested on made-up backups only.
 - **Some kinds of message are copied but not drawn as what they
   are.** Messages, their attachments and reactions, system notices,
   calls ("Missed voice call from …"), deleted messages ("… deleted a

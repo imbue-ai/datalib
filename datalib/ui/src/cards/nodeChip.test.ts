@@ -87,8 +87,8 @@ describe("a node chip", () => {
   });
 
   /** A page opens as itself, one of its rows as the page at that row, a
-   *  page with pages below it as its node card on the page, a place of a
-   *  source's tree as its node card; a node only the Library makes opens
+   *  page with pages below it as itself too, a place of a source's tree as
+   *  its node card; a node only the Library makes opens
    *  nothing. */
   it("opens what its node is", () => {
     const at = (id: string) => `datalib:node/${id}`;
@@ -97,7 +97,7 @@ describe("a node chip", () => {
     );
     expect(nodeCardOf(URI, { label: "Entry", doc: PAGE }, "Entry")).toBe(documentSource(PAGE, ID));
     expect(nodeCardOf(URI, { label: "Roster", doc: ID, has_children: true }, "Roster")).toBe(
-      nodeSource({ node: URI, name: "Roster", doc: ID }),
+      documentSource(ID),
     );
     expect(nodeCardOf(URI, { label: "#bridge", indexed: true }, "#bridge")).toBe(
       nodeSource({ node: URI, name: "#bridge" }),
@@ -144,6 +144,22 @@ describe("a node chip", () => {
     contactsSay({});
     expect(nodeCell(URI, "+447700900102")?.dataset.shownAs).toBe("Jane");
     expect(titleOfNode(URI, "+447700900102")).toBe("Jane");
+  });
+
+  /** An id no node of this library has (one deleted since, a link from
+   *  another library, a mistyped id) is marked once the index has said so,
+   *  where a chip still waiting on it draws its producer's name. */
+  it("is marked as naming nothing here once the index answers with nothing", async () => {
+    const id = "00000000-0000-8000-a000-0000000000ff";
+    const gone = `datalib:node/${id}`;
+    const waiting = nodeCell(gone, id)!;
+    expect(waiting.classList.contains("node-chip-absent")).toBe(false);
+    await nodes.ask([gone]);
+    const marked = nodeCell(gone, id)!;
+    expect(marked.classList.contains("node-chip-absent")).toBe(true);
+    expect(marked.textContent).toBe(id);
+    expect(marked.title.split("\n")).toEqual([id, "Not in this library", gone]);
+    expect(marked.getAttribute("aria-label")).toBe(`${id}, not in this library`);
   });
 
   /** A Messages chat with no name of its own is stored under the number it

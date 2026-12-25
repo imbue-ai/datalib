@@ -41,10 +41,12 @@ async fn app() -> (axum::Router, ApiToken) {
             Vec::new(),
             (*root).clone(),
             None,
+            Default::default(),
         )),
         api_token: api_token.clone(),
         frame_ancestors: Default::default(),
         allowed_hosts: Default::default(),
+        read_only: Default::default(),
     };
     (router(state), api_token)
 }

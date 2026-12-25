@@ -13,13 +13,14 @@ use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html::without_bidi_controls;
 use datalib_etl_render::inputs::{RenderUnit, RenderUnits};
+use datalib_etl_render::node_parts::NodeParts;
 use datalib_etl_render::photo::{photo_address, with_photo_url};
 use datalib_etl_render::section::Section;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::{Outcome, ProblemRow, Scope, Stage};
+use datalib_schema::problems::{ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
@@ -90,6 +91,23 @@ pub fn render_all(
     Ok(summary)
 }
 
+/// The nodes of `places` and of each card.
+pub fn directory_parts(
+    profile: &ContactRenderProfile,
+    places: &[DataNodeRow],
+    cards: &[ContactDoc],
+    source_id: &str,
+) -> Result<Vec<NodeParts>> {
+    let place = |n| NodeParts::place(n, profile.provider, &profile.source_label);
+    let mut out: Vec<NodeParts> = places.iter().map(place).collect::<Result<_>>()?;
+    let mut keep = |card: RenderedDocument| {
+        out.extend(card.into_parts()?);
+        Ok(())
+    };
+    render_all(profile, cards, source_id, &Progress::noop(), &mut keep)?;
+    Ok(out)
+}
+
 /// [`render_all`]'s loop, for a provider that renders its contacts a
 /// batch at a time into one summary; it sets the progress length itself.
 pub fn render_into(
@@ -138,9 +156,8 @@ fn render_one(
                 Stage::Parse,
                 Scope::Markdown(m_uuid),
                 None,
-                Outcome::Nulled,
+                Severity::Warning,
                 p.clone(),
-                Some(profile.render_version),
             )
         })
         .collect();
@@ -155,7 +172,6 @@ fn render_one(
     // renderer writes no projection of its own.
     on_doc_complete(RenderedDocument {
         heading: None,
-        text_hash_blake3: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
         render_unit_key: Some(m_uuid.clone()),
@@ -438,6 +454,11 @@ fn render_markdown(doc: &ContactDoc, photo: Option<&str>) -> Vec<Section> {
     let mut says = vec![head(doc, photo)];
     says.extend(fields(&doc.contact));
     says.extend(members(doc));
+    says.extend(doc.differs_in.iter().map(|book| {
+        blocks::note(format!(
+            "{book} holds this card too, and its copy differs; that copy is not shown."
+        ))
+    }));
     vec![Section::says(Some(&doc.doc_uuid), says)]
 }
 
@@ -602,7 +623,7 @@ fn build_datalib_node(
         .upstream_entity_kind(Some(profile.contact_entity_kind.to_string()))
         .upstream_account(doc.upstream_account.clone())
         .document_uuid(Some(doc.doc_uuid.clone()))
-        .build_or_record(source_id, &doc.doc_uuid, profile.render_version, problems)
+        .build_or_record(source_id, &doc.doc_uuid, problems)
 }
 
 #[cfg(test)]
@@ -625,6 +646,7 @@ mod tests {
         contact.org = Some("Starfleet".to_string());
         contact.title = Some("Captain | USS Enterprise".to_string());
         ContactDoc {
+            differs_in: Vec::new(),
             contact,
             doc_uuid: "11111111-1111-1111-1111-111111111111".to_string(),
             group_label: "LinkedIn Connections".to_string(),
@@ -1020,6 +1042,17 @@ mod tests {
 
     /// A problem the provider found with the card, such as a photo its
     /// blob store lacks, reaches the index on the card's document.
+    #[test]
+    fn a_page_names_the_book_whose_copy_it_does_not_show() {
+        let mut doc = mk_contact();
+        let says = |doc: &ContactDoc| blocks::draw(&render_markdown(doc, None)[0].says);
+        assert!(!says(&doc).contains("not shown"));
+        doc.differs_in = vec!["Ready room".to_string()];
+        assert!(says(&doc).contains(
+            "*Ready room holds this card too, and its copy differs; that copy is not shown.*"
+        ));
+    }
+
     #[test]
     fn the_cards_own_problems_are_on_its_document() {
         let mut doc = mk_contact();

@@ -9,6 +9,7 @@
 use futures::future::BoxFuture;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Mutex;
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
@@ -16,6 +17,7 @@ use datalib_etl_render::diff::{diff_document, Counts};
 use datalib_etl_render::emitted_page::EmittedPage;
 use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
+use datalib_etl_render::node_parts::NodeParts;
 use datalib_etl_render::processor::{Emitted, Input, RenderCtx, RenderProcessor, RenderUnitEnd};
 use datalib_etl_render::section::Section;
 use datalib_schema::data_nodes::DataNodeRow;
@@ -25,10 +27,10 @@ use datalib_schema::providers::Provider;
 use datalib_schema::render_cursor::RenderCursorRow;
 
 use crate::events::{Emitter, OutputClaim};
-use crate::planned_source::{PlannedSource, Processors};
+use crate::planned_source::{PlannedSource, Processors, Renders};
 use crate::render::{
-    declared_render_params, declared_render_versions, every_stored_version_must_be_declared,
-    seal_run, Ending, Fate, RenderReport, RenderSource, RunEnd,
+    declared_render_versions, every_stored_version_must_be_declared, seal_run, Ending, Fate,
+    RenderReport, RenderSource, RunEnd,
 };
 use crate::source::StepEnv;
 
@@ -180,11 +182,11 @@ async fn run_unboxed(
         source_type,
         ..
     } = planned;
-    let Processors::Render(processors) = processors else {
+    let Processors::Render(renders) = processors else {
         anyhow::bail!("the diff driver was handed source {name:?}'s download processors");
     };
     anyhow::ensure!(
-        !processors.is_empty(),
+        !renders.is_empty(),
         "diff group {name:?}: its source's type `{source_type}` renders nothing, so there \
          is nothing to compare"
     );
@@ -204,10 +206,9 @@ async fn run_unboxed(
         progress: progress.clone(),
     };
     let pair = pair.clone();
-    let report =
-        tokio::task::spawn_blocking(move || render_diff_source(&processors, source, &pair))
-            .await
-            .context("diff render task panicked")?;
+    let report = tokio::task::spawn_blocking(move || render_diff_source(&renders, source, &pair))
+        .await
+        .context("diff render task panicked")?;
     let report = match report {
         Ok(r) => r,
         Err(e) => {
@@ -243,6 +244,110 @@ struct Side {
     capped: bool,
 }
 
+impl Side {
+    /// What `source` makes of the raw rows that differ between `pin` and
+    /// `since`, as they are at `pin`: of a chat, its own node and the
+    /// messages that changed.
+    fn organized(
+        source: &dyn datalib_etl_organize::Source,
+        raw_db: &Path,
+        pin: &str,
+        since: &str,
+        max_documents: usize,
+    ) -> Result<Self> {
+        let mut nodes: BTreeMap<String, (u32, NodeParts)> = BTreeMap::new();
+        let mut documents: BTreeSet<String> = BTreeSet::new();
+        crate::organize::made_at(source, raw_db, pin, since, &mut |batch| {
+            for uuid in &batch.gone {
+                nodes.remove(uuid);
+            }
+            for node in batch.nodes {
+                documents.extend(node.document_uuid().map(String::from));
+                nodes.insert(node.uuid().to_string(), (source.version(), node.into()));
+            }
+            if documents.len() > max_documents {
+                return Err(DiffTooLarge {
+                    pin: pin.to_string(),
+                    max_documents,
+                }
+                .into());
+            }
+            Ok(())
+        })?;
+        let mut side = Side::default();
+        let mut parts: BTreeMap<String, Vec<(u32, NodeParts)>> = BTreeMap::new();
+        for (uuid, (version, node)) in nodes {
+            match node.document_uuid() {
+                Some(document) => {
+                    let document = document.to_string();
+                    parts.entry(document).or_default().push((version, node));
+                }
+                None => {
+                    side.nodes.insert(uuid, rendered_node(node.row, version)?);
+                }
+            }
+        }
+        for (uuid, parts) in parts {
+            // One whose own node could not be built is no document to
+            // compare; the source's own render reports why.
+            let own = parts.iter().find(|(_, node)| node.uuid() == uuid);
+            let Some(version) = own.map(|(version, _)| *version) else {
+                continue;
+            };
+            let nodes = parts.into_iter().map(|(_, node)| node);
+            let md = RenderedDocument::of_parts(&uuid, version, nodes)?;
+            let sections = md.sections.clone();
+            side.render_units.insert(uuid.clone(), Vec::new());
+            side.docs.insert(uuid, Collected { md, sections });
+        }
+        Ok(side)
+    }
+
+    /// Keep what one side made, unless that is a document past the cap.
+    fn keep(&mut self, out: Emitted, pin: &str, max_documents: usize) -> Result<()> {
+        if let Some(render_unit) = out.render_unit_key() {
+            self.render_units
+                .entry(render_unit.to_string())
+                .or_default();
+        }
+        let md = match out {
+            Emitted::Document(md) => md,
+            Emitted::Node(node) => {
+                self.nodes.insert(node.uuid().to_string(), node);
+                return Ok(());
+            }
+        };
+        let held = self.docs.contains_key(&md.document_uuid);
+        if self.capped || (self.docs.len() >= max_documents && !held) {
+            self.capped = true;
+            return Err(DiffTooLarge {
+                pin: pin.to_string(),
+                max_documents,
+            }
+            .into());
+        }
+        let sections = md.sections.clone();
+        let uuid = md.document_uuid.clone();
+        self.docs.insert(uuid, Collected { md, sections });
+        Ok(())
+    }
+}
+
+/// The node a row in no document is, as a processor emits one.
+fn rendered_node(row: DatalibNode, version: u32) -> Result<RenderedNode> {
+    let provider = Provider::parse(&row.provider);
+    let provider = provider.with_context(|| format!("no provider {:?}", row.provider))?;
+    let node = DataNodeRow::of_row(&row);
+    let unit = row.uuid;
+    Ok(RenderedNode::new(
+        node,
+        provider,
+        row.source_label,
+        unit,
+        version,
+    ))
+}
+
 /// One emitted document with its markdown as sections, read off the
 /// file the renderer just wrote when it declared none.
 struct Collected {
@@ -251,7 +356,7 @@ struct Collected {
 }
 
 pub fn render_diff_source(
-    processors: &[Box<dyn RenderProcessor>],
+    renders: &Renders,
     source: RenderSource,
     pair: &DiffPair,
 ) -> Result<RenderReport> {
@@ -261,11 +366,11 @@ pub fn render_diff_source(
         data_root,
         rendered_root,
         now,
+        raw_db,
         progress,
         ..
     } = source;
-    let declared = declared_render_versions(processors);
-    let declared_params = declared_render_params(processors);
+    let declared_params = renders.declared_params();
     let store = IndexedMarkdownStore::open(&rendered_root, provider)
         .map(|s| s.with_now(&now))
         .with_context(|| format!("open diff render store for {}", name))?;
@@ -279,30 +384,26 @@ pub fn render_diff_source(
     // `to`. The stale set is empty rather than absent so the scan
     // decides alone: `None` would mean "render everything".
     let none_stale: HashSet<String> = HashSet::new();
-    let to_side = collect(
-        processors,
-        &name,
-        &data_root,
-        &now,
-        &progress,
-        Some(&pair.read_from),
-        &pair.read_to,
-        &none_stale,
-        pair.max_documents,
-    )
-    .context("render the `to` side")?;
-    let from_side = collect(
-        processors,
-        &name,
-        &data_root,
-        &now,
-        &progress,
-        Some(&pair.read_to),
-        &pair.read_from,
-        &none_stale,
-        pair.max_documents,
-    )
-    .context("render the `from` side")?;
+    let max = pair.max_documents;
+    let side = |pin: &str, since: &str| match renders {
+        Renders::Processors(processors) => collect(
+            processors,
+            &name,
+            &data_root,
+            &now,
+            &progress,
+            Some(since),
+            pin,
+            &none_stale,
+            max,
+        ),
+        Renders::Organize(source) => {
+            let raw_db = raw_db.as_deref().context("a diff has a raw store")?;
+            Side::organized(&**source, raw_db, pin, since, max)
+        }
+    };
+    let to_side = side(&pair.read_to, &pair.read_from).context("render the `to` side")?;
+    let from_side = side(&pair.read_from, &pair.read_to).context("render the `from` side")?;
     tracing::info!(
         source = %name,
         render_units = to_side.render_units.len(),
@@ -350,7 +451,6 @@ pub fn render_diff_source(
             // own row keeps its uuid. `upstream_id` is the backpointer to
             // the real thing, which is what a person copying it wants.
             let doc = RenderedDocument {
-                text_hash_blake3: None,
                 document_uuid: uuid.to_string(),
                 source_id: name.clone(),
                 render_unit_key: base.md.render_unit_key.clone(),
@@ -410,7 +510,6 @@ pub fn render_diff_source(
             let ending = Ending {
                 fate: Fate::Swept,
                 inputs_unwritten: false,
-                render_version: None,
             };
             (render_unit.clone(), ending)
         })
@@ -467,7 +566,10 @@ pub fn render_diff_source(
     let holdings = store.holdings()?;
     let head = store.content_version()?;
     store.close();
-    every_stored_version_must_be_declared(&name, &rendered_root, &versions, declared.as_ref())?;
+    if let Renders::Processors(processors) = renders {
+        let declared = declared_render_versions(processors);
+        every_stored_version_must_be_declared(&name, &rendered_root, &versions, declared.as_ref())?;
+    }
     Ok(RenderReport {
         docs,
         removed: sealed.removed,
@@ -498,44 +600,18 @@ fn collect(
     stale: &HashSet<String>,
     max_documents: usize,
 ) -> Result<Side> {
-    let mut side = Side::default();
-    let mut on_doc = |out: Emitted| -> Result<()> {
-        let md = match out {
-            Emitted::Document(md) => md,
-            Emitted::Node(node) => {
-                side.nodes.insert(node.uuid().to_string(), node);
-                return Ok(());
-            }
-        };
-        if side.capped
-            || (side.docs.len() >= max_documents && !side.docs.contains_key(&md.document_uuid))
-        {
-            side.capped = true;
-            return Err(DiffTooLarge {
-                pin: pin.to_string(),
-                max_documents,
-            }
-            .into());
-        }
-        let sections = md.sections.clone();
-        side.docs
-            .insert(md.document_uuid.clone(), Collected { md, sections });
-        Ok(())
-    };
+    let side = Mutex::new(Side::default());
+    let mut on_doc = |out: Emitted| side.lock().unwrap().keep(out, pin, max_documents);
     // A side that could not build a render unit has no document for it, and
     // the diff shows it gone on that side.
     let mut on_declare = |render_unit: &str, end: RenderUnitEnd<'_>| -> Result<()> {
-        match end {
-            RenderUnitEnd::Read(inputs) => {
-                side.render_units
-                    .insert(render_unit.to_string(), inputs.to_vec());
-            }
-            RenderUnitEnd::Excluded => {
-                side.render_units
-                    .insert(render_unit.to_string(), Vec::new());
-            }
-            RenderUnitEnd::Failed(_) => {}
-        }
+        let inputs = match end {
+            RenderUnitEnd::Read(inputs) => inputs.to_vec(),
+            RenderUnitEnd::Excluded => Vec::new(),
+            RenderUnitEnd::Failed(_) => return Ok(()),
+        };
+        let mut side = side.lock().unwrap();
+        side.render_units.insert(render_unit.to_string(), inputs);
         Ok(())
     };
     // A diff compares documents; what a side could not parse is not
@@ -561,6 +637,7 @@ fn collect(
         futures::executor::block_on(proc.run(&ctx))
             .with_context(|| format!("processor {} at {pin}", proc.id()))?;
     }
+    let side = side.into_inner().unwrap();
     if side.capped {
         return Err(DiffTooLarge {
             pin: pin.to_string(),
@@ -767,7 +844,6 @@ mod tests {
             async fn run(&self, ctx: &RenderCtx<'_>) -> Result<String> {
                 for i in 0..self.0 {
                     let emitted = ctx.emit_doc(RenderedDocument {
-                        text_hash_blake3: None,
                         document_uuid: format!("d{i}"),
                         source_id: "s".into(),
                         render_unit_key: None,
@@ -826,6 +902,205 @@ mod tests {
             let text = format!("{err:#}");
             assert!(text.contains("more than 3 document(s)"), "{text}");
             assert!(text.contains("max_documents"), "{text}");
+        }
+    }
+
+    mod organized {
+        use super::*;
+        use async_trait::async_trait;
+        use datalib_etl::doltlite_raw;
+        use datalib_etl_organize::{
+            text, Function, NodeParts, Output, Reader, Source, Table, Units,
+        };
+        use datalib_etl_render::node_parts::DocumentFacts;
+        use datalib_etl_render::order_key::OrderKey;
+        use datalib_schema::kinds::Kind;
+        use datalib_sql::{test_sql, test_sql_id, Sql};
+
+        static MESSAGES: Table = Table {
+            name: "messages",
+            key: "id",
+            columns: &[text("chat_id"), text("says")],
+        };
+
+        fn row(chat: &str, uuid: &str, words: &str) -> DatalibNode {
+            DatalibNode::builder()
+                .uuid(uuid)
+                .kind(Kind::new("Test"))
+                .provider(Provider::Test)
+                .source_label("Test")
+                .words(words)
+                .document_uuid(Some(chat.to_string()))
+                .parent_uuid((chat != uuid).then(|| chat.to_string()))
+                .is_document(chat == uuid)
+                .item_count(Some(1))
+                .build()
+                .map(|row| DatalibNode {
+                    source_id: Some("bridge-diff".to_string()),
+                    ..row
+                })
+                .unwrap()
+        }
+
+        struct Bridge;
+
+        #[async_trait]
+        impl Source for Bridge {
+            fn id(&self) -> &str {
+                "bridge-diff"
+            }
+            fn version(&self) -> u32 {
+                1
+            }
+            fn raw(&self) -> Vec<&'static Table> {
+                vec![&MESSAGES]
+            }
+            fn functions(&self) -> &'static [Function] {
+                static FUNCTIONS: &[Function] = &[
+                    Function::new("message", Units::Rows(&MESSAGES)),
+                    Function::new("chat", Units::Values(&MESSAGES, "chat_id")),
+                ];
+                FUNCTIONS
+            }
+            async fn build(&self, name: &str, unit: &str, read: &Reader) -> Result<Output> {
+                if name == "chat" {
+                    anyhow::ensure!(unit != "holodeck", "the safeties are off");
+                    return Ok(Output::nodes([NodeParts {
+                        document: Some(DocumentFacts::default()),
+                        ..NodeParts::of(row(unit, unit, ""))
+                    }]));
+                }
+                let Some(m) = read.get(&MESSAGES, unit).await? else {
+                    return Ok(Output::default());
+                };
+                let says = m.get("says").unwrap_or_default();
+                let section = Section::says(Some(unit), datalib_etl_render::blocks::markdown(says));
+                Ok(Output::nodes([NodeParts {
+                    section: Some(section.at(OrderKey::default().text(unit))),
+                    ..NodeParts::of(row(m.get("chat_id").unwrap_or_default(), unit, says))
+                }]))
+            }
+        }
+
+        fn renders() -> Renders {
+            Renders::Organize(Box::new(Bridge))
+        }
+
+        /// A raw store with three chats, and one more that cannot be built,
+        /// and its two commits.
+        async fn raw_store(at: &Path) -> (String, String) {
+            let ddl = [
+                "CREATE TABLE IF NOT EXISTS messages (\
+                 id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, says TEXT)",
+                "CREATE INDEX IF NOT EXISTS messages_by_chat ON messages (chat_id, id)",
+            ];
+            let writer = doltlite_raw::open(at, &ddl).await.unwrap();
+            let mut commits = Vec::new();
+            for statements in [
+                vec![
+                    "INSERT INTO messages VALUES ('m1', 'bridge', 'Report.'), \
+                     ('m2', 'bridge', 'Engage.'), ('m3', 'bridge', 'Hold.'), \
+                     ('m5', 'ten-forward', 'Tea.'), ('m6', 'sickbay', 'Next.')",
+                ],
+                vec![
+                    "UPDATE messages SET says = 'Belay that.' WHERE id = 'm2'",
+                    "DELETE FROM messages WHERE id IN ('m3', 'm6')",
+                    "INSERT INTO messages VALUES ('m4', 'bridge', 'Make it so.'), \
+                     ('m7', 'holodeck', 'Computer, end program.')",
+                ],
+            ] {
+                for sql in statements {
+                    let sql = Sql::dynamic(test_sql_id!(), sql);
+                    sql.query().execute(&writer).await.unwrap();
+                }
+                doltlite_raw::commit_run(&writer, "change").await.unwrap();
+                let head = doltlite_raw::head_commit(&writer).await.unwrap();
+                commits.push(head.unwrap());
+            }
+            writer.close().await;
+            (commits.remove(0), commits.remove(0))
+        }
+
+        fn pair(from: &str, to: &str, max_documents: usize) -> DiffPair {
+            DiffPair {
+                from: from.into(),
+                to: to.into(),
+                read_from: from.into(),
+                read_to: to.into(),
+                max_documents,
+            }
+        }
+
+        fn at(dir: &Path, raw: &Path) -> RenderSource {
+            RenderSource {
+                name: "bridge-diff".into(),
+                provider: Provider::Test,
+                data_root: dir.to_path_buf(),
+                rendered_root: dir.join("bridge-diff/render_markdown"),
+                now: "2369-04-15T00:00:00+00:00".into(),
+                cadence: Default::default(),
+                page_size: datalib_etl_render::pages::PageSize::DEFAULT,
+                raw_db: Some(raw.to_path_buf()),
+                progress: Progress::default(),
+            }
+        }
+
+        /// A chat in the diff is its own node and the messages that changed:
+        /// what was said around them is not built, and a chat nobody wrote
+        /// in is not there, nor one that cannot be built.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_diff_of_nodes_holds_the_ones_that_changed() {
+            let dir = tempfile::tempdir().unwrap();
+            let raw = dir.path().join("entities.doltlite_db");
+            let (from, to) = raw_store(&raw).await;
+            let source = at(dir.path(), &raw);
+            let rendered = source.rendered_root.clone();
+            let ran = tokio::task::spawn_blocking(move || {
+                render_diff_source(&renders(), source, &pair(&from, &to, 3))
+            });
+            assert_eq!(ran.await.unwrap().unwrap().docs, 2);
+
+            let path = datalib_etl_render::indexed_markdown::path_for(&rendered);
+            let store = doltlite_raw::open_reader(&path, None)
+                .await
+                .unwrap()
+                .unwrap();
+            let rows: Vec<(String, String)> = test_sql!(
+                "SELECT uuid || ' in ' || document_uuid, coalesce(diff_status, '') \
+                   FROM datalib_nodes ORDER BY 1"
+            )
+            .query_as()
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+            store.close().await;
+            let rows: Vec<(&str, &str)> = rows.iter().map(|(a, b)| (&**a, &**b)).collect();
+            assert_eq!(
+                rows,
+                [
+                    ("bridge in bridge", "unchanged"),
+                    ("m2 in bridge", "modified"),
+                    ("m3 in bridge", "removed"),
+                    ("m4 in bridge", "added"),
+                    ("m6 in sickbay", "removed"),
+                    ("sickbay in sickbay", "removed"),
+                ]
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_diff_of_too_many_documents_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let raw = dir.path().join("entities.doltlite_db");
+            let (from, to) = raw_store(&raw).await;
+            let source = at(dir.path(), &raw);
+            let ran = tokio::task::spawn_blocking(move || {
+                render_diff_source(&renders(), source, &pair(&from, &to, 1))
+            });
+            let Err(err) = ran.await.unwrap() else {
+                panic!("three chats changed and one was allowed");
+            };
+            assert!(too_large(&err).is_some(), "{err:#}");
         }
     }
 

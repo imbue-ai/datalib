@@ -33,6 +33,6 @@ projects = ["Warp core refit"]  # by name, as Linear shows it
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"
-network = "any"
+network = "none"
 inputs = ["linear/ingest"]
 reads = "pinned"

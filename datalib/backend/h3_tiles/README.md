@@ -21,7 +21,7 @@ request.
 ## What a tile holds
 
 Two layers, each feature carrying `cell` (the cell's 15 hex digits, as
-`place:` takes it) and `count`:
+`h3:` takes it) and `count`:
 
 - **`cells`**: each cell's outline, a polygon. A cell that crosses a
   tile's edge is in both tiles, whole, with its full count; MapLibre
@@ -33,12 +33,12 @@ Two layers, each feature carrying `cell` (the cell's 15 hex digits, as
 
 `resolution_for_zoom` takes the resolution whose average cell is nearest
 3,000 square pixels on screen at the equator (some 300 cells on a
-1200×800 map), goes two resolutions finer, each a seventh of the area
-(cells about 60 square pixels), and then moves finer or coarser by
-`detail`, which the card's Finer and Coarser buttons set. It depends on the zoom
-alone, never on the tile, so neighbouring tiles draw the same cells and
-their outlines meet. The cost is that cells look larger toward the
-poles, where Web Mercator stretches the map.
+1200×800 map), goes one resolution finer, a seventh of the area
+(cells about 430 square pixels, some 20 across), and then moves finer
+or coarser by `detail`, which the card's Finer and Coarser buttons set.
+It depends on the zoom alone, never on the tile, so neighbouring tiles
+draw the same cells and their outlines meet. The cost is that cells
+look larger toward the poles, where Web Mercator stretches the map.
 
 ## Which cells, and how they are counted
 
@@ -48,9 +48,10 @@ on the top and bottom rows the box runs to the poles, past the edge of
 the Mercator square. It covers at the 300-cell resolution above, or the
 drawn one where that is coarser: `cover` places a test point every half
 cell edge across the box, and at the drawn resolution a tile would take
-some 50,000, past the 20,000 it allows. A finer cell reaching into the
-box has its parent among the covered cells or the ring around them, so
-the covered cells' `finest_range`s, merged, hold every drawn cell whole.
+some 7,000, and 50,000 once Finer is pressed, past the 20,000 it
+allows. A finer cell reaching into the box has its parent among the
+covered cells or the ring around them, so the covered cells'
+`finest_range`s, merged, hold every drawn cell whole.
 The applet counts the search's nodes per cell with the bitwise parent
 (`datalib_h3::parent_bits`) in one `GROUP BY`, walking the `h3` column's
 index over those ranges only.

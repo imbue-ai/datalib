@@ -49,6 +49,9 @@ pub enum StoreKind {
     Raw,
     /// A source's render store (`<group>/render_markdown`).
     Render,
+    /// A source's nodes, as its raw rows are sorted into them
+    /// (`etl/organize`).
+    Organized,
     /// A source's time series (`<group>/render_time_series`).
     TimeSeries,
     /// A calendar source's occurrences in a window of time
@@ -79,11 +82,9 @@ pub enum StoreKind {
     /// `datalib_curated/datalib_contacts/contacts.doltlite_db`: contacts a person
     /// made and the handles they linked to them.
     Contacts,
-    /// `datalib_curated/datalib_problem_mutes/mutes.doltlite_db`: the
-    /// problem rows a person muted.
-    ProblemMutes,
-    /// `datalib_curated/datalib_home/home.doltlite_db`: the folders a
-    /// person made in the Library tree and the links in them.
+    /// `datalib_curated/datalib_home/home.doltlite_db`: bookmarks as an
+    /// older build kept them, folders and links, which the Annotations
+    /// store copies once (`home/README.md`).
     Home,
     /// `datalib_curated/datalib_annotations/annotations.doltlite_db`: what a
     /// person or an agent said about things: labels, filings, stars,
@@ -107,10 +108,8 @@ impl StoreKind {
         matches!(
             self,
             StoreKind::Raw
-                | StoreKind::Render
                 | StoreKind::TimeSeries
                 | StoreKind::Occurrences
-                | StoreKind::GridIndex
                 | StoreKind::StepProblems
         )
     }

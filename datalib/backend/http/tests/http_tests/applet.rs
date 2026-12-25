@@ -37,7 +37,6 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .item_count(Some(1))
             .created_at(Some(when.to_string()))
             .author(author.map(str::to_string))
-            .message_index(index)
             .words(text)
             .document_uuid(Some(md.to_string()))
             .build()
@@ -68,17 +67,24 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     let mut thread = DataNodeRow::new(md, "slack", Kind::new("Slack Thread"));
     thread.parent_uuid = Some(channel_uuid);
     rows[0].set_node(&thread);
+    for message in &mut rows[1..] {
+        message.parent_uuid = Some(md.to_string());
+    }
     let store =
         IndexedMarkdownStore::open(tree, datalib_schema::providers::Provider::Test).unwrap();
     store
-        .put_nodes(&[
-            RenderedNode::new(channel_node, Provider::Slack, "Slack", "channels", 1).into(),
-        ])
+        .put_nodes(vec![RenderedNode::new(
+            channel_node,
+            Provider::Slack,
+            "Slack",
+            "channels",
+            1,
+        )
+        .into()])
         .unwrap();
     store
         .put_document(&RenderedDocument {
             heading: None,
-            text_hash_blake3: None,
             document_uuid: md.to_string(),
             source_id: "slack".into(),
             render_unit_key: None,

@@ -154,6 +154,14 @@ as the single source of truth the same way `schema_raw.rs` is.
   AGENTS.md prescribes for a closed set of strings. It is bound as that
   text; a reader parses it back with the enum's `parse` and never
   compares the column to a literal.
+- `#[col(embed = some_crate::its_columns)]` — the field is a struct whose
+  columns another crate declares, such as a row's
+  `datalib_decision::Decision`. Its columns go in this table where the
+  field is, as if written out, and bind as `self.<field>.<column>`. A
+  derive sees only its own struct, so it calls `its_columns!`, which that
+  crate exports, and that macro calls the derive's second half back with
+  the column list, and any `CHECK`s over those columns, which go after
+  the primary key. One such field per struct, and not the primary key.
 - `#[derived(name = "created_at_utc", sql = "VARCHAR(40)")]` — repeatable, on
   the column it follows. Declares a column that lives in the DB but is
   computed at load time and so is absent from the struct.
@@ -167,28 +175,28 @@ column names it by that enum rather than by a string.
 
 `search(...)` inside `#[portable_table(...)]` says the search bar reads
 the table, and the derive then writes a `datalib_query::table::SearchTable`
-for it: the keys, the default order and what free text matches, all from
-the table's own columns. Every column named must exist, or it is a
+for it: the keys and the default order, from the table's own columns. Every column named must exist, or it is a
 compile error.
 
 - `search(order = "touched_at_utc desc, uuid desc", ...)` — required: the
   rows' order when nobody asks for one. Its first column is also a
   group's newest row.
 - `range = "created_at_utc"` — the stamp `before:` and `after:` compare.
-- `ranked` — free text goes to the search index, which ranks the rows.
-  Without it, at least one column must say `like`.
 
 On a `#[col(...)]` or a `#[derived(...)]`:
 
 - `search` (the key is the column's name) or `search = "source"`; with
   `alias = "old_name"` (repeatable) for a spelling people already type,
-  and `uuid` when a value may come as `slug-uuid`.
+  and `uuid` when a value may come as `slug-uuid`; and `fold` when a
+  value matches whatever its case (`kind:photo` is `kind:Photo`).
   On an `enum` column the key takes only the enum's words
   (`severity:eror` is refused with the list), read off its
   `strum::VariantArray`.
 - `sort_by = "created_at_utc"` — sorts and groups by this twin instead.
 - `is = "document"` — `is:document` keeps the rows where it is true.
-- `like` — free text is a case-insensitive substring of this column.
+- `read = "CASE WHEN …"` — what the column says of a row, where a row may
+  leave it to another table: an expression a grid shows, sorts and groups
+  by instead (`Column::value_sql`).
 
 The `BulkUpsertable` impl is **skipped for a composite primary key, and
 for an integer one**: `BulkUpsertable` keys on one column by contract

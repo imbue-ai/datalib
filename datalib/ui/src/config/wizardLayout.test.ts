@@ -66,7 +66,6 @@ describe("layoutOf", () => {
     expect(advanced.map((r) => [r.heading, !!r.solo])).toEqual([
       ["Archived channels", false],
       ["Custom emoji", false],
-      ["Copy until", true],
       ["Edit-catcher window (days)", true],
       ["Re-query that window every (minutes)", true],
       ["Re-read the user list and bookmarks every (hours)", true],

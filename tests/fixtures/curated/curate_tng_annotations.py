@@ -1,8 +1,8 @@
 """What Picard says about things in the TNG corpus, through the Annotations
 app's routes: bookmarks across sources, a label inside a label with a few
 things filed under it, stars, a thumbs up and down, comments with a reply,
-and an agent's suggestions that wait for him. `curate_tng.py` calls
-`annotate` after it files the senior staff.
+an agent's suggestions that wait for him, and the problems he muted.
+`curate_tng.py` calls `annotate` and `mute` after it files the senior staff.
 """
 
 import os
@@ -29,12 +29,60 @@ def document(a, source, subject):
     return f"datalib:node/{found[0]['uuid']}"
 
 
+def mute(a):
+    """Minor problems, muted: two by Picard, and one an agent suggested and
+    he said Yes to."""
+    a.annotations(
+        "POST",
+        "/file",
+        {
+            "targets": [
+                "datalib:node/00000000-0000-8ca5-8d66-23a72e8fac26",
+                "datalib:node/00000000-0000-84fa-98a1-d2ea00248fb5",
+            ],
+            "shown_as": [
+                "claude-api: a stardate is no date",
+                "facebook: a photo's key",
+            ],
+            "role": "muted",
+            "in": True,
+        },
+    )
+    missing_photo = "datalib:node/00000000-0000-8e48-a139-88f6c66d8395"
+    a.annotations(
+        "POST",
+        "/proposals",
+        {
+            "agent": "tng-curator",
+            "annotations": [
+                {
+                    "target": missing_photo,
+                    "shown_as": "whatsapp: a missing photo",
+                    "kind": "filing",
+                    "role": "muted",
+                    "reason": "the backup never held it",
+                }
+            ],
+        },
+    )
+    said = a.annotations("POST", "/about", {"targets": [missing_photo]})
+    a.annotations(
+        "POST",
+        "/review/confirm",
+        {"annotations": [s["annotation_uuid"] for s in said["about"][missing_photo]]},
+    )
+
+
 def annotate(a):
     thread = document(a, "tng_email", "Mission Briefing — Sector 001")
     reply_thread = document(a, "tng_email", "Captain's Log — Stardate 80124.1")
     slack_thread = document(a, "slack", "Mr. Data, status report.")
     handbook = document(a, "notion", "Bridge Operations Handbook")
-    pull = document(a, "github", "Add holodeck safety interlock for live phaser fire")
+    pull = document(
+        a,
+        "github",
+        "Add holodeck safety interlock for live phaser fire (replicator-firmware#43)",
+    )
     missions = a.place("Data", "tng_email", "picard@enterprise.starfleet", "Missions")
     bridge = a.place("Data", "slack", "USS Enterprise NCC-1701-D", "bridge")
 
@@ -43,9 +91,9 @@ def annotate(a):
             "POST", "/file", {"targets": targets, **by, "in": True, "shown_as": shown}
         )
 
-    # Bookmarks, the label the app starts with, found by its name: a thread,
+    # Bookmarks, the label the ☆ files under, found by its role: a thread,
     # a channel and a page, from three sources.
-    file([thread, bridge, handbook], {"label": "Bookmarks"})
+    file([thread, bridge, handbook], {"role": "bookmarks"})
 
     # A label inside a label: `label:"Captain's orders (Datalib)"` finds what
     # is filed under both.

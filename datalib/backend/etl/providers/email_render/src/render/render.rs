@@ -31,7 +31,7 @@ use datalib_etl_render::pages::{batches, PageSize};
 use datalib_etl_render::words::of_markdown;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use mail_parser::{AddressList, MessageParser, MessagePart, PartKind};
 
@@ -203,7 +203,6 @@ pub fn unmatched_label_rows(
     shared: &Shared,
     source_id: &str,
     only_labels: &[String],
-    render_version: u32,
 ) -> Vec<ProblemRow> {
     super::parse::resolve_labels(&shared.mailboxes, only_labels)
         .unmatched
@@ -214,7 +213,7 @@ pub fn unmatched_label_rows(
                 Stage::Render,
                 Scope::Entity(&format!("config:{K_ONLY_RENDER_LABELS}:{label}")),
                 None,
-                Outcome::Dropped,
+                Severity::Warning,
                 Problem::explained(
                     Reason::NotFound,
                     Some(K_ONLY_RENDER_LABELS.to_string()),
@@ -222,9 +221,7 @@ pub fn unmatched_label_rows(
                         "{label:?}: no mailbox with this label path, so it selects no thread; \
                          check spelling / parent path"
                     ),
-                )
-                .severity(Severity::Warning),
-                Some(render_version),
+                ),
             )
         })
         .collect()
@@ -541,9 +538,17 @@ fn build_chat(
             .filter_map(|a| Some((a.blob_id.clone(), render_bundle.href_for(&a.blob_id)?)))
             .collect();
 
+        let mut problems = Vec::new();
         // The body (HTML → markdown, cid → the part's address), its
         // quoted reply history folded.
-        let body = email_body(&parsed_eml, atts, &linked, &inline_cid_to_href, blob_step);
+        let body = email_body(
+            &parsed_eml,
+            atts,
+            &linked,
+            &inline_cid_to_href,
+            blob_step,
+            &mut problems,
+        );
         loose_inline.retain(|ref_id| {
             let href = render_bundle.href_for(ref_id);
             !href.is_some_and(|href| body.iter().any(|part| part.written().contains(&href)))
@@ -618,7 +623,6 @@ fn build_chat(
         // `created_at` — not the epoch — and the second is recorded.
         // There is no parent stamp to inherit here: an email thread's
         // items are the emails.
-        let mut problems = Vec::new();
         let date_ms = own_stamp_ms(
             em.received_at.as_deref(),
             "received_at",
@@ -1420,6 +1424,7 @@ fn email_body(
     linked: &HashMap<String, String>,
     inline_cid_to_href: &HashMap<String, String>,
     blob_step: &str,
+    problems: &mut Vec<Problem>,
 ) -> Vec<Said> {
     let mut cid_to_blob = inline_cid_to_href.clone();
     for a in attachments {
@@ -1434,31 +1439,47 @@ fn email_body(
         .iter()
         .any(|p| matches!(p, BodyPart::Html(_)));
     if has_html {
-        let said = body_list(&parsed.html_body, &cid_to_blob, blob_step);
+        let said = body_list(&parsed.html_body, &cid_to_blob, blob_step, problems);
         if !said.is_empty() {
             return said;
         }
     }
-    body_list(&parsed.text_body, &cid_to_blob, blob_step)
+    body_list(&parsed.text_body, &cid_to_blob, blob_step, problems)
 }
 
 /// Each part by its own kind: HTML as markdown through htmd, after its
 /// `cid:` srcs point at the parts' addresses and its remote images at
 /// their keys, plain text as typed; either without its preheader padding.
+/// An HTML part nested too deep to convert is reported and left out, so
+/// the email falls back to its plain text, if it has any.
 fn body_list(
     parts: &[BodyPart],
     cid_to_blob: &HashMap<String, String>,
     blob_step: &str,
+    problems: &mut Vec<Problem>,
 ) -> Vec<Said> {
     use super::padding::without_padding;
     parts
         .iter()
         .map(|part| match part {
-            BodyPart::Html(html) => Said::Markdown(without_padding(&html_markdown(
-                &remote_media::rewrite(Text::Html, &rewrite_cid_srcs(html, cid_to_blob), |url| {
-                    Some(ref_address(blob_step, REMOTE_MEDIA, url))
-                }),
-            ))),
+            BodyPart::Html(html) => {
+                let html = remote_media::rewrite(
+                    Text::Html,
+                    &rewrite_cid_srcs(html, cid_to_blob),
+                    |url| Some(ref_address(blob_step, REMOTE_MEDIA, url)),
+                );
+                match html_markdown(&html) {
+                    Ok(md) => Said::Markdown(without_padding(&md)),
+                    Err(too_deep) => {
+                        problems.push(Problem::lossy_explained(
+                            datalib_etl_chat_common::html::RULE,
+                            Some("text/html".to_string()),
+                            &too_deep.to_string(),
+                        ));
+                        Said::Markdown(String::new())
+                    }
+                }
+            }
             BodyPart::Plain(text) => Said::Typed(without_padding(&text.replace("\r\n", "\n"))),
         })
         .filter(|part| !part.written().trim().is_empty())
@@ -1470,15 +1491,14 @@ fn body_list(
 /// [`link_on_one_line`]); a `<pre>` with no `<code>` comes out
 /// as its decoded text, so a `&lt;div&gt;` in it became a tag, and text
 /// holding `&amp;lt;` comes out as `&lt;`, which markdown reads as `<`.
-pub fn html_markdown(html: &str) -> String {
-    let md = htmd::HtmlToMarkdown::builder()
+pub fn html_markdown(html: &str) -> Result<String, datalib_etl_chat_common::html::TooDeep> {
+    let converter = htmd::HtmlToMarkdown::builder()
         .skip_tags(vec!["script", "style", "head"])
         .add_handler(vec!["pre"], pre_as_code_block)
         .add_handler(vec!["a"], link_on_one_line)
-        .build()
-        .convert(html)
-        .unwrap_or_default();
-    entity_ampersands_escaped(&md)
+        .build();
+    let md = datalib_etl_chat_common::html::markdown(&converter, html)?;
+    Ok(entity_ampersands_escaped(&md))
 }
 
 thread_local! {
@@ -1656,6 +1676,10 @@ mod tests {
         blocks::draw(&blocks).trim_end().to_string()
     }
 
+    fn markdown_of(html: &str) -> String {
+        html_markdown(html).expect("nested within the limit")
+    }
+
     fn fold(quoted: &[Said]) -> String {
         blocks::draw(&Vec::from_iter(folded(quoted)))
     }
@@ -1681,16 +1705,15 @@ mod tests {
             mailbox_accounts: BTreeMap::new(),
         };
         let labels = ["Bridge/Logs".to_string(), "Holodek".to_string()];
-        let rows = unmatched_label_rows(&shared, "mail", &labels, 9);
+        let rows = unmatched_label_rows(&shared, "mail", &labels);
         assert_eq!(rows.len(), 1, "{rows:?}");
         let row = &rows[0];
         assert_eq!(row.scope_key, "config:only_render_labels:Holodek");
         assert_eq!(row.reason, Reason::NotFound);
         assert_eq!(row.severity, Severity::Warning);
-        assert_eq!(row.stage, Stage::Render);
         assert_eq!(row.field.as_deref(), Some("only_render_labels"));
         assert!(row.sample.contains("\"Holodek\""), "{}", row.sample);
-        assert_eq!(unmatched_label_rows(&shared, "mail", &[], 9), vec![]);
+        assert_eq!(unmatched_label_rows(&shared, "mail", &[]), vec![]);
     }
 
     /// A `text/plain` email is what the sender typed: a `<b>` in it is
@@ -1790,43 +1813,78 @@ Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
     #[test]
     fn an_html_body_reads_as_the_sender_wrote_it() {
         assert_eq!(
-            html_markdown(
+            markdown_of(
                 "<p>Hi</p><a href=\"https://risa.tourism/t?u=1\"><table><tr><td><a href=\"https://risa.tourism/follow\"><p>Risa</p><p>Follow</p></a></td></tr></table></a><p>Bye</p>"
             ),
             "Hi\n\n[Risa Follow](https://risa.tourism/follow)\n\nBye",
             "a button: a tracking link around a link around paragraphs"
         );
         assert_eq!(
-            html_markdown(
+            markdown_of(
                 "<p>See <a href=\"https://e.invalid/a\" title=\"A\">the  <b>log</b></a>.</p>"
             ),
             "See [the **log**](https://e.invalid/a \"A\").",
             "a link on one line is htmd's"
         );
         assert_eq!(
-            html_markdown("<a name=\"top\"><p>Top</p></a>"),
+            markdown_of("<a name=\"top\"><p>Top</p></a>"),
             "Top",
             "an anchor with no href is its text"
         );
         assert_eq!(
-            html_markdown(
+            markdown_of(
                 "<p>The console printed:</p><pre>&lt;div style=&quot;display:none&quot;&gt;phaser&lt;/div&gt;</pre>"
             ),
             "The console printed:\n\n```\n<div style=\"display:none\">phaser</div>\n```"
         );
         assert_eq!(
-            html_markdown("<pre><code class=\"language-rust\">a &lt; b</code></pre>"),
+            markdown_of("<pre><code class=\"language-rust\">a &lt; b</code></pre>"),
             "```rust\na < b\n```"
         );
         assert_eq!(
-            html_markdown("<p>Type &amp;lt; or &amp;#60; for it. Tea &amp; biscuits.</p>"),
+            markdown_of("<p>Type &amp;lt; or &amp;#60; for it. Tea &amp; biscuits.</p>"),
             "Type &amp;lt; or &amp;#60; for it. Tea & biscuits."
         );
         assert_eq!(
-            html_markdown("<p><code>&amp;lt;</code></p>"),
+            markdown_of("<p><code>&amp;lt;</code></p>"),
             "`&lt;`",
             "code keeps its text"
         );
+    }
+
+    /// One email whose HTML nested a few thousand `<div>`s overflowed the
+    /// stack inside htmd, which aborted every render of its source.
+    #[test]
+    fn an_html_body_nested_too_deep_falls_back_to_its_plain_text_and_says_so() {
+        let html = format!("{}Hailing{}", "<div>".repeat(5_000), "</div>".repeat(5_000));
+        let eml = format!(
+            "From: q@continuum.invalid\r\n\
+             To: picard@enterprise.invalid\r\n\
+             Subject: Hello\r\n\
+             MIME-Version: 1.0\r\n\
+             Content-Type: multipart/alternative; boundary=\"b\"\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\nHailing frequencies open.\r\n\
+             --b\r\nContent-Type: text/html\r\n\r\n{html}\r\n\
+             --b--\r\n"
+        );
+        let parsed = ParsedEml::from_eml_bytes(eml.as_bytes());
+        let mut problems = Vec::new();
+        let said = email_body(
+            &parsed,
+            &[],
+            &HashMap::new(),
+            &HashMap::new(),
+            "mail_blobs",
+            &mut problems,
+        );
+        assert_eq!(drawn(&said), "Hailing frequencies open.");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].reason, Reason::DeliberateLoss);
+        assert_eq!(
+            problems[0].rule.as_deref(),
+            Some(datalib_etl_chat_common::html::RULE)
+        );
+        assert_eq!(problems[0].field.as_deref(), Some("text/html"));
     }
 
     #[test]

@@ -24,16 +24,11 @@ import {
 import { confirmAction, openRawStore, pickPath, revealInFileManager } from "@/desktop";
 import { pushToast } from "@/toasts";
 import type { Api } from "./cardApi";
-import {
-  appletBrowseSource,
-  historySource,
-  logSource,
-  problemsSource,
-  sourceSource,
-} from "./cardSources";
+import { appletBrowseSource, historySource, logSource, sourceSource } from "./cardSources";
 import { SOURCES_CARD, askSources } from "./sourcesAsk";
+import { problemsSource, withProblems } from "./problems";
 import type { HostCommands } from "./types";
-import type { SearchOpts } from "./libs/gridView";
+import type { SearchOpts } from "./libs/searchView";
 
 /// A Manage row with what its Browse opens: a card, or a raw store in
 /// another program.
@@ -87,14 +82,16 @@ function groupBrowse(g: ManageRow): string | null {
   return Object.keys(opts).length ? `searchView(${JSON.stringify(opts)})` : "searchView()";
 }
 
-/// A row's Browse: `system/` browses the run log, a group its view, a
+/// A row as its card draws it: its problem counts beside its name, and
+/// its Browse. `system/` browses the run log, a group its view, a
 /// step its group's, the contacts app its table — or, for a download
 /// step in the app, its raw store.
 export function withBrowse<R extends ManageRow>(
-  r: R,
+  row: R,
   groups: Map<string, ManageRow>,
   canReveal: boolean,
 ): R & Pick<ActionRow, "browseSource" | "rawStore"> {
+  const r = withProblems(row);
   if (r.kind === "system") {
     return { ...r, browseSource: browseAction(r)?.enabled ? "logView()" : null, rawStore: null };
   }
@@ -227,18 +224,15 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
     }
   }
 
-  /// The problems behind a row's count: exactly the rows it counted.
-  /// A row whose number counts none has nothing to open.
-  function openProblems(row: R, problemsUrl: string) {
-    if (!row.problems_query) return;
-    const sourceId = row.kind === "group" ? row.id : (row.group ?? row.id);
-    const source =
-      row.kind === "group" ? row : h.rows().find((r) => r.kind === "group" && r.id === sourceId);
-    const name =
-      sourceId === "unified_grid_and_search_index"
-        ? "Problems: the index"
-        : `Problems: ${source?.name.label ?? sourceId}`;
-    h.host.open(problemsSource(problemsUrl, row.problems_query, name));
+  /// The list of exactly the problems a row's red and yellow numbers
+  /// count; the log for a row whose number counts none, which is what the
+  /// grey one counts from.
+  function openProblems(row: R) {
+    const group = h.rows().find((r) => r.kind === "group" && r.id === row.group);
+    const name = [group, row].flatMap((r) => r?.name.label ?? []).join(" · ");
+    const list = problemsSource(row, name);
+    if (list) h.host.open(list);
+    else void openStepLog(row);
   }
 
   /// Rows' commit history, as a card beside this one. On one source it is

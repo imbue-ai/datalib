@@ -3,7 +3,7 @@
 //! rules the contacts app kept for its labels, for every kind of
 //! annotation. Nothing here reads or writes the store.
 
-use datalib_decided_how::DecidedHow;
+use datalib_decision::{DecidedHow, Decision};
 
 use crate::schema::annotations::AnnotationRow;
 use crate::AnnotationKind;
@@ -49,7 +49,7 @@ impl Held {
     pub fn of(row: &AnnotationRow) -> Self {
         Held {
             value: row.value,
-            settled: row.decided_how == DecidedHow::Manual || row.reviewed_at_utc.is_some(),
+            settled: row.decision.settled(),
         }
     }
 }
@@ -76,20 +76,23 @@ pub fn plan_agent(held: Option<Held>, value: i64) -> AgentPlan {
 /// confirms it, and the row still says the agent made it; saying
 /// something else makes the row the person's, still naming the agent.
 pub fn person_says(stored: &AnnotationRow, value: i64, now: &str, tz: &str) -> AnnotationRow {
-    let agrees = stored.decided_how == DecidedHow::Agent && stored.value == Some(value);
+    let agrees = stored.decision.decided_how == DecidedHow::Agent && stored.value == Some(value);
     AnnotationRow {
         value: Some(value),
-        decided_how: if agrees {
-            DecidedHow::Agent
-        } else {
-            DecidedHow::Manual
+        decision: Decision {
+            decided_how: if agrees {
+                DecidedHow::Agent
+            } else {
+                DecidedHow::Manual
+            },
+            decided_at_utc: if agrees {
+                stored.decision.decided_at_utc.clone()
+            } else {
+                now.to_string()
+            },
+            reviewed_at_utc: Some(now.to_string()),
+            ..stored.decision.clone()
         },
-        decided_at_utc: if agrees {
-            stored.decided_at_utc.clone()
-        } else {
-            now.to_string()
-        },
-        reviewed_at_utc: Some(now.to_string()),
         tz_offset: tz.to_string(),
         ..stored.clone()
     }
@@ -113,13 +116,6 @@ pub fn on_no(kind: AnnotationKind, value: Option<i64>) -> OnNo {
     }
 }
 
-/// Whether a stored annotation is a person's word, or an agent's a
-/// person has had their say on: what every listing and search reads.
-/// One still waiting is only a suggestion.
-pub fn settled(decided_how: DecidedHow, reviewed: bool) -> bool {
-    decided_how == DecidedHow::Manual || reviewed
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,13 +129,15 @@ mod tests {
             label_uuid: None,
             value,
             text: None,
-            decided_how: how,
-            agent: (how == DecidedHow::Agent).then(|| "sorter".into()),
-            reason: None,
-            confidence: None,
-            run: None,
-            decided_at_utc: "2026-01-01T00:00:00Z".into(),
-            reviewed_at_utc: reviewed.then(|| "2026-01-02T00:00:00Z".into()),
+            decision: Decision {
+                decided_how: how,
+                agent: (how == DecidedHow::Agent).then(|| "sorter".into()),
+                reason: None,
+                confidence: None,
+                run: None,
+                decided_at_utc: "2026-01-01T00:00:00Z".into(),
+                reviewed_at_utc: reviewed.then(|| "2026-01-02T00:00:00Z".into()),
+            },
             edited_at_utc: None,
             tz_offset: "+00:00".into(),
         }
@@ -169,12 +167,12 @@ mod tests {
     fn a_person_agreeing_keeps_the_agents_name_and_disagreeing_takes_the_row() {
         let agent = row(DecidedHow::Agent, Some(4), false);
         let yes = person_says(&agent, 4, "now", "+01:00");
-        assert_eq!(yes.decided_how, DecidedHow::Agent);
-        assert_eq!(yes.decided_at_utc, agent.decided_at_utc);
-        assert_eq!(yes.reviewed_at_utc.as_deref(), Some("now"));
+        assert_eq!(yes.decision.decided_how, DecidedHow::Agent);
+        assert_eq!(yes.decision.decided_at_utc, agent.decision.decided_at_utc);
+        assert_eq!(yes.decision.reviewed_at_utc.as_deref(), Some("now"));
         let other = person_says(&agent, 2, "now", "+01:00");
-        assert_eq!(other.decided_how, DecidedHow::Manual);
-        assert_eq!(other.agent.as_deref(), Some("sorter"));
+        assert_eq!(other.decision.decided_how, DecidedHow::Manual);
+        assert_eq!(other.decision.agent.as_deref(), Some("sorter"));
         assert_eq!(other.value, Some(2));
     }
 
@@ -254,14 +252,17 @@ pub fn retarget_retired_docs(rows: Vec<AnnotationRow>) -> Result<Retargeted, Str
 }
 
 /// Which of two rows in one slot stands: a person's word, then the one
-/// said last, then (for a tie) the larger uuid.
+/// said last, then (for a tie) the larger uuid. Rung 1 runs on rows that
+/// predate rung 3, where a person's own word may carry no review, so its
+/// maker counts as well as its review.
 fn standing(row: &AnnotationRow) -> (bool, &str, &str) {
-    let said_last = [&row.edited_at_utc, &row.reviewed_at_utc]
+    let said_last = [&row.edited_at_utc, &row.decision.reviewed_at_utc]
         .into_iter()
         .flatten()
         .map(String::as_str)
-        .chain([row.decided_at_utc.as_str()])
+        .chain([row.decision.decided_at_utc.as_str()])
         .max()
         .unwrap_or_default();
-    (Held::of(row).settled, said_last, &row.annotation_uuid)
+    let persons_word = row.decision.decided_how == DecidedHow::Manual || row.decision.settled();
+    (persons_word, said_last, &row.annotation_uuid)
 }

@@ -18,7 +18,7 @@
 
 [package]
 name = "datalib-crates"
-version = "0.63.0"
+version = "0.64.0"
 edition = "2021"
 rust-version = "1.83"
 publish = false
@@ -70,7 +70,7 @@ ignore = "0.4"
 image-webp = "0.2"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes", "CFString", "CFDictionary", "CFNumber"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage", "CGColorSpace", "CGContext", "CGBitmapContext"] }
-objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "CGImageDestination", "objc2-core-graphics"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "CGImageDestination", "CGImageProperties", "objc2-core-graphics"] }
 indicatif = "0.18"
 # Named zones come only from the tz database bundled in `jiff-tzdb`, never
 # the host's (`datalib/backend/time/src/zone.rs`); `cargo update -p

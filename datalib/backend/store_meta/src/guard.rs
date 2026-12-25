@@ -85,7 +85,7 @@ pub fn refuse_if_newer(store: &Path, meta: Option<&Meta>) -> Result<(), NewerBui
 /// read through a read-only connection that is closed before this
 /// returns. `None` for a store with no table.
 pub async fn read_at(store: &Path) -> Result<Option<Meta>> {
-    let pool = datalib_pin::open_reader(store).await?;
+    let pool = datalib_pin::open_reader_on_main(store).await?;
     let meta = crate::read(&pool).await;
     pool.close().await;
     meta

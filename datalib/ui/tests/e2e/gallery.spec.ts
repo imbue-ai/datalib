@@ -64,16 +64,16 @@ test.describe("new-card gallery", () => {
 
   test("gallery's Search entry becomes a second search", async ({ page }) => {
     await page.goto(GRID);
-    await expect(tabLabels(page)).toHaveText(["Dashboard", "Search"]);
+    await expect(tabLabels(page)).toHaveText(["Data · Dashboard", "Search"]);
     await newTab(page);
     await page
       .locator(".gv-row", { has: page.locator(".gv-title", { hasText: /^Search$/ }) })
       .click();
     // A tab of its own beside the one the page opened on.
-    await expect(tabLabels(page)).toHaveText(["Dashboard", "Search", "Search"]);
-    await expect(cardOf(page, "searchView()")).toHaveCount(1);
+    await expect(tabLabels(page)).toHaveText(["Data · Dashboard", "Search", "Search"]);
+    await expect(cardOf(page, "searchView(")).toHaveCount(1);
     await expect(cardOf(page, "galleryView()")).toHaveCount(0);
-    await expect(page.locator(".grid-box .slickgrid-container")).toHaveCount(1, {
+    await expect(shownCards(page).locator(".sc-result").first()).toBeVisible({
       timeout: 10_000,
     });
   });

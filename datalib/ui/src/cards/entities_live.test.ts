@@ -1,6 +1,6 @@
 // The chip resolver asked `/api/entities` again on every `manage.rows`
-// frame, about once a second during a sync, and each answer reads every
-// step's problems: 59–62 requests a minute from one page.
+// frame, about once a second during a sync: 59–62 requests a minute from
+// one page.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,7 +26,7 @@ function frame(e: RootEvent) {
 }
 
 describe("the chip resolver's live refetch", () => {
-  const fetch = vi.fn(async () =>
+  const fetch = vi.fn(async (_url: string) =>
     Response.json({
       entities: { [URI]: { label: "Slack", icon: null, detail: null, status: { key: "running" } } },
     }),
@@ -40,25 +40,28 @@ describe("the chip resolver's live refetch", () => {
     vi.unstubAllGlobals();
   });
 
+  /** The questions about chips, not the count of the problems on them. */
+  const asks = () => fetch.mock.calls.filter(([url]) => url === "/api/entities").length;
+
   it("asks once per window however many manage.rows frames come, and once after", async () => {
     const asked = entities.ask([URI]);
     await vi.advanceTimersByTimeAsync(0);
     await asked;
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(asks()).toBe(1);
 
     for (let i = 0; i < 10; i++) {
       frame(rowsMoved);
       await vi.advanceTimersByTimeAsync(300);
     }
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(asks()).toBe(2);
 
     await vi.advanceTimersByTimeAsync(REVALIDATE_EVERY_MS);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(asks()).toBe(3);
     await vi.advanceTimersByTimeAsync(REVALIDATE_EVERY_MS * 3);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(asks()).toBe(3);
 
     frame({ kind: "config_changed" });
     await vi.advanceTimersByTimeAsync(0);
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(asks()).toBe(4);
   });
 });

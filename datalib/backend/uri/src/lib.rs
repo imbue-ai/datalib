@@ -25,8 +25,8 @@ pub enum Name {
     Photo { id: String },
     /// A node of the Library tree, by its uuid: a channel, a label, a
     /// folder, a page, a message in a page (docs/dev/chips.md § "A
-    /// node"); a folder or a link of Home; an area of the tree, a
-    /// source's data, a group or a step of the config ([`library`]).
+    /// node"); a person's label; an area of the tree, a source's data,
+    /// a group or a step of the config ([`library`]).
     Node { id: String },
     /// An `[[applets]]` entry, by its id.
     Applet { id: String },

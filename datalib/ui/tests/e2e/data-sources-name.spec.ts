@@ -17,8 +17,8 @@ import {
   TABLE_ROWS,
   expectSyncEverything,
   showSidebar,
-  sidebarEntry,
   SAVE_ANSWERED,
+  openSourcesInTree,
 } from "./grid-helpers";
 
 async function openManager(page: Page) {
@@ -224,7 +224,7 @@ test("a step's Edit opens its source, and Rendering brings a hand-removed render
   const text = await editor.inputValue();
   const without = text
     .replace(
-      /\n\[\[steps\]\]\nid = "fetch-only\/render_markdown"\ncommand = "[^"]*"\nnetwork = "any"\ninputs = \["fetch-only\/ingest"\]\nreads = "pinned"\n/,
+      /\n\[\[steps\]\]\nid = "fetch-only\/render_markdown"\ncommand = "[^"]*"\nnetwork = "none"\ninputs = \["fetch-only\/ingest"\]\nreads = "pinned"\n/,
       "\n",
     )
     .replace(/"fetch-only\/render_markdown"(,\s*)?/g, "");
@@ -477,7 +477,7 @@ async function openSourcesWhileReading(page: Page, answer: (route: Route) => Pro
     else await r.fallback();
   });
   await showSidebar(page, true);
-  await sidebarEntry(page, "Manage").click();
+  await openSourcesInTree(page);
 }
 
 async function fillInPhotos(page: Page) {

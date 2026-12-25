@@ -5,18 +5,22 @@
 //! statement by its name.
 
 use datalib_search_index::chunk::four_bytes_a_token;
-use datalib_search_index::{ChunkedDoc, Index, IndexDoc, IndexKey, IndexSection, InferenceCache};
+use datalib_search_index::{
+    ChangedNodes, ChunkedDoc, Index, IndexDoc, IndexKey, IndexSection, InferenceCache,
+};
 use datalib_sql_work::ByTag;
 
 /// A conversation of `n` messages under a heading that is no message's.
 fn chat(n: usize) -> IndexDoc {
     let mut sections = vec![IndexSection {
+        order_key: String::new(),
         parts: Vec::new(),
         uuid: None,
         text: "# Ten Forward\n".into(),
         lead: None,
     }];
     sections.extend((0..n).map(|i| IndexSection {
+        order_key: format!("{i:06}"),
         parts: Vec::new(),
         uuid: Some(format!("m{i}")),
         text: format!("Riker\n\nmessage {i} about the warp core\n\n"),
@@ -28,6 +32,7 @@ fn chat(n: usize) -> IndexDoc {
         key: IndexKey::drawn_now(format!("h{n}")),
         title: "Ten Forward".into(),
         head: None,
+        context: String::new(),
         sections,
     }
 }
@@ -39,21 +44,19 @@ async fn appending_one_to(n: usize) -> ByTag {
     let dir = tempfile::tempdir().unwrap();
     let index = Index::open(&dir.path().join("index.sqlite")).await.unwrap();
     index.put(&[chat(n)]).await.unwrap();
-    let (put, counted) = datalib_sql_work::counted(index.put(&[chat(n + 1)])).await;
+    let mut doc = chat(n + 1);
+    doc.sections.drain(..=n);
+    let uuids = vec![format!("m{n}")];
+    let appended = [ChangedNodes { doc, uuids }];
+    let (put, counted) = datalib_sql_work::counted(index.put_nodes(&appended)).await;
     put.unwrap();
     index.close().await;
     counted.expect("this test counts").statements
 }
 
-/// The statement that reads the hashes held for the document's nodes, to
-/// compare each node's against: one small row per node.
-const HELD_HASHES: &str = "search_index.store.find_nodes_of_batch";
-
-/// The rows each statement changed or answered, and the rows it walked,
-/// but [`HELD_HASHES`]'.
+/// The rows each statement changed or answered, and the rows it walked.
 fn rows(by: &ByTag) -> Vec<(String, u64, u64)> {
     by.iter()
-        .filter(|(name, _)| *name != HELD_HASHES)
         .map(|(name, w)| (name.clone(), w.rows, w.rows_scanned))
         .collect()
 }
@@ -70,7 +73,6 @@ async fn an_appended_message_costs_the_same_in_a_long_conversation() {
         datalib_sql_work::budget::table(&short),
         datalib_sql_work::budget::table(&long)
     );
-    assert_eq!(long[HELD_HASHES].rows, 1_001, "one row per node held");
 }
 
 /// What cutting and filing one message appended to a conversation of `n`
@@ -169,8 +171,8 @@ async fn reading_a_documents_cut_nodes_costs_the_same_in_a_full_cache() {
     );
 }
 
-/// The steps a sweep's delete took to drop `unnamed` vectors from a cache
-/// where 2,000 documents' chunks name theirs.
+/// The steps a sweep's delete took to drop `unnamed` vectors, their
+/// documents gone, from a cache where 2,000 documents' chunks name theirs.
 async fn sweeping(unnamed: usize) -> u64 {
     datalib_sql_work::budget::start_counting();
     let dir = tempfile::tempdir().unwrap();
@@ -178,10 +180,10 @@ async fn sweeping(unnamed: usize) -> u64 {
         .await
         .unwrap();
     let model = datalib_search_index::model_key();
-    let docs: Vec<ChunkedDoc> = (0..2_000)
+    let docs: Vec<ChunkedDoc> = (0..2_000 + unnamed)
         .map(|i| {
             let mut doc = chat(1);
-            doc.document_uuid = format!("d{i}");
+            doc.document_uuid = format!("d{i:04}");
             doc.sections[1].text = format!("Riker\n\nmessage {i} about the warp core\n\n");
             ChunkedDoc::cut(&doc, &four_bytes_a_token).unwrap()
         })
@@ -192,13 +194,15 @@ async fn sweeping(unnamed: usize) -> u64 {
         .flat_map(|d| &d.chunks)
         .map(|c| c.hash.clone())
         .collect::<std::collections::BTreeSet<_>>();
-    assert!(named.len() >= 2_000, "each document names its own vector");
-    let vectors: Vec<(String, Vec<f32>)> = named
-        .into_iter()
-        .chain((0..unnamed).map(|i| format!("unnamed{i}")))
-        .map(|hash| (hash, vec![1.0]))
-        .collect();
+    assert!(named.len() >= docs.len(), "each document names its own");
+    let vectors: Vec<(String, Vec<f32>)> =
+        named.into_iter().map(|hash| (hash, vec![1.0])).collect();
     cache.put(&model, &vectors).await.unwrap();
+    let gone: Vec<String> = docs[2_000..]
+        .iter()
+        .map(|d| d.document_uuid.clone())
+        .collect();
+    cache.delete_chunked(&gone).await.unwrap();
     let (gone, counted) =
         datalib_sql_work::counted(cache.sweep(std::slice::from_ref(&model))).await;
     assert_eq!(gone.unwrap(), unnamed as u64);
@@ -212,11 +216,68 @@ async fn sweeping(unnamed: usize) -> u64 {
 /// beside a million kept was a delete of 13 hours.
 #[tokio::test]
 async fn a_swept_vector_costs_the_same_whatever_is_kept() {
-    let none = sweeping(0).await;
-    let some = sweeping(500).await;
-    let each = (some - none) / 500;
+    let some = sweeping(1_000).await;
+    let more = sweeping(1_500).await;
+    let each = (more - some) / 500;
     assert!(
         each < 200,
         "{each} steps for each vector swept, beside 2,000 kept"
+    );
+}
+
+/// The rows each statement of a sweep walked after one short document was
+/// edited beside a conversation of `n` messages.
+async fn sweeping_after_an_edit_beside(n: usize) -> Vec<(String, u64)> {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = InferenceCache::open(&dir.path().join("cache.sqlite"))
+        .await
+        .unwrap();
+    let model = datalib_search_index::model_key();
+    let note = |text: &str| {
+        let mut doc = chat(1);
+        doc.document_uuid = "note".into();
+        doc.key = IndexKey::drawn_now(text);
+        doc.sections[1].text = text.into();
+        ChunkedDoc::cut(&doc, &four_bytes_a_token).unwrap()
+    };
+    let docs = [
+        ChunkedDoc::cut(&chat(n), &four_bytes_a_token).unwrap(),
+        note("shore leave"),
+    ];
+    cache.file_chunks(&model, &docs).await.unwrap();
+    let vectors: std::collections::BTreeMap<String, Vec<f32>> = docs
+        .iter()
+        .flat_map(|d| &d.chunks)
+        .map(|c| (c.hash.clone(), vec![1.0]))
+        .collect();
+    assert!(vectors.len() > n, "each message has a vector of its own");
+    cache
+        .put(&model, &vectors.into_iter().collect::<Vec<_>>())
+        .await
+        .unwrap();
+    cache
+        .file_chunks(&model, &[note("shore leave is cancelled")])
+        .await
+        .unwrap();
+    let (gone, counted) =
+        datalib_sql_work::counted(cache.sweep(std::slice::from_ref(&model))).await;
+    assert_eq!(gone.unwrap(), 0);
+    cache.close().await;
+    counted
+        .expect("this test counts")
+        .statements
+        .into_iter()
+        .map(|(name, w)| (name, w.rows_scanned))
+        .collect()
+}
+
+/// Every index step swept the whole cache, 2 to 10 seconds of a library
+/// of 2 million chunks, for one message edited or none.
+#[tokio::test]
+async fn a_sweep_after_an_edit_costs_the_same_in_a_full_cache() {
+    assert_eq!(
+        sweeping_after_an_edit_beside(1_000).await,
+        sweeping_after_an_edit_beside(20).await
     );
 }

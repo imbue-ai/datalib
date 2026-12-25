@@ -14,10 +14,11 @@ use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::export_files::is_regular_file;
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use serde_json::Value;
 
 use super::db::RawDb;
+use super::held;
 use super::schema_raw::{MapsPhotoFileRow, MapsPhotoRow};
 use datalib_etl::bulk::BulkUpsertable as _;
 use datalib_etl::doltlite_raw::WirePayload;
@@ -67,7 +68,8 @@ pub async fn ingest(
     let mut complete: Vec<MapsPhotoRow> = Vec::new();
     let mut without_media: Vec<(MapsPhotoRow, MediaProblem)> = Vec::new();
     let mut cas_inserts_owned: Vec<PendingCas> = Vec::new();
-    let mut done: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    // Each sidecar finished with, and whether its row holds all of it.
+    let mut done: Vec<(file_changes_scan::ScannedFile, bool)> = Vec::new();
     let mut skipped: Vec<SkippedRecord> = Vec::new();
     for &f in changes.to_read() {
         let file = match changes.read_if_changed(f).await {
@@ -77,10 +79,12 @@ pub async fn ingest(
         };
         let photo = file.and_then(|file| {
             let photo = ingest_one(&f.path, &file.bytes)?;
-            Ok((file.file, photo))
+            let rows = photo.as_ref().map(|p| std::slice::from_ref(&p.row));
+            let held = held::by_rows(&f.rel, &file.bytes, rows.unwrap_or_default());
+            Ok((file.file, held, photo))
         });
         match photo {
-            Ok((file, Some(photo))) => {
+            Ok((file, held, Some(photo))) => {
                 if let Some(c) = photo.cas {
                     cas_inserts_owned.push(c);
                 }
@@ -89,16 +93,17 @@ pub async fn ingest(
                 match photo.media_problem {
                     None => {
                         complete.push(photo.row);
-                        done.push(file);
+                        done.push((file, held));
                     }
                     Some(problem) => without_media.push((photo.row, problem)),
                 }
             }
-            Ok((file, None)) => done.push(file),
+            Ok((file, held, None)) => done.push((file, held)),
             // Not stamped, so it is read again next run, and its row is
             // re-reported until it reads.
             Err(e) => skipped.push(SkippedRecord {
                 entry: f.rel.clone(),
+                severity: Severity::Error,
                 problem: Problem::record(
                     Reason::FetchFailed,
                     &format!("{}: {}", super::shape::shape_rel(&f.rel), e.root_cause()),
@@ -149,8 +154,9 @@ pub async fn ingest(
             }
         }
     }
-    for f in &done {
+    for (f, held) in &done {
         file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
+        held::record(&mut tx, f, *held, now).await?;
     }
     tx.commit().await.context("commit maps_photos tx")?;
     found.skipped("maps_photos", skipped);

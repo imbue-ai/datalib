@@ -37,8 +37,10 @@ Its body is `message.text_data`; `message_text` and
 | any type with text | a message (a system line from type 50 up) |
 | any other type with no text | a system line naming the type, and an `uncovered_type` problem on the document |
 
-A system notice whose chat the backup no longer has is dropped, with an
-info-level `deliberate_loss` problem. The TNG backup
+A person a system line names is a chip, by their number.
+
+A system notice whose chat the backup no longer has is dropped, with a
+`deliberate_loss` warning. The TNG backup
 (`../whatsapp/tests/fixtures/whatsapp_tng/tng.json`) has a message for
 each row of the table and one for that dropped notice. The type codes and
 where each comes from are beside `body_of` in `src/render/parse.rs`;

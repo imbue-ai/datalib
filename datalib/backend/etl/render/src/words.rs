@@ -7,6 +7,10 @@
 //! line or a run is: a heading's `#`, emphasis, a code's fence and
 //! language, a nested item's indent, a quote's `>`, a table's `|`.
 
+use std::ops::Range;
+
+use datalib_handle::Handle;
+use datalib_search_index::text::Mark;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 /// What a piece says as words, and the byte offset in `text` of each
@@ -16,6 +20,10 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 pub struct Words {
     pub text: String,
     pub parts: Vec<usize>,
+    /// Where `text` is not what a person reads, in order: empty for plain
+    /// words. One that stands for someone reads as their handle here
+    /// ([`crate::card_names`] knows their name).
+    pub marks: Vec<Mark>,
 }
 
 /// What markdown someone else wrote says: an assistant's reply, a note, a
@@ -193,6 +201,7 @@ fn typed_address(dest: &str, said: &str) -> Option<String> {
 pub(crate) struct Out {
     text: String,
     parts: Vec<usize>,
+    marks: Vec<Mark>,
     /// The break owed before the next word: a line's (1) or a block's (2).
     owed: u8,
     part_owed: bool,
@@ -245,6 +254,7 @@ impl Out {
         }
         let said = self.text.trim_end_matches(' ').len();
         self.text.insert_str(said, mark);
+        self.mark_at(said..said + mark.len());
     }
 
     pub(crate) fn code(&mut self, s: &str) {
@@ -256,7 +266,7 @@ impl Out {
     pub(crate) fn open_code(&mut self, lang: &str) {
         if self.structured {
             self.line();
-            self.text(&format!("```{lang}"));
+            self.mark(&format!("```{lang}"));
             self.line();
         }
     }
@@ -264,7 +274,7 @@ impl Out {
     pub(crate) fn close_code(&mut self) {
         if self.structured {
             self.line();
-            self.text("```");
+            self.mark("```");
         }
     }
 
@@ -291,7 +301,41 @@ impl Out {
     pub(crate) fn row(&mut self) {
         self.line();
         if self.structured {
-            self.text("| ");
+            self.mark("| ");
+        }
+    }
+
+    /// A mark on its own, spaced as text is.
+    fn mark(&mut self, mark: &str) {
+        self.text(mark);
+        self.mark_at(self.text.len() - mark.len()..self.text.len());
+    }
+
+    fn mark_at(&mut self, at: Range<usize>) {
+        let reads = String::new();
+        self.marks.push(Mark { at, reads });
+    }
+
+    /// Someone with no name in the text. Plain words name their handle, for
+    /// whoever shows them to put a name there; structured words, which
+    /// search reads, say nothing, and mark where someone is.
+    pub(crate) fn someone(&mut self, handle: &Handle) {
+        if !self.structured {
+            return self.text(&handle.in_text());
+        }
+        let at = self.text.len();
+        self.marks.push(Mark {
+            at: at..at,
+            reads: handle.as_str().to_string(),
+        });
+    }
+
+    /// A mark put straight where the text has got to.
+    fn push_mark(&mut self, mark: &str) {
+        let at = self.text.len();
+        self.text.push_str(mark);
+        if !mark.is_empty() {
+            self.mark_at(at..self.text.len());
         }
     }
 
@@ -301,7 +345,7 @@ impl Out {
 
     pub(crate) fn end_row(&mut self) {
         if self.structured {
-            self.text.push_str(" |");
+            self.push_mark(" |");
         }
         self.line();
     }
@@ -323,7 +367,8 @@ impl Out {
             self.owe(breaks.min(2));
             breaks = 0;
             self.pay();
-            self.text.push_str(&std::mem::take(&mut self.opening));
+            let opening = std::mem::take(&mut self.opening);
+            self.push_mark(&opening);
             self.text.push_str(line);
         }
         self.owe(breaks.min(2));
@@ -344,6 +389,10 @@ impl Out {
         if self.owed > 0 && !self.text.is_empty() {
             let kept = self.text.trim_end_matches([' ', '\t']).len();
             self.text.truncate(kept);
+            // A mark's own trailing space went with it.
+            if let Some(last) = self.marks.last_mut() {
+                last.at.end = last.at.end.min(kept);
+            }
             self.text
                 .push_str(if self.owed >= 2 { "\n\n" } else { "\n" });
         }
@@ -352,7 +401,7 @@ impl Out {
             self.parts.push(self.text.len());
         }
         if self.structured && starts_line {
-            self.text.push_str(&self.indents.concat());
+            self.push_mark(&self.indents.concat());
         }
     }
 
@@ -389,9 +438,13 @@ impl Out {
         let kept = self.text.trim_end().len();
         self.text.truncate(kept);
         self.parts.retain(|&p| p < self.text.len());
+        if let Some(last) = self.marks.last_mut() {
+            last.at.end = last.at.end.min(kept);
+        }
         Words {
             text: self.text,
             parts: self.parts,
+            marks: self.marks,
         }
     }
 }

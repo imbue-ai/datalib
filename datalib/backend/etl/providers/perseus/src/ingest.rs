@@ -10,7 +10,7 @@ use tracing::instrument;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl_web::http::{latchkey_curl, HttpError, HttpRequest, HttpService};
-use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_step_problems::{Ended, StepFile};
 use datalib_step_protocol::Covered;
 
@@ -186,9 +186,8 @@ fn too_large_row(subpath: &str, said: &str) -> ProblemRow {
         Stage::Fetch,
         Scope::Entity(&scope),
         None,
-        Outcome::Ok,
-        Problem::explained(Reason::OverSizeLimit, None, said).severity(Severity::Warning),
-        None,
+        Severity::Warning,
+        Problem::explained(Reason::OverSizeLimit, None, said),
     )
 }
 

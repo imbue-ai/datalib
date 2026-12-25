@@ -138,9 +138,10 @@ export function withTerm(q: string, term: string): string {
   return base ? `${base} ${term}` : term;
 }
 
-/// The cell as a search term: the rows H3 puts in it.
-export function placeTerm(cell: string): string {
-  return `place:${cell}`;
+/// The cell as a search term: the rows H3 puts in it, which are what the
+/// map counted in it.
+export function cellTerm(cell: string): string {
+  return `h3:${cell}`;
 }
 
 /// The box as a search term, `west,south,east,north` as GeoJSON orders
@@ -187,6 +188,49 @@ export function pinGeoJson(pin: Pin | null) {
         ]
       : [],
   };
+}
+
+/// The popup over a clicked spot: how big it wants to be, how far it
+/// keeps from the spot (so what was clicked stays in sight) and from the
+/// map's edges.
+const POPUP = { width: 440, height: 460, gap: 16, margin: 8 };
+
+export type PopupBox = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  /// Which side of the spot it is on, and how far along it the spot is:
+  /// where its tail points from.
+  side: "above" | "below";
+  tail: number;
+};
+
+/// Where the popup goes for a spot in a map `room` wide and high: on the
+/// side with more room, above where both will do, and no bigger than fits
+/// there.
+export function popupBox(
+  spot: { x: number; y: number },
+  room: { width: number; height: number },
+): PopupBox {
+  const { gap, margin } = POPUP;
+  const above = spot.y - gap - margin;
+  const below = room.height - spot.y - gap - margin;
+  const side = above >= Math.min(POPUP.height, below) ? "above" : "below";
+  const height = Math.max(0, Math.min(POPUP.height, side === "above" ? above : below));
+  const width = Math.max(0, Math.min(POPUP.width, room.width - 2 * margin));
+  const left = Math.max(margin, Math.min(spot.x - width / 2, room.width - margin - width));
+  const top = side === "above" ? spot.y - gap - height : spot.y + gap;
+  const tail = Math.max(margin, Math.min(spot.x - left, width - margin));
+  return { left, top, width, height, side, tail };
+}
+
+/// Whether a spot is still on the map, which a pan or a zoom can end.
+export function inRoom(
+  spot: { x: number; y: number },
+  room: { width: number; height: number },
+): boolean {
+  return spot.x >= 0 && spot.y >= 0 && spot.x <= room.width && spot.y <= room.height;
 }
 
 /// What the card keeps across a re-run: the search, the view, how much

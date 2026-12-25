@@ -9,17 +9,16 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use datalib_columns::{
-    source_catalog, ColumnSearch, ColumnSpec, ColumnType, DocumentLink, FreeTextMatch, Identity,
-    KeyValues, RowsSpec, SearchKeySpec, ValueSuggestion,
+    source_catalog, ColumnSearch, ColumnSpec, ColumnType, Identity, KeyValues, SearchKeySpec,
+    ValueSuggestion,
 };
 use datalib_handle::{Handle, HandleKind};
-use datalib_query::table::{Column, FreeText, SearchTable};
-use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
-use datalib_unified_grid_and_search_index::kind_columns::KIND_COLUMNS;
+use datalib_unified_grid_and_search_index::keys::{self, Reads, Values};
+use datalib_unified_grid_and_search_index::query::MUTED;
 use datalib_unified_grid_and_search_index::search::{AboveNode, SearchRow, SubjectPerson};
-use datalib_unified_grid_and_search_index::terms_keys::{Cells, TERMS_KEYS};
-use datalib_unified_grid_and_search_index::under_node;
+use datalib_unified_grid_and_search_index::terms_keys::Cells;
+use datalib_unified_grid_and_search_index::under_node::Under;
 use datalib_unified_grid_and_search_index::view::{self, View};
 use serde::Deserialize;
 
@@ -111,7 +110,7 @@ pub fn contact_identity(
 pub(crate) fn handle_mark(kind: HandleKind) -> &'static str {
     match kind {
         HandleKind::Email => "email",
-        HandleKind::Tel => "sms",
+        HandleKind::Tel | HandleKind::TelLocal => "sms",
         HandleKind::Slack => "slack",
         HandleKind::Discord => "discord",
         HandleKind::SignalAci => "signal",
@@ -122,123 +121,64 @@ pub(crate) fn handle_mark(kind: HandleKind) -> &'static str {
         HandleKind::Gitlab => "gitlab",
         HandleKind::Notion => "notion",
         HandleKind::Whatsapp => "whatsapp",
+        HandleKind::ApplePhotos => "apple_photos",
+        HandleKind::Lightroom => "lightroom",
         HandleKind::Me => "contacts",
         HandleKind::AiModel => "system",
     }
 }
 
 pub fn columns() -> Vec<ColumnSpec> {
-    searchable::<GridColumn>(declared())
+    let mut columns = searchable::<GridColumn>(declared());
+    // No column of the index: `mutes::mark` fills it.
+    columns.push(ColumnSpec {
+        search: Some(ColumnSearch {
+            key: MUTED.into(),
+            field: "muted".into(),
+            partial: false,
+        }),
+        ..ColumnSpec::new("muted_chip", "Muted", ColumnType::Chips)
+            .describe(
+                "On a problem a person muted: someone has seen it and asked not to be told \
+                 again. It counts toward nothing until it changes or is unmuted. Right-click \
+                 problems to mute or unmute them; `muted:no` leaves the muted ones out.",
+            )
+            .hidden()
+            .unsorted()
+    });
+    columns
 }
 
-/// A search row opens its document at itself; a row with no document
-/// named opens as one.
-pub fn rows_spec() -> RowsSpec {
-    use DatalibNodeColumn as G;
-    RowsSpec {
-        row_key: G::Uuid.as_str(),
-        document: DocumentLink {
-            fields: &["document_uuid", "uuid"],
-            anchor: "uuid",
-        },
-        free_text: free_text_of::<DatalibNode>(),
-    }
-}
-
-pub fn free_text_of<T: SearchTable>() -> FreeTextMatch {
-    match T::FREE_TEXT {
-        FreeText::Ranked => FreeTextMatch::Ranked,
-        FreeText::Like(_) => FreeTextMatch::Like,
-    }
-}
-
-/// Every key `T`'s search reads (`datalib_unified_grid_and_search_index::query`), with
-/// what its values are.
-pub fn keys_of<T: SearchTable>() -> Vec<SearchKeySpec> {
-    let key = |key, values| SearchKeySpec {
-        key,
-        aliases: &[],
-        values,
-        partial: false,
-    };
-    let mut keys: Vec<SearchKeySpec> = T::KEYS
+/// The grid's keys (`datalib_unified_grid_and_search_index::keys`), with
+/// what each one's values are.
+pub fn grid_keys() -> Vec<SearchKeySpec> {
+    keys::grid()
         .iter()
         .map(|k| SearchKeySpec {
             key: k.key,
             aliases: k.aliases,
-            values: match k.vocabulary {
-                Some(words) => KeyValues::Words { words: words() },
+            values: match (k.values(), k.reads) {
+                (Values::Words(words), _) => KeyValues::Words { words },
+                (_, Reads::Semantic) => KeyValues::Words {
+                    words: vec!["off", "on"],
+                },
                 // Every table that files its rows under a source names
                 // the column so (AGENTS.md, "A source's id is not its name").
-                None if k.column.as_str() == "source_id" => KeyValues::Source,
-                None => KeyValues::Text,
+                (_, Reads::Column(c)) if c.column.as_str() == "source_id" => KeyValues::Source,
+                (_, Reads::Terms(t)) => match t.cells {
+                    Cells::Inside => KeyValues::Cell,
+                    Cells::Circle => KeyValues::Circle,
+                    Cells::Box => KeyValues::Box,
+                    Cells::AsTerm if t.person => KeyValues::Person,
+                    Cells::AsTerm => KeyValues::Text,
+                },
+                (_, Reads::Before | Reads::After) => KeyValues::Stamp,
+                (_, Reads::At | Reads::Under(Under::Id)) => KeyValues::Node,
+                _ => KeyValues::Text,
             },
-            partial: false,
+            partial: matches!(k.reads, Reads::Terms(t) if t.cells == Cells::AsTerm),
         })
-        .collect();
-    if T::RANGE.is_some() {
-        keys.push(key("before", KeyValues::Stamp));
-        keys.push(SearchKeySpec {
-            aliases: &["since"],
-            ..key("after", KeyValues::Stamp)
-        });
-    }
-    if !T::FLAGS.is_empty() {
-        let words = T::FLAGS.iter().map(|(word, _)| *word).collect();
-        keys.push(key("is", KeyValues::Words { words }));
-    }
-    if matches!(T::FREE_TEXT, FreeText::Ranked) {
-        keys.push(key(
-            "semantic",
-            KeyValues::Words {
-                words: vec!["off", "on"],
-            },
-        ));
-    }
-    keys
-}
-
-/// The grid's keys: its columns', those that read the search terms, and
-/// those of what only one kind of row has.
-pub fn grid_keys() -> Vec<SearchKeySpec> {
-    let mut keys = keys_of::<DatalibNode>();
-    keys.extend(TERMS_KEYS.iter().map(|k| SearchKeySpec {
-        key: k.key,
-        aliases: k.aliases,
-        values: if k.person {
-            KeyValues::Person
-        } else if k.cells == Cells::Box {
-            KeyValues::Box
-        } else {
-            KeyValues::Text
-        },
-        partial: true,
-    }));
-    keys.push(SearchKeySpec {
-        key: datalib_unified_grid_and_search_index::query::AT,
-        aliases: &[],
-        values: KeyValues::Node,
-        partial: false,
-    });
-    keys.extend(KIND_COLUMNS.iter().map(|k| SearchKeySpec {
-        key: k.key,
-        aliases: &[],
-        values: match k.vocabulary {
-            Some(words) => KeyValues::Words { words: words() },
-            None => KeyValues::Text,
-        },
-        partial: false,
-    }));
-    keys.extend(under_node::names().map(|key| SearchKeySpec {
-        key,
-        aliases: &[],
-        values: match under_node::key(key) {
-            Some(under_node::Under::Id) => KeyValues::Node,
-            _ => KeyValues::Text,
-        },
-        partial: false,
-    }));
-    keys
+        .collect()
 }
 
 /// `…/values?key=…&typed=…&q=…`: one key's values holding `typed`,
@@ -252,50 +192,12 @@ pub struct ValuesParams {
     pub q: String,
 }
 
-/// Where a key's values come from.
-pub enum ValueSource<C> {
-    /// Its closed set.
-    Words(Vec<&'static str>),
-    /// The column's values among the rows.
-    Column(C),
-    /// Nothing to offer: a date, the words free text ranks by, a key
-    /// the table does not have.
-    Nothing,
-}
-
-pub fn value_source<T: SearchTable>(key: &str) -> ValueSource<T::Column> {
-    if key == "is" {
-        return ValueSource::Words(T::FLAGS.iter().map(|(word, _)| *word).collect());
-    }
-    match datalib_query::table::key::<T>(key) {
-        Some(k) => match k.vocabulary {
-            Some(words) => ValueSource::Words(words()),
-            None => ValueSource::Column(k.column),
-        },
-        None => ValueSource::Nothing,
-    }
-}
-
-/// The words holding `typed`, case-blind, in their own order.
-pub fn words_holding(words: &[&'static str], typed: &str) -> Vec<ValueSuggestion> {
-    let typed = typed.to_lowercase();
-    words
-        .iter()
-        .filter(|w| w.to_lowercase().contains(&typed))
-        .map(|w| ValueSuggestion {
-            value: (*w).to_string(),
-            count: None,
-            label: None,
-        })
-        .collect()
-}
-
-pub fn counted(values: Vec<(String, u64)>) -> Vec<ValueSuggestion> {
+pub fn suggested(values: Vec<(String, Option<u64>)>) -> Vec<ValueSuggestion> {
     values
         .into_iter()
         .map(|(value, count)| ValueSuggestion {
             value,
-            count: Some(count),
+            count,
             label: None,
         })
         .collect()
@@ -596,6 +498,15 @@ impl Sources {
             .filter(move |id| id.split('/').next() == Some(group))
     }
 
+    /// The ids of the config's groups and steps, which `source:` and
+    /// `step:` take beside the values the library holds.
+    pub fn configured(&self) -> keys::Configured {
+        keys::Configured {
+            groups: self.order.clone(),
+            steps: self.steps.clone(),
+        }
+    }
+
     /// Whether `id` is a source, as `source_ids` counts one.
     pub fn is_source(&self, id: &str) -> bool {
         self.source_ids().any(|s| s == id)
@@ -880,6 +791,8 @@ mod tests {
             let value = match &k.values {
                 KeyValues::Words { words } => words[0],
                 KeyValues::Stamp => "2026-11-01",
+                KeyValues::Cell => "8a1fb46622dffff",
+                KeyValues::Circle => "51.5,-0.12,2km",
                 KeyValues::Box => "-122.52,37.70,-122.35,37.83",
                 KeyValues::Node => "00000000-0000-4000-8000-000000000001",
                 _ => "x",
@@ -888,35 +801,6 @@ mod tests {
             let refused = datalib_unified_grid_and_search_index::query::parse_query(&q).refusal();
             assert_eq!(refused, None, "`{q}` is offered but refused");
         }
-    }
-
-    #[test]
-    fn a_key_takes_its_values_from_its_words_or_its_column() {
-        assert!(matches!(
-            value_source::<DatalibNode>("is"),
-            ValueSource::Words(w) if w == ["document"]
-        ));
-        assert!(matches!(
-            value_source::<DatalibNode>("kind"),
-            ValueSource::Column(DatalibNodeColumn::Kind)
-        ));
-        assert!(matches!(
-            value_source::<DatalibNode>("project"),
-            ValueSource::Nothing
-        ));
-        assert!(matches!(
-            value_source::<DatalibNode>("before"),
-            ValueSource::Nothing
-        ));
-        assert!(matches!(
-            value_source::<DatalibNode>("nope"),
-            ValueSource::Nothing
-        ));
-        let held: Vec<String> = words_holding(&["error", "warning", "info"], "R")
-            .into_iter()
-            .map(|v| v.value)
-            .collect();
-        assert_eq!(held, ["error", "warning"]);
     }
 
     /// The search bar is the grid's one filter: every column a person
@@ -965,7 +849,6 @@ mod tests {
         let mut row = SearchRow {
             uuid: "u".into(),
             document_uuid: Some("m".into()),
-            message_index: Some(0),
             snippet: "s".into(),
             sender: "who".into(),
             created_at: Some("2026-06-02T13:00:00-07:00".into()),
@@ -1009,6 +892,12 @@ mod tests {
             severity: Some("error".into()),
             code: Some("render_failed".into()),
             step_id: Some("slack/render_markdown".into()),
+            muted: Some("yes".into()),
+            muted_chip: vec![datalib_columns::Chip {
+                kind: datalib_columns::ChipKind::Metric,
+                text: "MUTED".into(),
+                title: "Muted by you".into(),
+            }],
             score: Some(0.5),
             link: Some("datalib:node/m-1".into()),
         };
@@ -1024,7 +913,6 @@ mod tests {
             "name",
             "above",
             "above_uuid",
-            "message_index",
             "sender",
             "author",
             "author_handle",
@@ -1038,6 +926,7 @@ mod tests {
             "upstream_entity_kind",
             "is_document",
             "link",
+            "muted",
         ];
         let specs = columns();
         for spec in &specs {
@@ -1056,6 +945,10 @@ mod tests {
                 ColumnType::Identities => value.as_array().is_some_and(|all| {
                     all.iter()
                         .all(|v| v.get("id").is_some() && v.get("label").is_some())
+                }),
+                ColumnType::Chips => value.as_array().is_some_and(|all| {
+                    all.iter()
+                        .all(|v| v.get("kind").is_some() && v.get("text").is_some())
                 }),
                 other => panic!("column `{}`: no rule for {other:?} here yet", spec.field),
             };

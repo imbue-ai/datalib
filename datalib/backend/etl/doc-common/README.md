@@ -38,6 +38,15 @@ reads into runs with `pulldown-cmark`. Besides text, a run is a person
 the one `<time>` every page writes), a task item's box (`Check`), or
 a page's own run (`Page`, a video's player).
 
+## A page of records
+
+`record_page` makes the `RenderedDocument` of a page that lists records:
+the page is a node, and each record on it a node under it, drawn as its
+name over what it says, in a box of its own (`Page`, `Node`,
+`rendered`). The source says what each record is called, when it was made
+and what blocks it says. Facebook's pages of export files are drawn this
+way (`facebook_render/src/pages.rs`).
+
 ## Headings as nodes
 
 `outline` reads a document's headings, and `HeadingNodes` makes each
@@ -55,6 +64,17 @@ author gave it (`markdown_render/TRANSLATE.md` §"Ids"). A Google Doc and a Noti
 from their blocks; a Markdown note, which is not read into blocks, from
 the pieces its own heading cut makes (`outline_of`), so all three nest
 and are keyed one way.
+
+`outline::Document` makes the document's own node. It and each heading in
+it are places (`docs/dev/datalib_nodes.md`), which is what the Library
+tree lists, so a person opens a document there and goes down its
+headings. Two choices are made here for every source:
+
+- **A document sorts by its name**, after the folders beside it.
+- **The title written again is no level.** Where a document's first
+  heading says its title, the heading is still a node a link opens, but
+  it is not in the tree, and what is under it sits directly in the
+  document.
 
 ## How it is drawn
 

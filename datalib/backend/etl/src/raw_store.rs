@@ -9,7 +9,6 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::processor::RunCtx;
 use crate::store_handle::RawStoreHandle;
-use datalib_sql::sql;
 
 static SEALED_A_CHECKPOINT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
@@ -321,10 +320,6 @@ impl RawStoreSession {
             return Err(e.context("name the source on the store's older problems"));
         }
         let result = body(self.sealer()).await;
-        // Counted before the stores close, and on the error path too: a
-        // failed run's sealed checkpoints hold rows the Manage screen
-        // should count.
-        self.state.publish_problem_counts().await;
         match result {
             Ok(summary) => self.finish(summary).await,
             Err(e) => {
@@ -421,7 +416,6 @@ impl SealState {
         };
         self.sync_refs(from.as_deref(), &to).await?;
         self.forget_unneeded().await?;
-        self.publish_problem_counts().await;
         record_seal();
         // A seal of the sync's own bookkeeping moves no version, so no
         // consumer is woken for it.
@@ -463,36 +457,6 @@ impl SealState {
             .with_context(|| format!("delete {}'s unneeded blobs", self.source_id))?;
         tracing::debug!(source = %self.source_id, keys = unneeded.len(), blobs = gone, "forgot unneeded blobs");
         Ok(())
-    }
-
-    /// The store's errors and warnings as the step's `problems` metric,
-    /// zero included, so the Manage row counts what a checkpoint holds
-    /// while the download is still running. Never a reason to fail.
-    async fn publish_problem_counts(&self) {
-        use datalib_problems::{metric_label, Severity, METRIC};
-        let counted: Result<Vec<(String, i64)>, _> = sql!(
-            "etl.raw_store.count_problems_by_severity",
-            "SELECT severity, COUNT(*) FROM problems GROUP BY severity"
-        )
-        .query_as()
-        .fetch_all(&self.pool)
-        .await;
-        match counted {
-            Ok(rows) => {
-                for severity in [Severity::Error, Severity::Warning] {
-                    let n = rows
-                        .iter()
-                        .find(|(word, _)| word == severity.as_str())
-                        .map_or(0, |(_, n)| *n);
-                    self.progress.metric(METRIC, &[metric_label(severity)], n);
-                }
-            }
-            Err(e) => tracing::warn!(
-                source = %self.source_id,
-                error = %e,
-                "could not count the store's problems; the Manage row keeps its last count"
-            ),
-        }
     }
 }
 
@@ -849,21 +813,11 @@ mod tests {
             crate::doltlite_raw::has_dolt_extensions(&entities).await,
             "this build links doltlite"
         );
-        let counts = Arc::new(std::sync::Mutex::new(Vec::<(String, i64)>::new()));
-        struct Counts(Arc<std::sync::Mutex<Vec<(String, i64)>>>);
-        impl crate::progress::ProgressSink for Counts {
-            fn metric(&self, name: &str, labels: &[(&str, &str)], value: i64) {
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push((format!("{name}{{{}={}}}", labels[0].0, labels[0].1), value));
-            }
-        }
         let sealer = Sealer {
             state: Arc::new(state(
                 entities.clone(),
                 None,
-                crate::progress::Progress::new(Arc::new(Counts(counts.clone()))),
+                crate::progress::Progress::noop(),
             )),
         };
         let at_the_seal = crate::run_problems::collecting_sealed(
@@ -890,14 +844,6 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(at_the_seal, ["listing:workouts"]);
-        assert_eq!(
-            *counts.lock().unwrap(),
-            [
-                ("problems{severity=error}".to_string(), 1),
-                ("problems{severity=warning}".to_string(), 0)
-            ],
-            "the count the Manage row draws moves with the seal"
-        );
     }
 
     /// Five test helpers once committed after a failed fetch, and so

@@ -1,7 +1,7 @@
 """Serves the applets that write `datalib_curated/` on a data root, as the
 gateway would but without `datalib-http` and its sync loop (`Served`), and
 calls them as the app's buttons and an agent call them (`Applets`): the
-contacts app's and the Annotations app's routes, and the index's mute and
+contacts app's and the Annotations app's routes, and the index's
 Library tree. `make_curated.py`, `serve_applets.sh` and the curation scripts
 beside this file and in the live bake's data repo use it.
 
@@ -25,8 +25,8 @@ import urllib.parse
 import zlib
 
 # The applets that write `datalib_curated/`: the contacts app, the
-# Annotations app, and the grid and search index, which writes the mutes
-# and Home and answers the searches and the tree a curation reads.
+# Annotations app; and the grid and search index, which answers the
+# searches and the tree a curation reads.
 WRITERS = ("datalib_contacts", "datalib_annotations", "unified_grid_and_search_index")
 
 # How long an applet may take to say it is ready.
@@ -164,14 +164,6 @@ class Applets:
         )
         assert saved["outcome"] == "saved", saved
 
-    def mute(self, problem_uuids, agent=None):
-        body = {"problem_uuids": problem_uuids, "muted": True}
-        if agent:
-            body["agent"] = agent
-        return self.call(
-            "unified_grid_and_search_index", "POST", "/problems/mute", body
-        )
-
     def library(self, method, path, body=None):
         return self.call(
             "unified_grid_and_search_index", method, f"/library{path}", body
@@ -188,15 +180,19 @@ class Applets:
             node = next(c["name"] for c in level if c["label"] == label)
         return node
 
-    def rename(self, uuid, name):
-        return self.library("POST", "/rename", {"uuid": uuid, "name": name})
+    def bookmarks(self):
+        """The uuid of the label the app files a bookmark under."""
+        labels = self.annotations("GET", "/labels")["labels"]
+        return next(l["label_uuid"] for l in labels if l["role"] == "bookmarks")
 
-    def folder(self, name, parent=None):
-        return self.library("POST", "/folder", {"parent": parent, "name": name})["uuid"]
+    def label(self, name, parent=None):
+        body = {"name": name, "parent_uuid": parent}
+        return self.annotations("POST", "/labels", body)["label_uuid"]
 
-    def link(self, target, name, parent=None):
-        body = {"parent": parent, "target": target, "name": name}
-        return self.library("POST", "/link", body)["uuid"]
+    def bookmark(self, target, name, label=None):
+        by = {"label_uuid": label} if label else {"role": "bookmarks"}
+        body = {"targets": [target], **by, "in": True, "shown_as": name}
+        return self.annotations("POST", "/file", body)
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):

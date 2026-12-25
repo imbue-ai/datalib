@@ -72,14 +72,16 @@ why.
 |---|---|
 | `email:riker@enterprise.org` | an address, lowercased |
 | `tel:+12025550101` | a number with its country code, `+` and digits only |
+| `tel_local:2025550101` | a number a phone recorded without its country code, on a text or a call |
 | `slack:T01/U02` | a Slack user, by workspace and user id |
 | `discord:<id>` | a Discord account, by its user id |
 | `signal_aci:<uuid>` | a Signal account known by no number |
 | `github:<login>`, `linkedin:<slug>` | those accounts |
 
 The other kinds, and who writes which, are in [the
-reference](../dev/contacts.md#handles). A number written without its
-country code gets no handle, so it cannot be linked as it is: `POST
+reference](../dev/contacts.md#handles). A number an address-book card
+writes without its country code gets no handle, so it cannot be linked as
+it is: `POST
 /applet/unified_grid_and_search_index/people` answers which full numbers
 it may be, in `full_numbers`. Copy handles from the query below rather
 than building them.
@@ -112,9 +114,9 @@ datalib-applet search <data_root> 'with:email:riker@enterprise.org' --limit 20
 
 What each source says of a few handles at once is `POST
 /applet/unified_grid_and_search_index/people` with `{"handles": […]}`.
-Who wrote something and is on no contact yet, the most first, is `GET
+Everyone on no contact yet, whoever wrote the most first, is `GET
 /applet/unified_grid_and_search_index/people/unfiled`: what the contacts
-card's *Unfiled* tab lists.
+card's *Not in contacts* tab lists.
 
 ## 2. See what is already decided
 

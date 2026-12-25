@@ -6,14 +6,8 @@
 // and chip.css in its `styleSources`.
 import { onBeforeUnmount, ref, watchEffect } from "vue";
 import ChipMenu from "./ChipMenu.ce.vue";
-import {
-  chipMenuOf,
-  chipOf,
-  runChipAction,
-  type Chip,
-  type ChipEntryId,
-  type MenuItem,
-} from "./chipActions";
+import { chipMenuOf, chipOf, runChipAction, type Chip, type ChipEntryId } from "./chipActions";
+import type { MenuItem } from "@/grid/menu";
 import { entities, entityCell, entries, entryCell, entryKey, type ConfigEntry } from "./entities";
 
 const props = defineProps<{
@@ -63,9 +57,9 @@ const stops = [
 ];
 onBeforeUnmount(() => stops.forEach((stop) => stop()));
 
-function chip(): Chip | null {
+function chip(at?: EventTarget | null): Chip | null {
   const el = box.value?.querySelector<HTMLElement>("a.chip");
-  return el ? chipOf(el) : null;
+  return el ? chipOf(el, at) : null;
 }
 
 const host = () => ({ openCard: (source: string) => props.openCard(source) });
@@ -78,7 +72,7 @@ function onClick(ev: MouseEvent) {
 }
 
 function onDblClick(ev: MouseEvent) {
-  const c = chip();
+  const c = chip(ev.target);
   if (!c) return;
   ev.preventDefault();
   ev.stopPropagation();

@@ -336,6 +336,20 @@ The two refs can also go in as `WHERE from_ref = … AND to_ref = …`.
 Either way the result's `from_commit` / `to_commit` columns hold
 resolved hashes ([Diffs](#diffs)).
 
+**Every difference in the whole database** — `dolt_patch('<a>', '<b>')`
+answers with SQL: the statements that turn `a` into `b`, one row each,
+schema changes included. It needs no table named, so it is the one to
+reach for when you don't know what moved:
+
+```sh
+doltlite -readonly slack/ingest/entities.doltlite_db \
+  "SELECT table_name, diff_type, statement FROM dolt_patch('HEAD^1', 'HEAD');"
+```
+
+An `UPDATE` sets only the columns that changed. A third argument narrows
+it to one table. On a large difference, ask `dolt_diff_stat` for the
+counts first: the patch quotes every value in full.
+
 ### What the upstream deleted on you
 
 The reason to run the diff the other way around: a `removed` row is one
@@ -450,6 +464,7 @@ The common-use subset:
 | `dolt_diff_stat` | vtab + table-valued fn | per-table row/cell counts. As a vtab, filter with `from_ref` / `to_ref` and get every changed table; as a 3-arg call, one named table. |
 | `dolt_diff` | vtab | which tables each commit on the branch changed. |
 | `dolt_diff_summary` | vtab | which tables differ, data vs schema. Filter with `from_ref` / `to_ref`. |
+| `dolt_patch(a, b)` | table-valued fn | every difference between two commits as the SQL that turns `a` into `b`, all tables, rows and schema; a third argument names one table. See [What changed between two commits](#what-changed-between-two-commits). |
 | `dolt_diff_<table>` | vtab | row-level diff for one table. Pass two refs, or leave them off for every adjacent pair on the branch. |
 | `dolt_merge(branch)` | scalar fn | merge a branch into the active one; returns the commit, or `Already up to date`. `'--squash'` first makes it one commit with one parent. See [Merging a branch](#merging-a-branch). |
 | `dolt_merge_base(a, b)` | scalar fn | the commit two branches split at. |
@@ -655,6 +670,10 @@ name itself and then switches branches in SQL, so `doltlite -readonly
   a primary-key equality: a filter saves transfer, never the walk.
 - **`diff_type` is `added`, `modified` or `removed`**; there is no
   `unchanged`.
+- **`dolt_patch('<a>', '<b>')` is complete**: run in order on `a`, its
+  statements make a tree with `b`'s hash. The range `'<a>..<b>'` as one
+  argument is the same patch; there is no `from_ref` to filter on
+  (`a_patch_run_on_the_first_commit_makes_the_second`).
 - **`dolt_history_<table>` and `dolt_blame_<table>` seek a primary-key
   equality in each commit, text keys included** (0.50.12 and later): on
   a 200k-row table with 42 commits, under 10 ms against ~0.8 s for the
@@ -722,12 +741,12 @@ is the recipe in code.
   column of that row is lost. To keep it, write the cells you want
   from `their_<col>` into the table and `DELETE FROM
   dolt_conflicts_<table>`; the commit then holds both sides' changes.
-- **`dolt_merge('--squash', b)` commits at once when the branch it
-  lands on has moved since `b` was cut**, one commit whose one parent
-  is the old head; the branch's own commits never reach the log. When
-  it has not moved, the squash stops with the rows applied and
-  uncommitted. With `'--no-commit'` it stops uncommitted either way, so
-  the commit that follows carries the caller's message.
+- **`dolt_merge('--squash', b)` never commits**, as in git: it returns
+  `0` with the rows applied and staged and HEAD where it was, and the
+  `dolt_commit` after it makes one commit whose one parent is the old
+  head, with the caller's message. The branch's own commits never reach
+  the log. `'--no-commit'` beside it changes nothing; `'--commit'`
+  beside it is refused (`cannot be used together`).
 - **A branch name may hold a slash** (`draft/riker`).
 - **A merge commit and a squash both revert** with `dolt_revert`.
 - **`dolt_branch('-d', b)` refuses a branch with unmerged commits**
@@ -853,7 +872,7 @@ Creating and dropping a table in one open still appends chunks, though
 - **Doltlite does not compress chunks** (dolthub/doltlite#655, open).
 - **A store's file can be up to 1 MiB larger than what it holds, and
   shrink while it gains rows.** After two small commits in a row (each
-  under 64 KB) that grow the file, doltlite writes zeros out to 1 MiB
+  under 128 KB) that grow the file, doltlite writes zeros out to 1 MiB
   past the commit's start, so the commits after it overwrite blocks
   instead of growing the file. A writer's close gives the zeros back:
   four small commits read 1,050,662 bytes open and 8,671 closed, and a
@@ -1045,6 +1064,11 @@ codes, and a query reads only the `nprobe` buckets nearest it (default
   file's copy is plain.
 - **`VACUUM INTO` of a live SQLite file in WAL mode includes the WAL's
   rows**, which is how the SQLite mirrors snapshot a source in use.
+- **It is one moment even when the reader may not write the `-shm`**
+  (`readonly_shm=1`, or the mac step hold refusing the write), while
+  another process commits and checkpoints. Such a reader cannot open a
+  WAL file that has no `-shm`, as in the moment the last writer closes
+  it and deletes the `-shm`.
 - **On a doltlite store `journal_mode` is inert**: any mode is accepted
   and reads back `wal`, and doltlite makes no `-wal` or `-shm` sidecar.
   **A plain SQLite file takes the mode it is asked for**, as stock

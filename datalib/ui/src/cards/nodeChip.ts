@@ -24,7 +24,8 @@ import {
   type ChipLook,
   type Who,
 } from "./contacts";
-import { documentSource, nodeSource } from "./cardSources";
+import { documentSource } from "./cardSources";
+import { viewsOf } from "./nodeViews";
 import { entities, entityCardSource, entityCell } from "./entities";
 import type { TreeChip } from "./library";
 import { Resolver } from "./resolver";
@@ -60,7 +61,7 @@ export const nodes = new Resolver<LibraryChild>(
 
 /** Whether a live frame can have moved what a node is called: the index
  *  took a render (a node renamed, or its people), the config changed (a
- *  group renamed), or a person changed *Home* or a label. */
+ *  group renamed), or a person changed a label. */
 export function movesNodes(e: RootEvent): boolean {
   return e.kind === "index_changed" || e.kind === "config_changed" || changed(e, "curated");
 }
@@ -156,23 +157,39 @@ export function nodeLook(uri: string, facts: NodeFacts, said: Said = {}): ChipLo
   };
 }
 
-/** The card a node opens: a page as its document, unless places lie
- *  below it (a Notion page with pages under it), when its node card leads
- *  with it; a row of a page as the page at that row; a group or a step as
- *  its card; any other node of a source's tree as its node card. Null for
- *  one the Library shows where it lives instead (a folder of *Home*, a
- *  person's label), and for a group or step `entities` has not answered. */
+/** How a chip naming no node of this library looks: `shown`, what it was
+ *  written as, marked as naming nothing here (a node deleted since, a link
+ *  from another library, a mistyped id), so a search `under:` it is seen
+ *  to find nothing for that reason. */
+export function absentNodeLook(uri: string, shown: string): ChipLook {
+  return {
+    text: shown,
+    ariaLabel: `${shown}, not in this library`,
+    classes: ["handle-chip", "node-chip", "node-chip-absent"],
+    initial: null,
+    icon: null,
+    photo: null,
+    title: [shown, "Not in this library", uri].join("\n"),
+  };
+}
+
+/** The card a node opens: a row of a page as the page at that row, a group
+ *  or a step as its card, and any other node of a source's tree as the
+ *  first of its views (nodeViews.ts). Null for
+ *  one the Library shows where it lives instead (a person's label), and for a group or step `entities` has not answered. */
 export function nodeCardOf(uri: string, facts: NodeFacts, title: string): string | null {
   const id = parseNode(uri);
   if (!id) return null;
   if (facts.group !== undefined || facts.step !== undefined) return entityCardSource(uri);
-  const node = writeNode(id);
-  if (facts.doc === id && facts.has_children) {
-    return nodeSource({ node, name: title, doc: id });
-  }
-  if (facts.doc) return documentSource(facts.doc, facts.doc === id ? null : id);
-  if (facts.indexed) return nodeSource({ node, name: title });
-  return null;
+  if (facts.doc && facts.doc !== id) return documentSource(facts.doc, id);
+  if (!facts.doc && !facts.indexed) return null;
+  const node = {
+    node: writeNode(id),
+    name: title,
+    doc: facts.doc,
+    hasChildren: facts.has_children,
+  };
+  return viewsOf(node)[0].source;
 }
 
 export type NodeChipMenuId = "open" | "copy-id" | "copy-name" | "copy-both";
@@ -203,9 +220,10 @@ export function nodeCopyHtml(uri: string, title: string): string {
 }
 
 /** A node's chip, named by `uri`, drawn from what is known now: `known`,
- *  else what `nodes` says (asking it), else `shown`, the producer's name.
- *  A group or a step is drawn as its own chip. Anything that is no node's
- *  name draws no chip. */
+ *  else what `nodes` says (asking it), else `shown`, the producer's name,
+ *  marked once `nodes` has said there is no such node. A group or a step
+ *  is drawn as its own chip. Anything that is no node's name draws no
+ *  chip. */
 export function nodeCell(
   uri: string,
   shown: string,
@@ -217,7 +235,10 @@ export function nodeCell(
   if (facts && (facts.group !== undefined || facts.step !== undefined)) {
     return entityCell(uri, facts.label || shown, entities.lookup(uri), facts.mark ?? null);
   }
-  const look = nodeLook(key, facts ?? { label: shown }, opts);
+  const look =
+    !facts && nodes.isAbsent(key)
+      ? absentNodeLook(key, shown)
+      : nodeLook(key, facts ?? { label: shown }, opts);
   const a = document.createElement("a");
   a.className = "chip";
   a.href = key;

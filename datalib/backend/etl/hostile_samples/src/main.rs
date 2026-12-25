@@ -22,11 +22,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::{bail, Context, Result};
 use datalib_contact_schema::{ContactKind, Detail, NormalizedContact};
 use datalib_etl::progress::Progress;
-use datalib_etl_calendar_common::types::{
-    Attendee, EventLink, EventShape, GuestAnswers, NormalizedEvent, OccurrenceRef, Person,
-    QuestionAnswer,
-};
-use datalib_etl_calendar_common::{CalendarRenderProfile, EventTime};
+use datalib_etl_calendar_common::{Calendar, EventDocument};
 use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::{AuthorKind, OrphanReactions, Recipient, RecipientRole};
 use datalib_etl_chat_common::{
@@ -37,12 +33,16 @@ use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
 use datalib_etl_github_render::render::PROFILE as GITHUB;
 use datalib_etl_render::blocks::{draw, typed};
+use datalib_etl_render::event::{
+    Attendee, Changed, Event, EventLink, EventPage, EventTime, GuestAnswers, Person, QuestionAnswer,
+};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
 use datalib_etl_render::inputs::Inputs;
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::title::Title;
 use datalib_etl_slack_render::render::mrkdwn::{self, Labels};
+use datalib_id::Identity;
 use datalib_schema::providers::Provider;
 use serde::Serialize;
 
@@ -319,6 +319,7 @@ fn chat_common() -> Result<Vec<Document>> {
             items: vec![said, system, files],
             orphan_reactions: vec![OrphanReactions {
                 target_native_id: f.hostile("orphan target id"),
+                target_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
                 reactions: vec![reaction(
                     "r2",
                     f.hostile("orphan reaction emoji"),
@@ -370,84 +371,81 @@ fn chat_common() -> Result<Vec<Document>> {
 fn calendar() -> Result<Vec<Document>> {
     let mut f = Fields::default();
     let at = |v: &str| EventTime::from_ical(v, Some("America/Los_Angeles")).expect("a time");
-    let event = NormalizedEvent {
-        event_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
-        shape: EventShape::Series {
-            rules: vec!["FREQ=WEEKLY;BYDAY=MO".into()],
-            rdates: Vec::new(),
-            cancelled: Vec::new(),
-            changed: vec![OccurrenceRef {
-                uuid: "00000000-0000-8000-8000-0000000000e2".into(),
-                original_start: at("20260112T090000"),
-                start: Some(at("20260112T110000")),
-                title: Some(f.hostile("changed occurrence title")),
-            }],
+    let person = |name: String, email: Option<&str>| Person {
+        name: Some(name),
+        email: email.map(str::to_string),
+    };
+    let changed = Changed {
+        uuid: "00000000-0000-8000-8000-0000000000e2".into(),
+        was: at("20260112T090000"),
+        now: Some(at("20260112T110000")),
+        title: Some(f.hostile("changed occurrence title")),
+    };
+    let id = |uuid: &str, entity_kind, natural_key: String| Identity {
+        uuid: uuid.into(),
+        natural_key,
+        entity_kind,
+        at: None,
+    };
+    let calendar = Calendar {
+        id: id(
+            "00000000-0000-8000-8000-0000000000e3",
+            "calendar",
+            "bridge".into(),
+        ),
+        name: f.hostile("calendar label"),
+        time_zone: Some("America/Los_Angeles".into()),
+    };
+    let document = EventDocument {
+        id: id(
+            "00000000-0000-8000-8000-0000000000e1",
+            "event",
+            f.hostile("event upstream id"),
+        ),
+        page: EventPage {
+            event: Event {
+                rules: vec!["FREQ=WEEKLY;BYDAY=MO".into()],
+                title: Some(f.hostile("event title")),
+                start: Some(at("20260105T090000")),
+                end: Some(at("20260105T100000")),
+                status: Some("confirmed".into()),
+                busy: Some(true),
+                location: Some(f.hostile("event location")),
+                description: Some(f.hostile("event description")),
+                organizer: Some(person(
+                    f.hostile("organizer name"),
+                    Some("picard@enterprise.test"),
+                )),
+                attendees: vec![Attendee {
+                    person: person(f.hostile("attendee name"), Some("troi@enterprise.test")),
+                    response: Some("tentative".into()),
+                    ..Attendee::default()
+                }],
+                links: vec![EventLink {
+                    label: f.hostile("event link label"),
+                    url: "https://x.test/join".into(),
+                }],
+                answers: vec![GuestAnswers {
+                    person: person(f.hostile("booking guest name"), None),
+                    answers: vec![QuestionAnswer {
+                        question: f.hostile("booking question"),
+                        answer: f.hostile("booking answer"),
+                    }],
+                }],
+                created: Some(f.hostile("event created")),
+                modified_at: Some("2026-09-02T16:00:00+00:00".into()),
+                ..Event::default()
+            },
+            calendar: calendar.name.clone(),
+            time_zone: calendar.time_zone.clone(),
+            changed: vec![changed],
+            ..EventPage::default()
         },
-        calendar_uuid: "00000000-0000-8000-8000-0000000000e3".into(),
-        calendar_label: f.hostile("calendar label"),
-        calendar_entity_kind: "calendar",
-        calendar_upstream_id: "bridge".into(),
-        calendar_time_zone: Some("America/Los_Angeles".into()),
         also_on: Vec::new(),
-        upstream_id: f.hostile("event upstream id"),
-        upstream_entity_kind: "event",
-        title: Some(f.hostile("event title")),
-        start: Some(at("20260105T090000")),
-        end: Some(at("20260105T100000")),
-        status: Some("confirmed".into()),
-        busy: Some(true),
-        location: Some(f.hostile("event location")),
-        description: Some(f.hostile("event description")),
-        organizer: Some(Person {
-            name: Some(f.hostile("organizer name")),
-            email: Some("picard@enterprise.test".into()),
-        }),
-        attendees: vec![Attendee {
-            person: Person {
-                name: Some(f.hostile("attendee name")),
-                email: Some("troi@enterprise.test".into()),
-            },
-            response: Some("tentative".into()),
-            optional: false,
-            resource: false,
-        }],
-        links: vec![EventLink {
-            label: f.hostile("event link label"),
-            url: "https://x.test/join".into(),
-        }],
-        answers: vec![GuestAnswers {
-            person: Person {
-                name: Some(f.hostile("booking guest name")),
-                email: None,
-            },
-            answers: vec![QuestionAnswer {
-                question: f.hostile("booking question"),
-                answer: f.hostile("booking answer"),
-            }],
-        }],
-        source_url: None,
-        created: Some(f.hostile("event created")),
-        modified_at: Some("2026-09-02T16:00:00+00:00".into()),
-        inputs: Vec::new(),
-        problems: Vec::new(),
+        calendar,
     };
-    let profile = CalendarRenderProfile {
-        provider: Provider::Calendar,
-        source_label: "Calendar".into(),
-        account: None,
-        render_version: 1,
-    };
-    let mut docs = Vec::new();
-    datalib_etl_calendar_common::render_all(
-        &profile,
-        &[event],
-        "hostile",
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-    )?;
+    let node = document.node("hostile", "Calendar")?;
+    let docs = vec![RenderedDocument::of_parts(&document.id.uuid, 1, [node])?];
     let expect = [
         "changed occurrence title",
         "event title",
@@ -485,6 +483,7 @@ fn contacts() -> Result<Vec<Document>> {
     contact.members = vec![f.hostile("contact member")];
     contact.created_at = Some("2024-01-02T00:00:00+00:00".into());
     let doc = ContactDoc {
+        differs_in: Vec::new(),
         contact,
         doc_uuid: "00000000-0000-8000-8000-0000000000f1".into(),
         group_label: f.hostile("contact group"),
@@ -551,6 +550,7 @@ fn forge() -> Result<Vec<Document>> {
         hosts: GITHUB.hosts,
         attachments: GITHUB.attachments,
         remote_media: GITHUB.remote_media,
+        part_id: GITHUB.part_id,
         render_version: 1,
     };
     let cr = ChangeRequest {

@@ -12,7 +12,7 @@ use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
@@ -101,13 +101,12 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
                 Stage::Render,
                 Scope::Markdown(&doc_id.uuid),
                 None,
-                Outcome::Dropped,
+                Severity::Error,
                 Problem::explained(
                     Reason::NoIdentity,
                     Some("Name".to_string()),
                     "a row of Skills.csv with no name",
                 ),
-                Some(RENDER_VERSION),
             )),
         }
     }
@@ -118,9 +117,9 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
         .named(Some(TITLE.to_string()))
         .upstream(doc_id.entity_kind, doc_id.natural_key.clone(), None);
     let in_doc = Lineage::top().below(&node);
-    let mut sections = vec![Section::says(None, head(&doc_id))];
+    let mut sections = vec![Section::says(Some(&doc_id.uuid), head(&doc_id))];
     let mut rows_out: Vec<DatalibNode> = Vec::new();
-    for (index, (row_id, name)) in skills.iter().enumerate() {
+    for (row_id, name) in skills.iter() {
         let id = ids::skill(source_id, row_id);
         sections.push(Section::in_box(
             &id.uuid,
@@ -133,13 +132,12 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             .kind(crate::kinds::LINKEDIN_SKILL)
             .source_label(SOURCE_LABEL)
             .item_count(Some(1))
-            .message_index(Some(index as i64))
             .words(*name)
             .upstream_id(Some(id.natural_key.clone()))
             .upstream_entity_kind(Some(id.entity_kind.to_string()))
             .document_uuid(Some(doc_id.uuid.clone()))
             .lineage(&in_doc)
-            .build_or_record(source_id, row_id, RENDER_VERSION, &mut problems);
+            .build_or_record(source_id, row_id, &mut problems);
         rows_out.extend(row);
     }
     let names: Vec<&str> = skills.iter().map(|(_, name)| *name).collect();
@@ -151,7 +149,7 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
         .item_count(Some(skills.len() as i64))
         .words(names.join("\n"))
         .document_uuid(Some(doc_id.uuid.clone()))
-        .build_or_record(source_id, TABLE, RENDER_VERSION, &mut problems);
+        .build_or_record(source_id, TABLE, &mut problems);
     rows_out.splice(0..0, doc_row);
 
     Some(SkillsDoc {
@@ -163,7 +161,6 @@ pub fn build(source_id: &str, rows: &[(String, Value)]) -> Option<SkillsDoc> {
             render_version: RENDER_VERSION,
             rows: rows_out,
             sections,
-            text_hash_blake3: None,
             edges: Vec::new(),
             contact: None,
             filings: Vec::new(),
@@ -239,7 +236,10 @@ mod tests {
             .iter()
             .filter_map(|s| s.uuid.as_deref())
             .collect();
-        assert_eq!(keyed, [&doc.rows[1].uuid, &doc.rows[2].uuid]);
+        assert_eq!(
+            keyed,
+            [&doc.rows[0].uuid, &doc.rows[1].uuid, &doc.rows[2].uuid]
+        );
         let diplomacy = &datalib_etl_render::section::join(&doc.sections[1..2]);
         let uuid = &doc.rows[1].uuid;
         assert!(

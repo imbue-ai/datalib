@@ -16,7 +16,7 @@ network = "any"
 [[steps]]
 id = "calendar/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar/ingest"]
 reads = "pinned"
 
@@ -25,6 +25,6 @@ reads = "pinned"
 [[steps]]
 id = "calendar/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar/ingest"]
 reads = "pinned"

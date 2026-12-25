@@ -46,9 +46,12 @@ every source's raw stores, in two kinds:
   does in a person's library.
 
 The library has no record of having run anything, so the first sync
-runs every step, and each finds nothing new. The Docker image's demo is
-the same library, synced at image build
-([`docs/dev/docker.md`](../../docs/dev/docker.md) §"The demo library").
+runs every step, and each finds nothing new. The TNG sample library a
+release publishes (`:sample_library`) is the same library with Picard's
+curated stores, synced once
+([`docs/user/sample_library.md`](../../docs/user/sample_library.md)).
+The Docker image's demo is Elizabeth Bennet's library instead
+([`examples/pride_and_prejudice/`](../../examples/pride_and_prejudice/README.md)).
 
 ## Conventions
 
@@ -250,7 +253,8 @@ text's).
 
 **The pictures' vectors are checked in**, in
 [`picture_vectors.tsv`](picture_vectors.tsv), one per picture of the
-fixture, keyed by the hash the `embed_images` step files it under.
+fixture, keyed by the hash of its pixels, which the `embed_images` step
+files it under.
 Embedding a picture takes seconds on a CPU, and `rendered.tar` changes
 on every build of the fixture (its stamps do), so
 `:ingested_tng_pictures` does not embed: it hands the step's own code
@@ -307,7 +311,7 @@ can agree by luck.
 | `//datalib/backend/datalib_step:step_tests` | `index_text`, the text search draws from each fixture document, as one snapshot per source |
 | each provider's own tests | its parse and render snapshots, over its own fixture |
 | `//datalib/ui:e2e_test` | the Playwright suite, against a root from `materialize_tng_root` |
-| `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores laid over the root `materialize_tng_root` builds: those this build's routes make ([`curated/`](curated/)`:tng`), whose every contact, merge, `me`, label, star, thumb, comment, mute and *Home* link fits the corpus; and each set a release left (`curated/shapes/`), which this build must bring to the same shape ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
+| `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores laid over the root `materialize_tng_root` builds: those this build's routes make ([`curated/`](curated/)`:tng`), whose every contact, merge, `me`, label, star, thumb, comment, mute and bookmark fits the corpus; and each set a release left (`curated/shapes/`), which this build must bring to the same shape ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
 | `:tng_library_test` | the root `materialize_tng_root` lays down syncs as a person's library would: every source that reads files reads the library's own copy, the first sync runs every step and leaves the nodes as the fixture build made them, and a second sync redoes nothing ([`library_sync_test.py`](library_sync_test.py), which each library under [`examples/`](../../examples/) runs too) |
 | `:sample_library_test` | the same as `:tng_library_test`, over the sample library a release publishes, unpacked as a person unpacks it: its config's paths are relative to the library ([`make_sample_library.py`](make_sample_library.py)), and it ships the record of the sync its build ran, so its first sync redoes nothing |
 | `//datalib/backend/dag:sample_upgrade_test` | each sample library, this build's and each release's, synced by this build, holds what this build makes from the same inputs from nothing, compared store by store ([`store_diff/README.md`](../../datalib/backend/store_diff/README.md)) |

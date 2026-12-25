@@ -10,7 +10,8 @@ use datalib_core::app_store::AppStore;
 use datalib_core::repo::DynAppRepo;
 
 use crate::{
-    allowed_hosts::AllowedHosts, auth::ApiToken, embed::FrameAncestors, supervisor, usage, AppState,
+    allowed_hosts::AllowedHosts, auth::ApiToken, embed::FrameAncestors, read_only::ReadOnly,
+    supervisor, usage, AppState,
 };
 
 /// Empties `system/tmp`, where the desktop app points a protected library's
@@ -57,6 +58,7 @@ pub async fn build_state(
     api_token: ApiToken,
     frame_ancestors: FrameAncestors,
     allowed_hosts: AllowedHosts,
+    read_only: ReadOnly,
 ) -> anyhow::Result<AppState> {
     datalib_core::layout::create_data_root(&root)
         .map_err(|e| anyhow::anyhow!("create data root {}: {e}", root.display()))?;
@@ -99,10 +101,12 @@ pub async fn build_state(
                 Vec::new(),
                 (*root).clone(),
                 None,
+                read_only,
             )),
             api_token,
             frame_ancestors: frame_ancestors.clone(),
             allowed_hosts: allowed_hosts.clone(),
+            read_only,
             usage: Arc::new(usage::UsageMonitor::new()),
             map_tiles: Default::default(),
             newer_root,
@@ -134,7 +138,7 @@ pub async fn build_state(
     let bin_override = binary_dir.clone();
     tokio::task::spawn_blocking(move || {
         crate::frontend::rekey_by_blake3(&data_root);
-        crate::config_upgrade::upgrade(&data_root);
+        crate::config_upgrade::upgrade_at_boot(&data_root);
         if let Ok(checked) = datalib_step_graph::config_check::load_config(&data_root) {
             crate::library_bin::bring_forward(&data_root, &checked, bin_override.as_deref());
         }
@@ -180,6 +184,8 @@ pub async fn build_state(
         nudge: Some(nudge.clone()),
     }));
 
+    crate::edited_files::watch((*root).clone(), sync.clone(), root_tx.subscribe());
+
     // Bytes on disk, over time: a walk of the root folded into a
     // snapshot the storage endpoint reads and appended to
     // `system/disk_stats.sqlite`. Driven by `root_tx` rather than a
@@ -210,7 +216,7 @@ pub async fn build_state(
     let data_root = (*root).clone();
     let applets = tokio::task::spawn_blocking(move || {
         Arc::new(crate::applets::AppletRegistry::from_data_root(
-            &data_root, binary_dir,
+            &data_root, binary_dir, read_only,
         ))
     })
     .await
@@ -230,6 +236,7 @@ pub async fn build_state(
         api_token,
         frame_ancestors,
         allowed_hosts,
+        read_only,
         usage: monitor,
         map_tiles,
         newer_root: Vec::new(),
@@ -284,6 +291,7 @@ mod tests {
             token,
             Default::default(),
             Default::default(),
+            Default::default(),
         )
         .await
         .unwrap();
@@ -314,6 +322,7 @@ mod tests {
                 token.clone(),
                 Default::default(),
                 Default::default(),
+                Default::default(),
             )
             .await
             .unwrap(),
@@ -334,6 +343,7 @@ mod tests {
             None,
             None,
             token.clone(),
+            Default::default(),
             Default::default(),
             Default::default(),
         )
@@ -395,6 +405,7 @@ mod tests {
             token,
             Default::default(),
             Default::default(),
+            Default::default(),
         )
         .await
         .unwrap();
@@ -417,6 +428,7 @@ mod tests {
             None,
             None,
             token,
+            Default::default(),
             Default::default(),
             Default::default(),
         )
@@ -445,6 +457,7 @@ mod tests {
             None,
             None,
             token,
+            Default::default(),
             Default::default(),
             Default::default(),
         )

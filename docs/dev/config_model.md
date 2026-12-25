@@ -35,7 +35,7 @@ channels = ["chat-qi"]
 [[steps]]
 id = "work-slack/render_markdown"
 command = "datalib-step run render_markdown slack"
-network = "any"
+network = "none"
 inputs = ["work-slack/ingest"]
 reads = "pinned"
 
@@ -46,7 +46,7 @@ id = "unified_grid_and_search_index"       # no type: it mirrors nothing
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
 config_entries = true
-network = "any"
+network = "none"
 # every source's render
 inputs = ["*/render_markdown"]
 reads = "pinned"
@@ -57,6 +57,12 @@ group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
 network = "any"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "none"
 ```
 
 **A group** is one thing on the Manage screen: an `id`, an optional
@@ -80,13 +86,11 @@ step outside any group.
 A step of `datalib-step` also writes the `network`, `reads` and `locks`
 it needs, since the runner infers nothing from the program's name:
 
-- **`network`.** Every step writes `network = "any"`, which is also
-  what a step that leaves the line out gets; a person who wants a step
-  held to no internet socket changes it to `"none"` (§"What a step may
-  reach: `network`"). An ingest needs `"any"` to reach its service, an
-  embed or `embed_images` to fetch its model the first time (and an
-  embed to run on Modal), and perseus's render to fetch its model; the
-  other steps only read the stores and work under `"none"`.
+- **`network`.** An ingest writes `network = "any"` to reach its
+  service, an embed or `embed_images` to fetch its model the first time
+  (and either to run on Modal), and perseus's render to fetch its model;
+  the other steps only read the stores and write `"none"` (§"What a step
+  may reach: `network`").
 
 - **`reads`.** `ingest` writes none, since it reads nothing. `embed`,
   `embed_images`, `embedding_map` and perseus's
@@ -202,9 +206,11 @@ package's programs by its path under the data root, in its `command`;
   [`embed_on_modal.md`](embed_on_modal.md) is the rest.
 - A source whose documents have pictures may have an `embed_images`
   step, reading `unified_grid_and_search_index`, so a search by meaning
-  finds a node by what its pictures show. It takes no parameters and
-  runs on this machine only, at about 10 s a picture on four CPU cores
-  (`datalib_step/lib/src/embed_images.rs`). A `lightroom` or
+  finds a node by what its pictures show
+  (`datalib_step/lib/src/embed_images.rs`). It takes one parameter,
+  `embed_on_modal_from_n_pictures`, which is to pictures what `embed`'s
+  is to chunks. Absent, the pictures are embedded on this machine, at
+  about 10 s each on four CPU cores, and never leave it. A `lightroom` or
   `apple_photos` source gives it one picture a photo; a `markdown`,
   `email` or chat source, each image a note or a message carries that is
   longer than 128 pixels on its long side, which leaves out icons and
@@ -516,34 +522,74 @@ says `start`.
 ## What a step may reach: `network`
 
 A step's `network` is `"none"` or `"any"`, and left out it is
-`"any"`. Everything Datalib writes (the starter config, the "Add
-source" wizard, a package's entries, `datalib-step examples`) writes
-`"any"`, so the hold is something a person asks for by editing the
-line. With `"none"`, the runner starts the step's process so that
-it, and every process it starts, cannot open an internet socket: not
-to another machine, not to `localhost`. A unix socket still works, and
-so does everything else. A program that tries fails with "Operation
-not permitted" (`EPERM`) and carries on however it handles that, most
-often by failing the step; nothing it would have sent leaves the
-machine.
+`"any"`. Datalib writes what each of its own steps needs (the starter
+config, the "Add source" wizard, `datalib-step examples`): `"any"` for
+an `ingest`, an `embed`, an `embed_images` and perseus's
+`render_markdown`, `"none"` for the rest; `"any"` for the grid's applet,
+which fetches the search model, and `"none"` for its other applets. A
+package's entry says what its manifest says, `"any"` where it says
+nothing. A config written before this build said `"any"` everywhere: the
+server's first start on it rewrites Datalib's own entries that fetch
+nothing to `"none"`, once, keeping the old file as `config.toml.bak` and
+a marker, `system/own-steps-held`, so that an entry a person sets back
+to `"any"` stays so (`datalib_migrate_config::held_network`).
+
+With `"none"`, the runner starts the step's process so that it, and
+every process it starts, cannot open an internet socket: not to another
+machine, not to `localhost`. A unix socket still works. A program that
+tries fails with "Operation not permitted" (`EPERM`) and carries on
+however it handles that, most often by failing the step; nothing it
+would have sent leaves the machine.
+
+**The holds are on by default on macOS and off on Linux**, where Datalib
+often runs in a container whose kernel refuses the hold (below).
+`DATALIB_STEP_SANDBOX` in the environment of `datalib-http` (the runner
+it starts gets it too) says otherwise: `on` holds, `off` does not, and
+any other value is refused, and the step or applet does not start. With
+the holds off, every step and applet starts as it is, whatever its
+`network`; set to `off`, the runner and the server each log a warning
+once.
 
 How the runner holds the process (`datalib/backend/step_sandbox/`):
 
 - **macOS**: the command runs under `/usr/bin/sandbox-exec` with a
   profile that refuses every socket but a unix one, and refuses the
-  system's name resolver, so a host name does not resolve either.
+  system's name resolver, so a host name does not resolve either. The
+  same profile holds what it may write (§"What a step may write, on a
+  mac"), so on a mac every step and applet runs under it, whatever its
+  `network`.
 - **Linux**: a seccomp filter, installed in the child just before it
   runs the program, refuses creating any socket but a unix one, and
   refuses `io_uring_setup`, since an io_uring can create a socket
-  without calling `socket`.
-
-A step with `"any"` gets neither: its command starts as written, with
-no `sandbox-exec` and no seccomp filter, so it runs wherever the
-kernel refuses the hold.
+  without calling `socket`. It also refuses the calls that act on
+  another process (`ptrace`, `process_vm_readv`, `process_vm_writev`,
+  `pidfd_getfd`), through which a held process could use the network
+  of one that is not held, such as the runner. A held step that runs a
+  debugger on its own children cannot. A step with `"any"` gets no
+  filter, so it runs wherever the kernel refuses the hold.
 
 Neither needs a privilege, and a program cannot undo either. The
 `--prepare`, `--check` and other verb runs of a step go through the
-same start, so they are held to the same `network`.
+same start, so they are held the same way.
+
+**The hold stops a program using the network by mistake, not one set
+on getting out.** A held process can still do much of what the person
+can, and each of these reaches the network another way:
+
+1. On Linux, write any file the person can. The step runs in the data
+   root, so it can add an `[[applets]]` entry to `config.toml`, which
+   the server starts within seconds with the network. On a mac it cannot
+   write `config.toml`, but it can still change a file in the library
+   that a person opens.
+2. Connect to any unix socket, which the hold must allow. On Linux the
+   session bus is one, and systemd's user manager on it starts a
+   process outside the hold.
+3. On macOS, ask a system service to act for it: `open` and `launchctl`
+   start programs that are not held.
+
+So `"none"` is for a program you trust that should not need the
+network, to show where it tries. It does not make a program you do not
+trust safe to run.
 
 **A step that reads a model may say `"none"`.** `embed`,
 `embed_images`, and a Perseus `render_markdown` with `alignment_pairs`
@@ -551,44 +597,90 @@ read pinned model files and never download them. Each one's
 `--prepare` prints a `needs_file` line per file, and the runner
 downloads what is missing before each run
 ([`step_protocol.md`](step_protocol.md) §"Files your runs read"). Two
-cases still reach the network and keep `"any"`: an `embed` that sends
-chunks to Modal (`embed_on_modal_from_n_chunks`), and an `embed` on a
+cases still reach the network and keep `"any"`: an `embed` or
+`embed_images` that sends its work to Modal
+(`embed_on_modal_from_n_chunks`, `embed_on_modal_from_n_pictures`), and one on a
 Linux machine with an NVIDIA GPU, which downloads the CUDA module the
 first time.
 
-**Where the kernel refuses the hold, turn the holds off.** gVisor, which
+**Where the kernel refuses the hold, leave the holds off.** gVisor, which
 Modal's sandboxes run on, accepts no seccomp flag but `TSYNC`, so the
 Linux hold's listener fails with `EINVAL`, and a step or an applet with
 `"none"` fails at its start with `start the step's sandbox: Invalid
-argument (os error 22)` while one with `"any"` runs. On such a machine
-set `DATALIB_STEP_SANDBOX=off` in the environment of `datalib-http` (the
-runner it starts gets it too): every step and applet then starts as it
-is, whatever its `network`, nothing is held and nothing is reported, and
-the runner and the server each log a warning once. A step with `"none"`
-then reaches whatever the machine reaches. Unset or `on` holds; any
-other value is refused, and the step or applet does not start.
+argument (os error 22)`.
 
-**A refused attempt is reported.** For each one the runner writes an
-error line in the step's log, naming the program, its pid and what it
-tried, and an error row in `sandbox.sqlite` in the step's folder: stage
-`run`, reason `network_refused`, scope `process:<program>`, the call as
-its `field`. That file is read with the step's own problems. The runner
-never clears it: a person mutes a row once they have seen it. What each
-platform can say:
+### What a step may write, on a mac
+
+On a mac with the holds on, and lockdown's switches off
+([`datalib/tauri/README.md`](../../datalib/tauri/README.md)
+§"Lockdown": with either on, the whole library is held instead and no
+step is held on its own), every step and applet may write:
+
+1. its library's folder;
+2. the temp folder (`TMPDIR`);
+3. Datalib's own folders outside the library: the cache of pinned
+   files, `~/.cache/datalib` or `$XDG_CACHE_HOME/datalib`, and the
+   fingerprint cache's folder, `~/Library/Caches/datalib` or
+   `$DATALIB_CACHE_DIR`;
+4. latchkey's folder, `~/.latchkey` or `$LATCHKEY_DIRECTORY`, for an
+   entry with `"any"`;
+5. for an applet, the folder its socket is in.
+
+Not each step's own folder alone: reading a store writes beside it
+(doltlite's lock file, SQLite's `-shm` and `-wal`), so a render writes in
+its ingest's folder and the index step in every render's.
+
+Inside the library it may not write what says what the library runs or
+who may reach its server: `config.toml` and its `.bak` and `.orig`,
+`system/bin`, `system/packages`, `system/supervisor.sqlite` and its
+journal files, `system/library-id`, `system/api-token` and
+`system/applet-secret`. It may not read `system/api-token`, and a step
+may not read `system/applet-secret` either; an applet reads that one.
+
+### A refused attempt is reported
+
+For each one the runner writes an error line in the step's log, naming
+the program, its pid and what it tried, and an error row in
+`sandbox.sqlite` in the step's folder: reason `network_refused`,
+`write_refused` or `read_refused`, scope `process:<program>`, the call
+and its path as its `field`. That file is read with the step's own
+problems. The runner never clears it: a person mutes the problem once
+they have seen it. What each platform can say:
 
 - **Linux** reports every refused call, as `socket(AF_INET,
-  SOCK_STREAM)`. The filter stops the call and hands it to a thread of
-  the runner, which records it and answers `EPERM`
-  (`SECCOMP_RET_USER_NOTIF`, Linux 5.8). No address is known yet when a
-  socket is created.
+  SOCK_STREAM)`, or by the call's name, such as `process_vm_readv`. The
+  filter stops the call and hands it to a thread of the runner, which
+  records it and answers `EPERM` (`SECCOMP_RET_USER_NOTIF`, Linux 5.8).
+  No address is known yet when a socket is created.
 - **macOS** reports what the kernel's log says, which `log stream`
   reads back by a tag each start's profile carries:
-  `network-outbound remote:*:443`, with the address left out. The log
-  has every refusal of an Apple program (`curl`, `nc`, `python3` under
-  `/usr/bin`), but of any other program only the refusals that repeat
-  one of the same kind; a program of ours that tries once goes
-  unreported. Inside a sandbox the runner was told of
-  (`DATALIB_OUTER_SANDBOX`), nothing is held, so nothing is reported.
+  `network-outbound remote:*:443` with the address left out, or
+  `file-write-create /Users/…/notes.txt`. Inside a sandbox the runner
+  was told of (`DATALIB_OUTER_SANDBOX`), nothing is held, so nothing is
+  reported.
+
+**On macOS some refusals go unreported.** After a few minutes in which
+no sandboxed process was refused anything, macOS drops the reports of
+the next 8 refusals by programs that are not Apple's, Datalib's own
+included, and reports every one after that. An Apple program's (`touch`,
+`nc`, `/bin/sh`) are all reported. The refusal itself always happens: the
+call fails with "Operation not permitted", which the program's own error
+usually names. Measured on macOS 26.7 with single refused writes, each
+under its own tag:
+
+| what ran | reports missing |
+|---|---|
+| 3 programs, 12 each, with no idle gap: one run often, a copy of it at a new path, one built a minute before | none |
+| the same, after 5 idle minutes | the first 8 |
+| after 5 idle minutes, one refusal by `/usr/bin/touch`, then the same | the first 8 of ours; `touch`'s reported |
+| after 5 idle minutes, one of our programs refused until its report came back (the 9th, 0.98 s), then the same | none |
+
+`log show` over the same minutes is missing the same 8, so macOS never
+logged them; it is not `log stream` losing lines. Nothing Apple
+publishes describes it. A step that starts after an idle spell (the
+first steps of a sync) is the one most likely to have a refusal go
+unreported. Refusing a throwaway write until its report comes back
+would close the gap; Datalib does not, to keep the hold simple.
 
 An `[[applets]]` entry's `network` means the same, and the server's
 applet gateway starts the applet the same way. An applet listens on a
@@ -626,6 +718,25 @@ config says otherwise:
 - **Out of search**: its id in `unified_grid_and_search_index`'s
   `params.not_searched`. It stays in the grid, and its documents open
   and filter, but free text finds it only by the fields the grid holds.
+- **Found by a person's name**: `params.resolve_names` on
+  `unified_grid_and_search_index`. It matters only for a source whose
+  messages hold their people's ids and no names, which today is Discord.
+  - `"off"`, the default: the index holds what the message holds. Words
+    find what was said and `from:` finds who said it. Someone who changes
+    their name moves nothing in the index.
+  - `"source"`: each message is indexed and embedded under the names on
+    its people's cards in that source, so `riker warp` finds what Riker
+    said of the warp core.
+  - `"contact"`: the same, with the name of the contact you linked a
+    person to in the contacts app, and the card's for anyone you have
+    not. While the app is open, linking or renaming a contact starts the
+    step; an edit it missed is picked up by the next sync that reaches the
+    step.
+
+  With either of the last two, a name that changes makes the step file
+  every document of that source again, and each `embed` makes new vectors
+  for the chunks that hold the name. Changing the setting back does the
+  same once; nothing is downloaded or rendered again.
 - **Out of search by meaning only**: no `embed` step, or its `embed`
   turned off. Keyword search still works; embedding is the slow part of
   a sync.
@@ -722,7 +833,7 @@ header has the detail.
 | 15 | `explicit_steps.rs` | what the runner used to infer for `datalib-step` (the header says what marks a file as in that shape): a step's `group` and `function` become `id = "<group>/<function>"`; a `datalib-step` step gets its whole command, and the `reads` and `locks` of §"The kinds of entry" where it writes none; a custom step with inputs gets `reads = "pinned"`, and `locks = ["index"]` under a group with no type; the file gets `[[programs]]`, `[[locks]]`, and `[env]` in place of `checkpoint_cadence`, `render_pages` and `[modal]`; `embed_contexts`, `embed_search_index` and a group's `source` go. Every step runs once at the next sync |
 | 16 | `backup_secrets.rs` | a `whatsapp` or `signal` ingest whose `backup` params name no variable gets `key_env_var = "WHATSAPP_BACKUP_DECRYPTION_KEY"` or `aep_env_var = "SIGNAL_BACKUP_PASSPHRASE"`, since the runner hands a step only the variables its params name; an inline `backup` table is refused, for a person to add the line |
 | 17 | `check_verb.rs` | a `[[programs]]` entry for `datalib-step` whose `verbs` leave out `check` gets it; `verbs` that span lines are refused |
-| 18 | `annotations_applet.rs` | a config with the `datalib_contacts` applet and no `datalib_annotations` gets one, in the same group, where labels on contacts and senders are kept |
+| 18 | `annotations_applet.rs` | a config with the `datalib_contacts` or the `unified_grid_and_search_index` applet and no `datalib_annotations` gets one, in the same group: it keeps the labels on contacts and senders, and the bookmarks |
 | 19 | `step_network.rs` | a step that does not write `network` gets `network = "any"`, what it reaches without the line; a `command` that spans lines is refused |
 | 20 | `applet_network.rs` | the same for an applet |
 | 21 | `config_entries.rs` | the index step gets `config_entries = true` |
@@ -740,11 +851,11 @@ it leaves both and logs an error naming them.
 - **Row 11** (`move_index_step_dir`): the step's tree with one rename,
   carrying its rows the same way.
 
-Row 3's old names still answer, for a config, a card script or an agent
-that names them: `datalib-applet` runs under either
-(`applets/src/main.rs`), and the gateway answers
-`/applet/unified_index/…` and `/applet/unified_document_index/…`
-(`http/src/lib.rs`).
+Row 3's old names answer nowhere else: `datalib-applet` refuses them,
+and the gateway answers `/applet/unified_index/…` and
+`/applet/unified_document_index/…` with 502, `no applet "<id>"` and
+the config's applets in `applets`. A config that names them is
+rewritten first.
 
 `datalib-migrate-config` is Datalib's own migration tool, not a step
 program's protocol: most of its rewrites are about `datalib-step`'s

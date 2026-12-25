@@ -31,8 +31,8 @@ workflow's `run:` blocks are one line each:
 | `runtime` job, "Stage the runtime" | `scripts/release/stage_runtime_asset.sh <triple>` | `runtime-<triple>.tar.gz` and its `.sha256` sidecar, from `scripts/stage_runtime.sh` |
 | `build` job, "Stage tarball" | `scripts/release/stage_tarball.sh <ref> <triple>` | `datalib-<triple>.tar.gz` and its sidecar: the `//datalib/backend:bin` binaries and, except on musl, `lib/libdoltlite`, the `latchkey` launcher, `git-hash`, `runtime.manifest` (the runtime asset, and on x86_64 gnu the CUDA module), every doc `datalib-step help docs` lists, at its path in the repo (written by the staged `datalib-step help <topic>`: `docs/agent_user.md`, `docs/user/raw_stores.md`, `configs/dag_example.toml`, …), `licenses/` |
 | `cuda` job, "Build and stage" | `scripts/release/build_cuda.sh <bazel flag>…`, which runs `stage_cuda.sh` | `ggml-cuda-x86_64-unknown-linux-gnu.tar.gz` (`lib/libggml-cuda.so`, our notice, llama.cpp's license and NVIDIA's for the CUDA runtime) and, for the `-cuda` image only, `cuda-libs-x86_64-unknown-linux-gnu.tar.gz` (cuBLAS and NVIDIA's license for it), each with its sidecar; it refuses a module that needs a symbol `datalib-step` does not export, or a library besides NVIDIA's driver that the staged cuBLAS lacks |
-| `tng-library` job, "Build the TNG library" | `bazel build //tests/fixtures:ingested_tng //tests/fixtures/curated:tng //tests/fixtures:sample_library //examples/pride_and_prejudice:library` | `library.tar` and `config_body.toml`, the demo library the image syncs, and `datalib_curated.tar`, its curated stores (`tests/fixtures/README.md`); and, as an artifact of its own, the two sample libraries the release publishes, `star_trek_tng_demo_library.zip` and `pride_and_prejudice_library.zip`, each with its sidecar (`docs/user/sample_library.md`). The second embeds nothing: its vectors are checked in (`examples/pride_and_prejudice/README.md`) |
-| the image jobs, "Stage … into docker build context" | `scripts/release/stage_docker_context.sh <ctx> <arch> <triple> <assets> <library> [<cuda>]` | the build context `datalib/docker/Dockerfile` expects; `datalib/docker/stage_demo.sh` copies the library's archive in, and the image unpacks it; it unpacks the curated stores itself |
+| `sample-libraries` job, "Build the sample libraries" | `bazel build //examples/pride_and_prejudice:library //tests/fixtures:sample_library` | the two sample libraries the release publishes, `pride_and_prejudice_library.zip` and `star_trek_tng_demo_library.zip`, each with its sidecar (`docs/user/sample_library.md`). The first is also the image's demo library, and embeds nothing: its vectors are checked in (`examples/pride_and_prejudice/README.md`) |
+| the image jobs, "Stage … into docker build context" | `scripts/release/stage_docker_context.sh <ctx> <arch> <triple> <assets> <pride_and_prejudice_library.zip> [<cuda>]` | the build context `datalib/docker/Dockerfile` expects, the library unzipped into it as `demo/` |
 
 Each script writes into the current directory, prints what it wrote,
 and takes what a test cannot supply through environment variables
@@ -122,7 +122,13 @@ hash, not by `latest`, for the reason in
 After a release publishes, `uv run python scripts/release/pin_release.py vX.Y.Z`
 rewrites all four from what GitHub reports, which needs `gh` to hold
 `read:packages` (`gh auth refresh -s read:packages`). Wait for that tag's
-`devcontainer.yml` first, or it stops for want of the image. It refuses a release that is a draft, is not immutable, or has no
+`devcontainer.yml` first, or it stops for want of the image. If that run
+failed, the tag never gets an image, since a re-run builds the tag's own tree:
+fix the Dockerfile on `main`, dispatch `devcontainer.yml` there, and pass the
+tag it prints as `--devcontainer-tag sha-<commit>`. Only CI's image changes;
+the release is checked the same way.
+
+It refuses a release that is a draft, is not immutable, or has no
 successful `release.yml` run on its tag's commit. It then downloads the five
 tarballs, about 450 MB, and refuses any of them, and the image, that
 `gh attestation verify` does not pass for `release.yml` at that tag and

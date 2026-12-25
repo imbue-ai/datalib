@@ -27,27 +27,29 @@ use serde::{Deserialize, Serialize};
     // (docs/dev/datalib_nodes.md). A key added to the search bar
     // wants an index here, and an index no key uses costs every write
     // for nothing: `every_filter_key_is_served_by_an_index` names both.
-    // A key whose value many rows share ends in `source_id`, so the same
-    // key in one source reads no row of any other.
-    index = "nodes_by_touched:touched_at_utc,is_document,uuid",
-    index = "nodes_by_source_id:source_id,touched_at_utc,is_document,uuid",
+    // Where many rows share the value, the index ends in the source and the
+    // kind, which are what a search is grouped by and leaves out
+    // (`-source:`, `-kind:`): a test of either then reads no row. Read from
+    // the table, the documents of one library without one kind took 27 to
+    // 52 s; off the index, under half a second.
+    index = "nodes_by_touched:touched_at_utc,is_document,uuid,source_id,kind",
+    index = "nodes_by_source_id:source_id,touched_at_utc,is_document,uuid,kind",
     index = "nodes_by_kind:kind,touched_at_utc,is_document,uuid,source_id",
     // Only a diff group's rows fill `diff_status`, so its index covers
     // only those rows; `change:` still reads it, since SQLite takes an
     // equality on the column as saying it is filled.
-    filled_index = "nodes_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id",
+    filled_index = "nodes_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id,kind",
     index = "nodes_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
-    // Its last two columns are what a search narrowed to documents reads,
+    // Its source and document are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
-    index = "nodes_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid",
-    // `place:<cell>` and `near:<cell>` are ranges of this column
+    index = "nodes_by_is_document:is_document,touched_at_utc,uuid,source_id,document_uuid,kind",
+    // `h3:`, `near:` and `bbox:` are ranges of this column
     // (datalib/backend/h3/README.md).
     index = "nodes_by_h3:h3",
     // The search bar's keys are on the columns they filter.
     search(
         order = "touched_at_utc desc, is_document desc, uuid desc",
-        range = "touched_at_utc",
-        ranked
+        range = "touched_at_utc"
     )
 )]
 pub struct DatalibNode {
@@ -61,7 +63,7 @@ pub struct DatalibNode {
     pub provider: String,
     /// Display label for the Kind column; drives the row-type filter and the
     /// icon. Not the same thing as `upstream_entity_kind`.
-    #[col(sql = "TEXT", search)]
+    #[col(sql = "TEXT", search, fold)]
     pub kind: String,
     /// Human-friendly provider name for the Source column.
     #[col(sql = "TEXT")]
@@ -118,11 +120,22 @@ pub struct DatalibNode {
     #[col(sql = "INTEGER", is = "document")]
     pub is_document: bool,
     /// Display name of the author: the model slug for LLM responses, the
-    /// account for user input, the real name for Slack. Null where no one
-    /// wrote the row: a heading such as "Description" or a file's name, a
-    /// count of reactors, a device. Searched through the search terms
-    /// (`from:`, an `author` term), not by its own key.
-    #[col(sql = "TEXT")]
+    /// account for user input, the real name for Slack. Null beside an
+    /// `author_handle` where the record gives no name: the name is then on
+    /// the person's card, and the grid reads it there, their own source's
+    /// card first. Null alone where no one wrote the row: a heading such as
+    /// "Description" or a file's name, a count of reactors, a device.
+    /// Searched through the search terms (`from:`, an `author` term), not by
+    /// its own key.
+    #[col(
+        sql = "TEXT",
+        read = "CASE WHEN author IS NOT NULL OR author_handle IS NULL THEN author ELSE \
+                (SELECT r.name FROM contact_record_handles h \
+                   INDEXED BY contact_record_handles_by_handle \
+                   JOIN contact_records r ON r.record_id = h.record_id \
+                  WHERE h.handle = datalib_nodes.author_handle AND r.name IS NOT NULL \
+                  ORDER BY r.source_id != datalib_nodes.source_id, r.record_id LIMIT 1) END"
+    )]
     pub author: Option<String>,
     /// The author as an identifier (`datalib_handle`: `email:…`, `tel:…`,
     /// `slack:T/U`) where the source has one; `author` stays the name it
@@ -165,28 +178,18 @@ pub struct DatalibNode {
     /// mailbox, a workspace): what a person browses or filters by.
     #[col(sql = "TEXT")]
     pub place_uuid: Option<String>,
-    /// Zero-based position among its document's items, in the order the
-    /// rendered page shows them; unique within a document. Null on the
-    /// document's own row and on an item the page shows inside another
-    /// (a reaction, under its message).
-    #[col(sql = "INTEGER")]
-    pub message_index: Option<i64>,
     /// The start of the row's body as plain text on one line: what the grid's
     /// Contents column shows when there is no search term. Cut from the
     /// body the producer hands the builder (`DatalibNodeBuilder::body`); the
     /// body itself is not stored here: the document's sections hold it.
     #[col(sql = "TEXT")]
     pub preview: String,
-    /// blake3 of the whole body, hex. A change past the preview still
-    /// changes the row, so a diff and doltlite's own dedup both see it.
-    #[col(sql = "TEXT")]
-    pub body_hash_blake3: String,
     /// The id of the configured source the row is filed under: its
     /// group's directory under the data root, never the name a person gave
     /// it. Set when the row is written
     /// (`grid_index::apply_one`), not by a renderer; the `source:` filter
     /// compares it.
-    #[col(sql = "TEXT", search = "source")]
+    #[col(sql = "TEXT", search = "source", fold)]
     pub source_id: Option<String>,
     /// Canonical link back to the provider's own web UI. Null for providers
     /// with no stable public link.
@@ -206,7 +209,8 @@ pub struct DatalibNode {
     /// decorative.
     ///
     /// Searched as `id:`: whole and as written, or a uuid however it is
-    /// written, through its `UpstreamId` search term.
+    /// written, through its `UpstreamId` search term. `id:` also takes the
+    /// row's own `uuid`.
     #[col(sql = "TEXT", search = "id")]
     pub upstream_id: Option<String>,
     /// What sort of upstream thing this row is, in the provider's own
@@ -240,14 +244,10 @@ pub struct DatalibNode {
     /// (`grid_index::misfiled`).
     #[col(sql = "TEXT")]
     pub document_uuid: Option<String>,
-    /// How many bytes the thing this row describes occupies. A file's
-    /// size on disk, a store's size, a chat message's body in UTF-8, a
-    /// conversation's messages summed. NULL when the row describes
-    /// something with no meaningful size.
-    ///
-    /// Which of those it is depends on `kind`, and the table in
-    /// `docs/dev/datalib_nodes.md` says which. Never mix them under one
-    /// kind: a store row measures the file, never a sum of its fields.
+    /// The UTF-8 bytes of the node's own piece of its document, as the
+    /// render store keeps it; NULL for a node with no piece. The render
+    /// store sets it, whatever a renderer handed over: a node's size is
+    /// its own, and a document's is its nodes' summed.
     #[col(sql = "INTEGER", search)]
     pub size_bytes: Option<i64>,
     /// How many things this row counts: rows in a table, files under a
@@ -265,7 +265,7 @@ pub struct DatalibNode {
     /// compares — a `DiffStatus` spelling, bound as text. **NULL on
     /// every real source's row**; non-NULL is what marks a row as
     /// coming from a diff tree. See `docs/dev/datalib_nodes.md`.
-    #[col(sql = "TEXT", search = "change")]
+    #[col(sql = "TEXT", search = "change", fold)]
     pub diff_status: Option<String>,
     /// For a `modified` row: the names of the columns whose value
     /// differs between the two sides, sorted, joined with
@@ -364,9 +364,7 @@ pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
         ("parent_uuid", Tree),
         ("sort_key", Order),
         ("place_uuid", Tree),
-        ("message_index", Order),
         ("preview", Drawn),
-        ("body_hash_blake3", Diff),
         ("source_id", Identity),
         ("source_url", Drawn),
         ("upstream_id", Identity),

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 
 use super::schema_raw::{MESSENGER_MESSAGES_TABLE, MESSENGER_THREADS_TABLE};
-use super::Record;
+use super::{trailing_digits, Record};
 
 /// Where one Messenger file sits: the folder Facebook filed the
 /// conversation under (`inbox`, `filtered_threads`, `message_requests`,
@@ -46,12 +46,7 @@ impl ThreadFile {
     /// follows a rename; the digits do not. A directory with no digits
     /// is its own id.
     pub fn thread_id(&self) -> String {
-        let digits = self
-            .dir
-            .rsplit('_')
-            .next()
-            .filter(|tail| !tail.is_empty() && tail.bytes().all(|b| b.is_ascii_digit()));
-        digits.unwrap_or(&self.dir).to_string()
+        trailing_digits(&self.dir).unwrap_or(&self.dir).to_string()
     }
 
     /// The thread row and one row per message.

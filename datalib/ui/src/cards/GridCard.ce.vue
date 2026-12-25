@@ -1,24 +1,19 @@
 <script setup lang="ts">
-// Search-grid card: a search bar + a slickgrid over a table the
-// unified_grid_and_search_index applet pages — its /search results by default, or another
-// endpoint that pages the same way (/problems) — a page at a time
-// (grid/pagedWindow.ts). The server orders the rows: a header click asks
-// it again in the new order. What a row is named by, the document it
-// opens and whether the search index ranks its free text, the server declares
-// (`RowsSpec`).
+// The Search card: the unified_grid_and_search_index applet's /search, a
+// page at a time (grid/pagedWindow.ts). The server orders the rows: a
+// header click asks it again in the new order.
 //
-// Over the search itself the card is the Search card, with two views of
-// the one query: a list with a preview (SearchList.ce.vue) and this
-// table, picked by the tabs above them. A new search opens on the view
-// picked last (searchViewPref.ts). Both stay mounted once shown, so
-// switching keeps each one's selection and scroll. Its search box is the
-// toolbar's (search/searchCards.ts), and its query is the one thing it keeps.
+// It has two views of the one query: a list with a preview
+// (SearchList.ce.vue) and this table, picked by the tabs over the pane
+// (views/ViewTabs.vue), which open the card again in the other view. Both
+// show the one selection (`kept`) and open the one menu (rowMenu.ts).
+// Its search box is the toolbar's (search/searchCards.ts), and its query
+// is the one thing it keeps.
 //
-// A click only selects a row (grid/rowIdioms.ts). A double-click, Enter
-// or the row menu opens the row's document as a new card via
-// ctx.host.open — structural changes never go through the bus —
-// and the menu can open it in a new tab instead. On the problems, the
-// menu also mutes or unmutes the rows it is about (`RowsResponse.mutes`).
+// In the table a click only selects a row (grid/rowIdioms.ts). A
+// double-click, Enter or the row menu opens what the row is as a new card
+// via ctx.host.open (rowCard.ts): structural changes never go through the
+// bus. The menu acts on every row selected.
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { timeView } from "@/config/timeView";
 // The grid is the framework-agnostic bundle, not the Vue wrapper: a
@@ -35,8 +30,6 @@ import type {
   GridOption,
   GridStateChange,
   GroupingFormatterItem,
-  MenuCommandItem,
-  MenuFromCellCallbackArgs,
   OnClickEventArgs,
   OnDblClickEventArgs,
   OnSelectedRowsChangedEventArgs,
@@ -64,26 +57,23 @@ import {
 import { CONTACT, chipFor, keyNamed } from "@/search/queryText";
 import { keysOf } from "@/search/field";
 import { dateWallText, datesInText, parseStamp } from "./dates";
+import { muteProblems } from "./annotations";
 import {
   CHIP_SELECTOR,
   chipElAt,
   chipMenuOf,
   chipOf,
-  asMenuEntries,
   openChip,
   runChipAction,
-  type Chip,
-  type ChipEntry,
   type ChipHost,
 } from "./chipActions";
 import {
-  SEARCH,
   healthSnapshot,
   type ColumnSpec,
   type DocIndexState,
-  type RowsResponse,
-  type RowsSpec,
+  SEARCH,
   type SearchKeySpec,
+  type SearchResponse,
   type SearchRow,
 } from "@/api";
 import { isUuid, parseNode, writeNode } from "@/uri";
@@ -93,21 +83,20 @@ import { useApi } from "@/cards/cardApi";
 import { slugify } from "@/config/sourceSteps";
 import { copyToClipboard } from "@/clipboard";
 import { filePathFromUrl, isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
-import { isWebUrl, openExternal } from "@/externalLinks";
+import { openExternal } from "@/externalLinks";
 import { changed, oneAtATime, subscribeLive } from "@/live";
-import { encodeColumns } from "@/router/columns";
 import { KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
 import { followFrame, isDarkTheme } from "@/grid/gridFrame";
 import { pictureRowHeight } from "@/grid/pictureRows";
+import { keepExcludeEntries, sameSearch, withToken, filterToken } from "@/grid/query";
 import {
-  keepExcludeEntries,
-  sameSearch,
-  searchDelay,
-  withToken,
-  filterToken,
-  type FilterEntry,
-} from "@/grid/query";
-import { menuSlots, onAfterMenuShowFit, perOpening } from "@/grid/menu";
+  menuOnCells,
+  noMenu,
+  showMenu,
+  type MenuCell,
+  type MenuEntry,
+  type MenuMake,
+} from "@/grid/menu";
 import { keptSelection, newlyPicked, rowsToRestore, withoutLeftOut } from "@/grid/selection";
 import { copySelectedRowsOnKey } from "@/grid/copyRows";
 import {
@@ -142,7 +131,6 @@ import {
   type Page,
   type PagedWindow,
 } from "@/grid/pagedWindow";
-import { nowRow } from "@/grid/nowRow";
 import {
   countsByKey,
   groupItems,
@@ -157,100 +145,72 @@ import { searchFailure, type SearchFailure } from "./searchFailure";
 import { DEFAULT_QUERY } from "./searchDefaults";
 import { endWait, startWait, type Wait } from "@/telemetry";
 import SearchList from "./SearchList.ce.vue";
+import ChipMenu from "./ChipMenu.ce.vue";
+import NameDialog from "./NameDialog.ce.vue";
+import { useNameDialog } from "./nameDialog";
+import { openRow, subjectOf } from "./rowCard";
+import { rowMenu, type RowMenuHost, type RowMenuScope } from "./rowMenu";
+import { saidInShort } from "./annotateMany";
+import {
+  annotating,
+  canAnnotate,
+  ensureAnnotations,
+  knownAbout,
+  rateAll,
+  said,
+} from "./annotating";
+import { noteHow } from "./openHow";
+import { dragSelectedRows } from "@/grid/dragRows";
+import type { ListPicks } from "@/grid/listSelection";
 import { freeText, searchTitle } from "./search";
-import SearchField from "@/search/SearchField.vue";
-import { lastSearchView, rememberSearchView, type SearchViewId } from "./searchViewPref";
 import { pushToast } from "@/toasts";
 import type { CardCtx } from "./types";
 import { TEXT_ONLY_GRID } from "@/grid/textOnly";
 
 const api = useApi();
-const { fetchIndexState, muteProblems } = api;
+const { fetchIndexState } = api;
 
-/// A row of whichever table the card pages: a search row's fields where
-/// it is one, and nothing is assumed of any of them.
-type Row = Partial<SearchRow> & Record<string, unknown>;
+/// A search row, whose columns the applet declares by name.
+type Row = SearchRow & Record<string, unknown>;
 
 const props = defineProps<{
   ctx: CardCtx;
-  // Initial query from the card source (`gridView({q: "…"})`); the
+  // Initial query from the card source (`searchView({q: "…"})`); the
   // persisted state's `q` wins over it when present.
   q?: string;
   // Which columns this card opens with, from the card source
-  // (`gridView({columns: ["kind", …]})`) — a Browse card names the set
+  // (`searchView({columns: ["kind", …]})`) — a Browse card names the set
   // that suits its source's type (see config/browsePresets.ts).
   // Undefined keeps the grid's own defaults. A persisted column state
   // wins over it, same as `q`: once the user has moved a column, this
   // card is theirs.
   columns?: string[];
-  // The card's name, from the card source (`gridView({name: "Slack
+  // The card's name, from the card source (`searchView({name: "Slack
   // documents"})`). Without one the card is named for its live query.
   name?: string;
-  // The table the card pages (`gridView({url: "/applet/unified_grid_and_search_index/problems"})`);
-  // the search when absent (`searchView()`). Its groups are at `${url}/groups`.
-  url?: string;
-  // What the empty search bar suggests typing.
-  placeholder?: string;
-  // The view a search opens in when the card source insists on one
-  // (a Browse opens on the list, so a click shows the document). Without
-  // it the search opens on the view picked last; the persisted state's
-  // wins over both.
-  view?: SearchViewId;
+  // The list when it names none; the tabs over the pane open the other.
+  view?: "list" | "table";
   // The place of the library's tree a node card opens on, whose term
   // (`library.ts::placeTerm`) its query starts with.
   place?: Place;
-  // The document that place is, when it is one.
-  lead?: string;
 }>();
-
-const url = props.url ?? SEARCH;
-// The search itself, not another table that pages the way it does.
-// A search card's box, a place's among them, is the toolbar's; a grid over
-// any other table keeps a box of its own.
-const isSearch = url === SEARCH;
-
-// Each view's tab: its name and its glyph, a stroked path on a 24px grid.
-const VIEWS: { id: SearchViewId; label: string; icon: string }[] = [
-  { id: "list", label: "List", icon: "M3 4h18v16H3zM10 4v16M5 8h3M5 12h3M5 16h3" },
-  { id: "table", label: "Table", icon: "M3 4h18v16H3zM3 10h18M3 15h18M9 4v16M15 4v16" },
-];
-
-const MAP_ICON =
-  "M12 21s-6-5.6-6-11a6 6 0 0 1 12 0c0 5.4-6 11-6 11zM12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z";
-
-/// The places map of what this search holds, beside the card.
-function openMap() {
-  props.ctx.host.open(`placesView(${JSON.stringify({ q: lastRunQuery.value })})`);
-}
 
 const initialState = new URLSearchParams(props.ctx.initialState);
 
 const query = ref(initialState.get("q") ?? props.q ?? "");
 
-const view = ref<SearchViewId>(
-  isSearch
-    ? (VIEWS.find((v) => v.id === initialState.get("view"))?.id ?? props.view ?? lastSearchView())
-    : "table",
-);
-// Kept with the card once the person has picked one, so a change of
-// the view the next search opens on does not move this one.
-let viewPicked = initialState.has("view");
-// The list mounts the first time it is shown, and stays.
-const listSeen = ref(view.value === "list");
+const view = props.view ?? "list";
 // `query` once typing has paused: what the list and the chips ask for.
 const lastRunQuery = ref(query.value);
-// The table has not asked for the query on screen: it was hidden.
-let tableBehind = false;
 
 props.ctx.setHelp(
-  isSearch
-    ? `${
-        props.place
-          ? `<p>This part of your library and everything under it, newest first. The place is
+  `${
+    props.place
+      ? `<p>This part of your library and everything under it, newest first. The place is
 the first term in the search box: take it out to search all your data, or pick <b>Only what
 is directly in</b> from its menu.</p>`
-          : ""
-      }
+      : ""
+  }
 <p>Type what you are looking for. Plain words find the ids, people, titles and names a row
 answers to, the words anywhere in a document, and documents about the same thing whatever
 words they use, all merged into one list, best match first. Add <code>semantic:off</code> to
@@ -262,17 +222,20 @@ smallest, by author or by title. A result with nothing to sort by comes last.</p
 <p>The arrow in the search box opens <b>Advanced search</b>: how closely a match has to be
 in meaning, the sources the results come from and how many each, and filters to start. Everything
 in it writes into the search box, the same words you could type.</p>
-<p>The two tabs above the results are two ways to see them. <b>List</b> shows
+<p>The tabs over the results are ways to see them. <b>List</b> shows
 each result with your words marked, and opens the one picked beside the list. <b>Table</b>
-shows the same results with every column, sorting and grouping: a click selects a row
-(⌘ and Shift add to the selection, ⌘A takes them all), and a double-click, Enter or
-<b>Open document</b> on its right-click menu opens it. A new search opens on the one you
-picked last.</p>
+shows the same results with every column, sorting and grouping: a click selects a row,
+and a double-click, Enter or <b>Open document</b> on its right-click menu opens it. <b>Map</b>
+shows where they are. Drag the tabs to change their order: the first is what opens next time.</p>
+<p>In either view, ⌘-click selects one more, Shift-click a run of them, and ⌘A all that are
+loaded; the other view shows the same selection. A right-click then acts on everything
+selected: label it, give it stars or a thumb, open it in tabs, copy it. The keys 1 to 5 give
+stars and 0 clears them, and ⌘Z undoes what you said. Or drag the selection onto a label or
+a folder of Bookmarks in the sidebar.</p>
 <p>In either view, ↑ and ↓ move from result to result, Enter opens the one picked, and Tab
 moves on past the results. In the table, F6 reaches the column headers, and with several
 rows selected ↑ and ↓ move among them alone.</p>
-`
-    : null,
+`,
 );
 
 // What the card's place is called now: a conversation by its people.
@@ -286,7 +249,7 @@ const { title: placeName } = useNodeTitle(
 // person in it by their name once it is known, a date as its chip, and a
 // node by the title its chip shows.
 const searchKeys = shallowRef<SearchKeySpec[]>([]);
-if (isSearch) void keysOf(url).then((keys) => (searchKeys.value = keys));
+void keysOf(SEARCH).then((keys) => (searchKeys.value = keys));
 function shownValue(value: string, key: string): string | null {
   if (props.place && placeTerm(props.place) === filterToken(key, value, false))
     return placeName.value;
@@ -328,13 +291,6 @@ watch(
 const rows = shallowRef<Row[]>([]);
 /// The columns the applet declares for its rows — see `ColumnSpec`.
 const columns = ref<ColumnSpec[]>([]);
-/// How the rows are named, what they open, and what free text matches —
-/// see `RowsSpec`. Set by the first answer, before the grid is built.
-let rowsSpec: RowsSpec | null = null;
-/// The search index ranks this table's free text, and indexes its documents.
-const rankedTable = () => rowsSpec?.free_text === "ranked";
-/// The rows can be muted (the problems): each says whether it is.
-let mutable = false;
 // The query whose results are actually painted right now — not `query`
 // (what is typed) and not `!loading` (which flips in both directions
 // within one tick, so an observer can miss the transition entirely).
@@ -345,7 +301,7 @@ const notices = computed(() => searchNotices(searchEcho.value));
 const total = ref(0);
 /// How many of the search's rows are still to come, when it is ordered
 /// newest first by a date: a calendar's meetings ahead. The grid opens
-/// at now, below them.
+/// at now, those above it.
 let nowAt: number | null = null;
 const hasNow = ref(false);
 const loading = ref(false);
@@ -393,7 +349,6 @@ function indexColumnsVisible(): boolean {
 // searchable" line under the grid, which is the only thing on screen that
 // hints the columns exist.
 function refreshIndexState() {
-  if (!rankedTable()) return;
   indexStateGeneration++;
   indexStateAsked.clear();
   for (const ctrl of indexStateInflight) ctrl.abort();
@@ -530,7 +485,9 @@ function flagFormatter(which: "indexed" | "embedded"): Formatter<Row> {
     return { html: span, toolTip: indexFlagTooltip(row, which) };
   };
 }
-const selectedRow = ref<Row | null>(null);
+/// The record the table was last brought to: the one it scrolled to, or
+/// the one picked in it.
+let broughtTo: string | null = null;
 // Selected row uuid as persisted state — survives reloads so the
 // deep-linked column highlights the same row.
 const sel = ref<string | null>(initialState.get("sel"));
@@ -615,7 +572,6 @@ function saveState() {
   if (sel.value) params.set("sel", sel.value);
   if (colsEncoded) params.set("cols", colsEncoded);
   if (sortOrder.value) params.set("sort", sortOrder.value);
-  if (viewPicked) params.set("view", view.value);
   props.ctx.host.setState(params.toString());
 }
 
@@ -729,23 +685,10 @@ function pickSort(sort: string) {
   void runSearch(query.value);
 }
 
-function rowKey(row: Row): string {
-  return String(row[rowsSpec?.row_key ?? "uuid"] ?? "");
-}
+const rowKey = (row: Row): string => row.uuid;
 
 function rowKeyOf(row: Row | undefined): string | null {
   return row ? rowKey(row) : null;
-}
-
-/// The document a row opens, and the section in it, or null for a row
-/// with none.
-function documentOf(row: Row): { md: string; anchor: string | null } | null {
-  const spec = rowsSpec?.document;
-  if (!spec) return null;
-  const md = spec.fields.map((f) => row[f]).find((v) => typeof v === "string" && v !== "");
-  if (typeof md !== "string") return null;
-  const anchor = row[spec.anchor];
-  return { md, anchor: typeof anchor === "string" && anchor !== "" ? anchor : null };
 }
 
 /// The record at a grid row, or null where the row is a group header
@@ -812,6 +755,7 @@ function formatSlugUuid(slug: string, uuid: string): string {
 function copyCell(column: Column<Row>, row: Row): string {
   if (column.id === "search_indexed") return indexFlag(docIndexState(row)?.indexed);
   if (column.id === "search_embedded") return indexFlag(docIndexState(row)?.embedded);
+  if (column.id === SAID_COLUMN) return saidText(row);
   const spec = columns.value.find((c) => c.field === column.id);
   if (spec?.type === "identity") {
     const v = row[spec.field] as Identity | null | undefined;
@@ -830,24 +774,6 @@ function identityCopyText(v: Identity): string {
   if (v.entity) return entityCopyText(v.entity, v.label);
   const handle = handleFromUri(v.id);
   return handle ? copyHandleText(handle, v.label) : v.label;
-}
-
-/// The chip a right-click landed on. A cell can hold several, and the
-/// menu is worked out from the cell's coordinates alone, so the press
-/// itself is noted on its way down.
-let pointedChip: HTMLElement | null = null;
-function notePointedChip(e: MouseEvent) {
-  pointedChip = chipElAt(e.target);
-}
-
-/// Put one id per target on the clipboard, comma-separated.
-async function copyIds(targets: Row[], pick: (r: Row) => string) {
-  const text = targets
-    .map(pick)
-    .filter((v) => v.length > 0)
-    .join(",");
-  if (text.length === 0) return;
-  await copyToClipboard(text);
 }
 
 // Build a FilterCtx for the cell at `colId` on the given row, from the
@@ -887,16 +813,12 @@ function buildFilterCtx(colId: string, data: Row): FilterCtx | null {
 }
 
 let inflight: AbortController | null = null;
-let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 /// The rows the grid holds, a prefix of the search's.
 let win: PagedWindow<Row, number> | null = null;
 /// The search they answer. Replaced, never mutated, so a page that comes
-/// back for a search since replaced can tell. `tail` is the default
-/// order, newest first, which the grid shows the other way up: newest at
-/// the bottom, where it opens, with older rows loading above. Rows a
-/// sync adds then land below the ones on screen instead of moving them.
-let shown: { q: string; sort: string | null; tail: boolean } | null = null;
+/// back for a search since replaced can tell.
+let shown: { q: string; sort: string | null } | null = null;
 /// The person's wait for the rows of a search not yet on screen: from
 /// the card opening, or from asking a search other than the one shown.
 /// A search that replaces one still on its way keeps the earlier start.
@@ -907,7 +829,7 @@ function answered(q: string, outcome: "rows" | "refused" | "failed", more = {}) 
   endWait("search_answered", wait, {
     card: props.ctx.cardId,
     card_type: props.ctx.cardType,
-    url,
+    url: SEARCH,
     view: "table",
     q,
     outcome,
@@ -953,13 +875,8 @@ function gettersOf(by: string[]): Getter<Row>[] {
   );
 }
 
-/// The rows in the order the grid shows them.
-function display(rows: Row[]): Row[] {
-  return shown?.tail ? [...rows].reverse() : rows;
-}
-
 /// An answer as a page of the rows, read on by offset.
-function searchPage(r: RowsResponse<Row>): Page<Row, number> {
+function searchPage(r: SearchResponse): Page<Row, number> {
   return { rows: r.rows, next: r.next_offset, total: r.total, at: r.at };
 }
 
@@ -967,8 +884,7 @@ function searchPage(r: RowsResponse<Row>): Page<Row, number> {
 /// screen, for every row through the last one held, so nobody scrolled
 /// along the list loses their place.
 async function runSearch(q: string, refresh = false) {
-  if (view.value === "list") {
-    tableBehind = true;
+  if (view === "list") {
     loading.value = false;
     // The list times its own answer.
     wait = null;
@@ -995,41 +911,39 @@ async function runSearch(q: string, refresh = false) {
   searchIndexMissing.value = false;
   try {
     // The card shows a failure itself, beside the rows it concerns.
-    const r = await api.fetchRows<Row>(
-      url,
-      q,
-      limit,
-      ctrl.signal,
-      { toast: false },
-      { sort, through },
-    );
+    const r = await api.fetchSearch(q, limit, ctrl.signal, { toast: false }, { sort, through });
     unfinished.value = r.refused?.[0] ?? null;
     if (unfinished.value !== null) return answered(q, "refused");
-    rowsSpec = { row_key: r.row_key, document: r.document, free_text: r.free_text };
-    mutable = !!r.mutes;
     if (r.columns?.length && JSON.stringify(r.columns) !== JSON.stringify(columns.value)) {
       columns.value = r.columns;
     }
+    const keep = again ? placeToKeep() : "row";
     win = firstWindow(searchPage(r));
-    // The search's rank is not an order in time.
-    const ranked = rankedTable() && !!r.query_echo?.free_text;
-    if (!again) {
-      shown = { q, sort, tail: sort === null && !ranked };
-      nowAt = r.now_at ?? null;
-      hasNow.value = nowAt !== null;
-    }
+    if (!again) shown = { q, sort };
+    nowAt = r.now_at ?? null;
+    hasNow.value = nowAt !== null;
     rows.value = win.rows;
     total.value = r.total;
     searchError.value =
-      typeof r.query_echo?.search_error === "string" ? r.query_echo.search_error : null;
-    searchIndexMissing.value = r.query_echo?.search_index_missing === true;
+      typeof r.query_echo.search_error === "string" ? r.query_echo.search_error : null;
+    searchIndexMissing.value = r.query_echo.search_index_missing === true;
     shownQuery.value = q;
     searchEcho.value = r.query_echo ?? null;
-    if (again) showChanged(true);
+    if (again) showChanged(true, keep);
     else {
       showNew();
       answered(q, "rows", { rows: win.rows.length, total: r.total });
-      void keepWhatTheSearchHolds();
+      const search = shown;
+      // Asked of the answer, not of the grid: a card that opens with a
+      // selection gets its first answer before its grid is made.
+      const answeredWith = new Set(win.rows.map(rowKey));
+      void keepWhatTheSearchHolds({
+        q,
+        sort,
+        holds: (id) => answeredWith.has(id),
+        whole: win.next === null,
+        current: () => search === shown,
+      });
     }
   } catch (e) {
     if ((e as { name?: string }).name === "AbortError") return;
@@ -1053,8 +967,7 @@ async function loadThrough(through: number, uuid: string | null = null) {
   win = asking(win, fetch);
   const load = (async () => {
     try {
-      const r = await api.fetchRows<Row>(
-        url,
+      const r = await api.fetchSearch(
         search.q,
         fetch.limit,
         undefined,
@@ -1070,7 +983,7 @@ async function loadThrough(through: number, uuid: string | null = null) {
       win = next;
       rows.value = win.rows;
       total.value = r.total;
-      showChanged(false);
+      showChanged(false, "row");
     } catch (e) {
       if (search !== shown || !win) return;
       win = withoutPage(win, fetch.from);
@@ -1091,15 +1004,18 @@ function loadWanted() {
     return;
   }
   if (!vueGrid || !win) return;
-  const { top, bottom } = vueGrid.slickGrid.getViewport();
-  // Shown the other way up, the search's far end is the grid's top.
-  const nearing = shown?.tail ? win.rows.length - 1 - top : bottom;
+  const nearing = vueGrid.slickGrid.getViewport().bottom;
   const seeking = seekingSelection ? sel.value : null;
   void loadThrough(seeking ? win.rows.length : nearing + MARGIN, seeking);
 }
 
-/// Bring now into view: the newest row that is not still to come, with
-/// what is to come beyond it. The rows up to it are loaded first.
+/// The row now falls at: the newest that is not still to come.
+function nowRow(): number | null {
+  return nowAt === null || !win?.rows.length ? null : Math.min(nowAt, win.rows.length - 1);
+}
+
+/// Put now at the top of the grid, what is to come above it. The rows up
+/// to it are loaded first.
 async function goToNow() {
   const search = shown;
   while (
@@ -1114,17 +1030,8 @@ async function goToNow() {
     // A page that failed to arrive: its error is on screen.
     if (win && win.rows.length === held && !loadingMore) break;
   }
-  if (search !== shown || !shown || !vueGrid || !win || nowAt === null) return;
-  const at = nowRow(nowAt, win.rows.length, shown.tail);
-  if (!at) return;
-  const grid = vueGrid.slickGrid;
-  if (at.edge === "top") return grid.scrollRowToTop(at.row);
-  // Measured off the viewport itself: the grid's own bottom-edge scroll
-  // (`scrollRowIntoView`) leaves the row half under the edge here.
-  const viewportHeight = grid.getViewportNode()?.clientHeight ?? 0;
-  const rowHeight = grid.getOptions().rowHeight ?? 0;
-  grid.scrollTo(Math.max(0, (at.row + 1) * rowHeight - viewportHeight));
-  grid.render();
+  const at = nowRow();
+  if (search === shown && vueGrid && at !== null) vueGrid.slickGrid.scrollRowToTop(at);
 }
 
 /// Load pages until `uuid`'s row is held, and say where it is: null when
@@ -1153,7 +1060,7 @@ async function runGrouped(q: string, refresh: boolean) {
   searchError.value = null;
   searchIndexMissing.value = false;
   try {
-    const r = await api.fetchGroups<Row>(q, by.join(","), ctrl.signal, url);
+    const r = await api.fetchGroups(q, by.join(","), ctrl.signal);
     unfinished.value = r.refused?.[0] ?? null;
     if (unfinished.value !== null) return answered(q, "refused", { grouped_by: by });
     const windows = new Map(r.groups.map((g) => [groupKey(g.values), unread(g, r.at)]));
@@ -1163,8 +1070,7 @@ async function runGrouped(q: string, refresh: boolean) {
           const held = was.windows.get(groupKey(g.values));
           const last = held?.rows[held.rows.length - 1];
           if (!last) return;
-          const page = await api.fetchRows<Row>(
-            url,
+          const page = await api.fetchSearch(
             q,
             refreshLimit(held!),
             ctrl.signal,
@@ -1183,7 +1089,7 @@ async function runGrouped(q: string, refresh: boolean) {
       windows,
       counts: countsByKey(r.groups, gettersOf(by)),
     };
-    shown = { q, sort, tail: false };
+    shown = { q, sort };
     nowAt = null;
     hasNow.value = false;
     win = null;
@@ -1211,8 +1117,7 @@ async function loadGroupPage(key: string) {
   g.windows.set(key, asking(held, fetch));
   const values = JSON.parse(key) as (string | null)[];
   try {
-    const r = await api.fetchRows<Row>(
-      url,
+    const r = await api.fetchSearch(
       g.q,
       fetch.limit,
       undefined,
@@ -1250,7 +1155,7 @@ function loadGroupsInView() {
 /// rows of a group, or the grouping read again, touch only what changed.
 function showGroups(kind: "new" | "refresh" | "more") {
   if (!vueGrid || !grouped) return;
-  const items = groupItems(grouped.groups, grouped.windows, rowsSpec?.row_key ?? "uuid");
+  const items = groupItems(grouped.groups, grouped.windows, "uuid");
   rows.value = items.filter((r) => !(MORE in r));
   total.value = grouped.groups.reduce((n, g) => n + g.count, 0);
   if (kind === "new") {
@@ -1285,38 +1190,13 @@ function redrawGroupRows() {
   grid.render();
 }
 
-watch(query, (q, before) => {
-  if (debounceTimer) clearTimeout(debounceTimer);
+// The toolbar's box changes the query only when it means it, on Enter.
+watch(query, (q) => {
   seekingSelection = false;
-  // Show the spinner immediately on input change — otherwise the
-  // debounce leaves the user staring at the old rows with no feedback.
-  loading.value = true;
-  // Before the table's first answer says so, the search is known to be ranked.
-  const ranked = rowsSpec === null ? isSearch : rankedTable();
-  debounceTimer = setTimeout(
-    () => {
-      if (sameSearch(q, lastRunQuery.value)) {
-        loading.value = false;
-        return;
-      }
-      lastRunQuery.value = q;
-      void runSearch(q);
-    },
-    // The toolbar's box asks only when it means it, on Enter.
-    isSearch ? 0 : searchDelay(before, q, ranked),
-  );
   saveState();
-});
-
-watch(view, (v) => {
-  viewPicked = true;
-  rememberSearchView(v);
-  saveState();
-  if (v === "list") listSeen.value = true;
-  if (v === "table" && tableBehind) {
-    tableBehind = false;
-    void runSearch(query.value);
-  }
+  if (sameSearch(q, lastRunQuery.value)) return;
+  lastRunQuery.value = q;
+  void runSearch(q);
 });
 
 // --- the source chips: a view of the query ----------------------------
@@ -1329,9 +1209,8 @@ watch(view, (v) => {
 function tryRestoreSelection() {
   const target_sel = sel.value;
   if (!target_sel || !vueGrid || rows.value.length === 0) return;
-  if (selectedRow.value && rowKey(selectedRow.value) === target_sel) return;
-  const target = rows.value.find((r) => rowKey(r) === target_sel);
-  if (!target) {
+  if (broughtTo === target_sel) return;
+  if (!rows.value.some((r) => rowKey(r) === target_sel)) {
     if (win?.next === null) seekingSelection = false;
     return;
   }
@@ -1341,7 +1220,7 @@ function tryRestoreSelection() {
   restoring = true;
   restoreKept();
   vueGrid.slickGrid.scrollRowIntoView(row);
-  selectedRow.value = target;
+  broughtTo = target_sel;
   restoring = false;
 }
 
@@ -1417,9 +1296,10 @@ function applyAdaptiveVisibility() {
   for (const [colId, field] of adaptiveFields()) {
     const first = stringifyForCompare(rows.value[0][field]);
     hidden[colId] =
-      colId === "image"
-        ? // One photo alone is still worth its picture.
-          rows.value.every((r) => r.image == null)
+      colId === "image" || colId === "severity"
+        ? // One photo alone is still worth its picture, and errors alone
+          // are still worth saying so.
+          rows.value.every((r) => r[field] == null)
         : rows.value.every((r) => stringifyForCompare(r[field]) === first);
   }
   // A photo's picture is what it says; its caption is in its card.
@@ -1458,13 +1338,12 @@ let handed: Handed = new Map();
 function showNew() {
   if (!vueGrid || !win) return;
   handed = handedOf(win.rows, rowKey);
-  const shownRows = display(win.rows);
+  const shownRows = win.rows;
   asOwnChange(() => (vueGrid!.dataset = shownRows));
   applyAdaptiveVisibility();
-  // Newest at the bottom for the default order, the top row otherwise;
-  // then at now, for an order by a date, unless a selection is wanted.
-  if (shownRows.length > 0)
-    vueGrid.slickGrid.scrollRowIntoView(shown?.tail ? shownRows.length - 1 : 0);
+  // The top, then now, for an order by a date, unless a selection is
+  // wanted.
+  if (shownRows.length > 0) vueGrid.slickGrid.scrollRowIntoView(0);
   if (!seekingSelection) void goToNow();
   tryRestoreSelection();
   restoreKept();
@@ -1477,11 +1356,11 @@ function showNew() {
 /// More rows of the search on screen, or the same search read again
 /// after the index moved: only the rows that changed are touched, and
 /// the rest is left to the person.
-function showChanged(indexMoved: boolean) {
+function showChanged(indexMoved: boolean, keep: PlaceToKeep) {
   if (!vueGrid || !win) return;
   const next = patchRows(handed, win.rows, rowKey);
   handed = next.handed;
-  applyPatch(next.patch, display(win.rows));
+  applyPatch(next.patch, win.rows, keep);
   tryRestoreSelection();
   restoreKept();
   if (indexMoved) refreshIndexState();
@@ -1489,13 +1368,23 @@ function showChanged(indexMoved: boolean) {
   loadWanted();
 }
 
+/// What new rows leave where it is. A person at the top, or at now, sees
+/// them arrive, as a mailbox shows new mail, until they would push the row
+/// the keyboard is on out of sight; one who has scrolled on keeps the row
+/// they are reading where it was.
+type PlaceToKeep = "top" | "now" | "row";
+function placeToKeep(): PlaceToKeep {
+  const top = vueGrid?.slickGrid.getViewport().top;
+  return top === 0 ? "top" : top === nowRow() ? "now" : "row";
+}
+
 /// Apply a patch in place, leaving the rows in `order`, the server's.
-/// Rows inserted above the viewport would push what the person is
-/// reading down, so the row at the top is held at the top.
-function applyPatch(patch: RowPatch<Row>, order: Row[]) {
+function applyPatch(patch: RowPatch<Row>, order: Row[], keep: PlaceToKeep = "row") {
   if (!vueGrid || isEmpty(patch)) return;
   const { dataView, slickGrid: grid } = vueGrid;
-  const top = grid.getViewport().top;
+  const { top, bottom } = grid.getViewport();
+  const active = grid.getActiveCell();
+  const activeRow = active ? rowData(active.row) : null;
   const anchorRow = rowData(top);
   const anchor = anchorRow ? rowKey(anchorRow) : null;
   const position = new Map(order.map((r, i) => [rowKey(r), i]));
@@ -1510,14 +1399,17 @@ function applyPatch(patch: RowPatch<Row>, order: Row[]) {
         dataView.endUpdate();
       }),
     );
-    const moved = anchor ? dataView.getRowById(anchor) : undefined;
-    if (moved != null && moved !== top) grid.scrollRowToTop(moved);
+    const held = anchor ? dataView.getRowById(anchor) : undefined;
+    const arrivals = keep === "top" ? 0 : keep === "now" ? nowRow() : null;
+    const on = activeRow ? dataView.getRowById(rowKey(activeRow)) : undefined;
+    // `bottom` is one past the last row in view, which may be cut off.
+    const onStaysInView = on === undefined || on - (arrivals ?? 0) < bottom - top - 1;
+    const at = arrivals !== null && onStaysInView ? arrivals : held;
+    if (at != null && at !== top) grid.scrollRowToTop(at);
   });
 }
 
 onMounted(() => runSearch(query.value));
-
-const hint = computed(() => props.placeholder ?? "search…");
 
 // The index moved under us — the `unified_grid_and_search_index` step
 // committed, which under streaming happens many times per sync, as each
@@ -1533,8 +1425,8 @@ onMounted(() => {
   unsubscribeLive = subscribeLive(
     {
       root: (e) => {
-        // A mute is in a store of its own, which says when it publishes.
-        if (e.kind === "index_changed" || (mutable && changed(e, "curated"))) refreshRows();
+        // A mute is a filing in the Annotations app's store.
+        if (e.kind === "index_changed" || changed(e, "curated")) refreshRows();
       },
     },
     { onScreen: cardEl.value ?? undefined },
@@ -1546,22 +1438,26 @@ onBeforeUnmount(stopPages);
 onBeforeUnmount(stopEntities);
 onBeforeUnmount(stopNodes);
 
-function docSource(doc: { md: string; anchor: string | null }): string {
-  const args = [doc.md, doc.anchor].map((a) => JSON.stringify(a)).join(", ");
-  return `documentView(${args})`;
+function openOne(row: Row) {
+  void openRow(row, (source) => props.ctx.host.open(source));
 }
 
 function openBeside(row: Row) {
-  const doc = documentOf(row);
-  if (doc) props.ctx.host.open(docSource(doc));
+  void openRow(row, (source) => {
+    noteHow("beside");
+    props.ctx.host.open(source);
+  });
 }
 
-/// A standalone single-column page, with the row's section highlighted.
-function openInNewTab(row: Row) {
-  const doc = documentOf(row);
-  if (!doc) return;
-  const href = encodeColumns([{ code: docSource(doc), state: "" }]);
-  window.open(href, "_blank", "noopener");
+/// Each in a tab of its own behind this one. One after another: the host
+/// reads how an open was asked for once per open (`openHow.ts`).
+async function openInTabs(rows: Row[]) {
+  for (const row of rows) {
+    await openRow(row, (source) => {
+      noteHow("tab");
+      props.ctx.host.open(source);
+    });
+  }
 }
 
 /// The Author cell: a chip where the author has a handle, drawn from
@@ -1651,6 +1547,26 @@ const extraColumns: Column[] = [
   },
 ];
 
+/// What a person said about each row (their labels, stars and thumb), read
+/// only while it shows: it comes out once something is said from here.
+const SAID_COLUMN = "said";
+const saidColumn: Column = {
+  id: SAID_COLUMN,
+  field: "uuid",
+  name: "You said",
+  hidden: true,
+  toolTip: "The labels, stars and thumb you gave it",
+  width: 160,
+  cellAttrs: { "col-id": SAID_COLUMN },
+  headerCellAttrs: { "col-id": SAID_COLUMN },
+  formatter: (_r, _c, _v, _col, row) => ({ text: saidText(row as Row) }),
+  sortable: false,
+};
+const saidText = (row: Row) =>
+  canAnnotate() && rowKeyOf(row) ? saidInShort(said.lookup(subjectOf(row).target)) : "";
+const stopSaid = said.subscribe(() => refreshCells(SAID_COLUMN));
+onBeforeUnmount(stopSaid);
+
 /// The preset's columns, then the layout the URL carries. The grid is
 /// created only once the applet has declared its columns, so by then
 /// there is something to apply them to.
@@ -1712,8 +1628,12 @@ watch(
       specs.filter((s) => startsDescending(s.type)).map((s) => s.field),
     );
     const at = typed.findIndex((c) => c.id === "project") + 1;
-    const own = rankedTable() ? extraColumns : [];
-    gridColumns.value = [...typed.slice(0, at), ...own, ...typed.slice(at)].map((c) => ({
+    gridColumns.value = [
+      ...typed.slice(0, at),
+      ...extraColumns,
+      saidColumn,
+      ...typed.slice(at),
+    ].map((c) => ({
       ...c,
       sortComparer: serverOrder,
       defaultSortAsc: !descendingFirst.has(String(c.id)),
@@ -1726,157 +1646,61 @@ watch(
   { immediate: true },
 );
 
-/// A menu entry drawn like the others (text only, see grid/menu.ts),
-/// with a label decided when the menu opens. The grid copies the options
-/// it is given, so an entry cannot be retitled from outside once the
-/// menu exists; a renderer is handed the cell instead.
-function entry(
-  command: string,
-  label: (m: MenuScope) => string | null,
-  run: (m: MenuScope) => void,
-): MenuCommandItem {
-  return {
-    command,
-    itemVisibilityOverride: (args) => label(scopeOf(args)) !== null,
-    slotRenderer: (_item, args) => {
-      const wrap = document.createElement("div");
-      // The menu item lays its text out itself; the wrapper
-      // only exists because a renderer returns one element.
-      wrap.style.display = "contents";
-      const text = document.createElement("span");
-      text.className = "slick-menu-content";
-      text.textContent = label(scopeOf(args)) ?? "";
-      wrap.append(text);
-      return wrap;
-    },
-    action: (_e, args) => run(scopeOf(args)),
-  };
-}
-
-/// A divider that shows only when something above it did.
-function dividerAfter(shown: (m: MenuScope) => boolean): MenuCommandItem {
-  return {
-    command: "",
-    divider: true,
-    itemVisibilityOverride: (args) => shown(scopeOf(args)),
-  };
-}
-
-/// What one right-click is about: the row under it, the rows it aims
-/// at, and the filters its cell offers.
-type MenuScope = {
-  anchor: Row | null;
-  /// The cell under the click as its row's copy has it; null when empty.
-  copy: { header: string; text: string } | null;
-  targets: Row[];
-  filter: FilterEntry[];
-  notion: FilterEntry[];
-  links: { web: Row[]; local: string[] };
-  /// The chip under the click, of any kind: the same entries it offers
-  /// in a document.
-  chip: { chip: Chip; entries: ChipEntry[] } | null;
-};
-
-const linkOf = (r: Row): string => r.source_url || "";
-
 function nearestNotionPage(row: Row): { uuid: string; name: string | null } | null {
   if (row.kind === NOTION_PAGE && row.uuid) return { uuid: row.uuid, name: row.name ?? null };
   return [...(row.above ?? [])].reverse().find((node) => node.kind === NOTION_PAGE) ?? null;
 }
 const NOTION_PAGE = "Notion Page";
 
-function menuScope(args: MenuFromCellCallbackArgs): MenuScope {
-  const anchor = args.row != null ? rowData(args.row) : null;
-  // `onBeforeMenuShow`, where the scope is worked out, is handed the
-  // cell's coordinates and nothing else; the item callbacks get the
-  // column as well.
-  const column = (args.column ?? args.grid.getColumns()[args.cell ?? -1]) as Column | undefined;
+/// What a right-click is about, whichever view it was in: the row, the
+/// rows it aims at, and, in the table, the cell.
+type Aimed = { anchor: Row; targets: Row[]; column?: Column; chipEl: HTMLElement | null };
+
+function menuScope({ anchor, targets, column, chipEl }: Aimed): RowMenuScope<Row> {
   const colId = String(column?.id ?? "");
-  const el =
-    args.row != null && args.cell != null
-      ? (args.grid.getCellNode(args.row, args.cell) ?? null)
-      : null;
-  const copied = anchor && column ? copyCell(column, anchor) : "";
-  const copy = copied ? { header: String(column!.name ?? colId), text: copied } : null;
-  const targets = resolveTargetRows(anchor);
-  const filterCtx = anchor ? buildFilterCtx(colId, anchor) : null;
+  const copied = column ? copyCell(column, anchor) : "";
+  const filterCtx = column ? buildFilterCtx(colId, anchor) : null;
   // "Filter by Notion Page": the nearest Notion page at or above the
   // right-clicked row, which `under:` keeps with everything under
   // it, its discussions and its sub-pages included. A discussion is a
   // document of its own, so the page is not the row's document.
-  const page = anchor ? nearestNotionPage(anchor) : null;
-  const notionCtx: FilterCtx | null = page
-    ? {
-        key: "under",
-        header: "Notion Page",
-        value: formatSlugUuid(page.name ?? "", page.uuid),
-      }
-    : null;
-  // A row's outbound linkout is source_url (Slack permalink, LinkedIn
-  // post, …). Local files (the `pdf` source, for one) carry a `file://`
-  // URL or, under the library's folder, a `datalib:file/…` name, which
-  // `window.open` cannot usefully follow from an http origin — a
-  // browser blocks it silently. Split on the URL SCHEME rather than on
-  // provider, so any future local-file source inherits this.
-  const linked = targets.filter((r) => linkOf(r));
-  // The chip the press landed on, else the cell's only one; a press beside
-  // the chips in a cell of several names none.
-  const pointed = pointedChip && el?.contains(pointedChip) ? pointedChip : null;
-  const first = (selector: string) =>
-    el?.querySelectorAll(selector).length === 1 ? el.querySelector<HTMLElement>(selector) : null;
-  const chipEl = pointed ?? first(CHIP_SELECTOR);
+  const page = nearestNotionPage(anchor);
   const pressed = chipEl ? chipOf(chipEl) : null;
-  const chip = pressed ? { chip: pressed, entries: chipMenuOf(pressed) } : null;
   return {
     anchor,
-    copy,
     targets,
-    chip,
+    copy: copied ? { header: String(column!.name ?? colId), text: copied } : null,
     filter: filterCtx ? keepExcludeEntries(filterCtx) : [],
-    notion: notionCtx ? keepExcludeEntries(notionCtx) : [],
-    links: {
-      web: linked.filter((r) => isWebUrl(linkOf(r))),
-      local: linked
-        .map((r) => filePathFromUrl(linkOf(r), healthSnapshot()?.root ?? null))
-        .filter((p): p is string => p !== null),
-    },
+    notion: page
+      ? keepExcludeEntries({
+          key: "under",
+          header: "Notion Page",
+          value: formatSlugUuid(page.name ?? "", page.uuid),
+        })
+      : [],
+    chip: pressed ? { chip: pressed, entries: chipMenuOf(pressed) } : null,
+    // A local file's row carries a `file://` URL or, under the library's
+    // folder, a `datalib:file/…` name, neither of which a page can follow.
+    files: targets
+      .map((r) => filePathFromUrl(r.source_url || "", healthSnapshot()?.root ?? null))
+      .filter((p): p is string => p !== null),
+    grouped: groupedBy().length > 0,
   };
 }
 
-/// A right-click's scope, worked out once as the menu opens: see
-/// `perOpening`.
-const scopes = perOpening(menuScope);
-const scopeOf = (args: unknown) => scopes.read(args as MenuFromCellCallbackArgs);
-
-const plural = (m: MenuScope) => (m.targets.length === 1 ? "" : "s");
-const countSuffix = (n: number) => (n === 1 ? "" : ` (${n})`);
-
-/// The rows a right-click aims at that are muted, or that are not.
-/// The contacts' pages a right-click aims at: rows that are each one card
-/// of an address book.
-const cardsAmong = (m: MenuScope) =>
-  hasContactsApp()
-    ? m.targets.filter((r) => r.contact_ref && rowKey(r) === r.document_uuid).map(rowKey)
-    : [];
-
-async function addCards(m: MenuScope) {
+async function addCards(rows: Row[]) {
   try {
-    pushToast(addedSummary(await addContactPages(cardsAmong(m))), "info");
+    pushToast(addedSummary(await addContactPages(rows.map(rowKey))), "info");
   } catch (e) {
     pushToast((e as Error).message);
   }
 }
 
-const mutedAmong = (m: MenuScope, muted: boolean) =>
-  mutable ? m.targets.filter((r) => (r.muted === "yes") === muted) : [];
-
-/// Mute the rows aimed at that are not muted yet, or unmute those that
-/// are. The table then reads again, since the store says so only once
-/// the gateway hears it.
-async function setMuted(m: MenuScope, mute: boolean) {
-  const ids = mutedAmong(m, !mute).map(rowKey);
+/// The rows then read again, since the store says a problem is muted only
+/// once the gateway hears it.
+async function setMuted(rows: Row[], mute: boolean) {
   try {
-    await muteProblems(url, ids, mute);
+    await muteProblems(rows, mute);
   } catch (e) {
     pushToast((e as Error).message);
     return;
@@ -1884,161 +1708,116 @@ async function setMuted(m: MenuScope, mute: boolean) {
   refreshRows();
 }
 
-// The right-click menu, ahead of the grid's own entries (the grouping
-// commands). Each entry decides for itself whether the
-// cell under the click gives it anything to do.
+async function reveal(paths: string[]) {
+  const failed: string[] = [];
+  for (const p of paths) {
+    if (!isDesktopApp() || !(await revealInFileManager(p))) failed.push(p);
+  }
+  // A browser cannot show a file, and the desktop app's bridge can be
+  // there while the command is refused: the path is the next best.
+  if (failed.length > 0) void copyToClipboard(failed.join("\n"));
+}
 
-/// What a chip's entries do in the grid: open a card beside it, and
-/// search within this grid rather than beside it.
-function chipHost(m: MenuScope): ChipHost {
+/// What a chip's entries do here: open a card beside it, and search within
+/// this card rather than beside it.
+function chipHost(anchor: Row): ChipHost {
   return {
     openCard: (source) => props.ctx.host.open(source),
     search: (q, how) => (how === "narrow" ? appendFilterToQuery(q) : (query.value = q)),
-    seenIn: m.anchor?.source_id || null,
+    seenIn: anchor.source_id || null,
   };
 }
 
-/// The chip's entries in a bank of slots, since a group's or step's
-/// menu is its Sources row's and varies with it (`grid/menu.ts`).
-const chipSlots = menuSlots(24, (args) => {
-  const m = scopeOf(args);
-  return m.chip
-    ? asMenuEntries(m.chip.entries, (id) => void runChipAction(id, m.chip!.chip, chipHost(m)))
-    : [];
-});
+const { asking: askingName, askName } = useNameDialog();
+void ensureAnnotations();
 
-const menuItems: (MenuCommandItem | "divider")[] = [
-  entry(
-    "open",
-    (m) => (m.anchor && documentOf(m.anchor) ? "Open document" : null),
-    (m) => openBeside(m.anchor!),
-  ),
-  entry(
-    "open-tab",
-    (m) => (m.anchor && documentOf(m.anchor) ? "Open in a new tab" : null),
-    (m) => openInNewTab(m.anchor!),
-  ),
-  dividerAfter((m) => m.anchor !== null && documentOf(m.anchor) !== null),
-  entry(
-    "mute",
-    (m) => {
-      const n = mutedAmong(m, false).length;
-      return n ? `Mute${countSuffix(n)}` : null;
+const annotateRows = (rows: Row[]): MenuEntry[] =>
+  annotating(rows.map(subjectOf), askName, () => setHidden({ [SAID_COLUMN]: false }));
+
+function menuHost(scope: RowMenuScope<Row>): RowMenuHost<Row> {
+  const { anchor, targets, chip } = scope;
+  return {
+    open: openOne,
+    openBeside,
+    openInTabs: (rows) => void openInTabs(rows),
+    annotate: annotateRows(targets),
+    mute: (rows, muted) => void setMuted(rows, muted),
+    chip: (id) => void runChipAction(id, chip!.chip, chipHost(anchor)),
+    contacts: hasContactsApp()
+      ? targets.filter((r) => r.contact_ref && rowKey(r) === r.document_uuid)
+      : [],
+    addContacts: (rows) => void addCards(rows),
+    narrow: appendFilterToQuery,
+    copy: (text) => void copyToClipboard(text),
+    openSource: (urls) => urls.forEach((url) => void openExternal(url)),
+    revealLabel: isDesktopApp() ? revealActionLabel() : "Copy file path",
+    reveal: (paths) => void reveal(paths),
+    groups: {
+      collapse: () => vueGrid?.dataView.collapseAllGroups(),
+      expand: () => vueGrid?.dataView.expandAllGroups(),
+      clear: () => groupingPlugin?.clearDroppedGroups(),
     },
-    (m) => void setMuted(m, true),
-  ),
-  entry(
-    "unmute",
-    (m) => {
-      const n = mutedAmong(m, true).length;
-      return n ? `Unmute${countSuffix(n)}` : null;
-    },
-    (m) => void setMuted(m, false),
-  ),
-  dividerAfter((m) => mutedAmong(m, true).length + mutedAmong(m, false).length > 0),
-  ...chipSlots.commandItems,
-  // One row's chip offers it already.
-  entry(
-    "add-people",
-    (m) => {
-      const n = cardsAmong(m).length;
-      return n > 1 || (n === 1 && !m.chip) ? `Add to contacts${countSuffix(n)}` : null;
-    },
-    (m) => void addCards(m),
-  ),
-  dividerAfter((m) => m.chip !== null || cardsAmong(m).length > 0),
-  entry(
-    "keep",
-    (m) => m.filter[0]?.label ?? null,
-    (m) => appendFilterToQuery(m.filter[0].token),
-  ),
-  entry(
-    "exclude",
-    (m) => m.filter[1]?.label ?? null,
-    (m) => appendFilterToQuery(m.filter[1].token),
-  ),
-  dividerAfter((m) => m.filter.length > 0),
-  entry(
-    "keep-notion",
-    (m) => m.notion[0]?.label ?? null,
-    (m) => appendFilterToQuery(m.notion[0].token),
-  ),
-  entry(
-    "exclude-notion",
-    (m) => m.notion[1]?.label ?? null,
-    (m) => appendFilterToQuery(m.notion[1].token),
-  ),
-  dividerAfter((m) => m.notion.length > 0),
-  entry(
-    "copy-cell",
-    (m) => (m.copy ? `Copy ${m.copy.header}` : null),
-    (m) => void copyToClipboard(m.copy!.text),
-  ),
-  entry(
-    "copy-uuids",
-    (m) => (m.targets.length ? `Copy UUID${plural(m)}` : null),
-    (m) => void copyIds(m.targets, rowKey),
-  ),
-  // Only offered when at least one selected row actually carries an
-  // upstream id — a provider that hasn't been ported onto
-  // `datalib_id` writes NULL here, and a menu item that silently
-  // copies nothing is worse than no menu item.
-  entry(
-    "copy-upstream",
-    (m) => (m.targets.some((r) => r.upstream_id) ? `Copy upstream ID${plural(m)}` : null),
-    (m) => void copyIds(m.targets, (r) => r.upstream_id ?? ""),
-  ),
-  entry(
-    "open-source",
-    (m) => (m.links.web.length ? `Open source${countSuffix(m.links.web.length)}` : null),
-    (m) => {
-      for (const r of m.links.web) {
-        // `openExternal`, not `window.open`: the desktop app has no
-        // tabs and does not implement `window.open`, so the bare
-        // call does nothing there.
-        void openExternal(linkOf(r));
-      }
-    },
-  ),
-  // Only offered in the desktop app: revealing a file is something a
-  // browser fundamentally cannot do. In a browser the honest fallback
-  // is handing over the path, rather than an "Open" that quietly does
-  // nothing.
-  entry(
-    "reveal",
-    (m) =>
-      m.links.local.length
-        ? isDesktopApp()
-          ? `${revealActionLabel()}${countSuffix(m.links.local.length)}`
-          : `Copy file path${countSuffix(m.links.local.length)}`
-        : null,
-    (m) => {
-      const paths = m.links.local;
-      if (!isDesktopApp()) {
-        void navigator.clipboard.writeText(paths.join("\n"));
-        return;
-      }
-      void (async () => {
-        const failed: string[] = [];
-        for (const p of paths) {
-          if (!(await revealInFileManager(p))) failed.push(p);
-        }
-        // The IPC bridge can be present while the reveal command is
-        // unauthorized (a capability whose URL patterns stopped
-        // matching, say). Silently doing nothing is the worst outcome,
-        // so degrade to the same thing the browser offers.
-        if (failed.length > 0) void navigator.clipboard.writeText(failed.join("\n"));
-      })();
-    },
-  ),
-  "divider",
-];
+  };
+}
+
+const menuOpen = noMenu();
+function pickEntry(id: string) {
+  const menu = menuOpen.value;
+  menuOpen.value = null;
+  menu?.run(id);
+}
+
+/// Worked out once, from the rows as they are when the menu opens.
+function menuAbout(aimed: Aimed): MenuMake {
+  const scope = menuScope(aimed);
+  return {
+    entries: () => rowMenu(scope, menuHost(scope)),
+    until: knownAbout(scope.targets.map(subjectOf)),
+  };
+}
+
+function tableMenu(cell: MenuCell): MenuMake {
+  const anchor = rowData(cell.row);
+  if (!anchor) return [];
+  // The chip the press landed on, else the cell's only one; a press beside
+  // the chips in a cell of several names none.
+  const chips = cell.el?.querySelectorAll<HTMLElement>(CHIP_SELECTOR) ?? [];
+  const chipEl = chipElAt(cell.target) ?? (chips.length === 1 ? chips[0]! : null);
+  const targets = resolveTargetRows(anchor);
+  return menuAbout({ anchor, targets, column: cell.column, chipEl });
+}
+
+function onListMenu(anchor: Row, targets: Row[], e: MouseEvent) {
+  const make = menuAbout({ anchor, targets, chipEl: chipElAt(e.target) });
+  showMenu(menuOpen, make, { x: e.clientX, y: e.clientY });
+}
+
+/// The button beside "N selected": the annotating entries alone.
+function annotatePicked(e: MouseEvent) {
+  const rows = pickedNow.value;
+  const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const make = { entries: () => annotateRows(rows), until: knownAbout(rows.map(subjectOf)) };
+  showMenu(menuOpen, make, { x: at.left, y: at.bottom + 2 });
+}
+
+/// 1 to 5 give what is selected that many stars and 0 clears them, as in
+/// Lightroom.
+function rateOnKey(e: KeyboardEvent): boolean {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !/^[0-5]$/.test(e.key)) return false;
+  const rows = pickedNow.value;
+  if (rows.length === 0 || !canAnnotate()) return false;
+  e.preventDefault();
+  void rateAll(rows.map(subjectOf), Number(e.key) || null).then(() =>
+    setHidden({ [SAID_COLUMN]: false }),
+  );
+  return true;
+}
 
 const GROUP_HINT = "Drag columns here to group rows by them — source, then type, say";
 
 function gridOptions(): GridOption {
   return {
-    datasetIdPropertyName: rowsSpec?.row_key ?? "uuid",
+    datasetIdPropertyName: "uuid",
     // Cells are text, never markup: a row's snippet is the source's own.
     ...TEXT_ONLY_GRID,
     // A pin the header menu asks for that the box is too narrow to hold.
@@ -2096,24 +1875,7 @@ function gridOptions(): GridOption {
         groupingPlugin = plugin;
       },
     },
-    enableContextMenu: true,
-    contextMenu: {
-      commandItems: menuItems,
-      // Ours copies the cell as its row's copy does; the grid's copies
-      // the raw field, an object as "[object Object]".
-      hideCommands: ["copy"],
-      // The scope first, which the chip's slots read.
-      onBeforeMenuShow: (e, args) => {
-        scopes.onBeforeMenuShow(e, args);
-        chipSlots.onBeforeMenuShow(e, args);
-      },
-      onAfterMenuShow: onAfterMenuShowFit,
-      // The grid scrolls itself — a page landing above the viewport holds
-      // the top row in place, a selection is scrolled back to — and a menu
-      // that closed on every scroll would close under the person reading it.
-      // Its entries stay with the row it opened on (`perOpening`).
-      hideMenuOnScroll: false,
-    },
+    enableContextMenu: false,
   };
 }
 
@@ -2129,9 +1891,9 @@ function gridOptions(): GridOption {
 function changedColumns(row: Row | undefined): Set<string> {
   const names = row?.diff_changed_columns;
   if (!names) return new Set();
-  // The body is shown as Contents: its preview, or its hash when the
+  // The body is shown as Contents: its preview, or its text when the
   // change is past the preview.
-  const asShown = (c: string) => (c === "preview" || c === "body_hash_blake3" ? "snippet" : c);
+  const asShown = (c: string) => (c === "preview" || c === "text" ? "snippet" : c);
   return new Set(names.split("|").map(asShown));
 }
 
@@ -2195,10 +1957,12 @@ function createGrid() {
   // Ahead of `openRowsOn`: a chip or a document link takes its own
   // double-click.
   grid.onDblClick.subscribe(onDblClick);
-  openRowsOn(grid, rowData, openBeside);
+  openRowsOn(grid, rowData, openOne);
   selectAllRowsOnKey(grid, rowData);
   grid.onViewportChanged.subscribe(onViewportChanged);
   copySelectedRowsOnKey(grid, rowData, copyCell);
+  menuOnCells(grid, menuOpen, tableMenu);
+  removeRowDrag = dragSelectedRows(boxEl.value, () => selectedRows().map(subjectOf));
   bundle.instances?.eventPubSubService?.subscribe<GridStateChange>(
     "onGridStateChanged",
     onGridStateChanged,
@@ -2257,9 +2021,10 @@ const searchWrapEl = ref<HTMLDivElement | null>(null);
 /// Where a search card's header drag lands: its box is out of the card's
 /// reach, in the toolbar, so the row above its results takes it.
 function viewRowRef(el: unknown) {
-  if (isSearch) searchWrapEl.value = el as HTMLDivElement | null;
+  searchWrapEl.value = el as HTMLDivElement | null;
 }
 let removeSearchDrop: (() => void) | null = null;
+let removeRowDrag: (() => void) | null = null;
 
 function dropOnSearch(colId: string) {
   const key = columns.value.find((c) => c.field === colId)?.search?.key;
@@ -2311,7 +2076,11 @@ let selectedIds = new Set<string>();
 /// The records the person selected, kept across a re-sort, another
 /// search or a refresh, and selected again wherever they turn up
 /// (`keptSelection`). Starts as the selection the card's state carries.
-let kept = new Set<string>(sel.value ? [sel.value] : []);
+/// Both views show it and both change it.
+const kept = shallowRef<ReadonlySet<string>>(
+  props.ctx.host.selectionKept() ?? new Set(sel.value ? [sel.value] : []),
+);
+watch(kept, (ids) => props.ctx.host.keepSelection(ids), { immediate: true });
 /// The last press in the grid held ⌘, Ctrl or Shift: it adds to the
 /// selection rather than replacing it.
 let adds = false;
@@ -2327,7 +2096,7 @@ function noteAdds(e: KeyboardEvent | PointerEvent) {
 function restoreKept() {
   if (!vueGrid) return;
   const { dataView, slickGrid: grid } = vueGrid;
-  const rows = rowsToRestore(kept, (id) => dataView.getRowById(id), grid.getSelectedRows());
+  const rows = rowsToRestore(kept.value, (id) => dataView.getRowById(id), grid.getSelectedRows());
   if (!rows) return;
   asOwnChange(() => grid.setSelectedRows(rows));
 }
@@ -2340,30 +2109,28 @@ const AMONG_BATCH = 100;
 /// bring back what a narrower one left out. The rows loaded answer for
 /// themselves; when the answer has more pages, the search is asked about
 /// the rest (`among`).
-async function keepWhatTheSearchHolds() {
-  const search = shown;
-  if (!vueGrid || !win || !search || !isSearch) return;
-  const { dataView } = vueGrid;
-  const asked = [...kept].filter((id) => dataView.getRowById(id) == null);
+type NewAnswer = {
+  q: string;
+  sort: string | null;
+  holds: (id: string) => boolean;
+  /// Every row of the search is loaded.
+  whole: boolean;
+  /// The answer is still the one on screen.
+  current: () => boolean;
+};
+async function keepWhatTheSearchHolds(answer: NewAnswer) {
+  const asked = [...kept.value].filter((id) => !answer.holds(id));
   if (asked.length === 0) return;
   let found: string[] = [];
-  if (win.next !== null) {
+  if (!answer.whole) {
     const batches: string[][] = [];
     for (let i = 0; i < asked.length; i += AMONG_BATCH) {
       batches.push(asked.slice(i, i + AMONG_BATCH));
     }
+    const { q, sort } = answer;
     try {
       const answers = await Promise.all(
-        batches.map((among) =>
-          api.fetchRows<Row>(
-            url,
-            search.q,
-            1,
-            undefined,
-            { toast: false },
-            { sort: search.sort, among },
-          ),
-        ),
+        batches.map((among) => api.fetchSearch(q, 1, undefined, { toast: false }, { sort, among })),
       );
       if (answers.some((a) => !a.among)) throw new Error("the search did not answer `among`");
       found = answers.flatMap((a) => a.among!);
@@ -2373,8 +2140,27 @@ async function keepWhatTheSearchHolds() {
       return;
     }
   }
-  if (search !== shown) return;
-  kept = withoutLeftOut(kept, asked, found);
+  if (answer.current()) kept.value = withoutLeftOut(kept.value, asked, found);
+}
+
+// ---- the list's half of the selection ----
+
+/// The rows selected among those each view holds.
+const listPicked = shallowRef<Row[]>([]);
+const tablePicked = shallowRef<Row[]>([]);
+const pickedNow = computed(() => (view === "list" ? listPicked.value : tablePicked.value));
+
+function onListPicks(picks: ListPicks) {
+  kept.value = picks.ids;
+  sel.value = picks.current;
+  // The table is brought to it once it shows.
+  broughtTo = null;
+  saveState();
+}
+
+function onListAnswered(answer: NewAnswer & { echo: SearchEcho | null }) {
+  searchEcho.value = answer.echo;
+  void keepWhatTheSearchHolds(answer);
 }
 
 function asOwnChange(change: () => void) {
@@ -2392,15 +2178,24 @@ function onSelectedRowsChanged(_e: SlickEventData, args: OnSelectedRowsChangedEv
   const now = args.rows.map(rowData).filter((d): d is Row => d != null);
   const fromPerson = !ownChange && !restoring;
   if (fromPerson) {
-    kept = keptSelection(kept, now.map(rowKey), (id) => dataView.getRowById(id) != null, adds);
+    kept.value = keptSelection(
+      kept.value,
+      now.map(rowKey),
+      (id) => dataView.getRowById(id) != null,
+      adds,
+    );
   }
+  tablePicked.value = now;
   const { picked, selected } = newlyPicked(selectedIds, now, rowKey);
   selectedIds = selected;
   if (!fromPerson) return;
   const data = picked[picked.length - 1];
   if (!data) return;
-  selectedRow.value = data;
-  sel.value = rowKey(data);
+  pickedInTable(data);
+}
+
+function pickedInTable(row: Row) {
+  sel.value = broughtTo = rowKey(row);
   saveState();
 }
 
@@ -2415,14 +2210,14 @@ function pickAndOpen(data: Row) {
   if (at != null && !(selected.length === 1 && rowKey(selected[0]) === rowKey(data))) {
     vueGrid.slickGrid.setSelectedRows([at]);
   }
-  openBeside(data);
+  openOne(data);
 }
 
 /// Whether a node chip names the document `row` opens; a chip of a place
 /// above the row names another node.
 function isRowDocument(uri: string, row: Row): boolean {
   const node = parseNode(uri);
-  return node !== null && node === documentOf(row)?.md;
+  return node !== null && node === row.document_uuid;
 }
 
 /// The chip under a pointer event in a cell, if any.
@@ -2453,7 +2248,7 @@ function inRows(target: EventTarget | null): boolean {
 
 function onRowsKey(e: KeyboardEvent) {
   noteAdds(e);
-  if (inRows(e.target) && stepAmongSelected(e)) return;
+  if (inRows(e.target) && (stepAmongSelected(e) || rateOnKey(e))) return;
   const exit = inRows(e.target) ? tabLeavesRows(e) : null;
   if (!exit) return;
   // In the capture phase, so the grid never sees the key to walk a cell.
@@ -2477,11 +2272,7 @@ function stepAmongSelected(e: KeyboardEvent): boolean {
   grid.setActiveCell(to, active?.cell ?? 0, false, false, true);
   grid.scrollRowIntoView(to);
   const data = rowData(to);
-  if (data) {
-    selectedRow.value = data;
-    sel.value = rowKey(data);
-    saveState();
-  }
+  if (data) pickedInTable(data);
   return true;
 }
 
@@ -2509,9 +2300,7 @@ function onClick(_e: SlickEventData, args: OnClickEventArgs) {
   const data = rowData(args.row);
   const selected = selectedRows();
   if (data && selected.length === 1 && rowKey(selected[0]) === rowKey(data)) {
-    selectedRow.value = data;
-    sel.value = rowKey(data);
-    saveState();
+    pickedInTable(data);
   }
 }
 
@@ -2520,7 +2309,7 @@ function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
   // row's source, a group's dashboard, a step's log, the row's document
   // at the row, or a place above it (docs/dev/chips.md § Clicks).
   const el = chipAt(e);
-  const chip = el ? chipOf(el) : null;
+  const chip = el ? chipOf(el, e.getNativeEvent<MouseEvent>()?.target) : null;
   if (!chip) return;
   e.stopImmediatePropagation();
   const data = rowData(args.row);
@@ -2528,7 +2317,7 @@ function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
     pickAndOpen(data);
     return;
   }
-  openChip(chip.ref, data?.source_id || null, (source) => props.ctx.host.open(source));
+  openChip(chip, data?.source_id || null, (source) => props.ctx.host.open(source));
 }
 
 // Any change a USER can make to columns gets reflected in the persisted
@@ -2565,34 +2354,33 @@ onMounted(() => {
   });
 });
 // The toolbar's box speaks for this card while it is the one in use.
-if (isSearch) {
-  const registered = registerSearchCard({
-    id: props.ctx.cardId,
-    query,
-    lastRun: lastRunQuery,
-    holds: (q) => !props.place || holdsPlace(q, props.place),
-    run: (q) => {
-      query.value = q;
-    },
-    open: (source) => props.ctx.host.open(source),
-  });
-  let onScreen: IntersectionObserver | null = null;
-  onMounted(() => {
-    const el = cardEl.value;
-    if (!el) return;
-    onScreen = new IntersectionObserver(([e]) => registered.setShown(e.isIntersecting));
-    onScreen.observe(el);
-    el.addEventListener("pointerdown", registered.used);
-  });
-  onBeforeUnmount(() => {
-    onScreen?.disconnect();
-    registered.remove();
-  });
-}
+const registered = registerSearchCard({
+  id: props.ctx.cardId,
+  query,
+  lastRun: lastRunQuery,
+  holds: (q) => !props.place || holdsPlace(q, props.place),
+  run: (q) => {
+    query.value = q;
+  },
+  open: (source) => props.ctx.host.open(source),
+});
+let onScreen: IntersectionObserver | null = null;
+onMounted(() => {
+  const el = cardEl.value;
+  if (!el) return;
+  onScreen = new IntersectionObserver(([e]) => registered.setShown(e.isIntersecting));
+  onScreen.observe(el);
+  el.addEventListener("pointerdown", registered.used);
+});
+onBeforeUnmount(() => {
+  onScreen?.disconnect();
+  registered.remove();
+});
 
 onBeforeUnmount(() => {
   removeSearchDrop?.();
   removeSearchDrop = null;
+  removeRowDrag?.();
   themeWatch?.disconnect();
   themeWatch = null;
   vueGrid?.dispose();
@@ -2602,33 +2390,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="cardEl" class="grid-column">
-    <div v-if="!isSearch" class="search-bar">
-      <div ref="searchWrapEl" class="search-input-wrap">
-        <SearchField
-          v-model="query"
-          :base="url"
-          :placeholder="hint"
-          class="search-input"
-          testid="grid-search-input"
-          :open-card="(source: string) => props.ctx.host.open(source)"
-          autofocus
-        />
-        <button
-          v-if="query.length > 0"
-          type="button"
-          class="search-clear"
-          aria-label="Clear search"
-          title="Clear search"
-          data-testid="grid-search-clear"
-          @click="query = ''"
-        >
-          ×
-        </button>
-      </div>
-    </div>
-
     <!-- The sort and how the results are shown, last before them. -->
-    <div v-if="isSearch" :ref="viewRowRef" class="view-row">
+    <div :ref="viewRowRef" class="view-row">
       <label class="sort-pick">
         <span class="sort-label">Sort</span>
         <select
@@ -2641,31 +2404,6 @@ onBeforeUnmount(() => {
           </option>
         </select>
       </label>
-      <div class="view-tabs" role="tablist" aria-label="View">
-        <button
-          v-for="v in VIEWS"
-          :key="v.id"
-          type="button"
-          class="view-tab"
-          :class="{ 'is-on': view === v.id }"
-          role="tab"
-          :aria-selected="view === v.id"
-          @click="view = v.id"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="v.icon" /></svg>
-          {{ v.label }}
-        </button>
-        <button
-          type="button"
-          class="view-tab"
-          data-testid="search-open-map"
-          title="Show where these results are, on a map beside this card"
-          @click="openMap"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="MAP_ICON" /></svg>
-          Map
-        </button>
-      </div>
     </div>
 
     <p
@@ -2679,22 +2417,45 @@ onBeforeUnmount(() => {
     </p>
 
     <SearchList
-      v-if="listSeen"
-      v-show="view === 'list'"
+      v-if="view === 'list'"
       :ctx="ctx"
       :query="lastRunQuery"
-      :active="view === 'list'"
       :sort="sortOrder"
       :within="place ? placeName : null"
-      :lead="lead ?? null"
-      @answered="searchEcho = $event"
-    />
+      :selected="kept"
+      :current="sel"
+      @answered="onListAnswered"
+      @select="onListPicks"
+      @picked="listPicked = $event as Row[]"
+      @menu="(row, targets, e) => onListMenu(row as Row, targets as Row[], e)"
+      @open-tab="openInTabs([$event as Row])"
+      @keydown="rateOnKey"
+    >
+      <button
+        v-if="canAnnotate()"
+        type="button"
+        class="annotate-picked"
+        :class="{ 'annotate-picked--off': listPicked.length < 2 }"
+        @click="annotatePicked"
+      >
+        Annotate ▾
+      </button>
+    </SearchList>
 
-    <!-- The table stays laid out while the list shows, so the grid
-         never measures a box of no size. -->
-    <div class="table-view" :class="{ 'is-off': view !== 'table' }">
+    <div v-else class="table-view">
       <div class="status">
         {{ rows.length }} rows (of {{ total }})
+        <span v-if="tablePicked.length > 1" data-testid="grid-selected">
+          · {{ tablePicked.length }} selected</span
+        >
+        <button
+          v-if="tablePicked.length > 1 && canAnnotate()"
+          type="button"
+          class="annotate-picked"
+          @click="annotatePicked"
+        >
+          Annotate ▾
+        </button>
         <!-- Hidden rather than removed, so it showing never moves the
              grid it scrolls. -->
         <button
@@ -2703,7 +2464,7 @@ onBeforeUnmount(() => {
           :class="{ 'go-now--off': !hasNow }"
           :disabled="!hasNow"
           data-testid="grid-now"
-          title="Scroll to now: what is still to come lies beyond it"
+          title="Scroll to now: what is still to come is above it"
           @click="goToNow"
         >
           Now
@@ -2742,12 +2503,7 @@ onBeforeUnmount(() => {
           @pointerdown.capture="noteAdds"
           @focusin="focusRowsOnEntry"
         >
-          <div
-            ref="boxEl"
-            class="grid-box"
-            @click="followNoChipLink"
-            @contextmenu.capture="notePointedChip"
-          />
+          <div ref="boxEl" class="grid-box" @click="followNoChipLink" />
         </div>
         <span ref="afterRows" class="focus-edge" tabindex="-1" />
         <div v-if="loading" class="grid-spinner" aria-label="searching">
@@ -2762,6 +2518,15 @@ onBeforeUnmount(() => {
         no matches.
       </p>
     </div>
+    <ChipMenu
+      v-if="menuOpen"
+      :entries="menuOpen.items"
+      :x="menuOpen.x"
+      :y="menuOpen.y"
+      @pick="pickEntry"
+      @close="menuOpen = null"
+    />
+    <NameDialog v-if="askingName" :asking="askingName" />
   </div>
 </template>
 
@@ -2776,17 +2541,6 @@ onBeforeUnmount(() => {
 }
 .grid-column {
   position: relative;
-}
-.search-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-}
-.search-input-wrap {
-  position: relative;
-  flex: 1 1 16rem;
-  min-width: 0;
 }
 /* The chips, then the views' tabs at the row's end. The row's rule is
    the top edge of what the tabs switch; the tab in use is open onto it. */
@@ -2825,49 +2579,6 @@ onBeforeUnmount(() => {
   border: 1px solid var(--datalib-border);
   border-radius: var(--datalib-radius);
 }
-.view-tabs {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 2px;
-  margin-bottom: -1px;
-}
-.view-tab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: calc(var(--datalib-control-h) + 2px);
-  padding: 0 10px;
-  font: inherit;
-  white-space: nowrap;
-  color: var(--datalib-muted);
-  background: transparent;
-  border: 1px solid transparent;
-  border-bottom-color: var(--datalib-border);
-  border-radius: var(--datalib-radius) var(--datalib-radius) 0 0;
-  cursor: pointer;
-}
-.view-tab svg {
-  width: var(--datalib-icon-size);
-  height: var(--datalib-icon-size);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-.view-tab:hover {
-  color: var(--datalib-fg);
-  background: var(--datalib-hover);
-}
-.view-tab.is-on {
-  color: var(--datalib-fg);
-  font-weight: 600;
-  background: var(--datalib-bg);
-  border-color: var(--datalib-border);
-  border-bottom-color: var(--datalib-bg);
-}
-.view-tab.is-on svg {
-  color: var(--datalib-accent);
-}
 /* One line that scrolls sideways: wrapped, a count that grew added a row
    and moved every result under it. */
 .table-view {
@@ -2876,48 +2587,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-}
-.table-view.is-off {
-  position: absolute;
-  inset: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-.search-input {
-  width: 100%;
-  padding: 0.5rem 2rem 0.5rem 0.75rem;
-  font-size: 1rem;
-  box-sizing: border-box;
-  background: var(--datalib-input-bg);
-  color: var(--datalib-fg);
-  border: 1px solid var(--datalib-border);
-  border-radius: 4px;
-}
-.search-input:focus-within {
-  border-color: var(--datalib-accent);
-}
-.search-clear {
-  position: absolute;
-  top: 50%;
-  right: 0.4rem;
-  transform: translateY(-50%);
-  width: 1.4rem;
-  height: 1.4rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  font-size: 1.1rem;
-  line-height: 1;
-  color: var(--datalib-muted);
-  background: transparent;
-  border: none;
-  border-radius: 50%;
-  cursor: pointer;
-}
-.search-clear:hover {
-  color: var(--datalib-fg);
-  background: var(--datalib-border);
 }
 .status {
   font-size: 0.85rem;
@@ -2944,7 +2613,8 @@ onBeforeUnmount(() => {
 .error-retry:hover {
   background: var(--datalib-border);
 }
-.go-now {
+.go-now,
+.annotate-picked {
   margin-left: 0.4rem;
   padding: 0 0.5rem;
   font: inherit;
@@ -2955,9 +2625,12 @@ onBeforeUnmount(() => {
   border-radius: 4px;
   cursor: pointer;
 }
-.go-now:hover {
+.go-now:hover,
+.annotate-picked:hover {
   background: var(--datalib-border);
 }
+/* Hidden, not removed: showing never moves the rows under it. */
+.annotate-picked--off,
 .go-now--off {
   visibility: hidden;
 }
@@ -3077,13 +2750,5 @@ onBeforeUnmount(() => {
      clean, only the visible truncation cuts mid-word. */
   word-break: normal;
   overflow-wrap: break-word;
-}
-/* A header dragged over the search bar is put in it for the length of the
-   drag; it is not shown there, and the bar lights up instead. */
-.search-input-wrap > .slick-header-column {
-  display: none;
-}
-.search-input-wrap:has(> .slick-header-column) .search-input {
-  outline: 2px solid var(--datalib-accent, #4a8bff);
 }
 </style>

@@ -88,11 +88,24 @@ pub(crate) const CACHE_STEP: &str = "<source>/embed";
 /// documents again and each `embed_images` reads its pictures again,
 /// finding their vectors by their hashes.
 pub fn shape() -> Shape {
-    let filed = crate::chunked::DDL.iter().chain(&crate::images::DDL);
+    let filed = crate::chunked::DDL
+        .iter()
+        .chain(&crate::images::DDL)
+        .chain([&crate::chunked::DISCARDED_DDL]);
     Shape {
         tables: datalib_store_meta::schema_hash(DDL),
         indexes: Some(datalib_store_meta::schema_hash(filed.copied())),
         versions: datalib_store_meta::Versions::default(),
+    }
+}
+
+/// The shape of a cache that does not count what is discarded
+/// ([`count_discards`]).
+pub(crate) fn before_discards() -> Shape {
+    let filed = crate::chunked::DDL.iter().chain(&crate::images::DDL);
+    Shape {
+        indexes: Some(datalib_store_meta::schema_hash(filed.copied())),
+        ..shape()
     }
 }
 
@@ -534,7 +547,8 @@ pub(crate) async fn add_images(pool: &SqlitePool) -> Result<bool> {
 
 /// When the cache's chunks are filed by their place in the whole
 /// document ([`before_nodes`]), drops the chunk tables and makes them
-/// again by node, recording this build's shape, in one transaction. The
+/// again by node, recording the shape [`count_discards`] moves next, in
+/// one transaction. The
 /// vectors and the filed pictures stay: each `embed` cuts its documents
 /// again, and the prompts it cuts are the ones it cut before, so it
 /// embeds nothing. Returns whether it moved the cache.
@@ -568,11 +582,36 @@ pub(crate) async fn cut_by_node(pool: &SqlitePool) -> Result<bool> {
             .execute(&mut *tx)
             .await?;
     }
-    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &shape()).await?;
+    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &before_discards()).await?;
     tx.commit()
         .await
         .context("commit the chunk tables by node")?;
     tracing::info!("made the inference cache's chunk tables by node; every embed cuts again");
+    Ok(true)
+}
+
+/// When the cache does not count what is discarded
+/// ([`before_discards`]), makes the table that does and records this
+/// build's shape. Everything filed stays. Returns whether it moved the
+/// cache.
+pub(crate) async fn count_discards(pool: &SqlitePool) -> Result<bool> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let meta = datalib_store_meta::read_in(&mut tx).await?;
+    if !meta.is_some_and(|m| m.shape() == before_discards()) {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    // Audited: one of `chunked.rs`'s constants.
+    Sql::dynamic(
+        sql_id!("search_index.cache.create_discarded_table"),
+        crate::chunked::DISCARDED_DDL,
+    )
+    .query()
+    .execute(&mut *tx)
+    .await?;
+    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &shape()).await?;
+    tx.commit().await.context("commit the discarded table")?;
+    tracing::info!("the inference cache counts what is discarded");
     Ok(true)
 }
 
@@ -706,6 +745,7 @@ impl InferenceCache {
             .iter()
             .chain(&crate::chunked::DDL)
             .chain(&crate::images::DDL)
+            .chain([&crate::chunked::DISCARDED_DDL])
             .copied()
             .collect();
         let remade: Vec<&str> = crate::chunked::TABLES
@@ -718,6 +758,7 @@ impl InferenceCache {
             key_by_model(&pool, path).await?;
             add_images(&pool).await?;
             cut_by_node(&pool).await?;
+            count_discards(&pool).await?;
             crate::file::keep_in_shape(
                 &pool,
                 path,

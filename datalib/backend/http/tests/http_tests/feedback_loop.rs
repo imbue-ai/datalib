@@ -13,6 +13,7 @@ use datalib_core::app_store::AppStore;
 use datalib_http::applets::AppletRegistry;
 use datalib_http::loop_guard::{CAUSE_HEADER, LOOP_AT, TARGET};
 use datalib_http::watch::{Feed, RootEvent, RootFrame, Table, Timing};
+use datalib_http::ReadOnly;
 use datalib_http::{router, ApiToken, AppState};
 use datalib_runs::ProcessLogWriter;
 use std::path::Path;
@@ -44,7 +45,8 @@ async fn state(root: &Path, root_tx: broadcast::Sender<RootFrame>) -> AppState {
         api_token: ApiToken::from_value(TEST_TOKEN, root.as_path()),
         frame_ancestors: Default::default(),
         allowed_hosts: Default::default(),
-        applets: Arc::new(AppletRegistry::from_data_root(&root, None)),
+        read_only: Default::default(),
+        applets: Arc::new(AppletRegistry::from_data_root(&root, None, ReadOnly::Off)),
     }
 }
 

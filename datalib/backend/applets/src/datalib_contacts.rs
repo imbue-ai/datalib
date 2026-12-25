@@ -56,7 +56,7 @@ const SEARCH_LIMIT: u32 = 20;
 /// store can say why in its own words.
 const PHOTO_BODY_LIMIT: usize = 8 * 1024 * 1024;
 
-pub fn serve(socket: PathBuf) -> Result<()> {
+pub fn serve(socket: PathBuf, read_only: bool) -> Result<()> {
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -76,13 +76,13 @@ pub fn serve(socket: PathBuf) -> Result<()> {
             .with_context(|| format!("open {}", path.display()))?;
         let store = Arc::new(store);
         let listener = crate::listen(&socket)?;
-        let gate = Arc::new(crate::gate::Gate::from_env()?);
+        let gate = Arc::new(crate::gate::Gate::from_env(read_only, api().reads())?);
         let app = routes(store, &root).layer(middleware::from_fn_with_state(
-            gate,
+            gate.clone(),
             crate::gate::require_gateway,
         ));
         tracing::info!(socket = %socket.display(), "listening");
-        crate::print_ready();
+        crate::print_ready(&gate);
         axum::serve(listener, app).await.context("serve")
     })
 }
@@ -1081,7 +1081,7 @@ mod tests {
                 label_uuid: None,
             };
             annotations
-                .file(&of_q, &by, Some(applies), None)
+                .file(&of_q, &by, Some(applies), &[])
                 .await
                 .unwrap()
                 .unwrap();

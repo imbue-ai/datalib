@@ -85,6 +85,7 @@ a banner saying how current it is:
 | `datalib/reader/` | `imbue-datalib-reader` on PyPI |
 | `tests/fixtures/` | the TNG library every source is tested on |
 | `examples/` | libraries built from a story with the same tools |
+| `site/` | the landing page on GitHub Pages ([`site/README.md`](site/README.md)) |
 | `third-party/` | vendored upstream code |
 
 **There is no list of crates: each one's `//!` header says what it is
@@ -172,6 +173,24 @@ Columns, and how to add one:
 - **Describe a feature by the tree first**: where the node sits, what is
   under it. Then how search finds it.
 - **"Grid" is the table a search draws**, or the widget.
+
+### Build each node on its own
+
+**A message, an email or an event is built alone. Never load the rest of
+its chat, thread or calendar to build it.** A new message in a chat of
+10,000 should cost what it costs in a chat of ten. Work is still batched:
+a batch is nodes from many documents, not one document's nodes.
+
+- **What a document adds up to** (its first and last date, how many
+  messages, who took part, how it starts) is one query the store answers,
+  `Reader::adds_up`.
+- **What one message needs of another** (the one a reply quotes) is a
+  lookup of that one row.
+
+[`etl/organize`](datalib/backend/etl/organize/README.md) takes only nodes,
+so a source on it can't do otherwise. Discord and Calendar are on it. The
+sources that still hand over a whole `RenderedDocument` are waiting to be
+moved: don't copy them, and don't add another.
 
 ## Rendered markdown is never parsed back
 
@@ -338,7 +357,9 @@ with `strum`'s `EnumString`, `IntoStaticStr` and `VariantArray`, an
 `as_str`, and a `parse` that returns `Option`: a store written by a newer
 build can name a value this one lacks. Copy `RunState`
 (`supervisor_store/src/run_state.rs`), and test that strum and serde
-agree. **Bind** the value in SQL. There may already be one:
+agree. **Bind** the value in SQL. A `CHECK`, which cannot bind, is
+written once beside the enum (`datalib_decision::decision_columns!`).
+There may already be one:
 
 ```sh
 git grep -n -A6 VariantArray -- '*.rs'

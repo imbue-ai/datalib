@@ -2,9 +2,9 @@
 //! or project is a **place**, and the change request is a **document**
 //! (`docs/dev/datalib_nodes.md` §"`parent_uuid`, `sort_key`,
 //! `document_uuid`, `place_uuid`: where a row sits"). The repository or project is emitted
-//! once, and the change request's own row is its node: the row is the
-//! description, as a Notion page's is. Its
-//! comments sit inside it, and a reply is an edge to what it answers.
+//! once, and the change request's own row is its node. Inside it sit the
+//! parts of its document (`markdown::Parts`), each comment under its list
+//! or its inline thread, and a reply is an edge to what it answers.
 //! No account, as on the rows: the login that fetched a change request
 //! is not on it.
 
@@ -29,7 +29,7 @@ pub(crate) fn of(profile: &ForgeProfile, cr: &ChangeRequest, stanza: &str) -> Tr
         at = at.below(&container(c, &cr.container, stanza));
     }
     let own = DataNodeRow::new(md, stanza, profile.doc_kind)
-        .named(Some(cr.title.clone()))
+        .named(Some(cr.name(profile)))
         .upstream(profile.doc_entity_kind, cr.id.to_string(), None)
         .under(&at);
     let inside = at.below(&own);

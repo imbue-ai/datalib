@@ -1,0 +1,69 @@
+{
+  "name": "Ten Forward Evenings",
+  "photos": [
+    {
+      "uri": "your_facebook_activity/posts/media/TenForwardEvenings_100000000000001/200000000000009.png",
+      "creation_timestamp": 12599090000,
+      "media_metadata": {
+        "photo_metadata": {
+          "exif_data": [
+            {
+              "upload_ip": "10.0.0.1",
+              "taken_timestamp": 12599090005
+            }
+          ]
+        }
+      },
+      "title": "Ten Forward Evenings"
+    },
+    {
+      "uri": "your_facebook_activity/posts/media/TenForwardEvenings_100000000000001/200000000000001.png",
+      "creation_timestamp": 12599095800,
+      "media_metadata": {
+        "photo_metadata": {
+          "exif_data": [
+            {
+              "upload_ip": "10.0.0.1",
+              "taken_timestamp": 12599095805
+            }
+          ]
+        }
+      },
+      "title": "Ten Forward Evenings",
+      "description": "Data at the piano."
+    },
+    {
+      "uri": "your_facebook_activity/posts/media/TenForwardEvenings_100000000000001/200000000000002.png",
+      "creation_timestamp": 12599095920,
+      "media_metadata": {
+        "photo_metadata": {
+          "exif_data": [
+            {
+              "upload_ip": "10.0.0.1",
+              "taken_timestamp": 12599095925
+            }
+          ]
+        }
+      },
+      "title": "Ten Forward Evenings",
+      "description": "Guinan behind the bar."
+    }
+  ],
+  "cover_photo": {
+    "uri": "your_facebook_activity/posts/media/TenForwardEvenings_100000000000001/200000000000009.png",
+    "creation_timestamp": 12599090000,
+    "media_metadata": {
+      "photo_metadata": {
+        "exif_data": [
+          {
+            "upload_ip": "10.0.0.1",
+            "taken_timestamp": 12599090005
+          }
+        ]
+      }
+    },
+    "title": "Ten Forward Evenings"
+  },
+  "last_modified_timestamp": 12699096400,
+  "description": "Off-duty evenings on Deck 10, with one more."
+}

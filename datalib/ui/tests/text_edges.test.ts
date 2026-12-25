@@ -18,6 +18,7 @@ type Rendered = {
   body: string;
   sections: Section[] | null;
   grid_text: string;
+  document_uuid: string;
   next_uuid: string;
   next_text: string;
 };
@@ -43,7 +44,7 @@ const FIRST = "00000000-0000-8000-8000-0000000e0001";
 
 function page(r: Rendered): HTMLElement {
   const root = document.createElement("div");
-  root.innerHTML = renderDocument(r.sections ?? r.body).html;
+  root.innerHTML = renderDocument(r.sections ?? r.body, { document: r.document_uuid }).html;
   return root;
 }
 

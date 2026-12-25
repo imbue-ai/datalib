@@ -1,16 +1,17 @@
-//! What the runner does with each thing a step held to no network tried
-//! and its sandbox refused (`datalib_step_sandbox::Attempt`): an error
+//! What the runner does with each thing a step tried and its sandbox
+//! refused (`datalib_step_sandbox::Attempt`): a socket, or on a mac a
+//! write outside its library or a read of the server's token. An error
 //! line in the step's log, and an error row in `sandbox.sqlite` in the
-//! step's folder, where the Manage counts and the problems grid read it
-//! beside the step's own problems. The runner never clears those rows; a
+//! step's folder, which the index files as a problem of the step beside
+//! those the step found itself. The runner never clears those rows; a
 //! person mutes what they have seen.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
+use datalib_problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_step_problems::{StepFile, SANDBOX_FILE_NAME};
-use datalib_step_sandbox::Attempt;
+use datalib_step_sandbox::{Attempt, Refused};
 use datalib_time::StoredStamp;
 use tokio::sync::mpsc;
 
@@ -30,17 +31,19 @@ pub(crate) fn row_of(step_id: &str, attempt: &Attempt) -> ProblemRow {
         Stage::Run,
         Scope::Entity(&scope),
         None,
-        Outcome::Ok,
+        Severity::Error,
         Problem {
-            reason: Reason::NetworkRefused,
+            reason: match attempt.refused() {
+                Refused::Network => Reason::NetworkRefused,
+                Refused::Write => Reason::WriteRefused,
+                Refused::Read => Reason::ReadRefused,
+            },
             field: Some(attempt.what.clone()),
             path: None,
             rule: None,
             sample: datalib_problems::sample_of(&format!("{} (pid {})", attempt.what, attempt.pid)),
-            severity: Some(Severity::Error),
             thing: None,
         },
-        None,
     )
 }
 
@@ -65,8 +68,15 @@ pub(crate) fn record(
                     &sink,
                     &step_id,
                     format!(
-                        "the sandbox refused {} (pid {}) {}: this step may not reach the network",
-                        a.program, a.pid, a.what
+                        "the sandbox refused {} (pid {}) {}: {}",
+                        a.program,
+                        a.pid,
+                        a.what,
+                        match a.refused() {
+                            Refused::Network => "this step may not reach the network",
+                            Refused::Write => "this step may not write there",
+                            Refused::Read => "this step may not read that",
+                        }
                     ),
                 );
             }
@@ -77,7 +87,7 @@ pub(crate) fn record(
                     &sink,
                     &step_id,
                     format!(
-                        "could not record {} refused network attempt(s) in {}: {e:#}",
+                        "could not record {} refused attempt(s) in {}: {e:#}",
                         batch.len(),
                         path.display()
                     ),

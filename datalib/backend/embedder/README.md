@@ -23,10 +23,12 @@ having no GPU, is in § "Measured by hand".
 ## The model
 
 - **A vector is 768 numbers, and an input up to 2,048 tokens**
-  (`CONTEXT_TOKENS`). The model reads up to 8,192; a chunk is at most
-  about 1,000 (`search_index::chunk`), and a call's scratch memory grows
-  with the square of its tokens (§ "One call"), so the context is kept
-  at 2,048.
+  (`CONTEXT_TOKENS`). The model reads up to 8,192; a chunk's text is at
+  most 900 tokens (`search_index::chunk::MAX_TOKENS`), and its prompt
+  adds the `title: … | text: ` frame, the document's title and any head
+  or lead in front of it (`search_index::prompt`). A call's scratch
+  memory grows with the square of its tokens (§ "One call"), so the
+  context is kept at 2,048.
 - **Every input starts with BOS and ends with EOS**, which the tokenizer
   adds.
 - **Text that spells a special token is plain text**: `<eos>` written in a
@@ -113,29 +115,32 @@ PNG and a GIF), rather than by `embedding_facts`.
 
 - **An image needs the projector beside the model.** `open_images` reads
   `mmproj-embeddinggemma-2-Q8_0.gguf` (`datalib_runtime::models::
-  IMAGE_PROJECTOR`, 555 MB) onto the embedder's device; `embed_image`
-  then takes an image's encoded bytes. A text embed never loads it.
+  IMAGE_PROJECTOR`, 555 MB) onto the embedder's device. A text embed never
+  loads it.
+- **The model is handed pixels and nothing else** (`embed_picture`). A
+  `ModelPicture` (`src/picture.rs`) is a picture's pixels decoded, turned
+  as it is shown and scaled, made without loading a model. Its vector
+  depends on them alone, so it is kept under their BLAKE3
+  (`ModelPicture::hash`): two files that decode to the same pixels are one
+  picture, and one sent to another machine as a lossless WebP gives the
+  vector it gives here.
 - **JPEG, PNG, GIF and BMP are decoded by llama.cpp's bundled
   stb_image; WebP, and on a mac HEIC and AVIF, by
-  `datalib_image_decode`** (`DECODES` names them), whose pixels go to
-  the shim's `dl_embedder_embed_rgb`. A WebP gives the vector of its
-  pixels as a BMP, to the bit. Anything else, HEIC and AVIF on Linux
-  among it, comes back as `Image::NotDecoded`, with nothing run to try
-  (llama.cpp would hand WebP to ffmpeg, which this build leaves out).
-  ImageIO turns a HEIC or an AVIF as it is shown, so its orientation is
-  not applied again.
+  `datalib_image_decode`** (`DECODES` names them). Anything else, HEIC and
+  AVIF on Linux among it, is refused with why. ImageIO turns a HEIC or an
+  AVIF as it is shown, so its orientation is not applied again.
 - **Every image is scaled, up or down, to fill 280 tokens**
   (`datalib_runtime::models::IMAGE_TOKENS`, the reference processor's
-  `max_soft_tokens`, which a caller passes to `open_images`), its
-  sides kept in proportion and cut to multiples of 48 pixels: 480×300
-  becomes 273 image tokens, 200×120 becomes 252. With the four that
-  frame it (BOS, the image's begin and end, EOS) the input is the
-  reference's to the token. Upstream llama.cpp sizes it otherwise;
-  `third-party/llama_cpp/README.md` has the patch.
-- **An image is embedded as it is shown**: `embed_image` takes EXIF's
+  `max_soft_tokens`), its sides kept in proportion and cut to multiples of
+  48 pixels: 480×300 becomes 273 image tokens, 200×120 becomes 252. With
+  the four that frame it (BOS, the image's begin and end, EOS) the input is
+  the reference's to the token. The scaling is a function of its own
+  (`third-party/llama_cpp/README.md` has the patch) and is done once: more
+  than a quarter of the sizes it gives would be scaled again by the same
+  rule.
+- **An image is embedded as it is shown**: `ModelPicture::of` takes EXIF's
   orientation, 1 to 8, and turns the decoded pixels so (`turn_rgb`),
-  since the decoder reads no EXIF. The same picture stored on its side
-  and shown upright gives the vector of its upright pixels, to the bit.
+  since the decoder reads no EXIF.
 - **The image and its framing are one call**, as a text's tokens are:
   the model attends both ways, so the framing pooled apart from the
   image would give another vector.
@@ -165,33 +170,62 @@ PNG and a GIF), rather than by `embedding_facts`.
   one made after that fails. On a Linux build, with no Metal, this test
   cannot fail.
 
-## Measured by hand
+## CUDA
 
-CI has no GPU, so these were measured with `gpu_check`
-(`tools/gpu_check.rs`, built with the CUDA module by
-`.github/workflows/cuda.yml`) on Modal's GPUs and on an M-series Mac,
-over the TNG fixture's 484 prompts. The numbers and how they were taken
-are in [`docs/dev/embed_on_modal.md`](../../../docs/dev/embed_on_modal.md)
-§ "Measured on Modal". **They were taken on EmbeddingGemma 300M**, the
-model search ran before EmbeddingGemma 2, and have not been taken again
-on the new model.
+The CUDA module is llama.cpp's CUDA backend, `libggml-cuda.so`, built by
+Bazel (`third-party/llama_cpp/llama_cpp.BUILD`, with NVIDIA's toolkit
+from its redistributable manifest through `rules_cuda` in
+`MODULE.bazel`).
 
-- **CUDA comes as a module.** A gnu Linux build loads `libggml-cuda.so`
-  from `lib/` beside the running binary when it is there (the `-cuda`
-  image). Otherwise, where NVIDIA's driver library `libcuda.so.1` loads,
-  it loads the module the release tarball's `runtime.manifest` names,
-  fetched into `~/.cache/datalib/cuda/` on first use
-  (`datalib_runtime::cuda_module`, `docs/dev/runtime_fetch.md` § "The
-  CUDA module"). It runs on the CPU when neither gives a module that
-  loads, logging which and why (`cuda_module_report`). The module needs
-  the host's driver and cuBLAS 12 (`libcublas.so.12`,
-  `libcublasLt.so.12`).
+- **One binary runs on the CPU and on CUDA.** A gnu Linux build loads
+  `libggml-cuda.so` from `lib/` beside the running binary when it is
+  there (the `-cuda` image). Otherwise, where NVIDIA's driver library
+  `libcuda.so.1` loads, it loads the module the release tarball's
+  `runtime.manifest` names, fetched into `~/.cache/datalib/cuda/` on
+  first use (`datalib_runtime::cuda_module`,
+  [`docs/dev/runtime_fetch.md`](../../../docs/dev/runtime_fetch.md)
+  § "The CUDA module"). It runs on the CPU when neither gives a module
+  that loads, logging which and why (`cuda_module_report`). The module
+  takes ggml from the program that loads it, so the binaries stay
+  self-contained.
 - **Only a binary that passes in the lookup looks for the module.** The
   embedder links no install layout: `datalib-step`, `datalib-applet` and
   `gpu_check` pass `datalib_runtime::cuda_module::find` to `look_for_cuda_module`
   at start. `embed_prompts`, the fixture's embed, passes nothing and
   runs on the CPU on Linux, so a change to `datalib_runtime` does not
   make Bazel embed the fixture again.
+- **cuBLAS 12 comes from the host** (`libcublas.so.12`,
+  `libcublasLt.so.12`), as does the driver's `libcuda.so.1`; the small
+  CUDA runtime is linked in. Linked in statically, cuBLAS made the
+  module 939 MB. The `-cuda` image carries cuBLAS itself.
+- **Its kernels are for the GPUs Modal rents**: compute capability 7.5
+  (T4), 8.0, 8.6 and 8.9 (A100, A10G, L4, L40S) and 9.0 (H100, H200),
+  with 9.0's PTX for newer ones, which the driver compiles on first
+  load.
+- **musl stays CPU-only**: a static musl binary cannot load a glibc
+  library, and NVIDIA's are glibc builds.
+- **It cannot be built on a Mac**, where `nvcc` does not run. CI builds
+  it (`.github/workflows/cuda.yml`, and the release's `cuda` job:
+  [`docs/dev/release_steps.md`](../../../docs/dev/release_steps.md)).
+  CI has no GPU, so it is run on a GPU by hand with `gpu_check`
+  (`tools/gpu_check.rs`), which fails when a GPU's vectors and the
+  CPU's disagree (§ "Measured by hand").
+
+NVIDIA's libraries are not open source. The module carries the CUDA
+runtime and the `-cuda` image cuBLAS, both redistributable under the
+CUDA Toolkit EULA; each archive carries
+[`CUDA-NOTICE.md`](../../../third-party/llama_cpp/CUDA-NOTICE.md) and
+NVIDIA's own `LICENSE` for the component.
+
+## Measured by hand
+
+CI has no GPU, so these were measured with `gpu_check` on Modal's GPUs
+and on an M-series Mac, over the TNG fixture's 484 prompts. **They were
+taken on EmbeddingGemma 300M**, the model search ran before
+EmbeddingGemma 2, and have not been taken again on the new model. The
+runs:
+[`docs/dev/audits/2026-12-16_modal_embedding_measurements.md`](../../../docs/dev/audits/2026-12-16_modal_embedding_measurements.md).
+
 - **CUDA agrees with Metal** as closely as any two devices do (worst
   cosine 0.9991), and with the CPU to 0.9983 at worst, on one 26-token
   prompt; `gpu_check` holds it to 0.998.

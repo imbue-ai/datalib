@@ -74,23 +74,14 @@ impl Tile {
 }
 
 /// The library's map tile settings, as `system/map_tiles.json` keeps them.
-/// The switch is on, and the store has no limit (`null`), until a person
+/// The switch is off, and the store has no limit (`null`), until a person
 /// changes them. Tiles are their own file, so all they can crowd out is
 /// the disk.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     pub on: bool,
     pub limit_bytes: Option<u64>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            on: true,
-            limit_bytes: None,
-        }
-    }
 }
 
 /// What `PUT /api/map_tiles` changes; a field left out keeps its value,

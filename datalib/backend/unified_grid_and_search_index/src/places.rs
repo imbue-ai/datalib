@@ -27,7 +27,7 @@ pub struct Place {
     pub name: Option<String>,
     /// The start of its own text: a Notion page has some, a channel none.
     pub preview: Option<String>,
-    /// The document it is; `None` for a place that is none.
+    /// The document it is, or is in; `None` for a place in none.
     pub document_uuid: Option<String>,
     /// Whether places lie below it.
     pub places_below: bool,
@@ -89,7 +89,7 @@ pub struct Node {
     pub name: Option<String>,
     /// The start of its own text, as on [`Place`].
     pub preview: Option<String>,
-    /// The document it is; `None` for a node that is none.
+    /// The document it is, or is in; `None` for a node in none.
     pub document_uuid: Option<String>,
     /// Who wrote it, by handle: a message's sender.
     pub author_handle: Option<String>,
@@ -170,11 +170,20 @@ pub const HOLDING_PLACES_SQL: Sql = sql!(
                    WHERE parent_uuid = value AND is_place = 1)"
 );
 
-/// How many rows are below each of a set of nodes, at any depth, read off
-/// `node_counts`: its `items` less the node's own row, which a node with a
-/// row counts in its `own`. A node the table does not name is left out.
-pub const ITEMS_BELOW_SQL: Sql = sql!(
-    "unified_grid_and_search_index.read_items_below",
-    "SELECT node_uuid, items - (own > 0) FROM node_counts \
+/// What is below each of a set of nodes, at any depth, read off
+/// `node_counts` ([`Below`]). A node the table does not name is left out.
+pub const BELOW_SQL: Sql = sql!(
+    "unified_grid_and_search_index.read_counts_below",
+    "SELECT node_uuid, items - (own > 0), bytes FROM node_counts \
       WHERE node_uuid IN (SELECT value FROM json_each(?))"
 );
+
+/// What is below a node, at any depth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Below {
+    /// The rows, less the node's own: its `items` less the row a node
+    /// with one counts in its `own`.
+    pub items: i64,
+    /// The bytes of its subtree's rows, its own included.
+    pub bytes: i64,
+}

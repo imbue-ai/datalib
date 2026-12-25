@@ -10,6 +10,7 @@ use datalib_config::DagConfig;
 
 use crate::dispatch;
 use crate::function::Function;
+use crate::modal::What;
 use crate::planned_source::Phase;
 use crate::source::StepEnv;
 
@@ -58,8 +59,7 @@ pub fn check(
     params: serde_json::Value,
     data_root: &Path,
 ) -> Result<Vec<String>, String> {
-    let wrote_none = params.is_null();
-    let mut params = if wrote_none {
+    let mut params = if params.is_null() {
         serde_json::json!({})
     } else {
         params
@@ -70,16 +70,8 @@ pub fn check(
                 .map(|_| Vec::new())
                 .map_err(|e| format!("{e:#}"));
         }
-        Function::Embed => {
-            let params = if wrote_none {
-                serde_json::Value::Null
-            } else {
-                params
-            };
-            return crate::modal::params(params)
-                .map(|_| Vec::new())
-                .map_err(|e| format!("{e:#}"));
-        }
+        Function::Embed => return modal_threshold(What::Chunks, params),
+        Function::EmbedImages => return modal_threshold(What::Pictures, params),
         Function::Ingest => Phase::Ingest,
         Function::RenderMarkdown => Phase::Render,
         _ => return Ok(Vec::new()),
@@ -101,6 +93,12 @@ pub fn check(
     let raw_dir = datalib_etl::layout::ingest_root(data_root, &env.group);
     dispatch::plan(ty, phase, &env.group, raw_dir, params)
         .map(|_| warnings)
+        .map_err(|e| format!("{e:#}"))
+}
+
+fn modal_threshold(what: What, params: serde_json::Value) -> Result<Vec<String>, String> {
+    crate::modal::threshold(what, params)
+        .map(|_| Vec::new())
         .map_err(|e| format!("{e:#}"))
 }
 
@@ -130,31 +128,34 @@ mod tests {
         assert!(found[0].message.contains("chanels"), "{found:?}");
     }
 
-    /// An `embed` step's one parameter is planned like any other: a value
-    /// that is not a whole number, or a name that is not it, is named
-    /// against its step.
+    /// The one parameter of an `embed` or an `embed_images` step is planned
+    /// like any other: a value that is not a whole number, or a name that is
+    /// not it, is named against its step.
     #[test]
     fn an_embed_step_s_threshold_is_planned() {
-        let embed = |params: &str| {
-            check(&format!(
-                "[[groups]]\nid = \"slack\"\ntype = \"slack\"\n\n[[steps]]\nid = \"slack/embed\"\n\
-                 command = \"datalib-step run embed slack\"\n{params}"
-            ))
-        };
-        assert!(embed("").is_empty());
-        assert!(embed("[steps.params]\nembed_on_modal_from_n_chunks = 5000\n").is_empty());
-        for bad in [
-            "[steps.params]\nembed_on_modal_from_n_chunks = \"lots\"\n",
-            "[steps.params]\nembed_on_modal_from_n_chunks = -1\n",
-            "[steps.params]\nembed_on_modal = 5000\n",
+        for (function, param) in [
+            ("embed", "embed_on_modal_from_n_chunks"),
+            ("embed_images", "embed_on_modal_from_n_pictures"),
         ] {
-            let found = embed(bad);
-            assert_eq!(found.len(), 1, "{bad}: {found:?}");
-            assert_eq!(found[0].step, "slack/embed");
-            assert!(
-                found[0].message.contains("embed_on_modal_from_n_chunks"),
-                "{found:?}"
-            );
+            let found_for = |params: &str| {
+                check(&format!(
+                    "[[groups]]\nid = \"slack\"\ntype = \"slack\"\n\n[[steps]]\n\
+                     id = \"slack/{function}\"\n\
+                     command = \"datalib-step run {function} slack\"\n{params}"
+                ))
+            };
+            assert!(found_for("").is_empty());
+            assert!(found_for(&format!("[steps.params]\n{param} = 5000\n")).is_empty());
+            for bad in [
+                format!("[steps.params]\n{param} = \"lots\"\n"),
+                format!("[steps.params]\n{param} = -1\n"),
+                "[steps.params]\nembed_on_modal = 5000\n".to_string(),
+            ] {
+                let found = found_for(&bad);
+                assert_eq!(found.len(), 1, "{bad}: {found:?}");
+                assert_eq!(found[0].step, format!("slack/{function}"));
+                assert!(found[0].message.contains(param), "{found:?}");
+            }
         }
     }
 

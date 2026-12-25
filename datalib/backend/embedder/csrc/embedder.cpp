@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 
 #include <algorithm>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -16,6 +17,7 @@
 #include "llama.h"
 #include "mtmd-helper.h"
 #include "mtmd.h"
+#include "stb/stb_image.h"
 
 struct dl_embedder {
     // Held by every call that reads the model, and at exit.
@@ -427,8 +429,6 @@ int32_t dl_embedder_open_images(dl_embedder *e, const char *mmproj_path, int32_t
         set_err(err, err_len, "an image must be some tokens");
         return -1;
     }
-    // With third-party/llama_cpp's patch, Gemma's projector scales every
-    // image to fill this budget, as the model's reference processor does.
     mp.image_max_tokens = image_tokens;
     mtmd_context *images = mtmd_init_from_file(mmproj_path, e->model, mp);
     if (!images) {
@@ -483,23 +483,8 @@ static bool ready_for_images(dl_embedder *e, char *err, size_t err_len) {
     return true;
 }
 
-// Embeds bitmap, as stored, turned as EXIF's orientation says; frees it.
-// The caller holds e->mu.
-static int32_t embed_bitmap(dl_embedder *e, mtmd_bitmap *bitmap, int32_t orientation, float *out, char *err,
-                            size_t err_len) {
-    if (orientation != 1) {
-        const uint32_t nx = mtmd_bitmap_get_nx(bitmap), ny = mtmd_bitmap_get_ny(bitmap);
-        std::vector<uint8_t> shown((size_t)nx * ny * 3);
-        uint32_t w = 0, h = 0;
-        const int32_t turned =
-            dl_embedder_turn_rgb(mtmd_bitmap_get_data(bitmap), nx, ny, orientation, shown.data(), &w, &h);
-        mtmd_bitmap_free(bitmap);
-        if (turned != 0) {
-            set_err(err, err_len, "an orientation that is not one of EXIF's 1 to 8");
-            return -1;
-        }
-        bitmap = mtmd_bitmap_init(w, h, shown.data());
-    }
+// Embeds bitmap and frees it. The caller holds e->mu.
+static int32_t embed_bitmap(dl_embedder *e, mtmd_bitmap *bitmap, float *out, char *err, size_t err_len) {
     // The prompt is the image alone; mtmd frames it with the model's
     // image-begin and image-end tokens, and add_special with BOS and EOS.
     mtmd_input_chunks *chunks = mtmd_input_chunks_init();
@@ -587,32 +572,47 @@ static int32_t embed_bitmap(dl_embedder *e, mtmd_bitmap *bitmap, int32_t orienta
     return (int32_t)n;
 }
 
-int32_t dl_embedder_embed_image(dl_embedder *e, const uint8_t *bytes, size_t len, int32_t orientation,
-                                float *out, char *err, size_t err_len) {
-    std::lock_guard<std::mutex> one(e->mu);
-    if (!ready_for_images(e, err, err_len)) return -1;
-    mtmd_helper_bitmap_wrapper decoded =
-        mtmd_helper_bitmap_init_from_buf(e->images, bytes, len, false, mtmd_helper_init_opt_default());
-    if (decoded.video_ctx) mtmd_helper_video_free(decoded.video_ctx);
-    if (!decoded.bitmap || mtmd_bitmap_is_audio(decoded.bitmap)) {
-        if (decoded.bitmap) mtmd_bitmap_free(decoded.bitmap);
-        set_err(err, err_len, "the bytes are not an image llama.cpp decodes (JPEG, PNG, GIF, BMP)");
-        return -2;
-    }
-    // stb_image reads no EXIF, so the pixels come out as stored; the
-    // caller says how they are shown.
-    return embed_bitmap(e, decoded.bitmap, orientation, out, err, err_len);
-}
-
-int32_t dl_embedder_embed_rgb(dl_embedder *e, const uint8_t *rgb, uint32_t nx, uint32_t ny, int32_t orientation,
+int32_t dl_embedder_embed_rgb(dl_embedder *e, const uint8_t *rgb, uint32_t nx, uint32_t ny,
                               float *out, char *err, size_t err_len) {
     std::lock_guard<std::mutex> one(e->mu);
     if (!ready_for_images(e, err, err_len)) return -1;
-    if (nx == 0 || ny == 0) {
-        set_err(err, err_len, "an image with no pixels");
+    if (nx == 0 || ny == 0 || nx % DL_IMAGE_TOKEN_SIDE != 0 || ny % DL_IMAGE_TOKEN_SIDE != 0) {
+        set_err(err, err_len, "an image not scaled to whole tokens (dl_image_scaled)");
         return -1;
     }
-    return embed_bitmap(e, mtmd_bitmap_init(nx, ny, rgb), orientation, out, err, err_len);
+    return embed_bitmap(e, mtmd_bitmap_init(nx, ny, rgb), out, err, err_len);
+}
+
+struct dl_image {
+    std::vector<uint8_t> rgb;
+    uint32_t nx;
+    uint32_t ny;
+};
+
+void dl_image_free(dl_image *image) { delete image; }
+const uint8_t *dl_image_rgb(const dl_image *image) { return image->rgb.data(); }
+uint32_t dl_image_nx(const dl_image *image) { return image->nx; }
+uint32_t dl_image_ny(const dl_image *image) { return image->ny; }
+
+dl_image *dl_image_decode(const uint8_t *bytes, size_t len) {
+    if (len > INT_MAX) return nullptr;
+    int nx = 0, ny = 0, channels = 0;
+    uint8_t *rgb = stbi_load_from_memory(bytes, (int)len, &nx, &ny, &channels, 3);
+    if (!rgb) return nullptr;
+    auto *image = new dl_image{{rgb, rgb + (size_t)nx * ny * 3}, (uint32_t)nx, (uint32_t)ny};
+    stbi_image_free(rgb);
+    return image;
+}
+
+dl_image *dl_image_scaled(const uint8_t *rgb, uint32_t nx, uint32_t ny, int32_t image_tokens) {
+    if (nx == 0 || ny == 0 || nx > INT_MAX || ny > INT_MAX || image_tokens <= 0) return nullptr;
+    auto *image = new dl_image{};
+    int w = 0, h = 0;
+    mtmd_scale_image_to_fill(rgb, (int)nx, (int)ny, DL_IMAGE_TOKEN_SIDE,
+                             image_tokens * DL_IMAGE_TOKEN_SIDE * DL_IMAGE_TOKEN_SIDE, image->rgb, w, h);
+    image->nx = (uint32_t)w;
+    image->ny = (uint32_t)h;
+    return image;
 }
 
 }  // extern "C"

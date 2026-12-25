@@ -30,6 +30,15 @@ names! { APPLET_PROTOCOL:
     DATALIB_APPLET_SECRET_FILE,
 }
 
+/// The flag, without its `--`, the gateway of a library served read-only
+/// adds to each applet's command line. Not a variable, but named here with
+/// the rest of what the gateway and an applet both spell.
+pub const APPLET_READ_ONLY_FLAG: &str = "read-only";
+
+/// What an applet started with [`APPLET_READ_ONLY_FLAG`] adds to its ready
+/// line, after a space, to say it refuses every route but its reads.
+pub const APPLET_READY_READ_ONLY: &str = "read_only";
+
 /// The header the gateway sends an applet's secret in, the value of the
 /// file [`DATALIB_APPLET_SECRET_FILE`] names. Lower-case, as axum and the
 /// applets' hand-rolled parser present header names.
@@ -47,10 +56,11 @@ names! { LATCHKEY:
 pub const MALLOC_LARGE_CACHE: &str = "MallocLargeCache";
 
 /// The variables WhatsApp's and Signal's ingests read their backup secret
-/// from when their params name none. A step is handed them only when its
-/// params name them, as the wizard writes.
+/// from, and Beeper's its API token, when their params name none. A step
+/// is handed them only when its params name them, as the wizard writes.
 pub const WHATSAPP_BACKUP_DECRYPTION_KEY: &str = "WHATSAPP_BACKUP_DECRYPTION_KEY";
 pub const SIGNAL_BACKUP_PASSPHRASE: &str = "SIGNAL_BACKUP_PASSPHRASE";
+pub const BEEPER_API_TOKEN: &str = "BEEPER_API_TOKEN";
 
 /// Set by the desktop app on the server of a library in the protected
 /// folder, whose latchkey store a person's terminal cannot reach. Children
@@ -108,8 +118,8 @@ pub enum Child {
     Applet,
     /// latchkey itself, run by the server's sign-in wizard.
     Latchkey,
-    /// The `embed` step's driver of Modal's SDK, run on the bundled Node
-    /// (`datalib_step::modal`).
+    /// The driver of Modal's SDK that the `embed` and `embed_images` steps
+    /// run on the bundled Node (`datalib_step::modal`).
     Modal,
 }
 

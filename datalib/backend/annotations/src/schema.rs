@@ -2,7 +2,7 @@
 // table's schema, and its DDL and column list are derived from it
 // (`etl/macros/README.md` § "PortableTable").
 
-use datalib_decided_how::DecidedHow;
+use datalib_decision::Decision;
 use datalib_etl_macros::PortableTable;
 
 use crate::{AnnotationKind, Role};
@@ -59,7 +59,7 @@ pub mod annotations {
         #[col(sql = "TEXT")]
         pub target: String,
         /// What the target was called when this was said, drawn for it
-        /// once it is gone, as a link of *Home* keeps its name.
+        /// once it is gone.
         #[col(sql = "TEXT")]
         pub shown_as: Option<String>,
         #[col(sql = "TEXT")]
@@ -68,20 +68,8 @@ pub mod annotations {
         pub value: Option<i64>,
         #[col(sql = "TEXT")]
         pub text: Option<String>,
-        #[col(sql = "TEXT", enum)]
-        pub decided_how: DecidedHow,
-        #[col(sql = "TEXT")]
-        pub agent: Option<String>,
-        #[col(sql = "TEXT")]
-        pub reason: Option<String>,
-        #[col(sql = "REAL")]
-        pub confidence: Option<f64>,
-        #[col(sql = "TEXT")]
-        pub run: Option<String>,
-        #[col(sql = "TEXT")]
-        pub decided_at_utc: String,
-        #[col(sql = "TEXT")]
-        pub reviewed_at_utc: Option<String>,
+        #[col(embed = datalib_decision::decision_columns)]
+        pub decision: Decision,
         #[col(sql = "TEXT")]
         pub edited_at_utc: Option<String>,
         #[col(sql = "TEXT")]
@@ -92,9 +80,10 @@ pub mod annotations {
 pub mod once {
     use super::*;
 
-    /// What the app did once, when it first opened its store, so it never
-    /// does it again: make the label *Bookmarks*. An older build also
-    /// copied the contacts app's labels once, at the commit named.
+    /// What the app did once, so it never does it again: copy the
+    /// bookmarks store an older build kept. Older builds also made the
+    /// label *Bookmarks* once, and copied the contacts app's labels, at
+    /// the commit named.
     #[derive(Debug, Clone, PartialEq, Eq, PortableTable)]
     #[portable_table(table = "once", primary_key = "what")]
     pub struct OnceRow {

@@ -41,24 +41,27 @@
                                                   contacts a person made, the handles
                                                   linked to them and the photo they put
                                                   on one; written only by the
-                                                  `datalib_contacts` applet
+                                                  `datalib_contacts` applet, read by
+                                                  the index's step where the config
+                                                  says `resolve_names = "contact"`
 <data_root>/datalib_curated/datalib_annotations/annotations.doltlite_db
                                                   the labels a person made and what a
                                                   person or an agent said about things:
-                                                  filings, stars, picks, comments; written
-                                                  only by the `datalib_annotations`
-                                                  applet, read by the contacts applet
-                                                  and the grid applet
-<data_root>/datalib_curated/datalib_problem_mutes/mutes.doltlite_db
-                                                  the problem rows a person muted; written
-                                                  only by the `unified_grid_and_search_index`
-                                                  applet, read by `datalib-http`, which
-                                                  leaves them out of the Manage counts
+                                                  filings (a muted problem is one), stars,
+                                                  picks, comments; written only by the
+                                                  `datalib_annotations` applet, read by
+                                                  the contacts applet and the grid applet
+<data_root>/datalib_curated/datalib_problem_mutes/
+                                                  only in a library release 0.63 or before
+                                                  opened: the problems muted there, which
+                                                  nothing reads any more; safe to delete
 <data_root>/datalib_curated/datalib_home/home.doltlite_db
-                                                  the folders a person made under Home in
-                                                  the Library tree and the links in them;
-                                                  written and read only by the
-                                                  `unified_grid_and_search_index` applet
+                                                  only in a library release 0.63 or before
+                                                  opened: bookmarks as folders and links.
+                                                  The `datalib_annotations` applet reads it
+                                                  once and keeps them as labels and filings;
+                                                  nothing reads it after; safe to delete
+                                                  once the app has opened the library
 <data_root>/system/disk_stats.sqlite              bytes on disk, and free space on
                                                   the disk, over time (plain SQLite;
                                                   any sqlite3 opens it)
@@ -70,7 +73,7 @@
 <data_root>/system/map_tiles.json                 whether the places map may fetch
                                                   OpenStreetMap's tiles, and how many bytes
                                                   of them to keep: `{"on": bool,
-                                                  "limit_bytes": n | null}`, on and no
+                                                  "limit_bytes": n | null}`, off and no
                                                   limit when absent (`http/src/map_tiles/`)
 <data_root>/system/open_street_map_cache.sqlite   the OpenStreetMap tiles the places map
                                                   drew, each with the validators,
@@ -116,7 +119,9 @@
                                                   Only the desktop shell writes these
 <data_root>/system/ui-state/<name>.json            JSON the UI keeps in the library: the
                                                   browser's tabs and widths
-                                                  (`browser`); opaque to the server
+                                                  (`browser`), the order a kind of node's
+                                                  views are in (`view-order`); opaque to
+                                                  the server
                                                   (`http/src/ui_state.rs`)
 <data_root>/system/bin/                           the library's own programs: a step's or
                                                   applet's bare `command` is looked up here
@@ -149,15 +154,6 @@ every owner does, refusing a store a newer `major.minor` of Datalib
 wrote (`datalib_store_meta::guard`; the app server then boots only to
 show the screen that says so, and `datalib-pipeline` refuses the root).
 
-`datalib_curated/` holds what a person curates by hand, one directory
-per app, so each can be managed or deleted on its own. Nothing can
-rebuild it: no reset or source deletion touches it, and its store
-refuses a schema it cannot reach rather than rebuilding
-(`doltlite_raw::open_curated`). No group or step may claim the name
-(`datalib_config::CURATED_DIR`). An app built outside Datalib may
-keep a directory of its own here too, so a store found here need not be
-ours.
-
 One writer per file ([`etl/README.md`](../../datalib/backend/etl/README.md)
 § "Connection pools" has the rule and why):
 
@@ -189,6 +185,27 @@ the measurement.
 
 Who writes which line of it, how to add one, and how to read it is
 [`logging.md`](logging.md).
+
+## The curated stores
+
+`datalib_curated/` holds what a person curates by hand, one directory
+per app, so each can be managed or deleted on its own. Nothing can
+rebuild it, so every store in it keeps three rules:
+
+- **Every write is a commit** (`doltlite_raw::commit_run`, on
+  `datalib_writer`, sealed onto `main`), so the store's commit log is an
+  audit trail of what the person did.
+- **Nothing resets it.** No reset, purge, re-download or source deletion
+  touches `datalib_curated/`. A shape change is a rung on the store's
+  `LADDER`, never a rebuild: `doltlite_raw::open_curated` refuses a
+  shape it cannot reach.
+- **An upgrade brings it forward.** The stores each release left are
+  kept, frozen, and every build must open them
+  ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)).
+
+No group or step may claim the name (`datalib_config::CURATED_DIR`). An
+app built outside Datalib may keep a directory of its own here too, so
+a store found here need not be ours.
 
 ## The two stores `datalib-http` owns
 

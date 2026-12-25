@@ -6,7 +6,7 @@
 
 use datalib_etl_render::blocks::{self, typed};
 use datalib_etl_render::message::MessageHeader;
-use datalib_etl_render::section::{msg_class, Section};
+use datalib_etl_render::section::{fold, msg_class, Section};
 
 use datalib_handle::Handle;
 use datalib_id::Identity;
@@ -177,9 +177,8 @@ fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// One thread, collapsed, its quote first: an opener and a closer around
-/// one keyed section per message, so each message is its own anchor and
-/// node.
+/// One thread, collapsed, its quote first: a section per message, so each
+/// message is its own anchor and node.
 pub fn sections(t: &Thread) -> Vec<Section> {
     let n = t.messages.len();
     let mut summary = format!("💬 {n} comment{}", if n == 1 { "" } else { "s" });
@@ -192,9 +191,8 @@ pub fn sections(t: &Thread) -> Vec<Section> {
         let ellipsis = if cut.len() < q.len() { "…" } else { "" };
         summary.push_str(&format!(" on “{cut}{ellipsis}”"));
     }
-    let quote = t.quote.as_deref().map(|q| blocks::Block::Quote(typed(q)));
-    let open = Section::fold_open("comment-thread", &summary).then(Vec::from_iter(quote));
-    let mut out = vec![open];
+    let mut quote = t.quote.as_deref().map(|q| blocks::Block::Quote(typed(q)));
+    let mut out = Vec::with_capacity(n);
     for m in &t.messages {
         let created = m.created.as_deref();
         let header = MessageHeader {
@@ -205,13 +203,16 @@ pub fn sections(t: &Thread) -> Vec<Section> {
             source_url: None,
             ..Default::default()
         };
-        let mut says = vec![header.block()];
+        // The thread's node is its first comment, so the quote it was
+        // made on is the first comment's body, above its header.
+        let mut says = Vec::from_iter(quote.take());
+        says.push(header.block());
         says.extend(typed(&m.text));
         says.extend(m.note.map(blocks::note));
         let class = msg_class(Provider::GoogleDrive, &[]);
         out.push(Section::in_box(&m.id.uuid, class, says));
     }
-    out.push(Section::fold_close());
+    fold("comment-thread", &summary, &mut out);
     out
 }
 
@@ -283,9 +284,13 @@ mod tests {
         assert!(
             md.starts_with(
                 "<details class=\"comment-thread\">\n<summary>💬 4 comments · resolved on \
-                 “warp &amp; impulse”</summary>\n\n> warp &amp; impulse\n\n<div id=\"m-"
+                 “warp &amp; impulse”</summary>\n\n<div id=\"m-"
             ),
             "{md}"
+        );
+        assert!(
+            md.contains("\n\n> warp &amp; impulse\n\n## [Geordi La Forge]"),
+            "the quote is the first comment's, above its header: {md}"
         );
         assert!(
             md.contains(

@@ -176,6 +176,20 @@ sh_binary(
     srcs = ["release_steps_docker.sh"],
 )
 
+# Every test runs under this (`.bazelrc`'s `test --run_under`), with
+# TMPDIR set to its TEST_TMPDIR.
+sh_binary(
+    name = "test_tmpdir",
+    srcs = ["test_tmpdir.sh"],
+    visibility = ["//visibility:public"],
+)
+
+sh_test(
+    name = "test_tmpdir_test",
+    size = "small",
+    srcs = ["test_tmpdir_test.sh"],
+)
+
 # --- Hermetic Python lint -------------------------------------------
 #
 # ruff, from the hash-pinned `//:requirements.txt` via `pip.parse`, NOT
@@ -387,4 +401,12 @@ py_test(
         "//datalib/tauri:deny.toml",
     ],
     main = "check_license_lists.py",
+)
+
+# The shape of the source-support audit (docs/dev/audits/source_support/).
+py_test(
+    name = "source_support_test",
+    size = "small",
+    srcs = ["source_support_test.py"],
+    data = ["//docs/dev/audits/source_support:source_support.json"],
 )

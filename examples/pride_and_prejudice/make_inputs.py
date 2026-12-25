@@ -4,7 +4,8 @@ shapes a real export or app leaves: her letters as a Google Takeout
 `.ics`, her texts with Jane as a Messages `chat.db`, her photographs as a
 Photos library, her family's WhatsApp as the spec `whatsapp-make-fixture`
 encrypts, her walks as the spec `datalib-step synthesize garmin`
-answers, and a Markdown note on how every picture in them was made. `build_library.py` runs `write_all`; the source each lands in
+answers, her places on Google Maps as a Google Takeout folder, and a
+Markdown note on how every picture in them was made. `build_library.py` runs `write_all`; the source each lands in
 is named in README.md.
 
     make_inputs.py <out_dir>
@@ -13,12 +14,14 @@ is named in README.md.
 from __future__ import annotations
 
 import base64
+import csv
 import email.utils
 import hashlib
 import json
 import re
 import sys
 import textwrap
+import tomllib
 import uuid
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
@@ -32,7 +35,7 @@ import make_apple_messages_db
 import make_apple_photos_library
 from pictures import MODEL, plan, portrait_id, read_drawn, read_made
 from scenes import write_novel
-from story import Beat, Person, Story, load
+from story import Beat, Image, Person, Place, Story, load
 
 UNIX = datetime(1970, 1, 1, tzinfo=UTC)
 APPLE = datetime(2001, 1, 1, tzinfo=UTC)
@@ -313,6 +316,24 @@ def write_chat_db(story: Story, out: Path) -> None:
 # ── Photographs: a Photos library ───────────────────────────────────
 
 
+FACES = Path(__file__).parent / "images" / "faces.toml"
+
+
+def face_in(b: Beat, img: Image, pid: str) -> tuple[float, float, float]:
+    """Where `pid`'s face is in a photograph (`images/faces.toml`). A
+    placeholder has no one in it, so any place does."""
+    if not img.drawn.exists():
+        return 0.5, 0.5, 0.1
+    measured = tomllib.loads(FACES.read_text()).get(img.id, {})
+    if measured.get("drawn") != read_drawn()[img.id] or pid not in measured:
+        raise SystemExit(
+            f"{b.where}: images/faces.toml does not say where `{pid}`'s face is in "
+            f"{img.id}.jpg as it was drawn on {read_drawn()[img.id]}"
+        )
+    x, y, size = measured[pid]
+    return x, y, size
+
+
 def write_photos(story: Story, bundle: Path) -> None:
     beats = story.of_kind("photo")
     people = sorted({pid for b in beats for pid in b.get("people", [])})
@@ -341,15 +362,16 @@ def write_photos(story: Story, bundle: Path) -> None:
         if b.get("caption"):
             captions.append((200 + pk, pk, textwrap.dedent(b.get("caption")).strip()))
         for i, pid in enumerate(b.get("people", [])):
-            n = len(b.get("people"))
+            x, y, size = face_in(b, img, pid)
             faces.append(
                 (
                     1000 + pk * 10 + i,
                     pk,
                     person_pk[pid],
-                    (i + 1) / (n + 1),
-                    0.35,
-                    0.12,
+                    x,
+                    # Photos measures from the bottom.
+                    1 - y,
+                    size,
                     made_uuid("face", img.id, pid),
                 )
             )
@@ -706,6 +728,85 @@ def garmin_items(walks: list[Beat], days: list[Beat], activities: list[dict]) ->
     }
 
 
+# ── Google Maps: a Google Takeout folder ────────────────────────────
+
+
+def maps_cid(place: Place) -> int:
+    """Google's number for a place, the same in every link to it."""
+    return int(made_uuid("maps", place.id).replace("-", "")[:15], 16)
+
+
+def maps_place_url(place: Place, name: str = "") -> str:
+    at = f"{name.replace(' ', '+')}/data=!4m2!3m1!1s0x0:{maps_cid(place):#x}"
+    return f"https://www.google.com/maps/place/{at}"
+
+
+def maps_feature(b: Beat, place: Place, url: str, **more) -> dict:
+    return {
+        "geometry": {"coordinates": [place.lon, place.lat], "type": "Point"},
+        "properties": {
+            "date": b.at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "google_maps_url": url,
+            "location": {
+                "address": place.name,
+                "country_code": "GB",
+                "name": place.name.split(",")[0],
+            },
+            **more,
+        },
+        "type": "Feature",
+    }
+
+
+def maps_answer(question: str, answer: int | str) -> dict:
+    key = "rating" if isinstance(answer, int) else "text_answer"
+    return {"question": question, key: answer}
+
+
+def write_google_maps(story: Story, out: Path) -> None:
+    """`<out>/Maps (your places)/` and `<out>/Saved/`, as Takeout leaves
+    them: a list's CSV names its places and nothing of where they are."""
+
+    def collection(features: list[dict]) -> str:
+        return json.dumps(
+            {"features": features, "type": "FeatureCollection"},
+            indent=2,
+            ensure_ascii=False,
+        )
+
+    reviews, starred = [], []
+    for b in story.of_kind("review"):
+        place = story.places[b.need("place")]
+        more = {
+            "five_star_rating_published": b.need("stars"),
+            "review_text_published": " ".join(b.need("text").split()),
+        }
+        if b.get("answers"):
+            more["questions"] = [maps_answer(q, a) for q, a in b.get("answers")]
+        reviews.append(maps_feature(b, place, maps_place_url(place), **more))
+    for b in story.of_kind("starred"):
+        place = story.places[b.need("place")]
+        url = f"http://maps.google.com/?cid={maps_cid(place)}"
+        starred.append(maps_feature(b, place, url))
+
+    maps, saved = out / "Maps (your places)", out / "Saved"
+    maps.mkdir(parents=True)
+    saved.mkdir()
+    (maps / "Reviews.json").write_text(collection(reviews))
+    (maps / "Saved Places.json").write_text(collection(starred))
+    for places in story.place_lists:
+        with (saved / f"{places.name}.csv").open("w", newline="") as f:
+            lines = csv.writer(f)
+            if places.about:
+                lines.writerows([[places.about], []])
+            lines.writerow(["Title", "Note", "URL", "Tags", "Comment"])
+            for place_id, note in places.places:
+                place = story.places[place_id]
+                name = place.name.split(",")[0]
+                url = maps_place_url(place, name)
+                lines.writerow([name, note or "", url, "", ""])
+
+
 def write_all(story: Story, out: Path) -> dict[str, Path]:
     """Every source's files under `out`, by the source they are for."""
     paths = {
@@ -717,6 +818,7 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
         "whatsapp": out / "whatsapp.json",
         "walks": out / "garmin.json",
         "drive": out / "drive" / "drive.json",
+        "places": out / "places" / "Takeout",
         "pictures": out / "pictures" / NOTE_TITLE,
         "novel": out / "novel" / "Pride and Prejudice",
     }
@@ -740,6 +842,7 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
         (paths["drive"].parent / name).write_bytes(
             story.images[image_id].file.read_bytes()
         )
+    write_google_maps(story, paths["places"])
     write_pictures_note(story, paths["pictures"])
     write_novel(story, paths["novel"])
     return paths

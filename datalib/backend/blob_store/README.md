@@ -61,8 +61,8 @@ that shape is written down. The download side writes through it
   that seal changed, and in the `--prepare` pass that brings a store to a
   new build, from all of them (`sync_refs`). No source lists its own. A
   key whose bytes are replaced under the same ref takes the new hash.
-  The pass over all of them also drops each key no row of its edge names
-  any more, as when a migration renamed the ref, so an old name stops
+  Both also drop each key no row of its edge names any more, as when a
+  record is deleted or a migration renamed the ref, so an old name stops
   answering the bytes it held; a key of an edge table the store does
   not have is left alone.
   Bytes leave the table only when their download says nothing needs

@@ -280,9 +280,7 @@ describe("a place chip", () => {
     ]);
     await runChipAction("search", FARPOINT, h);
     expect(search.mock.calls).toEqual([[chipDragQuery(FARPOINT.ref), "narrow"]]);
-    expect(chipDragQuery(FARPOINT.ref)).toMatch(
-      /^bbox:130\.79\d*,-12\.50\d*,130\.80\d*,-12\.49\d*$/,
-    );
+    expect(chipDragQuery(FARPOINT.ref)).toBe("near:-12.5,130.8,1km");
     await runChipAction("copy-id", FARPOINT, host());
     expect(vi.mocked(copyToClipboard)).toHaveBeenCalledWith("-12.5, 130.8");
     await runChipAction("copy-name", FARPOINT, host());
@@ -330,7 +328,7 @@ describe("runChipAction", () => {
       [documentSource(LOG_PAGE)],
       [documentSource(LOG_PAGE, MESSAGE)],
       [nodeSource({ node: `datalib:node/${BRIDGE_ID}`, name: "#bridge" })],
-      [nodeSource({ node: `datalib:node/${ROSTER_ID}`, name: "Shift Roster", doc: ROSTER_ID })],
+      [documentSource(ROSTER_ID)],
     ]);
   });
 
@@ -390,7 +388,7 @@ describe("runChipAction", () => {
     expect(h.openCard.mock.calls).toEqual([
       [personSource("email:riker@enterprise.org", { seenIn: null })],
     ]);
-    expect(justOpened.value).toEqual({ subject: "email:riker@enterprise.org" });
+    expect(justOpened.value).toEqual({ subject: "email:riker@enterprise.org", adding: true });
     await runChipAction("open", SLACK, host());
     expect(justOpened.value).toBeNull();
   });
@@ -403,6 +401,7 @@ function manageRow(over: Partial<ManageRow> & { id: string; kind: ManageRow["kin
     type: { id: "slack", label: "Slack" },
     group: over.kind === "step" ? over.id.split("/")[0] : null,
     function: over.kind === "step" ? over.id.split("/")[1] : null,
+    problems: [],
     actions: [
       { id: "browse", label: "Browse", enabled: true, hint: "", disabled_reason: null },
       { id: "sync", label: "Sync now", enabled: true, hint: "", disabled_reason: null },
