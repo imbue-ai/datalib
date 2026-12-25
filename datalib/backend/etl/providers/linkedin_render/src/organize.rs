@@ -17,8 +17,7 @@ use datalib_schema::providers::Provider;
 use serde_json::Value;
 
 use crate::raw::{
-    self, field, parse_date_ms, COMMENTS, CONNECTIONS, EMAILS, MESSAGES, NOT_SHOWN, SHARES,
-    SKILLS,
+    self, field, parse_date_ms, COMMENTS, CONNECTIONS, EMAILS, MESSAGES, NOT_SHOWN, SHARES, SKILLS,
 };
 use crate::render::{self, RENDER_VERSION, SOURCE_LABEL};
 use crate::{connections, ids, posts, skills};

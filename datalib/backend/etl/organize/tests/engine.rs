@@ -843,9 +843,7 @@ async fn what_cannot_be_drawn_is_a_problem_before_anyone_opens_it() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_problem_found_twice_says_it_was() {
     let world = started().await;
-    world
-        .go(&[&sent("m2", "c1", "u2", "{\"torn\":2}")])
-        .await;
+    world.go(&[&sent("m2", "c1", "u2", "{\"torn\":2}")]).await;
     let problems = world.problems().await;
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0][..2], ["messages:m2", "uncovered_type"]);

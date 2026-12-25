@@ -52,7 +52,9 @@ pub static NOT_SHOWN: LazyLock<Vec<Table>> = LazyLock::new(|| {
 });
 
 pub fn shown() -> impl Iterator<Item = &'static Table> {
-    MESSAGES.iter().chain([&EMAILS, &CONNECTIONS, &SHARES, &COMMENTS, &SKILLS])
+    MESSAGES
+        .iter()
+        .chain([&EMAILS, &CONNECTIONS, &SHARES, &COMMENTS, &SKILLS])
 }
 
 /// A column of a CSV row, trimmed; none where it is blank.
