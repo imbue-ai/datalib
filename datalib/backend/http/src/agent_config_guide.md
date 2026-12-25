@@ -159,9 +159,14 @@ on the rest of it, and your PUT will not be accepted until you fix the
 entries it names. (A `warning` drops nothing and does not block a PUT.)
 
 `app_ready` on `GET /api/config` is the separate question of whether the
-app can serve anything at all: false when the file is not a config,
-when it declares no `unified_grid_and_search_index` applet, or when the data root was
-written by a newer Datalib. The UI blocks on it.
+app can open at all: false when the file is not a config, or when the
+data root was written by a newer Datalib. The UI blocks on it.
+
+`has_index` there says whether the config runs the
+`unified_grid_and_search_index` applet, which serves the Library tree,
+search and documents. A config without it (sources added with
+`--ingest-only`, say) still opens: the app shows the sources, their
+syncs, the logs and the config, and says that the rest is missing.
 
 The config is always TOML in the shape above — the server reads and
 writes no other. A config in the oldest retired shape (steps with a

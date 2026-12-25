@@ -793,6 +793,38 @@ command = \"datalib-step run ingest media\"
     assert_eq!(rows["photos/ingest"]["actions"][0], photos["actions"][0]);
 }
 
+/// Browse opens the grid, which the index applet serves: a config that
+/// does not run it, or whose entry for it the loader drops, says so on the
+/// row rather than opening a card that can only fail.
+#[tokio::test]
+async fn nothing_can_be_browsed_without_the_index_applet() {
+    let at = CONFIG.find("[[applets]]").unwrap();
+    let absent = CONFIG[..at].to_string();
+    let dropped = format!("{CONFIG}titel = \"nope\"\n");
+    for config in [absent, dropped] {
+        let tmp = tempfile::tempdir().unwrap();
+        write_root(tmp.path(), &config, None).await;
+        let got = get_rows(tmp.path()).await;
+        let rows = by_key(&got);
+        for key in [
+            "group:slack",
+            "slack/ingest",
+            "group:unified_grid_and_search_index",
+        ] {
+            let actions = &rows[key]["actions"];
+            assert_eq!(actions[0]["id"], "browse", "{key}");
+            assert_eq!(actions[0]["enabled"], false, "{key}\n{config}");
+            let why = actions[0]["disabled_reason"].as_str().unwrap();
+            assert!(
+                why.contains("runs no unified_grid_and_search_index applet"),
+                "{why}"
+            );
+        }
+        assert_eq!(rows["group:slack"]["actions"][1]["id"], "sync");
+        assert_eq!(rows["group:slack"]["actions"][1]["enabled"], true);
+    }
+}
+
 /// A download step's row names its raw store once the file exists —
 /// what Browse opens in the desktop app — and no other row names one.
 #[tokio::test]

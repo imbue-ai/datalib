@@ -197,7 +197,9 @@ and `--id` gives the group an id of its own, for a second account.
 `--ingest-only` adds the group and its `ingest` step alone: no render
 step, and no grid and search index when the config has none, so nothing
 renders or indexes the source and it is read from its raw store
-(`datalib-step help <type>` ends with its tables). It
+(`datalib-step help <type>` ends with its tables). The app opens on a
+config with no index and shows its sources, their syncs and the logs,
+without the Library tree, search or documents. It
 refuses an id the config already has, and a result `datalib-pipeline
 check` would refuse, writing nothing; the previous file is kept as
 `config.toml.<UTC time>.bak`, one per append. Its page says how to do the same by hand.

@@ -192,32 +192,63 @@ test("a file that is not a config blocks the app, and unblocks it live", async (
   ).toBeVisible();
 });
 
-test("a config with no unified_grid_and_search_index applet blocks too", async ({
+test("a config with no index applet still shows its sources and their syncs", async ({
   page,
   request,
 }) => {
   await page.goto("/data_sources");
   await expectSyncEverything(page);
   await expect(toolbar(page)).toBeVisible();
+  await expect(page.getByTestId("sidebar-toggle")).toBeVisible();
 
-  // Valid TOML, a valid config, and useless: every view in the app is
-  // served by the applet this drops. `PUT /api/config` would accept
-  // this text, which is why the check cannot live at that door.
+  // What `datalib-step examples <type> --append --ingest-only` leaves: a
+  // config nothing is wrong with, which runs no index.
   const withoutApplet = original.replace(/\n\[\[applets\]\][\s\S]*$/, "\n");
   expect(withoutApplet).not.toContain("[[applets]]");
   writeConfig(withoutApplet);
 
-  await expect(gate(page)).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "This config declares no Grid and Search Index" }),
-  ).toBeVisible();
+  // Live: what the applet serves goes, and says why, and the rest stays.
+  const strip = page.getByTestId("no-index-strip");
+  await expect(strip).toBeVisible();
+  await expect(gate(page)).toHaveCount(0);
   await expect(toolbar(page)).toHaveCount(0);
+  await expect(page.getByTestId("sidebar-toggle")).toHaveCount(0);
 
-  // No diagnostics at all: nothing in the file is wrong. What is wrong
-  // is what the file does not say, which is why `app_ready` is its own
-  // answer rather than something derivable from the diagnostics list.
   const cfg = await (await request.get("/api/config")).json();
   expect(cfg.parsed_ok).toBe(true);
   expect(cfg.diagnostics).toEqual([]);
-  expect(cfg.app_ready).toBe(false);
+  expect(cfg.app_ready).toBe(true);
+  expect(cfg.has_index).toBe(false);
+
+  // Opened on such a config, the app asks the missing applet for nothing,
+  // so no error is raised over what the config simply does not have. The
+  // search box is up before the config is read, and may ask for its keys.
+  const asked: string[] = [];
+  page.on("request", (r) => {
+    const { pathname } = new URL(r.url());
+    if (!pathname.startsWith("/applet/unified_grid_and_search_index/")) return;
+    if (!pathname.endsWith("/search/keys")) asked.push(pathname);
+  });
+  await page.goto("/dashboardView():");
+  await expect(strip).toBeVisible();
+  await expect(page.locator(".dashboard-head")).toBeVisible();
+  await expect(page.locator('section[aria-label="Sources"] .grid-row').first()).toBeVisible();
+  await expect(page.locator('section[aria-label="Latest activity"]')).toHaveCount(0);
+
+  // The strip's way to how each sync went: the sources, each with its
+  // status and its Sync, and a Browse that says why it is off.
+  await strip.getByRole("button", { name: "Sources" }).click();
+  await expectSyncEverything(page);
+  const row = page.locator('.tg-grid .slick-row[data-key^="group:"]').first();
+  await expect(row.locator('[col-id="status"] .tg-status')).toBeVisible();
+  await strip.getByRole("button", { name: "Log" }).click();
+  await expect(cardOf(page, "logView(")).toHaveCount(1);
+  expect(asked).toEqual([]);
+  await expect(page.locator(".datalib-toast")).toHaveCount(0);
+
+  // And back, with no reload, once the config runs it again.
+  writeConfig(original);
+  await expect(strip).toHaveCount(0);
+  await expect(toolbar(page)).toBeVisible();
+  await expect(page.getByTestId("sidebar-toggle")).toBeVisible();
 });
