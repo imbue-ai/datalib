@@ -372,19 +372,19 @@ with nothing filed keeps all its vectors.
 **A cache in another shape is emptied; one a newer line wrote is
 refused.** Opening the cache as its writer (`InferenceCache::open`)
 drops every table when the tables `_datalib_meta` records are not this
-build's, and makes them again. Four older shapes it moves instead, one
-after the other, each in one transaction, keeping every vector; a reader
-refuses any of them until then:
+build's, and makes them again. When only the chunk and image tables
+moved it drops those alone: each `embed` cuts its documents again and
+each `embed_images` reads its pictures again, and both find their vectors
+cached. Two older shapes of the vectors it moves instead, one after the
+other, each in one transaction, keeping every vector; a reader refuses
+either until then:
 
 1. Vectors in the `vectors` table, before the vectors file (`cache::convert`).
-2. One vectors file for every model, and chunks naming none: all are
-   named for EmbeddingGemma 300M (`cache::key_by_model`).
-3. No `search_images` table (`cache::add_images`).
-4. Chunks filed by document, not by node: remade empty, so each `embed`
-   cuts again and finds every vector cached (`cache::cut_by_node`).
+2. One vectors file for every model, which is named for EmbeddingGemma
+   300M (`cache::key_by_model`).
 
 The open then rewrites the file in 16 KB pages (`cache::PAGE_SIZE`). The
-`unified_grid_and_search_index` step's `--prepare` does the first two
+`unified_grid_and_search_index` step's `--prepare` does both
 and the pages (`cache::rewrite`), and says so on its progress line.
 
 A cache whose `datalib_version` is a
