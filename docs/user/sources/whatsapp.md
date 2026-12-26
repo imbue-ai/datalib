@@ -87,14 +87,11 @@ The options that choose what is kept:
   Whatever history the phone holds is copied, however old. Cause:
   Datalib's implementation (the mirror has no date filter). Nothing
   changes it.
-- **Only the plain text of a message is shown.** The document shows
-  `message.text_data` alone. A media caption kept in
-  `message_media.media_caption`, and the link preview kept in
-  `message_text`, are copied into the store but not rendered. Where a
-  backup keeps a message's body only in those tables, the message
-  shows with no text. Cause: Datalib's implementation (an accidental
-  limitation of the render). Nothing changes it; the raw store holds
-  the full rows.
+- **A link's preview is not shown.** The document shows a message's own
+  text, or the caption of its photo, video or file. The preview kept in
+  `message_text` is copied into the store but not rendered. Cause:
+  Datalib's implementation (an accidental limitation of the render).
+  Nothing changes it; the raw store holds the full rows.
 - **A reply is not linked to the message it quotes.** The quoted message
   is copied into the store but not drawn. Cause: Datalib's
   implementation (the render sets no reply). Nothing changes it.
