@@ -24,7 +24,7 @@ use datalib_dirtree_diff::store::{self as scratch, Commit};
 /// newer, of the token each listed message was last named under (Gmail's
 /// is account-wide, so any new mail restamps every row a re-list names),
 /// of the files or scans a file-backed ingest has already been through,
-/// and of the raw commit each document was rendered from. A store's
+/// and of the raw commit a store was rendered from. A store's
 /// `problems` are compared on their own ([`keys_moved`], [`table_drift`]).
 pub const NON_CONTENT_TABLES: &[&str] = &[
     "_datalib_meta",

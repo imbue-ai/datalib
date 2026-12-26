@@ -1,14 +1,13 @@
 //! The unified grid index: one table stacked from every source's render
 //! store.
 //!
-//! Two entry points, which are the same write path from two sides.
-//! [`apply_one`] writes one rendered document; [`build_grid_index`] stacks
-//! every source's store into the unified grid and search index, which is
-//! the `unified_grid_and_search_index` DAG step's whole job.
+//! [`build_grid_index_for`] is the `unified_grid_and_search_index` step's
+//! whole job: it copies the nodes each store's change list names. Tests
+//! fill an index with [`apply_page`], through the same writer.
 //!
-//! A re-render replaces a document's rows rather than accumulating them,
-//! writing only those that differ, and the search terms of what it wrote
-//! in the same transaction (`search_terms`). The index is a plain SQLite
+//! A write replaces a node's rows, touching only those that differ, and
+//! writes the search terms of what changed in the same transaction
+//! (`search_terms`). The index is a plain SQLite
 //! file in WAL mode, not a doltlite store: nothing reads its history, and
 //! a reader's transaction already reads one state of it. Each transaction
 //! that changes what a reader sees raises its generation
@@ -1395,7 +1394,7 @@ async fn bump_generation(conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>) ->
 
 /// Write the terms of what `write_lock` changed outside a pass — with
 /// [`apply_one`] and [`delete_documents`] outside a transaction, as tests
-/// and dev tools do — and raise the generation, so readers see it moved.
+/// do — and raise the generation, so readers see it moved.
 pub async fn seal(write_lock: &WriteLock) -> Result<i64> {
     let mut guard = write_lock.acquire().await?;
     let conn = guard.conn();
@@ -1572,7 +1571,7 @@ pub fn account_people(
 }
 
 /// Write documents in the index, each in place of all it held under its
-/// uuid: what tests and dev tools fill an index with. A sync's load goes
+/// uuid: what tests fill an index with. A sync's load goes
 /// node by node ([`load_source`]).
 pub async fn apply_page<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
@@ -1614,8 +1613,8 @@ pub async fn delete_documents(write_lock: &WriteLock, uuids: &[String]) -> Resul
 }
 
 /// Every source under the data root with a render store: the directory
-/// name is the source's id. This is the dev tools' answer to "which
-/// sources"; the step's answer is the graph, see [`build_grid_index_for`].
+/// name is the source's id. This is the answer of a command given a root and
+/// no config; the step's answer is the graph, see [`build_grid_index_for`].
 pub fn discover_sources(out_dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(entries) = fs::read_dir(out_dir) {

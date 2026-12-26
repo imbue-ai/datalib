@@ -327,7 +327,7 @@ pub fn stamp_of(id: &str) -> Option<i64> {
 /// vCard `UID` is free text; a contact with none is keyed by an href
 /// fragment, where the `#` is the part that says *which* card, so
 /// dropping or refusing it would collapse every nameless card in a
-/// file onto one id. [`split_composite_key`] reverses this exactly.
+/// file onto one id.
 pub fn composite_key(parts: &[&str]) -> String {
     parts
         .iter()
@@ -344,41 +344,6 @@ pub fn composite_key(parts: &[&str]) -> String {
         })
         .collect::<Vec<_>>()
         .join("#")
-}
-
-/// The parts a [`composite_key`] was built from. For a string that is
-/// not one of our keys this is still well defined — it splits on the
-/// unescaped `#`s and decodes the two escapes — which is what makes it
-/// safe on an `upstream_id` read back out of a store.
-pub fn split_composite_key(key: &str) -> Vec<String> {
-    // One left-to-right pass, not two `replace`s: replacing `%23` first
-    // and `%25` second lets the first pass manufacture an escape for
-    // the second to read, and the part comes back wrong.
-    key.split('#')
-        .map(|p| {
-            let mut out = String::with_capacity(p.len());
-            let mut rest = p;
-            while let Some(i) = rest.find('%') {
-                out.push_str(&rest[..i]);
-                match rest.get(i..i + 3) {
-                    Some("%23") => {
-                        out.push('#');
-                        rest = &rest[i + 3..];
-                    }
-                    Some("%25") => {
-                        out.push('%');
-                        rest = &rest[i + 3..];
-                    }
-                    _ => {
-                        out.push('%');
-                        rest = &rest[i + 1..];
-                    }
-                }
-            }
-            out.push_str(rest);
-            out
-        })
-        .collect()
 }
 
 pub fn entity_id_str(
@@ -790,11 +755,6 @@ mod tests {
         let mut seen: std::collections::HashMap<String, &[&str]> = std::collections::HashMap::new();
         for parts in lists {
             let key = composite_key(parts);
-            assert_eq!(
-                split_composite_key(&key),
-                parts.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
-                "{parts:?} did not survive {key:?}"
-            );
             if let Some(prev) = seen.insert(key.clone(), parts) {
                 panic!("{parts:?} and {prev:?} both produce {key:?}");
             }

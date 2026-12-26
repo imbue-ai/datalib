@@ -784,9 +784,8 @@ def landing(
 # The list a search opens on asks for this many rows (`PAGE` in
 # ui/src/cards/SearchList.ce.vue).
 APP_PAGE = 50
-# ui/src/grid/query.ts's `WORD` and `FILTER`, ui/src/cards/search.ts's `SOURCE`.
+# ui/src/grid/query.ts's `WORD`, ui/src/cards/search.ts's `SOURCE`.
 QUERY_WORD = re.compile(r'-?[A-Za-z_][\w.]*:"(?:[^"\\]|\\.)*"?|"(?:[^"\\]|\\.)*"?|\S+')
-FILTER_WORD = re.compile(r"^-?[A-Za-z_][\w.]*:")
 SOURCE_WORD = re.compile(r"^(source|source_id):")
 
 

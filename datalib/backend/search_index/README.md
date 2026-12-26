@@ -36,7 +36,7 @@ holds rows it no longer does:
 
 1. `source_cursors`, in the nodes' part (`Part::Grid`): the render store
    commit and tree the nodes are in line with. The grid's writer
-   (`build_grid_index` in `etl/render/src/grid_index.rs`) reads each
+   (`build_grid_index_for` in `etl/render/src/grid_index.rs`) reads each
    store's change list from that commit to HEAD
    (`IndexedMarkdownStore::changes_since`) and copies the nodes it names,
    and nothing else of their documents, a page at a time (`NODES_AT_ONCE`). After a

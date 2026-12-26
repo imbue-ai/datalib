@@ -241,9 +241,7 @@ impl DatalibNodeBuilder {
         self
     }
 
-    /// The kind a node's row is written with when the index rebuilds it
-    /// from the label its `nodes` row stored, which a [`crate::kinds::Kind`]
-    /// gave it when its source rendered.
+    /// A kind given by its label, as a test's made-up node has.
     pub fn stored_kind(mut self, label: impl Into<String>) -> Self {
         self.kind = label.into();
         self
