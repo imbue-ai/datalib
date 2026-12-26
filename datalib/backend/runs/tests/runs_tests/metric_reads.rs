@@ -144,3 +144,34 @@ async fn manages_metric_reads_cost_the_same_beside_many_samples_of_others() {
         .collect();
     assert!(grew.is_empty(), "{grew:#?}");
 }
+
+/// Guards the Manage refresh that read what every SQL statement of every
+/// step had cost, 20,000 rows on one library, to draw the other 900.
+#[tokio::test]
+async fn a_snapshot_leaves_out_what_the_steps_sql_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let stamp = "2026-09-01T00:00:00.000000+00:00";
+    let keep = Retention {
+        max_age_days: 36500,
+        ..Retention::default()
+    };
+    {
+        let w = crate::request::Request::dated(dir.path(), "r-1", stamp, keep);
+        for name in datalib_metrics::REPORTED_AT_END.iter().chain([&MEASURED]) {
+            w.metric(InvocationMetricRow {
+                step: "slack/render_markdown".into(),
+                name: name.to_string(),
+                value: 1,
+                updated_at_utc: stamp.into(),
+                ..Default::default()
+            });
+        }
+    }
+    let kept = datalib_runs::latest_metrics(dir.path()).await.unwrap();
+    assert_eq!(kept.len(), datalib_metrics::REPORTED_AT_END.len() + 1);
+    for of in [None, Some("r-1")] {
+        let snapshot = datalib_runs::snapshot_of(dir.path(), of).await.unwrap();
+        let names: Vec<&str> = snapshot.metrics.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, [MEASURED], "of {of:?}");
+    }
+}

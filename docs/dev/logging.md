@@ -404,6 +404,10 @@ GET /api/log?q=&limit=&after_seq=|before_seq=  lines, oldest first
 GET /api/log/{seq}                            one line, with its process row
 ```
 
+A step's numbers in `/api/runs/{run}/steps` and `/api/dag` leave out what
+its SQL cost, which is most of the rows the store holds; read that with
+the `sqlite3` command above, or from `GET /metrics`.
+
 On `/api/runs`, a run an older build recorded has `"old": true`. On
 `/api/log`, `q` is the whole of what is asked, in the search bar's
 grammar (`process:http` is what the server itself said: its sync loop,
