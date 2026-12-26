@@ -9,10 +9,11 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use datalib_etl_slack::ingest::{block_on_load_all, db_path_for, FetchOptions};
+use datalib_etl_slack::ingest::{db_path_for, FetchOptions};
 use datalib_etl_slack::recorded::{
     record_auth, record_call, record_conversations, record_users, History, CHANNEL_TYPES,
 };
+use datalib_etl_slack_loaded::block_on_load_all;
 use serde_json::{json, Value};
 
 use crate::support::{checked_at, fetch_into, msg, serve, stored_ts};

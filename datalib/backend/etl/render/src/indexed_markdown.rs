@@ -2251,27 +2251,6 @@ impl IndexedMarkdownStore {
         })
     }
 
-    /// Every commit in this store as `(hash, message)`, newest first.
-    /// Empty without doltlite.
-    pub fn log(&self) -> Result<Vec<(String, String)>> {
-        blocking(async {
-            if !datalib_etl::doltlite_raw::has_dolt_extensions(&self.pool).await {
-                return Ok(Vec::new());
-            }
-            let rows = sql!(
-                "etl.render.store.read_dolt_log",
-                "SELECT commit_hash, message FROM dolt_log()"
-            )
-            .query()
-            .fetch_all(&self.pool)
-            .await
-            .context("read dolt_log")?;
-            rows.into_iter()
-                .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
-                .collect()
-        })
-    }
-
     /// The card each of `documents` is, by document, and nothing else of
     /// them: what the grid index reads to fill its contacts alone.
     pub fn contacts_matching(

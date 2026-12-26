@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use datalib_etl_claude::ingest::{self as claude, db::block_on_load_all, db::db_path_for};
+use datalib_etl_claude::ingest::{self as claude, db::db_path_for};
 use insta::assert_json_snapshot;
 use serde_json::{json, Value};
 
@@ -40,15 +40,8 @@ async fn claude_live_single_conv_snapshot() {
     db.close().await;
     r.expect("claude fetch failed");
 
-    let raw = block_on_load_all(&db_path_for(&tmp)).expect("load db");
-    let conv = raw
-        .conversations
-        .iter()
-        .find(|c| c.id == TARGET_UUID)
-        .expect("target conversation present in db")
-        .payload
-        .clone();
-    let conv = &conv;
+    let held = crate::playback_roundtrip::conversations(&db_path_for(&tmp)).await;
+    let conv = &held[TARGET_UUID];
 
     let messages: Vec<Value> = conv
         .get("chat_messages")

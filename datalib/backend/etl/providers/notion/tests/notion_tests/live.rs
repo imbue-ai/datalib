@@ -38,11 +38,11 @@ async fn notion_live_single_page_snapshot() {
         ..FetchOptions::new(db.clone())
     };
     let r = notion::fetch(opts).await;
-    let pages = db.load_pages().await;
-    let bodies = db.load_page_markdown().await;
+    let pages = db.load_payloads("pages").await;
+    let bodies = crate::support::stored_bodies(&db).await;
     db.close().await;
     r.expect("notion fetch failed");
-    let (pages, bodies) = (pages.unwrap(), bodies.unwrap());
+    let pages = pages.unwrap();
     assert_eq!(pages.len(), 1, "expected exactly one page");
 
     let p = &pages[0];

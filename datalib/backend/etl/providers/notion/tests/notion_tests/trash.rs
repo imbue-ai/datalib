@@ -31,14 +31,14 @@ async fn flagged(store: &Path, id: &str) -> bool {
 
 async fn payload(store: &Path, id: &str) -> Value {
     let db = RawDb::open(store).await.unwrap();
-    let pages = db.load_pages().await.unwrap();
+    let pages = db.load_payloads("pages").await.unwrap();
     db.close().await;
     pages.into_iter().find(|p| p["id"] == id).unwrap()
 }
 
 async fn body(store: &Path, id: &str) -> String {
     let db = RawDb::open(store).await.unwrap();
-    let bodies = db.load_page_markdown().await.unwrap();
+    let bodies = stored_bodies(&db).await;
     db.close().await;
     bodies
         .into_iter()

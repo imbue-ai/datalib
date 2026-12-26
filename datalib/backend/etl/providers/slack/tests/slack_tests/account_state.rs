@@ -123,9 +123,9 @@ async fn stored(out: &Path) -> (Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>) 
     let content = dr::load_payloads(db.pool(), "channel_read_states")
         .await
         .unwrap();
-    let read_states = db.load_read_states().await.unwrap();
-    let saved = db.load_saved_items().await.unwrap();
-    let bookmarks = db.load_bookmarks().await.unwrap();
+    let read_states = datalib_etl_slack_loaded::read_states(&db).await.unwrap();
+    let saved = db.load_payloads("saved_items").await.unwrap();
+    let bookmarks = db.load_payloads("bookmarks").await.unwrap();
     db.close().await;
     (content, read_states, saved, bookmarks)
 }

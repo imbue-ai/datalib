@@ -16,7 +16,6 @@ pub use datalib_etl_agent_sessions::DATA_TABLES;
 
 /// The one file-cursor scope this provider owns.
 pub const CURSOR_SCOPE: &str = "claude_code/sessions";
-pub const CURSOR_SCOPE_PREFIX: &str = "claude_code/";
 
 /// `transcripts` — one row per `.jsonl` file: a session, or one of its
 /// subagents. The id is the session id Claude Code minted, or

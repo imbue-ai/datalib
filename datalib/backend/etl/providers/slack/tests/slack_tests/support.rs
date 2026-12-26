@@ -9,11 +9,10 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_organize::{Limits, Report};
 use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
-use datalib_etl_slack::ingest::{
-    block_on_load_all, db_path_for, fetch, FetchOptions, FetchSummary, RawDb,
-};
+use datalib_etl_slack::ingest::{db_path_for, fetch, FetchOptions, FetchSummary, RawDb};
 use datalib_etl_slack::recorded::{record_auth, record_conversations, record_users, CHANNEL_TYPES};
 use datalib_etl_slack::synthesize::SlackSynth;
+use datalib_etl_slack_loaded::block_on_load_all;
 use datalib_etl_slack_render::organize::Slack;
 use datalib_etl_web::download_params::DownloadParams;
 use datalib_etl_web::playback;
