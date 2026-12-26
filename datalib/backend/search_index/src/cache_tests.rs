@@ -356,18 +356,25 @@ async fn a_rewrite_fails_while_another_connection_is_open() {
 /// beside them, and its chunks filed.
 async fn before_the_vectors_file(path: &Path, rows: &[(&str, &str, Vec<f32>)]) {
     let pool = crate::file::open(path, &[], WAIT).await.unwrap();
-    let ddl: Vec<&str> = DDL_BEFORE_THE_FILE
-        .iter()
-        .copied()
-        .chain(crate::chunked::DDL_BEFORE_KEYS)
-        .chain([KEYS_BEFORE_THE_FILE])
-        .collect();
+    let chunked = "CREATE TABLE search_chunked (
+        doc_id INTEGER PRIMARY KEY,
+        source_id TEXT NOT NULL,
+        document_uuid TEXT NOT NULL UNIQUE,
+        text_hash_blake3 TEXT NOT NULL,
+        text_version INTEGER NOT NULL
+    )";
+    let keys = "CREATE INDEX vectors_keys ON vectors (model, hash)";
+    let before = Shape {
+        tables: before_the_file(),
+        indexes: Some("another".into()),
+        versions: datalib_store_meta::Versions::default(),
+    };
     crate::file::keep_in_shape(
         &pool,
         path,
         StoreKind::InferenceCache,
-        &before_the_file(),
-        &ddl,
+        &before,
+        &[DDL_BEFORE_THE_FILE[0], chunked, keys],
         crate::chunked::TABLES,
     )
     .await
@@ -394,26 +401,24 @@ async fn before_the_vectors_file(path: &Path, rows: &[(&str, &str, Vec<f32>)]) {
     pool.close().await;
 }
 
-/// The shapes this file says a cache from before the vectors file was
-/// in are the ones those builds recorded: were either to drift, the
-/// cache would be emptied instead of moved.
+/// The shapes this file says older builds kept their vectors in are the
+/// ones those builds recorded: were either to drift, the cache would be
+/// emptied instead of moved.
 #[test]
-fn the_shape_before_the_file_is_the_one_libraries_hold() {
-    let before = before_the_file();
+fn the_older_shapes_of_the_vectors_are_the_ones_libraries_hold() {
     assert_eq!(
-        before.tables,
+        before_the_file(),
         "819354133eed18be9605e86cc206456aecbf3859ed4dde8722162cc048f748e6"
     );
     assert_eq!(
-        before.indexes.as_deref(),
-        Some("a734a41a1eed7219995f70a3cd12a289f1b309e544159b56d8e427dfe42bffed")
+        before_keys(),
+        "e0b868ef2cfff1ca443975a59d03022ef485f9eb27d0f4575c7957bd224cf977"
     );
 }
 
 /// A cache from before the vectors file is moved into one when opened:
 /// every vector of the model is kept, each bit for bit what search held
-/// of it, a vector of zeros held in no slot; its chunks are kept, since
-/// only the keys' index left its indexes; and the 32-bit copy is gone.
+/// of it, a vector of zeros held in no slot; and the 32-bit copy is gone.
 #[tokio::test]
 async fn a_cache_from_before_the_file_moves_every_vector_into_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -461,7 +466,7 @@ async fn a_cache_from_before_the_file_moves_every_vector_into_it() {
         let cache = InferenceCache::open(&path).await.unwrap();
         assert!(
             cache.chunked(&model, "mail").await.unwrap().is_empty(),
-            "its chunks are cut again by node"
+            "its chunks are cut again"
         );
         let mut hashes: Vec<String> = vectors.iter().map(|(h, _)| h.clone()).collect();
         hashes.push(h("zeros"));
@@ -501,50 +506,22 @@ async fn a_cache_from_before_the_file_moves_every_vector_into_it() {
     }
 }
 
-/// The shapes this file says a cache with one vectors file was in are the
-/// ones those builds recorded: were either to drift, the cache would be
-/// emptied, or its chunks cut again, instead of named for their model.
-#[test]
-fn the_shape_before_keys_is_the_one_libraries_hold() {
-    let before = before_keys();
-    assert_eq!(
-        before.tables,
-        "e0b868ef2cfff1ca443975a59d03022ef485f9eb27d0f4575c7957bd224cf977"
-    );
-    assert_eq!(
-        before.indexes.as_deref(),
-        Some("a5f73c54f7fe968230289e832a534f47aafaacec54e1c43233bac46266d631cf")
-    );
-}
-
 /// A cache at `path` as a build with one vectors file for every model left
 /// it, made the way those builds made it from a cache before the file:
-/// `rows`' vectors in `vectors.1.f16`, and document `d` of `mail` cut
-/// into one chunk, named by `rows`' first hash.
+/// `rows`' vectors in `vectors.1.f16`, and document `d` of `mail` cut.
 async fn with_one_file(path: &Path, rows: &[(&str, &str, Vec<f32>)]) {
     before_the_vectors_file(path, rows).await;
     let pool = crate::file::open(path, &[], WAIT).await.unwrap();
     assert!(convert(&pool, path).await.unwrap(), "set up");
-    test_sql!(
-        "INSERT INTO search_chunks \
-         (doc_id, seq, start_byte, end_byte, first_section, last_section, hash) \
-         SELECT doc_id, 0, 0, 5, 0, 0, ? FROM search_chunked WHERE document_uuid = 'd'"
-    )
-    .query()
-    .bind(rows[0].1)
-    .execute(&pool)
-    .await
-    .unwrap();
     pool.close().await;
     assert!(vector_file::path_before_keys(path, 1).exists(), "set up");
 }
 
-/// A cache with one vectors file names it, and every chunk, for the one
-/// model those builds embedded with: every vector reads back as it was,
-/// from a file named for its model, the old name gone; the chunks, filed
-/// by their place in the whole document, are dropped to be cut again by
-/// node; and another model's vector, which their sweep deleted, is gone. A file left at the new name by an
-/// interruption is replaced.
+/// A cache with one vectors file names it for the one model those builds
+/// embedded with: every vector reads back as it was, from a file named for
+/// its model, the old name gone; and another model's vector, which their
+/// sweep deleted, is gone. A file left at the new name by an interruption
+/// is replaced.
 #[tokio::test]
 async fn a_cache_with_one_file_names_it_for_its_model() {
     let dir = tempfile::tempdir().unwrap();
@@ -609,7 +586,7 @@ async fn a_cache_with_one_file_names_it_for_its_model() {
         );
         assert!(
             cache.chunked(model, "mail").await.unwrap().is_empty(),
-            "its chunks are cut again by node"
+            "its chunks are cut again"
         );
         cache.close().await;
         crate::Reader::open(&index, &path)
@@ -772,187 +749,33 @@ fn the_model_before_keys_is_kept_beside_the_pinned_one() {
     assert!(kept.iter().any(|k| k == MODEL_BEFORE_KEYS), "{kept:?}");
 }
 
-/// The indexes a cache from before images records: were this to drift, a
-/// library's cache would lose its chunks, and every document would be cut
-/// again, instead of gaining the image table beside them.
-#[test]
-fn the_shape_before_images_is_the_one_libraries_hold() {
-    assert_eq!(before_images().tables, shape().tables);
-    assert_eq!(
-        before_images().indexes.as_deref(),
-        Some("ac6867c8def69334aeb8333f38343cc2bbef6dae1459ecbb2e35242fbc9f5b9f")
-    );
-}
-
-/// A cache from before images, made as those builds made it, keeps its
-/// vectors and gains the image table; its chunks, filed by their place in
-/// the whole document, are dropped to be cut again by node.
+/// The chunks and pictures filed are made again from the documents; the
+/// vectors, which cost hours of embedding, are not.
 #[tokio::test]
-async fn a_cache_from_before_images_keeps_its_vectors_and_gains_the_table() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("cache.sqlite");
-    let pool = crate::file::open(&path, &[], WAIT).await.unwrap();
-    let ddl: Vec<&str> = DDL
-        .iter()
-        .chain(&crate::chunked::DDL_BEFORE_NODES)
-        .copied()
-        .collect();
-    crate::file::keep_in_shape(
-        &pool,
-        &path,
-        StoreKind::InferenceCache,
-        &before_images(),
-        &ddl,
-        crate::chunked::TABLES,
-    )
-    .await
-    .unwrap();
+async fn a_cache_whose_filed_tables_moved_keeps_every_vector() {
+    let (dir, cache) = open().await;
     let model = crate::model_key();
-    test_sql!(
-        "INSERT INTO search_chunked (doc_id, model, source_id, document_uuid, \
-         text_hash_blake3, text_version) VALUES (1, ?, 'mail', 'd', 'h', 1)"
-    )
-    .query()
-    .bind(&model)
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
+    cache.put(&model, &[(h("a"), vec![1.0])]).await.unwrap();
+    for sql in [
+        test_sql!("DROP TABLE search_chunked"),
+        test_sql!("CREATE TABLE search_chunked (doc_id INTEGER PRIMARY KEY, source_id TEXT)"),
+        test_sql!("INSERT INTO search_chunked VALUES (1, 'mail')"),
+        test_sql!("DROP TABLE search_images"),
+        test_sql!("DROP TABLE search_discarded"),
+        test_sql!("UPDATE _datalib_meta SET value = 'another' WHERE key = 'index_hash'"),
+    ] {
+        sql.query().execute(&cache.pool).await.unwrap();
+    }
+    cache.close().await;
 
-    let cache = InferenceCache::open(&path).await.unwrap();
+    let cache = InferenceCache::open(&dir.path().join("cache.sqlite"))
+        .await
+        .unwrap();
+    assert!(cache.missing(&model, &[h("a")]).await.unwrap().is_empty());
     assert!(cache.chunked(&model, "mail").await.unwrap().is_empty());
     assert!(cache.images(&model, "mail").await.unwrap().is_empty());
-    let meta = datalib_store_meta::read(&cache.pool)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(meta.shape(), shape());
-    cache.close().await;
-}
-
-/// The indexes a cache from before nodes records, its chunks filed by
-/// their place in the whole document: were this to drift, a library's
-/// cache would lose its pictures too, and every `embed_images` would read
-/// them all again.
-#[test]
-fn the_shape_before_nodes_is_the_one_libraries_hold() {
-    assert_eq!(before_nodes().tables, shape().tables);
-    assert_eq!(
-        before_nodes().indexes.as_deref(),
-        Some("ac647246551c9202ac7b8380f599158a4b2089532500d1d20cd163b62ab675f9")
-    );
-}
-
-/// A cache from before nodes keeps its vectors and its filed pictures;
-/// its chunks are dropped, to be cut again by node.
-#[tokio::test]
-async fn a_cache_from_before_nodes_keeps_its_vectors_and_pictures() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("cache.sqlite");
-    let pool = crate::file::open(&path, &[], WAIT).await.unwrap();
-    let ddl: Vec<&str> = DDL
-        .iter()
-        .chain(&crate::chunked::DDL_BEFORE_NODES)
-        .chain(&crate::images::DDL)
-        .copied()
-        .collect();
-    crate::file::keep_in_shape(
-        &pool,
-        &path,
-        StoreKind::InferenceCache,
-        &before_nodes(),
-        &ddl,
-        crate::chunked::TABLES,
-    )
-    .await
-    .unwrap();
-    let model = crate::model_key();
-    for sql in [
-        test_sql!(
-            "INSERT INTO search_chunked (doc_id, model, source_id, document_uuid, \
-             text_hash_blake3, text_version) VALUES (1, ?, 'mail', 'd', 'h', 1)"
-        ),
-        test_sql!(
-            "INSERT INTO search_images (model, source_id, node_uuid, picture, document_uuid, \
-             render, hash, not_embedded) VALUES (?, 'mail', 'n', '', 'd', 'r', 'p', NULL)"
-        ),
-    ] {
-        sql.query().bind(&model).execute(&pool).await.unwrap();
-    }
-    pool.close().await;
-    let cache = InferenceCache::open(&path).await.unwrap();
-    cache.put(&model, &[(h("a"), vec![1.0])]).await.unwrap();
-    cache.close().await;
-
-    let cache = InferenceCache::open(&path).await.unwrap();
-    assert!(cache.chunked(&model, "mail").await.unwrap().is_empty());
-    assert_eq!(cache.images(&model, "mail").await.unwrap().len(), 1);
-    assert!(cache.missing(&model, &[h("a")]).await.unwrap().is_empty());
-    let meta = datalib_store_meta::read(&cache.pool)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(meta.shape(), shape());
-    cache.close().await;
-}
-
-/// The indexes a cache that counts no discards records: were this to
-/// drift, a library's cache would lose its chunks and pictures, and every
-/// document would be cut and every picture read again.
-#[test]
-fn the_shape_before_discards_is_the_one_libraries_hold() {
-    assert_eq!(before_discards().tables, shape().tables);
-    assert_eq!(
-        before_discards().indexes.as_deref(),
-        Some("4967d7da22f5ed5f69c87efeea3c4c225f8af79e5cbc840851ad3c47451b6586")
-    );
-}
-
-/// A cache at `path` as a build that counted no discards left it, holding
-/// one cut document and one vector.
-async fn before_it_counted_discards(path: &Path, model: &str) {
-    let pool = crate::file::open(path, &[], WAIT).await.unwrap();
-    let ddl: Vec<&str> = DDL
-        .iter()
-        .chain(&crate::chunked::DDL)
-        .chain(&crate::images::DDL)
-        .copied()
-        .collect();
-    crate::file::keep_in_shape(
-        &pool,
-        path,
-        StoreKind::InferenceCache,
-        &before_discards(),
-        &ddl,
-        &["search_chunked", "search_cut_nodes", "search_chunks"],
-    )
-    .await
-    .unwrap();
-    test_sql!(
-        "INSERT INTO search_chunked (doc_id, model, source_id, document_uuid, \
-         text_hash_blake3, text_version) VALUES (1, ?, 'mail', 'd', 'h', 1)"
-    )
-    .query()
-    .bind(model)
-    .execute(&pool)
-    .await
-    .unwrap();
-    pool.close().await;
-}
-
-#[tokio::test]
-async fn a_cache_that_counted_no_discards_keeps_everything_filed() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("cache.sqlite");
-    let model = crate::model_key();
-    before_it_counted_discards(&path, &model).await;
-    let cache = InferenceCache::open(&path).await.unwrap();
-    assert_eq!(cache.chunked(&model, "mail").await.unwrap().len(), 1);
-    let meta = datalib_store_meta::read(&cache.pool)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(meta.shape(), shape());
+    let meta = datalib_store_meta::read(&cache.pool).await.unwrap();
+    assert_eq!(meta.unwrap().shape(), shape());
     cache.close().await;
 }
 

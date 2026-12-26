@@ -70,40 +70,6 @@ const SEARCH_CHUNKED_DDL: &str = "CREATE TABLE IF NOT EXISTS search_chunked (
         UNIQUE (document_uuid, model)
     )";
 
-/// The chunk tables as builds that filed a document's chunks by their
-/// place in the whole document made them: dropped and made again in
-/// [`DDL`]'s shape ([`crate::cache::cut_by_node`]).
-pub(crate) const DDL_BEFORE_NODES: [&str; 3] = [
-    SEARCH_CHUNKED_DDL,
-    "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (model, source_id)",
-    SEARCH_CHUNKS_DDL_BEFORE_NODES,
-];
-
-/// The chunk tables as builds that cut one model's chunks made them, with
-/// no model named ([`crate::cache::key_by_model`]).
-pub(crate) const DDL_BEFORE_KEYS: [&str; 3] = [
-    "CREATE TABLE IF NOT EXISTS search_chunked (
-        doc_id INTEGER PRIMARY KEY,
-        source_id TEXT NOT NULL,
-        document_uuid TEXT NOT NULL UNIQUE,
-        text_hash_blake3 TEXT NOT NULL,
-        text_version INTEGER NOT NULL
-    )",
-    "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (source_id)",
-    SEARCH_CHUNKS_DDL_BEFORE_NODES,
-];
-
-const SEARCH_CHUNKS_DDL_BEFORE_NODES: &str = "CREATE TABLE IF NOT EXISTS search_chunks (
-        doc_id INTEGER NOT NULL,
-        seq INTEGER NOT NULL,
-        start_byte INTEGER NOT NULL,
-        end_byte INTEGER NOT NULL,
-        first_section INTEGER NOT NULL,
-        last_section INTEGER NOT NULL,
-        hash TEXT NOT NULL,
-        PRIMARY KEY (doc_id, seq)
-    ) WITHOUT ROWID";
-
 /// How many documents one bound JSON array names.
 const BATCH: usize = 5_000;
 

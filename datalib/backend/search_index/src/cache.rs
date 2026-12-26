@@ -41,18 +41,15 @@ pub(crate) const MODEL_BEFORE_KEYS: &str =
     "embeddinggemma-300M-Q8_0.gguf@b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63";
 
 /// The `vectors` table as every build before the vectors file made it,
-/// each row holding the model's 32-bit vector, and the index of its keys
-/// those builds kept beside it. A cache in this shape is moved into the
-/// file ([`convert`]), never emptied: its vectors cost hours of embedding.
+/// each row holding the model's 32-bit vector. A cache in this shape is
+/// moved into the file ([`convert`]), never emptied: its vectors cost
+/// hours of embedding.
 pub(crate) const DDL_BEFORE_THE_FILE: [&str; 1] = ["CREATE TABLE IF NOT EXISTS vectors (
         model TEXT NOT NULL,
         hash TEXT NOT NULL,
         vector BLOB NOT NULL,
         PRIMARY KEY (model, hash)
     ) WITHOUT ROWID"];
-pub(crate) const KEYS_BEFORE_THE_FILE: &str =
-    "CREATE INDEX IF NOT EXISTS vectors_keys ON vectors (model, hash)";
-
 /// Of a model's vectors, the hashes held among a bound JSON array of them.
 const HELD_SQL: Sql = sql!(
     "search_index.cache.list_held_hashes",
@@ -99,62 +96,14 @@ pub fn shape() -> Shape {
     }
 }
 
-/// The shape of a cache that does not count what is discarded
-/// ([`count_discards`]).
-pub(crate) fn before_discards() -> Shape {
-    let filed = crate::chunked::DDL.iter().chain(&crate::images::DDL);
-    Shape {
-        indexes: Some(datalib_store_meta::schema_hash(filed.copied())),
-        ..shape()
-    }
+/// `_datalib_meta`'s `schema_hash` in a cache from before the vectors file.
+fn before_the_file() -> String {
+    datalib_store_meta::schema_hash(DDL_BEFORE_THE_FILE)
 }
 
-/// The shape of a cache from before images, its chunks named for their
-/// model ([`add_images`]).
-pub(crate) fn before_images() -> Shape {
-    Shape {
-        indexes: Some(datalib_store_meta::schema_hash(
-            crate::chunked::DDL_BEFORE_NODES,
-        )),
-        ..shape()
-    }
-}
-
-/// The shape of a cache whose chunks are filed by their place in the
-/// whole document, not by node ([`cut_by_node`]).
-pub(crate) fn before_nodes() -> Shape {
-    let filed = crate::chunked::DDL_BEFORE_NODES
-        .iter()
-        .chain(&crate::images::DDL);
-    Shape {
-        indexes: Some(datalib_store_meta::schema_hash(filed.copied())),
-        ..shape()
-    }
-}
-
-/// The shape of a cache from before the vectors file.
-pub(crate) fn before_the_file() -> Shape {
-    let remade = crate::chunked::DDL_BEFORE_KEYS
-        .iter()
-        .copied()
-        .chain([KEYS_BEFORE_THE_FILE]);
-    Shape {
-        tables: datalib_store_meta::schema_hash(DDL_BEFORE_THE_FILE),
-        indexes: Some(datalib_store_meta::schema_hash(remade)),
-        versions: datalib_store_meta::Versions::default(),
-    }
-}
-
-/// The shape of a cache with one vectors file for every model, its chunks
-/// naming no model.
-pub(crate) fn before_keys() -> Shape {
-    Shape {
-        tables: datalib_store_meta::schema_hash(DDL_BEFORE_KEYS),
-        indexes: Some(datalib_store_meta::schema_hash(
-            crate::chunked::DDL_BEFORE_KEYS,
-        )),
-        versions: datalib_store_meta::Versions::default(),
-    }
+/// The same in a cache with one vectors file for every model.
+fn before_keys() -> String {
+    datalib_store_meta::schema_hash(DDL_BEFORE_KEYS)
 }
 
 /// Refuses the cache at `path`, open as `pool`, unless it is in this
@@ -182,9 +131,8 @@ pub async fn needs_rewrite(path: &Path) -> Result<bool> {
     let asked = async {
         let mut conn = pool.acquire().await?;
         let meta = datalib_store_meta::read_in(&mut conn).await?;
-        let before = meta.is_some_and(|m| {
-            m.schema_hash == before_the_file().tables || m.schema_hash == before_keys().tables
-        });
+        let before = meta
+            .is_some_and(|m| m.schema_hash == before_the_file() || m.schema_hash == before_keys());
         anyhow::Ok(before || page_size(&mut conn).await? != PAGE_SIZE)
     }
     .await;
@@ -193,7 +141,7 @@ pub async fn needs_rewrite(path: &Path) -> Result<bool> {
 }
 
 /// Moves the vectors of a cache from before the vectors file into one,
-/// names that file and the chunks for their model, and rewrites the cache
+/// names that file for its model, and rewrites the cache
 /// in [`PAGE_SIZE`] pages, keeping every vector. The caller is the
 /// cache's one writer.
 pub async fn rewrite(path: &Path) -> Result<()> {
@@ -222,24 +170,16 @@ async fn rewrite_within(path: &Path, wait: Duration) -> Result<()> {
 /// leaves the cache in the shape [`key_by_model`] moves next.
 async fn convert(pool: &SqlitePool, path: &Path) -> Result<bool> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let before = before_the_file();
     let meta = datalib_store_meta::read_in(&mut tx).await?;
-    let Some(meta) = meta.filter(|m| m.schema_hash == before.tables) else {
+    let Some(meta) = meta.filter(|m| m.schema_hash == before_the_file()) else {
         tx.rollback().await?;
         return Ok(false);
     };
     let started = Instant::now();
     let (moved, left) = move_into_file(&mut tx, path).await?;
-    // The chunk tables did not move with the vectors: only the keys'
-    // index left the recorded indexes.
-    let indexes = if meta.index_hash == before.indexes {
-        before_keys().indexes
-    } else {
-        meta.index_hash.clone()
-    };
     let now = Shape {
-        tables: before_keys().tables,
-        indexes,
+        tables: before_keys(),
+        indexes: meta.index_hash,
         versions: datalib_store_meta::Versions::default(),
     };
     datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &now).await?;
@@ -378,19 +318,17 @@ async fn move_into_file(conn: &mut SqliteConnection, path: &Path) -> Result<(u64
 }
 
 /// When the cache at `path` is in the shape with one vectors file for every
-/// model, names that file and every chunk for [`MODEL_BEFORE_KEYS`], the
-/// one model those builds embedded with, in one transaction: the file is
-/// linked under its model's name before the commit and its old name
-/// removed after it, so neither an interruption nor a failed commit loses
-/// it. A vector of another model, which the sweep of every such build
-/// deleted, is deleted. Chunk tables in another shape than those builds
-/// wrote are left for [`crate::file::keep_in_shape`] to make again.
-/// Returns whether it moved the cache.
+/// model, names that file for [`MODEL_BEFORE_KEYS`], the one model those
+/// builds embedded with, in one transaction: the file is linked under its
+/// model's name before the commit and its old name removed after it, so
+/// neither an interruption nor a failed commit loses it. A vector of
+/// another model, which the sweep of every such build deleted, is deleted.
+/// The chunk tables are left for [`crate::file::keep_in_shape`] to make
+/// again. Returns whether it moved the cache.
 pub(crate) async fn key_by_model(pool: &SqlitePool, path: &Path) -> Result<bool> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let before = before_keys();
     let meta = datalib_store_meta::read_in(&mut tx).await?;
-    let Some(meta) = meta.filter(|m| m.schema_hash == before.tables) else {
+    let Some(meta) = meta.filter(|m| m.schema_hash == before_keys()) else {
         tx.rollback().await?;
         return Ok(false);
     };
@@ -450,168 +388,23 @@ pub(crate) async fn key_by_model(pool: &SqlitePool, path: &Path) -> Result<bool>
             }
         }
     }
-    let indexes = if meta.index_hash == before.indexes {
-        key_chunks(&mut tx).await?;
-        before_images().indexes
-    } else {
-        meta.index_hash.clone()
-    };
     let now = Shape {
         tables: shape().tables,
-        indexes,
+        indexes: meta.index_hash,
         versions: datalib_store_meta::Versions::default(),
     };
     datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &now).await?;
     tx.commit()
         .await
-        .context("commit the vectors file and chunks named for their model")?;
+        .context("commit the vectors file named for its model")?;
     if let Some(from) = linked {
         std::fs::remove_file(&from).with_context(|| format!("remove {}", from.display()))?;
     }
     tracing::info!(
         model = MODEL_BEFORE_KEYS,
         deleted_of_other_models = others,
-        "named the inference cache's vectors file and chunks for their model"
+        "named the inference cache's vectors file for its model"
     );
-    Ok(true)
-}
-
-/// Remakes `search_chunked` with each row's model, [`MODEL_BEFORE_KEYS`],
-/// keeping every `doc_id`, so `search_chunks` keeps naming its rows.
-async fn key_chunks(conn: &mut SqliteConnection) -> Result<()> {
-    for sql in [
-        sql!(
-            "search_index.cache.drop_chunked_by_source_before_keys",
-            "DROP INDEX IF EXISTS search_chunked_by_source"
-        ),
-        sql!(
-            "search_index.cache.set_aside_chunked_before_keys",
-            "ALTER TABLE search_chunked RENAME TO search_chunked_before_keys"
-        ),
-    ] {
-        sql.query().execute(&mut *conn).await?;
-    }
-    for stmt in crate::chunked::DDL_BEFORE_NODES {
-        // Audited: one of `chunked.rs`'s constants.
-        Sql::dynamic(sql_id!("search_index.cache.create_chunks_by_model"), stmt)
-            .query()
-            .execute(&mut *conn)
-            .await?;
-    }
-    sql!(
-        "search_index.cache.copy_chunked_with_model",
-        "INSERT INTO search_chunked \
-         (doc_id, model, source_id, document_uuid, text_hash_blake3, text_version) \
-         SELECT doc_id, ?, source_id, document_uuid, text_hash_blake3, text_version \
-           FROM search_chunked_before_keys"
-    )
-    .query()
-    .bind(MODEL_BEFORE_KEYS)
-    .execute(&mut *conn)
-    .await
-    .context("name every cut document's model")?;
-    sql!(
-        "search_index.cache.drop_chunked_before_keys",
-        "DROP TABLE search_chunked_before_keys"
-    )
-    .query()
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
-}
-
-/// When the cache at `path` is in the shape from before images, makes
-/// the image table beside its chunks and records the shape
-/// [`cut_by_node`] moves next. Returns whether
-/// it moved the cache.
-pub(crate) async fn add_images(pool: &SqlitePool) -> Result<bool> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let before = before_images();
-    let meta = datalib_store_meta::read_in(&mut tx).await?;
-    if !meta.is_some_and(|m| m.shape() == before) {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    for stmt in crate::images::DDL {
-        // Audited: every statement is one of this crate's constants.
-        Sql::dynamic(sql_id!("search_index.cache.create_images_table"), stmt)
-            .query()
-            .execute(&mut *tx)
-            .await?;
-    }
-    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &before_nodes()).await?;
-    tx.commit().await.context("commit the image table")?;
-    tracing::info!("made the inference cache's image table beside its chunks");
-    Ok(true)
-}
-
-/// When the cache's chunks are filed by their place in the whole
-/// document ([`before_nodes`]), drops the chunk tables and makes them
-/// again by node, recording the shape [`count_discards`] moves next, in
-/// one transaction. The
-/// vectors and the filed pictures stay: each `embed` cuts its documents
-/// again, and the prompts it cuts are the ones it cut before, so it
-/// embeds nothing. Returns whether it moved the cache.
-pub(crate) async fn cut_by_node(pool: &SqlitePool) -> Result<bool> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let meta = datalib_store_meta::read_in(&mut tx).await?;
-    if !meta.is_some_and(|m| m.shape() == before_nodes()) {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    for sql in [
-        sql!(
-            "search_index.cache.drop_chunks_before_nodes",
-            "DROP TABLE IF EXISTS search_chunks"
-        ),
-        sql!(
-            "search_index.cache.drop_chunked_by_source_before_nodes",
-            "DROP INDEX IF EXISTS search_chunked_by_source"
-        ),
-        sql!(
-            "search_index.cache.drop_chunked_before_nodes",
-            "DROP TABLE IF EXISTS search_chunked"
-        ),
-    ] {
-        sql.query().execute(&mut *tx).await?;
-    }
-    for stmt in crate::chunked::DDL {
-        // Audited: one of `chunked.rs`'s constants.
-        Sql::dynamic(sql_id!("search_index.cache.create_chunks_by_node"), stmt)
-            .query()
-            .execute(&mut *tx)
-            .await?;
-    }
-    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &before_discards()).await?;
-    tx.commit()
-        .await
-        .context("commit the chunk tables by node")?;
-    tracing::info!("made the inference cache's chunk tables by node; every embed cuts again");
-    Ok(true)
-}
-
-/// When the cache does not count what is discarded
-/// ([`before_discards`]), makes the table that does and records this
-/// build's shape. Everything filed stays. Returns whether it moved the
-/// cache.
-pub(crate) async fn count_discards(pool: &SqlitePool) -> Result<bool> {
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let meta = datalib_store_meta::read_in(&mut tx).await?;
-    if !meta.is_some_and(|m| m.shape() == before_discards()) {
-        tx.rollback().await?;
-        return Ok(false);
-    }
-    // Audited: one of `chunked.rs`'s constants.
-    Sql::dynamic(
-        sql_id!("search_index.cache.create_discarded_table"),
-        crate::chunked::DISCARDED_DDL,
-    )
-    .query()
-    .execute(&mut *tx)
-    .await?;
-    datalib_store_meta::write_in(&mut tx, StoreKind::InferenceCache, &shape()).await?;
-    tx.commit().await.context("commit the discarded table")?;
-    tracing::info!("the inference cache counts what is discarded");
     Ok(true)
 }
 
@@ -756,9 +549,6 @@ impl InferenceCache {
         let set_up = async {
             convert(&pool, path).await?;
             key_by_model(&pool, path).await?;
-            add_images(&pool).await?;
-            cut_by_node(&pool).await?;
-            count_discards(&pool).await?;
             crate::file::keep_in_shape(
                 &pool,
                 path,
