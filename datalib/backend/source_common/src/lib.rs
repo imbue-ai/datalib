@@ -506,16 +506,6 @@ mod tests {
         assert!(!p.w.keeps());
     }
 
-    /// An unset tape is off; a config that says what it wants gets it.
-    #[test]
-    fn the_event_tape_is_off_unless_a_config_asks_for_it() {
-        let parse = |json: &str| -> SourceCommon { serde_json::from_str(json).unwrap() };
-        assert!(!parse("{}").event_tape_enabled());
-        assert!(parse(r#"{"event_tape": {"enabled": true}}"#).event_tape_enabled());
-        assert!(parse(r#"{"event_tape": {}}"#).event_tape_enabled());
-        assert!(!parse(r#"{"event_tape": {"enabled": false}}"#).event_tape_enabled());
-    }
-
     #[test]
     fn resolve_paths_sets_raw() {
         let mut common = SourceCommon::default();

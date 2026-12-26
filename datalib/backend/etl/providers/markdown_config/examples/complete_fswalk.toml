@@ -16,11 +16,6 @@ ignore = ["templates/**", "**/archive/**"]  # gitignore-style patterns to skip, 
                                             # .gitignore in the tree; default none
 max_bytes = "16 MiB"  # skip a larger file, with a warning naming it; the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 [steps.params.fswalk]
 path = "~/Documents/Notes"  # the folder to scan, and everything under it
 

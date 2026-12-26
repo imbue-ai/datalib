@@ -7,7 +7,6 @@
 use anyhow::{Context, Result};
 use datalib_sql::{sql, sql_id, Sql};
 use datalib_time::IsoOffsetTimestamp;
-use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 use std::time::Instant;
 
@@ -307,7 +306,7 @@ async fn upsert_entity_rows<T: BulkUpsertable>(
     }
     // Per-table upsert tally for the current source's download metrics
     // (no-op outside an download scope). Every generic entity write —
-    // `bulk_upsert_in_tx` and slack's `bulk_upsert_with_tape` alike —
+    // `bulk_upsert_in_tx` and `bulk_upsert_split` alike —
     // funnels through here, so this is the one place that needs to know.
     crate::download_metrics::record_upserts(table, rows.len());
     Ok(())

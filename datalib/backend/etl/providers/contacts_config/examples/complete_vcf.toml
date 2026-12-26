@@ -10,11 +10,6 @@ id = "contacts/ingest"
 command = "datalib-step run ingest contacts"
 network = "any"
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 [steps.params.vcf]
 # The folder. Each `.vcf` in it is an address book: a card a file no longer
 # carries, or every card of a file that is gone, leaves the mirror on the

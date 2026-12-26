@@ -478,8 +478,8 @@ README](../../datalib/backend/dag/README.md#diagnostics-severity-is-blast-radius
 
 `datalib-step` drops a few keys from its params before parsing them,
 since they no longer do anything, and the step still runs: an ingest's
-`common.always_clear_before_ingest`, linkedin's `export.fetch_photos`
-(linkedin.com no longer shows a profile to anyone signed out) and
+`common.always_clear_before_ingest` and `common.event_tape`, linkedin's
+`export.fetch_photos` (linkedin.com no longer shows a profile to anyone signed out) and
 email's `gmail.request_concurrency`.
 
 ## What `datalib-step` refuses
