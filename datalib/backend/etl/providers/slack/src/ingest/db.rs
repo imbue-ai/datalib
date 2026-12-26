@@ -114,26 +114,6 @@ impl RawDb {
         bulk_upsert_with_tape(self.pool(), self.tape_ref(), &[row], &payloads, now).await
     }
 
-    pub async fn load_workspace(&self) -> Result<Option<Value>> {
-        let row = sql!(
-            "slack.load_workspace",
-            "SELECT id, json(payload) AS payload FROM workspaces ORDER BY id LIMIT 1"
-        )
-        .query()
-        .fetch_optional(self.pool())
-        .await
-        .context("select workspace")?;
-        let Some(row) = row else { return Ok(None) };
-        let payload: Option<String> = row.try_get("payload").context("workspace payload")?;
-        let id: String = row.try_get("id").context("workspace id")?;
-        payload
-            .map(|s| {
-                serde_json::from_str(&s)
-                    .with_context(|| format!("workspace {id}: the payload does not parse"))
-            })
-            .transpose()
-    }
-
     // ── users ───────────────────────────────────────────────────────
 
     pub async fn upsert_users(&self, payloads: &[Value], now: &IsoOffsetTimestamp) -> Result<()> {
@@ -284,16 +264,7 @@ impl RawDb {
         Ok(())
     }
 
-    pub async fn load_users(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "users").await
-    }
-
     // ── channels ────────────────────────────────────────────────────
-
-    pub async fn upsert_channel(&self, payload: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
-        self.upsert_channels(std::slice::from_ref(payload), now)
-            .await
-    }
 
     pub async fn upsert_channels(
         &self,
@@ -359,10 +330,6 @@ impl RawDb {
             now,
         )
         .await
-    }
-
-    pub async fn load_channels(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "channels").await
     }
 
     pub async fn channels_for_fetch(
@@ -683,43 +650,6 @@ impl RawDb {
         .context("count messages")
     }
 
-    pub async fn load_messages(&self) -> Result<Vec<LoadedMessage>> {
-        let rows = sql!(
-            "slack.load_messages",
-            "SELECT id, team_id, channel_id, ts, thread_ts, is_top_level, user_id,
-                    json(payload) AS payload
-             FROM messages
-             WHERE payload IS NOT NULL
-             ORDER BY channel_id, ts"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("select messages")?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let payload_str: String = match r.try_get("payload") {
-                Ok(s) => s,
-                Err(_) => continue,
-            };
-            let Ok(payload) = serde_json::from_str::<Value>(&payload_str) else {
-                continue;
-            };
-            let is_root_int: Option<i64> = r.try_get("is_top_level")?;
-            out.push(LoadedMessage {
-                id: r.try_get("id")?,
-                team_id: r.try_get("team_id")?,
-                channel_id: r.try_get("channel_id")?,
-                ts: r.try_get("ts")?,
-                thread_ts: r.try_get::<Option<String>, _>("thread_ts")?,
-                is_top_level: is_root_int.unwrap_or(0) != 0,
-                user_id: r.try_get::<Option<String>, _>("user_id")?,
-                payload,
-            });
-        }
-        Ok(out)
-    }
-
     // ── read states, bookmarks, saved items ─────────────────────────
 
     /// Each conversation's `client.counts` entry: its read mark into
@@ -852,49 +782,6 @@ impl RawDb {
         Ok(rows.len())
     }
 
-    /// Each conversation's read state with its volatile half and its read
-    /// mark laid back over it: the whole `client.counts` entry, keyed by
-    /// conversation id.
-    pub async fn load_read_states(&self) -> Result<Vec<Value>> {
-        let rows = sql!(
-            "slack.load_read_states",
-            "SELECT json(r.payload) AS payload, json(b.volatile_payload) AS volatile, \
-                    m.read_through AS last_read \
-             FROM channel_read_states r \
-             LEFT JOIN channel_read_states_bookkeeping b ON b.id = r.id \
-             LEFT JOIN read_marks m ON m.id = r.id \
-             WHERE r.payload IS NOT NULL ORDER BY r.id"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("select channel_read_states")?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let parse = |col: &str| -> Result<Option<Value>> {
-                r.try_get::<Option<String>, _>(col)?
-                    .map(|s| {
-                        serde_json::from_str::<Value>(&s)
-                            .with_context(|| format!("channel_read_states {col} does not parse"))
-                    })
-                    .transpose()
-            };
-            let Some(base) = parse("payload")? else {
-                continue;
-            };
-            let mut entry = match parse("volatile")? {
-                Some(v) => dr::overlay(&base, &v),
-                None => base,
-            };
-            let last_read: Option<String> = r.try_get("last_read")?;
-            if let (Some(fields), Some(mark)) = (entry.as_object_mut(), last_read) {
-                fields.insert("last_read".into(), Value::String(mark));
-            }
-            out.push(entry);
-        }
-        Ok(out)
-    }
-
     /// Store one conversation's `bookmarks.list` answer and drop the
     /// bookmarks it no longer names: the listing is not paged, so it is
     /// the conversation's whole set. Returns how many went.
@@ -949,10 +836,6 @@ impl RawDb {
         .await
         .context("select channels with a bookmarks tab")?;
         Ok(ids.into_iter().collect())
-    }
-
-    pub async fn load_bookmarks(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "bookmarks").await
     }
 
     /// Store a complete `saved.list` walk and drop the stored items it no
@@ -1010,10 +893,6 @@ impl RawDb {
             datalib_etl::prune::prune_scope(self.pool(), "saved_items", Scope::All, &keep).await?;
         datalib_etl::prune::record("slack saved items", stored.len(), gone.len());
         Ok(gone.len())
-    }
-
-    pub async fn load_saved_items(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "saved_items").await
     }
 
     // ── attachments (per-provider CAS edge) ─────────────────────────
@@ -1522,43 +1401,6 @@ pub struct MessageInput {
     pub payload: Value,
 }
 
-/// A stored message.
-#[derive(Debug, Clone)]
-pub struct LoadedMessage {
-    pub id: String,
-    pub team_id: String,
-    pub channel_id: String,
-    pub ts: String,
-    pub thread_ts: Option<String>,
-    pub is_top_level: bool,
-    pub user_id: Option<String>,
-    pub payload: Value,
-}
-
-/// All a store holds, for a test to look through.
-#[derive(Clone, Default)]
-pub struct LoadedRaw {
-    pub workspace: Option<Value>,
-    pub users: Vec<Value>,
-    pub channels: Vec<Value>,
-    pub messages: Vec<LoadedMessage>,
-}
-
-pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
-    let path = db_path.to_path_buf();
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let db = RawDb::open(&path).await?;
-            Ok::<_, anyhow::Error>(LoadedRaw {
-                workspace: db.load_workspace().await?,
-                users: db.load_users().await?,
-                channels: db.load_channels().await?,
-                messages: db.load_messages().await?,
-            })
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1591,7 +1433,7 @@ mod tests {
         )
         .await
         .unwrap();
-        db.upsert_channel(&json!({"id": "C1", "name": "bridge"}), &now())
+        db.upsert_channels(&[json!({"id": "C1", "name": "bridge"})], &now())
             .await
             .unwrap();
         db.upsert_messages(
@@ -1637,33 +1479,8 @@ mod tests {
         }), &now())
         .await
         .unwrap();
-        let w = db.load_workspace().await.unwrap().expect("workspace");
-        assert_eq!(w["team_id"], "T1");
-    }
-
-    /// A workspace payload that would not parse read as no workspace.
-    /// `1e999` passes SQLite's `json()` and overflows serde_json's f64.
-    #[tokio::test]
-    async fn a_workspace_that_does_not_parse_is_an_error() {
-        let d = tempfile::tempdir().unwrap();
-        let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_workspace(&json!({"team_id": "T1", "team": "Enterprise"}), &now())
-            .await
-            .unwrap();
-        let w = db
-            .load_workspace()
-            .await
-            .unwrap()
-            .expect("a parsed workspace");
-        assert_eq!(w["team"], "Enterprise");
-
-        test_sql!(r#"UPDATE workspaces SET payload = '{"team_id": "T1", "warp": 1e999}'"#)
-            .query()
-            .execute(db.pool())
-            .await
-            .unwrap();
-        let err = db.load_workspace().await.unwrap_err();
-        assert!(format!("{err:#}").contains("T1"), "{err:#}");
+        let held = db.load_payloads("workspaces").await.unwrap();
+        assert_eq!(held[0]["team_id"], "T1");
     }
 
     #[tokio::test]
@@ -1685,18 +1502,20 @@ mod tests {
         db.upsert_messages(std::slice::from_ref(&row), &now())
             .await
             .unwrap();
-        let msgs = db.load_messages().await.unwrap();
-        assert_eq!(msgs.len(), 1);
-        assert_eq!(msgs[0].channel_id, "C1");
-        assert_eq!(msgs[0].ts, "1700000000.000100");
+        let held: Vec<(String, String)> = test_sql!("SELECT channel_id, ts FROM messages")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(held, [("C1".into(), "1700000000.000100".into())]);
     }
 
     #[tokio::test]
     async fn payload_stored_as_jsonb_blob() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_channel(
-            &json!({"id": "C1", "name": "general", "is_member": true}),
+        db.upsert_channels(
+            &[json!({"id": "C1", "name": "general", "is_member": true})],
             &now(),
         )
         .await
@@ -1714,20 +1533,20 @@ mod tests {
     async fn channels_for_fetch_honors_filters() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_channel(
-            &json!({"id": "C1", "name": "a", "is_member": true, "is_archived": false}),
+        db.upsert_channels(
+            &[json!({"id": "C1", "name": "a", "is_member": true, "is_archived": false})],
             &now(),
         )
         .await
         .unwrap();
-        db.upsert_channel(
-            &json!({"id": "C2", "name": "b", "is_member": false, "is_archived": false}),
+        db.upsert_channels(
+            &[json!({"id": "C2", "name": "b", "is_member": false, "is_archived": false})],
             &now(),
         )
         .await
         .unwrap();
-        db.upsert_channel(
-            &json!({"id": "C3", "name": "c", "is_member": true, "is_archived": true}),
+        db.upsert_channels(
+            &[json!({"id": "C3", "name": "c", "is_member": true, "is_archived": true})],
             &now(),
         )
         .await
@@ -1749,24 +1568,27 @@ mod tests {
     async fn dms_are_selected_by_their_own_predicate() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.upsert_channel(&json!({"id": "C1", "name": "a", "is_member": true}), &now())
-            .await
-            .unwrap();
+        db.upsert_channels(
+            &[json!({"id": "C1", "name": "a", "is_member": true})],
+            &now(),
+        )
+        .await
+        .unwrap();
         // Exactly what conversations.list returns for a 1:1 DM: no
         // name, no is_member, no is_archived.
-        db.upsert_channel(
-            &json!({"id": "D1", "is_im": true, "user": "U2", "is_archived": false}),
+        db.upsert_channels(
+            &[json!({"id": "D1", "is_im": true, "user": "U2", "is_archived": false})],
             &now(),
         )
         .await
         .unwrap();
         // A live mpim looks like a private channel that also carries
         // `members` — including the account itself.
-        db.upsert_channel(
-            &json!({
+        db.upsert_channels(
+            &[json!({
                 "id": "G1", "is_mpim": true, "is_member": true, "is_archived": false,
                 "name": "mpdm-a--b--c-1", "members": ["U1", "U2", "U3"],
-            }),
+            })],
             &now(),
         )
         .await
@@ -2141,7 +1963,7 @@ mod tests {
 
         assert_eq!(gone, 1);
         assert_eq!(
-            id_set(&db.load_bookmarks().await.unwrap(), "id"),
+            id_set(&db.load_payloads("bookmarks").await.unwrap(), "id"),
             vec!["B2", "B3"]
         );
     }
@@ -2164,7 +1986,7 @@ mod tests {
 
         assert_eq!(gone, 1);
         assert_eq!(
-            id_set(&db.load_saved_items().await.unwrap(), "item_id"),
+            id_set(&db.load_payloads("saved_items").await.unwrap(), "item_id"),
             vec!["C2"]
         );
     }

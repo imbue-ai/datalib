@@ -38,7 +38,7 @@ async fn a_body_that_did_not_fetch_is_a_problem_until_it_does() {
     run(&tape, &store, &[BRIDGE]).await.unwrap();
     assert!(problems(&store).await.is_empty());
     let db = RawDb::open(&store).await.unwrap();
-    let bodies = db.load_page_markdown().await.unwrap();
+    let bodies = stored_bodies(&db).await;
     db.close().await;
     assert_eq!(
         bodies,
@@ -83,7 +83,7 @@ async fn an_attachment_that_did_not_fetch_is_retried_through_its_page() {
     run(&tape, &store, &[SICKBAY]).await.unwrap();
     assert!(problems(&store).await.is_empty());
     let db = RawDb::open(&store).await.unwrap();
-    assert!(db.blob_exists(slot).await.unwrap());
+    assert!(db.blake3_of_slot(slot).await.unwrap().is_some());
     db.close().await;
 }
 
@@ -173,7 +173,7 @@ async fn a_subtree_that_did_not_fetch_is_a_problem_until_it_does() {
     );
     let db = RawDb::open(&store).await.unwrap();
     assert!(
-        db.load_page_markdown().await.unwrap().is_empty(),
+        stored_bodies(&db).await.is_empty(),
         "an incomplete body is owed, not stored"
     );
     db.close().await;
@@ -182,7 +182,7 @@ async fn a_subtree_that_did_not_fetch_is_a_problem_until_it_does() {
     run(&tape, &store, &[HOLODECK]).await.unwrap();
     assert!(problems(&store).await.is_empty());
     let db = RawDb::open(&store).await.unwrap();
-    let bodies = db.load_page_markdown().await.unwrap();
+    let bodies = stored_bodies(&db).await;
     db.close().await;
     assert!(bodies[0].1.contains("Dixon Hill"), "{bodies:?}");
 }
@@ -247,19 +247,14 @@ async fn a_user_notion_will_not_show_is_kept_as_what_the_store_knows() {
     run(&tape, &store, &[BRIDGE]).await.unwrap();
     assert!(problems(&store).await.is_empty());
     let db = RawDb::open(&store).await.unwrap();
-    let names = db.load_user_names().await.unwrap();
-    let emails = db.load_user_emails().await.unwrap();
+    let users = stored_users(&db).await;
     db.close().await;
-    assert_eq!(
-        names.get(picard).map(String::as_str),
-        Some("Jean-Luc Picard")
-    );
-    assert_eq!(
-        emails.get(picard).map(String::as_str),
-        Some("picard@enterprise.test")
-    );
-    assert_eq!(names.get(worf).map(String::as_str), Some("Worf"));
-    assert_eq!(names.get(riker), None);
+    let user = |id: &str| users.iter().find(|(held, _, _)| held == id);
+    let (_, name, email) = user(picard).expect("picard");
+    assert_eq!(name.as_deref(), Some("Jean-Luc Picard"));
+    assert_eq!(email.as_deref(), Some("picard@enterprise.test"));
+    assert_eq!(user(worf).unwrap().1.as_deref(), Some("Worf"));
+    assert_eq!(user(riker).and_then(|(_, name, _)| name.as_ref()), None);
 
     for id in [riker, worf] {
         unserve(&tape, &format!("{BASE}/users/{id}"));

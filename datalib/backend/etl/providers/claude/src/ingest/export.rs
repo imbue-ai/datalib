@@ -509,7 +509,7 @@ mod tests {
         std::fs::create_dir(ex.path().join("projects")).unwrap();
         link(&outside.path().join("p.json"), "projects/p.json");
         refused(ingest(opts(&db, ex.path())).await.unwrap_err());
-        assert!(db.load_conversations().await.unwrap().is_empty());
+        assert!(dump(db.pool(), "conversations").await.is_empty());
     }
 
     /// The whole point of the ingest: an export directory becomes rows
@@ -553,10 +553,7 @@ mod tests {
         );
 
         assert_eq!(dump(db.pool(), "conversations").await.len(), 2);
-        assert_eq!(
-            db.first_user_uuid().await.unwrap().as_deref(),
-            Some("acct-1")
-        );
+        assert!(dump(db.pool(), "users").await.contains_key("acct-1"));
 
         // `docs` is exploded into its own table, exactly as the API
         // walk's two endpoints land it.
@@ -569,8 +566,13 @@ mod tests {
 
         // NULL org is what tells render the payload is already
         // export-shaped.
-        let convs = db.load_conversations().await.unwrap();
-        assert!(convs.iter().all(|c| c.org_uuid.is_none()));
+        let with_an_org: i64 =
+            test_sql!("SELECT COUNT(*) FROM conversations WHERE org_uuid IS NOT NULL")
+                .query_scalar()
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(with_an_org, 0);
         db.close().await;
     }
 
@@ -651,14 +653,8 @@ mod tests {
         let s = ingest(opts(&db, ex.path())).await.unwrap();
         assert_eq!(s.pruned, 1, "c2 vanished from the export");
 
-        let ids: Vec<String> = db
-            .load_conversations()
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|c| c.id)
-            .collect();
-        assert_eq!(ids, vec!["c1".to_string()]);
+        let held = dump(db.pool(), "conversations").await;
+        assert_eq!(held.keys().collect::<Vec<_>>(), ["c1"]);
 
         // The always-paired lifecycle holds through a delete too: the
         // sidecar row goes with its object row.
@@ -707,15 +703,7 @@ mod tests {
         );
         let s = ingest(keeping()).await.unwrap();
         assert_eq!((s.pruned, s.kept_deleted_upstream), (0, 2));
-        let mut ids: Vec<String> = db
-            .load_conversations()
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|c| c.id)
-            .collect();
-        ids.sort();
-        assert_eq!(ids, ["c1", "c2"]);
+        assert_eq!(dump(db.pool(), "conversations").await.len(), 2);
         assert_eq!(dump(db.pool(), "projects").await.len(), 2);
         db.close().await;
     }
