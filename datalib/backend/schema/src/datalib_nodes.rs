@@ -129,10 +129,10 @@ pub struct DatalibNode {
     #[col(sql = "INTEGER", is = "document")]
     pub is_document: bool,
     /// The author's name, where the record itself gives one: an email's
-    /// `From`, the model's slug on an assistant's reply. Null beside an
-    /// `author_handle` where it gives only an id, as in Slack, Discord and
-    /// most chats: the name is on the card that holds that handle
-    /// (`contact_record_handles`, then `contact_records.name`).
+    /// `From`, the model's slug on an assistant's reply, the account on a
+    /// prompt. Null beside an `author_handle` where it gives only an id, as
+    /// in Slack, Discord and most chats: the name is on the card that holds
+    /// that handle (`contact_record_handles`, then `contact_records.name`).
     ///
     /// The grid reads it there, their own source's card first. Null alone
     /// where no one wrote the row: a heading such as "Description" or a

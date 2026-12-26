@@ -10,7 +10,7 @@ use datalib_etl_github::{
     ingest::schema_raw::{self, full_ddl},
 };
 use datalib_etl_github_render::raw::GITHUB;
-use datalib_etl_organize_replay::World;
+use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World};
 use serde_json::{json, Value};
 
 const REPO: &str = "enterprise-d/warp";
@@ -314,4 +314,12 @@ async fn a_failed_download_is_filed_on_its_pull_request() {
         .filed_under("pull_requests", "enterprise-d/warp#8")
         .await;
     assert!(!over.contains('#'), "a pull request not held: {over}");
+}
+
+/// One comment costs what it costs, however many pull requests there are.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_comment_costs_the_same_among_more_pull_requests() {
+    let held = |i: usize| vec![pr(REPO, i as i64, json!({}))];
+    let change = [inline(1, "2364-04-11T10:00:00Z", 9, None)];
+    costs_the_same_in_a_larger_store([world().await, world().await], held, &change, &[]).await;
 }

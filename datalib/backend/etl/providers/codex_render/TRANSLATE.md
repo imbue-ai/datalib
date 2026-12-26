@@ -26,7 +26,7 @@ title in its name.
 A line of a rollout says less than its node does: its model is in the
 `turn_context` before it, a tool's name is in the call, and whether the
 person typed a prompt may be in an event after it. `around` reads the
-whole thread and writes what each line needs, so `line` reads two rows. A
+whole thread and writes what each line needs, so `line` reads a few rows. A
 line added to a thread of ten thousand reads the thread once and builds
 the one line, and any other whose row of `organize_lines` it changed.
 

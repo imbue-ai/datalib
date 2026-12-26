@@ -1,5 +1,5 @@
-//! `datalib-etl-chat-common` — shared markdown and node rendering
-//! for chat-style providers (Signal, WhatsApp, Beeper, …).
+//! `datalib-etl-chat-common` — the nodes of a chat, shared
+//! by chat-style providers (Signal, WhatsApp, Beeper, …).
 
 pub mod account;
 pub mod branches;
@@ -17,7 +17,7 @@ pub mod types;
 pub mod whole;
 
 pub use account::account_label;
-pub use render::{Layout, RenderProfile, LAYOUT_VERSION};
+pub use render::{Layout, RenderProfile};
 // Re-exported so a provider can name its `created_at` precision without
 // taking a dependency on `datalib-time` just for the enum.
 pub use datalib_time::RecordStampPrecision;

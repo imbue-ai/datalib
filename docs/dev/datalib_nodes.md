@@ -70,8 +70,8 @@ From a checkout:
    `COLUMN_REASONS` (§"Why each column is on the row"), and add a setter on
    `DatalibNodeBuilder` (`schema/src/datalib_nodes_builder.rs`).
 2. Fill it where rows are built: the shared layers, and the render crates
-   that build rows themselves (`git grep -l 'DatalibNode::builder'
-   datalib/backend/etl`; pdf writes the struct literally).
+   that build rows themselves (`git grep -lE 'DatalibNode(::builder| \{)'
+   datalib/backend/etl`).
 3. If it is a string, say whether a person reads it as a name or a label:
    add it to `clean_row` (`etl/render/src/names.rs`), which strips its bidi
    controls, or to that file's `KEPT` list as an id, a path, a stamp or a
@@ -104,7 +104,11 @@ From a checkout:
    `<p>_render`, `<p>_config`; `AGENTS.md` §"Ingest and render are separate
    crates" in the repo), a `Provider` variant (`schema/src/providers.rs`)
    and an `IdNamespace` variant (`datalib/backend/id/src/lib.rs`). The
-   render crate emits its nodes through a shared layer where one fits.
+   render crate is a `Source`
+   ([`etl/organize`](../../datalib/backend/etl/organize/README.md)), and
+   emits its nodes through a shared layer where one fits. The whole recipe:
+   [`data_architecture_ingestion_practices.md`](data_architecture_ingestion_practices.md)
+   §"The recipe".
 2. Add it to the deps of `datalib/backend/datalib_step` and to the table in
    `datalib/backend/datalib_step/src/dispatch.rs`. A source's steps then
    reach the grid index by its `*/render_markdown` input, with no edit
@@ -253,8 +257,8 @@ email's `From`, the name a webhook posted under. A Discord message has only
 its writer's id, so its `author` is null and the name is on the person's
 card, which a rename changes and no message. The grid reads it there, for
 showing, sorting and grouping alike (`read` on the column in
-`datalib_nodes.rs`): the row's own source's card first, then any other. Slack
-and most other chats are the same.
+`datalib_nodes.rs`): the row's own source's card first, then any other. So it
+is for Beeper, Google Chat, Signal, Slack and WhatsApp.
 
 ### `email` and `phone`
 

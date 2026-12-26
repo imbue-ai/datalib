@@ -46,7 +46,7 @@ edges for an edition named in an `alignment_pairs` entry:
 - one from a chapter to the same chapter in each counterpart edition.
   Its `label` is the counterpart edition's short id.
 - one `bilingual-alignment` edge per aligned sentence pair, from the
-  sentence span on this side to the sentence span on the other.
+  sentence's node on this side to the sentence's node on the other.
 
 ### Label conventions
 

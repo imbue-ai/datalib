@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl_google_chat::ingest::schema_raw::{full_ddl, message_key, GoogleChatAttachmentRow};
 use datalib_etl_google_chat_render::{ids, organize::GoogleChat};
-use datalib_etl_organize_replay::World;
+use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World, ADDS_UP};
 use serde_json::{json, Value};
 
 const BRIDGE: &str = "spaces/AAAABridge";
@@ -313,4 +313,22 @@ async fn what_does_not_read_is_a_problem() {
         read.contains("Engage.") && !read.contains("Belay"),
         "{read}"
     );
+}
+
+/// One message costs what it costs, however much its space holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_costs_the_same_in_a_larger_space() {
+    let held = |i: usize| {
+        let first = [
+            account("me"),
+            space(BRIDGE, "Bridge"),
+            sender(RIKER, "Will Riker"),
+        ];
+        let first = first.into_iter().filter(|_| i == 0);
+        first
+            .chain([says(BRIDGE, i as u64 + 1, RIKER, "Status?")])
+            .collect()
+    };
+    let change = [says(BRIDGE, 9_000, RIKER, "Nominal.")];
+    costs_the_same_in_a_larger_store([world().await, world().await], held, &change, ADDS_UP).await;
 }

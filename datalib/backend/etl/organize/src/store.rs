@@ -670,8 +670,9 @@ async fn delete(conn: &mut SqliteConnection, table: &'static Table, rows: &[&Row
         sql_id!("etl.organize.delete_rows"),
         table.name,
         format!(
-            "DELETE FROM {} WHERE {} IN (SELECT value FROM json_each(?))",
+            "DELETE FROM {} INDEXED BY {} WHERE {} IN (SELECT value FROM json_each(?))",
             quote_ident(table.name),
+            quote_ident(&format!("sqlite_autoindex_{}_1", table.name)),
             quote_ident(table.key)
         ),
     );
@@ -727,7 +728,8 @@ async fn write_problems(
     type Found = (String, String, String, String);
     let had: BTreeSet<Found> = sql!(
         "etl.organize.read_units_problems",
-        "SELECT unit, problem_uuid, scope_key, problem FROM organize_problems \
+        "SELECT unit, problem_uuid, scope_key, problem \
+           FROM organize_problems INDEXED BY sqlite_autoindex_organize_problems_1 \
           WHERE function = ?1 AND unit IN (SELECT value FROM json_each(?2))"
     )
     .query_as()
@@ -750,7 +752,7 @@ async fn write_problems(
     }
     sql!(
         "etl.organize.delete_units_problems",
-        "DELETE FROM organize_problems \
+        "DELETE FROM organize_problems INDEXED BY sqlite_autoindex_organize_problems_1 \
           WHERE function = ?1 AND unit IN (SELECT value FROM json_each(?2))"
     )
     .query()
@@ -872,7 +874,8 @@ async fn write_reads(
 ) -> Result<()> {
     let had: Vec<(String, String, String, String)> = sql!(
         "etl.organize.read_units_reads",
-        "SELECT unit, table_name, column_name, value FROM organize_reads \
+        "SELECT unit, table_name, column_name, value \
+           FROM organize_reads INDEXED BY sqlite_autoindex_organize_reads_1 \
           WHERE function = ?1 AND unit IN (SELECT value FROM json_each(?2))"
     )
     .query_as()

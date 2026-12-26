@@ -110,10 +110,8 @@ params name.
   backup seems to have dropped are kept, until a newer backup reads
   cleanly. The Manage row shows an error (`phase:frames`). Cause:
   Datalib's implementation, chosen so a bad read never deletes.
-- **A stored message that the render cannot decode disappears from the
-  page without a warning.** Cause: Datalib's implementation, an
-  accidental limitation (the render treats an unreadable stored message
-  as one with no text and drops it).
+- **A stored message that the render cannot decode is left off the page**,
+  and is an error on the Manage row. Cause: Datalib's implementation.
 - **A stop is honoured only between backups.** A backup that has begun
   is read to its end. Cause: Datalib's implementation.
 - **Times are to the millisecond with no time zone.** A backup records

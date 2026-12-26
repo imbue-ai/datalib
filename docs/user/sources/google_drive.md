@@ -292,7 +292,7 @@ One row per version of a file a sync stored. Rows are only ever added: a file's 
 
 One row per part of a capture, pointing at its bytes in `blobs.sqlite`.
 A part is also its key in `blobs.sqlite`, `…/ref/capture_parts/<part>`,
-which a page links an image by whether or not it is held. Each part
+which a page links an image by where its bytes were stored. Each part
 names its file, so no two files share a key. Two captures of one file
 do: a sync points the key at the newer capture's bytes, but the pass an
 upgrade makes over every key may point it at either.

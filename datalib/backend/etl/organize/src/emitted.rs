@@ -143,7 +143,8 @@ async fn holders(
 ) -> Result<HashMap<String, (String, String)>> {
     let held: Vec<(String, String, String)> = sql!(
         "etl.organize.read_who_holds",
-        "SELECT uuid, function, unit FROM organize_nodes \
+        "SELECT uuid, function, unit \
+           FROM organize_nodes INDEXED BY sqlite_autoindex_organize_nodes_1 \
           WHERE uuid IN (SELECT value FROM json_each(?))"
     )
     .query_as()
@@ -177,7 +178,7 @@ pub(crate) async fn count_documents(
 ) -> Result<usize> {
     let documents: i64 = sql!(
         "etl.organize.count_documents_among_nodes",
-        "SELECT count(*) FROM datalib_nodes \
+        "SELECT count(*) FROM datalib_nodes INDEXED BY sqlite_autoindex_datalib_nodes_1 \
           WHERE uuid IN (SELECT value FROM json_each(?)) AND is_document = 1"
     )
     .query_scalar()
@@ -198,7 +199,8 @@ async fn own(
     if !gone.is_empty() {
         sql!(
             "etl.organize.delete_nodes_held",
-            "DELETE FROM organize_nodes WHERE uuid IN (SELECT value FROM json_each(?))"
+            "DELETE FROM organize_nodes INDEXED BY sqlite_autoindex_organize_nodes_1 \
+              WHERE uuid IN (SELECT value FROM json_each(?))"
         )
         .query()
         .bind(serde_json::to_string(gone)?)

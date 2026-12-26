@@ -403,3 +403,20 @@ fn the_change_list_names_the_message_whose_image_alone_changed() {
         "an image taken away is a change too"
     );
 }
+
+/// Every seal of a render says what its store holds. It read each node's row
+/// for that, not only the documents'.
+#[test]
+fn counting_what_a_store_holds_reads_one_index_entry_a_document() {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let store = IndexedMarkdownStore::open(dir.path(), Provider::Test).unwrap();
+    store.put_document(&chat(100)).unwrap();
+    store.commit("the chat").unwrap();
+    let (held, counted) = datalib_sql_work::counted_blocking(|| store.holdings().unwrap());
+    store.close();
+    assert_eq!((held.documents, held.items), (1, 100));
+    let counted = counted.expect("this test counts").statements;
+    let walked = counted["etl.render.store.count_documents_and_items"].rows_scanned;
+    assert_eq!(walked, 1);
+}
