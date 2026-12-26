@@ -11,6 +11,7 @@
 //! an unboxed driver would be compiled again with every provider change.
 //! Boxing it here compiles it here, once.
 
+pub mod all_at_once;
 #[cfg(test)]
 mod bridge;
 pub mod compact;

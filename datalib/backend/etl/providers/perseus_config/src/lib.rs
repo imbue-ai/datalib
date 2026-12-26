@@ -1,7 +1,7 @@
 //! Provider-owned config schema for the `perseus` source.
 //! Schema-only (serde + anyhow).
 
-use datalib_source_common::{LocalPath, RenderCommon, SourceCommon};
+use datalib_source_common::{RenderCommon, SourceCommon};
 use serde::{Deserialize, Serialize};
 
 /// This source's config stanzas, for `datalib-step help`.
@@ -16,20 +16,12 @@ pub const EXAMPLES: &[datalib_source_common::ConfigExample] = &[
         method: "github",
         toml: include_str!("../examples/complete_github.toml"),
     },
-    datalib_source_common::ConfigExample {
-        kind: datalib_source_common::ExampleKind::Minimal,
-        method: "fswalk",
-        toml: include_str!("../examples/minimal_fswalk.toml"),
-    },
-    datalib_source_common::ConfigExample {
-        kind: datalib_source_common::ExampleKind::Complete,
-        method: "fswalk",
-        toml: include_str!("../examples/complete_fswalk.toml"),
-    },
 ];
 
-/// The perseus-owned slice of a `perseus` source: `github` fetches TEI
-/// files from PerseusDL, `fswalk` reads those a person put in a folder.
+/// The perseus-owned slice of a `perseus` source. `github` — TEI files
+/// fetched from PerseusDL — is its one ingest method. A tree staged by
+/// hand has no ingest step at all: its render step names the tree on
+/// `common.input_path`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PerseusConfig {
@@ -39,31 +31,18 @@ pub struct PerseusConfig {
     pub common: SourceCommon,
     #[serde(default)]
     pub github: Option<PerseusSync>,
-    /// A folder of TEI files: every `.xml` file right in it, named as
-    /// PerseusDL names them (`tlg0003.tlg001.perseus-grc2.xml`).
-    #[serde(default)]
-    pub fswalk: Option<LocalPath>,
 }
 
 impl PerseusConfig {
     pub fn validate(&self) -> anyhow::Result<()> {
-        let sync = self.github.as_ref();
-        if sync.is_some() && self.fswalk.is_some() {
-            anyhow::bail!("perseus takes one of `github` and `fswalk`, not both");
-        }
-        if sync.is_some_and(|sync| !sync.alignment_pairs.is_empty()) {
-            anyhow::bail!(
-                "perseus `github.alignment_pairs` is a render knob — put \
-                 `alignment_pairs` in the render step's params instead"
-            );
-        }
         Ok(())
     }
 }
 
 /// Params for the perseus **render** step. Split from [`PerseusConfig`]
 /// (the download-step params) so each step's params carry only what
-/// that step reads.
+/// that step reads. Perseus is file-tree-backed, so render reads
+/// `common.input_path` (a tree staged by hand) else the ingest tree.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PerseusRenderConfig {
@@ -92,8 +71,6 @@ pub struct PerseusSync {
 }
 
 impl datalib_source_common::IngestMethods for PerseusConfig {
-    const METHODS: &'static [datalib_source_common::IngestMethod] = &[
-        datalib_source_common::IngestMethod::origin("github"),
-        datalib_source_common::IngestMethod::local("fswalk"),
-    ];
+    const METHODS: &'static [datalib_source_common::IngestMethod] =
+        &[datalib_source_common::IngestMethod::origin("github")];
 }

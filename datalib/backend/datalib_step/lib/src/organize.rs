@@ -36,10 +36,16 @@ const HANDLE_RULES_PARAM: &str = "_handle_rules";
 const SHARED_RULES_PARAM: &str = "_shared_render_rules";
 
 pub fn declared_params(source: &dyn Source) -> Value {
+    let mut params = params_of(source.params(), source.version());
+    params[TABLES_PARAM] = shape_hash(source).into();
+    params
+}
+
+/// What a render with these settings, at this version, declares.
+pub(crate) fn params_of(own: String, version: u32) -> Value {
     let params = [
-        (OWN_PARAM, Value::from(source.params())),
-        (VERSION_PARAM, Value::from(source.version())),
-        (TABLES_PARAM, Value::from(shape_hash(source))),
+        (OWN_PARAM, Value::from(own)),
+        (VERSION_PARAM, Value::from(version)),
         (STORE_SCHEMA_PARAM, Value::from(schema_hash())),
         (
             HANDLE_RULES_PARAM,
@@ -69,13 +75,13 @@ fn changed_params(stored: &str, declared: &Value) -> Vec<String> {
 /// Whether another build made what is under `rendered_root`, so that the next
 /// run makes all of it again, which nothing else would say is owed. A param a
 /// person changed is the runner's to notice.
-pub fn another_build_made(rendered_root: &Path, source: &dyn Source) -> Result<bool> {
+pub fn another_build_made(rendered_root: &Path, declared: &Value) -> Result<bool> {
     let Some(store) = IndexedMarkdownStore::open_for_reading(rendered_root, None)? else {
         return Ok(false);
     };
     let cursor = store.cursor();
     store.close();
-    let changed = cursor?.map(|c| changed_params(&c.params, &declared_params(source)));
+    let changed = cursor?.map(|c| changed_params(&c.params, declared));
     Ok(changed.is_some_and(|changed| changed.iter().any(|key| key != OWN_PARAM)))
 }
 
@@ -391,7 +397,7 @@ mod tests {
         store.commit("test").unwrap();
         store.close();
         for (functions, owed) in [(OLD, false), (NEW, true)] {
-            let owes = another_build_made(root.path(), &Logs(functions)).unwrap();
+            let owes = another_build_made(root.path(), &declared_params(&Logs(functions))).unwrap();
             assert_eq!(owes, owed);
         }
     }

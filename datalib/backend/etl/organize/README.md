@@ -3,7 +3,8 @@
 A source's raw rows become nodes here, and stay right as the raw rows
 change. A source writes plain functions. This crate decides which of them
 to run again after a change, and nothing in a source has to think about
-that.
+that. Every source is built this way but Perseus, which shows one built
+without it (`AllAtOnce`, [`etl/render/src/all_at_once.rs`](../render/src/all_at_once.rs)).
 
 ## What a source writes
 

@@ -7,6 +7,7 @@
 //! `datalib_etl` and stops there, so moving a `datalib_nodes` column does
 //! not rebuild the code that fetches from Slack.
 
+pub mod all_at_once;
 pub mod blocks;
 mod card_names;
 pub mod diff;

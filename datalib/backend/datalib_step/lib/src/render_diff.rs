@@ -174,8 +174,14 @@ async fn run_unboxed(
         raw_path,
         ..
     } = planned;
-    let Processors::Render(renders) = processors else {
-        anyhow::bail!("the diff driver was handed source {name:?}'s download processors");
+    let renders = match processors {
+        Processors::Render(renders) => renders,
+        Processors::RenderAll(_) => anyhow::bail!(
+            "source {name:?} keeps no raw store, so there are no two commits of it to compare"
+        ),
+        Processors::Ingest(_) | Processors::Kept => {
+            anyhow::bail!("the diff driver was handed source {name:?}'s download processors")
+        }
     };
     let progress = emitter.progress();
     let source = RenderSource {
@@ -353,7 +359,11 @@ pub fn render_diff_source(
 }
 
 /// Make `nodes` all that `store` holds. Says how many documents went.
-fn replace_all(store: &IndexedMarkdownStore, version: u32, nodes: Vec<NodeParts>) -> Result<usize> {
+pub(crate) fn replace_all(
+    store: &IndexedMarkdownStore,
+    version: u32,
+    nodes: Vec<NodeParts>,
+) -> Result<usize> {
     let nodes = nodes.into_iter().map(NodeParts::checked);
     let mut nodes: Vec<Checked> = nodes.collect::<Result<_>>()?;
     let problems: Vec<_> = nodes.iter_mut().flat_map(Checked::take_problems).collect();

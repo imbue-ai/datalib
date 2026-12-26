@@ -490,10 +490,10 @@ async fn another_build_made(env: &StepEnv, tree: &Path, params: serde_json::Valu
         tree.clone(),
         params,
     )?;
-    let crate::planned_source::Processors::Render(renders) = planned.processors else {
+    let Some(declared) = planned.processors.declared_params() else {
         return Ok(false);
     };
-    tokio::task::spawn_blocking(move || crate::organize::another_build_made(&tree, &*renders))
+    tokio::task::spawn_blocking(move || crate::organize::another_build_made(&tree, &declared))
         .await
         .context("reading the render store's versions panicked")?
 }
@@ -973,12 +973,15 @@ mod tests {
         (dir, raw)
     }
 
-    /// Each source type's store as this build creates it.
+    /// Each source type's store as this build creates it. A type with no
+    /// raw store (Perseus) has no entry.
     async fn current_shapes() -> Shapes {
         let mut shapes = Shapes::new();
         for &t in SourceType::VARIANTS {
             let (_dir, raw) = fresh(t.as_str()).await;
-            shapes.insert(t.as_str().to_string(), shape_of(&entities_db(&raw)).await);
+            if entities_db(&raw).exists() {
+                shapes.insert(t.as_str().to_string(), shape_of(&entities_db(&raw)).await);
+            }
         }
         shapes
     }

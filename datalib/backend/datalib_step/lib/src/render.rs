@@ -54,9 +54,6 @@ async fn run_unboxed(
         raw_path,
         ..
     } = planned;
-    let Processors::Render(renders) = processors else {
-        anyhow::bail!("the render driver was handed source {name:?}'s download processors");
-    };
     let progress = emitter.progress();
     // Counted out here because the count is async and `blocking()`
     // cannot drive a future from inside the `spawn_blocking` thread below.
@@ -80,10 +77,15 @@ async fn run_unboxed(
         progress: progress.clone(),
     };
     // The store's calls block, so it runs on a thread that may.
-    let report =
-        tokio::task::spawn_blocking(move || crate::organize::organize_source(&*renders, source))
-            .await
-            .context("render task panicked")??;
+    let report = tokio::task::spawn_blocking(move || match processors {
+        Processors::Render(renders) => crate::organize::organize_source(&*renders, source),
+        Processors::RenderAll(renders) => crate::all_at_once::render(&*renders, source),
+        Processors::Ingest(_) | Processors::Kept => {
+            anyhow::bail!("the render driver was handed a source's download processors")
+        }
+    })
+    .await
+    .context("render task panicked")??;
 
     tracing::info!(
         docs = report.docs,

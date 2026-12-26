@@ -415,7 +415,7 @@ mod tests {
             let ty = group.r#type.as_deref();
             assert_eq!(
                 s.reads.map(|r| r.as_str()),
-                crate::step_entry::reads(f),
+                crate::step_entry::reads(f, ty),
                 "{name}: {}'s reads",
                 s.id
             );

@@ -171,8 +171,6 @@ pub enum Retired {
     /// An index step that is not handed the config's groups and steps
     /// (`config_entries.rs`).
     NoConfigEntries,
-    /// A Perseus render that reads a folder itself (`perseus_folder.rs`).
-    PerseusRenderFolder,
 }
 
 /// Which retired shape this config is in, or `None` when it is already
@@ -333,10 +331,17 @@ fn rewrite_ingest_params(ty: &str, params: &mut toml::Table) -> Result<()> {
             t.remove("sources");
             insert(params, "texts", t);
         }
-        "perseus" => match input_path {
-            Some(p) => insert(params, "fswalk", with_path(toml::Table::new(), Some(p))),
-            None => insert(params, "github", table_from_sync(sync.take(), "github")?),
-        },
+        "perseus" => {
+            if input_path.is_some() {
+                bail!(
+                    "perseus: `common.input_path` on the ingest step has no home any more. \
+                     A fetched tree is the ingest tree itself; a tree staged by hand is \
+                     named on the *render* step's `common.input_path`, with no ingest step. \
+                     Move or drop it, then run this again."
+                );
+            }
+            insert(params, "github", table_from_sync(sync.take(), "github")?);
+        }
         "signal" | "whatsapp" => {
             let mut t = table_from_sync(sync.take(), "backup")?;
             for old in ["snapshot_dir", "backup_dir"] {

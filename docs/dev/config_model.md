@@ -93,7 +93,8 @@ it needs, since the runner infers nothing from the program's name:
   may reach: `network`").
 
 - **`reads`.** `ingest` writes none, since it reads nothing. `embed`,
-  `embed_images` and `embedding_map` read their inputs off disk and write
+  `embed_images`, `embedding_map` and perseus's
+  `render_markdown` read their inputs off disk and write
   `reads = "files"`. Every other step writes `reads = "pinned"`, even
   while its `inputs` are empty, as a **fan-in**'s are until a source is
   added: a step that reads one function of every group by a pattern
@@ -251,7 +252,7 @@ its own `path`. Each type declares its own:
 | airvisual, facebook, google_takeout, linkedin | `export` |
 | signal, sms_backup_restore, whatsapp | `backup` |
 | file_inventory, markdown, media, pdf | `fswalk` |
-| beeper `texts` · apple_messages `messages` · apple_photos `library` · claude_code `sessions` · codex `sessions` · perseus `github` · perseus `fswalk` | |
+| beeper `texts` · apple_messages `messages` · apple_photos `library` · claude_code `sessions` · codex `sessions` · perseus `github` | |
 
 `datalib-step help <type>` prints one source's methods and fields.
 
@@ -836,7 +837,6 @@ header has the detail.
 | 19 | `step_network.rs` | a step that does not write `network` gets `network = "any"`, what it reaches without the line; a `command` that spans lines is refused |
 | 20 | `applet_network.rs` | the same for an applet |
 | 21 | `config_entries.rs` | the index step gets `config_entries = true` |
-| 22 | `perseus_folder.rs` | a Perseus render's `common.input_path` becomes the `fswalk.path` of a new ingest step, which the render reads; a source that has an ingest step already is refused |
 
 At boot the server also moves what rows 1, 3 and 11 renamed, before
 the loop starts. Where both the old and the new name of a folder exist,

@@ -30,7 +30,8 @@ ROOT="$(mktemp -d -t datalib-perseus.XXXXXX)"
 trap 'rm -rf "$ROOT"' EXIT INT TERM
 echo "Perseus data root: $ROOT" >&2
 
-# The ingest step reads the fixture's folder. We build the search index here
+# Render-only DAG config: no download step, so the render step reads
+# the TEI XMLs directly from `input_path`. We build the search index here
 # even though we won't use the search bar, because the `unified_grid_and_search_index`
 # applet serves the grid off both indexes and paying for it once is
 # easier than special-casing it out.
@@ -59,18 +60,12 @@ id = "perseus"
 type = "perseus"
 
 [[steps]]
-id = "perseus/ingest"
-command = "datalib-step run ingest perseus"
-network = "any"
-[steps.params.fswalk]
-path = "$PERSEUS_FIXTURE_DIR"
-
-[[steps]]
 id = "perseus/render_markdown"
 command = "datalib-step run render_markdown perseus"
 network = "any"
-inputs = ["perseus/ingest"]
-reads = "pinned"
+reads = "files"
+[steps.params.common]
+input_path = "$PERSEUS_FIXTURE_DIR"
 
 [[groups]]
 id = "unified_grid_and_search_index"

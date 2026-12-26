@@ -22,7 +22,9 @@ tables this one fills are [`datalib_nodes.md`](datalib_nodes.md) and
   its fix is a re-render, never a re-fetch.
 - **unit**: what one of a source's functions is run once for, and what a run
   decides to build again: a message, an event, a page. It makes a node, or
-  a few; never a chat with its messages in it.
+  a few; never a chat with its messages in it. Perseus alone has none: it
+  reads files, not a raw store, and makes everything on every run
+  (`etl/render/src/all_at_once.rs`).
 
 Two other steps read a raw store and share none of this: a source of
 numbers over time writes time series with `render_time_series`
@@ -518,7 +520,7 @@ will not parse is null too, and its failure a problem on the node, so an
 empty time is never mistaken for a record that had none.
 
 Perseus breaks this rule: it stamps each section 2026-01-01 plus an offset
-derived from its locator (`stamp` in `perseus_render/src/nodes.rs`), to give
+derived from its locator (`render_synth_ts` in `perseus_render`), to give
 the text an order.
 
 ### Entities without a time-shape

@@ -112,7 +112,7 @@ pub fn plan(
                         // Rate-limit bounds are download-only machinery.
                         download_params: Default::default(),
                         params,
-                        processors: Processors::Render($rnp::processor::plan_render(ctx, cfg)?),
+                        processors: $rnp::processor::plan_render(ctx, cfg)?.into(),
                     }
                 }
             }
@@ -666,10 +666,8 @@ mod tests {
             params,
         )
         .unwrap();
-        let Processors::Render(renders) = planned.processors else {
-            panic!("{source_type}: a render plan holds a source to render");
-        };
-        crate::organize::declared_params(&*renders)
+        let params = planned.processors.declared_params();
+        params.unwrap_or_else(|| panic!("{source_type}: a render plan holds a source to render"))
     }
 
     /// Every knob of every render config is a render param, so changing
@@ -1033,11 +1031,8 @@ mod tests {
                 assert!(ty.item_table().is_none(), "{ty}: no render plan to check");
                 continue;
             };
-            let Processors::Render(processors) = planned.processors else {
-                panic!("{ty}: a render phase planned other than a render");
-            };
             assert_eq!(
-                processors.functions().is_empty(),
+                planned.processors.is_empty(),
                 ty.item_table().is_some(),
                 "{ty}: renders nothing exactly when it names an item table"
             );

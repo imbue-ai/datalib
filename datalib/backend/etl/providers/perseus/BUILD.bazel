@@ -17,18 +17,17 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     proc_macro_deps = [
-        "//datalib/backend/etl/macros:datalib_etl_macros",
         "@datalib_crates//:async-trait",
     ],
     deps = [
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/providers/perseus_config:datalib_etl_perseus_config",
-        "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/web:datalib_etl_web",
-        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/problems:datalib_problems",
+        "//datalib/backend/step_problems:datalib_step_problems",
+        "//datalib/backend/step_protocol:datalib_step_protocol",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:sqlx",
         "@datalib_crates//:tracing",
     ],
 )
@@ -45,12 +44,14 @@ rust_test(
     ],
 )
 
-# End-to-end: read the tiny fixture as a folder, and as an earlier build
-# left it in the step's own, and organize it.
+# End-to-end translate smoke test against the in-crate tiny fixture.
+# Bazel stages the fixture via `data` and points
+# PERSEUS_FIXTURE_DIR at the runfiles-relative path (the test reads
+# it with CARGO_MANIFEST_DIR as the cargo fallback).
 rust_test(
-    name = "perseus_e2e",
-    size = "small",
-    srcs = ["tests/perseus_e2e.rs"],
+    name = "perseus_translate_test",
+    srcs = ["tests/perseus_translate.rs"],
+    crate_root = "tests/perseus_translate.rs",
     data = [":tiny_fixture"],
     edition = "2021",
     env = {
@@ -58,12 +59,8 @@ rust_test(
     },
     deps = [
         ":datalib_etl_perseus",
-        "//datalib/backend/etl:datalib_etl",
-        "//datalib/backend/etl/files:datalib_etl_files",
-        "//datalib/backend/etl/organize:datalib_etl_organize",
-        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
         "//datalib/backend/etl/providers/perseus_render:datalib_etl_perseus_render",
-        "@datalib_crates//:tempfile",
-        "@datalib_crates//:tokio",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/render:datalib_etl_render",
     ],
 )

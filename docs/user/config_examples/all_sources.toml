@@ -2400,12 +2400,12 @@ locks = ["embedder"]
 # PerseusDL's public GitHub repository, with every option set, and
 # searchable. No credentials.
 [[groups]]
-id = "perseus-github"
+id = "perseus"
 name = "Perseus"
 type = "perseus"
 
 [[steps]]
-id = "perseus-github/ingest"
+id = "perseus/ingest"
 command = "datalib-step run ingest perseus"
 network = "any"
 
@@ -2424,68 +2424,26 @@ files = [
 ]
 
 [[steps]]
-id = "perseus-github/render_markdown"
+id = "perseus/render_markdown"
 command = "datalib-step run render_markdown perseus"
 network = "any"
-inputs = ["perseus-github/ingest"]
-reads = "pinned"
-
-[steps.params]
-# Edition pairs to align sentence by sentence; default none. Aligning
-# fetches a ~450 MB model once, into ~/.cache/datalib/models.
-alignment_pairs = [["perseus-grc2", "perseus-eng4"]]
-
-# Search by meaning: cuts this source's documents into chunks and embeds
-# them. Leave it out and keyword search still finds it.
-[[steps]]
-id = "perseus-github/embed"
-command = "datalib-step run embed perseus"
-network = "any"
-inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+inputs = ["perseus/ingest"]
 reads = "files"
-locks = ["embedder"]
-
-# --- perseus by `fswalk` ------------------------------------------------
-
-# Greek and Latin texts from a folder of the Perseus Digital Library's TEI
-# files on this machine, with every option set, and searchable. No account
-# and no credentials.
-[[groups]]
-id = "perseus-fswalk"
-name = "Perseus"
-type = "perseus"
-
-[[steps]]
-id = "perseus-fswalk/ingest"
-command = "datalib-step run ingest perseus"
-network = "any"
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
-[steps.params.fswalk]
-# Every `.xml` file right in it is read, and none in a folder inside it.
-# Each keeps the name PerseusDL gives it: tlg0003.tlg001.perseus-grc2.xml.
-path = "~/Downloads/perseus-tei"
-
-[[steps]]
-id = "perseus-fswalk/render_markdown"
-command = "datalib-step run render_markdown perseus"
-network = "any"
-inputs = ["perseus-fswalk/ingest"]
-reads = "pinned"
 
 [steps.params]
 # Edition pairs to align sentence by sentence; default none. Aligning
 # fetches a ~450 MB model once, into ~/.cache/datalib/models.
 alignment_pairs = [["perseus-grc2", "perseus-eng4"]]
 
+# A tree of TEI files staged by hand, read instead of what the ingest step
+# fetched. Only for a source with no ingest step, so it stays off here.
+# [steps.params.common]
+# input_path = "~/Downloads/perseus-tei"
+
 # Search by meaning: cuts this source's documents into chunks and embeds
 # them. Leave it out and keyword search still finds it.
 [[steps]]
-id = "perseus-fswalk/embed"
+id = "perseus/embed"
 command = "datalib-step run embed perseus"
 network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]

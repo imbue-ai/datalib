@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use datalib_etl::processor::DataProcessor;
 use datalib_etl_organize::{Function, Output, Reader, Source, Table};
+use datalib_etl_render::all_at_once::AllAtOnce;
 use datalib_source_common::{DownloadParams, Reach};
 
 use crate::source_type::SourceType;
@@ -41,6 +42,20 @@ pub enum Processors {
     /// run, and the raw store it has is what it publishes.
     Kept,
     Render(Box<dyn Source>),
+    /// A render that makes everything there is on every run.
+    RenderAll(Box<dyn AllAtOnce>),
+}
+
+impl From<Box<dyn Source>> for Processors {
+    fn from(source: Box<dyn Source>) -> Self {
+        Processors::Render(source)
+    }
+}
+
+impl From<Box<dyn AllAtOnce>> for Processors {
+    fn from(source: Box<dyn AllAtOnce>) -> Self {
+        Processors::RenderAll(source)
+    }
 }
 
 /// A source with no documents: its render step counts the rows its download
@@ -72,6 +87,17 @@ impl Processors {
             Processors::Ingest(p) => p.len(),
             Processors::Kept => 0,
             Processors::Render(source) => source.functions().len(),
+            Processors::RenderAll(_) => 1,
+        }
+    }
+
+    /// What every node a render makes depends on besides its input; `None`
+    /// for a download.
+    pub fn declared_params(&self) -> Option<serde_json::Value> {
+        match self {
+            Processors::Ingest(_) | Processors::Kept => None,
+            Processors::Render(source) => Some(crate::organize::declared_params(&**source)),
+            Processors::RenderAll(source) => Some(crate::all_at_once::declared_params(&**source)),
         }
     }
 

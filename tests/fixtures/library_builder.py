@@ -152,7 +152,7 @@ id = "{name}"
         name,
         "render_markdown",
         run("render_markdown", type_str),
-        "pinned",
+        "files" if type_str == "perseus" else "pinned",
         None,
     )
     series_block = ""

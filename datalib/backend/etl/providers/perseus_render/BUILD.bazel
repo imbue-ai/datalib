@@ -9,11 +9,7 @@ rust_library(
     crate_name = "datalib_etl_perseus_render",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
-    proc_macro_deps = [
-        "@datalib_crates//:async-trait",
-    ],
     deps = [
-        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/providers/perseus:datalib_etl_perseus",
         "//datalib/backend/etl/providers/perseus_config:datalib_etl_perseus_config",
         "//datalib/backend/etl/render:datalib_etl_render",
@@ -31,6 +27,7 @@ rust_library(
         "@datalib_crates//:quick-xml",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tokenizers",
+        "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
         # Sentence-level alignment via Ancient-Greek-BERT runs through
         # candle-transformers; the pinned files are fetched lazily by
@@ -44,17 +41,7 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_perseus_render",
     edition = "2021",
-)
-
-rust_test(
-    name = "render_store_test",
-    size = "small",
-    srcs = ["tests/render_store.rs"],
-    edition = "2021",
     deps = [
-        ":datalib_etl_perseus_render",
-        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
-        "//datalib/backend/etl/providers/perseus:datalib_etl_perseus",
-        "@datalib_crates//:tokio",
+        "@datalib_crates//:tempfile",
     ],
 )

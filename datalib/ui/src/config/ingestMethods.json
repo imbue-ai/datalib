@@ -229,10 +229,6 @@
     {
       "path": "github",
       "reach": "origin"
-    },
-    {
-      "path": "fswalk",
-      "reach": "local"
     }
   ],
   "signal": [
