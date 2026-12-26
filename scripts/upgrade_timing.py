@@ -861,7 +861,7 @@ def busy_with(source: Path) -> list[str]:
     taken while one writes may hold half a write."""
     want = str(source.resolve()).lower()
     ps = subprocess.run(
-        ["ps", "-axo", "pid=,command="], capture_output=True, text=True, check=True
+        ["ps", "-axo", "pid=,command="], stdout=subprocess.PIPE, text=True, check=True
     ).stdout
     hits = []
     for line in ps.splitlines():
