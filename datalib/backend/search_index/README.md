@@ -128,7 +128,7 @@ their vectors. Nothing is emptied while a searched source's render store
 is in a shape this build cannot read, since no pass would put that
 source back.
 
-**Someone a message names by handle alone** (Discord's people) is in
+**Someone a message names by handle alone** (Discord's or Slack's people) is in
 neither its text nor its envelope: a mention is a bare `@`. So a person's
 new name moves no text and no vector. Where the text is read, in a
 search's quote, the name on their card is put back (`text::Mark`). A library can ask for the

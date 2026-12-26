@@ -5,7 +5,7 @@
 //!
 //! Its one writer is the `datalib_contacts` applet. The core knows handles,
 //! never contacts, but for one thing a library has to ask for: the index's
-//! step reads the names here with `params.resolve_names = "contact"`.
+//! step reads the names here with `params.resolve_names = "contact_or_source"`.
 //! `docs/dev/contacts.md` is the reference; what is still to build is
 //! `docs/dev/plans/contact_linking.md` and `contact_editing.md`.
 

@@ -51,6 +51,15 @@ inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
 
+# Some sources' messages (Slack's, Signal's, WhatsApp's) hold their
+# people's ids and no names. "contact_or_source" has search find those
+# people by the name you gave them in the contacts app, or by what the
+# source calls them where you gave none; "source" by the source's name
+# alone; "off" by neither, and then only `from:` finds who wrote a
+# message.
+[steps.params]
+resolve_names = "contact_or_source"
+
 # The applet that serves the grid: the app has no search, no document
 # view and no document picker without it. It is an applet like any
 # other — a server the gateway spawns and proxies at
