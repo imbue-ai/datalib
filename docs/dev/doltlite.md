@@ -1161,6 +1161,12 @@ timeout. Don't add `-DSQLITE_DEFAULT_FOREIGN_KEYS=1`: the upstream CLI
 builds without it, and a caller that wants foreign keys turns them on
 after connect (sqlx does).
 
+It is also built with `-DSQLITE_DEFAULT_MEMSTATUS=0`, so
+`sqlite3_memory_used` answers 0 and `sqlite3_soft_heap_limit64` does
+nothing. Keeping that count takes a lock for the whole process on every
+allocation, and a bulk read through sqlx, which frees a row on another
+thread than made it, spent more time waiting for the lock than reading.
+
 ### A writer's open discards the working set
 
 `doltlite_raw::open` checks `dolt_status` at every open and, if
