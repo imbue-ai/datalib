@@ -57,7 +57,7 @@ def _query(doltlite: Path, store: Path, sql: str) -> list[list[str]]:
     out = subprocess.run(
         [str(doltlite), "-readonly", str(store), sql],
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     ).stdout
     return [line.split("|") for line in out.splitlines() if line]

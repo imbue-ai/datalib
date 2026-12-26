@@ -791,7 +791,9 @@ class Oracle:
     def index_text(self, source: str, document: str | None = None) -> None:
         asked = [str(self.bin / "datalib-step"), "index-text", str(self.root)]
         asked += ["--source", source] + (["--document", document] if document else [])
-        out = subprocess.run(asked, check=True, capture_output=True, text=True).stdout
+        out = subprocess.run(
+            asked, check=True, stdout=subprocess.PIPE, text=True
+        ).stdout
         f = self.facts
         opens = re.compile(rf"^=== {re.escape(source)} ([0-9a-f-]{{36}}) ?(.*)$")
         here: int | None = None
@@ -831,7 +833,7 @@ def doltlite(bin_dir: Path, store: Path, query: str) -> list[list[Any]]:
     out = subprocess.run(
         [str(bin_dir / "datalib-doltlite"), "-readonly", "-json", str(store), query],
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     ).stdout
     return [list(row.values()) for row in json.loads(out)] if out.strip() else []

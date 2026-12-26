@@ -665,7 +665,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         result = subprocess.run(
             [str(Path(self.cwd) / self.doltlite_bin), str(db), sql],
             check=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
             text=True,
         )
         return [ln.strip() for ln in result.stdout.splitlines() if ln.strip()]

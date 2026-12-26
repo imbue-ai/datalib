@@ -1111,7 +1111,7 @@ def provenance(args: argparse.Namespace, tz: str | None) -> dict[str, Any]:
 
     def git(*a: str) -> str:
         return subprocess.run(
-            ["git", *a], cwd=REPO, capture_output=True, text=True, check=True
+            ["git", *a], cwd=REPO, stdout=subprocess.PIPE, text=True, check=True
         ).stdout.strip()
 
     return {

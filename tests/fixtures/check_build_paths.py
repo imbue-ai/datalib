@@ -57,7 +57,7 @@ def dump(doltlite: Path, store: Path) -> str:
     return subprocess.run(
         [str(doltlite), "-readonly", str(store), ".dump"],
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
         errors="replace",
     ).stdout

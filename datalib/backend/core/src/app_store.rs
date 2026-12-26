@@ -205,6 +205,11 @@ async fn copy_into_declared(
 
 #[async_trait]
 impl AppRepo for AppStore {
+    async fn close(&self) {
+        self.disk_stats_pool.close().await;
+        self.remote_media_pool.close().await;
+    }
+
     async fn record_disk_usage(&self, rows: &[DiskUsageRow]) -> Result<(), RepoError> {
         if rows.is_empty() {
             return Ok(());
@@ -609,6 +614,31 @@ mod tests {
         assert_eq!(back[1].measured_at_utc, "2026-10-10T17:00:00.000000Z");
     }
 
+    /// The server stopped while a sample was being written, and left a
+    /// file no read-only connection could open.
+    #[tokio::test]
+    async fn closing_waits_for_the_write_in_progress() {
+        let td = tempfile::tempdir().unwrap();
+        let store = AppStore::open(td.path()).await.unwrap();
+        let mut tx = store.disk_stats_pool.begin().await.unwrap();
+        test_sql!("INSERT INTO disk_usage (path, measured_at_utc, bytes) VALUES ('a', 'b', 1)")
+            .query()
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let mut closing = std::pin::pin!(store.close());
+        tokio::select! {
+            biased;
+            _ = &mut closing => panic!("closed under a write"),
+            _ = tokio::task::yield_now() => {}
+        }
+        tx.commit().await.unwrap();
+        closing.await;
+        assert!(store.disk_stats_pool.is_closed());
+        let store = AppStore::open(td.path()).await.unwrap();
+        assert_eq!(store.recent_disk_usage(10).await.unwrap().len(), 1);
+    }
+
     /// A disk-stats store an older build made, its columns declared in
     /// other types, is copied into this build's at open and keeps its rows.
     #[tokio::test]
@@ -621,8 +651,7 @@ mod tests {
                 .record_disk_usage(&[sample(ROOT_PATH, "2026-09-02T10:00:00-07:00", 100)])
                 .await
                 .unwrap();
-            store.disk_stats_pool.close().await;
-            store.remote_media_pool.close().await;
+            store.close().await;
         }
         let pool = open_plain_pool(&path).await.unwrap();
         let (_, ddl) = app_schema::disk_usage::DDL[0];

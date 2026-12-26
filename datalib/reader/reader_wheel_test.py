@@ -46,7 +46,7 @@ def make_wheel(out_dir: Path, target: str = "manylinux", arch: str = "x86_64") -
             f"--out-dir={out_dir}",
         ],
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     )
     return Path(done.stdout.strip())
@@ -169,7 +169,7 @@ class Installed(unittest.TestCase):
                 ),
             ],
             check=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
         )
 
     def read(self) -> subprocess.CompletedProcess[str]:
