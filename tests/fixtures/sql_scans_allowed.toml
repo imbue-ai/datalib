@@ -1242,16 +1242,6 @@ files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Stops at the first node a source put there. Only an index with none, as a first sync's is, reads its few others."
 
 [[scan]]
-statement = "/* sql:etl.render.parts.read_first_key */ SELECT text_hash_blake3 FROM node_renders WHERE text_hash_blake3 IS NOT NULL LIMIT 1"
-files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Stops at the first document, as the store is opened. It passes the places before it, of which a source has few."
-
-[[scan]]
-statement = "/* sql:etl.render.store.find_any_node */ SELECT 1 FROM datalib_nodes LIMIT 1"
-files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Reads one row, as the store is opened."
-
-[[scan]]
 statement = "/* sql:etl.organize.read_rows[chat_users] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"chat_users\""
 files = ["*/ingest/entities.doltlite_db"]
 why = "One row per account in the export, read for each Google Chat conversation's own node."
