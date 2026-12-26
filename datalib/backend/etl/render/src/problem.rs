@@ -342,21 +342,6 @@ pub fn node_found_now(
     }
 }
 
-/// The rows of every problem the render found, of `found`, with the stamps
-/// they carry.
-pub fn file(
-    found: &[ProblemRow],
-    step_id: &str,
-    provider: Provider,
-    held: &HashMap<String, HeldNode>,
-) -> Result<Vec<ProblemRows>, DatalibNodeError> {
-    found
-        .iter()
-        .map(|row| node_of(row, step_id, filing_of_render(row, held)))
-        .map(|p| p.rows(provider, provider.label()))
-        .collect()
-}
-
 fn upstream(row: &ProblemRow) -> Option<UpstreamRecord> {
     Some(UpstreamRecord {
         entity_kind: row.upstream_entity_kind.clone()?,

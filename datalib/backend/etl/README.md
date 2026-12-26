@@ -628,13 +628,8 @@ generated — not on its column names.
   has nothing to lose, so the next open rebuilds it to the new shape and
   the sync refills it. Derived stores (`open_derived`:
   render, index, CAS) always rebuild, since every row is a function of
-  another store. The render store also keeps a ladder
-  (`open_derived_laddered`, `indexed_markdown::LADDER`) for a table it
-  can fill from what it already holds, no longer wants, or copies into a
-  new shape (`RESHAPED`), which a store then climbs to in its step's `--prepare`
-  rather than rendering again.
-  A rung is found by the tables and versions a store records; its indexes
-  are made and dropped on the way.
+  another store. A render store in another shape is deleted whole
+  (`IndexedMarkdownStore::open`), and the next render makes it again.
 
 ### The migration ladder
 
@@ -706,8 +701,8 @@ top. Its first rung renamed `problems.last_seen_at_utc` to
 `changed_at_utc`; its sixth gave `read_marks` the CHECK that a mark is
 `read_through` or `read`, by copying the table
 (`copy_into_declared`); its seventh dropped the columns of `problems`
-nothing read (`stage`, `outcome`, `render_version`) and its `info` rows,
-in every store but a render store, whose owner takes the table out. The test is the owner ladder's shape, once per kind
+nothing read (`stage`, `outcome`, `render_version`) and its `info` rows.
+The test is the owner ladder's shape, once per kind
 of store (`the_shared_ladder_carries_problems_across_its_rename`).
 
 **A rung that moves a record** to another table or key moves its
