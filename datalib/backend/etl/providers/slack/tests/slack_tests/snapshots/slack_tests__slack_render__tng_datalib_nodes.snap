@@ -13,7 +13,7 @@ expression: rows
     "name": "Jean-Luc Picard",
     "parent_uuid": "00000000-0000-86de-93c9-d9b53e6e3375",
     "place_uuid": "00000000-0000-86de-93c9-d9b53e6e3375",
-    "preview": "Captain T_NCC1701D/U_PICARD",
+    "preview": "Captain",
     "provider": "slack",
     "size_bytes": 927,
     "sort_key": "",

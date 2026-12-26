@@ -1417,6 +1417,11 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "The time-series step reads the store whole, since it writes every series."
 
 [[scan]]
+statement = "/* sql:etl.organize.read_rows[garmin_devices] */ SELECT CAST(\"id\" AS TEXT), CAST(\"product_display_name\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"garmin_devices\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row per Garmin device: the overview has a Devices heading only where there is one."
+
+[[scan]]
 statement = "/* sql:etl.organize.read_rows[garmin_items] */ SELECT CAST(\"id\" AS TEXT), CAST(\"kind\" AS TEXT), CAST(\"upstream_id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"garmin_items\""
 files = ["*/ingest/entities.doltlite_db"]
 why = "The account's gear, badges, workouts and goals, a few hundred rows: the page of them all counts each kind."

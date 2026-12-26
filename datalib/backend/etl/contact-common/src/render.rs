@@ -305,7 +305,8 @@ pub fn chip_handle(email: Option<&str>, phone: Option<&str>) -> Option<Handle> {
 /// The node's Contents: what the card says besides the name and the
 /// first address and number, which have columns of their own. The note
 /// leads, since it is the one thing nobody but the person wrote; the
-/// groups the card is filed in come last.
+/// groups the card is filed in come last. Its details, such as the day a
+/// friend was added, are on the page alone: they don't say who this is.
 fn summary(contact: &NormalizedContact) -> String {
     let email = first_value(contact, Medium::Email);
     let phone = first_value(contact, Medium::Phone);
@@ -325,8 +326,6 @@ fn summary(contact: &NormalizedContact) -> String {
             })
             .map(|h| h.value.clone()),
     );
-    let details = contact.details.iter();
-    lines.extend(details.map(|d| format!("{} {}", d.label, d.value)));
     lines.extend(contact.groups.iter().cloned());
     lines.join("\n")
 }
@@ -926,13 +925,12 @@ mod tests {
     }
 
     /// A handle that is neither an address nor a number is an id, no part of
-    /// the Contents, whether or not the chip is drawn by it; and a detail
-    /// says what it is.
+    /// the Contents, whether or not the chip is drawn by it; nor is a detail.
     #[test]
-    fn the_contents_have_no_ids_and_say_what_a_detail_is() {
+    fn the_contents_have_no_ids_and_no_details() {
         let mut doc = mk_contact();
         doc.contact.names = vec!["Will Riker".into()];
-        doc.contact.org = None;
+        doc.contact.org = Some("Starfleet".into());
         doc.contact.title = None;
         doc.contact.handles = vec![
             ContactHandle::of(Handle::facebook_name("Will Riker").unwrap()),
@@ -940,7 +938,7 @@ mod tests {
         ];
         doc.contact.details = vec![Detail::new("Friends since", "2364-01-05")];
         let row = card(&mk_profile(), &doc, "facebook").unwrap().row;
-        assert_eq!(row.preview, "Friends since 2364-01-05");
+        assert_eq!(row.preview, "Starfleet");
     }
 
     /// The chip is the first address, else the first number that makes a
