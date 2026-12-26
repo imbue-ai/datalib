@@ -24,10 +24,9 @@ use crate::time_series::time_series;
 
 /// What each device's readings on one metric come to: all the page needs of
 /// them for its charts.
-pub static SERIES: Table = Table {
-    name: "organize_series",
-    key: "id",
-    columns: &[
+pub static SERIES: Table = Table::by_id(
+    "organize_series",
+    &[
         // The provider's name for what is measured.
         text("metric"),
         // The series in a chart's legend.
@@ -39,7 +38,7 @@ pub static SERIES: Table = Table {
         text("first_at"),
         text("last_at"),
     ],
-};
+);
 
 pub struct Sensors {
     pub profile: PageProfile,

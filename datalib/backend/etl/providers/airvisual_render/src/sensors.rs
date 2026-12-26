@@ -19,17 +19,16 @@ use crate::units::{METRICS, QUANTITIES};
 pub const RENDER_VERSION: u32 = 14;
 
 /// By serial, which IQAir issues per unit.
-static DEVICES: Table = Table {
-    name: "airvisual_devices",
-    key: "id",
-    columns: &[
+static DEVICES: Table = Table::by_id(
+    "airvisual_devices",
+    &[
         text("name"),
         text("model"),
         text("app_version"),
         text("system_version"),
         text("timezone"),
     ],
-};
+);
 /// Keyed by the device and its count of time.
 static SAMPLES: Table = Table {
     name: "airvisual_samples",

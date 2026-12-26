@@ -16,36 +16,23 @@ use datalib_sql::sql;
 
 const PAYLOAD: &[Column] = &[json("payload")];
 
-/// The table of one file: every record of it, by an id the download made.
-const fn records(name: &'static str) -> Table {
-    Table {
-        name,
-        key: "id",
-        columns: PAYLOAD,
-    }
-}
-
-pub static PROFILE: Table = records(PROFILE_TABLE);
-pub static POSTS: Table = records(POSTS_TABLE);
-pub static OTHER_POSTS: Table = records(OTHER_POSTS_TABLE);
-pub static GROUP_POSTS: Table = records(GROUP_POSTS_TABLE);
-pub static POST_EDITS: Table = records(POST_EDITS_TABLE);
-pub static GROUPS_JOINED: Table = records(GROUPS_JOINED_TABLE);
-pub static ALBUMS: Table = records(ALBUMS_TABLE);
-pub static COMMENTS: Table = records(COMMENTS_TABLE);
-pub static GROUP_COMMENTS: Table = records(GROUP_COMMENTS_TABLE);
-pub static COMMENT_EDITS: Table = records(COMMENT_EDITS_TABLE);
-pub static REACTIONS: Table = records(REACTIONS_TABLE);
-pub static FRIENDS: Table = records(FRIENDS_TABLE);
-pub static THREADS: Table = records(MESSENGER_THREADS_TABLE);
-pub static MESSAGES: Table = records(MESSENGER_MESSAGES_TABLE);
+pub static PROFILE: Table = Table::by_id(PROFILE_TABLE, PAYLOAD);
+pub static POSTS: Table = Table::by_id(POSTS_TABLE, PAYLOAD);
+pub static OTHER_POSTS: Table = Table::by_id(OTHER_POSTS_TABLE, PAYLOAD);
+pub static GROUP_POSTS: Table = Table::by_id(GROUP_POSTS_TABLE, PAYLOAD);
+pub static POST_EDITS: Table = Table::by_id(POST_EDITS_TABLE, PAYLOAD);
+pub static GROUPS_JOINED: Table = Table::by_id(GROUPS_JOINED_TABLE, PAYLOAD);
+pub static ALBUMS: Table = Table::by_id(ALBUMS_TABLE, PAYLOAD);
+pub static COMMENTS: Table = Table::by_id(COMMENTS_TABLE, PAYLOAD);
+pub static GROUP_COMMENTS: Table = Table::by_id(GROUP_COMMENTS_TABLE, PAYLOAD);
+pub static COMMENT_EDITS: Table = Table::by_id(COMMENT_EDITS_TABLE, PAYLOAD);
+pub static REACTIONS: Table = Table::by_id(REACTIONS_TABLE, PAYLOAD);
+pub static FRIENDS: Table = Table::by_id(FRIENDS_TABLE, PAYLOAD);
+pub static THREADS: Table = Table::by_id(MESSENGER_THREADS_TABLE, PAYLOAD);
+pub static MESSAGES: Table = Table::by_id(MESSENGER_MESSAGES_TABLE, PAYLOAD);
 
 /// Which blob each file a record shows is, by record and file.
-pub static MEDIA: Table = Table {
-    name: "media_blobs",
-    key: "id",
-    columns: &[text("blake3")],
-};
+pub static MEDIA: Table = Table::by_id("media_blobs", &[text("blake3")]);
 /// Which files each table was read from.
 pub static FILES: Table = Table {
     name: INGESTED_FILES_TABLE,
@@ -85,12 +72,8 @@ impl OtherFile {
         // A process renders one store, and the names in it are few.
         let name: &'static str = Box::leak(name.into());
         OtherFile {
-            records: Box::leak(Box::new(records(name))),
-            counted: Box::leak(Box::new(Table {
-                name,
-                key: "id",
-                columns: &[],
-            })),
+            records: Box::leak(Box::new(Table::by_id(name, PAYLOAD))),
+            counted: Box::leak(Box::new(Table::by_id(name, &[]))),
         }
     }
 }

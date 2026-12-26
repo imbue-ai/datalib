@@ -16,22 +16,10 @@ use crate::meeting::{lines, Meeting};
 use crate::render::{self, RENDER_VERSION};
 
 /// The one row of who the mirror is of, by its address.
-static ACCOUNT: Table = Table {
-    name: raw::ACCOUNT.table,
-    key: "id",
-    columns: &[],
-};
-static MEETINGS: Table = Table {
-    name: raw::MEETINGS.table,
-    key: "id",
-    columns: &[json("payload")],
-};
+static ACCOUNT: Table = Table::by_id(raw::ACCOUNT.table, &[]);
+static MEETINGS: Table = Table::by_id(raw::MEETINGS.table, &[json("payload")]);
 /// By the meeting each is of.
-static TRANSCRIPTS: Table = Table {
-    name: raw::TRANSCRIPTS.table,
-    key: "id",
-    columns: &[json("payload")],
-};
+static TRANSCRIPTS: Table = Table::by_id(raw::TRANSCRIPTS.table, &[json("payload")]);
 
 static FUNCTIONS: &[Function] = &[
     // Its invitation, its summary and the notes on it.

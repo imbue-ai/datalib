@@ -10,21 +10,9 @@ use crate::render::{id_of, wall_clock, Account, Person};
 /// Bump when what this crate writes for the same rows changes.
 pub const RENDER_VERSION: u32 = 5;
 
-static KIDS: Table = Table {
-    name: "kids",
-    key: "id",
-    columns: &[json("payload")],
-};
-static USERS: Table = Table {
-    name: "users",
-    key: "id",
-    columns: &[json("payload")],
-};
-static ENTRIES: Table = Table {
-    name: "entries",
-    key: "id",
-    columns: &[json("payload")],
-};
+static KIDS: Table = Table::by_id("kids", &[json("payload")]);
+static USERS: Table = Table::by_id("users", &[json("payload")]);
+static ENTRIES: Table = Table::by_id("entries", &[json("payload")]);
 
 /// Which child and which of their days an entry is in.
 static FILED: Table = Table {

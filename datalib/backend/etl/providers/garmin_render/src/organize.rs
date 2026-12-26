@@ -21,10 +21,9 @@ pub const RENDER_VERSION: u32 = 12;
 
 /// What each of Garmin's metrics said of a day, where that is anything the
 /// pages show.
-static MEASURED: Table = Table {
-    name: "organize_measured",
-    key: "id",
-    columns: &[
+static MEASURED: Table = Table::by_id(
+    "organize_measured",
+    &[
         // A calendar date.
         text("day").indexed(),
         // Seconds east of UTC the day was lived in.
@@ -32,7 +31,7 @@ static MEASURED: Table = Table {
         // JSON: each value by its name in this crate's `daily.rs`.
         text("measured"),
     ],
-};
+);
 
 static FUNCTIONS: [Function; 8] = [
     Function::new("metric", Units::Rows(&DAILY)).writes(&MEASURED),

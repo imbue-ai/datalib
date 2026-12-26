@@ -339,21 +339,9 @@ mod tests {
     use datalib_etl_render::indexed_markdown::path_for;
     use datalib_sql::{test_sql_id, Sql};
 
-    static RAW: Table = Table {
-        name: "logs",
-        key: "id",
-        columns: &[],
-    };
-    static NARROW: Table = Table {
-        name: "organize_logs",
-        key: "id",
-        columns: &[text("ship")],
-    };
-    static WIDE: Table = Table {
-        name: "organize_logs",
-        key: "id",
-        columns: &[text("ship"), text("stardate")],
-    };
+    static RAW: Table = Table::by_id("logs", &[]);
+    static NARROW: Table = Table::by_id("organize_logs", &[text("ship")]);
+    static WIDE: Table = Table::by_id("organize_logs", &[text("ship"), text("stardate")]);
 
     struct Logs(&'static [Function]);
 

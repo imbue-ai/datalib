@@ -18,22 +18,17 @@ pub const RENDER_VERSION: u32 = 15;
 
 /// By the name its config gives it: the ids YoLink issues a device are read
 /// secrets, so they are neither read here nor a key.
-static DEVICES: Table = Table {
-    name: "yolink_devices",
-    key: "id",
-    columns: &[text("kind"), text("start_ms")],
-};
-static READINGS: Table = Table {
-    name: "yolink_readings",
-    key: "id",
-    columns: &[
+static DEVICES: Table = Table::by_id("yolink_devices", &[text("kind"), text("start_ms")]);
+static READINGS: Table = Table::by_id(
+    "yolink_readings",
+    &[
         value(&READINGS_BY_MONTH),
         text("device_name"),
         text("metric"),
         text("ts_ms"),
         text("value"),
     ],
-};
+);
 static FUNCTIONS: [Function; 3] = functions(&DEVICES, &READINGS, READINGS_BY_MONTH.name);
 
 pub static SENSORS: Sensors = Sensors {

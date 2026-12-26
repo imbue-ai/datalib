@@ -24,27 +24,19 @@ use crate::render::{self, flag, str_of, uid_of, Place, Task, RENDER_VERSION, SOU
 
 const PAYLOAD: &[Column] = &[json("payload")];
 
-const fn record(name: &'static str, columns: &'static [Column]) -> Table {
-    Table {
-        name,
-        key: "id",
-        columns,
-    }
-}
-
-static USER: Table = record(raw::USER.table, PAYLOAD);
-static COLLABORATORS: Table = record(raw::COLLABORATORS.table, PAYLOAD);
-static PROJECTS: Table = record(
+static USER: Table = Table::by_id(raw::USER.table, PAYLOAD);
+static COLLABORATORS: Table = Table::by_id(raw::COLLABORATORS.table, PAYLOAD);
+static PROJECTS: Table = Table::by_id(
     raw::PROJECTS.table,
     &[json("payload"), value(&PROJECTS_BY_PARENT)],
 );
-static SECTIONS: Table = record(raw::SECTIONS.table, PAYLOAD);
+static SECTIONS: Table = Table::by_id(raw::SECTIONS.table, PAYLOAD);
 /// Tasks, open and completed, as the sync sends them.
-static ITEMS: Table = record(raw::ITEMS.table, PAYLOAD);
+static ITEMS: Table = Table::by_id(raw::ITEMS.table, PAYLOAD);
 /// Tasks as the list of completed ones has them.
-static COMPLETED_ITEMS: Table = record(raw::COMPLETED_ITEMS.table, PAYLOAD);
-static NOTES: Table = record(raw::NOTES.table, PAYLOAD);
-static PROJECT_NOTES: Table = record(
+static COMPLETED_ITEMS: Table = Table::by_id(raw::COMPLETED_ITEMS.table, PAYLOAD);
+static NOTES: Table = Table::by_id(raw::NOTES.table, PAYLOAD);
+static PROJECT_NOTES: Table = Table::by_id(
     raw::PROJECT_NOTES.table,
     &[json("payload"), value(&PROJECT_NOTES_BY_PROJECT)],
 );

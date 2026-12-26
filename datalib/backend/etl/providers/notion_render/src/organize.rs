@@ -20,21 +20,12 @@ use crate::render::render::{self, RENDER_VERSION, SOURCE_LABEL};
 use crate::render::tree::{self, Entry};
 use crate::render::{enhanced, people};
 
-static PAGES: Table = Table {
-    name: raw::PAGES,
-    key: "id",
-    columns: &[json("payload")],
-};
+static PAGES: Table = Table::by_id(raw::PAGES, &[json("payload")]);
 /// By the page each is of.
-static PAGE_MARKDOWN: Table = Table {
-    name: raw::PAGE_MARKDOWN,
-    key: "id",
-    columns: &[text("markdown")],
-};
-static COMMENTS: Table = Table {
-    name: raw::COMMENTS,
-    key: "id",
-    columns: &[
+static PAGE_MARKDOWN: Table = Table::by_id(raw::PAGE_MARKDOWN, &[text("markdown")]);
+static COMMENTS: Table = Table::by_id(
+    raw::COMMENTS,
+    &[
         text("discussion_id"),
         text("page_id"),
         text("parent_type"),
@@ -43,36 +34,23 @@ static COMMENTS: Table = Table {
         text("last_edited_time"),
         json("payload"),
     ],
-};
+);
 /// By the block some comment hangs off.
-static COMMENT_ANCHORS: Table = Table {
-    name: raw::COMMENT_ANCHORS,
-    key: "id",
-    columns: &[text("plain_text")],
-};
+static COMMENT_ANCHORS: Table = Table::by_id(raw::COMMENT_ANCHORS, &[text("plain_text")]);
 /// Every page, database and block above or at a page, by its Notion id.
-pub static TREE: Table = Table {
-    name: raw::TREE,
-    key: "id",
-    columns: &[
+pub static TREE: Table = Table::by_id(
+    raw::TREE,
+    &[
         text("kind"),
         text("title"),
         text("parent_type"),
         text("parent_id"),
         text("created_time"),
     ],
-};
-pub static USERS: Table = Table {
-    name: raw::USERS,
-    key: "id",
-    columns: &[text("name"), json("payload")],
-};
+);
+pub static USERS: Table = Table::by_id(raw::USERS, &[text("name"), json("payload")]);
 /// The one row of the token the download signs in with.
-static ACCOUNT: Table = Table {
-    name: datalib_etl::account::TABLE,
-    key: "id",
-    columns: &[json("payload")],
-};
+static ACCOUNT: Table = Table::by_id(datalib_etl::account::TABLE, &[json("payload")]);
 
 /// Which databases and unmirrored pages some mirrored page is under, at
 /// any depth: in roots mode the raw `tree` names others too.

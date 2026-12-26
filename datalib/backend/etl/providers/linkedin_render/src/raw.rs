@@ -13,42 +13,29 @@ const ROW: &[Column] = &[json("payload")];
 /// The CSVs of messages: those with other members, and those with each of
 /// LinkedIn's assistants. Each numbers its conversations on its own.
 pub static MESSAGES: [Table; 5] = [
-    csv("messages"),
-    csv("guide_messages"),
-    csv("learning_coach_messages"),
-    csv("learningcoachmessages"),
-    csv("learning_role_play_messages"),
+    Table::by_id("messages", ROW),
+    Table::by_id("guide_messages", ROW),
+    Table::by_id("learning_coach_messages", ROW),
+    Table::by_id("learningcoachmessages", ROW),
+    Table::by_id("learning_role_play_messages", ROW),
 ];
 
-const fn csv(name: &'static str) -> Table {
-    Table {
-        name,
-        key: "id",
-        columns: ROW,
-    }
-}
-
 /// The account's addresses.
-pub static EMAILS: Table = csv("email_addresses");
+pub static EMAILS: Table = Table::by_id("email_addresses", ROW);
 /// By profile URL.
-pub static CONNECTIONS: Table = csv("connections");
+pub static CONNECTIONS: Table = Table::by_id("connections", ROW);
 /// The account's own posts, by link.
-pub static SHARES: Table = csv("shares");
+pub static SHARES: Table = Table::by_id("shares", ROW);
 /// What the account wrote on posts, its own and others'.
-pub static COMMENTS: Table = csv("comments");
+pub static COMMENTS: Table = Table::by_id("comments", ROW);
 /// By name.
-pub static SKILLS: Table = csv("skills");
+pub static SKILLS: Table = Table::by_id("skills", ROW);
 
 /// The tables no page shows, whose rows are only counted.
 pub static NOT_SHOWN: LazyLock<Vec<Table>> = LazyLock::new(|| {
     let shown: Vec<&str> = shown().map(|t| t.name).collect();
     let rest = KNOWN_FILES.iter().filter(|f| !shown.contains(&f.table));
-    rest.map(|f| Table {
-        name: f.table,
-        key: "id",
-        columns: &[],
-    })
-    .collect()
+    rest.map(|f| Table::by_id(f.table, &[])).collect()
 });
 
 pub fn shown() -> impl Iterator<Item = &'static Table> {
