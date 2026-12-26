@@ -1389,12 +1389,12 @@ why = "One row."
 [[scan]]
 statement = "/* sql:etl.organize.list_values_of[airvisual_samples] */ SELECT DISTINCT CAST(\"device_id\" AS TEXT) FROM \"airvisual_samples\" WHERE \"device_id\" IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Which devices have readings, asked only when every time series is made again. It reads the index, not the rows."
+why = "Which devices have readings, asked only when every time series is made again. Every reading is then read too."
 
 [[scan]]
 statement = "/* sql:etl.organize.list_values_of[yolink_readings] */ SELECT DISTINCT CAST(\"device_name\" AS TEXT) FROM \"yolink_readings\" INDEXED BY \"yolink_readings_by_device_ts\" WHERE \"device_name\" IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
-why = "Which devices have readings, asked only when every time series is made again. It reads the index, not the rows."
+why = "Which devices have readings, asked only when every time series is made again. Every reading is then read too."
 
 [[scan]]
 statement = "/* sql:etl.organize.read_rows[garmin_activities] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"garmin_activities\""
