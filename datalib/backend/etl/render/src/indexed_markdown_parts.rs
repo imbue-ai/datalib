@@ -54,7 +54,8 @@ const FOLDS_HELD: Sql = sql!(
 );
 const RENDERS_HELD: Sql = sql!(
     "etl.render.parts.read_renders_held",
-    "SELECT * FROM node_renders WHERE uuid IN (SELECT value FROM json_each(?))"
+    "SELECT * FROM node_renders INDEXED BY sqlite_autoindex_node_renders_1 \
+      WHERE uuid IN (SELECT value FROM json_each(?))"
 );
 /// `?1` and `?2` are lists of `[document, order key]`.
 const DELETE_SECTIONS: Sql = sql!(
@@ -75,7 +76,8 @@ const DELETE_FOLDS: Sql = sql!(
 );
 const DELETE_RENDERS: Sql = sql!(
     "etl.render.parts.delete_renders",
-    "DELETE FROM node_renders WHERE uuid IN (SELECT value FROM json_each(?))"
+    "DELETE FROM node_renders INDEXED BY sqlite_autoindex_node_renders_1 \
+      WHERE uuid IN (SELECT value FROM json_each(?))"
 );
 /// The rows, pieces and folds of the documents in `?`.
 const ROWS_IN_DOCUMENTS: Sql = sql!(
@@ -85,11 +87,13 @@ const ROWS_IN_DOCUMENTS: Sql = sql!(
 );
 const SECTIONS_IN_DOCUMENTS: Sql = sql!(
     "etl.render.parts.read_sections_in_documents",
-    "SELECT * FROM sections WHERE document_uuid IN (SELECT value FROM json_each(?))"
+    "SELECT * FROM sections INDEXED BY sqlite_autoindex_sections_1 \
+      WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
 const FOLDS_IN_DOCUMENTS: Sql = sql!(
     "etl.render.parts.read_folds_in_documents",
-    "SELECT * FROM folds WHERE document_uuid IN (SELECT value FROM json_each(?))"
+    "SELECT * FROM folds INDEXED BY sqlite_autoindex_folds_1 \
+      WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
 /// The nodes in the documents `?1`. A problem filed in one is no part of
 /// what its renderer hands, and goes only with the documents `?2`.
@@ -667,7 +671,7 @@ impl IndexedMarkdownStore {
         }
         let cards: Vec<ContactRecordRow> = sql!(
             "etl.render.parts.read_contacts",
-            "SELECT * FROM contact_records \
+            "SELECT * FROM contact_records INDEXED BY sqlite_autoindex_contact_records_1 \
               WHERE document_uuid IN (SELECT value FROM json_each(?))"
         )
         .query_as()
@@ -685,7 +689,7 @@ impl IndexedMarkdownStore {
         }
         let photos: Vec<SourcePhotoRow> = sql!(
             "etl.render.parts.read_photos",
-            "SELECT * FROM source_photos \
+            "SELECT * FROM source_photos INDEXED BY sqlite_autoindex_source_photos_1 \
               WHERE document_uuid IN (SELECT value FROM json_each(?)) \
               ORDER BY document_uuid, photo_uuid"
         )

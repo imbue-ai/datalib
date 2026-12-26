@@ -282,13 +282,14 @@ fn people_of(row: &SearchTermSource) -> Result<Vec<RowPerson>> {
 }
 
 /// Every `(handle, name)` pair a row showed: its author's, read from
-/// `nodes_by_author` alone, and the rest, from `row_people_by_handle`
+/// `nodes_by_author_name` alone, and the rest, from `row_people_by_handle`
 /// alone. Pinned, so a dropped or renamed index fails the pass instead of
 /// reading every row (#1803).
 const SHOWN: Sql = sql!(
     "etl.render.terms.list_names_shown",
-    "SELECT DISTINCT author_handle, trim(author) FROM datalib_nodes INDEXED BY nodes_by_author \
-      WHERE author_handle > '' AND trim(author_handle) > '' AND trim(author) > '' \
+    "SELECT DISTINCT author_handle, trim(author) FROM datalib_nodes INDEXED BY nodes_by_author_name \
+      WHERE author_handle > '' AND author > '' \
+        AND trim(author_handle) > '' AND trim(author) > '' \
      UNION \
      SELECT DISTINCT handle, name FROM row_people INDEXED BY row_people_by_handle \
       WHERE handle IS NOT NULL AND name IS NOT NULL"
@@ -700,6 +701,11 @@ mod tests {
             "{plan:?}"
         );
         assert!(!plan.iter().any(|p| p == "SCAN row_people"), "{plan:?}");
+        assert!(
+            plan.iter()
+                .any(|p| p.contains("datalib_nodes USING COVERING INDEX nodes_by_author_name")),
+            "{plan:?}"
+        );
     }
 
     /// A forged `From: "picard@enterprise.org" <q@continuum.test>` made

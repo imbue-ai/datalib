@@ -1,14 +1,13 @@
 //! The unified grid index: one table stacked from every source's render
 //! store.
 //!
-//! Two entry points, which are the same write path from two sides.
-//! [`apply_one`] writes one rendered document; [`build_grid_index`] stacks
-//! every source's store into the unified grid and search index, which is
-//! the `unified_grid_and_search_index` DAG step's whole job.
+//! [`build_grid_index_for`] is the `unified_grid_and_search_index` step's
+//! whole job: it copies the nodes each store's change list names. Tests
+//! fill an index with [`apply_page`], through the same writer.
 //!
-//! A re-render replaces a document's rows rather than accumulating them,
-//! writing only those that differ, and the search terms of what it wrote
-//! in the same transaction (`search_terms`). The index is a plain SQLite
+//! A write replaces a node's rows, touching only those that differ, and
+//! writes the search terms of what changed in the same transaction
+//! (`search_terms`). The index is a plain SQLite
 //! file in WAL mode, not a doltlite store: nothing reads its history, and
 //! a reader's transaction already reads one state of it. Each transaction
 //! that changes what a reader sees raises its generation
@@ -602,6 +601,7 @@ fn indexes() -> impl Iterator<Item = &'static str> {
         )
         .chain([
             AUTHORS_INDEX,
+            AUTHOR_NAMES_INDEX,
             AUTHOR_NUMBERS_INDEX,
             DESCENDANTS_BY_NODE,
             ROW_IMAGES_BY_SOURCE,
@@ -647,12 +647,15 @@ pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
 
 /// Who wrote what, where and when: how much each person wrote, in each
 /// source and each document, and their newest row, read from this alone
-/// (docs/dev/contacts.md §"How much someone wrote"); and every name each
-/// handle wrote under, which [`crate::search_terms::write_people`] reads
-/// rather than every row's text (#1803). Only the index's, and never
-/// dropped for a remake, since the queries name it.
+/// (docs/dev/contacts.md §"How much someone wrote"). Only the index's, and
+/// never dropped for a remake, since the queries name it.
 pub(crate) const AUTHORS_INDEX: &str = "CREATE INDEX IF NOT EXISTS nodes_by_author \
      ON datalib_nodes (author_handle, source_id, document_uuid, created_at_utc, author)";
+
+/// The names rows show beside their authors, which every pass reads whole
+/// ([`crate::search_terms::write_people`]): most rows show none.
+pub(crate) const AUTHOR_NAMES_INDEX: &str = "CREATE INDEX IF NOT EXISTS nodes_by_author_name \
+     ON datalib_nodes (author_handle, author) WHERE author_handle > '' AND author > ''";
 
 /// The numbers rows were written by, read by the last digits they share
 /// (`datalib_handle::SHARED_DIGITS`), as the cards' and `row_people`'s are.
@@ -1395,7 +1398,7 @@ async fn bump_generation(conn: &mut sqlx::pool::PoolConnection<sqlx::Sqlite>) ->
 
 /// Write the terms of what `write_lock` changed outside a pass — with
 /// [`apply_one`] and [`delete_documents`] outside a transaction, as tests
-/// and dev tools do — and raise the generation, so readers see it moved.
+/// do — and raise the generation, so readers see it moved.
 pub async fn seal(write_lock: &WriteLock) -> Result<i64> {
     let mut guard = write_lock.acquire().await?;
     let conn = guard.conn();
@@ -1572,7 +1575,7 @@ pub fn account_people(
 }
 
 /// Write documents in the index, each in place of all it held under its
-/// uuid: what tests and dev tools fill an index with. A sync's load goes
+/// uuid: what tests fill an index with. A sync's load goes
 /// node by node ([`load_source`]).
 pub async fn apply_page<D: std::borrow::Borrow<RenderedDocument>>(
     write_lock: &WriteLock,
@@ -1614,8 +1617,8 @@ pub async fn delete_documents(write_lock: &WriteLock, uuids: &[String]) -> Resul
 }
 
 /// Every source under the data root with a render store: the directory
-/// name is the source's id. This is the dev tools' answer to "which
-/// sources"; the step's answer is the graph, see [`build_grid_index_for`].
+/// name is the source's id. This is the answer of a command given a root and
+/// no config; the step's answer is the graph, see [`build_grid_index_for`].
 pub fn discover_sources(out_dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(entries) = fs::read_dir(out_dir) {
@@ -5897,12 +5900,12 @@ mod work_tests {
     //! steps a large source costs cannot hide in a plan that looks fine:
     //! #1926's statement scanned no table.
 
-    use std::collections::BTreeMap;
     use std::path::Path;
 
     use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
     use datalib_etl::stop::StopFlag;
     use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+    use datalib_sql_work::Ran;
     use tempfile::tempdir;
 
     use super::source_cursor_tests::{index_pool, node_doc, render, rendered_root, unrender};
@@ -5912,13 +5915,6 @@ mod work_tests {
 
     const SMALL: usize = 40;
     const LARGE: usize = 2_000;
-
-    /// How much more a statement may do beside the large source. An
-    /// index lookup's steps do not grow with the table at all; a statement
-    /// that reads the large source does some fifty times more.
-    const FACTOR: u64 = 2;
-    /// Steps any statement may add whatever it did alone.
-    const SLACK: u64 = 50;
 
     /// A source's workspace and the channel in it, emitted on their own,
     /// which need node rows of their own.
@@ -5957,7 +5953,10 @@ mod work_tests {
         let [workspace, channel] = containers_of(source);
         let at = Lineage::top().below(&workspace).below(&channel);
         let chat = DataNodeRow::new(uuid, source, datalib_schema::kinds::Kind::new("Chat"));
-        node_doc(source, chat.under(&at), text)
+        let mut d = node_doc(source, chat.under(&at), text);
+        // Most rows name their author by handle alone.
+        d.rows[0].author_handle = Some(format!("slack:{uuid}"));
+        d
     }
 
     /// [`carrying`], as the card of a person, so the pass writes a record.
@@ -5976,31 +5975,11 @@ mod work_tests {
             .collect()
     }
 
-    /// One statement's runs on one kind of store in one pass.
-    #[derive(Debug, Default, Clone, Copy)]
-    struct Runs {
-        count: u64,
-        most_steps: u64,
-    }
-
-    /// Where a statement ran, with the source's own folder named alike for
-    /// every source: a render store's read of an unchanged large source is
-    /// held to what the small source's read costs.
-    fn store_kind(root: &Path, file: &str) -> String {
-        let file = Path::new(file);
-        let under = file.strip_prefix(root).unwrap_or(file);
-        let mut parts = under.components();
-        match parts.next().and_then(|p| p.as_os_str().to_str()) {
-            Some("small" | "large") => format!("<source>/{}", parts.as_path().display()),
-            _ => under.display().to_string(),
-        }
-    }
-
     /// The statements of a pass that re-reads the small source after one
     /// of its documents changed, one went and one came: few enough that
     /// neither index drops its search indexes for the load. With `large`,
     /// a large source is indexed beside it first and does not change.
-    async fn small_sources_pass(root: &Path, large: bool) -> BTreeMap<(String, String), Runs> {
+    async fn small_sources_pass(root: &Path, large: bool) -> Vec<Ran> {
         let recording = datalib_sql_work::record_under(root);
         let pool = index_pool(root).await;
         let mut sources = vec!["small".to_string()];
@@ -6029,17 +6008,7 @@ mod work_tests {
             .unwrap();
         let ran = recording.take();
         pool.close().await;
-        let root = root.canonicalize().unwrap();
-        let mut runs: BTreeMap<_, Runs> = BTreeMap::new();
-        for r in ran {
-            if !datalib_sql_work::judge::reads_or_writes_rows(&r.sql) {
-                continue;
-            }
-            let of = runs.entry((r.sql, store_kind(&root, &r.file))).or_default();
-            of.count += 1;
-            of.most_steps = of.most_steps.max(r.work.vm_steps);
-        }
-        runs
+        ran
     }
 
     /// Guards #1926: the index step spent 11-20 s on each source of a
@@ -6052,22 +6021,11 @@ mod work_tests {
         let beside = small_sources_pass(beside_dir.path(), true).await;
         assert!(
             alone
-                .keys()
-                .any(|(sql, _)| sql == super::page::DELETE_ROWS.as_str()),
-            "the pass removes nothing; this test checks nothing: {:#?}",
-            alone.keys()
+                .iter()
+                .any(|r| r.sql == super::page::DELETE_ROWS.as_str()),
+            "the pass removes nothing; this test checks nothing: {alone:#?}"
         );
-        let mut grew = Vec::new();
-        for ((sql, store), b) in &beside {
-            let a = alone.get(&(sql.clone(), store.clone())).copied();
-            let within = a.is_some_and(|a| {
-                b.most_steps <= FACTOR * a.most_steps + SLACK && b.count <= FACTOR * a.count
-            });
-            if !within {
-                let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
-                grew.push(format!("{store}: alone {a:?}, beside {b:?}: {sql}"));
-            }
-        }
+        let grew = datalib_sql_work::grew(&alone, &beside);
         assert!(
             grew.is_empty(),
             "these statements did more beside a large source:\n{}",

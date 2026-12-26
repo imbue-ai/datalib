@@ -57,7 +57,7 @@ commits nothing.
 
 1. **`index.db`**, from a `VACUUM INTO` snapshot so the app can keep
    writing; `index_options` in `src/ingest.rs` names the five tables, and
-   `INDEXES` the four indexes the render reads them by.
+   `INDEXES` the indexes the render reads them by.
    `mx_room_messages` declares a local `id` as its key (SQLite
    `AUTOINCREMENT`). The app keeps a message's `id` when it rewrites the
    row, but a message it deletes and fetches again gets a new one, and

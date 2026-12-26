@@ -2,7 +2,7 @@
 //! [`datalib_signal_backup::write`] writer, drive
 //! [`datalib_etl_signal::ingest::fetch`] over it, then drive the
 //! render path, and assert on both the doltlite row counts and the
-//! rendered markdown.
+//! document as it reads.
 
 // Signal's backup format is SHA-256 (AGENTS.md §"Hashes").
 #![allow(clippy::disallowed_types)]

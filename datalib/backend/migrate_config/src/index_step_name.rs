@@ -57,13 +57,6 @@ fn renamed(view: &View) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// `<group>/grid_index` → `<group>/unified_grid_and_search_index`, for an
-/// id the rewrite of `text` renames; `None` for anything else.
-pub fn renamed_id(text: &str, id: &str) -> Option<String> {
-    let view: View = toml::from_str(text).ok()?;
-    renamed(&view).remove(id)
-}
-
 pub fn is_retired(text: &str) -> Result<bool> {
     let view: View = toml::from_str(text).context("parse the config")?;
     Ok(view.steps.iter().any(StepView::is_retired))
@@ -177,14 +170,5 @@ inputs = ["*/embed"]
         );
         assert!(!is_retired(&custom).unwrap());
         assert_eq!(rewrite(&custom).unwrap(), custom);
-    }
-
-    #[test]
-    fn renamed_id_names_only_the_steps_it_renames() {
-        assert_eq!(
-            renamed_id(BEFORE, "unified_grid_and_search_index/grid_index").as_deref(),
-            Some("unified_grid_and_search_index/unified_grid_and_search_index")
-        );
-        assert_eq!(renamed_id(BEFORE, "picard/embed"), None);
     }
 }

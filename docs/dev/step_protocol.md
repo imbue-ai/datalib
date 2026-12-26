@@ -671,8 +671,7 @@ do nothing else.
 
 `datalib-step` resets `ingest`, `render_markdown` and `embedding_map`
 and refuses the rest. For a download or a render it deletes every row of
-the step's store in one commit and keeps the tables, plus a render
-tree's documents, so the history still has the rows, the run log
+the step's store in one commit and keeps the tables, so the history still has the rows, the run log
 included, and a reader takes the emptiness in as ordinary deletions. A
 reset also reports the `problems` (and for a render, `documents`) counts
 of the emptied store, since a reset download does not run again until

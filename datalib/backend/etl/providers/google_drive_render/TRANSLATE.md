@@ -62,7 +62,7 @@ suggestions inline:
 - **Tables** are markdown tables, the first row as the header. A cell
   with several paragraphs joins them with `<br>`, a bullet in a cell is
   `•`, and a table inside a cell is its text on one line.
-- **Images** are `![title](/data/<group>/<function>/blob/<hash>)`,
+- **Images** are `![title](/data/<group>/<function>/ref/capture_parts/<part>)`,
   linked where the download stored the image's bytes. The alt text is the
   image's title, else its description. An image whose bytes the store
   does not hold reads `(image not downloaded)`, and each is a

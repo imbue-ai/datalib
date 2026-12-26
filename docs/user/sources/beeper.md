@@ -95,7 +95,7 @@ Lightly used — expect rough edges.
   whatever its size.** Cause: Datalib's implementation (the media copy
   never reads the limit).
 - **An attachment whose id is not an `mxc://` or `localmxc://` link
-  cannot be placed** and is a problem on its chat's document. Cause:
+  cannot be placed** and is a problem on its message. Cause:
   Datalib's implementation.
 - **Every sync copies the whole of the app's `index.db` before reading
   it.** The download takes a `VACUUM INTO` snapshot (a compacted copy)

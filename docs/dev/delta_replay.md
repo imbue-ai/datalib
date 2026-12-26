@@ -3,7 +3,7 @@
 A render step and the index step each redo only what changed. When that
 goes wrong nothing fails: a page keeps an old value, or stays after its
 rows are gone, until something renders the whole source again. A new
-`render_version` does that, so a library whose renderers change often
+`RENDER_VERSION` does that, so a library whose renderers change often
 hides these bugs.
 
 `scripts/delta_replay.py` looks for them in a real library. It takes the

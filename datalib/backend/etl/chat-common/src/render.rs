@@ -61,13 +61,11 @@ pub fn layout_params_with(own: serde_json::Value) -> serde_json::Value {
     params
 }
 
-/// Per-provider knobs the renderer parameterizes on. Values that
-/// would otherwise be hard-coded as `"signal"` / `"Signal Chat"` /
-/// `"Signal Message"` so a single render function serves every chat
-/// provider.
+/// What differs from one chat provider to the next in the nodes made of
+/// its chats, messages and reactions.
 #[derive(Debug, Clone)]
 pub struct RenderProfile {
-    /// The value of the markdown's `provider:` frontmatter key.
+    /// The `provider` column on every datalib_node.
     pub provider: Provider,
     /// The `source_label` column on every datalib_node this provider
     /// emits. Beeper sets this to a composite like `"Beeper:Signal"`;
@@ -85,9 +83,8 @@ pub struct RenderProfile {
     /// rows — the `entity_kind` component of the `datalib_id` recipe
     /// that minted their `uuid`.
     pub chat_entity_kind: &'static str,
-    /// Precision of the `created_at` this provider stamps on its grid
-    /// rows. Not a free choice: changing it changes every row, so the
-    /// provider's whole tree re-renders. Beeper is the one source whose
+    /// Precision of the `created_at` this provider stamps on its nodes.
+    /// Not a free choice: changing it changes every node. Beeper is the one source whose
     /// upstream timestamps are meaningful below the second.
     pub stamp_precision: RecordStampPrecision,
     /// Each provider bumps its own render version when its render

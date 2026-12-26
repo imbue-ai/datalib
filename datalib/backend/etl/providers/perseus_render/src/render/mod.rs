@@ -1,4 +1,4 @@
-//! Perseus TEI XML → datalib_nodes + rendered markdown.
+//! Perseus TEI XML → `datalib_nodes`, and what each says as blocks.
 
 pub mod align;
 pub mod parse;

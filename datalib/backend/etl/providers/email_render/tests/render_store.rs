@@ -8,7 +8,7 @@ use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl_email::ingest::schema_raw::full_ddl;
 use datalib_etl_email_render::render::OutlinkFormat;
 use datalib_etl_email_render::{ids, organize::Email};
-use datalib_etl_organize_replay::World;
+use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World};
 
 const FILES_IN: &str = "tng/ingest";
 
@@ -512,4 +512,23 @@ async fn bidi_controls_are_dropped() {
     for shown in ["Orders exe.live", "Q Continuum\u{200F}", "ordersfdp.exe"] {
         assert!(page.contains(shown), "{shown:?} is missing: {page}");
     }
+}
+
+/// One email costs what it costs, however much the account holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_email_costs_the_same_in_a_larger_account() {
+    let held = |i: usize| {
+        let id = format!("E{i}");
+        let own = [
+            email(&id, &format!("T{i}"), 9, ""),
+            filed(&id, "M1"),
+            read(&id, 1),
+        ];
+        let first = [account("picard@tng.example"), mailbox("M1", "Inbox", "")];
+        let first = first.into_iter().filter(|_| i == 0);
+        first.chain(own).collect()
+    };
+    let change = [email("E-new", "T3", 10, "E3"), filed("E-new", "M1")];
+    let worlds = [world(None, &[]).await, world(None, &[]).await];
+    costs_the_same_in_a_larger_store(worlds, held, &change, &[]).await;
 }
