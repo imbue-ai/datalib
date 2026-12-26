@@ -395,15 +395,10 @@ const PROBLEMS_READ: [Statement; 4] = [
     },
 ];
 
-/// A render store's `problems` stays as it was: its owner files the rows
-/// as nodes, by their stage, and drops the table. Every release's render
-/// store has a `render_cursor`, and no other store does.
 async fn only_what_a_problem_is_read_for(conn: &mut sqlx::SqliteConnection) -> Result<()> {
     let to_do: bool = sql!(
         "etl.doltlite_raw.has_problems_to_narrow",
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('problems') WHERE name = 'stage') \
-         AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' \
-                          AND name = 'render_cursor')"
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('problems') WHERE name = 'stage')"
     )
     .query_scalar()
     .fetch_one(&mut *conn)
@@ -1252,6 +1247,19 @@ pub async fn open_derived_indexed(
     lookup_indexes: &[&str],
     kind: StoreKind,
 ) -> Result<SqlitePool> {
+    open_derived_laddered(db_path, ddl, lookup_indexes, kind, &[]).await
+}
+
+/// [`open_derived_indexed`] for a derived store with a migration ladder.
+/// The rungs run on whatever is there, so the caller has checked that the
+/// store is in the shape they start from.
+pub async fn open_derived_laddered(
+    db_path: &Path,
+    ddl: &[&str],
+    lookup_indexes: &[&str],
+    kind: StoreKind,
+    ladder: &[Migration],
+) -> Result<SqlitePool> {
     open_inner(
         db_path,
         ddl,
@@ -1259,33 +1267,7 @@ pub async fn open_derived_indexed(
         Shared::InOwnDdl,
         kind,
         OnSchemaBreak::Rebuild,
-        &[],
-    )
-    .await
-}
-
-/// [`open_derived_indexed`] for a derived store with a migration ladder:
-/// the rungs above its `schema_version` run first, one commit each, as
-/// [`open_migrating`]'s do, on a store that records `written_for` of its
-/// version; any other store is rebuilt. A ladder lets a table filled
-/// from what the store already holds reach a store without rebuilding it.
-pub async fn open_derived_laddered(
-    db_path: &Path,
-    ddl: &[&str],
-    lookup_indexes: &[&str],
-    kind: StoreKind,
-    ladder: &[Migration],
-    written_for: fn(u32) -> datalib_store_meta::Shape,
-) -> Result<SqlitePool> {
-    open_climbing(
-        db_path,
-        ddl,
-        lookup_indexes,
-        Shared::InOwnDdl,
-        kind,
-        OnSchemaBreak::Rebuild,
         ladder,
-        Some(written_for),
     )
     .await
 }
@@ -1302,19 +1284,6 @@ pub fn recorded_shape<'a>(ddl: impl IntoIterator<Item = &'a str>) -> String {
 /// (`datalib_store_meta::require`).
 pub fn derived_shape(ddl: &[&str], lookup_indexes: &[&str]) -> datalib_store_meta::Shape {
     shape_opened_with(ddl, lookup_indexes, Shared::InOwnDdl, &[])
-}
-
-/// [`derived_shape`] for a store at rung `ladder_version` of its ladder,
-/// `ddl` being what it holds there: what [`open_derived_laddered`]
-/// recorded for it, when that was the ladder's top.
-pub fn derived_shape_at(
-    ddl: &[&str],
-    lookup_indexes: &[&str],
-    ladder_version: u32,
-) -> datalib_store_meta::Shape {
-    let mut shape = derived_shape(ddl, lookup_indexes);
-    shape.versions.schema = ladder_version;
-    shape
 }
 
 /// The whole shape [`open_curated`] gives a store opened with `ddl` and
@@ -1580,35 +1549,6 @@ async fn open_inner(
     on_break: OnSchemaBreak,
     ladder: &[Migration],
 ) -> Result<SqlitePool> {
-    open_climbing(
-        db_path,
-        extra_ddl,
-        lookup_indexes,
-        shared_tables,
-        kind,
-        on_break,
-        ladder,
-        None,
-    )
-    .await
-}
-
-/// [`open_inner`], where `written_for` says the shape the store records at
-/// each rung of `ladder`: its rungs then run only on a store that records
-/// exactly that shape, since each was written for it. Any other store is
-/// rebuilt by the open ([`OnSchemaBreak::Rebuild`]), which fills what the
-/// rungs would have.
-#[allow(clippy::too_many_arguments)]
-async fn open_climbing(
-    db_path: &Path,
-    extra_ddl: &[&str],
-    lookup_indexes: &[&str],
-    shared_tables: Shared,
-    kind: StoreKind,
-    on_break: OnSchemaBreak,
-    ladder: &[Migration],
-    written_for: Option<fn(u32) -> datalib_store_meta::Shape>,
-) -> Result<SqlitePool> {
     // Logged at every call so a stray second open against an already-open
     // file is attributable in the run log.
     let started = std::time::Instant::now();
@@ -1676,20 +1616,6 @@ async fn open_climbing(
             );
         }
         if !has_tables {
-            continue;
-        }
-        let climbs_from_here = match (which, written_for) {
-            (Ladder::Own, Some(at)) => {
-                written_by.as_ref().map(|m| m.schema_hash.as_str())
-                    == Some(at(stored).tables.as_str())
-            }
-            _ => true,
-        };
-        if !climbs_from_here {
-            tracing::info!(
-                store,
-                "the store is not in the shape its ladder starts from; it is rebuilt instead"
-            );
             continue;
         }
         for rung in datalib_store_meta::ladder::pending(rungs_of, stored)? {
@@ -5519,61 +5445,47 @@ mod tests {
     }
 
     /// Rung 7 keeps what is wrong, under its own id and stamps, and drops
-    /// what was never a problem. A render store's table is its owner's to
-    /// file as nodes, by the stage.
+    /// what was never a problem.
     #[tokio::test]
     async fn rung_7_drops_the_findings_and_the_columns_nothing_reads() {
         let d = tempdir().unwrap();
-        for rendered in [false, true] {
-            let p = d.path().join(format!("{rendered}.doltlite_db"));
-            let pool = open_test(&p).await;
-            problems_before_rung_7(&pool).await;
-            test_sql!(
-                "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
-                 reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc, \
-                 upstream_id) VALUES \
-                 ('p1', 'tng', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
-                  'widgets:w1', 'HTTP 500', '2369-04-01', '2369-04-02', 'w1'), \
-                 ('p2', 'tng', 'fetch', 'info', 'ok', 'noted', 'entity', \
-                  'skipped:files', 'left out on purpose', '2369-04-01', '2369-04-01', NULL)"
-            )
-            .query()
-            .execute(&pool)
-            .await
-            .unwrap();
-            if rendered {
-                test_sql!("CREATE TABLE render_cursor (source_id TEXT PRIMARY KEY)")
-                    .query()
-                    .execute(&pool)
-                    .await
-                    .unwrap();
-            }
-            let mut conn = pool.acquire().await.unwrap();
-            only_what_a_problem_is_read_for(&mut conn).await.unwrap();
-            drop(conn);
+        let p = d.path().join("raw.doltlite_db");
+        let pool = open_test(&p).await;
+        problems_before_rung_7(&pool).await;
+        test_sql!(
+            "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+             reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc, \
+             upstream_id) VALUES \
+             ('p1', 'tng', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+              'widgets:w1', 'HTTP 500', '2369-04-01', '2369-04-02', 'w1'), \
+             ('p2', 'tng', 'fetch', 'info', 'ok', 'noted', 'entity', \
+              'skipped:files', 'left out on purpose', '2369-04-01', '2369-04-01', NULL)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        only_what_a_problem_is_read_for(&mut conn).await.unwrap();
+        drop(conn);
 
-            let kept = test_sql!(
-                "SELECT problem_uuid || ' ' || first_seen_at_utc || ' ' || changed_at_utc \
-                 || ' ' || coalesce(upstream_id, '-') FROM problems ORDER BY problem_uuid"
-            )
-            .query_scalar::<String>()
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-            let p1 = "p1 2369-04-01 2369-04-02 w1".to_string();
-            let p2 = "p2 2369-04-01 2369-04-01 -".to_string();
-            let had_the_columns = column_exists(&pool, "problems", "stage").await.unwrap();
-            assert_eq!(had_the_columns, rendered);
-            assert_eq!(kept, if rendered { vec![p1, p2] } else { vec![p1] });
-            pool.close().await;
+        let kept = test_sql!(
+            "SELECT problem_uuid || ' ' || first_seen_at_utc || ' ' || changed_at_utc \
+             || ' ' || coalesce(upstream_id, '-') FROM problems ORDER BY problem_uuid"
+        )
+        .query_scalar::<String>()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let p1 = "p1 2369-04-01 2369-04-02 w1".to_string();
+        assert!(!column_exists(&pool, "problems", "stage").await.unwrap());
+        assert_eq!(kept, [p1]);
+        pool.close().await;
 
-            if !rendered {
-                let pool = open_test(&p).await;
-                let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
-                assert_eq!(meta.shared_schema_version, 7);
-                pool.close().await;
-            }
-        }
+        let pool = open_test(&p).await;
+        let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
+        assert_eq!(meta.shared_schema_version, 7);
+        pool.close().await;
     }
 
     /// A diff group compares two commits of a raw store, and one made

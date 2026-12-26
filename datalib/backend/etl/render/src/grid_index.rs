@@ -5107,14 +5107,15 @@ mod source_cursor_tests {
             assert_eq!(s.documents_read, 0, "{change}: nothing was read");
             assert_eq!(rows_of(&pool, "old").await, ["md-1"], "{change}");
 
-            // Its next render writes this build's shape, and it reads again.
+            // Its next render makes the store again, and the index holds
+            // what is in it now.
             render(root, "old", &[doc("old", "md-2", "two")]);
             let s =
                 build_grid_index_for(&pool, root, &sources, |_: &str| {}, None, &StopFlag::new())
                     .await
                     .unwrap();
             assert!(s.sources_unreadable.is_empty(), "{change}");
-            assert_eq!(rows_of(&pool, "old").await, ["md-1", "md-2"], "{change}");
+            assert_eq!(rows_of(&pool, "old").await, ["md-2"], "{change}");
             pool.close().await;
         }
     }

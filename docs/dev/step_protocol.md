@@ -773,16 +773,13 @@ read:
   nothing, because its name reads as a download.
 * **A render step and the grid index** report `needs_rerun` when their
   store's tables or ladders differ from this build's: a derived store is
-  rebuilt, never migrated. Two cases are brought up to date in place: a
-  store only whose indexes differ (`index_hash`), which the step makes
-  by opening the store as its owner, and a render store at a lower rung
-  of its ladder (`indexed_markdown::shape_at`), which climbs the rest.
+  rebuilt, never migrated. Two cases are brought up to date in place, by
+  the step opening the store as its owner: a store only whose indexes
+  differ (`index_hash`), and one on a lower rung of the shared ladder or,
+  for a render store, of its own (`indexed_markdown::tables_at`).
   A render store in this build's shape reports `needs_rerun` when another
   `RENDER_VERSION`, other settings or other shared rules made its nodes
   (`organize::another_build_made`).
-  A render store that climbs past a rung only a run can fill
-  (`indexed_markdown::RERUN_BELOW`) reports `needs_rerun` too: the run
-  renders nothing again.
 * **The grid index** whose parts moved (`grid_index::Part`) empties
   those parts' tables, copies what is left to a compacted file that takes
   the old one's place, and reports `needs_rerun`; the parts that did not
