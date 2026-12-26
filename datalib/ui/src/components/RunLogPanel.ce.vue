@@ -36,6 +36,7 @@ import { groupEntries, menuOnCells, noMenu, type MenuCell, type MenuEntry } from
 import ChipMenu from "@/cards/ChipMenu.ce.vue";
 import { keepActiveOnRecord } from "@/grid/activeCell";
 import { redrawChanged } from "@/grid/redrawChanged";
+import { keepKeyboard } from "@/grid/keepKeyboard";
 import { openRowsOn, selectAllRowsOnKey } from "@/grid/rowIdioms";
 import { copySelectedRowsOnKey } from "@/grid/copyRows";
 import { copyToClipboard } from "@/clipboard";
@@ -1174,6 +1175,7 @@ function createGrid(first: RunLogLine[]) {
     first,
   ) as Grid;
   bundle = b;
+  keepKeyboard(b.slickGrid);
   b.slickGrid.onScroll.subscribe(onScroll);
   // A chip is a link: a click on it selects the line, and its href,
   // which names something in this app, is never followed. A double-click

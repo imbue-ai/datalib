@@ -683,6 +683,9 @@ and the only ones that should know the grid's DOM or options:
   stays put.
 - `grid/gridFrame.ts` — how a grid sits in its card: the resize options
   that make it follow the card's frame, and the theme test.
+- `grid/keepKeyboard.ts` — the arrows and Enter go on working after the
+  focused cell's row scrolls away or is drawn again, which SlickGrid does
+  not manage inside a shadow root. Each of the four calls it.
 - `grid/textOnly.ts` — `TEXT_ONLY_GRID`, which every grid spreads: what
   a grid draws from a string is text (row values are strangers'), its
   sanitizer lets no markup through, and it warns rather than `alert()`s.
@@ -723,6 +726,12 @@ pixels it starts at where its type's usual width is wrong for what it
 holds; and `hide_when_uniform`, which has `GridCard` hide it while every
 row it holds has the same value in it and show it again when they differ. It compares the value the column's search names (the id),
 not its label.
+
+A person pins a column to either edge, or unpins it, from its header's
+menu; it then stays put while the others scroll sideways. Sources starts
+with its Name column pinned, and no other table starts with any. The
+search grid keeps the pins in its link; a `TableGrid` table forgets them
+on a reload, as it does the widths.
 
 The producer resolves, the viewer presents: an `identity` arrives with
 its label already looked up, because only the producer can, and the

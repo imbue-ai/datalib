@@ -5,7 +5,8 @@
 // handed is each group's loaded rows and, while it has more, a
 // placeholder row that says so. Pure: GridCard runs the fetches.
 
-import type { PagedWindow } from "./pagedWindow";
+import type { RowRange } from "./indexStateAsk";
+import { PAGE, type PagedWindow } from "./pagedWindow";
 
 /// One group as `/search/groups` answers it.
 export type ServerGroup<Row> = {
@@ -52,6 +53,37 @@ export function groupItems<Row extends object>(
     const w = windows.get(groupKey(g.values))!;
     return w.next === null ? w.rows : [...w.rows, placeholderOf(g, rowKey)];
   });
+}
+
+/// How many rows a group's next page brings: the count the groups came
+/// with says so before the page is asked for.
+export function arriving<Row>(w: GroupWindow<Row>): number {
+  return Math.min(PAGE, Math.max(1, (w.total ?? PAGE) - w.rows.length));
+}
+
+/// The groups whose next page will be within `margin` rows of `drawn` once
+/// it is here. `moreAt` says which rows are placeholders. Each takes the
+/// room its rows will, so a group that the ones before it push out of
+/// reach is left until it is scrolled to: a screen of unread groups is one
+/// placeholder each, and asking for them all is a search apiece.
+export function groupsWithinReach(
+  drawn: RowRange,
+  rowCount: number,
+  margin: number,
+  moreAt: (row: number) => { key: string; rows: number } | null,
+): string[] {
+  const keys: string[] = [];
+  const walk = (from: number, step: 1 | -1, reach: number) => {
+    let room = reach;
+    for (let row = from; row >= 0 && row < rowCount && room > 0; row += step) {
+      const more = moreAt(row);
+      if (more) keys.push(more.key);
+      room -= more?.rows ?? 1;
+    }
+  };
+  walk(drawn.top, 1, drawn.bottom - drawn.top + 1 + margin);
+  walk(drawn.top - 1, -1, margin);
+  return keys;
 }
 
 function valueOf<Row>(getter: Getter<Row>, row: Row): unknown {
