@@ -79,22 +79,6 @@ impl RawDb {
         bulk_upsert(self.pool(), &[row], now).await
     }
 
-    pub async fn cached_team_id(&self) -> Result<Option<String>> {
-        let row = sql!(
-            "slack.find_latest_team_id",
-            "SELECT w.id FROM workspaces w \
-             LEFT JOIN workspaces_bookkeeping b ON b.id = w.id \
-             ORDER BY b.fetched_at_utc DESC LIMIT 1"
-        )
-        .query()
-        .fetch_optional(self.pool())
-        .await
-        .context("select cached team_id")?;
-        row.map(|r| r.try_get::<String, _>("id"))
-            .transpose()
-            .context("workspaces id")
-    }
-
     pub async fn load_workspace(&self) -> Result<Option<Value>> {
         let row = sql!(
             "slack.load_workspace",
@@ -1451,7 +1435,6 @@ mod tests {
         .unwrap();
         let w = db.load_workspace().await.unwrap().expect("workspace");
         assert_eq!(w["team_id"], "T1");
-        assert_eq!(db.cached_team_id().await.unwrap().as_deref(), Some("T1"));
     }
 
     /// A workspace payload that would not parse read as no workspace.

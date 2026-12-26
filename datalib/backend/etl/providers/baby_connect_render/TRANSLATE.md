@@ -50,8 +50,15 @@ carries its time. A day is keyed by the child's id and its date
 
 ## What is built again when a row changes
 
-An entry is built from its own row and its author's (`src/organize.rs`).
-It says which child and day it is in (`organize_filed`), and those that
-have one are the days and the children there are. A person who changes
+[`organize.rs`](src/organize.rs) lists the functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `entry` | row of `entries` | the entry, and its row of `organize_filed`: the child and the day it is in |
+| `day` | child and day in `organize_filed` | the day's heading |
+| `kid` | child in `organize_filed` | the document's own node |
+
+A person who changes
 their name builds the entries they logged again; a new entry builds
 itself, and its child's counts.

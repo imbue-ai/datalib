@@ -194,8 +194,7 @@ so changing it is a migration already.
 A **problem**, something a step could not fully do, is a node under the
 node it is about (`datalib_etl_render::problem`). Its id
 (`datalib_id::problem_node_id`) is minted the same way, kind `problem`,
-from the problem's own id in the `problems` table
-(`datalib_id::problem_id`), so what makes two problems two is decided in
+from the problem's own id (`datalib_id::problem_id`), so what makes two problems two is decided in
 one recipe. The message is not in it, so a failure that comes back with
 other words is the same problem, and nor is the node it is under, which
 may appear later. It carries no stamp: its `created_at` is when it was

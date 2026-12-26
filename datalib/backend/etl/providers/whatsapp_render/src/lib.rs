@@ -1,5 +1,5 @@
-//! The render half of the `whatsapp` provider: raw store -> markdown
-//! and `datalib_nodes`. The download half is [`datalib_etl_whatsapp`].
+//! The render half of the `whatsapp` provider: raw store ->
+//! `datalib_nodes`. The download half is [`datalib_etl_whatsapp`].
 
 mod body;
 pub mod ids;

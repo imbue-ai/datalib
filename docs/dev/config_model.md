@@ -720,7 +720,8 @@ config says otherwise:
   and filter, but free text finds it only by the fields the grid holds.
 - **Found by a person's name**: `params.resolve_names` on
   `unified_grid_and_search_index`. It matters only for a source whose
-  messages hold their people's ids and no names, which today is Discord.
+  messages hold their people's ids and no names, which today is Beeper,
+  Discord, Google Chat, Signal, Slack and WhatsApp.
   - `"off"`, the default: the index holds what the message holds. Words
     find what was said and `from:` finds who said it. Someone who changes
     their name moves nothing in the index.

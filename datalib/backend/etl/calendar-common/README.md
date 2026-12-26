@@ -12,7 +12,7 @@ whichever way it arrived.
 
 An event booked through a form (Calendly) also carries what each guest
 answered on it, `GuestAnswers`: a "Booking answers" section in the
-document, one heading per guest, and the answers in the row's body.
+document, one heading per guest, and the answers in the event's own text.
 
 ## One document per what, exactly
 
@@ -86,7 +86,7 @@ id too — both are the upstream kind `event`.
 ## Time zones
 
 `EventTime` keeps a time the way its source wrote it and resolves the
-instant only when asked (`when.rs`):
+instant only when asked (`etl/render/src/event/when.rs`):
 
 - A `TZID` is looked up through `datalib_time::NamedZone::get`, which
   reads the IANA time zone database bundled into the binary
@@ -100,17 +100,18 @@ instant only when asked (`when.rs`):
   offset (`GMT-0700`, whose `VTIMEZONE` is that offset all year). Any
   other name — Outlook's `Customized Time Zone`, a typo — is not
   guessed, and the `VTIMEZONE` beside it is not read: the start is
-  nulled on the node and a `problems` row says why; the page still
+  nulled on the node and a problem under it says why; the page still
   shows the wall-clock time and the name.
 - A floating time (no zone) is read in the calendar's own zone, else as
-  UTC with a `problems` row recording the guess.
+  UTC with a problem under the event recording the guess.
 - An all-day date is its midnight UTC. `after:2026-09-13` then finds an
   event on the 13th whatever zone the reader is in.
 - A time in a spring-forward gap moves past the gap (RFC 5545 §3.3.5).
 
 ## Repeat rules in words
 
-`rrule::describe` writes the sentence the page and the row's body carry: `FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=…` is "Weekly on Monday and
+`rrule::describe` (`etl/render/src/event/rrule.rs`) writes the sentence the
+page and the event's own text carry: `FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=…` is "Weekly on Monday and
 Thursday, until Thu 31 Dec 2026", with `UNTIL` shown as the date it
 falls on in the series' own zone. The shapes it reads are the ones a
 real Fastmail account held (see the test); anything it cannot phrase is

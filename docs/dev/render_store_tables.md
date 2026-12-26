@@ -34,7 +34,7 @@ Every thing in this source that can be opened or found: a document, a message in
 | `touched_at` | When the record was last active, as the source wrote it: what a search sorts by, newest first, and what `before:` and `after:` in one filter on. |
 | `touched_at_utc` | `touched_at` in UTC, worked out from it when the row is stored. |
 | `is_document` | True on the one row per rendered document that *is* that document — the thread, the conversation, the PR, the page, the PDF — and false on every other row: exactly the rows whose `document_uuid` is their own `uuid`. |
-| `author` | Display name of the author: the model slug for LLM responses, the account for user input, the real name for Slack. |
+| `author` | Display name of the author, where the record itself gives one: an email's `From`, the model slug for LLM responses, the account for user input. |
 | `author_handle` | The author as an identifier (`email:…`, `tel:…`, `slack:T/U`) where the source has one; `author` is the name it showed. |
 | `email` | A contact's first email address, as the source wrote it. Null on every row that is not a contact. |
 | `phone` | A contact's first phone number, as the source wrote it, with or without its country code. Null on every row that is not a contact. |

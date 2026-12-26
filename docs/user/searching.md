@@ -167,9 +167,10 @@ spelling, and `id:warp-core#1701` only the pull request itself.
 What the words and the meaning search over is each item drawn plainly:
 who wrote it (with their address, where it is an email or a phone
 number), to whom, when, its labels, then what it says, with links as
-their text. A Discord message holds only its people's ids, so its words do
-not find who wrote it or who it mentions: `from:riker` and `mention:riker`
-do, and so do the words once `params.resolve_names` is set on the
+their text. A Beeper, Discord, Google Chat, Signal, Slack or WhatsApp
+message holds only its people's ids, so its words do not find who wrote it
+or who it mentions: `from:riker` and `mention:riker` do, and so do the
+words once `params.resolve_names` is set on the
 `unified_grid_and_search_index` step
 ([`config_model.md`](../dev/config_model.md#the-fan-ins-read-exactly-their-inputs)).
 A page that is not a conversation (a file, a calendar's

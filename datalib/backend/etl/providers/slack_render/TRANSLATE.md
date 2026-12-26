@@ -12,7 +12,7 @@ is [`chat-common/README.md`](../../chat-common/README.md)'s.
 | `message` | a message, its reactions and files | a `messages` row |
 | `thread` | the document, and an `organize_chats` row: the channel it is in | the messages with one `thread_key` |
 | `channel` | a channel or DM | the threads in one place |
-| `workspace` | a workspace, or its `DMs` | the channels in one place |
+| `workspace` | a workspace, or its `DMs` | the channels in one place, and each `workspaces` row |
 | `people`, `card` | `People`, and everyone's card in it | the `users` rows |
 
 ## One thread, one document
@@ -54,9 +54,9 @@ another organization, such as a Slack Connect partner, is listed with
 their own team's id; their card keeps it in its handle and its id, and
 sits in the same `People`, since the render writes no workspace for
 their team. The account's own card is marked as the account.
-A changed profile builds that person's card again, and the threads whose
-name says theirs; a message holds the handle and no name, so none of
-theirs is. A user Slack stops listing loses their card.
+A changed profile builds that person's card again, and the threads and
+direct messages whose name says theirs; a message holds the handle and no
+name, so none of theirs is, except one that names them inside code. A user Slack stops listing loses their card.
 
 ## Links
 

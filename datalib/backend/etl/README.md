@@ -111,7 +111,7 @@ Who writes the node depends on who found the problem:
 
 1. **A render** writes its own problems only as nodes: a row of
    `datalib_nodes` and one of `problem_nodes` beside it (severity, code,
-   step, sweep key). Its store has no other record of them. A problem
+   step, sweep key). `organize_problems` keeps which unit found it. A problem
    about a document is keyed by the document's uuid (`Scope::Markdown`),
    which files it under the document's node. It goes when the unit that
    found it is built again without finding it
@@ -631,8 +631,7 @@ generated — not on its column names.
   another store. The render store also keeps a ladder
   (`open_derived_laddered`, `indexed_markdown::LADDER`) for a table it
   can fill from what it already holds, no longer wants, or copies into a
-  new shape (`RESHAPED`: `sections` and `folds` keyed by order key, not
-  position), which a store then climbs to in its step's `--prepare`
+  new shape (`RESHAPED`), which a store then climbs to in its step's `--prepare`
   rather than rendering again.
   A rung is found by the tables and versions a store records; its indexes
   are made and dropped on the way.
@@ -974,9 +973,10 @@ are built on them.
 
 **A reader takes a file's address, never a copy of it.** The CAS's shape
 and its addresses are a contract of their own
-([`blob_store/README.md`](../blob_store/README.md)). `Reader::bytes` gives
-each blob's hash, size and type; email alone reads the bytes
-(`Reader::bytes`), to draw each message from its `.eml`.
+([`blob_store/README.md`](../blob_store/README.md)). `Known::blob` gives
+each blob's hash, size and type. A render that draws from the bytes
+themselves, as email does from a message's `.eml`, asks for them with
+`Reader::bytes`.
 
 **The CAS is plain SQLite, not doltlite**, created through the
 `doltlite_engine=sqlite` URI parameter like the run store. A

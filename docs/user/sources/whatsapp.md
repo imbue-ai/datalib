@@ -110,7 +110,7 @@ The options that choose what is kept:
   polls and contact cards, and business templates (types 27 and 28),
   are not: such a message with text shows its text, and one without
   text shows as a system line naming its type, with an
-  `uncovered_type` problem on the chat's document. A media message
+  `uncovered_type` problem on the message. A media message
   whose file is not in the backup shows as, for example, "Photo, not in
   this backup". Cause: Datalib's implementation. Nothing changes it;
   the tables are in the raw store.
