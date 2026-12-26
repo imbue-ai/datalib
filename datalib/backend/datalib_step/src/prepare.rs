@@ -401,10 +401,9 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
             datalib_etl::layout::render_occurrences_db(data_root, &env.group),
             datalib_etl_calendar_render::occurrences::store::shape(),
         ),
-        Function::Ingest
-        | Function::Embed
-        | Function::EmbedImages
-        | Function::EmbeddingMap => return None,
+        Function::Ingest | Function::Embed | Function::EmbedImages | Function::EmbeddingMap => {
+            return None
+        }
     };
     Some(Derived { path, want })
 }
@@ -823,10 +822,7 @@ fn standing(
     }
 }
 
-fn climbs_to(
-    have: &datalib_store_meta::Shape,
-    want: &datalib_store_meta::Shape,
-) -> bool {
+fn climbs_to(have: &datalib_store_meta::Shape, want: &datalib_store_meta::Shape) -> bool {
     let (from, to) = (have.versions, want.versions);
     from.schema == to.schema && from.shared <= to.shared && have.tables == want.tables
 }
