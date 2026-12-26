@@ -17,8 +17,11 @@ use datalib_etl_render::indexed_markdown::{DocumentSum, IndexedMarkdownStore};
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_sql::{sql, sql_id, Sql};
 use futures::channel::oneshot;
+use futures::stream::BoxStream;
+use futures::TryStreamExt as _;
 use rayon::prelude::*;
 use serde_json::Value;
+use sqlx::sqlite::SqliteRow;
 use sqlx::{Row as _, SqliteConnection, SqlitePool};
 
 use crate::store::key_of;
@@ -234,7 +237,7 @@ impl Reader {
         match serde_json::from_str(text) {
             Ok(value) => Some(value),
             Err(_) => {
-                self.report_unread(row.table, &row.key, text);
+                self.report_unread(row.table, row.key(), text);
                 None
             }
         }
@@ -245,7 +248,7 @@ impl Reader {
     /// else it is made from, each of them reads for itself, so that it is
     /// recorded; what `make` reports is reported by them all.
     pub fn once<T: Send + Sync + 'static>(&self, row: &Row, make: impl FnOnce() -> T) -> Arc<T> {
-        let which = (TypeId::of::<T>(), row.table.name, row.key.clone());
+        let which = (TypeId::of::<T>(), row.table.name, row.key().to_string());
         let making = self
             .made
             .lock()
@@ -362,7 +365,7 @@ pub struct Known {
 impl Known {
     /// These rows and no others: for a test of what is made of them.
     pub fn holding(rows: impl IntoIterator<Item = Row>) -> Self {
-        let of = |row: Row| ((row.table.name, row.key.clone()), Some(row));
+        let of = |row: Row| ((row.table.name, row.key().to_string()), Some(row));
         Known {
             rows: rows.into_iter().map(of).collect(),
             ..Known::default()
@@ -940,18 +943,34 @@ pub(crate) fn row_columns(table: &Table, prefix: &str, lacks: &Lacks) -> String 
 }
 
 /// The [`Row`] whose [`row_columns`] start at column `at`.
-pub(crate) fn row_at(
-    table: &'static Table,
-    r: &sqlx::sqlite::SqliteRow,
-    at: usize,
-) -> Result<Option<Row>> {
+pub(crate) fn row_at(table: &'static Table, r: &SqliteRow, at: usize) -> Result<Option<Row>> {
     let Some(key) = r.try_get::<Option<String>, _>(at)? else {
         return Ok(None);
     };
     let values = (1..=table.columns.len())
-        .map(|i| Ok(r.try_get::<Option<String>, _>(at + i)?.map(Arc::from)))
+        .map(|i| {
+            let value: Option<String> = r.try_get(at + i)?;
+            Ok(value.map(String::into_boxed_str))
+        })
         .collect::<Result<_>>()?;
-    Ok(Some(Row { table, key, values }))
+    Ok(Some(Row::new(table, key, values)))
+}
+
+/// Hand over each [`Row`] of `found` as it is read: a device's readings
+/// are hundreds of thousands, and sqlx's own form of a row is larger than
+/// this one.
+pub(crate) async fn each_row(
+    table: &'static Table,
+    mut found: BoxStream<'_, Result<SqliteRow, sqlx::Error>>,
+    mut take: impl FnMut(Row),
+) -> Result<()> {
+    let context = || format!("read rows of {}", table.name);
+    while let Some(r) = found.try_next().await.with_context(context)? {
+        if let Some(row) = row_at(table, &r, 0)? {
+            take(row);
+        }
+    }
+    Ok(())
 }
 
 /// What was asked for, each once, in the order the units are in, which is
@@ -965,7 +984,10 @@ fn each_once(questions: &[Question]) -> Result<String> {
 
 /// The columns `table` is stored in the order of, where its key names one
 /// row and no more.
-async fn order_of_units(conn: &mut SqliteConnection, table: &Table) -> Result<Option<String>> {
+pub(crate) async fn order_of_units(
+    conn: &mut SqliteConnection,
+    table: &Table,
+) -> Result<Option<String>> {
     let names_one: bool = sql!(
         "etl.organize.check_key_is_unique",
         "SELECT (SELECT group_concat(name) FROM pragma_table_info(?1) WHERE pk > 0) = ?2 \
@@ -1009,15 +1031,15 @@ async fn run_of(
     );
     let first = units.first();
     let found = sql.query().bind(first).bind(units.len() as i64);
-    let found = found
-        .fetch_all(conn)
-        .await
-        .with_context(|| format!("read a run of {}", table.name))?;
     let asked: HashSet<&str> = units.iter().map(String::as_str).collect();
-    let rows = found.iter().filter_map(|r| row_at(table, r, 0).transpose());
-    let rows = rows.filter(|r| r.as_ref().map_or(true, |r| asked.contains(r.key.as_str())));
-    rows.map(|r| r.map(|r| (r.key.clone(), Arc::new(vec![r]))))
-        .collect()
+    let mut out = HashMap::new();
+    each_row(table, found.fetch(conn), |row| {
+        if asked.contains(row.key()) {
+            out.insert(row.key().to_string(), Arc::new(vec![row]));
+        }
+    })
+    .await?;
+    Ok(out)
 }
 
 /// Every row of `table` in the raw store `raw`, by what its `column` holds:
@@ -1068,24 +1090,20 @@ async fn rows(
     if column != WHOLE {
         query = query.bind(asked);
     }
-    let found = query
-        .fetch_all(conn)
-        .await
-        .with_context(|| format!("read {} by {column}", table.name))?;
     let mut out: HashMap<String, Vec<Row>> = HashMap::new();
-    for r in &found {
-        let Some(row) = row_at(table, r, 0)? else {
-            continue;
-        };
+    each_row(table, query.fetch(conn), |row| {
         let by = match column {
-            WHOLE => String::new(),
-            c => row.by(c).unwrap_or_default().to_string(),
+            WHOLE => "",
+            c => row.by(c).unwrap_or_default(),
         };
-        out.entry(by).or_default().push(row);
-    }
+        match out.get_mut(by) {
+            Some(rows) => rows.push(row),
+            None => drop(out.insert(by.to_string(), vec![row])),
+        }
+    })
+    .await?;
     let sorted = out.into_iter().map(|(by, mut rows)| {
-        // By what they hold too, where the key names several.
-        rows.sort_by(|a, b| (&a.key, &a.values).cmp(&(&b.key, &b.values)));
+        rows.sort_by(|a, b| a.held.cmp(&b.held));
         (by, Arc::new(rows))
     });
     Ok(sorted.collect())

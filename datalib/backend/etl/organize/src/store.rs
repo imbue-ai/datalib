@@ -14,7 +14,9 @@ use datalib_sql::{sql, sql_id, Sql};
 use futures::TryStreamExt as _;
 use sqlx::{SqliteConnection, SqlitePool};
 
-use crate::reader::{index_clause, row_at, row_columns, Built, Read, WHOLE};
+use crate::reader::{
+    each_row, index_clause, order_of_units, row_at, row_columns, Built, Read, WHOLE,
+};
 use crate::table::{Column, Holds, Lacks, Row, Table};
 use crate::{Function, Source, Units};
 
@@ -415,8 +417,10 @@ pub(crate) async fn owe_everything(
             true => {
                 let mut raw = raw.acquire().await?;
                 let by = index_clause(&mut raw, table, column).await?;
-                let key = key_of(&mut raw, table.name).await?;
-                list("SELECT", &by, &format!(" ORDER BY {key}"))
+                match order_of_units(&mut raw, table).await? {
+                    Some(order) => list("SELECT", &by, &format!(" ORDER BY {order}")),
+                    None => list("SELECT DISTINCT", &by, ""),
+                }
             }
             false => list("SELECT DISTINCT", &by, ""),
         };
@@ -541,9 +545,12 @@ async fn held(
             index_by(table, "unit")
         ),
     );
-    let found = sql.query().bind(units).fetch_all(conn).await?;
-    let rows = found.iter().filter_map(|r| row_at(table, r, 0).transpose());
-    rows.map(|row| row.map(|r| (r.key.clone(), r))).collect()
+    let mut held = BTreeMap::new();
+    each_row(table, sql.query().bind(units).fetch(conn), |row| {
+        held.insert(row.key().to_string(), row);
+    })
+    .await?;
+    Ok(held)
 }
 
 /// Replace all that `built`'s units own by what they came to, record what
@@ -573,16 +580,16 @@ pub(crate) async fn write(
             );
             // So no two units can write one row.
             ensure!(
-                row.key.starts_with(&b.unit),
+                row.key().starts_with(&b.unit),
                 "{name} {:?} writes {:?} of {table}: a row's key starts with its unit",
                 b.unit,
-                row.key
+                row.key()
             );
-            let twice = now.insert(&row.key, (&b.unit, row));
+            let twice = now.insert(row.key(), (&b.unit, row));
             ensure!(
                 twice.is_none(),
                 "{name} writes {} of {table} twice",
-                row.key
+                row.key()
             );
         }
     }
@@ -591,12 +598,12 @@ pub(crate) async fn write(
         let had = held(conn, table, &serde_json::to_string(&done)?).await?;
         let mut watch = Watch::new(conn, source, written(source)).await?;
         let same = |key: &str| {
-            let now = now.get(key).map(|(_, row)| &row.values);
-            now.is_some() && now == had.get(key).map(|row| &row.values)
+            let now = now.get(key).map(|(_, row)| &row.held.values);
+            now.is_some() && now == had.get(key).map(|row| &row.held.values)
         };
-        let gone: Vec<&Row> = had.values().filter(|r| !same(&r.key)).collect();
+        let gone: Vec<&Row> = had.values().filter(|r| !same(r.key())).collect();
         let new: Vec<(&str, &Row)> = now.values().copied().collect();
-        let new: Vec<_> = new.into_iter().filter(|(_, r)| !same(&r.key)).collect();
+        let new: Vec<_> = new.into_iter().filter(|(_, r)| !same(r.key())).collect();
         gone.iter().for_each(|row| watch.saw(row));
         new.iter().for_each(|(_, row)| watch.saw(row));
         delete(conn, table, &gone).await?;
@@ -627,7 +634,7 @@ pub(crate) async fn write(
 }
 
 async fn delete(conn: &mut SqliteConnection, table: &'static Table, rows: &[&Row]) -> Result<()> {
-    let keys: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
+    let keys: Vec<&str> = rows.iter().map(|r| r.key()).collect();
     // Audited: every name is a `Table` constant's, quoted.
     let sql = Sql::dynamic_on(
         sql_id!("etl.organize.delete_rows"),
@@ -669,8 +676,8 @@ async fn insert(
     );
     for chunk in rows.chunks(CHUNK) {
         let whole = chunk.iter().map(|(unit, row)| {
-            let own = [Some(row.key.as_str()), Some(unit)].into_iter();
-            own.chain(row.values.iter().map(Option::as_deref))
+            let own = [Some(row.key()), Some(unit)].into_iter();
+            own.chain(row.held.values.iter().map(Option::as_deref))
                 .collect::<Vec<_>>()
         });
         let bound = serde_json::to_string(&whole.collect::<Vec<_>>())?;
