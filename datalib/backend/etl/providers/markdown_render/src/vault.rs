@@ -36,11 +36,7 @@ pub static FILES: Table = Table {
 
 /// The headings of each note that have an id, each twice: by the id, and
 /// by its text where it is the first with that text ([`by_id`], [`by_text`]).
-pub static HEADING_IDS: Table = Table {
-    name: "organize_heading_ids",
-    key: "id",
-    columns: &[text("heading_id")],
-};
+pub static HEADING_IDS: Table = Table::by_id("organize_heading_ids", &[text("heading_id")]);
 
 fn by_id(note: &str, id: &str) -> String {
     composite_key(&[note, "id", id])

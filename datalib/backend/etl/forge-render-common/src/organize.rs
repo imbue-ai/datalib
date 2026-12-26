@@ -20,11 +20,7 @@ use crate::page::{Page, Part};
 use crate::{ChangeRequest, Comment, ForgeProfile};
 
 /// The account the download is signed in as.
-static ACCOUNT: Table = Table {
-    name: datalib_etl::account::TABLE,
-    key: "id",
-    columns: &[json("payload")],
-};
+static ACCOUNT: Table = Table::by_id(datalib_etl::account::TABLE, &[json("payload")]);
 /// What each comment is on. A comparison of two raw commits starts from the
 /// rows that differ, and where that is a comment, this is what names its page
 /// and the repository over it.

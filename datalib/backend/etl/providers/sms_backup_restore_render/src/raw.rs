@@ -2,25 +2,10 @@
 
 use datalib_etl_organize::{json, text, Table};
 
-pub static MESSAGES: Table = Table {
-    name: "sms_messages",
-    key: "id",
-    columns: &[text("conversation_key"), json("payload")],
-};
-pub static CALLS: Table = Table {
-    name: "sms_calls",
-    key: "id",
-    columns: &[text("conversation_key"), json("payload")],
-};
+pub static MESSAGES: Table =
+    Table::by_id("sms_messages", &[text("conversation_key"), json("payload")]);
+pub static CALLS: Table = Table::by_id("sms_calls", &[text("conversation_key"), json("payload")]);
 /// Which blob each file of a message is.
-pub static ATTACHMENTS: Table = Table {
-    name: "sms_attachments",
-    key: "id",
-    columns: &[text("blake3")],
-};
+pub static ATTACHMENTS: Table = Table::by_id("sms_attachments", &[text("blake3")]);
 /// Whether the account has read a message, by the message.
-pub static READ_MARKS: Table = Table {
-    name: "read_marks",
-    key: "id",
-    columns: &[text("read")],
-};
+pub static READ_MARKS: Table = Table::by_id("read_marks", &[text("read")]);

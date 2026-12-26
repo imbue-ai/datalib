@@ -14,21 +14,16 @@ use serde_json::Value;
 
 use crate::kinds;
 
-static MERGE_REQUESTS: Table = Table {
-    name: "merge_requests",
-    key: "id",
-    columns: &[json("payload")],
-};
+static MERGE_REQUESTS: Table = Table::by_id("merge_requests", &[json("payload")]);
 /// A thread of notes to a row.
-static DISCUSSIONS: Table = Table {
-    name: "discussions",
-    key: "id",
-    columns: &[
+static DISCUSSIONS: Table = Table::by_id(
+    "discussions",
+    &[
         // The key of the merge request it is on.
         worked_out("change_request", "{project_full_path} || '!' || {mr_iid}"),
         json("payload"),
     ],
-};
+);
 
 static FUNCTIONS: [Function; 9] = functions(&MERGE_REQUESTS, &[&DISCUSSIONS]);
 

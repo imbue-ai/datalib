@@ -6,17 +6,15 @@ use datalib_etl_organize::{json, text, Row, Table};
 
 use crate::render::Around;
 
-pub static TRANSCRIPTS: Table = Table {
-    name: "transcripts",
-    key: "id",
-    columns: &[text("title"), text("cwd"), text("parent_thread_id")],
-};
+pub static TRANSCRIPTS: Table = Table::by_id(
+    "transcripts",
+    &[text("title"), text("cwd"), text("parent_thread_id")],
+);
 /// Each line of each thread.
-pub static RECORDS: Table = Table {
-    name: "records",
-    key: "id",
-    columns: &[text("transcript_id"), text("line_no"), json("payload")],
-};
+pub static RECORDS: Table = Table::by_id(
+    "records",
+    &[text("transcript_id"), text("line_no"), json("payload")],
+);
 /// What a line takes from the lines around it, for each line that can be
 /// shown: so that each is built alone, and one that is added to a thread
 /// builds only those whose row here it changes.

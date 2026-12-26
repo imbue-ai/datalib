@@ -22,11 +22,7 @@ use crate::vault::{self, Vault, FILES, HEADING_IDS};
 use crate::{ids, links, RENDER_VERSION};
 
 /// By its path under the source's root.
-static NOTES: Table = Table {
-    name: MARKDOWN_FILES,
-    key: "id",
-    columns: &[text("modified_at"), text("text")],
-};
+static NOTES: Table = Table::by_id(MARKDOWN_FILES, &[text("modified_at"), text("text")]);
 /// By its path too, which has an index.
 pub(crate) static IMAGES: Table = Table {
     name: MARKDOWN_ATTACHMENTS,
@@ -34,11 +30,7 @@ pub(crate) static IMAGES: Table = Table {
     columns: &[text("blake3")],
 };
 /// One row: the folder the config names.
-static ROOT: Table = Table {
-    name: MARKDOWN_SCAN_META,
-    key: "id",
-    columns: &[text("root")],
-};
+static ROOT: Table = Table::by_id(MARKDOWN_SCAN_META, &[text("root")]);
 
 static FUNCTIONS: &[Function] = &[
     Function::new("file", Units::Rows(&NOTES))
