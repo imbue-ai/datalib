@@ -3297,17 +3297,6 @@ mod tests {
         rd.close();
     }
 
-    fn retired_tables(s: &IndexedMarkdownStore) -> i64 {
-        blocking(
-            test_sql!(
-                "SELECT count(*) FROM sqlite_master WHERE name IN ('problems', 'entity_items')"
-            )
-            .query_scalar()
-            .fetch_one(&s.pool),
-        )
-        .unwrap()
-    }
-
     /// The download's problems, filed here under its own step, are not
     /// render's: its count leaves them out, or the Manage screen shows one
     /// warning on both the Download and the Render row.

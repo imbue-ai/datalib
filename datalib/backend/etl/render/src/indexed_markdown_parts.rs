@@ -79,22 +79,6 @@ const DELETE_RENDERS: Sql = sql!(
     "DELETE FROM node_renders INDEXED BY sqlite_autoindex_node_renders_1 \
       WHERE uuid IN (SELECT value FROM json_each(?))"
 );
-/// The rows, pieces and folds of the documents in `?`.
-const ROWS_IN_DOCUMENTS: Sql = sql!(
-    "etl.render.parts.read_rows_in_documents",
-    "SELECT * FROM datalib_nodes INDEXED BY nodes_by_document \
-      WHERE document_uuid IN (SELECT value FROM json_each(?))"
-);
-const SECTIONS_IN_DOCUMENTS: Sql = sql!(
-    "etl.render.parts.read_sections_in_documents",
-    "SELECT * FROM sections INDEXED BY sqlite_autoindex_sections_1 \
-      WHERE document_uuid IN (SELECT value FROM json_each(?))"
-);
-const FOLDS_IN_DOCUMENTS: Sql = sql!(
-    "etl.render.parts.read_folds_in_documents",
-    "SELECT * FROM folds INDEXED BY sqlite_autoindex_folds_1 \
-      WHERE document_uuid IN (SELECT value FROM json_each(?))"
-);
 /// The nodes in the documents `?1`. A problem filed in one is no part of
 /// what its renderer hands, and goes only with the documents `?2`.
 const HELD_IN: Sql = sql!(
