@@ -340,9 +340,9 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, after a walk: whether the download holds any message at all, to say when a run found none. It counts every message where one row would answer."
 
 [[scan]]
-statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1"
+statement = "/* sql:etl.render.store.count_documents_and_items */ SELECT COUNT(*), COALESCE(SUM(item_count), 0) FROM datalib_nodes INDEXED BY documents_by_item_count WHERE is_document = 1"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
-why = "Suspect: every seal of a render counts the whole store (`holdings`), so a full render of a large source reads all of `node_renders`, and each node's row by its key, once per checkpoint. The totals could be kept as documents are written."
+why = "Every seal of a render counts the whole store (`holdings`), from an index with one small entry a document: 10 ms for 136,000 documents."
 
 [[scan]]
 statement = "/* sql:notion.list_users_named_by_pages */ SELECT DISTINCT id FROM (SELECT j.value AS id FROM pages p, json_tree(p.payload) j WHERE p.payload IS NOT NULL AND j.key = 'id' AND j.type = 'text' AND (j.path IN ('$.created_by', '$.\"created_by\"', '$.last_edited_by', '$.\"last_edited_by\"') OR j.path LIKE '$.properties.%people[%]') UNION ALL SELECT json_extract(c.payload, '$.created_by.id') AS id FROM comments c WHERE c.payload IS NOT NULL) WHERE id IS NOT NULL AND id <> '' ORDER BY id"

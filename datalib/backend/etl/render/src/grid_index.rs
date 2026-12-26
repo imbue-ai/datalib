@@ -601,6 +601,7 @@ fn indexes() -> impl Iterator<Item = &'static str> {
         )
         .chain([
             AUTHORS_INDEX,
+            AUTHOR_NAMES_INDEX,
             AUTHOR_NUMBERS_INDEX,
             DESCENDANTS_BY_NODE,
             ROW_IMAGES_BY_SOURCE,
@@ -646,12 +647,15 @@ pub(crate) const DOCUMENT_LOOKUP_INDEXES: &[&str] = &[
 
 /// Who wrote what, where and when: how much each person wrote, in each
 /// source and each document, and their newest row, read from this alone
-/// (docs/dev/contacts.md §"How much someone wrote"); and every name each
-/// handle wrote under, which [`crate::search_terms::write_people`] reads
-/// rather than every row's text (#1803). Only the index's, and never
-/// dropped for a remake, since the queries name it.
+/// (docs/dev/contacts.md §"How much someone wrote"). Only the index's, and
+/// never dropped for a remake, since the queries name it.
 pub(crate) const AUTHORS_INDEX: &str = "CREATE INDEX IF NOT EXISTS nodes_by_author \
      ON datalib_nodes (author_handle, source_id, document_uuid, created_at_utc, author)";
+
+/// The names rows show beside their authors, which every pass reads whole
+/// ([`crate::search_terms::write_people`]): most rows show none.
+pub(crate) const AUTHOR_NAMES_INDEX: &str = "CREATE INDEX IF NOT EXISTS nodes_by_author_name \
+     ON datalib_nodes (author_handle, author) WHERE author_handle > '' AND author > ''";
 
 /// The numbers rows were written by, read by the last digits they share
 /// (`datalib_handle::SHARED_DIGITS`), as the cards' and `row_people`'s are.

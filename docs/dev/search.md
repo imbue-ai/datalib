@@ -44,7 +44,7 @@ The tables search reads that are described nowhere else:
 - `terms`, `vals`, `names` and their full-text tables: who and what each
   row names, for `from:`, `label:` and an address or an upstream id
   typed as it is. `names` is filled from `row_people` and each row's own
-  author (`nodes_by_author`).
+  author (`nodes_by_author_name`).
 - `term_kinds`: the word for each number in `terms.kind`
   (`SearchTermKind`). A number missing from it is retired, and is never
   given again.

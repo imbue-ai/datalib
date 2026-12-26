@@ -950,6 +950,9 @@ fn lookup_indexes() -> impl Iterator<Item = &'static str> {
             "CREATE INDEX IF NOT EXISTS nodes_by_upstream_key \
              ON datalib_nodes (upstream_entity_kind, upstream_id)",
             card_names::CARDS_BY_KEY_INDEX,
+            // Every seal counts them ([`IndexedMarkdownStore::holdings`]).
+            "CREATE INDEX IF NOT EXISTS documents_by_item_count \
+             ON datalib_nodes (item_count) WHERE is_document = 1",
             // A node is written with its own piece, and no other's.
             "CREATE INDEX IF NOT EXISTS sections_by_node ON sections (document_uuid, uuid)",
         ])
@@ -1474,10 +1477,9 @@ impl IndexedMarkdownStore {
             let mut guard = self.write_lock.acquire().await?;
             let (documents, items): (i64, i64) = sql!(
                 "etl.render.store.count_documents_and_items",
-                "SELECT COUNT(*), COALESCE(SUM(g.item_count), 0) \
-                 FROM node_renders r \
-                 JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 \
-                   ON g.uuid = r.uuid AND g.is_document = 1"
+                "SELECT COUNT(*), COALESCE(SUM(item_count), 0) \
+                 FROM datalib_nodes INDEXED BY documents_by_item_count \
+                 WHERE is_document = 1"
             )
             .query_as()
             .fetch_one(&mut **guard.conn())
