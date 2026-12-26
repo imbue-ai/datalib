@@ -872,8 +872,8 @@ fn read_if_it_is(path: &Path, blake3: &str) -> FileRead {
     Ok((blake3_hex(&bytes) == blake3).then(|| Arc::new(bytes)))
 }
 
-/// The `INDEXED BY` for a read of `table` by `column`, empty where that
-/// leads its key.
+/// The `INDEXED BY` for a read of `table` by `column`: its key's own index
+/// where that starts with it.
 pub(crate) async fn index_clause(
     conn: &mut SqliteConnection,
     table: &Table,
@@ -884,24 +884,12 @@ pub(crate) async fn index_clause(
         return Ok(format!("INDEXED BY {}", quote_ident(index)));
     }
     let table = table.name;
-    let leads_key: bool = sql!(
-        "etl.organize.check_key_starts_with",
-        "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE pk = 1 AND name = ?2)"
-    )
-    .query_scalar()
-    .bind(table)
-    .bind(column)
-    .fetch_one(&mut *conn)
-    .await?;
-    if leads_key {
-        return Ok(String::new());
-    }
     let index: Option<String> = sql!(
         "etl.organize.find_index_starting_with",
         "SELECT l.name FROM pragma_index_list(?1) l \
           WHERE l.partial = 0 \
             AND (SELECT i.name FROM pragma_index_info(l.name) i WHERE i.seqno = 0) = ?2 \
-          ORDER BY l.name LIMIT 1"
+          ORDER BY l.origin = 'pk' DESC, l.name LIMIT 1"
     )
     .query_scalar()
     .bind(table)
@@ -1023,12 +1011,17 @@ async fn run_of(
     // transcript from its start to the row (docs/dev/doltlite.md).
     let first_of: Vec<String> = order.split(", ").map(|c| format!("+{c}")).collect();
     let first_of = first_of.join(", ");
+    let leads = order.split(", ").next().unwrap_or(order).trim_matches('"');
+    let stored = match order {
+        "rowid" => String::new(),
+        _ => index_clause(conn, table, leads).await?,
+    };
     // Audited: as in `rows`.
     let sql = Sql::dynamic_on(
         sql_id!("etl.organize.read_run_of_rows"),
         table.name,
         format!(
-            "SELECT {read} FROM {name} \
+            "SELECT {read} FROM {name} {stored} \
               WHERE ({order}) >= (SELECT {first_of} FROM {name} {through} WHERE {key} = ?1) \
               ORDER BY {order} LIMIT ?2"
         ),
