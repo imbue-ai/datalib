@@ -156,26 +156,6 @@ We use doltlite because:
 
 The risks we accept: it is young and changes quickly, and versioning costs some space and time.
 
-## Wire-event tape (JSONL)
-
-Slack's download can also write a **plain-text, append-only JSONL log of what came off the wire, for debugging**. It is the only provider that does, and only when its config writes the `common.event_tape` table. Deleting the `events/` directory breaks nothing: the pipeline never reads it.
-
-```
-<data_root>/<group>/ingest/events/
-  <table>.jsonl                       # one line per upserted row, in the order seen
-```
-
-```
-{
-  "_recorded_at": "2026-06-10T14:22:31.041203-07:00",
-  "table": "messages",
-  "id": "C0123:1717982351.000200",
-  "payload": { ... }     // the wire bytes
-}
-```
-
-A line is written after the commit of the upsert it copies, from the same payload. A tape write that fails is logged and does not fail the upsert. Only a table whose rows came off a wire has a tape: an edge table, a sidecar or an imported file has no upstream event to write down.
-
 # Operational principles
 
 ## Monitorable
@@ -424,8 +404,8 @@ one place a stamp with none may be read as UTC, `parse_day` for a day.
 `flush_cas_edges`), so one run's stamps are one instant and a library
 synced with a pinned now (the TNG one) has the same stamps every build.
 The wall clock stays only where an order inside one run matters
-(Signal's `ingested_backups`), in a migration rung, in `_datalib_meta`
-and in the event tape.
+(Signal's `ingested_backups`), in a migration rung and in
+`_datalib_meta`.
 
 ## Commit lifecycle
 **Providers do not call `dolt_commit` or `commit_run` themselves.** `RawStoreSession` ([`raw_store.rs`](/datalib/backend/etl/src/raw_store.rs)) commits for them: a `checkpoint <name>: entities` seal on the `Checkpointer`'s cadence, and `finish` at the end (`download <name>: <stats>`). The blob CAS is plain SQLite and has no seal: each `put_many` commits itself before the edge rows naming its bytes are written. A run that touches N upstream pages / windows / items produces one `download` entry in `dolt_log()`, plus its checkpoints, not N. A `finish` whose commit fails fails the step: the next `open` discards what was never committed, so "logged and returned Ok" would have been work done for nothing.

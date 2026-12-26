@@ -1,10 +1,6 @@
 //! Doltlite-backed raw store for the Slack provider.
 
-use datalib_etl::entity_store::CasEntityStore;
-use datalib_etl_macros::RawStoreHandle;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use jiff::{SignedDuration, Timestamp};
@@ -12,9 +8,8 @@ use serde_json::Value;
 use sqlx::{Row, Sqlite, SqliteConnection, Transaction};
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
-use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable, EventBatch};
-use datalib_etl::doltlite_raw::{self as dr, bulk_upsert_with_tape, bulk_upsert_with_tape_split};
-use datalib_etl::event_tape::EventTape;
+use datalib_etl::bulk::{bulk_upsert, bulk_upsert_in_tx, BulkUpsertable};
+use datalib_etl::doltlite_raw::{self as dr, bulk_upsert_split};
 use datalib_etl::prune::Scope;
 use datalib_etl::read_marks::{self, ReadMarkRow};
 use datalib_etl::sweep::Sweeps;
@@ -35,39 +30,9 @@ use super::schema_raw::{
 use datalib_etl::doltlite_raw::WirePayload;
 use datalib_sql::{sql, sql_id, Sql};
 
-#[derive(Clone, Debug, RawStoreHandle)]
-pub struct RawDb {
-    store: CasEntityStore,
-    /// Optional plain-text mirror of every upsert. `None` = tape
-    /// disabled (the default); cloned `RawDb`s share the same tape
-    /// via `Arc`.
-    tape: Option<Arc<EventTape>>,
-}
-
-impl std::ops::Deref for RawDb {
-    type Target = CasEntityStore;
-
-    fn deref(&self) -> &CasEntityStore {
-        &self.store
-    }
-}
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
 impl RawDb {
-    pub async fn open(db_path: &Path) -> Result<Self> {
-        Ok(Self {
-            store: CasEntityStore::open_migrating(db_path, &full_ddl(), LADDER).await?,
-            tape: None,
-        })
-    }
-
-    pub fn attach_event_tape(&mut self, tape: Arc<EventTape>) {
-        self.tape = Some(tape);
-    }
-
-    fn tape_ref(&self) -> Option<&EventTape> {
-        self.tape.as_deref()
-    }
-
     /// How long before `now`, the run's own, `key` was last listed whole.
     pub async fn manifest_sweep_age(
         &self,
@@ -110,23 +75,14 @@ impl RawDb {
                 .and_then(|v| v.as_str())
                 .map(String::from),
         };
-        let payloads: Vec<(&str, &Value)> = vec![(team_id, payload)];
-        bulk_upsert_with_tape(self.pool(), self.tape_ref(), &[row], &payloads, now).await
+        bulk_upsert(self.pool(), &[row], now).await
     }
 
     // ── users ───────────────────────────────────────────────────────
 
     pub async fn upsert_users(&self, payloads: &[Value], now: &IsoOffsetTimestamp) -> Result<()> {
         let users = PreparedUsers::new(payloads)?;
-        bulk_upsert_with_tape_split(
-            self.pool(),
-            self.tape_ref(),
-            &users.rows,
-            &users.tape,
-            &users.volatile(),
-            now,
-        )
-        .await
+        bulk_upsert_split(self.pool(), &users.rows, &users.volatile(), now).await
     }
 
     /// The authors stored messages name that no `users.list` or
@@ -190,21 +146,6 @@ impl RawDb {
         }
         bulk_upsert_in_tx(tx, &users.rows, now).await?;
         dr::set_volatile_payloads_in_tx(tx, UserRow::TABLE, &users.volatile()).await?;
-        if let Some(tape) = self.tape_ref() {
-            let batch = EventBatch {
-                table: UserRow::TABLE,
-                rows: &users.tape,
-            };
-            if let Err(e) = tape.append_batch(&batch) {
-                tracing::error!(
-                    event = "event_tape_append_failed",
-                    table = UserRow::TABLE,
-                    count = users.tape.len(),
-                    error = %format!("{e:#}"),
-                    "the users are stored, but the event tape is missing their lines"
-                );
-            }
-        }
         Ok(())
     }
 
@@ -275,19 +216,11 @@ impl RawDb {
             return Ok(());
         }
         let mut rows: Vec<ChannelRow> = Vec::with_capacity(payloads.len());
-        let mut tape_pairs: Vec<(&str, &Value)> = Vec::with_capacity(payloads.len());
-        // Owns the split-out volatile Values so we can lend `&Value` to
-        // `bulk_upsert_with_tape_split` below. Only channels that had
-        // volatile fields land here.
         let mut volatile_store: Vec<(&str, Value)> = Vec::with_capacity(payloads.len());
         for payload in payloads {
             let Some(id) = payload.get("id").and_then(|v| v.as_str()) else {
                 continue;
             };
-            // Split the per-fetch `updated` bookkeeping out of the
-            // content payload; the entity row stores `base`, the sidecar
-            // stores `volatile`, and the tape still sees the full
-            // original `payload`.
             let (base, volatile) = dr::split_volatile(payload, CHANNEL_VOLATILE_PATHS);
             let flag = |k: &str| payload.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
             let is_im = flag("is_im");
@@ -314,22 +247,13 @@ impl RawDb {
                     .then(|| join_dm_user_ids(&dm_participants(payload, is_im)))
                     .flatten(),
             });
-            tape_pairs.push((id, payload));
             if let Some(v) = volatile {
                 volatile_store.push((id, v));
             }
         }
         let volatile_pairs: Vec<(&str, &Value)> =
             volatile_store.iter().map(|(id, v)| (*id, v)).collect();
-        bulk_upsert_with_tape_split(
-            self.pool(),
-            self.tape_ref(),
-            &rows,
-            &tape_pairs,
-            &volatile_pairs,
-            now,
-        )
-        .await
+        bulk_upsert_split(self.pool(), &rows, &volatile_pairs, now).await
     }
 
     pub async fn channels_for_fetch(
@@ -413,9 +337,7 @@ impl RawDb {
         let page = prepare(inputs)?;
         let mut tx = self.pool().begin().await.context("begin messages")?;
         write_messages(&mut tx, &page, now).await?;
-        tx.commit().await.context("commit messages")?;
-        self.tape_messages(&page);
-        Ok(())
+        tx.commit().await.context("commit messages")
     }
 
     /// One `conversations.history` page, in `tx` and so together: its
@@ -443,7 +365,6 @@ impl RawDb {
             }
             None => 0,
         };
-        self.tape_messages(&page);
         Ok(pruned)
     }
 
@@ -470,9 +391,7 @@ impl RawDb {
                 coverage::cover(&mut tx, scope, span.clone()).await?;
             }
         }
-        tx.commit().await.context("commit reply search page")?;
-        self.tape_messages(&page);
-        Ok(())
+        tx.commit().await.context("commit reply search page")
     }
 
     /// One page of an involves-me search, in one transaction: the
@@ -613,30 +532,8 @@ impl RawDb {
                 );
             }
             pruned += gone.len();
-            self.tape_messages(&page);
         }
         Ok(pruned)
-    }
-
-    fn tape_messages(&self, page: &[Prepared<'_>]) {
-        let Some(tape) = self.tape_ref() else { return };
-        let rows: Vec<(&str, &Value)> = page
-            .iter()
-            .map(|p| (p.row.id_and_payload.id.as_str(), p.payload))
-            .collect();
-        let batch = EventBatch {
-            table: MessageRow::TABLE,
-            rows: &rows,
-        };
-        if let Err(e) = tape.append_batch(&batch) {
-            tracing::error!(
-                event = "event_tape_append_failed",
-                table = MessageRow::TABLE,
-                count = rows.len(),
-                error = %format!("{e:#}"),
-                "the messages are stored, but the event tape is missing their lines"
-            );
-        }
     }
 
     pub async fn count_messages(&self) -> Result<i64> {
@@ -662,7 +559,6 @@ impl RawDb {
     ) -> Result<()> {
         let mut rows: Vec<ChannelReadStateRow> = Vec::with_capacity(entries.len());
         let mut marks: Vec<ReadMarkRow> = Vec::new();
-        let mut tape_pairs: Vec<(&str, &Value)> = Vec::with_capacity(entries.len());
         let mut volatile_store: Vec<(&str, Value)> = Vec::with_capacity(entries.len());
         for entry in entries {
             let Some(id) = entry.get("id").and_then(|v| v.as_str()) else {
@@ -677,7 +573,6 @@ impl RawDb {
                 },
             });
             marks.extend(mark.map(|m| ReadMarkRow::through(id, m)));
-            tape_pairs.push((id, entry));
             if let Some(v) = volatile {
                 volatile_store.push((id, v));
             }
@@ -693,21 +588,6 @@ impl RawDb {
             .await?;
         read_marks::write(&mut tx, &marks).await?;
         tx.commit().await.context("commit read states")?;
-        if let Some(tape) = self.tape_ref() {
-            let batch = EventBatch {
-                table: ChannelReadStateRow::TABLE,
-                rows: &tape_pairs,
-            };
-            if let Err(e) = tape.append_batch(&batch) {
-                tracing::error!(
-                    event = "event_tape_append_failed",
-                    table = ChannelReadStateRow::TABLE,
-                    count = tape_pairs.len(),
-                    error = %format!("{e:#}"),
-                    "the read states are stored, but the event tape is missing their lines"
-                );
-            }
-        }
         Ok(())
     }
 
@@ -760,25 +640,6 @@ impl RawDb {
             .await?;
         }
         tx.commit().await.context("commit custom emoji")?;
-        if let Some(tape) = self.tape_ref() {
-            let tape_pairs: Vec<(&str, &Value)> = entries
-                .iter()
-                .map(|(name, _, payload)| (*name, payload))
-                .collect();
-            let batch = EventBatch {
-                table: CustomEmojiRow::TABLE,
-                rows: &tape_pairs,
-            };
-            if let Err(e) = tape.append_batch(&batch) {
-                tracing::error!(
-                    event = "event_tape_append_failed",
-                    table = CustomEmojiRow::TABLE,
-                    count = tape_pairs.len(),
-                    error = %format!("{e:#}"),
-                    "the custom emoji are stored, but the event tape is missing their lines"
-                );
-            }
-        }
         Ok(rows.len())
     }
 
@@ -792,7 +653,6 @@ impl RawDb {
         now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let mut rows: Vec<BookmarkRow> = Vec::with_capacity(payloads.len());
-        let mut tape_pairs: Vec<(&str, &Value)> = Vec::with_capacity(payloads.len());
         for payload in payloads {
             let Some(id) = payload.get("id").and_then(|v| v.as_str()) else {
                 continue;
@@ -804,11 +664,10 @@ impl RawDb {
                 },
                 channel_id: channel_id.to_string(),
             });
-            tape_pairs.push((id, payload));
         }
         let keep: HashSet<String> = rows.iter().map(|r| r.id_and_payload.id.clone()).collect();
         if !rows.is_empty() {
-            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &tape_pairs, now).await?;
+            bulk_upsert(self.pool(), &rows, now).await?;
         }
         let gone = datalib_etl::prune::prune_scope(
             self.pool(),
@@ -849,7 +708,6 @@ impl RawDb {
         now: &IsoOffsetTimestamp,
     ) -> Result<usize> {
         let mut rows: Vec<SavedItemRow> = Vec::with_capacity(items.len());
-        let mut tape_pairs: Vec<(String, &Value)> = Vec::with_capacity(items.len());
         for item in items {
             let text = |k: &str| item.get(k).and_then(|v| v.as_str());
             let (Some(item_type), Some(item_id)) = (text("item_type"), text("item_id")) else {
@@ -859,19 +717,16 @@ impl RawDb {
             let id = saved_item_key(item_type, item_id, ts);
             rows.push(SavedItemRow {
                 id_and_payload: WirePayload {
-                    id: id.clone(),
+                    id,
                     payload: serde_json::to_string(item).context("serialize saved item")?,
                 },
                 item_type: item_type.to_string(),
                 item_id: item_id.to_string(),
                 ts: ts.map(String::from),
             });
-            tape_pairs.push((id, item));
         }
         if !rows.is_empty() {
-            let pairs: Vec<(&str, &Value)> =
-                tape_pairs.iter().map(|(id, v)| (id.as_str(), *v)).collect();
-            bulk_upsert_with_tape(self.pool(), self.tape_ref(), &rows, &pairs, now).await?;
+            bulk_upsert(self.pool(), &rows, now).await?;
         }
 
         let stored: Vec<(String, String)> = sql!(
@@ -1074,7 +929,6 @@ pub struct OwedFile {
 /// `users` rows from Slack's user objects, whichever call returned them.
 struct PreparedUsers<'a> {
     rows: Vec<UserRow>,
-    tape: Vec<(&'a str, &'a Value)>,
     /// The per-fetch fields split out of each content payload.
     split: Vec<(&'a str, Value)>,
 }
@@ -1083,7 +937,6 @@ impl<'a> PreparedUsers<'a> {
     fn new(payloads: &'a [Value]) -> Result<Self> {
         let mut out = Self {
             rows: Vec::with_capacity(payloads.len()),
-            tape: Vec::with_capacity(payloads.len()),
             split: Vec::new(),
         };
         for payload in payloads {
@@ -1119,7 +972,6 @@ impl<'a> PreparedUsers<'a> {
                 real_name: real_name.map(String::from),
                 display_name: display_name.map(String::from),
             });
-            out.tape.push((id, payload));
             if let Some(v) = volatile {
                 out.split.push((id, v));
             }
@@ -1411,63 +1263,6 @@ mod tests {
 
     fn now() -> IsoOffsetTimestamp {
         datalib_time::parse_strict("2369-04-15T00:00:00+00:00").unwrap()
-    }
-
-    #[tokio::test]
-    async fn event_tape_mirrors_upserts_to_jsonl() {
-        let d = tempfile::tempdir().unwrap();
-        let tape_dir = d.path().join("events");
-        let tape = std::sync::Arc::new(EventTape::new(tape_dir.clone()));
-        let mut db = RawDb::open(&d.path().join("s.doltlite_db")).await.unwrap();
-        db.attach_event_tape(tape);
-
-        db.upsert_workspace(&json!({"team_id": "T1", "team": "Enterprise"}), &now())
-            .await
-            .unwrap();
-        db.upsert_users(
-            &[
-                json!({"id": "U1", "name": "picard"}),
-                json!({"id": "U2", "name": "riker"}),
-            ],
-            &now(),
-        )
-        .await
-        .unwrap();
-        db.upsert_channels(&[json!({"id": "C1", "name": "bridge"})], &now())
-            .await
-            .unwrap();
-        db.upsert_messages(
-            &[MessageInput {
-                team_id: "T1".into(),
-                channel_id: "C1".into(),
-                ts: "1700000000.000100".into(),
-                thread_ts: None,
-                is_top_level: true,
-                user_id: Some("U1".into()),
-                payload: json!({"ts": "1700000000.000100", "text": "make it so"}),
-            }],
-            &now(),
-        )
-        .await
-        .unwrap();
-
-        let workspaces = std::fs::read_to_string(tape_dir.join("workspaces.jsonl")).unwrap();
-        assert_eq!(workspaces.lines().count(), 1);
-        let line: Value = serde_json::from_str(workspaces.lines().next().unwrap()).unwrap();
-        assert_eq!(line["table"], "workspaces");
-        assert_eq!(line["id"], "T1");
-        assert_eq!(line["payload"]["team"], "Enterprise");
-
-        let users = std::fs::read_to_string(tape_dir.join("users.jsonl")).unwrap();
-        assert_eq!(users.lines().count(), 2);
-
-        let channels = std::fs::read_to_string(tape_dir.join("channels.jsonl")).unwrap();
-        assert_eq!(channels.lines().count(), 1);
-
-        let messages = std::fs::read_to_string(tape_dir.join("messages.jsonl")).unwrap();
-        assert_eq!(messages.lines().count(), 1);
-        let m: Value = serde_json::from_str(messages.lines().next().unwrap()).unwrap();
-        assert_eq!(m["payload"]["text"], "make it so");
     }
 
     #[tokio::test]

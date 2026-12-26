@@ -43,8 +43,8 @@ pub trait DataProcessor: Send + Sync {
 
 /// What a provider's `plan()` needs that is not part of its config: the
 /// source's id. Everything else — the resolved paths, blob cap,
-/// event-tape flag, download give-up bound — it reads from
-/// `config.common` (a resolved [`datalib_source_common::SourceCommon`]).
+/// download give-up bound — it reads from `config.common`
+/// (a resolved [`datalib_source_common::SourceCommon`]).
 /// `datalib-step`'s `dispatch::plan` builds it once per step.
 #[derive(Debug, Clone)]
 pub struct PlanContext {

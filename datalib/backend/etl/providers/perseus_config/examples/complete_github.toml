@@ -11,11 +11,6 @@ id = "perseus/ingest"
 command = "datalib-step run ingest perseus"
 network = "any"
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 [steps.params.github]
 # TEI files to fetch, as paths inside PerseusDL/canonical-greekLit's
 # `data/` tree. Default: the Thucydides Histories in every edition there.

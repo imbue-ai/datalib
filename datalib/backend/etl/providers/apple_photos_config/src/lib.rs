@@ -54,8 +54,8 @@ pub const DATABASE_IN_BUNDLE: &str = "database/Photos.sqlite";
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct ApplePhotosConfig {
-    /// The options every source takes: an attachment size limit, when to
-    /// give up on failing requests, and the debugging event tape.
+    /// The options every source takes: an attachment size limit, and when
+    /// to give up on failing requests.
     pub common: SourceCommon,
 
     /// The `.photoslibrary` bundle to mirror (or its
