@@ -11,8 +11,9 @@ use datalib_schema::folds::{FoldRow, DDL as FOLDS_DDL};
 use datalib_schema::sections::{SectionRow, DDL as SECTIONS_DDL};
 use serde::Serialize;
 
-/// The shape of the rows a key is a digest of. A key made of another shape
-/// is not what these rows give, so it is worked out again from them.
+/// The shape of the rows a key is a digest of. They are tables of the
+/// render store, which is made again when their shape moves, so a store
+/// this build opens holds no key of another.
 static SHAPE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let tables = [DATALIB_NODES_DDL, SECTIONS_DDL, FOLDS_DDL];
     let ddl = tables.iter().flat_map(|t| t.iter()).map(|(_, ddl)| *ddl);
@@ -32,8 +33,7 @@ enum Part {
 }
 
 impl DocumentKey {
-    /// `text` as [`DocumentKey::text`] wrote it; `None` for anything else,
-    /// such as a key an earlier build wrote.
+    /// `text` as [`DocumentKey::text`] wrote it; `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         let (shape, hex) = text.split_once(':')?;
         let bytes = blake3::Hash::from_hex(hex).ok()?;
