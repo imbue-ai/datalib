@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use datalib_etl_claude_code::{ids, ingest::schema_raw::full_ddl};
 use datalib_etl_claude_code_render::organize::ClaudeCode;
-use datalib_etl_organize_replay::World;
+use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World, ADDS_UP};
 use serde_json::{json, Value};
 
 const DISH: &str = "91ad7d3f-2915-5956-995d-cba3754abadc";
@@ -254,4 +254,23 @@ async fn what_does_not_read_is_a_problem() {
     let document = ids::transcript_document("tng", DISH).uuid;
     let lost = format!("blob_missing of {document}");
     assert_eq!(world.problems().await, BTreeSet::from([unread, lost]));
+}
+
+/// One record costs what it costs, however many transcripts there are and
+/// however long its own is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_costs_the_same_in_a_larger_store() {
+    let held = |i: usize| {
+        let other = format!("91ad7d3f-0000-5956-995d-{i:012}");
+        let rows = [
+            transcript(&other, "Tea", json!({})),
+            record(&other, &format!("o{i}"), 1, prompt("Earl Grey.")),
+            record(DISH, &format!("d{i:05}"), 1, prompt("Align it.")),
+        ];
+        let first = transcript(DISH, "Deflector dish", json!({}));
+        let first = (i == 0).then_some(first);
+        first.into_iter().chain(rows).collect()
+    };
+    let change = [record(DISH, "r-new", 9, answer("Aligned."))];
+    costs_the_same_in_a_larger_store([world().await, world().await], held, &change, ADDS_UP).await;
 }

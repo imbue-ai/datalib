@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use datalib_etl_notion::ingest::ids;
 use datalib_etl_notion::ingest::schema_raw::full_ddl;
 use datalib_etl_notion_render::organize::Notion;
-use datalib_etl_organize_replay::World;
+use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World};
 use serde_json::{json, Value};
 
 const AT: &str = "2364-02-01T00:00:00.000Z";
@@ -374,4 +374,28 @@ async fn a_row_that_will_not_read_is_a_problem() {
     has(&nodes, &["Notion Page Handbook"]);
     let unread = BTreeSet::from(["undeserializable of pages:p-2".to_string()]);
     assert_eq!(world.problems().await, unread);
+}
+
+/// One page costs what it costs, however many are beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_costs_the_same_in_a_larger_workspace() {
+    let made = |id: &str| {
+        let rows = [
+            page(id, "Orders", json!({})),
+            body(id, "Engage."),
+            tree(id, "page", "Orders", "p-top"),
+        ];
+        rows.to_vec()
+    };
+    let held = |i: usize| {
+        let first = [
+            page("p-top", "Bridge", json!({})),
+            tree("p-top", "page", "Bridge", ""),
+            user(RIKER, "Will Riker", "riker@tng.example"),
+        ];
+        let first = first.into_iter().filter(|_| i == 0);
+        first.chain(made(&format!("p-{i}"))).collect()
+    };
+    let worlds = [world().await, world().await];
+    costs_the_same_in_a_larger_store(worlds, held, &made("p-new"), &[]).await;
 }

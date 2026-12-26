@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use datalib_etl_organize_replay::World;
+use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World, ADDS_UP};
 use datalib_etl_slack::ingest::schema_raw::full_ddl;
 use datalib_etl_slack_render::{ids, organize::Slack};
 use serde_json::{json, Value};
@@ -298,4 +298,30 @@ fn held(url: &str) -> String {
         "INSERT INTO custom_emoji_images (id, owner_id, name, blake3) \
          VALUES ('{id}', 'ferengi-dance', '{url}', '{hash}')"
     )
+}
+
+/// One reply costs what it costs, however much the workspace holds and
+/// however long its thread is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_costs_the_same_in_a_larger_workspace() {
+    let held = |i: usize| {
+        let ts = format!("126050{i:05}.000100");
+        let own = says(&ts, &ts, "U2", "Status?");
+        let reply = says(
+            &format!("126040{:05}.000200", i + 300),
+            ROOT,
+            "U2",
+            "Nominal.",
+        );
+        let first = [
+            login(),
+            channel("C1", "bridge"),
+            user("U2", "T1", "Will Riker"),
+            says(ROOT, ROOT, "U2", "Status?"),
+        ];
+        let first = first.into_iter().filter(|_| i == 0);
+        first.chain([own, reply]).collect()
+    };
+    let change = [says("12699000000.000100", ROOT, "U2", "Still nominal.")];
+    costs_the_same_in_a_larger_store([world().await, world().await], held, &change, ADDS_UP).await;
 }

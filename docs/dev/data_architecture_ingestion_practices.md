@@ -83,7 +83,9 @@ Reach for the simplest existing provider that's shaped like yours,
    card must be keyed by the same handle, or their name is never found.
    Test it with `World`
    ([`etl/organize_replay`](../../datalib/backend/etl/organize_replay/src/lib.rs)),
-   which changes the raw rows and compares with a run from nothing.
+   which changes the raw rows and compares with a run from nothing, and
+   with its `costs_the_same_in_a_larger_store`, which fails when one
+   change does more work because the store holds more.
 4. Drop sample wire-format data into `providers/<name>/tests/fixtures/`
    (TNG cast — see [Testing with TNG fixtures](#testing-with-tng-fixtures)) and write integration tests next to it.
 5. Wire the provider's `processor.rs` (`plan_ingest` / `plan_render`)

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use datalib_etl_calendar::ical;
 use datalib_etl_calendar::ingest::schema_raw::{event_pk, full_ddl};
-use datalib_etl_organize_replay::World;
+use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World};
 use serde_json::{json, Value};
 
 use super::*;
@@ -293,4 +293,17 @@ fn the_account_is_its_login_when_that_is_an_address() {
     assert_eq!(named(Some("jlpicard")), None);
     assert_eq!(named(None), None);
     assert!(owner(None).is_none());
+}
+
+/// One event costs what it costs, however many its calendar holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_costs_the_same_in_a_larger_calendar() {
+    let event = |id: &str| row("ics_objects", "Duty", id, &vevent(id, "Poker night"));
+    let held = |i: usize| {
+        let first = calendars(&["Duty"]).into_iter().chain([account("caldav")]);
+        let first = first.filter(|_| i == 0);
+        first.chain([event(&format!("e{i}"))]).collect()
+    };
+    let worlds = [world().await, world().await];
+    costs_the_same_in_a_larger_store(worlds, held, &[event("e-new")], &[]).await;
 }

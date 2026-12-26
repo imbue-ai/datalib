@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use datalib_etl_chatgpt::{ids, ingest::schema_raw::full_ddl};
 use datalib_etl_chatgpt_render::organize::Chatgpt;
-use datalib_etl_organize_replay::World;
+use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World};
 use serde_json::{json, Value};
 
 const PROJECT: &str = "g-p-bridge";
@@ -246,4 +246,12 @@ async fn what_cannot_be_shown_is_a_problem() {
     let found = world.problems().await;
     let missing = |p: &String| p.starts_with("blob_missing");
     assert!(found.iter().any(missing), "{found:?}");
+}
+
+/// One conversation costs what it costs, however many its project holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_costs_the_same_in_a_larger_store() {
+    let held = |i: usize| vec![asks(&format!("c-{i}"), "Warp drill", Some(PROJECT))];
+    let change = [asks("c-new", "Dilithium", Some(PROJECT))];
+    costs_the_same_in_a_larger_store([world().await, world().await], held, &change, &[]).await;
 }

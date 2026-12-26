@@ -1019,13 +1019,17 @@ async fn run_of(
     units: &[String],
 ) -> Result<HashMap<String, Rows>> {
     let (name, key) = (quote_ident(table.name), quote_ident(table.key));
+    // Without the `+` SQLite seeks by the first column alone, and walks a
+    // transcript from its start to the row (docs/dev/doltlite.md).
+    let first_of: Vec<String> = order.split(", ").map(|c| format!("+{c}")).collect();
+    let first_of = first_of.join(", ");
     // Audited: as in `rows`.
     let sql = Sql::dynamic_on(
         sql_id!("etl.organize.read_run_of_rows"),
         table.name,
         format!(
             "SELECT {read} FROM {name} \
-              WHERE ({order}) >= (SELECT {order} FROM {name} {through} WHERE {key} = ?1) \
+              WHERE ({order}) >= (SELECT {first_of} FROM {name} {through} WHERE {key} = ?1) \
               ORDER BY {order} LIMIT ?2"
         ),
     );
