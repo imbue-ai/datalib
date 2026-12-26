@@ -24,18 +24,6 @@ pub fn stamp(ms: i64) -> Inline {
     }
 }
 
-/// Median inter-sample gap, in ms. Median rather than mean because a
-/// single multi-day outage would otherwise swamp a sensor that reports
-/// every few minutes.
-pub fn median_gap(ts: &[i64]) -> Option<i64> {
-    if ts.len() < 2 {
-        return None;
-    }
-    let mut gaps: Vec<i64> = ts.windows(2).map(|w| w[1] - w[0]).collect();
-    gaps.sort_unstable();
-    Some(gaps[gaps.len() / 2])
-}
-
 pub fn human_gap(ms: i64) -> String {
     let s = ms as f64 / 1000.0;
     if s < 90.0 {
@@ -77,18 +65,6 @@ mod tests {
         assert_eq!(thousands(1_000), "1,000");
         assert_eq!(thousands(149_564), "149,564");
         assert_eq!(thousands(-1_234_567), "-1,234,567");
-    }
-
-    #[test]
-    fn median_gap_ignores_a_single_long_outage() {
-        // Five 60s gaps and one 10-day gap: the median must stay 60s.
-        let mut ts = vec![0i64];
-        for _ in 0..5 {
-            ts.push(ts.last().unwrap() + 60_000);
-        }
-        ts.push(ts.last().unwrap() + 864_000_000);
-        assert_eq!(median_gap(&ts), Some(60_000));
-        assert_eq!(median_gap(&[1]), None);
     }
 
     #[test]

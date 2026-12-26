@@ -8,9 +8,10 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::{self, StoreKind};
 use datalib_etl_airvisual_render::sensors::SENSORS as AIRVISUAL;
-use datalib_etl_time_series::{index, store, Summary};
+use datalib_etl_time_series::{apply, index, store, Summary, EVER};
 use datalib_etl_yolink_render::sensors::SENSORS as YOLINK;
-use datalib_time_series_schema::{TimeSeries, Unreadable};
+use datalib_time_series_schema::Unreadable;
+use sqlx::SqliteConnection;
 
 use crate::events::{Emitter, OutputClaim};
 use crate::source::StepEnv;
@@ -25,21 +26,23 @@ pub fn index_rel() -> String {
     )
 }
 
-/// Every time series a source's raw store holds, read at its head, and
-/// each record that could not be read. An arm here is a type
+/// Make the store on `conn` what a source's raw store holds at its head;
+/// gives each record that could not be read. An arm here is a type
 /// [`SourceType::renders_time_series`] says yes for.
-async fn read(
+async fn follow(
     source_type: SourceType,
+    conn: &mut SqliteConnection,
     raw: &Path,
     source_id: &str,
-) -> Result<(Vec<TimeSeries>, Vec<Unreadable>)> {
+) -> Result<(Summary, Vec<Unreadable>)> {
     match source_type {
         SourceType::Garmin => {
             let read = datalib_etl_garmin_render::time_series::read(raw, source_id).await?;
-            Ok((read.time_series, read.unreadable))
+            let written = apply(conn, source_id, None, &[EVER], &read.time_series).await?;
+            Ok((written, read.unreadable))
         }
-        SourceType::Yolink => Ok((YOLINK.time_series(raw, source_id).await?, Vec::new())),
-        SourceType::Airvisual => Ok((AIRVISUAL.time_series(raw, source_id).await?, Vec::new())),
+        SourceType::Yolink => Ok((YOLINK.follow(conn, raw, source_id).await?, Vec::new())),
+        SourceType::Airvisual => Ok((AIRVISUAL.follow(conn, raw, source_id).await?, Vec::new())),
         other => anyhow::bail!(
             "a `{}` source renders no time series; take its `render_time_series` step out \
              of the config",
@@ -57,15 +60,16 @@ pub async fn run_render(
     let source_type = SourceType::parse(env.source_type()?)
         .with_context(|| format!("unknown source type {:?}", env.group_type))?;
     let raw = data_root.join(env.raw_store_rel()?);
-    let (wanted, unreadable) = read(source_type, &raw, &env.group).await?;
-    // A file that could not be read costs its own time series and
-    // nothing else; it is a warning row in this step's own store, which
-    // the index files a node for (`datalib_step_problems::of_step`).
-    let problems = datalib_etl_time_series::unreadable_problems(&env.group, &unreadable);
     let db = datalib_etl::layout::render_time_series_db(data_root, &env.group);
     let pool = store::open(&db, StoreKind::TimeSeries).await?;
     let written = async {
-        let written = datalib_etl_time_series::apply(&pool, &wanted, &env.group).await?;
+        let mut tx = pool.begin().await?;
+        let (written, unreadable) = follow(source_type, &mut tx, &raw, &env.group).await?;
+        tx.commit().await?;
+        // A file that could not be read costs its own time series and
+        // nothing else; it is a warning row in this step's own store, which
+        // the index files a node for (`datalib_step_problems::of_step`).
+        let problems = datalib_etl_time_series::unreadable_problems(&env.group, &unreadable);
         datalib_step_problems::replace(&pool, problems, &datalib_time::split_stamp(now)).await?;
         Ok(written)
     }
@@ -227,9 +231,11 @@ mod tests {
         };
         let db = datalib_etl::layout::render_time_series_db(root, "riker");
         let store = store::open(&db, StoreKind::TimeSeries).await.unwrap();
-        datalib_etl_time_series::apply(&store, &[weight], "riker")
+        let mut conn = store.acquire().await.unwrap();
+        apply(&mut conn, "riker", None, &[EVER], &[weight])
             .await
             .unwrap();
+        drop(conn);
         doltlite_raw::commit_run(&store, "test").await.unwrap();
         let riker_head = doltlite_raw::head_commit(&store).await.unwrap().unwrap();
         store.close().await;

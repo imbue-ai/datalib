@@ -1254,7 +1254,7 @@ async fn a_version_bump_can_file_what_is_there_under_a_new_node() {
     };
     let bumped = world.to(&NEW, &start, small()).await;
     let why = bumped.everything_because.as_deref();
-    assert_eq!(why, Some("the source's functions changed"));
+    assert_eq!(why, Some("these changed: version"));
     let all = [
         ("message", 3),
         ("chat", 2),

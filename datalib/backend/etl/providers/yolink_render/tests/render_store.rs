@@ -95,21 +95,6 @@ async fn a_device_is_a_part_of_the_page_and_a_metric_a_line_on_a_chart() {
     let sickbay = chart("sickbay", "temperature_c");
     assert_eq!(charts(&md)[0], [&fridge, &sickbay], "by the device's name");
 
-    let all = SENSORS.time_series(world.raw_dir(), SOURCE).await.unwrap();
-    let all = all.iter().map(|s| (&*s.name, &*s.unit, s.points.len()));
-    let all: Vec<_> = all.collect();
-    assert_eq!(
-        all,
-        [
-            ("galley_fridge/temperature_c", "Cel", 2),
-            ("sickbay/temperature_c", "Cel", 1),
-            ("water_valve/water_consumption_gal", "[gal_us]", 1),
-            ("water_valve/water_meter_gal", "[gal_us]", 1),
-        ]
-    );
-    let nowhere = world.raw_dir().join("nowhere");
-    assert!(SENSORS.time_series(&nowhere, SOURCE).await.is_err());
-
     let tree = world
         .after(&[
             "DELETE FROM yolink_devices WHERE id = 'galley_fridge'",

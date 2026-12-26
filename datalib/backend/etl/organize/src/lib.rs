@@ -4,15 +4,17 @@
 //! that unit owns; a [`Run`] decides which units to build. Why that is
 //! enough to be correct is in README.md.
 
+mod cursor;
 mod emitted;
 mod reader;
 mod run;
 mod store;
 mod table;
 
-pub use reader::{rows_by, Known, Reader};
+pub use cursor::{raw_shapes, Cursor};
+pub use reader::{rows_by, rows_of, values_of, Known, Reader};
 pub use run::{Batch, Limits, Observer, Report, Run};
-pub use store::shape_hash;
+pub use store::{changed_rows, shape_hash};
 pub use table::{blob, json, text, value, worked_out, Column, Row, Table};
 
 use async_trait::async_trait;

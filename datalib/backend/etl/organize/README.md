@@ -83,6 +83,10 @@ them:
 | `organize_raw_cursor` | the raw store's file, its commit `organize_owed` was worked out for, and a stamp of all else that decides what the store holds: the source's version and settings, and each raw table's shape |
 | `organize_shape` | how all of these were declared. A build that declares them otherwise makes them again: a hash of it is among the source's params (`shape_hash`), so the step's `--prepare` asks for a run |
 
+`organize_raw_cursor` is also how a step that is no `Source` follows a raw
+store: the sensors' `render_time_series` keeps one in its own store
+(`Cursor`, `changed_rows`).
+
 What each column holds is said on the structs that declare them
 ([`organize_tables.rs`](../../schema/src/organize_tables.rs)) and in the
 page generated from those,

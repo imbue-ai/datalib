@@ -189,6 +189,18 @@ impl ClockModel {
         }
     }
 
+    /// The furthest [`ClockModel::real_ms`] moves a reading.
+    pub fn reach_ms(&self) -> i64 {
+        let latest = match self.latest {
+            Latest::Fixed(offset) => offset,
+            Latest::Zone(_) => Offset::MAX.seconds(),
+            Latest::Unknown => 0,
+        };
+        let offsets = self.archives.values().copied().chain([latest]);
+        let furthest = offsets.map(|o| i64::from(o).abs()).max();
+        furthest.unwrap_or_default() * 1000
+    }
+
     /// A sentence for each `archive<N>/` folder among `files` that
     /// `history.txt` has no change for, so no offset.
     pub fn unplaced_archives<'a>(&self, files: impl Iterator<Item = &'a str>) -> Vec<String> {

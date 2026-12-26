@@ -8,6 +8,7 @@
 
 use datalib_etl::bulk::SQL_CHUNK;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload};
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl_macros::RawTable;
 use sqlx::{Sqlite, Transaction};
 
@@ -70,6 +71,14 @@ pub const AIRVISUAL_SAMPLES_DDL: &str = "CREATE TABLE IF NOT EXISTS airvisual_sa
     source_file    TEXT NOT NULL,
     PRIMARY KEY (device_id, wall_ms)
 )";
+
+/// A device's samples of one thirty-day stretch of its own clock, counted
+/// from 1970: what a render reads again when one of them changes.
+pub const SAMPLES_BY_MONTH: RawIndex = RawIndex::new(
+    "airvisual_samples_by_month",
+    "airvisual_samples",
+    "{device_id} || '#' || ({wall_ms} / 2592000000)",
+);
 
 /// One row per line of a device's `history.txt`, the record of its clock
 /// jumping, which is what says when each reading really happened
@@ -266,6 +275,7 @@ pub fn full_ddl() -> Vec<String> {
     vec![
         AirvisualDeviceRow::ddl(),
         AIRVISUAL_SAMPLES_DDL.to_string(),
+        SAMPLES_BY_MONTH.create_sql(),
         AIRVISUAL_CLOCK_CHANGES_DDL.to_string(),
         AirvisualUnplacedSampleRow::ddl(),
         datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string(),

@@ -196,7 +196,7 @@ impl Row {
     }
 
     /// The value a unit or a read can name the row by.
-    pub(crate) fn by(&self, column: &str) -> Option<&str> {
+    pub fn by(&self, column: &str) -> Option<&str> {
         if column == self.table.key {
             Some(self.key())
         } else {
@@ -220,7 +220,7 @@ impl Row {
 /// ([`Source::optional`](crate::Source::optional)) or a column
 /// ([`Column::optional`]).
 #[derive(Debug, Default)]
-pub(crate) struct Lacks {
+pub struct Lacks {
     pub tables: BTreeSet<&'static str>,
     pub columns: BTreeSet<(&'static str, &'static str)>,
 }

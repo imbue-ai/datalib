@@ -1,7 +1,8 @@
 //! A time series is stored as chunks: runs of up to [`CHUNK_POINTS`]
-//! points, cut by position from its first point, each encoded into one
-//! blob. Cutting by position means an append rewrites only the last
-//! chunk. The layout, and the measurements that chose it, are in
+//! points, cut by position from the first point of each [`MONTH`], each
+//! encoded into one blob. So a change to a point rewrites chunks of its
+//! month and no other's, and whoever makes them needs only that month's
+//! points. The layout, and the measurements that chose it, are in
 //! `docs/dev/time_series.md` §"The chunk encoding".
 
 use anyhow::{bail, ensure, Context, Result};
@@ -10,6 +11,14 @@ use std::io::{Read, Write};
 
 /// Points per chunk (`datalib/backend/etl/time_series/measure/`).
 pub const CHUNK_POINTS: usize = 1024;
+
+/// How much of `t` one chunk may be of: thirty days of an instant's
+/// milliseconds, counted from 1970. Every calendar day a person lives is in
+/// one of them.
+pub const MONTH: i64 = 30 * 86_400_000;
+
+/// Bump when [`cut`] would give other chunks for the same points.
+pub const VERSION: u32 = 1;
 
 /// The layouts this build reads. Encoding 2 is encoding 1 with XOR
 /// floats and binary-scaled floats added; a writer records the lowest one its blob needs, so an
@@ -37,19 +46,27 @@ const XOR_FLOAT: u8 = 4;
 /// Encoding 2 and later.
 const BINARY: u8 = 5;
 
-/// `points` cut into chunk rows under `ts_key`.
-pub fn cut(ts_key: i64, points: &Points, size: usize) -> Vec<TimeSeriesChunkRow> {
-    let size = size.max(1);
-    (0..points.len())
-        .step_by(size)
-        .map(|start| {
-            let part = points.slice(start..(start + size).min(points.len()));
-            chunk_row(ts_key, &part)
-        })
-        .collect()
+/// The month `t` is in, as its first and last `t`.
+pub fn month_of(t: i64) -> (i64, i64) {
+    let first = t.saturating_sub(t.rem_euclid(MONTH));
+    (first, first.saturating_add(MONTH - 1))
 }
 
-fn chunk_row(ts_key: i64, part: &Points) -> TimeSeriesChunkRow {
+/// `points` cut into the chunk rows of `time_series_id`.
+pub fn cut(time_series_id: &str, points: &Points, size: usize) -> Vec<TimeSeriesChunkRow> {
+    let (size, mut start) = (size.max(1), 0);
+    let mut out = Vec::new();
+    while start < points.len() {
+        let (_, last) = month_of(points.t[start]);
+        let in_month = points.t[start..].iter().take(size);
+        let end = start + in_month.take_while(|t| **t <= last).count();
+        out.push(chunk_row(time_series_id, &points.slice(start..end)));
+        start = end;
+    }
+    out
+}
+
+fn chunk_row(time_series_id: &str, part: &Points) -> TimeSeriesChunkRow {
     let numbers: Vec<f64> = (0..part.len())
         .filter_map(|i| part.values.number(i))
         .collect();
@@ -64,7 +81,7 @@ fn chunk_row(ts_key: i64, part: &Points) -> TimeSeriesChunkRow {
     };
     let encoded = encode(part, Compression::WhenSmaller);
     TimeSeriesChunkRow {
-        ts_key,
+        time_series_id: time_series_id.to_string(),
         first_t: part.t[0],
         last_t: part.t[part.len() - 1],
         n: part.len() as i64,
@@ -862,7 +879,7 @@ mod tests {
     #[test]
     fn a_series_is_cut_by_position_and_an_append_moves_only_the_last_chunk() {
         let p = Points::floats((0..10).map(|i| (i, i as f64)));
-        let chunks = cut(3, &p, 4);
+        let chunks = cut("w", &p, 4);
         assert_eq!(
             chunks
                 .iter()
@@ -874,11 +891,27 @@ mod tests {
             (chunks[1].min, chunks[1].max, chunks[1].sum),
             (Some(4.0), Some(7.0), Some(22.0))
         );
-        let longer = cut(3, &Points::floats((0..11).map(|i| (i, i as f64))), 4);
+        let longer = cut("w", &Points::floats((0..11).map(|i| (i, i as f64))), 4);
         assert_eq!(longer[..2], chunks[..2]);
         assert_ne!(longer[2], chunks[2]);
-        let texts = cut(1, &Points::texts([(1, "a".into())]), 4);
+        let texts = cut("s", &Points::texts([(1, "a".into())]), 4);
         assert_eq!((texts[0].min, texts[0].sum), (None, None));
+    }
+
+    #[test]
+    fn a_months_chunks_are_what_its_points_alone_are_cut_into() {
+        let t = (-3..9).map(|i| i * MONTH / 4);
+        let p = Points::floats(t.map(|t| (t, t as f64)));
+        let chunks = cut("w", &p, 3);
+        let months: Vec<_> = chunks.iter().map(|c| month_of(c.first_t)).collect();
+        let ends = chunks.iter().map(|c| month_of(c.last_t));
+        assert_eq!(months, ends.collect::<Vec<_>>());
+        assert_eq!(
+            chunks.iter().map(|c| c.n).collect::<Vec<_>>(),
+            [3, 3, 1, 3, 1, 1]
+        );
+        assert_eq!(cut("w", &p.slice(3..7), 3), chunks[1..3]);
+        assert_eq!(month_of(-1), (-MONTH, -1));
     }
 
     #[test]

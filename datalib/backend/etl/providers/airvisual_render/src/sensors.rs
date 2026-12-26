@@ -3,8 +3,9 @@
 //! time, which its clock changes put right.
 
 use anyhow::{Context, Result};
-use datalib_etl_airvisual::ingest::clock::{clock_model, ClockChange};
-use datalib_etl_organize::{text, Function, Row, Table, Units};
+use datalib_etl_airvisual::ingest::clock::{clock_model, ClockChange, ClockModel};
+use datalib_etl_airvisual::ingest::schema_raw::SAMPLES_BY_MONTH;
+use datalib_etl_organize::{text, value, Function, Row, Table};
 use datalib_etl_render::blocks::{text as plain, Inline};
 use datalib_etl_timeseries_render::page::{Device, PageProfile};
 use datalib_etl_timeseries_render::sensors::{functions, Sensors, Told};
@@ -15,7 +16,7 @@ use datalib_schema::providers::Provider;
 use crate::units::{METRICS, QUANTITIES};
 
 /// Bump when what this crate writes for the same rows changes.
-pub const RENDER_VERSION: u32 = 13;
+pub const RENDER_VERSION: u32 = 14;
 
 /// By serial, which IQAir issues per unit.
 static DEVICES: Table = Table {
@@ -34,6 +35,7 @@ static SAMPLES: Table = Table {
     name: "airvisual_samples",
     key: "device_id",
     columns: &[
+        value(&SAMPLES_BY_MONTH),
         text("wall_ms"),
         text("source_file"),
         text("pm25_ugm3"),
@@ -60,7 +62,7 @@ static CLOCK_CHANGES: Table = Table {
         text("after_timezone"),
     ],
 };
-static FUNCTIONS: [Function; 2] = functions(&DEVICES, Units::Rows(&SAMPLES));
+static FUNCTIONS: [Function; 3] = functions(&DEVICES, &SAMPLES, SAMPLES_BY_MONTH.name);
 
 pub static SENSORS: Sensors = Sensors {
     profile: PageProfile {
@@ -83,6 +85,8 @@ pub static SENSORS: Sensors = Sensors {
     devices: &DEVICES,
     readings: &SAMPLES,
     by: "device_id",
+    month: SAMPLES_BY_MONTH.name,
+    reach: |told| Ok(clock(told)?.reach_ms()),
     beside: Some(&CLOCK_CHANGES),
     functions: &FUNCTIONS,
     device,
@@ -125,14 +129,18 @@ fn clock_change(row: &Row) -> Result<ClockChange> {
     })
 }
 
-/// One per column that has a value, in real time.
-fn series(told: &Told<'_>) -> Result<Vec<Series>> {
+fn clock(told: &Told<'_>) -> Result<ClockModel> {
     let changes = told.beside.iter().map(clock_change);
     let mut changes = changes.collect::<Result<Vec<_>>>()?;
     changes.sort_by_key(|c| c.archive);
     let zone = told.device.and_then(|d| d.get("timezone"));
     // What is doubtful about a clock is the download's to report.
-    let (clock, _) = clock_model(&changes, zone);
+    Ok(clock_model(&changes, zone).0)
+}
+
+/// One per column that has a value, in real time.
+fn series(told: &Told<'_>) -> Result<Vec<Series>> {
+    let clock = clock(told)?;
     let mut all: Vec<Series> = METRICS.iter().map(|m| Series::new(m.metric)).collect();
     for row in told.readings {
         let wall = row.number("wall_ms")?.context("a sample has no time")?;
