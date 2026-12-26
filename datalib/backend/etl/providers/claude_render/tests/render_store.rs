@@ -157,6 +157,28 @@ async fn a_conversation_reads_down_the_branch_last_seen() {
     in_order(&page(), &["How fast, exactly?", "How fast?", "Quite fast."]);
 }
 
+/// claude.ai sends some thoughts with no words, between two tool calls as
+/// anywhere: one was a bare header that split the run of them in two.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thought_with_no_words_is_left_out() {
+    let world = world().await;
+    let call = |id: &str| json!({"type": "tool_use", "id": id, "name": "Read", "input": {}});
+    let thought = |words: &str| json!({"type": "thinking", "thinking": words});
+    let steps = json!([
+        thought("Read it twice."),
+        call("t-1"),
+        thought(""),
+        call("t-2"),
+        {"type": "text", "text": "Warp nine."},
+    ]);
+    let messages = vec![said("m-1", "assistant", 0, None, steps)];
+    let tree = world.after(&[&chat("m-1", None, messages)]).await;
+    let thoughts = tree.iter().filter(|n| n.starts_with("LLM Thinking"));
+    assert_eq!(thoughts.count(), 1, "{tree:?}");
+    let page = world.page(&ids::conversation("tng", "c-1").uuid);
+    assert!(page.contains("3 tool steps"), "{page}");
+}
+
 /// A task's log is read in its own order, not its events' ids'; and an
 /// organization only a task is in has its node.
 #[tokio::test(flavor = "multi_thread")]

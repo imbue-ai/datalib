@@ -107,6 +107,12 @@ pub struct Table {
 }
 
 impl Table {
+    /// A table keyed by its `id` column.
+    pub const fn by_id(name: &'static str, columns: &'static [Column]) -> Self {
+        let key = "id";
+        Table { name, key, columns }
+    }
+
     pub(crate) fn position(&self, column: &str) -> Option<usize> {
         self.columns.iter().position(|c| c.name == column)
     }

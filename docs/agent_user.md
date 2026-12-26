@@ -44,8 +44,8 @@ steps run by `datalib-pipeline`: per source (a `[[groups]]` entry) a
 in a per-source store), `unified_grid_and_search_index` under the
 `unified_grid_and_search_index` group (the SQL index, which also puts
 every source it reads in the keyword search but those its
-`params.not_searched` lists; `params.resolve_names` says whether a person's
-name finds a message that holds only their id), and, for a source searched by meaning,
+`params.not_searched` lists; `params.resolve_names` says
+[whether a person's name finds a message that holds only their id](#finding-what-someone-said-by-their-name)), and, for a source searched by meaning,
 `<group>/embed`, which embeds that source's part of the search index;
 `unified_grid_and_search_index` keeps only the embeddings the index still
 names. A step's function is the directory it writes (each `embed` is the
@@ -612,6 +612,27 @@ An agent **proposes**: send one batch to `POST
 user says Yes to it on the contacts card. **Don't reach for
 `POST /link`:** it is recorded as the user's own decision and never
 reviewed. [The contacts app](user/contacts_app.md) has the steps.
+
+### Finding what someone said by their name
+
+A Beeper, Discord, Google Chat, Notion, Signal, Slack, Todoist or
+WhatsApp message is stored with its people's ids and not their names.
+`from:riker` always finds what Riker wrote. Whether the bare words
+`riker warp` do is `params.resolve_names` on the
+`unified_grid_and_search_index` step, one setting for the whole library:
+
+| value | a message is indexed and embedded under |
+|---|---|
+| `"contact_or_source"` | the name of the contact the person is linked to, else what the source calls them |
+| `"source"` | what the source calls them |
+| `"off"`, or no key | no name |
+
+A new library says `"contact_or_source"`. An older one may have no key, so if a
+name typed as a word misses someone's messages, look there first. Setting
+it, or changing it, makes the next sync index those sources' documents
+again and embed again the chunks that hold a name, which can take hours
+in a library with years of chat: tell the user first. Nothing is
+downloaded or rendered again.
 
 ## What a person says about things: the Annotations app
 

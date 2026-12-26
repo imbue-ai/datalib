@@ -11,30 +11,14 @@ use serde_json::Value;
 
 const PAYLOAD: &[Column] = &[json("payload")];
 
-const fn by_id(name: &'static str) -> Table {
-    Table {
-        name,
-        key: "id",
-        columns: PAYLOAD,
-    }
-}
-
-pub static ACCOUNT: Table = by_id("account");
-pub static USERS: Table = by_id("users");
-pub static GUILDS: Table = by_id("guilds");
-pub static CHANNELS: Table = by_id("channels");
-pub static ROLES: Table = by_id("roles");
-pub static MESSAGES: Table = Table {
-    name: "messages",
-    key: "id",
-    columns: &[text("channel_id"), json("payload")],
-};
+pub static ACCOUNT: Table = Table::by_id("account", PAYLOAD);
+pub static USERS: Table = Table::by_id("users", PAYLOAD);
+pub static GUILDS: Table = Table::by_id("guilds", PAYLOAD);
+pub static CHANNELS: Table = Table::by_id("channels", PAYLOAD);
+pub static ROLES: Table = Table::by_id("roles", PAYLOAD);
+pub static MESSAGES: Table = Table::by_id("messages", &[text("channel_id"), json("payload")]);
 /// Which blob each file a message carries is, by message and file.
-pub static ATTACHMENTS: Table = Table {
-    name: "discord_attachments",
-    key: "id",
-    columns: &[text("blake3")],
-};
+pub static ATTACHMENTS: Table = Table::by_id("discord_attachments", &[text("blake3")]);
 
 pub fn said<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     let text = v.get(key).and_then(Value::as_str);

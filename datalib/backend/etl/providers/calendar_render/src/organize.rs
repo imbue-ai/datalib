@@ -24,49 +24,30 @@ use crate::{calendly, google, ics, ids};
 /// Bump when what this crate writes for an event changes.
 pub const RENDER_VERSION: u32 = 23;
 
-static ACCOUNTS: Table = Table {
-    name: "accounts",
-    key: "id",
-    columns: &[
+static ACCOUNTS: Table = Table::by_id(
+    "accounts",
+    &[
         text("method"),
         text("server_url"),
         text("principal_href"),
         text("login"),
     ],
-};
+);
 /// Not `sync_token`, which moves on every sync.
-static CALENDARS: Table = Table {
-    name: "calendars",
-    key: "id",
-    columns: &[text("display_name"), text("time_zone")],
-};
-static ICS: Table = Table {
-    name: "ics_objects",
-    key: "id",
-    columns: &[text("calendar_id"), text("uid"), json("payload")],
-};
-static GOOGLE: Table = Table {
-    name: "google_events",
-    key: "id",
-    columns: &[text("calendar_id"), json("payload")],
-};
-static CALENDLY: Table = Table {
-    name: "calendly_events",
-    key: "id",
-    columns: &[text("calendar_id"), json("payload")],
-};
-static INVITEES: Table = Table {
-    name: "calendly_invitees",
-    key: "id",
-    columns: &[json("payload")],
-};
+static CALENDARS: Table = Table::by_id("calendars", &[text("display_name"), text("time_zone")]);
+static ICS: Table = Table::by_id(
+    "ics_objects",
+    &[text("calendar_id"), text("uid"), json("payload")],
+);
+static GOOGLE: Table = Table::by_id("google_events", &[text("calendar_id"), json("payload")]);
+static CALENDLY: Table = Table::by_id("calendly_events", &[text("calendar_id"), json("payload")]);
+static INVITEES: Table = Table::by_id("calendly_invitees", &[json("payload")]);
 
 /// Which raw row says which event: one row for each time one does, keyed
 /// `<raw row> <n>` for the nth event the raw row holds.
-static EVENTS: Table = Table {
-    name: "organize_events",
-    key: "id",
-    columns: &[
+static EVENTS: Table = Table::by_id(
+    "organize_events",
+    &[
         // The table of the raw store the raw row is in; `unit` is its `id`.
         text("raw_table"),
         // The event's node. NULL for a cancelled occurrence of a series,
@@ -80,7 +61,7 @@ static EVENTS: Table = Table {
         // A `calendars.id` of the raw store.
         text("calendar_id").indexed(),
     ],
-};
+);
 /// The tables that hold events.
 static RAW: [&Table; 3] = [&ICS, &GOOGLE, &CALENDLY];
 

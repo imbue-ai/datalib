@@ -268,7 +268,10 @@ impl Whatsapp {
             report_chatless(&row, read);
             return Ok(Output::default());
         };
+        let media = read.get(&MEDIA, unit).await?;
+        let text = render::text_of(&row, media.as_ref());
         let mut beside = Beside {
+            attachment: media.as_ref().map(render::attachment).transpose()?,
             reactions: self.reactions(unit, read).await?,
             ..Beside::default()
         };
@@ -286,7 +289,7 @@ impl Whatsapp {
         if let Some(place) = read.get(&PLACES, unit).await? {
             beside.detail = Some(Detail::Location(Location::read(&place)?));
         }
-        for (_, digits) in at_numbers(row.get("text_data").unwrap_or_default()) {
+        for (_, digits) in at_numbers(text.as_deref().unwrap_or_default()) {
             for server in ["s.whatsapp.net", "lid"] {
                 let known = person_called(&format!("{digits}@{server}"), read).await?;
                 if let Some(Who::Handle(handle)) = known {
@@ -295,8 +298,7 @@ impl Whatsapp {
                 }
             }
         }
-        let media = read.get(&MEDIA, unit).await?;
-        beside.attachment = media.map(|row| render::attachment(&row)).transpose()?;
+        beside.text = text;
         let path = beside.attachment.as_ref().and_then(|a| a.ref_id.clone());
         let held = match &path {
             Some(path) => read.get(&MEDIA_FILES, &WaMediaFileRow::id_of(path)).await?,

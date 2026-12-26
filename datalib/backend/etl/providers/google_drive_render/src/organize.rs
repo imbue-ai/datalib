@@ -29,28 +29,20 @@ use crate::render::{self, Page, Rendered, RENDER_VERSION, SOURCE_LABEL};
 
 const PAYLOAD: &[Column] = &[json("payload")];
 
-const fn record(name: &'static str, columns: &'static [Column]) -> Table {
-    Table {
-        name,
-        key: "id",
-        columns,
-    }
-}
-
 /// Every table but [`FOLDER`] and [`DRIVE`] is keyed by the file's id,
 /// alone or before a `#`.
-static FILE: Table = record(FILES, &[json("payload"), value(&FILES_BY_ACCOUNT)]);
-static CAPTURE: Table = record(CAPTURES, &[text("file_id"), text("version")]);
-static PART: Table = record(
+static FILE: Table = Table::by_id(FILES, &[json("payload"), value(&FILES_BY_ACCOUNT)]);
+static CAPTURE: Table = Table::by_id(CAPTURES, &[text("file_id"), text("version")]);
+static PART: Table = Table::by_id(
     CAPTURE_PARTS,
     &[text("owner_id"), text("name"), text("blake3")],
 );
-static COMMENT: Table = record(COMMENTS, &[text("file_id"), json("payload")]);
-static FOLDER: Table = record(FOLDERS, PAYLOAD);
-static DRIVE: Table = record(DRIVES, PAYLOAD);
+static COMMENT: Table = Table::by_id(COMMENTS, &[text("file_id"), json("payload")]);
+static FOLDER: Table = Table::by_id(FOLDERS, PAYLOAD);
+static DRIVE: Table = Table::by_id(DRIVES, PAYLOAD);
 /// The folders each file is in now; its own row has those it was in when
 /// it was captured.
-static PARENTS: Table = record(FILE_PARENTS, PAYLOAD);
+static PARENTS: Table = Table::by_id(FILE_PARENTS, PAYLOAD);
 
 /// Every folder and shared drive a document is in, at any depth. One that
 /// holds none is no node: Drive keeps listing nothing for a folder that was

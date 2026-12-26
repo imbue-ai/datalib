@@ -56,6 +56,24 @@ rust_test(
     deps = ["@datalib_crates//:tempfile"],
 )
 
+# What the tests here and `fake_services`' read a store through.
+rust_library(
+    name = "datalib_etl_slack_loaded",
+    testonly = True,
+    srcs = ["tests/loaded.rs"],
+    edition = "2021",
+    visibility = ["//datalib/backend/etl/fake_services:__pkg__"],
+    deps = [
+        ":datalib_etl_slack",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tokio",
+    ],
+)
+
 # Every hermetic Slack test in one binary; `tests/slack_tests/main.rs`
 # lists the modules. Bazel stages the TNG fixture via
 # `data = [":tng_fixture"]` and points `SLACK_FIXTURE_DIR` at the
@@ -88,6 +106,7 @@ rust_test(
         "//datalib/backend/pin:datalib_pin",
         "//datalib/backend/probe:datalib_probe",
         ":datalib_etl_slack",
+        ":datalib_etl_slack_loaded",
         "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:insta",

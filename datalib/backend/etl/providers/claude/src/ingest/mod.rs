@@ -44,7 +44,7 @@ use tracing::{info, info_span, instrument, warn, Instrument};
 
 pub use api::{ClaudeClient, ClaudeError};
 use db::ProjectUpsert;
-pub use db::{db_path_for, Conversation, LoadedConversation, LoadedRaw, RawDb};
+pub use db::{db_path_for, Conversation, RawDb};
 use fetchers::{Conversations, CoworkListed, CoworkSessions, Docs, Files, ProjectListed};
 use schema_raw::{
     OrgRow, UserRow, ATTACHMENTS, CONVERSATIONS, COWORK_SESSIONS, PROJECTS, PROJECT_DOCS_LISTINGS,

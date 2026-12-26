@@ -32,17 +32,9 @@ pub static DOCUMENTS: Table = Table {
     ],
 };
 /// By where each file is under the source's root.
-static PATHS: Table = Table {
-    name: "pdf_paths",
-    key: "id",
-    columns: &[text("blake3")],
-};
+static PATHS: Table = Table::by_id("pdf_paths", &[text("blake3")]);
 /// One row: the folder the config names.
-static ROOT: Table = Table {
-    name: "pdf_scan_meta",
-    key: "id",
-    columns: &[text("root")],
-};
+static ROOT: Table = Table::by_id("pdf_scan_meta", &[text("root")]);
 
 static FUNCTIONS: &[Function] = &[
     Function::new("path", Units::Rows(&PATHS)).writes(&IN_FOLDERS),

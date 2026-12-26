@@ -5,26 +5,20 @@ use datalib_etl_email::first_message_id;
 use datalib_etl_email::ingest::schema_raw::EMAILS_BY_MESSAGE_ID;
 use datalib_etl_organize::{text, value, worked_out, Table};
 
-pub static ACCOUNTS: Table = Table {
-    name: "accounts",
-    key: "id",
-    columns: &[text("name"), text("email_address")],
-};
+pub static ACCOUNTS: Table = Table::by_id("accounts", &[text("name"), text("email_address")]);
 /// A JMAP mailbox, a Gmail label, or the label an mbox's message names.
-pub static MAILBOXES: Table = Table {
-    name: "mailboxes",
-    key: "id",
-    columns: &[
+pub static MAILBOXES: Table = Table::by_id(
+    "mailboxes",
+    &[
         text("account_id"),
         text("name"),
         text("parent_id"),
         text("role"),
     ],
-};
-pub static EMAILS: Table = Table {
-    name: "emails",
-    key: "id",
-    columns: &[
+);
+pub static EMAILS: Table = Table::by_id(
+    "emails",
+    &[
         text("account_id"),
         text("thread_id"),
         value(&EMAILS_BY_MESSAGE_ID),
@@ -34,7 +28,7 @@ pub static EMAILS: Table = Table {
         text("sent_at"),
         text("subject"),
     ],
-};
+);
 /// Which mailboxes an email is in, by the email.
 pub static FILED: Table = Table {
     name: "email_mailboxes",
@@ -54,8 +48,4 @@ pub static EMLS: Table = Table {
     columns: &[text("name"), text("blake3")],
 };
 /// Whether an email has been read, by the email.
-pub static READ_MARKS: Table = Table {
-    name: "read_marks",
-    key: "id",
-    columns: &[text("read")],
-};
+pub static READ_MARKS: Table = Table::by_id("read_marks", &[text("read")]);

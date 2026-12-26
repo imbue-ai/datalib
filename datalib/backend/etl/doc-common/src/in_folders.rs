@@ -10,11 +10,7 @@ use datalib_id::{composite_key, Identity};
 use datalib_schema::providers::Provider;
 
 /// A row for each folder a file is in, at any depth.
-pub static IN_FOLDERS: Table = Table {
-    name: "organize_in_folders",
-    key: "id",
-    columns: &[text("folder").indexed()],
-};
+pub static IN_FOLDERS: Table = Table::by_id("organize_in_folders", &[text("folder").indexed()]);
 pub const FOLDERS: Units = Units::Values(&IN_FOLDERS, "folder");
 
 /// The rows of the file at `path`, relative to the source's root.

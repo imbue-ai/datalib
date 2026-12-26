@@ -97,7 +97,7 @@ async fn star_trek_mbox_lands_envelope_rows_and_joins() {
     let (_tmp, db_path) = fetch_into_tmp(fixture_path()).await;
     let db = RawDb::open(&db_path).await.unwrap();
     let emails = db.load_emails().await.unwrap();
-    let threads = db.load_threads().await.unwrap();
+    let threads = db.load_payloads("threads").await.unwrap();
     let mailboxes = db.load_mailboxes().await.unwrap();
     let joins = db.load_email_joins().await.unwrap();
 

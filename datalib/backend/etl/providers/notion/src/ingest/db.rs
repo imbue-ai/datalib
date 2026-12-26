@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use serde_json::Value;
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Sqlite, Transaction};
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr};
@@ -652,11 +652,6 @@ impl RawDb {
         .context("look a slot up in the attachment edges")
     }
 
-    /// Whether the CAS holds bytes for `slot` under any page.
-    pub async fn blob_exists(&self, slot: &str) -> Result<bool> {
-        Ok(self.blake3_of_slot(slot).await?.is_some())
-    }
-
     // ── writes, in the transaction the caller holds ────────────────────
 
     /// Each page object, held at its `last_edited_time`, and its row in
@@ -1051,73 +1046,6 @@ impl RawDb {
 
     // ── reads ──────────────────────────────────────────────
 
-    pub async fn load_pages(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), PAGES).await
-    }
-
-    /// Every stored page body, as `(page_id, markdown)`.
-    pub async fn load_page_markdown(&self) -> Result<Vec<(String, String)>> {
-        sql!(
-            "notion.load_page_markdown",
-            "SELECT id, markdown FROM page_markdown WHERE markdown IS NOT NULL ORDER BY id"
-        )
-        .query_as()
-        .fetch_all(self.pool())
-        .await
-        .context("select page_markdown")
-    }
-
-    pub async fn load_comments(&self) -> Result<Vec<(Value, Option<String>)>> {
-        let rows = sql!("notion.load_comments", "SELECT json(payload) AS payload, page_id FROM comments WHERE payload IS NOT NULL ORDER BY id").query()
-        .fetch_all(self.pool())
-        .await
-        .context("select comments")?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let payload: String = r.try_get("payload").context("comments payload")?;
-            let page_id: Option<String> = r.try_get("page_id").context("comments page_id")?;
-            let v = serde_json::from_str::<Value>(&payload)
-                .with_context(|| format!("comment on {page_id:?}: the payload does not parse"))?;
-            out.push((v, page_id));
-        }
-        Ok(out)
-    }
-
-    /// `(user_id, display name)` for every user we resolved.
-    pub async fn load_user_names(&self) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String)> = sql!(
-            "notion.load_user_names",
-            "SELECT id, name FROM users WHERE name IS NOT NULL"
-        )
-        .query_as()
-        .fetch_all(self.pool())
-        .await
-        .context("select user names")?;
-        Ok(rows.into_iter().collect())
-    }
-
-    /// `(user_id, email)` for every user Notion gave an address for: a
-    /// person, whose `person.email` the users endpoint returns when the
-    /// integration may read it.
-    pub async fn load_user_emails(&self) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String)> = sql!(
-            "notion.load_user_payloads",
-            "SELECT id, json(payload) FROM users WHERE payload IS NOT NULL"
-        )
-        .query_as()
-        .fetch_all(self.pool())
-        .await
-        .context("select user payloads")?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|(id, payload)| {
-                let v: Value = serde_json::from_str(&payload).ok()?;
-                let email = v.get("person")?.get("email")?.as_str()?;
-                Some((id, email.to_string()))
-            })
-            .collect())
-    }
-
     /// Every `tree` row, by id.
     pub async fn load_tree(&self) -> Result<HashMap<String, TreeRow>> {
         type Raw = (
@@ -1149,20 +1077,6 @@ impl RawDb {
                 (id, row)
             })
             .collect())
-    }
-
-    /// `(block_id, anchor text)` for every block a comment hangs off.
-    pub async fn load_comment_anchors(&self) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String)> = sql!(
-            "notion.load_comment_anchors",
-            "SELECT id, plain_text FROM comment_anchors \
-             WHERE plain_text IS NOT NULL AND plain_text <> ''"
-        )
-        .query_as()
-        .fetch_all(self.pool())
-        .await
-        .context("select comment anchors")?;
-        Ok(rows.into_iter().collect())
     }
 }
 
@@ -1251,7 +1165,7 @@ mod tests {
         let db_file = dir.path().join("notion-api.doltlite_db");
         let db = RawDb::open(&db_file).await.unwrap();
         assert!(db_file.exists());
-        assert!(db.load_pages().await.unwrap().is_empty());
+        assert!(db.load_payloads(PAGES).await.unwrap().is_empty());
     }
 
     /// A page is listed at its `last_edited_time`, and its body and its
@@ -1315,7 +1229,7 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
-        assert_eq!(db.load_pages().await.unwrap()[0]["id"], "p1");
+        assert_eq!(db.load_payloads(PAGES).await.unwrap()[0]["id"], "p1");
     }
 
     /// The users a store names: a page's author and last editor, the
@@ -1510,15 +1424,15 @@ mod tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(db.load_comments().await.unwrap().len(), 2);
+        assert_eq!(db.load_payloads("comments").await.unwrap().len(), 2);
         let mut tx = db.pool().begin().await.unwrap();
         db.store_comments(&mut tx, "p1", &[c("c2")], &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        let left = db.load_comments().await.unwrap();
+        let left = db.load_payloads("comments").await.unwrap();
         assert_eq!(left.len(), 1);
-        assert_eq!(left[0].0["id"], "c2");
+        assert_eq!(left[0]["id"], "c2");
         let listed: Vec<String> = test_sql!("SELECT id FROM page_comments_listings")
             .query_scalar()
             .fetch_all(db.pool())

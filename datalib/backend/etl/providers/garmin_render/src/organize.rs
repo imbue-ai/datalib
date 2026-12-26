@@ -17,14 +17,13 @@ use crate::tables::{
 };
 
 /// Bump when what this crate writes for the same rows changes.
-pub const RENDER_VERSION: u32 = 12;
+pub const RENDER_VERSION: u32 = 13;
 
 /// What each of Garmin's metrics said of a day, where that is anything the
 /// pages show.
-static MEASURED: Table = Table {
-    name: "organize_measured",
-    key: "id",
-    columns: &[
+static MEASURED: Table = Table::by_id(
+    "organize_measured",
+    &[
         // A calendar date.
         text("day").indexed(),
         // Seconds east of UTC the day was lived in.
@@ -32,7 +31,7 @@ static MEASURED: Table = Table {
         // JSON: each value by its name in this crate's `daily.rs`.
         text("measured"),
     ],
-};
+);
 
 static FUNCTIONS: [Function; 8] = [
     Function::new("metric", Units::Rows(&DAILY)).writes(&MEASURED),
@@ -54,6 +53,21 @@ fn row_of(id: &str, date: &str, day: &Day) -> Result<Row> {
     let measured = serde_json::to_string(&day.values)?;
     let row = MEASURED.row(id).set("day", date.to_string());
     Ok(row.set("offset_secs", offset).set("measured", measured))
+}
+
+/// What the row `id` measured. It makes no page, so it doesn't read whose
+/// account this is: each unit's reads are kept, and there is one of these for
+/// every metric of every day.
+async fn metric(id: &str, read: &Reader) -> Result<Output> {
+    let row = read.get(&DAILY, id).await?;
+    let said = row.and_then(|row| Some((read.json(&row, "said")?, row)));
+    let Some((said, row)) = said else {
+        return Ok(Output::default());
+    };
+    let day = Day::of(row.get("metric").unwrap_or_default(), &said);
+    let date = row.get("calendar_date").unwrap_or_default();
+    let row = (!day.values.is_empty()).then(|| row_of(id, date, &day));
+    Ok(Output::rows(row.transpose()?))
 }
 
 /// The days `rows` are of.
@@ -123,6 +137,9 @@ impl Source for Garmin {
         &FUNCTIONS
     }
     async fn build(&self, name: &str, unit: &str, read: &Reader) -> Result<Output> {
+        if name == "metric" {
+            return metric(unit, read).await;
+        }
         let profile = read.get(&ACCOUNT, PROFILE).await?;
         let profile = profile.and_then(|row| read.json(&row, "payload"));
         let pages = Pages {
@@ -130,23 +147,6 @@ impl Source for Garmin {
             who: Who::of(&profile.unwrap_or_default()),
         };
         match name {
-            "metric" => {
-                let row = read.get(&DAILY, unit).await?;
-                let said = row.and_then(|row| Some((read.json(&row, "said")?, row)));
-                let Some((said, row)) = said else {
-                    return Ok(Output::default());
-                };
-                let day = Day::of(row.get("metric").unwrap_or_default(), &said);
-                let date = row.get("calendar_date").unwrap_or_default();
-                let rows = match day.values.is_empty() {
-                    true => Vec::new(),
-                    false => vec![row_of(unit, date, &day)?],
-                };
-                Ok(Output {
-                    rows,
-                    ..Output::default()
-                })
-            }
             "day" => {
                 let days = days_of(&read.list(&MEASURED, "day", unit).await?)?;
                 let nodes = days.iter().map(|(date, day)| pages.day(date, day));
@@ -200,7 +200,8 @@ impl Source for Garmin {
                 let weighed = weighed.filter_map(Result::transpose);
                 let mut weighed = weighed.collect::<Result<Vec<_>>>()?;
                 weighed.sort_by_key(|w| w.timestamp_gmt_ms);
-                Ok(Output::nodes(pages.overview(&weighed)?))
+                let has_devices = !read.whole(&DEVICES).await?.is_empty();
+                Ok(Output::nodes(pages.overview(&weighed, has_devices)?))
             }
             other => anyhow::bail!("no function {other}"),
         }

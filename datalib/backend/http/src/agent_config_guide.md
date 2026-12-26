@@ -97,6 +97,11 @@ network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
+
+# The name search finds a person by, where a message holds only their id.
+# One setting for the whole library: "Finding people by name", below.
+[steps.params]
+resolve_names = "contact_or_source"
 ```
 
 Any top-level keys (`data_root`, `binary_dir`) must be written *above*
@@ -104,6 +109,40 @@ the first `[[…]]` header. A `[disk_space]` table moves the free-space
 floor: under `pause_below_bytes` (default `"10 GB"`) no step runs and
 running ones are stopped, until the disk is back to `resume_at_bytes`
 (default `"15 GB"`).
+
+## Finding people by name
+
+A Beeper, Discord, Google Chat, Notion, Signal, Slack, Todoist or
+WhatsApp message is stored with the ids of its people and not their
+names, so that someone changing their name rewrites nothing. A person's
+name is looked up when the message is drawn. `params.resolve_names` on
+the `unified_grid_and_search_index` step says whether search looks it up
+too, when it indexes and embeds the message:
+
+- `"contact_or_source"`: the name of the contact the person is linked to
+  in the contacts app, or what the source calls them where they are
+  linked to none. `riker warp` finds what Riker said of the warp core. A
+  new library starts with this, and the "Add source" form offers it
+  first.
+- `"source"`: what the source calls them. Contacts are not read.
+- `"off"`, which is also what a config that leaves the key out gets:
+  neither. Words find only what was said.
+
+`from:riker`, `mention:riker` and `with:contact:<id>` find the person
+whichever it says.
+
+**If a search by someone's name misses their messages, read this key
+first.** Write `"contact_or_source"` when you add one of those sources
+to a config that has no `resolve_names`; leave a value that is there,
+since `"off"` is someone's choice.
+
+**It is one setting for every source, and changing it costs work once.**
+The next sync indexes every document of those sources again and embeds
+again each chunk that holds a name; nothing is downloaded or rendered
+again. In a library with years of chat the embedding can take hours, so
+tell the user before you change it. After that, only a name that changes
+costs anything: every document of the sources that person is in is
+indexed again, and the chunks that hold the name are embedded again.
 
 ## What you do
 

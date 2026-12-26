@@ -6,7 +6,7 @@ use std::fs;
 use std::time::Duration;
 
 use datalib_etl::store_handle::RawStoreHandle;
-use datalib_etl_chatgpt::ingest::{db::block_on_load_all, db_path_for, fetch, FetchOptions, RawDb};
+use datalib_etl_chatgpt::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_chatgpt::synthesize::ChatgptSynth;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
@@ -113,10 +113,11 @@ async fn a_re_fetch_that_moves_only_model_switcher_deny_leaves_the_row_alone() {
         "the rest of the message metadata stays content"
     );
 
-    let loaded = block_on_load_all(&db_path_for(&out_db)).unwrap();
+    let (_, held) = crate::support::loaded(&db_path_for(&out_db)).await;
     assert_eq!(
-        loaded.conversations[0].payload, newer,
-        "the loader puts the newest list back, so the wire object round-trips"
+        held.into_values().next(),
+        Some(newer),
+        "with the newest list laid back over it, the wire object round-trips"
     );
 }
 

@@ -17,8 +17,8 @@ the one after it:
    of their own, which is served as a `NormalizedContact` too and ranks
    above every source's. A link sits over the view: it changes how a chip
    is drawn and what `contact:<id>` and `me` search for, and no stored
-   document and nothing in the index, unless the config asks for contacts'
-   names there (`params.resolve_names`,
+   document, and nothing in the index unless the config asks for contacts'
+   names there, as a new library's does (`params.resolve_names`,
    [`config_model.md`](config_model.md#the-fan-ins-read-exactly-their-inputs)).
 
 How a person is drawn and clicked is [`chips.md`](chips.md); the keys
