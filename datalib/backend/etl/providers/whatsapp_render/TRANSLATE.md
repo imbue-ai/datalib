@@ -14,7 +14,7 @@ so a uuid never contains a rowid though the store is keyed on them.
 
 A message holds its people's handles: a phone number, or a linked id
 where `jid_map` gives it none. Their names are on their cards under the
-source's `People`, one for each handle, with every name the address book
+source's `People`, one for each handle that something names, with every name the address book
 and WhatsApp give under any jid of theirs, their company and their title.
 A chat with one person is named by the first of: the address-book name,
 the `lid_display_name`, the name the person set, their phone number, the
@@ -36,7 +36,7 @@ Its body is `message.text_data`; `message_text` and
 | type 7, a system notice | a system line, its text if it has one |
 | a media type (1–4, 9, 13, 20) with no media row and no text | a message: "Photo, not in this backup" |
 | any type with text | a message (a system line from type 50 up) |
-| any other type with no text | a system line naming the type, and an `uncovered_type` problem on the document |
+| any other type with no text | a system line naming the type, and an `uncovered_type` problem on the message |
 
 A person a system line names is a chip, by their number.
 

@@ -31,8 +31,7 @@ in `src/organize.rs`. Each email is built alone:
 | when this changes | this is built again |
 |---|---|
 | an email, its `.eml`, its flags, its read mark, or the mailboxes it is in | that email, and its thread's own node |
-| the name of a mailbox | the emails in it, and the account's labels |
-| the parent of a mailbox | the account's labels |
+| the name or the parent of a mailbox | the emails in it, and the account's labels |
 | an email another answers | the answer, when the first comes, goes or moves to another thread |
 | the name of an account | its node, and its threads' own nodes |
 | under a label filter, whether a mailbox is one it names | whether each thread in that mailbox is shown, and the emails of those that come |

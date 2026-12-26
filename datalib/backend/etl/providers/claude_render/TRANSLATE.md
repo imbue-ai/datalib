@@ -22,7 +22,8 @@ chat-common ([`chat-common/README.md`](../../chat-common/README.md)).
 A conversation is one raw row with every message in it, so a new message
 makes the nodes of that conversation again, and the store keeps those
 that came out the same. A Cowork task is one log, and is read whole too.
-A renamed project or organization makes its own node and nothing else.
+A renamed project builds its own page's nodes again, and a renamed
+organization its own node; neither builds a conversation.
 
 ## Conversations
 

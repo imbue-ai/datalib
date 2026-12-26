@@ -32,7 +32,8 @@ the transcript whose file they are in.
 
 A `transcripts` row is another after every turn, so what a record needs of
 one is read from `organize_chats`, which is not: a new message builds the
-message and its document's own node. A renamed session builds its own node
+message and its document's own node, and again any record with no time of
+its own, which takes its session's. A renamed session builds its own node
 and its subagents'.
 
 ## What a record becomes

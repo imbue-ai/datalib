@@ -75,6 +75,15 @@ Reach for the simplest existing provider that's shaped like yours,
    config — under one end-of-run predicate, never at the point the
    value became available:
    [A claim of completeness is written only by a walk that completed](data_architecture_ingestion.md#a-claim-of-completeness-is-written-only-by-a-walk-that-completed).
+   Write the `_render` side as a `Source`
+   ([`etl/organize`](../../datalib/backend/etl/organize/README.md)): the
+   tables it reads, and functions that each build one row's nodes. A lookup
+   by a field inside the raw JSON needs an index the ingest declares
+   (`RawIndex`), and where a message names a person by handle, that person's
+   card must be keyed by the same handle, or their name is never found.
+   Test it with `World`
+   ([`etl/organize_replay`](../../datalib/backend/etl/organize_replay/src/lib.rs)),
+   which changes the raw rows and compares with a run from nothing.
 4. Drop sample wire-format data into `providers/<name>/tests/fixtures/`
    (TNG cast — see [Testing with TNG fixtures](#testing-with-tng-fixtures)) and write integration tests next to it.
 5. Wire the provider's `processor.rs` (`plan_ingest` / `plan_render`)

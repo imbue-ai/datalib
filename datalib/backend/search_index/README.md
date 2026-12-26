@@ -38,8 +38,8 @@ holds rows it no longer does:
    commit and tree the nodes are in line with. The grid's writer
    (`build_grid_index` in `etl/render/src/grid_index.rs`) reads each
    store's change list from that commit to HEAD
-   (`IndexedMarkdownStore::changes_since`) and applies the rows of each
-   document it names, 500 documents at a time (`LOAD_PAGE`). After a
+   (`IndexedMarkdownStore::changes_since`) and copies the nodes it names,
+   and nothing else of their documents, a page at a time (`NODES_AT_ONCE`). After a
    compaction folds the store's history and the commit is gone, the diff
    starts from the commit that holds the same tree. Each source is one
    transaction with its cursor inside it, so a pass that stops or fails
@@ -128,7 +128,7 @@ their vectors. Nothing is emptied while a searched source's render store
 is in a shape this build cannot read, since no pass would put that
 source back.
 
-**Someone a message names by handle alone** (Discord's people) is in
+**Someone a message names by handle alone** (the people of Slack, Discord and most chat apps) is in
 neither its text nor its envelope: a mention is a bare `@`. So a person's
 new name moves no text and no vector. Where the text is read, in a
 search's quote, the name on their card is put back (`text::Mark`). A library can ask for the

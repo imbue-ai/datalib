@@ -37,7 +37,7 @@ meaning into it is here:
   `media/localhost<bridge>/<id>`; the file's bytes are in the blob CAS
   when the download copied it, and the attachment draws as a placeholder
   when it did not. An attachment with no id, or an id of another scheme,
-  is a problem on its document.
+  is a problem on its message.
 - **A link back to the network**: a Slack room links to its channel
   through Slack's `app_redirect`, from the bridge's `<team>-<channel>`
   id. Other networks' rooms, and every message, have none: the cache

@@ -827,8 +827,7 @@ them. So after changing a download, a render, an index or a stored
 layout, sync a real root and read its logs as well as running the
 suite. Which line answers which question:
 [`logging.md`](logging.md) §"After a large sync". Beside the logs, look
-for what was left behind: the files under each `render_markdown/`,
-against its documents, and a directory under the root that no
+for what was left behind: a directory under the root that no
 `[[groups]]` entry names.
 
 Write what you find as a dated audit under `audits/`, with counts and

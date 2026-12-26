@@ -98,7 +98,7 @@ an empty one in its place.
 - **Times are read as UTC.** A message's `DATE` ends in `UTC`; a share's
   or comment's `Date` sometimes has no zone and is read as UTC too. A
   row whose date is in any other shape gets no time at all, and a
-  problem is recorded on its document. Cause: the export format, read
+  problem is recorded on it. Cause: the export format, read
   by Datalib's implementation.
 - **A file that will not read keeps its old rows.** A CSV that is empty
   (0 bytes, or only LinkedIn's `Notes:` preamble with no header row),
