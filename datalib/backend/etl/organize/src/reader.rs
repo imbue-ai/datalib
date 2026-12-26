@@ -873,7 +873,8 @@ fn read_if_it_is(path: &Path, blake3: &str) -> FileRead {
 }
 
 /// The `INDEXED BY` for a read of `table` by `column`: its key's own index
-/// where that starts with it.
+/// where that starts with it. A whole-number key is the row's own place and
+/// has none, which `NOT INDEXED` says.
 pub(crate) async fn index_clause(
     conn: &mut SqliteConnection,
     table: &Table,
@@ -894,11 +895,26 @@ pub(crate) async fn index_clause(
     .query_scalar()
     .bind(table)
     .bind(column)
-    .fetch_optional(conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    match index {
-        Some(name) => Ok(format!("INDEXED BY {}", quote_ident(&name))),
-        None => bail!("{table} has no index that starts with {column}, so it cannot be read by it"),
+    if let Some(name) = index {
+        return Ok(format!("INDEXED BY {}", quote_ident(&name)));
+    }
+    let is_rowid: bool = sql!(
+        "etl.organize.check_key_is_the_rowid",
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) \
+                         WHERE pk = 1 AND name = ?2 AND upper(type) = 'INTEGER')"
+    )
+    .query_scalar()
+    .bind(table)
+    .bind(column)
+    .fetch_one(conn)
+    .await?;
+    match is_rowid {
+        true => Ok("NOT INDEXED".to_string()),
+        false => {
+            bail!("{table} has no index that starts with {column}, so it cannot be read by it")
+        }
     }
 }
 
@@ -1013,7 +1029,7 @@ async fn run_of(
     let first_of = first_of.join(", ");
     let leads = order.split(", ").next().unwrap_or(order).trim_matches('"');
     let stored = match order {
-        "rowid" => String::new(),
+        "rowid" => "NOT INDEXED".to_string(),
         _ => index_clause(conn, table, leads).await?,
     };
     // Audited: as in `rows`.
