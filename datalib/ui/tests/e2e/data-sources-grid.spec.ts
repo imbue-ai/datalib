@@ -1,6 +1,6 @@
 // The Pipeline table on /data_sources (the sources card) actually paints.
 
-import { test, expect, type Locator } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { TABLE_ROWS, expectGridPainted } from "./grid-helpers";
 
 test("the Pipeline table paints at full height", async ({ page }) => {
@@ -47,4 +47,57 @@ test("hovering a row lights its pinned cells and the rest alike", async ({ page 
 
   await last.hover();
   await expect.poll(() => shade(name)).toBe(lit);
+});
+
+const header = (page: Page, col: string) =>
+  page.locator(`.tg-grid .slick-header-column[col-id="${col}"]`);
+
+/// Pick from the "Column Pinning" part of a header's menu.
+async function pinning(page: Page, col: string, command: string) {
+  await header(page, col).hover();
+  await header(page, col).locator(".slick-header-menu-button").click();
+  await page.locator(".slick-header-menu .slick-menu-item", { hasText: "Column Pinning" }).hover();
+  await page.locator(".slick-menu-item", { hasText: command }).click();
+}
+
+/// How far a wheel turned sideways over the table moves a column's
+/// header. Status, which nothing here pins, says the table did scroll.
+async function movedBySideways(page: Page, col: string) {
+  const at = async (c: string) => (await header(page, c).boundingBox())!.x;
+  const before = await at(col);
+  const others = await at("status");
+  await page.locator(".tg-grid .slick-viewport").hover();
+  await page.mouse.wheel(150, 0);
+  await expect.poll(() => at("status"), "the table did not scroll").toBeLessThan(others - 100);
+  const moved = Math.round((await at(col)) - before);
+  await page.mouse.wheel(-1000, 0);
+  await expect.poll(() => at("status"), "the table did not scroll back").toBe(others);
+  return moved;
+}
+
+/// No table but Sources pins a column until a person asks for it.
+test("a column is pinned and unpinned from its header menu", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.goto(`/${encodeURIComponent('tableView({"url":"/api/manage/rows"})')}`);
+  await expect(page.locator(TABLE_ROWS)).not.toHaveCount(0, { timeout: 10_000 });
+  expect(await movedBySideways(page, "name")).toBeLessThan(-100);
+
+  await pinning(page, "name", "Pin to Left");
+  await expect(header(page, "name")).toHaveClass(/\bslick-column-pinned-left\b/);
+  expect(await movedBySideways(page, "name")).toBe(0);
+
+  await pinning(page, "name", "Unpin Column");
+  await expect(header(page, "name")).not.toHaveClass(/\bslick-column-pinned-left\b/);
+  expect(await movedBySideways(page, "name")).toBeLessThan(-100);
+});
+
+/// Sources starts with its Name pinned, and a person can let it go.
+test("the Pipeline table's Name can be unpinned", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 700 });
+  await page.goto("/data_sources");
+  await expect(page.locator(TABLE_ROWS)).not.toHaveCount(0, { timeout: 10_000 });
+  expect(await movedBySideways(page, "name")).toBe(0);
+
+  await pinning(page, "name", "Unpin Column");
+  expect(await movedBySideways(page, "name")).toBeLessThan(-100);
 });
