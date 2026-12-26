@@ -58,7 +58,9 @@ read-only ([`search_index/README.md`](../../datalib/backend/search_index/README.
 A reader requires the shape this build writes, checked inside each read
 ([`store_meta/README.md`](../../datalib/backend/store_meta/README.md)),
 and reads inside one transaction, so one answer is of one state of the
-index.
+index. The applet reads the grid index up to four requests at once
+(`READS_AT_ONCE`), so a slow grouping does not hold up the rest of the
+page.
 
 ## The keys
 

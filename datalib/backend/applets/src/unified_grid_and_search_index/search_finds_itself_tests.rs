@@ -336,9 +336,9 @@ struct Findings {
     coverage: Coverage,
 }
 
-/// The parts run at once, each on an index of its own: an index reads the
-/// grid through one connection, so searches sharing one would wait their
-/// turn. Their findings are joined in this order, so the failures and the
+/// The parts run at once, each on an index of its own: an index answers
+/// only a few reads of the grid at once, so searches sharing one would wait
+/// their turn. Their findings are joined in this order, so the failures and the
 /// snapshot read the same however the parts were scheduled.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_row_is_found_by_what_it_holds() {
