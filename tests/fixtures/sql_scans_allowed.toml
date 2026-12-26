@@ -1382,24 +1382,19 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "Once per run, to file each as a node. Every one is asked again: what would hold a record may have been built, or gone, since the last run, which no change to the problem itself shows."
 
 [[scan]]
-statement = "/* sql:etl.organize.read_cursor */ SELECT raw_commit, raw_tree, stamp, raw_store FROM organize_raw_cursor"
-files = ["*/render_markdown/indexed_markdown.doltlite_db"]
+statement = "/* sql:etl.organize.read_cursor */ SELECT raw_store, raw_commit, stamp, raw_tree FROM organize_raw_cursor"
+files = ["*/render_markdown/indexed_markdown.doltlite_db", "*/render_time_series/time_series.doltlite_db"]
 why = "One row."
 
 [[scan]]
-statement = "/* sql:etl.organize.read_rows[airvisual_clock_changes] */ SELECT CAST(\"device_id\" AS TEXT), CAST(\"archive\" AS TEXT), CAST(\"previous_wall_s\" AS TEXT), CAST(\"after_wall_s\" AS TEXT), CAST(\"after_timezone\" AS TEXT) FROM \"airvisual_clock_changes\""
+statement = "/* sql:etl.organize.list_values_of[airvisual_samples] */ SELECT DISTINCT CAST(\"device_id\" AS TEXT) FROM \"airvisual_samples\" WHERE \"device_id\" IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
-why = "A device's few clock changes. The time-series step reads the store whole, since it writes every series."
+why = "Which devices have readings, asked only when every time series is made again. It reads the index, not the rows."
 
 [[scan]]
-statement = "/* sql:etl.organize.read_rows[airvisual_devices] */ SELECT CAST(\"id\" AS TEXT), CAST(\"name\" AS TEXT), CAST(\"model\" AS TEXT), CAST(\"app_version\" AS TEXT), CAST(\"system_version\" AS TEXT), CAST(\"timezone\" AS TEXT) FROM \"airvisual_devices\""
+statement = "/* sql:etl.organize.list_values_of[yolink_readings] */ SELECT DISTINCT CAST(\"device_name\" AS TEXT) FROM \"yolink_readings\" INDEXED BY \"yolink_readings_by_device_ts\" WHERE \"device_name\" IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
-why = "One row per device. The time-series step reads the store whole, since it writes every series."
-
-[[scan]]
-statement = "/* sql:etl.organize.read_rows[airvisual_samples] */ SELECT CAST(\"device_id\" AS TEXT), CAST(\"wall_ms\" AS TEXT), CAST(\"source_file\" AS TEXT), CAST(\"pm25_ugm3\" AS TEXT), CAST(\"pm10_ugm3\" AS TEXT), CAST(\"pm1_ugm3\" AS TEXT), CAST(\"aqi_us\" AS TEXT), CAST(\"aqi_cn\" AS TEXT), CAST(\"outdoor_aqi_us\" AS TEXT), CAST(\"outdoor_aqi_cn\" AS TEXT), CAST(\"temperature_c\" AS TEXT), CAST(\"humidity_pct\" AS TEXT), CAST(\"co2_ppm\" AS TEXT), CAST(\"voc_ppb\" AS TEXT) FROM \"airvisual_samples\""
-files = ["*/ingest/entities.doltlite_db"]
-why = "The time-series step reads the store whole, since it writes every series."
+why = "Which devices have readings, asked only when every time series is made again. It reads the index, not the rows."
 
 [[scan]]
 statement = "/* sql:etl.organize.read_rows[garmin_activities] */ SELECT CAST(\"id\" AS TEXT), CASE WHEN \"payload\" IS NULL OR json_valid(\"payload\", 10) THEN json(\"payload\") WHEN typeof(\"payload\") = 'text' THEN \"payload\" ELSE 'not JSON: ' || hex(substr(\"payload\", 1, 100)) END FROM \"garmin_activities\""
@@ -1460,16 +1455,6 @@ why = "One row per time series: the page of a sensor source charts each."
 statement = "/* sql:etl.organize.read_rows[pdf_scan_meta] */ SELECT CAST(\"id\" AS TEXT), CAST(\"root\" AS TEXT) FROM \"pdf_scan_meta\""
 files = ["*/ingest/entities.doltlite_db"]
 why = "One row: the folder the last scan walked."
-
-[[scan]]
-statement = "/* sql:etl.organize.read_rows[yolink_devices] */ SELECT CAST(\"id\" AS TEXT), CAST(\"kind\" AS TEXT), CAST(\"start_ms\" AS TEXT) FROM \"yolink_devices\""
-files = ["*/ingest/entities.doltlite_db"]
-why = "One row per device. The time-series step reads the store whole, since it writes every series."
-
-[[scan]]
-statement = "/* sql:etl.organize.read_rows[yolink_readings] */ SELECT CAST(\"id\" AS TEXT), CAST(\"device_name\" AS TEXT), CAST(\"metric\" AS TEXT), CAST(\"ts_ms\" AS TEXT), CAST(\"value\" AS TEXT) FROM \"yolink_readings\""
-files = ["*/ingest/entities.doltlite_db"]
-why = "The time-series step reads the store whole, since it writes every series."
 
 [[scan]]
 statement = "/* sql:etl.render.store.list_documents_rows */ SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, r.text_hash_blake3, r.front, r.heading, g.name FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1 ORDER BY r.uuid"
