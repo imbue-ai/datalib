@@ -247,6 +247,35 @@ fn a_store_written_piecemeal_ends_as_one_written_at_once() {
     }
 }
 
+/// A key an earlier build wrote is not one of these rows, so changing one
+/// message of a chat works the chat's out from all of them.
+#[test]
+fn a_document_keyed_by_an_earlier_build_is_keyed_anew() {
+    let was = || {
+        vec![
+            chat("c", "Bridge"),
+            message("m-1", "c", 1, "Engage"),
+            message("m-2", "c", 2, "Belay"),
+        ]
+    };
+    let td = tempfile::tempdir().unwrap();
+    let s = store(td.path());
+    put(&s, was(), &[]);
+    let earlier = test_sql!("UPDATE node_renders SET text_hash_blake3 = '0ld' || ':' || ?");
+    let key = blake3::hash(b"other rows").to_hex().to_string();
+    blocking(earlier.query().bind(key).execute(&s.pool)).unwrap();
+    s.commit("as an earlier build left it").unwrap();
+    s.close();
+    let s = store(td.path());
+    let changed = message("m-2", "c", 2, "Report");
+    put(&s, vec![changed.clone()], &[]);
+    let ends = all_of(&s);
+    s.close();
+    let mut now = was();
+    now[2] = changed;
+    assert_eq!(ends, written_at_once(now));
+}
+
 #[test]
 fn a_batch_names_the_documents_whose_messages_changed() {
     let td = tempfile::tempdir().unwrap();

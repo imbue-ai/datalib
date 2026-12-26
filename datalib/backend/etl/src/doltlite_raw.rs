@@ -1247,6 +1247,19 @@ pub async fn open_derived_indexed(
     lookup_indexes: &[&str],
     kind: StoreKind,
 ) -> Result<SqlitePool> {
+    open_derived_laddered(db_path, ddl, lookup_indexes, kind, &[]).await
+}
+
+/// [`open_derived_indexed`] for a derived store with a migration ladder.
+/// The rungs run on whatever is there, so the caller has checked that the
+/// store is in the shape they start from.
+pub async fn open_derived_laddered(
+    db_path: &Path,
+    ddl: &[&str],
+    lookup_indexes: &[&str],
+    kind: StoreKind,
+    ladder: &[Migration],
+) -> Result<SqlitePool> {
     open_inner(
         db_path,
         ddl,
@@ -1254,7 +1267,7 @@ pub async fn open_derived_indexed(
         Shared::InOwnDdl,
         kind,
         OnSchemaBreak::Rebuild,
-        &[],
+        ladder,
     )
     .await
 }

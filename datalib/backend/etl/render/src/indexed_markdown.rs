@@ -572,44 +572,108 @@ const NODE_MADE_FOR: Sql = sql!(
      WHERE function = ? AND unit = ? LIMIT 1"
 );
 
+/// A change to this store's tables that a store can be brought through in
+/// place, rather than being rendered again.
+struct Rung {
+    /// The [`shape`]'s `tables` before the change, which a store below this
+    /// rung records.
+    from: &'static str,
+    climb: datalib_store_meta::Migration,
+}
+
+/// The render store's migration ladder (`etl/README.md` §"The migration
+/// ladder"). A change that has every source rendered again anyway empties
+/// it, and the next rung is version 1 again: a store climbs only from the
+/// very tables a rung starts from.
+const LADDER: &[Rung] = &[];
+
+/// The tables of a render store, and the ladder that leads to them.
+struct Tables {
+    ddl: Vec<&'static str>,
+    ladder: &'static [Rung],
+}
+
+impl Tables {
+    fn ours() -> Self {
+        Self {
+            ddl: store_ddl(),
+            ladder: LADDER,
+        }
+    }
+
+    fn shape(&self) -> datalib_store_meta::Shape {
+        let indexes: Vec<&str> = lookup_indexes().collect();
+        let mut shape = datalib_etl::doltlite_raw::derived_shape(&self.ddl, &indexes);
+        shape.versions.schema = self.top();
+        shape
+    }
+
+    fn top(&self) -> u32 {
+        self.ladder.last().map_or(0, |rung| rung.climb.version)
+    }
+
+    /// What a store at `version` of the ladder records as its tables.
+    fn at(&self, version: u32) -> Option<String> {
+        if version == self.top() {
+            return Some(self.shape().tables);
+        }
+        let next = self.ladder.get(version as usize)?;
+        Some(next.from.to_string())
+    }
+
+    /// The store at `path`, climbed to these tables, or made again empty
+    /// where no rung starts from what it holds: every row in it is made from
+    /// the raw store, and the next render makes them all. Kept in part, a
+    /// row would name a node that is gone.
+    async fn open(&self, path: &Path) -> Result<SqlitePool> {
+        if path.exists() {
+            let meta = datalib_store_meta::guard::read_at(path)
+                .await
+                .with_context(|| format!("read the shape of {}", path.display()))?;
+            datalib_store_meta::refuse_if_newer(path, meta.as_ref())?;
+            let climbs = meta.is_some_and(|meta| {
+                let have = meta.shape();
+                self.at(have.versions.schema) == Some(have.tables)
+            });
+            if !climbs {
+                tracing::info!(
+                    file = %path.display(),
+                    "the render store was written in another shape; deleting it to render the source again"
+                );
+                std::fs::remove_file(path).with_context(|| format!("delete {}", path.display()))?;
+            }
+        }
+        let ladder: Vec<_> = self.ladder.iter().map(|rung| rung.climb).collect();
+        let indexes: Vec<&str> = lookup_indexes().collect();
+        datalib_etl::doltlite_raw::open_derived_laddered(
+            path,
+            &self.ddl,
+            &indexes,
+            datalib_etl::doltlite_raw::StoreKind::Render,
+            &ladder,
+        )
+        .await
+    }
+}
+
 /// What the render step folds into its params, so a change to any
-/// render-store table re-renders every source. Nobody has to remember a
-/// bump, and a column added to `datalib_nodes` is not `NULL` on every row
-/// rendered before it.
+/// render-store table re-renders every source, but one [`LADDER`] brings a
+/// store through. Nobody has to remember a bump, and a column added to
+/// `datalib_nodes` is not `NULL` on every row rendered before it.
 pub fn schema_hash() -> String {
-    shape().tables
+    tables_at(0).expect("a ladder starts at 0")
 }
 
 /// This store's whole shape, its lookup indexes included: what its owner
 /// records and what [`IndexedMarkdownStore::open_for_reading`] requires.
 pub fn shape() -> datalib_store_meta::Shape {
-    let indexes: Vec<&str> = lookup_indexes().collect();
-    datalib_etl::doltlite_raw::derived_shape(&store_ddl(), &indexes)
+    Tables::ours().shape()
 }
 
-/// Deletes the store at `path` where another build shaped its tables. Every
-/// row in it is made from the raw store, and the next render makes them all;
-/// kept in part, a row would name a node that is gone.
-async fn delete_if_in_another_shape(path: &Path) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let meta = datalib_store_meta::guard::read_at(path)
-        .await
-        .with_context(|| format!("read the shape of {}", path.display()))?;
-    datalib_store_meta::refuse_if_newer(path, meta.as_ref())?;
-    let ours = shape();
-    let is_ours = meta.map(|meta| meta.shape()).is_some_and(|have| {
-        have.tables == ours.tables && have.versions.schema == ours.versions.schema
-    });
-    if is_ours {
-        return Ok(());
-    }
-    tracing::info!(
-        file = %path.display(),
-        "the render store was written in another shape; deleting it to render the source again"
-    );
-    std::fs::remove_file(path).with_context(|| format!("delete {}", path.display()))
+/// What a store that climbs to [`shape`] in its owner's open records as its
+/// tables, at `version` of the ladder.
+pub fn tables_at(version: u32) -> Option<String> {
+    Tables::ours().at(version)
 }
 
 /// A source's render output store, open for writing.
@@ -761,18 +825,8 @@ impl IndexedMarkdownStore {
         std::fs::create_dir_all(rendered_root)
             .with_context(|| format!("mkdir -p {}", rendered_root.display()))?;
         let path = path_for(rendered_root);
-        let indexes: Vec<&str> = lookup_indexes().collect();
-        let pool = blocking(async {
-            delete_if_in_another_shape(&path).await?;
-            datalib_etl::doltlite_raw::open_derived_indexed(
-                &path,
-                &store_ddl(),
-                &indexes,
-                datalib_etl::doltlite_raw::StoreKind::Render,
-            )
-            .await
-        })
-        .with_context(|| format!("open indexed markdown store {}", path.display()))?;
+        let pool = blocking(Tables::ours().open(&path))
+            .with_context(|| format!("open indexed markdown store {}", path.display()))?;
         let step_id = datalib_store_meta::step_of(&path)
             .with_context(|| format!("{} is in no step's tree", path.display()))?;
         let store = Self {
@@ -785,6 +839,7 @@ impl IndexedMarkdownStore {
             finder: Some(Finder { step_id, provider }),
         };
         store.hold_more_in_memory()?;
+        store.key_documents_of_an_earlier_build()?;
         store.name_edge_kinds()?;
         Ok(store)
     }
@@ -2575,8 +2630,8 @@ mod tests {
     }
 
     /// Part of an earlier build's store must not stay: its pieces would be
-    /// drawn in documents whose nodes were made again. A rung of the ladder
-    /// earlier builds kept is another shape too.
+    /// drawn in documents whose nodes were made again. A rung of a ladder
+    /// since emptied is another shape too.
     #[test]
     fn a_store_in_another_shape_is_made_again_empty() {
         for written in [("schema_hash", "older"), ("schema_version", "12")] {
@@ -2599,6 +2654,91 @@ mod tests {
             store(td.path()).close();
             assert_eq!(held(td.path()), 0, "{written:?}");
         }
+    }
+
+    /// The tables as a later build might have them, one rung up from ours.
+    fn one_rung_up() -> Tables {
+        let ours = store_ddl();
+        let folds = datalib_schema::folds::DDL[0].1;
+        let renamed: &'static str = folds.replace("summary TEXT", "gist TEXT").leak();
+        assert_ne!(renamed, folds);
+        let ddl = ours.into_iter();
+        Tables {
+            ddl: ddl.map(|t| if t == folds { renamed } else { t }).collect(),
+            ladder: vec![Rung {
+                from: shape().tables.leak(),
+                climb: datalib_store_meta::Migration {
+                    version: 1,
+                    name: "a fold's summary is its gist",
+                    apply: |conn| {
+                        Box::pin(async move {
+                            test_sql!("ALTER TABLE folds RENAME COLUMN summary TO gist")
+                                .query()
+                                .execute(conn)
+                                .await?;
+                            Ok(())
+                        })
+                    },
+                },
+            }]
+            .leak(),
+        }
+    }
+
+    /// A small change to a table must not cost rendering every source again:
+    /// the store climbs with what it holds, and the step's params, which
+    /// have it render again when they change, stay as they were.
+    #[test]
+    fn a_store_a_rung_starts_from_climbs_and_keeps_its_rows() {
+        let next = one_rung_up();
+        assert_eq!(next.at(0), Some(schema_hash()));
+        for (written, kept) in [(None, 1), (Some(("schema_hash", "older")), 0)] {
+            let td = tempfile::tempdir().unwrap();
+            let s = store(td.path());
+            s.put_document(&doc("md-1", "")).unwrap();
+            let fold = test_sql!(
+                "INSERT INTO folds (document_uuid, order_key, summary) VALUES ('md-1', 'a', 'Engage')"
+            );
+            blocking(fold.query().execute(&s.pool)).unwrap();
+            s.commit("rendered").unwrap();
+            s.close();
+            if let Some(written) = written {
+                record(td.path(), &[written]);
+            }
+            let path = path_for(td.path());
+            blocking(async {
+                let pool = next.open(&path).await.unwrap();
+                let gists: Vec<String> = test_sql!("SELECT gist FROM folds")
+                    .query_scalar()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
+                assert_eq!(gists, vec!["Engage"; kept], "{written:?}");
+                let documents: Vec<String> =
+                    test_sql!("SELECT uuid FROM datalib_nodes WHERE is_document = 1")
+                        .query_scalar()
+                        .fetch_all(&pool)
+                        .await
+                        .unwrap();
+                assert_eq!(documents, vec!["md-1"; kept], "{written:?}");
+                let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
+                assert_eq!(meta.shape(), next.shape());
+                pool.close().await;
+            });
+        }
+    }
+
+    /// Changing a table renders every source of every library again, unless
+    /// a rung leads there from the tables spelled here.
+    #[test]
+    fn a_change_to_the_tables_is_a_rung_or_a_decision_to_render_again() {
+        assert_eq!(
+            shape().tables,
+            "f20224027e749116f5d9a1a46ce4a0d8a4aab7ed04732edee39e6484d6ffe754",
+            "the render store's tables changed. Add a rung to `LADDER` whose `from` is the \
+             hash this test had, or, if every source must be rendered again, empty `LADDER`. \
+             Then put the new hash here."
+        );
     }
 
     #[test]

@@ -627,8 +627,13 @@ generated — not on its column names.
   has nothing to lose, so the next open rebuilds it to the new shape and
   the sync refills it. Derived stores (`open_derived`:
   render, index, CAS) always rebuild, since every row is a function of
-  another store. A render store in another shape is deleted whole
-  (`IndexedMarkdownStore::open`), and the next render makes it again.
+  another store. A render store also keeps a ladder
+  (`indexed_markdown::LADDER`), since rendering a big source again is
+  slow. Each of its rungs names the tables it starts from, by the
+  `schema_hash` a store records, and a store in any other shape is deleted
+  whole and rendered again. Give a small change a rung. When a change has
+  every source rendered again anyway, empty the ladder instead of adding
+  to it, so it never grows long.
 
 ### The migration ladder
 

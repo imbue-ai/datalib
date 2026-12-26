@@ -377,7 +377,12 @@ fn prepare_embedding_map(
 struct Derived {
     path: PathBuf,
     want: datalib_store_meta::Shape,
+    tables_at: TablesAt,
 }
+
+/// What a store at a rung of its ladder records as its tables, where the
+/// rungs above lead to this build's; `None` where they do not.
+type TablesAt = fn(u32) -> Option<String>;
 
 fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived> {
     use datalib_etl::doltlite_raw::StoreKind;
@@ -405,7 +410,15 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
             return None
         }
     };
-    Some(Derived { path, want })
+    let tables_at: TablesAt = match env.function {
+        Function::RenderMarkdown => indexed_markdown::tables_at,
+        _ => |_| None,
+    };
+    Some(Derived {
+        path,
+        want,
+        tables_at,
+    })
 }
 
 /// Open `store` as its owner and close it: the open makes whatever of
@@ -802,8 +815,8 @@ enum Standing {
     /// Its tables are this build's and its indexes are not: its owner's
     /// open makes them, which costs creating them rather than a rebuild.
     IndexesOnly,
-    /// Its tables are this build's and it is on a lower rung of the shared
-    /// ladder: its owner's open climbs the rest, in place.
+    /// It is on a lower rung of its own ladder or of the shared one: its
+    /// owner's open climbs the rest, in place.
     Climbs,
     /// Its tables are another shape, or it records none: its step
     /// rebuilds it.
@@ -813,18 +826,28 @@ enum Standing {
 fn standing(
     have: Option<&datalib_store_meta::Shape>,
     want: &datalib_store_meta::Shape,
+    tables_at: TablesAt,
 ) -> Standing {
     match have {
         Some(have) if have == want => Standing::Current,
         Some(have) if have.differs_only_in_indexes(want) => Standing::IndexesOnly,
-        Some(have) if climbs_to(have, want) => Standing::Climbs,
+        Some(have) if climbs_to(have, want, tables_at) => Standing::Climbs,
         _ => Standing::Other,
     }
 }
 
-fn climbs_to(have: &datalib_store_meta::Shape, want: &datalib_store_meta::Shape) -> bool {
+fn climbs_to(
+    have: &datalib_store_meta::Shape,
+    want: &datalib_store_meta::Shape,
+    tables_at: TablesAt,
+) -> bool {
     let (from, to) = (have.versions, want.versions);
-    from.schema == to.schema && from.shared <= to.shared && have.tables == want.tables
+    let climbs_from = if from.schema == to.schema {
+        Some(want.tables.clone())
+    } else {
+        tables_at(from.schema)
+    };
+    from.shared <= to.shared && climbs_from.as_ref() == Some(&have.tables)
 }
 
 /// How `store` stands against `want`, reporting `needs_rerun` when only
@@ -838,7 +861,7 @@ async fn bring_to_shape(env: &StepEnv, emitter: &Emitter, derived: &Derived) -> 
     }
     let meta = meta_of(store).await?;
     let have = meta.map(|m| m.shape());
-    let standing = standing(have.as_ref(), &derived.want);
+    let standing = standing(have.as_ref(), &derived.want, derived.tables_at);
     match standing {
         Standing::Other => {
             tracing::info!(step = %env.step, "prepare: the store is in another shape; it needs a rerun");
@@ -1871,29 +1894,63 @@ mod tests {
             f(&mut s);
             s
         };
-        assert_eq!(standing(Some(&want), &want), Standing::Current);
+        assert_eq!(standing(Some(&want), &want, |_| None), Standing::Current);
         assert_eq!(
-            standing(Some(&with(&|s| s.indexes = None)), &want),
+            standing(Some(&with(&|s| s.indexes = None)), &want, |_| None),
             Standing::IndexesOnly
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.tables = "older".into())), &want),
+            standing(Some(&with(&|s| s.tables = "older".into())), &want, |_| None),
             Standing::Other
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.versions.shared = 0)), &want),
+            standing(Some(&with(&|s| s.versions.shared = 0)), &want, |_| None),
             Standing::Climbs
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.versions.shared = 9)), &want),
+            standing(Some(&with(&|s| s.versions.shared = 9)), &want, |_| None),
             Standing::Other
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.versions.schema = 12)), &want),
+            standing(Some(&with(&|s| s.versions.schema = 12)), &want, |_| None),
             Standing::Other,
             "a render store of a build that kept a ladder"
         );
-        assert_eq!(standing(None, &want), Standing::Other);
+        assert_eq!(standing(None, &want, |_| None), Standing::Other);
+    }
+
+    /// A store one rung down climbs in place only when it holds the very
+    /// tables that rung starts from; any other is rendered again.
+    #[test]
+    fn a_store_on_a_lower_rung_of_its_own_ladder_climbs() {
+        fn at(rung: u32) -> datalib_store_meta::Shape {
+            datalib_store_meta::Shape {
+                tables: format!("t{rung}"),
+                indexes: Some("i".into()),
+                versions: Versions {
+                    schema: rung,
+                    shared: 1,
+                },
+            }
+        }
+        let tables_at: TablesAt = |rung| (rung <= 2).then(|| format!("t{rung}"));
+        let want = at(2);
+        for (have, wanted) in [
+            (at(0), Standing::Climbs),
+            (at(1), Standing::Climbs),
+            (at(2), Standing::Current),
+            (at(3), Standing::Other),
+            (
+                datalib_store_meta::Shape {
+                    tables: "older".into(),
+                    ..at(1)
+                },
+                Standing::Other,
+            ),
+        ] {
+            assert_eq!(standing(Some(&have), &want, tables_at), wanted, "{have:?}");
+        }
+        assert_eq!(standing(Some(&at(1)), &want, |_| None), Standing::Other);
     }
 
     /// The same for the grid index, whose store sits at its own fixed path.
