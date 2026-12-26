@@ -618,6 +618,15 @@ fn is_fold(block: &Block) -> bool {
     matches!(block, Block::Element { tag, .. } if tag == FOLD)
 }
 
+/// `blocks` with what each fold holds in place of the fold.
+pub fn unfolded(blocks: &[Block]) -> Vec<Block> {
+    let each = blocks.iter().flat_map(|block| match block {
+        Block::Element { tag, blocks, .. } if tag == FOLD => &blocks[1..],
+        block => std::slice::from_ref(block),
+    });
+    each.cloned().collect()
+}
+
 /// The words of `blocks` for their row's preview: not what is folded
 /// away, unless they say nothing else.
 pub fn row_words(blocks: &[Block]) -> String {

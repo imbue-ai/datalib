@@ -12,6 +12,7 @@ use datalib_etl_chat_common::types::{
 use datalib_etl_organize::Row;
 use datalib_etl_render::blocks::{self, typed, Block, Inline};
 use datalib_etl_render::order_key::OrderKey;
+use datalib_etl_render::title::first_line_name;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
@@ -22,7 +23,7 @@ use crate::{ids, kinds};
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 18;
+pub const RENDER_VERSION: u32 = 19;
 
 /// Of the source's own nodes; a room's name its network too.
 pub const SOURCE_LABEL: &str = "Beeper";
@@ -64,26 +65,36 @@ pub fn order(event: &Row) -> Result<OrderKey> {
         .number(on_the_server))
 }
 
-/// A message, `said` being its `message`. `answers` is the node of the one
-/// it answers, where the room has it.
+/// The message a reply answers, where its room has it.
+pub struct Answered {
+    pub uuid: String,
+    pub by: Who,
+    pub text: String,
+}
+
+/// What was typed in `event`, `said` being its `message`.
+pub fn typed_in(event: &Row, said: &Value) -> String {
+    let own = event.get("text_content").map(String::from);
+    own.or_else(|| str_at(said, "/text")).unwrap_or_default()
+}
+
+/// A message, `said` being its `message`.
 pub fn item(
     source_id: &str,
     network: Network,
     event: &Row,
     said: &Value,
     from: Who,
-    answers: Option<String>,
+    answered: Option<Answered>,
 ) -> Result<NormalizedChatItem> {
     let at = sent_at(event)?;
     let id = ids::event(source_id, event.key(), at);
     let mut item = NormalizedChatItem::new(id, Some(at));
     (item.author_handle, item.author_display, item.author_kind) = from.signed();
-    let own = event.get("text_content").map(String::from);
-    let text = own.or_else(|| str_at(said, "/text"));
-    let text = text.unwrap_or_default();
+    let text = typed_in(event, said);
     let kind = event.get("type").context("no type")?;
     item.kind_label = Some(kinds::message(network, kind));
-    item.reply_to = answers;
+    item.reply_to = answered.as_ref().map(|a| a.uuid.clone());
     let (attachments, problems) = attachments(kind, said);
     item.problems = problems;
     if kind == "HIDDEN" {
@@ -100,19 +111,27 @@ pub fn item(
     if !attachments.is_empty() {
         item.kind = ItemKind::Attachment;
     }
-    item.text = body(event.get("inReplyToID"), &text);
+    let quote = event.get("inReplyToID").map(|id| reply_line(id, answered));
+    item.text = quote.into_iter().chain(typed(&text)).collect();
     item.attachments = attachments;
     Ok(item)
 }
 
-/// What was typed, under a line naming the message it answers by the id
-/// upstream gave it; the reply edge is what links the two.
-fn body(answers: Option<&str>, text: &str) -> Vec<Block> {
-    let answers = answers.map(|id| {
-        let of = Inline::Code(id.to_string());
-        Block::Quote(vec![Block::Para(vec![blocks::text("↪ in reply to "), of])])
-    });
-    answers.into_iter().chain(typed(text)).collect()
+/// The line above a reply: who wrote the message `id` that it answers and
+/// how that starts, or the id alone where the room doesn't have it.
+fn reply_line(id: &str, answered: Option<Answered>) -> Block {
+    let line = match answered {
+        Some(Answered { by, text, .. }) => {
+            let start = first_line_name(&text).unwrap_or_default();
+            let start = blocks::text(format!(" {start}"));
+            vec![blocks::text("↪ "), by.drawn(), start]
+        }
+        None => vec![
+            blocks::text("↪ in reply to a message not in this mirror, "),
+            Inline::Code(id.to_string()),
+        ],
+    };
+    Block::Quote(vec![Block::Para(line)])
 }
 
 /// What a message of type `kind` lists as attached. One this cannot place
@@ -276,13 +295,20 @@ mod tests {
     }
 
     #[test]
-    fn a_message_in_markup_renders_escaped_under_its_reply_line() {
-        let drawn = |said: Vec<Block>| blocks::draw(&said);
+    fn a_reply_quotes_what_it_answers_escaped_or_names_what_is_not_held() {
+        let line = |answered| blocks::draw(&[reply_line("$evt`1", answered)]);
+        let held = Answered {
+            uuid: "held".into(),
+            by: Who::Named("Data".into()),
+            text: "<script>x</script> & co\nMore.".into(),
+        };
         assert_eq!(
-            drawn(body(Some("$evt`1"), "<script>x</script> & co")),
-            "> ↪ in reply to `` $evt`1 ``\n\n&lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
+            line(Some(held)),
+            "> ↪ Data &lt;script&gt;x&lt;/script&gt; &amp; co\n\n"
         );
-        assert_eq!(drawn(body(None, "# Engage")), "\\# Engage\n\n");
-        assert_eq!(body(None, ""), Vec::new());
+        assert_eq!(
+            line(None),
+            "> ↪ in reply to a message not in this mirror, `` $evt`1 ``\n\n"
+        );
     }
 }

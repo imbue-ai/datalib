@@ -253,8 +253,8 @@ email's `From`, the name a webhook posted under. A Discord message has only
 its writer's id, so its `author` is null and the name is on the person's
 card, which a rename changes and no message. The grid reads it there, for
 showing, sorting and grouping alike (`read` on the column in
-`datalib_nodes.rs`): the row's own source's card first, then any other. Slack's
-and most other chats' rows still hold a name their render looked up.
+`datalib_nodes.rs`): the row's own source's card first, then any other. Slack
+and most other chats are the same.
 
 ### `email` and `phone`
 

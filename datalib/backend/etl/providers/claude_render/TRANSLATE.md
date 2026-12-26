@@ -53,7 +53,7 @@ follows from it):
 
 | block | `kind` | aside | body |
 |---|---|---|---|
-| `thinking` | `LLM Thinking` | no | a `<details>` "Thinking" with the thought quoted |
+| `thinking` | `LLM Thinking` | yes | a `<details>` "Thinking" with the thought quoted; one with no words (claude.ai holds some back) is left out |
 | `tool_use` | `Tool Call` | yes | the tool's name, and its `input`: readable for `artifacts` (its title, then the code fenced in its language, or an update's old and new text), `create_file` (the path, then the file fenced) and `bash_tool` (the command fenced as bash); JSON with sorted keys for any other tool, or one missing what that needs |
 | `tool_result` | `Tool Result` | yes | the tool's name, `(error)` when `is_error`, and its content: a `knowledge` item (a page a search or fetch returned) as a link with its site name unless it carries text of its own, text in a fence, anything else as JSON |
 

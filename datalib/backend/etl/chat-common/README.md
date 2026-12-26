@@ -113,7 +113,7 @@ document's row leaves it out. ChatGPT and Claude use it.
 ## Asides: runs of tool steps fold into one `<details>`
 
 An item with `is_aside` set is machinery rather than conversation — an
-assistant's tool call or its result. The renderer wraps each *run* of
+assistant's tool call or its result, or what it thought in between. The renderer wraps each *run* of
 adjacent asides in one `<details class="tool-group">`, collapsed by
 default, so a turn with five tool steps costs the reader one line.
 

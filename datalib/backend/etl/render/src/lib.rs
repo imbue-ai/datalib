@@ -42,4 +42,4 @@ pub mod words;
 /// `front_matter`) or what `names` cleans — so every source renders again.
 /// It is in every source's render params; a provider's own change bumps its
 /// own version.
-pub const SHARED_RULES_VERSION: u32 = 3;
+pub const SHARED_RULES_VERSION: u32 = 4;

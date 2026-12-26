@@ -121,17 +121,17 @@ The `api` table's options:
 
 ### Reading the copy
 
-The render writes one overview page (weigh-ins with a chart, one
-section per device, store counts), one page per family of daily metrics
+The render writes one "Weight and devices" page (weigh-ins with a chart,
+one section per device), one page per family of daily metrics
 that has any value (sleep; heart rate and HRV; stress and Body Battery;
 steps and activity; respiration and SpO₂; training and fitness), one
 daily log with a section per day, one page per activity, and one page
-of records. Grid `kind` values: `Garmin Weight` (the overview),
+of records. Grid `kind` values: `Garmin Weight` (the overview, "Weight and devices"),
 `Garmin Device`, `Garmin Metrics`, `Garmin Daily Log`, `Garmin Day`,
 `Garmin Activity` (its type on its text's second line), `Garmin Records`,
 `Garmin Record`, `Garmin Badge`, `Garmin Gear`, `Garmin Workout`,
-`Garmin Goal`. The overview holds a `Part` "Devices", holding the devices, and a
-`Part` "Store"; the records page a `Part` per kind of entry, holding
+`Garmin Goal`. The overview holds a `Part` "Devices", holding the devices
+where there are any; the records page a `Part` per kind of entry, holding
 its entries.
 
 The `render_time_series` step also writes the numbers as time series,

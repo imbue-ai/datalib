@@ -62,9 +62,10 @@ A document is one room's events, under the room's own uuid. A reaction
 is drawn under the message it targets; one whose target is not in the
 store at all is an orphan reaction. The orphan reactions to one target
 are drawn at the end of the room, and sit under a `Part` named "A
-message not in this mirror" that stands for the target. A reply (`inReplyToID`) is drawn as
-a quoted "in reply to" line naming the upstream id it points at, and is
-a reply edge to that message when the store holds it. A `HIDDEN` event
+message not in this mirror" that stands for the target. A reply (`inReplyToID`)
+quotes who wrote the message it answers and its first line, and is a reply
+edge to it, when the store holds it in the same room; else its line names the
+upstream id it points at. A `HIDDEN` event
 gets a one-line system note, so a room made only of those is a document
 too.
 

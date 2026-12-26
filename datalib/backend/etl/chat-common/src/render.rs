@@ -43,7 +43,7 @@ pub const ENTITY_KIND_CONVERSATION: &str = "conversation";
 /// people or its terms. It is among every chat source's params
 /// ([`layout_params`]), so a bump builds every message again, where without
 /// it each provider's own version would have to be bumped by hand.
-pub const LAYOUT_VERSION: u32 = 36;
+pub const LAYOUT_VERSION: u32 = 37;
 
 /// What every chat source says in `Source::params`, beside its own knobs.
 pub fn layout_params() -> serde_json::Value {
@@ -851,20 +851,21 @@ fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
-/// What a message says, as search reads it: its text, and the name of a
-/// place it shares.
+/// What a message says, for its row: its text, and the place it shares.
 fn message_body(item: &NormalizedChatItem) -> String {
-    let said = said_text(item);
-    let place = item.place.as_ref().and_then(|p| p.name.as_deref());
-    match place.map(str::trim).filter(|n| !n.is_empty()) {
-        Some(name) if said.is_empty() => name.to_string(),
-        Some(name) => format!("{said}\n{name}"),
-        None => said,
-    }
+    let place = item.place.as_ref().map(place_line);
+    let place = place.map(|line| blocks::words(&[line]).text);
+    let said = [Some(said_text(item)), place].into_iter().flatten();
+    let said: Vec<String> = said.filter(|s| !s.is_empty()).collect();
+    said.join("\n")
 }
 
 fn said_text(item: &NormalizedChatItem) -> String {
-    let said = blocks::row_words(&item.text);
+    let said = match item.kind_label {
+        // Its kind says already that it is a thought.
+        Some(crate::kinds::LLM_THINKING) => blocks::words(&blocks::unfolded(&item.text)).text,
+        _ => blocks::row_words(&item.text),
+    };
     match item.kind {
         ItemKind::Attachment if said.is_empty() => attachment_search_text(item),
         ItemKind::System => item.system_note.clone().unwrap_or(said),
@@ -1887,6 +1888,7 @@ mod tests {
         let mut thinking = chat.items[0].clone();
         thinking.message_uuid = "thinking-1".into();
         thinking.is_aside = true;
+        thinking.kind_label = Some(crate::kinds::LLM_THINKING);
         thinking.reactions.clear();
         thinking.text = vec![blocks::fold(
             vec![blocks::text("Thinking")],
@@ -1898,12 +1900,35 @@ mod tests {
             let row = rows.iter().find(|r| r.is_document == document).unwrap();
             row.preview.clone()
         };
-        assert_eq!(preview(false), "Thinking Earl Grey?");
+        assert_eq!(preview(false), "Earl Grey?");
         assert!(
             preview(true).starts_with("Make it so."),
             "{}",
             preview(true)
         );
+    }
+
+    /// A place no one named was a node that said nothing.
+    #[test]
+    fn a_shared_place_is_what_its_message_says() {
+        let says = |name: Option<&str>, live| {
+            let mut chat = mk_chat();
+            chat.items[0].text.clear();
+            let (name, lat, lon) = (name.map(String::from), 37.8, -122.47);
+            let place = SharedPlace {
+                name,
+                lat,
+                lon,
+                live,
+            };
+            chat.items[0].place = Some(place);
+            let rows = rows_of(&test_profile(), &chat);
+            let uuid = &chat.items[0].message_uuid;
+            let row = rows.into_iter().find(|r| r.uuid == *uuid);
+            row.unwrap().preview
+        };
+        assert_eq!(says(None, true), "Live location: 37.8, -122.47");
+        assert_eq!(says(Some("Ten Forward"), false), "Location: Ten Forward");
     }
 
     /// One `<details>` per *run*, not per aside — the whole point is

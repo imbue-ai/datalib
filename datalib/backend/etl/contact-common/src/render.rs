@@ -309,7 +309,6 @@ pub fn chip_handle(email: Option<&str>, phone: Option<&str>) -> Option<Handle> {
 fn summary(contact: &NormalizedContact) -> String {
     let email = first_value(contact, Medium::Email);
     let phone = first_value(contact, Medium::Phone);
-    let head = head_handle(contact);
     let mut lines: Vec<String> = contact.note.iter().cloned().collect();
     lines.extend(contact.org.iter().cloned());
     lines.extend(contact.title.iter().cloned());
@@ -321,11 +320,13 @@ fn summary(contact: &NormalizedContact) -> String {
             .filter(|h| match h.medium {
                 Medium::Email => Some(h.value.as_str()) != email,
                 Medium::Phone => Some(h.value.as_str()) != phone,
-                Medium::Other => !is_the_chips_spelling(h, head.as_ref()),
+                // An id is for a program: `T1701/U_RIKER`.
+                Medium::Other => h.handle.is_none(),
             })
             .map(|h| h.value.clone()),
     );
-    lines.extend(contact.details.iter().map(|d| d.value.clone()));
+    let details = contact.details.iter();
+    lines.extend(details.map(|d| format!("{} {}", d.label, d.value)));
     lines.extend(contact.groups.iter().cloned());
     lines.join("\n")
 }
@@ -924,21 +925,22 @@ mod tests {
         );
     }
 
-    /// A contact known by a handle that is neither an address nor a
-    /// number — a Facebook friend, by name — is its chip; the handle's
-    /// spelling (`name/Will Riker`) is no part of its Contents.
+    /// A handle that is neither an address nor a number is an id, no part of
+    /// the Contents, whether or not the chip is drawn by it; and a detail
+    /// says what it is.
     #[test]
-    fn a_chip_handles_spelling_is_not_in_the_contents() {
+    fn the_contents_have_no_ids_and_say_what_a_detail_is() {
         let mut doc = mk_contact();
         doc.contact.names = vec!["Will Riker".into()];
         doc.contact.org = None;
         doc.contact.title = None;
-        doc.contact.handles = vec![ContactHandle::of(
-            Handle::facebook_name("Will Riker").unwrap(),
-        )];
+        doc.contact.handles = vec![
+            ContactHandle::of(Handle::facebook_name("Will Riker").unwrap()),
+            ContactHandle::of(Handle::discord("170100000000000002").unwrap()),
+        ];
         doc.contact.details = vec![Detail::new("Friends since", "2364-01-05")];
         let row = card(&mk_profile(), &doc, "facebook").unwrap().row;
-        assert_eq!(row.preview, "2364-01-05");
+        assert_eq!(row.preview, "Friends since 2364-01-05");
     }
 
     /// The chip is the first address, else the first number that makes a

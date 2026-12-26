@@ -31,7 +31,8 @@ Each document is a node at the top of the source, and every piece of it
 is one node's body. A family page and an activity page are one piece,
 the document's own. On the overview, the daily log and the records
 page, the document's own piece is the title and what comes before the
-first part. On the overview a `Part` "Devices" holds the devices; on
+first part. On the overview a `Part` "Devices" holds the devices, where
+there are any; on
 the records page a `Part` per kind of entry holds its entries; a day is
 a child of the daily log.
 

@@ -214,9 +214,10 @@ impl Beeper {
             None => None,
         };
         let answered = answered.filter(|a| a.get("roomID") == Some(room) && !is_reaction(a));
-        let answered = answered
-            .map(|a| anyhow::Ok(ids::event(&self.source_id, a.key(), render::sent_at(&a)?).uuid))
-            .transpose()?;
+        let answered = match answered {
+            Some(event) => Some(self.answered(&event, read).await?),
+            None => None,
+        };
         let from = who(&event, "senderContactID", read).await?;
         let source = &self.source_id;
         let mut item = render::item(source, place.network, &event, &said, from, answered)?;
@@ -231,6 +232,15 @@ impl Beeper {
         let chat = self.in_room(room, &place, &profile);
         let order = render::order(&event)?;
         Ok(Output::nodes(chat.message(item, order, &bundle)?))
+    }
+
+    async fn answered(&self, event: &Row, read: &Reader) -> anyhow::Result<render::Answered> {
+        let said = read.json(event, "message").unwrap_or_default();
+        Ok(render::Answered {
+            uuid: ids::event(&self.source_id, event.key(), render::sent_at(event)?).uuid,
+            by: who(event, "senderContactID", read).await?,
+            text: render::typed_in(event, &said),
+        })
     }
 
     /// The reactions on the message `on`, by when they were sent, and the
