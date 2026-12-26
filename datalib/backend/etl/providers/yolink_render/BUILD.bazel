@@ -10,6 +10,7 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     deps = [
+        "//datalib/backend/etl/providers/yolink:datalib_etl_yolink",
         "//datalib/backend/etl/providers/yolink_config:datalib_etl_yolink_config",
         "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/render:datalib_etl_render",

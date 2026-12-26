@@ -22,8 +22,8 @@ use datalib_schema::providers::Provider;
 
 use crate::kinds::{SENSOR_DEVICE, SENSOR_TIMESERIES};
 use crate::sensors::SERIES;
-use crate::series::Series;
-use crate::text::{human_gap, iso, median_gap, stamp, thousands};
+use crate::sums::Sum;
+use crate::text::{human_gap, iso, stamp, thousands};
 use crate::time_series::{time_series_chart, time_series_id};
 use crate::units::{series_label, spec_in, Axis, MetricSpec, Quantity};
 
@@ -190,18 +190,17 @@ impl PageProfile {
         })
     }
 
-    pub fn series_row(&self, source_id: &str, device: &Device, s: &Series) -> Result<Row> {
+    pub fn series_row(&self, source_id: &str, device: &Device, s: &Sum) -> Result<Row> {
         let label = series_label(&device.name, self.metric_spec(&s.metric)?);
         let id = time_series_id(self, source_id, &device.id, &s.metric);
-        let [first, last] = [s.ts_ms.first(), s.ts_ms.last()].map(|t| t.and_then(|t| iso(*t)));
         Ok(SERIES
             .row(composite_key(&[&device.id, &s.metric]))
             .set("metric", s.metric.clone())
             .set("label", label)
             .set("time_series_id", id)
-            .set("points", s.len().to_string())
-            .set("first_at", first)
-            .set("last_at", last))
+            .set("points", s.points.to_string())
+            .set("first_at", iso(s.span.0))
+            .set("last_at", iso(s.span.1)))
     }
 
     fn drawn(&self, row: &Row) -> Result<Drawn> {
@@ -283,9 +282,9 @@ impl PageProfile {
     }
 
     /// `device`'s node, with a table of what its readings come to.
-    pub fn device(&self, source_id: &str, device: &Device, series: &[Series]) -> Result<NodeParts> {
+    pub fn device(&self, source_id: &str, device: &Device, series: &[Sum]) -> Result<NodeParts> {
         let (page, devices) = self.places(source_id);
-        let latest = series.iter().filter_map(|s| s.ts_ms.last()).max().copied();
+        let latest = series.iter().map(|s| s.span.1).max();
         let mut facts = device.facts.clone();
         facts.push(match latest {
             Some(t) => vec![plain("latest "), stamp(t)],
@@ -298,7 +297,11 @@ impl PageProfile {
         let mut words = device.words.clone();
         for s in series {
             let unit = self.metric_spec(&s.metric)?.si_unit;
-            let _ = write!(words, "\n{} — {} {} ({unit})", s.metric, s.len(), self.noun);
+            let _ = write!(
+                words,
+                "\n{} — {} {} ({unit})",
+                s.metric, s.points, self.noun
+            );
         }
         if !series.is_empty() {
             says.push(self.metric_table(series)?);
@@ -313,7 +316,7 @@ impl PageProfile {
         self.on_page(node, words, (latest, None), says, order)
     }
 
-    fn metric_table(&self, series: &[Series]) -> Result<Block> {
+    fn metric_table(&self, series: &[Sum]) -> Result<Block> {
         let word = capitalize(self.metric_word);
         let header = [
             word.as_str(),
@@ -331,20 +334,14 @@ impl PageProfile {
         let p = self.decimals;
         for s in series {
             let spec = self.metric_spec(&s.metric)?;
-            let vals: Vec<f64> = s.values.iter().map(|v| (spec.to_si)(*v)).collect();
-            let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
-            let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-            let last = vals.last().copied().unwrap_or(f64::NAN);
-            let gap = median_gap(&s.ts_ms).map_or_else(|| "—".to_string(), human_gap);
+            let gap = s.median_gap().map_or_else(|| "—".to_string(), human_gap);
             let mut row = vec![
                 vec![Inline::Code(s.metric.clone())],
                 vec![plain(spec.si_unit)],
-                vec![plain(thousands(s.len() as i64))],
+                vec![plain(thousands(s.points))],
             ];
-            row.extend([min, max, mean, last].map(|v| vec![plain(format!("{v:.p$}"))]));
-            let ends = [s.ts_ms.first(), s.ts_ms.last()];
-            row.extend(ends.map(|t| t.copied().map(stamp).into_iter().collect()));
+            row.extend([s.min, s.max, s.mean(), s.last].map(|v| vec![plain(format!("{v:.p$}"))]));
+            row.extend([s.span.0, s.span.1].map(|t| vec![stamp(t)]));
             row.push(vec![plain(gap)]);
             rows.push(row);
         }

@@ -8,6 +8,7 @@ pub mod kinds;
 pub mod page;
 pub mod sensors;
 pub mod series;
+pub mod sums;
 pub mod text;
 pub mod time_series;
 pub mod units;

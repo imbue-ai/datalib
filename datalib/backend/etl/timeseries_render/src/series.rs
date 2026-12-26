@@ -38,6 +38,12 @@ impl Series {
         (self.ts_ms, self.values) = points.into_iter().unzip();
     }
 
+    /// Only the points at a time that `wanted` says yes to.
+    pub fn keep(&mut self, wanted: impl Fn(i64) -> bool) {
+        let points = self.ts_ms.iter().copied().zip(self.values.iter().copied());
+        (self.ts_ms, self.values) = points.filter(|(t, _)| wanted(*t)).unzip();
+    }
+
     pub fn len(&self) -> usize {
         self.ts_ms.len()
     }

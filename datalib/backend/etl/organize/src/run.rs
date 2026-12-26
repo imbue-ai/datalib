@@ -1,6 +1,6 @@
 //! One run: owe what changed since the last, then build what is owed.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -8,22 +8,17 @@ use std::time::Instant;
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::blob_cas::BlobCas;
-use datalib_etl::doltlite_raw::{self, Reader as RawStore};
+use datalib_etl::doltlite_raw::Reader as RawStore;
 use datalib_etl_render::indexed_markdown::{IndexedMarkdownStore, ORGANIZE_PREFIX};
 use datalib_etl_render::node_parts::Checked;
 use datalib_sql::sql;
-use datalib_store_meta::step_of;
-use serde_json::Value;
 
+use crate::cursor::{self, Cursor, Shapes};
 use crate::emitted::{self, NODE};
 use crate::reader::{Answers, Taken, SUM};
 use crate::store::{self, Watch};
 use crate::table::Lacks;
 use crate::{Function, Source, Table, Units};
-
-/// Of each raw table, its columns, each with its place in the key. Not their
-/// types or their order, which a migrated table may declare otherwise.
-type Shapes = BTreeMap<String, BTreeMap<String, i64>>;
 
 /// The most units in the first batch of a function.
 const UNITS_AT_FIRST: usize = 64;
@@ -108,47 +103,6 @@ pub trait Observer: Send {
     fn batch(&mut self, batch: Batch) -> Result<bool>;
     /// Commit the store: its transaction has just ended.
     async fn seal(&mut self) -> Result<()>;
-}
-
-/// What the last run left: the raw store's commit and that commit's tree,
-/// the [`Run::stamp`] and the raw store it was of.
-type Cursor = (String, String, String, String);
-
-/// The commit and tree to diff from, or why everything is owed.
-fn go_on_from(
-    cursor: Option<Cursor>,
-    same_functions: bool,
-    raw_store: &str,
-    stamp: &str,
-) -> std::result::Result<(String, String), String> {
-    match cursor {
-        None => Err("there is no run to go on from".to_string()),
-        Some(_) if !same_functions => Err("the source's functions changed".to_string()),
-        Some((_, _, _, was)) if was != raw_store => Err(format!("it was made from {was}")),
-        Some((_, _, was, _)) if was != stamp => {
-            Err(format!("these changed: {}", what_differs(&was, stamp)))
-        }
-        Some((commit, tree, _, _)) => Ok((commit, tree)),
-    }
-}
-
-/// The names of the facts two stamps give differently, those of the
-/// settings among them; never a value, which may be private.
-fn what_differs(was: &str, is: &str) -> String {
-    let parse = |stamp: &str| serde_json::from_str::<Value>(stamp).unwrap_or_default();
-    let (was, is) = (parse(was), parse(is));
-    let differing = |was: &Value, is: &Value| -> Vec<String> {
-        let keys = [was, is].into_iter().filter_map(Value::as_object);
-        let keys: BTreeSet<&String> = keys.flat_map(|facts| facts.keys()).collect();
-        let keys = keys.into_iter().filter(|k| was.get(k) != is.get(k));
-        keys.cloned().collect()
-    };
-    let mut names = differing(&was, &is);
-    if let Some(at) = names.iter().position(|name| name == "params") {
-        let settings = |stamp: &Value| parse(stamp["params"].as_str().unwrap_or_default());
-        names.splice(at..=at, differing(&settings(&was), &settings(&is)));
-    }
-    names.join(", ")
 }
 
 /// The rules between functions that a type cannot hold.
@@ -240,7 +194,8 @@ impl Run<'_> {
     async fn batches(&self, observer: &mut dyn Observer, owing: Owing<'_>) -> Result<Report> {
         let mut report = Report::default();
         let started = Instant::now();
-        let (shapes, lacks) = self.raw_shapes().await?;
+        let (shapes, lacks) =
+            cursor::raw_shapes(self.raw, &self.source.raw(), &self.source.optional()).await?;
         let raw = self.source.raw().into_iter();
         let held: Vec<_> = raw.filter(|t| shapes.contains_key(t.name)).collect();
         match owing {
@@ -486,29 +441,13 @@ impl Run<'_> {
         report: &mut Report,
     ) -> Result<()> {
         let (source, raw) = (self.source, self.raw);
-        let to = raw.pin().commit().to_string();
-        let stamp = self.stamp(shapes);
-        let (step, file) = (step_of(self.raw_db), self.raw_db.file_name());
-        let raw_store = step.zip(file.and_then(|f| f.to_str()));
-        let raw_store = raw_store.map(|(step, file)| format!("{step}/{file}"));
-        let raw_store =
-            raw_store.with_context(|| format!("{} is in no step's tree", self.raw_db.display()))?;
         let mut guard = self.store.write_lock().acquire().await?;
         let conn = &mut **guard.conn();
         let same_functions = !store::write_functions(conn, source).await?;
-        let cursor: Option<Cursor> = sql!(
-            "etl.organize.read_cursor",
-            "SELECT raw_commit, raw_tree, stamp, raw_store FROM organize_raw_cursor"
-        )
-        .query_as()
-        .fetch_optional(&mut *conn)
-        .await?;
-        let from = match go_on_from(cursor, same_functions, &raw_store, &stamp) {
-            Ok((commit, tree)) => {
-                let found = doltlite_raw::resolve_commit(raw.pool(), &commit, Some(&tree)).await?;
-                found.ok_or_else(|| format!("the raw store no longer has the commit {commit}"))
-            }
-            Err(why) => Err(why),
+        let now = Cursor::at(raw, self.raw_db, source.version(), self.params, shapes)?;
+        let from = match now.goes_on_from(conn, raw).await? {
+            Ok(_) if !same_functions => Err("the source's functions changed".to_string()),
+            from => from,
         };
         match from {
             Err(why) => {
@@ -520,10 +459,10 @@ impl Run<'_> {
                 }
                 store::owe(conn, store::SWEEP, &[String::new()]).await?;
             }
-            Ok(from) if from != to => {
+            Ok(from) if from != now.commit => {
                 let mut watch = Watch::new(conn, source, held.to_vec()).await?;
                 for table in held {
-                    let range = (from.as_str(), to.as_str());
+                    let range = (from.as_str(), now.commit.as_str());
                     report.raw_changes +=
                         store::diff(raw.pool(), conn, &mut watch, table, lacks, range).await?;
                 }
@@ -534,81 +473,7 @@ impl Run<'_> {
             return Ok(());
         }
         report.moved = true;
-        sql!(
-            "etl.organize.write_cursor",
-            "INSERT OR REPLACE INTO organize_raw_cursor \
-         (id, raw_store, raw_commit, raw_tree, stamp) VALUES (1, ?, ?, ?, ?)"
-        )
-        .query()
-        .bind(raw_store)
-        .bind(&to)
-        .bind(doltlite_raw::tree_of(raw.pool(), &to).await?)
-        .bind(stamp)
-        .execute(conn)
-        .await?;
-        Ok(())
-    }
-
-    /// All that decides what the store holds besides the raw rows and the
-    /// functions `organize_functions` lists: the source's version, the
-    /// settings, and the raw tables' shapes, since a row diff across a
-    /// change to one is not to be relied on.
-    fn stamp(&self, shapes: &Shapes) -> String {
-        serde_json::json!({
-            "version": self.source.version(),
-            "params": self.params,
-            "raw": shapes,
-        })
-        .to_string()
-    }
-
-    /// The columns of each raw table the store has, and which tables and
-    /// columns it is without.
-    async fn raw_shapes(&self) -> Result<(Shapes, Lacks)> {
-        let raw = self.source.raw();
-        let names: Vec<&str> = raw.iter().map(|t| t.name).collect();
-        let found: Vec<(String, String, i64)> = sql!(
-            "etl.organize.list_raw_columns",
-            "SELECT t.value, c.name, c.pk FROM json_each(?) t, pragma_table_info(t.value) c"
-        )
-        .query_as()
-        .bind(serde_json::to_string(&names)?)
-        .fetch_all(self.raw.pool())
-        .await?;
-        let mut shapes = Shapes::new();
-        for (table, column, in_key) in found {
-            shapes.entry(table).or_default().insert(column, in_key);
-        }
-        let optional: Vec<&str> = self.source.optional().iter().map(|t| t.name).collect();
-        // One the download has never filled has none of them, and holds nothing.
-        let mut needed = raw.iter().filter(|t| !optional.contains(&t.name));
-        let never_filled = needed.all(|t| !shapes.contains_key(t.name));
-        let mut lacks = Lacks::default();
-        for Table {
-            name,
-            columns: used,
-            ..
-        } in raw
-        {
-            let Some(has) = shapes.get(*name) else {
-                if !optional.contains(name) && !never_filled {
-                    bail!("the raw store has no table {name}");
-                }
-                lacks.tables.insert(name);
-                continue;
-            };
-            for column in *used {
-                let mut from = column.raw().into_iter();
-                let Some(missing) = from.find(|c| !has.contains_key(*c)) else {
-                    continue;
-                };
-                if !column.optional {
-                    bail!("the raw store's {name} has no column {missing}");
-                }
-                lacks.columns.insert((name, column.name));
-            }
-        }
-        Ok((shapes, lacks))
+        now.write(conn, raw).await
     }
 
     /// Owe the units named by a row that differs between the commit `since`
@@ -638,28 +503,5 @@ impl Run<'_> {
                 store::diff(raw.pool(), conn, &mut watch, table, lacks, range).await?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_setting_that_changed_is_named_and_its_value_is_not() {
-        let stamp = |version: u32, params: &str| {
-            serde_json::json!({ "version": version, "params": params, "raw": {} }).to_string()
-        };
-        let was = stamp(1, r#"{"only_labels":["Holodeck"],"layout":3}"#);
-        let is = stamp(2, r#"{"only_labels":["Ten Forward"],"layout":3}"#);
-        let went_on = |stamp: &str| {
-            let left = ["c1", "t1", &was, "a/ingest/x"].map(String::from).into();
-            go_on_from(Some(left), true, "a/ingest/x", stamp)
-        };
-        assert_eq!(went_on(&was), Ok(("c1".to_string(), "t1".to_string())));
-        assert_eq!(
-            went_on(&is),
-            Err("these changed: only_labels, version".to_string())
-        );
     }
 }

@@ -77,8 +77,8 @@ pub async fn index(index: &SqlitePool, sources: &[Source<'_>]) -> Result<Summary
         store::remove_source(&mut tx, source_id).await?;
     }
     for (record, d) in &writes {
-        for &key in &d.remove {
-            store::remove_row(&mut tx, &record.source_id, key).await?;
+        for id in &d.remove {
+            store::remove_row(&mut tx, id).await?;
         }
         for row in &d.write {
             store::write_row(&mut tx, row).await?;
@@ -94,7 +94,7 @@ pub async fn index(index: &SqlitePool, sources: &[Source<'_>]) -> Result<Summary
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::apply;
+    use crate::tests::holding;
     use datalib_time_series_schema::{Points, TimeSeries};
 
     use datalib_sql::test_sql;
@@ -109,7 +109,7 @@ mod tests {
         )
         .await
         .unwrap();
-        apply(&pool, all, name).await.unwrap();
+        holding(&pool, all, name).await;
         pool
     }
 
@@ -154,20 +154,9 @@ mod tests {
         .await
         .unwrap();
         assert_eq!((first.written, first.removed), (3, 0));
-        let keys: Vec<(String, i64)> = store::rows(&ix)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|r| (r.source_id, r.ts_key))
-            .collect();
-        assert_eq!(
-            keys,
-            [
-                ("garmin".into(), 1),
-                ("yolink".into(), 1),
-                ("yolink".into(), 2)
-            ]
-        );
+        let rows = store::rows(&ix).await.unwrap();
+        let ids: Vec<&str> = rows.iter().map(|r| &*r.time_series_id).collect();
+        assert_eq!(ids, ["garmin/weight", "yolink/hall", "yolink/temp"]);
         let has_chunks: i64 =
             test_sql!("SELECT COUNT(*) FROM sqlite_master WHERE name = 'time_series_chunks'")
                 .query_scalar()
@@ -177,7 +166,7 @@ mod tests {
         assert_eq!(has_chunks, 0);
 
         let warmer = series("temp", "yolink", Points::floats([(1, 20.0), (2, 21.5)]));
-        apply(&yolink, &[warmer, hall], "yolink").await.unwrap();
+        holding(&yolink, &[warmer, hall], "yolink").await;
         let second = index(
             &ix,
             &[
