@@ -305,6 +305,10 @@ starts on the default branch — a file_inventory scan on a non-`main` branch
 would silently start writing to `main` after 30 minutes and report
 success.
 
+The grid index is not a doltlite store but plain SQLite, where each
+connection reads the same file, so the search applet opens several
+(`datalib_pin::open_plain_readers`, which refuses a doltlite store).
+
 sqlx also drops the connection when an `acquire` is cancelled while it
 pings the idle connection before handing it out, which happens whenever
 a request is dropped mid-read (the gateway hangs up on a search the

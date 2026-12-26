@@ -29,7 +29,7 @@ use crate::sort::{default_order, order_by, Sort, SortBy};
 use datalib_contact_schema::{ContactKind, NormalizedContact, Seen};
 use datalib_core::repo::RepoError;
 use datalib_handle::{Handle, HandleKind};
-use datalib_pin::open_reader_on_main;
+use datalib_pin::open_plain_readers;
 use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_schema::edges::EdgeRow;
@@ -63,7 +63,12 @@ pub struct DoltRepo {
     db_path: PathBuf,
 }
 
-/// The pool of one read-only connection and the grid index file it
+/// How many requests read the index at once. A page asks for a dozen things
+/// together, and while one slow grouping held the only connection the rest
+/// waited for it; more than this only fight over the same cores and disk.
+const READS_AT_ONCE: u32 = 4;
+
+/// The pool of read-only connections and the grid index file they
 /// opened, by inode. A file rebuilt — a reset, an index in a new shape —
 /// is a new file under the old name, and a connection reads the old one
 /// until it is noticed.
@@ -72,8 +77,8 @@ struct Reader {
     grid: u64,
 }
 
-/// One request's read of the index: a transaction on the read-only
-/// connection, so every query in it sees the same commit. Dropping it
+/// One request's read of the index: a transaction on a read-only
+/// connection of its own, so every query in it sees the same commit. Dropping it
 /// ends the transaction.
 struct At {
     tx: sqlx::Transaction<'static, sqlx::Sqlite>,
@@ -743,7 +748,8 @@ impl DoltRepo {
         self.begin(conn).await
     }
 
-    /// The reader's one connection; `None` while there is no index file.
+    /// A connection for one read, once one of [`READS_AT_ONCE`] is free;
+    /// `None` while there is no index file.
     async fn acquire(&self) -> Result<Option<sqlx::pool::PoolConnection<sqlx::Sqlite>>, RepoError> {
         let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
         use std::os::unix::fs::MetadataExt;
@@ -755,9 +761,11 @@ impl DoltRepo {
             stale.pool.close().await;
         }
         if slot.is_none() {
-            let pool = open_reader_on_main(&self.db_path)
+            let pool = open_plain_readers(&self.db_path, READS_AT_ONCE)
                 .await
-                .map_err(|e| internal("open the grid index read-only", e))?;
+                .map_err(|e| {
+                    RepoError::Internal(format!("open the grid index read-only: {e:#}"))
+                })?;
             *slot = Some(Reader { pool, grid });
         }
         let reader = slot.as_ref().expect("opened above");
@@ -2208,5 +2216,47 @@ impl IndexRepo for DoltRepo {
             );
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use datalib_sql::test_sql;
+
+    /// One slow search must not hold up the rest of the page: reads are
+    /// answered side by side, each of the index as it was when it began.
+    #[tokio::test]
+    async fn reads_run_side_by_side_each_of_its_own_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Arc::new(dir.path().to_path_buf());
+        let writer =
+            datalib_etl_render::grid_index::open_index(&datalib_core::layout::grid_index_db(&root))
+                .await
+                .unwrap();
+        let repo = DoltRepo::open(root).await.unwrap();
+
+        let mut held = Vec::new();
+        for n in 0..READS_AT_ONCE {
+            let read = tokio::time::timeout(std::time::Duration::from_secs(20), repo.pinned())
+                .await
+                .unwrap_or_else(|_| panic!("read {n} waited for the ones before it"))
+                .unwrap()
+                .expect("the index is made");
+            held.push(read);
+            test_sql!("UPDATE store_generation SET generation = generation + 1")
+                .query()
+                .execute(&writer)
+                .await
+                .unwrap();
+        }
+
+        let mut seen = BTreeSet::new();
+        for at in &mut held {
+            let now = datalib_pin::generation(&mut *at.tx).await.unwrap();
+            assert_eq!(now.as_ref(), Some(&at.commit), "a read's state moved");
+            seen.insert(at.commit.clone());
+        }
+        assert_eq!(seen.len(), held.len(), "each began after another write");
     }
 }
