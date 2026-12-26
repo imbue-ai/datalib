@@ -4,6 +4,7 @@
 //! fixture's account in the shape a real export has, read here as the
 //! `.zip` ChatGPT sends.
 
+use datalib_etl_test_support::write_json;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -42,11 +43,6 @@ fn export_fixture() -> PathBuf {
 
 fn read_json(p: &Path) -> Value {
     serde_json::from_slice(&fs::read(p).unwrap()).unwrap()
-}
-
-fn write_json(p: &Path, v: &Value) {
-    fs::create_dir_all(p.parent().unwrap()).unwrap();
-    fs::write(p, serde_json::to_vec_pretty(v).unwrap()).unwrap();
 }
 
 fn copy_dir(from: &Path, to: &Path) {

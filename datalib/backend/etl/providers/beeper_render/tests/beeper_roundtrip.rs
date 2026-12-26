@@ -3,7 +3,8 @@
 //! a run from nothing makes (`Followed`), and a cache read again commits
 //! only what changed.
 
-use std::path::{Path, PathBuf};
+use datalib_etl_test_support::copy_tree;
+use std::path::PathBuf;
 
 use anyhow::Result;
 use datalib_etl::doltlite_raw as dr;
@@ -125,24 +126,6 @@ impl Fixture {
         }
         pool.close().await;
         Ok(())
-    }
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("mkdir");
-    for entry in std::fs::read_dir(from).expect("read fixture dir") {
-        let entry = entry.expect("fixture entry");
-        let dest = to.join(entry.file_name());
-        if entry.file_type().expect("file type").is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).expect("copy fixture file");
-            // Runfiles are read-only, and the copy keeps their mode.
-            let mut perms = std::fs::metadata(&dest).expect("stat").permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            perms.set_readonly(false);
-            std::fs::set_permissions(&dest, perms).expect("chmod");
-        }
     }
 }
 

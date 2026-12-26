@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use datalib_etl_granola::ingest::schema_raw::full_ddl;
 use datalib_etl_granola_render::{ids, organize::Granola};
+use datalib_etl_organize_replay::in_order;
 use datalib_etl_organize_replay::World;
 use serde_json::json;
 
@@ -46,16 +47,6 @@ fn transcript(second_page: &str) -> String {
 
 fn page(world: &World<Granola>) -> String {
     world.page(&ids::meeting("tng", FARPOINT).uuid)
-}
-
-/// Each of `parts` is on the page, after the one before it.
-fn in_order(page: &str, parts: &[&str]) {
-    let mut rest = page;
-    for part in parts {
-        let at = rest.find(part);
-        let at = at.unwrap_or_else(|| panic!("no {part:?} left in:\n{page}"));
-        rest = &rest[at + part.len()..];
-    }
 }
 
 /// The transcript comes after the meeting did, is added to, and goes; the

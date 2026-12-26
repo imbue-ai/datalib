@@ -1,10 +1,9 @@
 //! End-to-end synth → playback → download round-trip for GitHub.
 
-use std::collections::HashMap;
+use datalib_etl_test_support::write_event;
 use std::fs;
 use std::time::Duration;
 
-use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_github::ingest::{
     db_path_for, fetch, FetchOptions, RawDb, ENTITY_ISSUE_COMMENT, ENTITY_PR, ENTITY_PR_REVIEW,
@@ -13,15 +12,10 @@ use datalib_etl_github::ingest::{
 use datalib_etl_github::synthesize::GithubSynth;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map};
 use tempfile::tempdir;
 
 use crate::support::payloads;
-
-fn write_event(api: &std::path::Path, entity: &str, key: Map<String, Value>, raw: Value) {
-    let rec = make_record(key, raw);
-    diff_and_save(api, entity, &[rec], &HashMap::new(), |r| r.to_string()).unwrap();
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_synth_playback_extract_roundtrip() {

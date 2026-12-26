@@ -2,6 +2,7 @@
 //! checked-in TNG export, commit, render every feed, and read back what
 //! landed — the tables, the CAS'd media, the documents.
 
+use datalib_etl_test_support::copy_tree;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -444,19 +445,6 @@ fn ingests_the_export_and_renders_every_feed() -> Result<()> {
 }
 
 // ── what a run could not read ──────────────────────────────────────
-
-fn copy_tree(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dest = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            fs::copy(entry.path(), &dest).unwrap();
-        }
-    }
-}
 
 const ALBUM_1: &str = "your_facebook_activity/posts/album/1.json";
 

@@ -1,6 +1,7 @@
 //! ChatGPT's own product metadata on a message is not a change to the
 //! conversation.
 
+use datalib_etl_test_support::write_json;
 use std::fs;
 use std::time::Duration;
 
@@ -13,11 +14,6 @@ use serde_json::{json, Value};
 use tempfile::tempdir;
 
 const CONV: &str = "c-enterprise";
-
-fn write_json(path: &std::path::Path, v: &Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec_pretty(v).unwrap()).unwrap();
-}
 
 /// One conversation as the detail endpoint answers it, its assistant
 /// message carrying the models the switcher refuses, as of `denied`.

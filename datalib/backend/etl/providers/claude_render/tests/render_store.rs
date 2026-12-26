@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use datalib_etl_claude::{ids, ingest::schema_raw::full_ddl};
 use datalib_etl_claude_render::organize::Claude;
+use datalib_etl_organize_replay::in_order;
 use datalib_etl_organize_replay::World;
 use serde_json::{json, Value};
 
@@ -65,16 +66,6 @@ fn doc(id: &str, name: &str, created_at: Option<&str>) -> String {
     let payload = json!({"file_name": name, "content": format!("What {name} says."),
                          "created_at": created_at});
     put("project_docs", id, ("project_uuid", STAFF), payload)
-}
-
-/// Each of `parts` is on the page, after the one before it.
-fn in_order(page: &str, parts: &[&str]) {
-    let mut rest = page;
-    for part in parts {
-        let at = rest.find(part);
-        let at = at.unwrap_or_else(|| panic!("no {part:?} left in:\n{page}"));
-        rest = &rest[at + part.len()..];
-    }
 }
 
 fn set<const N: usize>(tree: [&str; N]) -> BTreeSet<String> {

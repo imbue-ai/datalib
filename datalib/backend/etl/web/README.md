@@ -10,7 +10,8 @@ that do. Each module's header says what it is for. The main ones:
 - `owed.rs`, `coverage.rs`: what upstream listed less what the store
   holds, and which stretches of a range were looked at
   ([What is left to fetch](/docs/dev/data_architecture_ingestion.md#what-is-left-to-fetch-listed-minus-held)).
-  `interrupt.rs` is the test that a download cut off anywhere resumes.
+  `interrupt.rs` cuts a replayed download off, for
+  [the test that one cut off anywhere resumes](/datalib/backend/etl/test_support/src/interrupt.rs).
 - `dav/`, `google.rs`: what the CardDAV and CalDAV sources, and the
   Google ones, have in common.
 - `remote_media.rs`: the files a record loads from elsewhere

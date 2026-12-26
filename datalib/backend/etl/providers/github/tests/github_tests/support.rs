@@ -2,17 +2,16 @@
 //! request by request, one download into a store, and the store read
 //! back.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_forge_ingest_common::Bounds;
 use datalib_etl_github::ingest::{
     db_path_for, fetch, FetchOptions, FetchSummary, RawDb, ENTITY_PR, ENTITY_SELF,
 };
 use datalib_etl_github::synthesize::GithubSynth;
+use datalib_etl_test_support::write_event;
 use datalib_etl_web::http::{fixture_key, HttpRequest, HttpService};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
@@ -39,18 +38,26 @@ pub fn tape(dir: &Path, prs: &[u64]) -> PathBuf {
     fs::create_dir_all(&api).unwrap();
     let mut k = Map::new();
     k.insert("user_id".into(), json!(17010001));
-    let mut me = make_record(k, json!({"id": 17010001, "login": "jlpicard"}));
-    me["_recorded_at"] = json!(crate::tng_now().to_rfc3339_secs());
-    diff_and_save(&api, ENTITY_SELF, &[me], &HashMap::new(), |r| r.to_string()).unwrap();
+    k.insert(
+        "_recorded_at".into(),
+        json!(crate::tng_now().to_rfc3339_secs()),
+    );
+    write_event(
+        &api,
+        ENTITY_SELF,
+        k,
+        json!({"id": 17010001, "login": "jlpicard"}),
+    );
     for num in prs {
         let mut k = Map::new();
         k.insert("repo_full_name".into(), json!(REPO));
         k.insert("pr_number".into(), json!(num));
-        let pr = make_record(
+        write_event(
+            &api,
+            ENTITY_PR,
             k,
             json!({"id": 1_701_000 + num, "number": num, "title": "Safety protocols", "state": "open"}),
         );
-        diff_and_save(&api, ENTITY_PR, &[pr], &HashMap::new(), |r| r.to_string()).unwrap();
     }
     let pb = dir.join("playback");
     GithubSynth::new(&api).synthesize(&pb).unwrap();

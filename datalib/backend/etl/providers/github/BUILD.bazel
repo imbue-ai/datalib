@@ -50,6 +50,7 @@ rust_test(
     crate = ":datalib_etl_github",
     edition = "2021",
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
     ],
@@ -72,6 +73,7 @@ rust_test(
         "@datalib_crates//:async-trait",
     ],
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         "//datalib/backend/etl/forge-ingest-common:datalib_etl_forge_ingest_common",
         "//datalib/backend/etl/providers/github_config:datalib_etl_github_config",
         "//datalib/backend/etl/providers/github_render:datalib_etl_github_render",
@@ -89,7 +91,6 @@ rust_test(
         "@datalib_crates//:blake3",
         "@datalib_crates//:insta",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
     ],

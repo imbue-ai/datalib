@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use datalib_etl_notion::ingest::ids;
 use datalib_etl_notion::ingest::schema_raw::full_ddl;
 use datalib_etl_notion_render::organize::Notion;
+use datalib_etl_organize_replay::in_order;
 use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World};
 use serde_json::{json, Value};
 
@@ -96,16 +97,6 @@ fn thread_uuid() -> String {
 fn has(tree: &BTreeSet<String>, wanted: &[&str]) {
     for w in wanted {
         assert!(tree.contains(*w), "no {w:?} in {tree:#?}");
-    }
-}
-
-fn in_order(text: &str, wanted: &[&str]) {
-    let mut rest = text;
-    for w in wanted {
-        let at = rest
-            .find(w)
-            .unwrap_or_else(|| panic!("no {w:?} next in {text}"));
-        rest = &rest[at + w.len()..];
     }
 }
 
