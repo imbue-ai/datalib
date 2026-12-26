@@ -444,3 +444,13 @@ pub async fn costs_the_same_in_a_larger_store<S: Source>(
         grew.join("\n")
     );
 }
+
+/// `page` says each of `parts`, each after the one before it.
+pub fn in_order(page: &str, parts: &[&str]) {
+    let mut rest = page;
+    for part in parts {
+        let at = rest.find(part);
+        let at = at.unwrap_or_else(|| panic!("no {part:?} left in:\n{page}"));
+        rest = &rest[at + part.len()..];
+    }
+}

@@ -57,6 +57,7 @@ rust_test(
         "CODEX_FIXTURE_DIR": "datalib/backend/etl/providers/codex/tests/fixtures/codex_tng",
     },
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         "//datalib/backend/blob_store:datalib_blob_store",
         ":datalib_etl_codex",
         "//datalib/backend/etl/providers/codex_render:datalib_etl_codex_render",

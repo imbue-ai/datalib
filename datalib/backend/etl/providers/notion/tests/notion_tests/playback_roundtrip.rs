@@ -1,19 +1,13 @@
 //! Notion synth → playback → download round-trip.
 
-use std::collections::HashMap;
+use datalib_etl_test_support::write_event;
 
-use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl_notion::ingest::{fetch, FetchOptions, RawDb};
 use datalib_etl_notion::synthesize::NotionSynth;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 use serde_json::{json, Map, Value};
 use tempfile::tempdir;
-
-fn write_event(api: &std::path::Path, entity: &str, key: Map<String, Value>, raw: Value) {
-    let rec = make_record(key, raw);
-    diff_and_save(api, entity, &[rec], &HashMap::new(), |r| r.to_string()).unwrap();
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn notion_synth_playback_extract_roundtrip() {

@@ -3,8 +3,8 @@
 //! the start of, what it does when a chat or the token fails, and which
 //! environment variable it reads its token from.
 
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use datalib_etl_test_support::copy_tree;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -212,22 +212,6 @@ fn urlencode(s: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("mkdir");
-    for entry in std::fs::read_dir(from).expect("read fixture dir") {
-        let entry = entry.expect("fixture entry");
-        let dest = to.join(entry.file_name());
-        if entry.file_type().expect("file type").is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).expect("copy fixture file");
-            let mut perms = std::fs::metadata(&dest).expect("stat").permissions();
-            perms.set_mode(0o644);
-            std::fs::set_permissions(&dest, perms).expect("chmod");
-        }
-    }
 }
 
 /// Every chat is paged to its start and recorded, but Beeper's own space,

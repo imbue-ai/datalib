@@ -1,5 +1,6 @@
 //! End-to-end synth → playback → download round-trip.
 
+use datalib_etl_test_support::write_json;
 use std::collections::HashMap;
 use std::fs;
 use std::time::Duration;
@@ -13,11 +14,6 @@ use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 use serde_json::{json, Value};
 use tempfile::tempdir;
-
-fn write_json(path: &std::path::Path, v: &Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec_pretty(v).unwrap()).unwrap();
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn chatgpt_synth_playback_extract_roundtrip() {

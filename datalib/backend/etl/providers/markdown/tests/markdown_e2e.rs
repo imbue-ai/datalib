@@ -3,8 +3,9 @@
 //! symbolic link, what a second scan of an unchanged folder costs, and
 //! what an edit, a move and a delete make of its nodes.
 
+use datalib_etl_test_support::copy_tree;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use datalib_etl::doltlite_raw::{commit_run, head_commit};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
@@ -30,21 +31,6 @@ fn fixture_links() -> serde_json::Map<String, serde_json::Value> {
     let rel = std::env::var("MARKDOWN_FIXTURE_LINKS").expect("set by the build");
     let text = std::fs::read_to_string(&rel).unwrap();
     serde_json::from_str(&text).unwrap()
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dest = to.join(entry.file_name());
-        // Bazel's runfiles are symlinks; copying through them gives a tree
-        // the test can edit.
-        if std::fs::metadata(entry.path()).unwrap().is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).unwrap();
-        }
-    }
 }
 
 struct Harness {

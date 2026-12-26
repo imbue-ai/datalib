@@ -13,20 +13,11 @@ use datalib_etl_gitlab::ingest::schema_raw::{
     DISCUSSIONS_BY_MR_INDEX_DDL, LADDER, REMOTE_MEDIA,
 };
 use datalib_etl_gitlab::ingest::{db_path_for, RawDb};
+use datalib_etl_test_support::{old_bookkeeping_ddl, strings};
 use datalib_etl_web::owed;
 
 use crate::support::*;
-use datalib_sql::{test_sql, Sql};
-
-/// The sidecar as the build before `held_version` wrote it.
-fn old_bookkeeping_ddl(table: &str) -> String {
-    format!(
-        "CREATE TABLE IF NOT EXISTS {table}_bookkeeping (id TEXT PRIMARY KEY, \
-         fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, \
-         last_attempt_at_utc TEXT NULL, last_error TEXT NULL, \
-         volatile_payload TEXT NULL, tz_offset TEXT NULL)"
-    )
-}
+use datalib_sql::test_sql;
 
 /// An index the build before it was dropped made.
 const MERGE_REQUESTS_BY_PROJ_INDEX_DDL: &str =
@@ -34,10 +25,6 @@ const MERGE_REQUESTS_BY_PROJ_INDEX_DDL: &str =
 
 const T1: &str = "2369-04-10T00:00:00.000Z";
 const T2: &str = "2369-04-12T00:00:00.000Z";
-
-async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
-    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_from_before_the_listing_opens_holding_what_it_had() {

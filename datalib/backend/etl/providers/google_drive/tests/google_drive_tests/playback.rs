@@ -8,8 +8,8 @@ use datalib_etl_google_drive::ingest::{self, api, db_path_for, FetchSummary, Raw
 use datalib_etl_google_drive_config::{
     ExportFormat, Exports, FileKind, GoogleDriveApi, PerKindExports,
 };
+use datalib_etl_test_support::interrupt::dump_tables;
 use datalib_etl_web::http::LatchkeySettings;
-use datalib_etl_web::interrupt::dump_tables;
 use datalib_etl_web::playback;
 
 use crate::tape::{self, Edition, DECK, DOC, SHEET, VIEW_ONLY_DOC};

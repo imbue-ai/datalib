@@ -575,7 +575,7 @@ is also tested the other way round: cut the run off at every request,
 from an empty store and from one an earlier run wrote against a moved
 upstream, and require that running it again ends where an
 uninterrupted run does
-([`interrupt.rs`](/datalib/backend/etl/web/src/interrupt.rs); each
+([`interrupt.rs`](/datalib/backend/etl/test_support/src/interrupt.rs); each
 provider's `tests/*/interrupt.rs`). Nothing mechanical catches a claim
 written too early.
 

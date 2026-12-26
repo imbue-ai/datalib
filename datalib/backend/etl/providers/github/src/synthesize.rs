@@ -225,17 +225,11 @@ impl Synthesizer for GithubSynth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl::event_store::{diff_and_save, make_record};
+    use datalib_etl_test_support::write_event;
     use datalib_etl_web::http::{fixture_key, HttpResponse};
     use serde_json::Map;
-    use std::collections::HashMap;
     use std::fs;
     use tempfile::tempdir;
-
-    fn write_event(api: &Path, entity: &str, key: Map<String, Value>, raw: Value) {
-        let rec = make_record(key, raw);
-        diff_and_save(api, entity, &[rec], &HashMap::new(), |r| r.to_string()).unwrap();
-    }
 
     #[test]
     fn emits_user_search_and_per_pr_fixtures() {
@@ -246,12 +240,8 @@ mod tests {
         // self_identity, captured at a known moment
         let mut k = Map::new();
         k.insert("user_id".into(), json!(42));
-        let mut rec = make_record(k, json!({"id": 42, "login": "octocat"}));
-        rec["_recorded_at"] = json!("2369-04-15T00:00:00+00:00");
-        diff_and_save(&api, ENTITY_SELF, &[rec], &HashMap::new(), |r| {
-            r.to_string()
-        })
-        .unwrap();
+        k.insert("_recorded_at".into(), json!("2369-04-15T00:00:00+00:00"));
+        write_event(&api, ENTITY_SELF, k, json!({"id": 42, "login": "octocat"}));
 
         // one PR
         let repo = "octocat/hello";

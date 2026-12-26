@@ -2,6 +2,7 @@
 //! the layout `~/.claude/projects` has — then render it and read the
 //! documents back.
 
+use datalib_etl_test_support::copy_tree;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -384,19 +385,6 @@ async fn a_sync_reports_the_files_it_reads_and_counts_them_done() {
     );
     assert_eq!(*unchanged.done.lock().unwrap(), 0);
     db.close().await;
-}
-
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dest = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).unwrap();
-        }
-    }
 }
 
 /// A session was rendered whole for each message added to it, so one of

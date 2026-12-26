@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use datalib_etl_codex::{ids, ingest::schema_raw::full_ddl};
 use datalib_etl_codex_render::organize::Codex;
+use datalib_etl_organize_replay::in_order;
 use datalib_etl_organize_replay::World;
 use serde_json::{json, Value};
 
@@ -54,16 +55,6 @@ fn page(world: &World<Codex>, thread: &str) -> String {
 
 fn has(tree: &BTreeSet<String>, node: &str) {
     assert!(tree.contains(node), "no {node:?} in {tree:#?}");
-}
-
-/// Each of `parts` is on the page, after the one before it.
-fn in_order(page: &str, parts: &[&str]) {
-    let mut rest = page;
-    for part in parts {
-        let at = rest.find(part);
-        let at = at.unwrap_or_else(|| panic!("no {part:?} left in:\n{page}"));
-        rest = &rest[at + part.len()..];
-    }
 }
 
 /// Every thing a line takes from another comes after it, changes and goes.
