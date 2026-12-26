@@ -1,6 +1,7 @@
 //! What the TNG account's download comes to, and that a change to Garmin's
 //! raw rows builds what a run from nothing would.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use datalib_etl::control::DownloadControl;
@@ -84,13 +85,13 @@ async fn the_tng_account_is_its_pages() {
         [
             "Cycling: Deck 12 to Engineering",
             "Daily log — Jean-Luc Picard",
-            "Garmin — Jean-Luc Picard",
             "Heart rate and HRV — Jean-Luc Picard",
             "Holodeck run: Dixon Hill",
             "Records and badges — Jean-Luc Picard",
             "Sleep — Jean-Luc Picard",
             "Steps and activity — Jean-Luc Picard",
             "Stress and Body Battery — Jean-Luc Picard",
+            "Weight and devices — Jean-Luc Picard",
         ],
         "the TNG account has no respiration, SpO2 or training data, so those pages are left out"
     );
@@ -101,7 +102,10 @@ async fn the_tng_account_is_its_pages() {
     let first = overview.created_at.as_deref().unwrap();
     assert!(first.ends_with("+00:00"), "{first}");
     let md = &out.pages[&document_uuid(SOURCE)];
-    assert!(md.contains(">Garmin — Jean-Luc Picard</h1>"), "{md}");
+    assert!(
+        md.contains(">Weight and devices — Jean-Luc Picard</h1>"),
+        "{md}"
+    );
     assert!(md.contains("**77.6 kg**"), "{md}");
     assert!(
         md.contains(&chart(time_series::weight_chart(SOURCE))),
@@ -225,6 +229,8 @@ async fn what_a_node_is_read_from_builds_it_again() {
     );
     let records = listings_uuid(SOURCE);
     assert!(world.page(&records).contains("in Dixon Hill"));
+    let has_devices = |tree: &BTreeSet<String>| tree.iter().any(|n| n.starts_with("Part Devices"));
+    assert!(!has_devices(&tree), "{tree:?}");
     let activity = activity_uuid(SOURCE, "7", None);
     assert!(!world.page(&activity).contains("Device"));
 
@@ -242,6 +248,7 @@ async fn what_a_node_is_read_from_builds_it_again() {
         .await;
     assert!(tree.contains("Garmin Metrics Sleep — Data"), "{tree:?}");
     assert!(!tree.iter().any(|n| n.contains("Badges <")), "{tree:?}");
+    assert!(has_devices(&tree), "{tree:?}");
     assert!(world.page(&activity).contains("| Device | Tricorder |"));
     assert!(world.page(&records).contains("in The Big Goodbye"));
     let log = world.page(&daily_log_uuid(SOURCE));
@@ -314,8 +321,7 @@ async fn time_series_are_stored_then_left_alone_when_nothing_moved() {
         (TimeKind::Day, "{beats}/min")
     );
     assert!(!resting.points.is_empty());
-    let ids: std::collections::BTreeSet<&str> =
-        all.iter().map(|s| s.time_series_id.as_str()).collect();
+    let ids: BTreeSet<&str> = all.iter().map(|s| s.time_series_id.as_str()).collect();
     assert_eq!(ids.len(), all.len());
 
     let store = datalib_etl_time_series::store::open(

@@ -9,7 +9,7 @@ provider: claude
 source_label: "Claude"
 document_uuid: 00000000-0000-8305-8a74-7d4a860e0d82
 external_id: "c0000008-1701-4d00-8000-00000000c008"
-item_count: 13
+item_count: 9
 ---
 
 <h1 class="page-title" data-page-title-uuid="00000000-0000-8305-8a74-7d4a860e0d82">Holodeck Malfunction Report <a class="source-link" href="https://claude.ai/chat/c0000008-1701-4d00-8000-00000000c008" target="_blank" rel="noopener noreferrer">↗</a></h1>
@@ -25,6 +25,9 @@ Look up the three most recent holodeck malfunctions aboard the Enterprise and ci
 
 </div>
 
+<details class="tool-group">
+<summary>🛠 3 tool steps</summary>
+
 <div id="m-0b7611f3-6410-866e-83cc-8d75f0ccdbab" data-section-uuid="0b7611f3-6410-866e-83cc-8d75f0ccdbab" class="msg msg--claude">
 
 ## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-05-02T10:00:10Z" title="2369-05-02 10:00:10 UTC">Fri May 2nd, 2369 at 10:00</time>
@@ -38,9 +41,6 @@ Look up the three most recent holodeck malfunctions aboard the Enterprise and ci
 </details>
 
 </div>
-
-<details class="tool-group">
-<summary>🛠 2 tool steps</summary>
 
 <div id="m-0b7611f3-6be0-8e1a-b30d-a620370913f0" data-section-uuid="0b7611f3-6be0-8e1a-b30d-a620370913f0" class="msg msg--claude">
 
@@ -99,6 +99,9 @@ Look up the four most recent holodeck malfunctions aboard the Enterprise and cit
 
 </div>
 
+<details class="tool-group">
+<summary>🛠 3 tool steps</summary>
+
 <div id="m-0b7611f5-38d0-84fd-873a-05cd97691792" data-section-uuid="0b7611f5-38d0-84fd-873a-05cd97691792" class="msg msg--claude">
 
 ## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-05-02T10:02:10Z" title="2369-05-02 10:02:10 UTC">Fri May 2nd, 2369 at 10:02</time>
@@ -112,9 +115,6 @@ Look up the four most recent holodeck malfunctions aboard the Enterprise and cit
 </details>
 
 </div>
-
-<details class="tool-group">
-<summary>🛠 2 tool steps</summary>
 
 <div id="m-0b7611f5-40a0-8602-a165-d0bc9f222227" data-section-uuid="0b7611f5-40a0-8602-a165-d0bc9f222227" class="msg msg--claude">
 
@@ -172,6 +172,9 @@ Plot how long each malfunction lasted and send me the chart.
 
 </div>
 
+<details class="tool-group">
+<summary>🛠 7 tool steps</summary>
+
 <div id="m-0b7611f6-0fa8-8bbc-b8d5-7c60548511de" data-section-uuid="0b7611f6-0fa8-8bbc-b8d5-7c60548511de" class="msg msg--claude">
 
 ## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-05-02T10:03:05Z" title="2369-05-02 10:03:05 UTC">Fri May 2nd, 2369 at 10:03</time>
@@ -185,9 +188,6 @@ Plot how long each malfunction lasted and send me the chart.
 </details>
 
 </div>
-
-<details class="tool-group">
-<summary>🛠 6 tool steps</summary>
 
 <div id="m-0b7611f6-2330-871f-b3bb-ce23a4ced182" data-section-uuid="0b7611f6-2330-871f-b3bb-ce23a4ced182" class="msg msg--claude">
 
@@ -326,6 +326,9 @@ Here is the away team report and two photos from the holodeck. What do they show
 <details class="branch">
 <summary>✎ Another version · 4 messages</summary>
 
+<details class="tool-group">
+<summary>🛠 3 tool steps</summary>
+
 <div id="m-0b7611f7-e468-8c50-ba92-cb796e2cd8ef" data-section-uuid="0b7611f7-e468-8c50-ba92-cb796e2cd8ef" class="msg msg--claude">
 
 ## [claude-opus-4-7](datalib:handle/ai_model/claude-opus-4-7 "claude-opus-4-7") <time class="msg-ts" datetime="2369-05-02T10:05:05Z" title="2369-05-02 10:05:05 UTC">Fri May 2nd, 2369 at 10:05</time>
@@ -339,9 +342,6 @@ Here is the away team report and two photos from the holodeck. What do they show
 </details>
 
 </div>
-
-<details class="tool-group">
-<summary>🛠 2 tool steps</summary>
 
 <div id="m-0b7611f7-f7f0-804c-9a96-bf9a1da24b4f" data-section-uuid="0b7611f7-f7f0-804c-9a96-bf9a1da24b4f" class="msg msg--claude">
 
@@ -472,7 +472,7 @@ provider: claude
 source_label: "Claude"
 document_uuid: 00000000-0000-856b-944c-412bf8dca640
 external_id: "c0000003-1701-4d00-8000-00000000c003"
-item_count: 4
+item_count: 3
 ---
 
 <h1 class="page-title" data-page-title-uuid="00000000-0000-856b-944c-412bf8dca640">Klingon Diplomatic Greeting Drafting <a class="source-link" href="https://claude.ai/chat/c0000003-1701-4d00-8000-00000000c003" target="_blank" rel="noopener noreferrer">↗</a></h1>
@@ -484,6 +484,9 @@ item_count: 4
 Look up the Klingon greeting "nuqneH" and propose a respectful opening line for a diplomatic dispatch to Chancellor K'mpec.
 
 </div>
+
+<details class="tool-group">
+<summary>🛠 3 tool steps</summary>
 
 <div id="m-0b75b541-3a30-89b3-8db9-add265c34f05" data-section-uuid="0b75b541-3a30-89b3-8db9-add265c34f05" class="msg msg--claude">
 
@@ -498,9 +501,6 @@ Look up the Klingon greeting "nuqneH" and propose a respectful opening line for 
 </details>
 
 </div>
-
-<details class="tool-group">
-<summary>🛠 2 tool steps</summary>
 
 <div id="m-0b75b541-4200-8abc-b9a3-3edad069d109" data-section-uuid="0b75b541-4200-8abc-b9a3-3edad069d109" class="msg msg--claude">
 

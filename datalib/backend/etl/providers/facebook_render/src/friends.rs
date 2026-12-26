@@ -29,7 +29,8 @@ pub fn friend(source_id: &str, row_id: &str, v: &Value) -> ContactDoc {
     let id = ids::friend(source_id, row_id);
     let name = str_field(v, "name");
     let handle = name.and_then(Handle::facebook_name);
-    let since_field = since.clone().map(|s| Detail::new("Friends since", s));
+    let day = since.as_deref().and_then(|s| s.split('T').next());
+    let since_field = day.map(|day| Detail::new("Friends since", day));
     ContactDoc {
         contact: NormalizedContact {
             names: name.map(str::to_string).into_iter().collect(),

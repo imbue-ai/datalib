@@ -34,7 +34,7 @@ Every thing in this source that can be opened or found: a document, a message in
 | `touched_at` | When the record was last active, as the source wrote it: what a search sorts by, newest first, and what `before:` and `after:` in one filter on. |
 | `touched_at_utc` | `touched_at` in UTC, worked out from it when the row is stored. |
 | `is_document` | True on the one row per rendered document that *is* that document — the thread, the conversation, the PR, the page, the PDF — and false on every other row: exactly the rows whose `document_uuid` is their own `uuid`. |
-| `author` | Display name of the author, where the record itself gives one: an email's `From`, the model slug for LLM responses, the account for user input. |
+| `author` | The author's name, where the record itself gives one: an email's `From`, the model's slug on an assistant's reply, the account on a prompt. Null beside an `author_handle` where it gives only an id, as in Slack, Discord and most chats: the name is on the card that holds that handle (`contact_record_handles`, then `contact_records.name`). |
 | `author_handle` | The author as an identifier (`email:…`, `tel:…`, `slack:T/U`) where the source has one; `author` is the name it showed. |
 | `email` | A contact's first email address, as the source wrote it. Null on every row that is not a contact. |
 | `phone` | A contact's first phone number, as the source wrote it, with or without its country code. Null on every row that is not a contact. |
@@ -42,7 +42,7 @@ Every thing in this source that can be opened or found: a document, a message in
 | `parent_uuid` | The container this row lives in, the uuid of a node's row: the chat, thread, page or session that holds it. Null where no container holds it. |
 | `sort_key` | How the row sorts among its parent's children: its `created_at_utc` where it has a time, upstream's own order where the source orders children without one. |
 | `place_uuid` | The nearest node above it that is a place (a channel, a mailbox, a workspace): what a person browses or filters by. |
-| `preview` | The start of what the node says, as plain text on one line. All of it is in `sections.text`. |
+| `preview` | The start of what the node says, as plain text on one line, but that someone it names only by an identifier is `<datalib:handle/…>`, which the app shows as their name. All of it is in `sections.text`. |
 | `source_id` | The source the node is filed under, by its id: the source's folder in the library, not the name a person gave it. |
 | `source_url` | Canonical link back to the provider's own web UI. Null for providers with no stable public link. |
 | `upstream_id` | The key `uuid` was minted from: the upstream's own id for the record, verbatim, where it has one (a Slack `ts`, a Message-ID, a CTS URN); the key Datalib chose where it composes the row. `uuid` is a one-way hash, so this is what lets a row be taken back to the provider. |
@@ -168,7 +168,7 @@ An image a node carries: a message's attached picture, one in a note or an email
 
 ### `problem_nodes`
 
-Something that went wrong with a record or a document. Each problem is a node too: its words are its `datalib_nodes` row, and this row has the rest.
+Something that went wrong with a record or a document. Each problem is a node too: its words are its `datalib_nodes` row, and this row has the rest. Its `parent_uuid` there is what it is about: a node of this store, or the source or the step, whose nodes only the grid index has.
 
 | column | what it holds |
 |---|---|
