@@ -68,7 +68,9 @@ impl Sum {
         })
     }
 
-    /// With the readings of `later`, which start after these do.
+    /// With the readings of `later`, which start after these do. Where a clock
+    /// was put back across a month's end the two overlap, and the one time
+    /// between them is wrong.
     fn and(mut self, later: Sum) -> Self {
         *self.gaps.entry(later.span.0 - self.span.1).or_default() += 1;
         for (gap, times) in later.gaps {
