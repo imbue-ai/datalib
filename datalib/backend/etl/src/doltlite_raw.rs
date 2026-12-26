@@ -3455,111 +3455,12 @@ async fn record_fetch_problem(
     write_fetch_problems(tx, &key, severity, [problem], &earlier, now).await
 }
 
-/// The single chokepoint a provider calls once its own
-/// `INSERT … ON CONFLICT(id) DO UPDATE` has run inside `tx`: stamp
-/// bookkeeping, commit, then mirror the rows to the wire tape.
-///
-/// The tape append fires only after the commit succeeds, so a rolled-back tx
-/// leaves no orphan line. A tape failure logs at `error!` but does not fail
-/// the caller — the doltlite row is the source of truth, and failing here
-/// would lie about whether the data landed.
-pub async fn write_events_to_raw_storage_layer(
-    mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
-    tape: Option<&crate::event_tape::EventTape>,
-    events: &[(&str, &str, &serde_json::Value)],
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    for (table, id, _) in events {
-        record_object_attempt(&mut tx, table, id, None, now).await?;
-    }
-    tx.commit()
-        .await
-        .context("commit write_events_to_raw_storage_layer tx")?;
-    if let Some(t) = tape {
-        for (table, id, payload) in events {
-            if let Err(e) = t.append(table, id, payload) {
-                tracing::error!(
-                    event = "event_tape_append_failed",
-                    table = *table,
-                    id = *id,
-                    error = %format!("{e:#}"),
-                    "event tape append failed after doltlite commit; row IS persisted, tape is missing a line — investigate"
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-// Defined in `crate::bulk` (a primitive of the bulk write path), re-exported
-// here because providers reach for it next to the chokepoint.
-pub use crate::bulk::EventBatch;
-
-/// Bulk sibling of [`write_events_to_raw_storage_layer`], for a provider that
-/// has already issued its chunked entity upserts inside `tx`: stamps one
-/// bookkeeping batch per [`EventBatch`], commits, then appends to the tape.
-///
-/// Non-event tables (sidecars, file-imported data with no wire) want
-/// [`crate::bulk::bulk_upsert_bookkeeping`] directly, with no tape.
-pub async fn bulk_upsert_events(
-    mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
-    tape: Option<&crate::event_tape::EventTape>,
-    batches: &[EventBatch<'_>],
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    for b in batches {
-        crate::bulk::bulk_upsert_bookkeeping(
-            &mut tx,
-            b.table,
-            b.rows.iter().map(|(id, _)| *id),
-            now,
-        )
-        .await?;
-    }
-    tx.commit().await.context("commit bulk_upsert_events tx")?;
-    if let Some(t) = tape {
-        for b in batches {
-            if b.rows.is_empty() {
-                continue;
-            }
-            if let Err(e) = t.append_batch(b) {
-                tracing::error!(
-                    event = "event_tape_append_failed",
-                    table = b.table,
-                    count = b.rows.len(),
-                    error = %format!("{e:#}"),
-                    "event tape append_batch failed after doltlite commit; rows ARE persisted, tape is missing lines — investigate"
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-/// [`bulk_upsert_events`] for the common case where the caller has a
-/// [`crate::bulk::BulkUpsertable`] row vec rather than rows already written
-/// into a transaction. `payloads` carries one `(id, &Value)` per row so the
-/// tape line can mirror the upstream JSON.
-pub async fn bulk_upsert_with_tape<T: crate::bulk::BulkUpsertable>(
+/// [`crate::bulk::bulk_upsert`] for rows whose per-fetch fields
+/// [`split_volatile`] took out: `volatile` goes to the sidecar in the same
+/// transaction, and an id absent from it leaves `volatile_payload` NULL.
+pub async fn bulk_upsert_split<T: crate::bulk::BulkUpsertable>(
     pool: &sqlx::SqlitePool,
-    tape: Option<&crate::event_tape::EventTape>,
     rows: &[T],
-    payloads: &[(&str, &serde_json::Value)],
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    bulk_upsert_with_tape_split(pool, tape, rows, payloads, &[], now).await
-}
-
-/// [`bulk_upsert_with_tape`] where the caller has already run
-/// [`split_volatile`]: `rows` carry the content half, `volatile` the split-out
-/// fields (written to the sidecar in the same tx), and `tape_payloads` the
-/// full reconstructed wire object. Ids absent from `volatile` leave
-/// `volatile_payload` NULL.
-pub async fn bulk_upsert_with_tape_split<T: crate::bulk::BulkUpsertable>(
-    pool: &sqlx::SqlitePool,
-    tape: Option<&crate::event_tape::EventTape>,
-    rows: &[T],
-    tape_payloads: &[(&str, &serde_json::Value)],
     volatile: &[(&str, &serde_json::Value)],
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
@@ -3569,28 +3470,12 @@ pub async fn bulk_upsert_with_tape_split<T: crate::bulk::BulkUpsertable>(
     let mut tx = pool
         .begin()
         .await
-        .with_context(|| format!("begin bulk_upsert_with_tape {} tx", T::TABLE))?;
+        .with_context(|| format!("begin bulk_upsert_split {} tx", T::TABLE))?;
     crate::bulk::bulk_upsert_in_tx(&mut tx, rows, now).await?;
     set_volatile_payloads_in_tx(&mut tx, T::TABLE, volatile).await?;
     tx.commit()
         .await
-        .with_context(|| format!("commit bulk_upsert_with_tape {} tx", T::TABLE))?;
-    if let Some(t) = tape {
-        let batch = EventBatch {
-            table: T::TABLE,
-            rows: tape_payloads,
-        };
-        if let Err(e) = t.append_batch(&batch) {
-            tracing::error!(
-                event = "event_tape_append_failed",
-                table = T::TABLE,
-                count = tape_payloads.len(),
-                error = %format!("{e:#}"),
-                "event tape append_batch failed after doltlite commit; rows ARE persisted, tape is missing lines — investigate"
-            );
-        }
-    }
-    Ok(())
+        .with_context(|| format!("commit bulk_upsert_split {} tx", T::TABLE))
 }
 
 pub async fn set_volatile_payloads_in_tx(

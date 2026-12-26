@@ -11,17 +11,6 @@ use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 use std::time::Instant;
 
-/// One table's worth of `(id, payload)` pairs to record in a single
-/// bulk-write batch. Shared by the entity-side
-/// [`crate::doltlite_raw::bulk_upsert_events`] chokepoint (where the
-/// payload may be ignored — only the id drives bookkeeping) and the
-/// tape-side [`crate::event_tape::EventTape::append_batch`] mirror
-/// (where the payload becomes the JSONL line).
-pub struct EventBatch<'a> {
-    pub table: &'a str,
-    pub rows: &'a [(&'a str, &'a Value)],
-}
-
 /// Default rows per multi-row `INSERT` statement. Well under SQLite's
 /// 32k parameter ceiling for typical entity-row widths (e.g. 10 cols
 /// at this chunk size ⇒ 4000 binds per statement). Callers writing

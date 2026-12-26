@@ -483,6 +483,23 @@ mod tests {
         assert!(format!("{err:#}").contains("unknown field"), "{err:#}");
     }
 
+    /// The event tape went too, table and all.
+    #[test]
+    fn a_retired_event_tape_table_still_plans() {
+        let td = tempfile::tempdir().unwrap();
+        plan(
+            "slack",
+            Phase::Ingest,
+            "slack",
+            raw_dir(td.path(), "slack", Phase::Ingest),
+            serde_json::json!({
+                "api": {"channels": ["bridge"]},
+                "common": {"event_tape": {"enabled": true}}
+            }),
+        )
+        .unwrap();
+    }
+
     /// LinkedIn's photo fetch went when linkedin.com stopped showing a
     /// profile to anyone signed out; a config that turned it on still syncs.
     #[test]

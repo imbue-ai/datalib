@@ -10,25 +10,6 @@ pub mod glob;
 pub use download_params::DownloadParams;
 pub use glob::glob_match;
 
-/// Append a JSONL line per upsert into `<raw_path>/events/<table>.jsonl`.
-/// Write-only mirror of the raw store, never read by the pipeline: a
-/// debugging aid, off unless a config asks for it. See
-/// `docs/dev/data_architecture_ingestion.md` § "Wire-event tape (JSONL)".
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct EventTapeConfig {
-    /// Writing the `event_tape` table turns the tape on; `enabled = false`
-    /// keeps it off.
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
-impl Default for EventTapeConfig {
-    fn default() -> Self {
-        Self { enabled: true }
-    }
-}
-
 /// The shared tunables every source carries, composed (not flattened) into each
 /// provider's `*-config` crate as `common:`. After `resolve_paths()`
 /// [`Self::raw_path`] is always `Some` (absolute). Where a file-backed source reads *from*
@@ -39,7 +20,7 @@ impl Default for EventTapeConfig {
 #[serde(deny_unknown_fields)]
 pub struct SourceCommon {
     /// Where *we* keep this source's raw store (`entities.doltlite_db`,
-    /// `blobs.sqlite`, the `events/` tape): the tree the ingest step
+    /// `blobs.sqlite`): the tree the ingest step
     /// writes, `<data_root>/<group>/ingest`, filled by `resolve_paths`.
     /// Not a config key — the runner versions and every consumer reads
     /// the tree by its id, so a store kept elsewhere is a symlink at the
@@ -55,10 +36,6 @@ pub struct SourceCommon {
     /// When this source's download gives up on rate limits and failures.
     #[serde(default, alias = "extract_params")]
     pub download_params: DownloadParams,
-    /// A JSONL copy of every row the download writes, under
-    /// `ingest/events/`, for debugging. Off unless the table is written.
-    #[serde(default)]
-    pub event_tape: Option<EventTapeConfig>,
     /// `false` once upstream is gone for good: the ingest step fetches
     /// nothing and publishes the raw store it has, which each build's
     /// prepare still brings to its shape (`docs/dev/config_model.md`
@@ -73,7 +50,6 @@ impl Default for SourceCommon {
             raw_path: None,
             blob_size_limit_bytes: None,
             download_params: DownloadParams::default(),
-            event_tape: None,
             download: true,
         }
     }
@@ -90,10 +66,6 @@ impl SourceCommon {
         self.raw_path
             .as_deref()
             .expect("SourceCommon::raw_path read before resolve_paths()")
-    }
-
-    pub fn event_tape_enabled(&self) -> bool {
-        self.event_tape.as_ref().is_some_and(|e| e.enabled)
     }
 }
 
@@ -129,7 +101,7 @@ impl LatchkeySettings {
 /// shared tunables are where the raw store lives ([`Self::raw_path`])
 /// and — for file-tree-backed sources like perseus that render straight
 /// from a staged tree — [`Self::input_path`]. Download-side knobs
-/// (blob limits, rate limits, event tape) deliberately don't exist
+/// (blob limits, rate limits) deliberately don't exist
 /// here, so a render step's params can't smuggle them in. Strict
 /// (`deny_unknown_fields`): a download-shaped params blob on a render
 /// step fails loudly instead of being silently ignored.
