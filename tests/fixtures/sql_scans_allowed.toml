@@ -1387,7 +1387,7 @@ files = ["*/render_markdown/indexed_markdown.doltlite_db", "*/render_time_series
 why = "One row."
 
 [[scan]]
-statement = "/* sql:etl.organize.list_values_of[airvisual_samples] */ SELECT DISTINCT CAST(\"device_id\" AS TEXT) FROM \"airvisual_samples\" WHERE \"device_id\" IS NOT NULL"
+statement = "/* sql:etl.organize.list_values_of[airvisual_samples] */ SELECT DISTINCT CAST(\"device_id\" AS TEXT) FROM \"airvisual_samples\" INDEXED BY \"sqlite_autoindex_airvisual_samples_1\" WHERE \"device_id\" IS NOT NULL"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Which devices have readings, asked only when every time series is made again. Every reading is then read too."
 
