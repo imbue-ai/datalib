@@ -6,8 +6,10 @@ use std::collections::BTreeMap;
 
 use anyhow::{Context, Result};
 use datalib_etl_organize::{text, Row, Table};
+use datalib_time::parse_strict;
 
 use crate::series::Series;
+use crate::text::iso;
 
 /// What each device's readings of one month come to on one metric.
 pub static MONTHS: Table = Table {
@@ -24,9 +26,9 @@ pub static MONTHS: Table = Table {
         text("min"),
         text("max"),
         text("sum"),
-        // Unix milliseconds, and the value then.
-        text("first_ms"),
-        text("last_ms"),
+        // When the first and the last were taken, and the value then.
+        text("first_at"),
+        text("last_at"),
         text("last_value"),
         // How often each time between two readings was seen, as a JSON object
         // from milliseconds to a count: medians do not add up, and these do.
@@ -121,6 +123,7 @@ impl Sum {
 
     /// The row of [`MONTHS`] for the month `unit` of `device`.
     pub fn row(&self, unit: &str, device: &str) -> Result<Row> {
+        let at = |ms| iso(ms).with_context(|| format!("no calendar has the time {ms}"));
         Ok(MONTHS
             .row(format!("{unit}#{}", self.metric))
             .set("device", device.to_string())
@@ -129,8 +132,8 @@ impl Sum {
             .set("min", self.min.to_string())
             .set("max", self.max.to_string())
             .set("sum", self.sum.to_string())
-            .set("first_ms", self.span.0.to_string())
-            .set("last_ms", self.span.1.to_string())
+            .set("first_at", at(self.span.0)?)
+            .set("last_at", at(self.span.1)?)
             .set("last_value", self.last.to_string())
             .set("gaps", serde_json::to_string(&self.gaps)?))
     }
@@ -138,14 +141,14 @@ impl Sum {
     fn read(row: &Row) -> Result<Self> {
         let text = |c| row.get(c).with_context(|| format!("a month has no {c}"));
         let real = |c| text(c)?.parse::<f64>().with_context(|| c);
-        let whole = |c| text(c)?.parse::<i64>().with_context(|| c);
+        let at = |c| anyhow::Ok(parse_strict(text(c)?)?.to_unix_millis());
         Ok(Sum {
             metric: text("metric")?.to_string(),
-            points: whole("points")?,
+            points: text("points")?.parse()?,
             min: real("min")?,
             max: real("max")?,
             sum: real("sum")?,
-            span: (whole("first_ms")?, whole("last_ms")?),
+            span: (at("first_at")?, at("last_at")?),
             last: real("last_value")?,
             gaps: serde_json::from_str(text("gaps")?)?,
         })
@@ -166,7 +169,7 @@ mod tests {
     fn months_add_up_to_what_all_their_readings_come_to() {
         let all: Vec<(i64, f64)> = [0, 60, 120, 180, 900, 960, 1_000]
             .iter()
-            .map(|t| (t * 1_000, (*t % 7) as f64))
+            .map(|t| (t * 1_001, (*t % 7) as f64))
             .collect();
         for cut in 1..all.len() {
             for other in cut..all.len() {
