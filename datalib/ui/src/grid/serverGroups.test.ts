@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  arriving,
   countsByKey,
   groupItems,
   groupKey,
+  groupsWithinReach,
   MORE,
   placeholderOf,
   unread,
   type GroupWindow,
   type ServerGroup,
 } from "./serverGroups";
-import { firstWindow } from "./pagedWindow";
+import { firstWindow, PAGE } from "./pagedWindow";
 
 type Row = { uuid: string; kind: string; author: string | null; source: { label: string } };
 
@@ -81,6 +83,51 @@ describe("groupItems", () => {
     const more = placeholderOf(g, "problem_uuid");
     expect(more.problem_uuid).toBe('more:["error"]');
     expect(more.severity).toBe("error");
+  });
+});
+
+describe("arriving", () => {
+  const some = (total: number | null, held: number): GroupWindow<Row> =>
+    firstWindow({ rows: Array(held).fill(row("r", "Log", null)), next: held, total, at: "c1" });
+  it("is what is left of the group, up to a page", () => {
+    expect(arriving(some(3, 0))).toBe(3);
+    expect(arriving(some(10_000, 0))).toBe(PAGE);
+    expect(arriving(some(PAGE + 5, PAGE))).toBe(5);
+    expect(arriving(some(null, 0))).toBe(PAGE);
+  });
+});
+
+describe("groupsWithinReach", () => {
+  /// The rows of a grouped grid none of whose groups are read: a group row,
+  /// then its placeholder, for each of `counts`.
+  const unreadGroups = (counts: number[]) => ({
+    rowCount: counts.length * 2,
+    moreAt: (r: number) =>
+      r % 2 === 1 ? { key: `g${(r - 1) / 2}`, rows: counts[(r - 1) / 2]! } : null,
+  });
+  const reach = (counts: number[], drawn: { top: number; bottom: number }, margin: number) => {
+    const { rowCount, moreAt } = unreadGroups(counts);
+    return groupsWithinReach(drawn, rowCount, margin, moreAt);
+  };
+
+  /// Forty placeholders fit on a screen that one group's rows fill.
+  it("asks for one group when its rows will fill the screen", () => {
+    expect(reach(Array(40).fill(200), { top: 0, bottom: 29 }, 50)).toEqual(["g0"]);
+  });
+
+  /// Eighty rows of room, eleven to a group: the eighth ends past it.
+  it("asks for as many small groups as will fit", () => {
+    const asked = reach(Array(40).fill(10), { top: 0, bottom: 29 }, 50);
+    expect(asked).toEqual(["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7"]);
+  });
+
+  /// Scrolled down, the rows above are neared from the screen upwards.
+  it("reaches above the screen by the margin alone", () => {
+    expect(reach([10, 10, 10, 200, 10], { top: 6, bottom: 7 }, 12)).toEqual(["g3", "g2", "g1"]);
+  });
+
+  it("asks for every group when they all fit", () => {
+    expect(reach([1, 1, 1], { top: 0, bottom: 5 }, 50)).toEqual(["g0", "g1", "g2"]);
   });
 });
 
