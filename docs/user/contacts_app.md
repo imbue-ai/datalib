@@ -13,9 +13,13 @@ What a link gets you:
 - **Search** follows it: `with:contact:<id>` finds everything from or
   about the person under every handle linked there
   ([Searching your mirror](searching.md)).
-- **It costs nothing to make or undo.** A link is read when a chip is
-  drawn or a search runs: no document changes, and nothing is indexed
-  again.
+- **It is cheap to make or undo.** A link is read when a chip is drawn or
+  a search runs, and no document changes. Where search finds people by
+  their contact's name (`resolve_names = "contact_or_source"`, as in a new
+  library; `datalib-step help config-model`), linking or renaming a contact also
+  indexes the sources that person is in again, and embeds again the
+  messages that hold the name. So send links as one batch, not one at a
+  time.
 
 The app also holds every handle a person took off a contact. Nothing can
 rebuild what it holds from the sources, so its history keeps every

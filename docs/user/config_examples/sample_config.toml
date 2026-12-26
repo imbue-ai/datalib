@@ -28,6 +28,12 @@ reads = "pinned"
 locks = ["index"]
 inputs = ["*/render_markdown"]
 
+# Search finds people a message holds only an id for (Slack's, Signal's)
+# by the name you gave them in the contacts app, else by what the source
+# calls them.
+[steps.params]
+resolve_names = "contact_or_source"
+
 # Google Takeout Gmail export. The `mbox` table is the method: it puts
 # the email provider in file-backed mode, reading the file at its
 # `path` instead of talking to a mail server. Point it at the .mbox

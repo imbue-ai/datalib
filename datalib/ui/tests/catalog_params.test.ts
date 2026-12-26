@@ -6,7 +6,7 @@
 import { execFile } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { CATALOG, type CatalogEntry, type FieldPhase } from "../src/config/catalog";
-import { alsoRendered, fieldsFor, presetsFor } from "../src/config/sourceSteps";
+import { alsoRendered, fieldsFor, presetsFor, RESOLVE_NAMES } from "../src/config/sourceSteps";
 
 // Declared locally rather than pulling in @types/node.
 declare const process: { env: Record<string, string | undefined> };
@@ -80,4 +80,30 @@ describe("every key a form writes is one the source's config takes", () => {
     },
     60_000,
   );
+});
+
+/// The one setting a form writes on a step every source shares. Its values
+/// are a closed set, so here the value is judged as well as the key.
+describe("the names a form offers search", () => {
+  const refusal = (resolve_names: string) =>
+    new Promise<string | null>((resolve, reject) => {
+      const fn = "unified_grid_and_search_index";
+      const env = {
+        DATALIB_DAG_STEP: `${fn}/${fn}`,
+        DATALIB_DAG_DATA_ROOT: "/no-such-root",
+        DATALIB_DAG_PARAMS: JSON.stringify({ resolve_names }),
+      };
+      execFile(DATALIB_STEP, ["run", fn, "--check"], { env }, (error, _stdout, stderr) => {
+        if (error && typeof error.code !== "number") return reject(error);
+        resolve(error ? stderr : null);
+      });
+    });
+
+  it.each([...RESOLVE_NAMES])("%s is one the index step takes", async (names) => {
+    expect(await refusal(names)).toBeNull();
+  });
+
+  it("and the check refuses any other", async () => {
+    expect(await refusal("no_such_answer")).toContain("no_such_answer");
+  });
 });

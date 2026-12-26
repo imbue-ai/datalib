@@ -64,7 +64,7 @@ pub enum ResolveNames {
     /// name that changes files its source's documents again.
     Source,
     /// The one of the contact a person linked them to, else as `Source`.
-    Contact,
+    ContactOrSource,
 }
 
 impl Params {
@@ -79,7 +79,7 @@ impl Params {
         Ok(match self.resolve_names {
             ResolveNames::Off => Naming::Nobody,
             ResolveNames::Source => Naming::BySource,
-            ResolveNames::Contact => {
+            ResolveNames::ContactOrSource => {
                 let mut names = Names::default();
                 if let Some(contacts) = ContactsReader::open(data_root).await? {
                     let named = contacts.names().await;
@@ -266,7 +266,7 @@ pub(crate) async fn run_with_config(
     datalib_etl_render::grid_index::close_index(pool).await?;
 
     let searched = params.searched(&sources);
-    if params.resolve_names == ResolveNames::Contact {
+    if params.resolve_names == ResolveNames::ContactOrSource {
         let contacts = datalib_contacts::store_path(Path::new(""));
         emitter
             .will_read_file(data_root, &contacts)
@@ -432,9 +432,9 @@ mod tests {
         assert!(matches!(by("off").await, Ok(Naming::Nobody)));
         assert!(matches!(by("source").await, Ok(Naming::BySource)));
         let refused = by("contacts").await.unwrap_err().to_string();
-        assert!(refused.contains("`contact`"), "{refused}");
+        assert!(refused.contains("`contact_or_source`"), "{refused}");
         // No contact was ever made: nobody is linked to one.
-        let Naming::ByContact(names) = by("contact").await.unwrap() else {
+        let Naming::ByContact(names) = by("contact_or_source").await.unwrap() else {
             panic!("not by contact");
         };
         assert!(names.is_empty());
@@ -447,7 +447,7 @@ mod tests {
             .await;
         made.unwrap();
         contacts.close().await;
-        let Naming::ByContact(names) = by("contact").await.unwrap() else {
+        let Naming::ByContact(names) = by("contact_or_source").await.unwrap() else {
             panic!("not by contact");
         };
         assert_eq!(names.get(riker.as_str()).unwrap(), "Will Riker");
@@ -506,7 +506,7 @@ mod tests {
         for (resolve_names, read) in [
             (ResolveNames::Source, json!(null)),
             (
-                ResolveNames::Contact,
+                ResolveNames::ContactOrSource,
                 json!({"datalib_curated/datalib_contacts/contacts.doltlite_db": null}),
             ),
         ] {
