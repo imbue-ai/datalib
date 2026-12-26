@@ -128,8 +128,9 @@ pub struct DatalibNode {
     /// number of them other than one.
     #[col(sql = "INTEGER", is = "document")]
     pub is_document: bool,
-    /// Display name of the author: the model slug for LLM responses, the
-    /// account for user input, the real name for Slack.
+    /// Display name of the author, where the record itself gives one: an
+    /// email's `From`, the model slug for LLM responses, the account for user
+    /// input.
     ///
     /// Null beside an `author_handle` where the record gives no name: the name
     /// is then on the person's card, and the grid reads it there, their own

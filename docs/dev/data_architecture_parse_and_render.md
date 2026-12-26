@@ -51,10 +51,10 @@ is generated from those:
 | table | holds |
 |---|---|
 | `datalib_nodes` | every node the render emitted ([`datalib_nodes.md`](datalib_nodes.md)) |
-| `node_renders` | per node, what only the render knows of it: its `renderer_version`, and for a document the hash of its text, its front matter (`front`) and, for a chat, the `<h1>` over it (`heading`) |
+| `node_renders` | per document, and per node in none, what only the render knows of it: its `renderer_version`, and for a document the hash of its text, its front matter (`front`), how far the account has read (`read_through`) and, for a chat, the `<h1>` over it (`heading`) |
 | `edges`, `edge_kinds`, `node_filings` | a document's outgoing links, the word for each `edges.kind`, and what it is filed under besides its parent |
 | `sections` | what each piece of a document says, in order, kept apart from how it is drawn (below) |
-| `folds` | where a page draws a `<details>` around a run of its pieces, marked at the piece that opens it and the one that closes it |
+| `folds` | where a page draws a `<details>` around a run of its pieces: a row for each piece in it, the first with the fold's class and summary |
 | `contact_records` | the person or group a card is, as its source describes them ([`contacts.md`](contacts.md)) |
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
 | `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |
@@ -172,8 +172,8 @@ The traps:
   message's body. The shared writers (`Title`, `chip_link`,
   `entity_link`, `MessageHeader`, `yaml_name`) do it on the page; a
   renderer that writes a name itself calls `escape_name_inline` or
-  `escape_name_text`. In the store, `names::cleaned` does it for every
-  document, and a test refuses a `DatalibNode` string column that is
+  `escape_name_text`. In the store, `names::clean_row` does it for every
+  node, and a test refuses a `DatalibNode` string column that is
   neither cleaned nor listed as kept.
 - **A front matter value from upstream goes through `yaml_scalar`**, so a
   line break, a quote or a `---` in it cannot end the line or the block.
@@ -223,8 +223,7 @@ from the text.
   `<div id="m-{uuid}" data-section-uuid="{uuid}">` with no class, so it
   looks as it did and a link to its node still finds it
   (`renderDocument.ts`, `ui/tests/node_anchors.test.ts`).
-- **A fold around a run of pieces** is `section::fold`, never `<details>` written into a piece. A fold's mark
-  that says nothing names no node.
+- **A fold around a run of pieces** is `section::fold`, never `<details>` written into a piece.
 - **Whatever draws a document** renders and sanitizes each piece as a
   fragment of its own, draws the boxes and folds itself, takes only the
   outermost element naming an id as that message (`sectionEl` in
@@ -382,8 +381,10 @@ deletion. What this section adds is what the step around the engine does.
   `datalib_step/lib/src/organize.rs`): the shape of the store's tables, the
   handle rules' version, `SHARED_RULES_VERSION`. So a new `datalib_nodes`
   column builds every source again with nothing bumped by hand.
-- **The cursor names a commit the raw store does not have**, because the
-  file was replaced.
+- **The source's functions changed**, or the columns or key of a raw table
+  it reads.
+- **The raw store is another file**, or has neither the commit the cursor
+  names nor one with the same tree.
 
 It is the same path with a longer list, and **it keeps the store and its
 history**: a node that comes out the same is no change, one whose uuid is

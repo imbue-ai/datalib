@@ -785,18 +785,27 @@ stops; such a statement gets an entry saying so.
 
 A scan census cannot see a statement that reads everything through an
 index that hardly narrows it, and a plan test only checks the statements
-someone thought to check. The grid index's
-`work_tests::a_small_sources_pass_costs_the_same_beside_a_large_source`
-checks the pass itself: it indexes a small source twice, alone and beside
-a large one, changes three of its documents, and records the next pass
-with `datalib_sql_work::record_under`, which hands back every statement
-run on a file under one folder with SQLite's counters. Each statement's
-costliest run, and how often it ran, must stay within twice what it was
-alone. It counts SQLite's VM steps, not time, so it fails the same way on
-every machine. A statement that reads the whole index once a pass by
-design is listed in the test's `ONCE_A_PASS`, with the constant the code
-runs. Write the same test for another store's per-record pass: a small
-input, a large one beside it, and a recording of the pass between.
+someone thought to check. So a test does the same small piece of work
+twice, where little else is held and where much is, and compares every
+statement it ran (`datalib_sql_work::grew`): none may run more than twice
+as often, or take more than twice the steps at its costliest. Steps are
+SQLite's own instructions, not time, so it fails the same way on every
+machine.
+
+| the work | the test |
+|---|---|
+| a source's render, after one change | `costs_the_same_in_a_larger_store` of `organize_replay`, called from the source's `render_store.rs` |
+| the index's pass over a small source | `work_tests::a_small_sources_pass_costs_the_same_beside_a_large_source` in `grid_index.rs` |
+| one request | a `datalib_sql_work::Budget` |
+
+**The larger store must hold more of whatever a statement could read.**
+The index's test once passed beside a statement that read every
+row with an author, because none of its rows had one.
+
+A new source gives its `render_store.rs` such a test: the rows of the
+`i`th thing the store held before, and one change. Where the history is
+in the changed document itself, it passes `ADDS_UP`, the statements that
+read a whole document by design to say when it began and who took part.
 
 ## What an upgrade costs on a real library
 
@@ -827,8 +836,7 @@ them. So after changing a download, a render, an index or a stored
 layout, sync a real root and read its logs as well as running the
 suite. Which line answers which question:
 [`logging.md`](logging.md) §"After a large sync". Beside the logs, look
-for what was left behind: the files under each `render_markdown/`,
-against its documents, and a directory under the root that no
+for what was left behind: a directory under the root that no
 `[[groups]]` entry names.
 
 Write what you find as a dated audit under `audits/`, with counts and

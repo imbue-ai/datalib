@@ -789,6 +789,11 @@ is the recipe in code.
   order's index.
 - **A `VIRTUAL` generated column with an index plans as an ordinary
   index search, not a covering one**; an expression index is covering.
+- **`(a, b) >= (SELECT a, b FROM …)` seeks by `a` alone**, and walks
+  every row of that `a` up to the one named. Give the subquery's columns
+  a `+`, `(SELECT +a, +b FROM …)`, or bind the values, and it seeks by
+  both: in a transcript of 5,000 records, 55 steps in place of 60,000.
+  Plain SQLite does the same; the plan says `(a>?)` or `((a,b)>(?,?))`.
 - **An expression index over a payload field lists that field's values
   by seeks, reading no payload.** `CREATE INDEX … ON t
   (json_extract(payload, '$.f'))`, made on a table that already holds

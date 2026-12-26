@@ -176,7 +176,7 @@ Who sets it, always only on a message someone else sent:
 - Signal: `unread`, from `IncomingMessageDetails.read` false.
 - SMS Backup & Restore: `unread`, from `read="0"`; where several backup files hold the message, the one read last has
   the last word. A file that says nothing leaves no mark.
-- WhatsApp: with its chat, whose mark is `last_read_message_row_id`.
+- WhatsApp: with its chat, whose mark is `last_read_message_sort_id`.
 
 Beeper's mirror holds read columns on each message (`seenByMeAt`,
 `countsAsUnread`, `countsAsUnreadInThread` in `mx_room_messages`), but

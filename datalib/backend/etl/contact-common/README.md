@@ -1,8 +1,8 @@
 # contact-common — one page for every source about people
 
-The address book, LinkedIn's connections and Facebook's friends each
-hand this crate a `NormalizedContact` per person (in a `ContactDoc`) and
-get back the person's node, with their page (`directory_parts`). Who a person is,
+Every source that describes people (an address book, a chat's members, a
+forge's accounts) hands this crate a `NormalizedContact` per person (in a
+`ContactDoc`) and gets back the person's node, with their page (`directory_parts`). Who a person is,
 and what a handle is, is [`docs/dev/contacts.md`](../../../../docs/dev/contacts.md).
 
 ## The page

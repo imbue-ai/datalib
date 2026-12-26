@@ -27,6 +27,20 @@ one. A personal record whose `typeId` is not in the table in
 `src/records.rs` is shown as `Record type N` with its raw value
 rather than guessed at.
 
+[`organize.rs`](src/organize.rs) lists the functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `metric` | row of `garmin_daily` | its row of `organize_measured`: the day, and the values read out of it |
+| `day` | day in `organize_measured` | the day's section of the daily log |
+| `days` | source | the daily log's own node, and a page per family |
+| `activity` | row of `garmin_activities` | the activity |
+| `record` | row of `garmin_items` | the record, badge, gear, workout or goal |
+| `records` | source | the records page, and a heading per kind |
+| `device` | row of `garmin_devices` | the device |
+| `overview` | source | the overview, its weigh-ins read together |
+
 Each document is a node at the top of the source, and every piece of it
 is one node's body. A family page and an activity page are one piece,
 the document's own. On the overview, the daily log and the records

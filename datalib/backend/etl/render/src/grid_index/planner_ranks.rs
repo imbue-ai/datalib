@@ -51,6 +51,7 @@ const RANKS: &[(&str, Rank)] = &[
     ("nodes_by_diff_status", Rank::Many),
     ("nodes_by_place", Rank::Some),
     ("nodes_by_author", Rank::Some),
+    ("nodes_by_author_name", Rank::Some),
     ("nodes_by_author_last_digits", Rank::Some),
     ("nodes_in_document", Rank::Few),
     ("nodes_by_parent", Rank::Few),

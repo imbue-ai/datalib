@@ -1,4 +1,4 @@
-//! The render half of the `email` provider: raw store -> markdown and
+//! The render half of the `email` provider: raw store ->
 //! `datalib_nodes`. The download half is [`datalib_etl_email`].
 
 pub mod body;

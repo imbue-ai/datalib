@@ -5,6 +5,7 @@
 //! of its own, and tests in one binary each keep their stores in a folder
 //! of their own.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,44 @@ pub struct Ran {
     pub sql: String,
     pub file: String,
     pub work: Work,
+}
+
+/// How much more a statement may do beside a larger store. An index lookup's
+/// steps hardly grow with the table; a statement that reads what else the
+/// store holds does as many times more as the store is larger.
+const FACTOR: u64 = 2;
+/// Steps any run may add whatever it took in the smaller store.
+const SLACK: u64 = 50;
+
+/// The statements that did more in `large` than the same piece of work did in
+/// `small`, a store holding less besides: the costliest run of each, and how
+/// often it ran. Files are told apart by their names alone.
+pub fn grew(small: &[Ran], large: &[Ran]) -> Vec<String> {
+    let [small, large] = [small, large].map(|ran| {
+        let mut of: BTreeMap<(&str, &str), (u64, u64)> = BTreeMap::new();
+        for r in ran {
+            if crate::judge::reads_or_writes_rows(&r.sql) {
+                let file = r.file.rsplit('/').next().unwrap_or_default();
+                let (runs, steps) = of.entry((file, &r.sql)).or_default();
+                *runs += 1;
+                *steps = r.work.vm_steps.max(*steps);
+            }
+        }
+        of
+    });
+    assert!(!small.is_empty(), "no statement was recorded");
+    let mut grew = Vec::new();
+    for ((file, sql), (runs, steps)) in large {
+        let (was_runs, was_steps) = small.get(&(file, sql)).copied().unwrap_or_default();
+        if runs > FACTOR * was_runs || steps > FACTOR * was_steps + SLACK {
+            let sql = sql.split_whitespace().collect::<Vec<_>>().join(" ");
+            grew.push(format!(
+                "{file}: {was_runs} runs, {was_steps} steps at most; \
+                 now {runs} runs, {steps} steps at most: {sql}"
+            ));
+        }
+    }
+    grew
 }
 
 type Sink = Arc<Mutex<Vec<Ran>>>;
