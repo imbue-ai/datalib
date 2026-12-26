@@ -85,7 +85,7 @@ import { copyToClipboard } from "@/clipboard";
 import { filePathFromUrl, isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { openExternal } from "@/externalLinks";
 import { changed, oneAtATime, subscribeLive } from "@/live";
-import { KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
+import { KEEP_COLUMN_WIDTHS, PIN_FROM_HEADER } from "@/grid/columnLayout";
 import { followFrame, isDarkTheme } from "@/grid/gridFrame";
 import { pictureRowHeight } from "@/grid/pictureRows";
 import { keepExcludeEntries, sameSearch, withToken, filterToken } from "@/grid/query";
@@ -1820,8 +1820,7 @@ function gridOptions(): GridOption {
     datasetIdPropertyName: "uuid",
     // Cells are text, never markup: a row's snippet is the source's own.
     ...TEXT_ONLY_GRID,
-    // A pin the header menu asks for that the box is too narrow to hold.
-    errorCallback: (message: string) => pushToast(message.replace(/^\[SlickGrid\]\s*/, ""), "warn"),
+    ...PIN_FROM_HEADER,
     enableEmptyDataWarningMessage: false,
     darkMode: isDarkTheme(),
     ...KEEP_COLUMN_WIDTHS,
@@ -1844,7 +1843,6 @@ function gridOptions(): GridOption {
     enableSorting: true,
     multiColumnSort: true,
     enableColumnReorder: true,
-    enableHeaderMenu: true,
     enableGridMenu: true,
     enableColumnPicker: true,
     // Grouping this grid by source is the single most useful thing to do

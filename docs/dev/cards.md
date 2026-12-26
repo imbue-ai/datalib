@@ -724,6 +724,12 @@ holds; and `hide_when_uniform`, which has `GridCard` hide it while every
 row it holds has the same value in it and show it again when they differ. It compares the value the column's search names (the id),
 not its label.
 
+A person pins a column to either edge, or unpins it, from its header's
+menu; it then stays put while the others scroll sideways. Sources starts
+with its Name column pinned, and no other table starts with any. The
+search grid keeps the pins in its link; a `TableGrid` table forgets them
+on a reload, as it does the widths.
+
 The producer resolves, the viewer presents: an `identity` arrives with
 its label already looked up, because only the producer can, and the
 viewer decides what the icon token looks like. The one exception is
