@@ -3,22 +3,21 @@
 //! comment's saved versions — the first at the moment it was posted, the
 //! last the text it has now — and name neither the post nor the comment.
 //! A version is tied to what it is a version of by its text: the most
-//! alike post or comment made no later than it ([`histories`]).
+//! alike post or comment made no later than it ([`tied`]).
 
 use std::collections::BTreeMap;
 
 use datalib_etl_chat_common::types::NormalizedChatItem;
-use datalib_etl_render::blocks::typed;
+use datalib_etl_render::blocks::{self, typed, Block};
+use datalib_schema::problems::Problem;
 use serde_json::Value;
 use similar::TextDiff;
-
-use datalib_schema::problems::Problem;
 
 use crate::common::{
     chat_item, label_value, str_field, strip_mentions, ts_ms, unread_keys, unread_labels,
 };
-use crate::ids;
-use crate::processor::Owner;
+use crate::owner::Owner;
+use crate::{ids, kinds};
 
 /// How alike a version's text and a post's must be, as `similar`'s
 /// ratio, to be its version. On a real export an earlier version scored
@@ -55,38 +54,51 @@ impl Version {
     }
 }
 
-/// What a version may belong to: a post's or a comment's text now, and
-/// when it was made.
-pub struct Target<'a> {
-    pub text: &'a str,
+/// What a version may belong to: a post or a comment by its row, its text
+/// now, and when it was made.
+pub struct Target {
+    pub row_id: String,
+    pub text: String,
     pub date_ms: Option<i64>,
 }
 
 /// One thing's versions, oldest first, and which target they are of.
 #[derive(Debug, Clone, PartialEq)]
-pub struct History {
-    pub target: Option<usize>,
-    pub versions: Vec<Version>,
+struct History {
+    target: Option<usize>,
+    versions: Vec<Version>,
 }
 
-impl History {
-    /// What the versions not shown — the one that is the text now —
-    /// could not have read: theirs to carry on the target's own item.
-    pub fn unshown_problems(&self, now: &str) -> Vec<Problem> {
-        let now = words(now);
-        self.versions
-            .iter()
-            .filter(|v| words(&v.text) == now)
-            .flat_map(|v| v.problems.iter().cloned())
-            .collect()
-    }
+/// What one saved version is a version of, and how it is shown.
+#[derive(Debug, PartialEq)]
+pub struct Tied {
+    pub edit: String,
+    /// The post or comment, by its row; for one the export no longer has,
+    /// the last version of it.
+    pub of: String,
+    /// The first of the versions it is folded together with, above the
+    /// text they became. None for the version that is the text now, and
+    /// for the last one of something gone.
+    pub fold: Option<String>,
+}
 
-    /// The versions to show beside the target's text: every one whose
-    /// words are not the words it has now.
-    pub fn earlier<'a>(&'a self, now: &str) -> impl Iterator<Item = &'a Version> + 'a {
-        let now = words(now);
-        self.versions.iter().filter(move |v| words(&v.text) != now)
+pub fn tied(versions: Vec<Version>, targets: &[Target]) -> Vec<Tied> {
+    let mut out = Vec::new();
+    for History { target, versions } in histories(versions, targets) {
+        let last = &versions.last().expect("a history has a version").row_id;
+        let now = target.map(|i| (&targets[i].row_id, words(&targets[i].text)));
+        let is_folded = |v: &&Version| match &now {
+            Some((_, now)) => words(&v.text) != *now,
+            None => v.row_id != *last,
+        };
+        let first = versions.iter().find(is_folded).map(|v| &v.row_id);
+        out.extend(versions.iter().map(|v| Tied {
+            edit: v.row_id.clone(),
+            of: now.as_ref().map_or(last, |(row, _)| row).clone(),
+            fold: first.filter(|_| is_folded(&v)).cloned(),
+        }));
     }
+    out
 }
 
 /// Text as a reader sees it. The export writes a mention with its markup
@@ -100,8 +112,8 @@ fn words(text: &str) -> String {
 /// `fbid` are one thing's; a newer export gives none, so versions tied to
 /// one target are too, and so are versions of something gone that read
 /// alike.
-pub fn histories(versions: Vec<Version>, targets: &[Target<'_>]) -> Vec<History> {
-    let target_words: Vec<String> = targets.iter().map(|t| words(t.text)).collect();
+fn histories(versions: Vec<Version>, targets: &[Target]) -> Vec<History> {
+    let target_words: Vec<String> = targets.iter().map(|t| words(&t.text)).collect();
     let mut groups: BTreeMap<String, Vec<Version>> = BTreeMap::new();
     for v in versions {
         let key = v
@@ -145,38 +157,44 @@ fn read_alike(earlier: &[Version], later: &[Version]) -> bool {
     a.fbid.is_none() && b.fbid.is_none() && ratio(&words(&a.text), &words(&b.text)) >= MIN_RATIO
 }
 
-/// Earlier versions as items of their own, oldest first, folded
-/// together into one "another version" just above the text they became.
-pub fn version_items(
-    versions: &[&Version],
-    entity_kind: &'static str,
-    kind_label: datalib_schema::kinds::Kind,
-    owner: &Owner,
-) -> Vec<NormalizedChatItem> {
-    let Some(first) = versions.first() else {
-        return Vec::new();
-    };
-    let branch = format!("versions:{}", first.row_id);
-    versions
-        .iter()
-        .map(|v| {
-            let id = ids::version(&owner.source_id, entity_kind, &v.row_id, v.date_ms);
-            let text = typed(&strip_mentions(&v.text));
-            NormalizedChatItem {
-                kind_label: Some(kind_label),
-                branch: vec![branch.clone()],
-                problems: v.problems.clone(),
-                ..chat_item(id, owner.author(), v.date_ms, text, Vec::new())
-            }
-        })
-        .collect()
+/// The two things the export keeps saved versions of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edited {
+    Post,
+    Comment,
 }
 
-fn best_target(
+/// A version as an item of its own: folded, where `fold` names the first
+/// of its fold, or all there is to show of something gone.
+pub fn version_item(
     v: &Version,
-    targets: &[Target<'_>],
-    target_words: &[String],
-) -> Option<(usize, f32)> {
+    of: Edited,
+    fold: Option<&str>,
+    owner: &Owner,
+) -> NormalizedChatItem {
+    let (entity_kind, kind_label, what) = match of {
+        Edited::Post => (ids::KIND_POST_VERSION, kinds::FACEBOOK_POST_VERSION, "post"),
+        Edited::Comment => (
+            ids::KIND_COMMENT_VERSION,
+            kinds::FACEBOOK_COMMENT_VERSION,
+            "comment",
+        ),
+    };
+    let mut text = typed(&strip_mentions(&v.text));
+    if fold.is_none() {
+        let gone = format!("The last saved version of a {what} the export no longer has.");
+        text.push(Block::Para(vec![blocks::em(&gone)]));
+    }
+    let id = ids::version(&owner.source_id, entity_kind, &v.row_id, v.date_ms);
+    NormalizedChatItem {
+        kind_label: Some(kind_label),
+        branch: fold.map(|f| format!("versions:{f}")).into_iter().collect(),
+        problems: v.problems.clone(),
+        ..chat_item(id, owner.author(), v.date_ms, text, Vec::new())
+    }
+}
+
+fn best_target(v: &Version, targets: &[Target], target_words: &[String]) -> Option<(usize, f32)> {
     let version_words = words(&v.text);
     targets
         .iter()
@@ -211,26 +229,37 @@ mod tests {
         }
     }
 
+    fn target(row: &str, text: &str, ms: i64) -> Target {
+        Target {
+            row_id: row.to_string(),
+            text: text.to_string(),
+            date_ms: Some(ms),
+        }
+    }
+
+    /// Each version as `edit of what it is a version of, in the fold`.
+    fn said(versions: Vec<Version>, targets: &[Target]) -> Vec<String> {
+        let mut out: Vec<String> = tied(versions, targets)
+            .into_iter()
+            .map(|t| {
+                format!(
+                    "{} of {} in {}",
+                    t.edit,
+                    t.of,
+                    t.fold.as_deref().unwrap_or("-")
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    }
+
     #[test]
     fn versions_go_to_the_most_alike_post_made_before_them() {
-        let targets = [
-            Target {
-                text: "Tea, Earl Grey, hot. ☕ Evening in Ten Forward.",
-                date_ms: Some(1_000),
-            },
-            Target {
-                text: "Engage.",
-                date_ms: Some(2_000),
-            },
-        ];
-        let got = histories(
+        let now = "Tea, Earl Grey, hot. ☕ Evening in Ten Forward.";
+        let got = said(
             vec![
-                version(
-                    "e2",
-                    Some("9"),
-                    "Tea, Earl Grey, hot. ☕ Evening in Ten Forward.",
-                    1_013,
-                ),
+                version("e2", Some("9"), now, 1_013),
                 version(
                     "e1",
                     Some("9"),
@@ -239,26 +268,16 @@ mod tests {
                 ),
                 version("e3", None, "Something nobody can place at all", 5_000),
             ],
-            &targets,
+            &[
+                target("tea", now, 1_000),
+                target("engage", "Engage.", 2_000),
+            ],
         );
-        assert_eq!(got.len(), 2);
-        let tea = got.iter().find(|h| h.target == Some(0)).unwrap();
         assert_eq!(
-            tea.versions
-                .iter()
-                .map(|v| v.row_id.as_str())
-                .collect::<Vec<_>>(),
-            ["e1", "e2"],
-            "oldest first"
-        );
-        let earlier: Vec<&str> = tea
-            .earlier(targets[0].text)
-            .map(|v| v.row_id.as_str())
-            .collect();
-        assert_eq!(earlier, ["e1"], "the version it has now is not shown twice");
-        assert!(
-            got.iter().any(|h| h.target.is_none()),
-            "an edit of nothing in the export"
+            got,
+            ["e1 of tea in e1", "e2 of tea in -", "e3 of e3 in -"],
+            "the version it has now is not folded, and an edit of nothing in the \
+             export is of itself"
         );
     }
 
@@ -267,11 +286,7 @@ mod tests {
     /// version of a post gone.
     #[test]
     fn versions_with_no_fbid_are_grouped_by_what_they_are_versions_of() {
-        let targets = [Target {
-            text: "Tea, Earl Grey, hot. Evening in Ten Forward.",
-            date_ms: Some(1_000),
-        }];
-        let got = histories(
+        let got = said(
             vec![
                 version("b", None, "Tea, Earl Grey, hot. Evening in Ten Fwd.", 1_020),
                 version("a", None, "Tea, Earl Grey, hot. Evening in Ten", 1_010),
@@ -279,29 +294,59 @@ mod tests {
                 version("c", None, "Set a course for Risa, warp five", 1_030),
                 version("e", None, "Shields up", 1_050),
             ],
-            &targets,
+            &[target(
+                "tea",
+                "Tea, Earl Grey, hot. Evening in Ten Forward.",
+                1_000,
+            )],
         );
-        let rows: Vec<(Option<usize>, Vec<&str>)> = got
-            .iter()
-            .map(|h| (h.target, h.versions.iter().map(|v| &*v.row_id).collect()))
-            .collect();
         assert_eq!(
-            rows,
+            got,
             [
-                (Some(0), vec!["a", "b"]),
-                (None, vec!["c", "d"]),
-                (None, vec!["e"]),
+                "a of tea in a",
+                "b of tea in a",
+                "c of d in c",
+                "d of d in -",
+                "e of e in -",
             ]
         );
     }
 
+    /// A life event's words are its description, and an edit writes a
+    /// mention with its markup where the post has it without: neither of
+    /// two such edits is another version of it.
+    #[test]
+    fn a_mentions_markup_is_no_other_version() {
+        let got = said(
+            vec![
+                version(
+                    "e1",
+                    Some("1"),
+                    "A new ship, a new crew.\n\n@[170100000000003:2048:William Riker]",
+                    100,
+                ),
+                version(
+                    "e2",
+                    Some("2"),
+                    "A new ship, a new crew.\n\n2048:William Riker",
+                    100,
+                ),
+            ],
+            &[target(
+                "r1",
+                "A new ship, a new crew.\n\n2048:William Riker",
+                100,
+            )],
+        );
+        assert_eq!(got, ["e1 of r1 in -", "e2 of r1 in -"]);
+    }
+
     #[test]
     fn a_post_made_after_the_version_cannot_be_its_target() {
-        let targets = [Target {
-            text: "Make it so.",
-            date_ms: Some(10_000),
-        }];
-        let got = histories(vec![version("e", None, "Make it so.", 5_000)], &targets);
-        assert_eq!(got[0].target, None);
+        let got = said(
+            vec![version("e", None, "Make it so.", 5_000)],
+            &[target("r", "Make it so.", 10_000)],
+        );
+        assert_eq!(got, ["e of e in -"]);
     }
 }

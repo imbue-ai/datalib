@@ -8,9 +8,6 @@ use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_claude::ingest::api::{sessions_request, SESSIONS_BASE};
 use datalib_etl_claude::ingest::{db_path_for, fetch, FetchOptions, FetchSummary, RawDb};
 use datalib_etl_claude::synthesize::ClaudeSynth;
-use datalib_etl_claude_render::render::parse::parse;
-use datalib_etl_claude_render::render::render::render_all;
-use datalib_etl_render::inputs::RawRange;
 use datalib_etl_web::http::HttpResponse;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::{write_fixture, Synthesizer};
@@ -78,30 +75,9 @@ async fn a_cowork_task_renders_as_a_conversation() {
     let summary = download(&raw, |_| {}).await;
     assert_eq!(summary.cowork_fetched, 1);
 
-    let parsed = parse(&raw, RawRange::cold()).unwrap();
-    let mut docs = Vec::new();
-    render_all(
-        &parsed,
-        "claude",
-        "claude/ingest",
-        Default::default(),
-        &datalib_etl::progress::Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-        1,
-    )
-    .unwrap();
-    let doc = docs
-        .iter()
-        .find(|d| {
-            d.rows
-                .iter()
-                .any(|r| r.upstream_id.as_deref() == Some(ROSTER))
-        })
-        .expect("the Cowork task rendered a document");
-    let md = doc.markdown();
+    let made = super::claude_render::rendered(&raw).await;
+    let task = made.node("Chat", ROSTER);
+    let md = &made.pages[&task.uuid];
     assert!(
         !md.contains("system-reminder"),
         "what the app attached to a prompt stays out of the page"
@@ -116,13 +92,8 @@ async fn a_cowork_task_renders_as_a_conversation() {
     assert!(said("I'll read the crew list first.") < said("Tool use: Read"));
     assert!(said("Tool result: Write") < said("Done: roster.md lists"));
     insta::assert_snapshot!("cowork_task_md", md);
-    let head = doc
-        .rows
-        .iter()
-        .find(|r| r.upstream_id.as_deref() == Some(ROSTER))
-        .unwrap();
     assert_eq!(
-        head.source_url.as_deref(),
+        task.source_url.as_deref(),
         Some("https://claude.ai/cowork/cse_01TngRosterReadyRoom1701D")
     );
 }

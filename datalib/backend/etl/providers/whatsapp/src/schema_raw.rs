@@ -14,8 +14,8 @@
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::doltlite_raw::{self as dr, Migration};
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl_macros::CasEdgeRow;
-use datalib_etl_sqlite_mirror::MirrorIndex;
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
@@ -96,22 +96,17 @@ pub fn full_ddl() -> Vec<String> {
 }
 
 /// The indexes the render reads msgstore's tables by, beyond their keys:
-/// a chat's messages, and a message's reactions. The mirror copies no
+/// a chat's messages, a message's reactions, and the row of a jid. The mirror copies no
 /// index of the phone's, so it makes these each time it fills a table
 /// (`MirrorOptions::indexes`).
-pub const MSGSTORE_INDEXES: &[MirrorIndex] = &[
-    MirrorIndex {
-        name: "message_by_chat_row_id",
-        table: "message",
-        columns: &["chat_row_id"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "message_add_on_by_parent",
-        table: "message_add_on",
-        columns: &["parent_message_row_id"],
-        unique: false,
-    },
+pub const MSGSTORE_INDEXES: &[RawIndex] = &[
+    RawIndex::new("message_by_chat_row_id", "message", "{chat_row_id}"),
+    RawIndex::new(
+        "message_add_on_by_parent",
+        "message_add_on",
+        "{parent_message_row_id}",
+    ),
+    RawIndex::new("jid_by_raw_string", "jid", "{raw_string}"),
 ];
 
 /// The raw store's migration ladder (etl/README.md §"The migration
@@ -130,6 +125,16 @@ pub const LADDER: &[Migration] = &[
     Migration {
         version: 3,
         name: "the indexes the render reads msgstore's tables by are made",
+        apply: |conn| {
+            Box::pin(datalib_etl_sqlite_mirror::create_indexes(
+                conn,
+                MSGSTORE_INDEXES,
+            ))
+        },
+    },
+    Migration {
+        version: 4,
+        name: "the index a jid's row is found by is made",
         apply: |conn| {
             Box::pin(datalib_etl_sqlite_mirror::create_indexes(
                 conn,

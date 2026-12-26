@@ -15,9 +15,14 @@ use datalib_sql::sql;
 use datalib_store_meta::step_of;
 
 use crate::emitted::{self, NODE};
-use crate::reader::{Answers, SUM};
+use crate::reader::{Answers, Taken, SUM};
 use crate::store::{self, Watch};
-use crate::{Function, Source, Units};
+use crate::table::Lacks;
+use crate::{Function, Source, Table, Units};
+
+/// Of each raw table, its columns, each with its place in the key. Not their
+/// types or their order, which a migrated table may declare otherwise.
+type Shapes = BTreeMap<String, BTreeMap<String, i64>>;
 
 /// Nodes removed at once.
 const SWEPT_AT_ONCE: usize = 5_000;
@@ -25,7 +30,8 @@ const SWEPT_AT_ONCE: usize = 5_000;
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     /// The most units built at once. A batch that reads more than `bytes`
-    /// makes the next smaller, and one well under it makes it larger.
+    /// makes the next smaller, and one well under it makes it larger. The
+    /// files it is handed are never more than that at once.
     pub units: usize,
     pub bytes: usize,
     /// End, as a kill would, once this many are built.
@@ -35,7 +41,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            units: 1_000,
+            units: 5_000,
             bytes: 64 << 20,
             stop_after: None,
         }
@@ -186,9 +192,12 @@ impl Run<'_> {
     async fn batches(&self, observer: &mut dyn Observer, owing: Owing<'_>) -> Result<Report> {
         let mut report = Report::default();
         let started = Instant::now();
+        let (shapes, lacks) = self.raw_shapes().await?;
+        let raw = self.source.raw().into_iter();
+        let held: Vec<_> = raw.filter(|t| shapes.contains_key(t.name)).collect();
         match owing {
-            Owing::SinceLast => self.owe(&mut report).await,
-            Owing::ChangedSince(since) => self.owe_named(since, &mut report).await,
+            Owing::SinceLast => self.owe(&shapes, &held, &lacks, &mut report).await,
+            Owing::ChangedSince(since) => self.owe_named(since, &held, &lacks, &mut report).await,
         }
         .context("work out what is owed")?;
         report.owing_ms = started.elapsed().as_millis();
@@ -197,9 +206,11 @@ impl Run<'_> {
             source_id: self.source.id().into(),
             raw: self.raw.pool(),
             blobs: self.blobs,
+            files_at_once: self.limits.bytes,
             organized: self.store,
             written: store::written(self.source).iter().map(|t| t.name).collect(),
-            raw_tables: self.source.raw().iter().map(|t| t.name).collect(),
+            raw_tables: held.iter().map(|t| t.name).collect(),
+            lacks,
             indexes: HashMap::new(),
             bytes: 0,
             statements: 0,
@@ -241,27 +252,11 @@ impl Run<'_> {
             .await?;
             observer.owed(owed as usize);
             let mut at_once = limits.units;
-            loop {
-                let left = limits.stop_after.map(|n| n.saturating_sub(report.units()));
-                if left == Some(0) {
-                    return Ok(false);
-                }
-                let take = left.map_or(at_once, |left| at_once.min(left));
-                let units: Vec<String> = sql!(
-                    "etl.organize.list_next_owed",
-                    "SELECT unit FROM organize_owed WHERE function = ? ORDER BY unit LIMIT ?"
-                )
-                .query_scalar()
-                .bind(f.name)
-                .bind(take as i64)
-                .fetch_all(&mut **lock.acquire().await?.conn())
-                .await?;
-                if units.is_empty() {
-                    break;
-                }
-                report.built[position].1 += units.len();
+            let mut next = self.take(answers, f, 0, at_once, report).await?;
+            while let Some((nth, units)) = next {
+                report.built[position].1 += units.units.len();
                 let mut batch = Batch {
-                    units: units.len(),
+                    units: units.units.len(),
                     ..Batch::default()
                 };
                 let before = answers.bytes;
@@ -274,8 +269,9 @@ impl Run<'_> {
                 } else if read < limits.bytes / 4 {
                     at_once = (at_once * 2).min(limits.units);
                 }
+                let ahead = self.take(answers, f, nth.1, at_once, report).await?;
                 let writing = Instant::now();
-                self.write(position, &mut built, &mut batch, report)
+                self.write(position, &mut built, nth, &mut batch, report)
                     .await
                     .with_context(|| format!("write what {} built", f.name))?;
                 if observer.batch(batch)? {
@@ -285,16 +281,56 @@ impl Run<'_> {
                     sealed?;
                 }
                 report.writing_ms += writing.elapsed().as_millis();
+                next = match ahead {
+                    Some(ahead) => Some(ahead),
+                    // What was written may have owed more of this one.
+                    None => self.take(answers, f, 0, at_once, report).await?,
+                };
+            }
+            if limits.stop_after.is_some_and(|n| report.units() >= n) {
+                return Ok(false);
             }
             earlier.extend(f.writes.map(|t| t.name));
         }
         Ok(true)
     }
 
+    /// The next units owed of `f` after the `after`th, at most `at_once` or
+    /// what the limits leave, with where in the queue they are.
+    async fn take(
+        &self,
+        answers: &mut Answers<'_>,
+        f: &Function,
+        after: i64,
+        at_once: usize,
+        report: &Report,
+    ) -> Result<Option<((i64, i64), Taken)>> {
+        let left = self.limits.stop_after;
+        let left = left.map_or(at_once, |n| n.saturating_sub(report.units()));
+        let owed: Vec<(i64, String)> = sql!(
+            "etl.organize.list_next_owed",
+            "SELECT nth, unit FROM organize_owed INDEXED BY organize_owed_in_turn \
+              WHERE function = ? AND nth > ? ORDER BY nth LIMIT ?"
+        )
+        .query_as()
+        .bind(f.name)
+        .bind(after)
+        .bind(at_once.min(left) as i64)
+        .fetch_all(&mut **self.store.write_lock().acquire().await?.conn())
+        .await?;
+        let (Some(first), Some(last)) = (owed.first(), owed.last()) else {
+            return Ok(None);
+        };
+        let nth = (first.0, last.0);
+        let units = owed.into_iter().map(|(_, unit)| unit).collect();
+        Ok(Some((nth, answers.take(f, units).await?)))
+    }
+
     async fn write(
         &self,
         position: usize,
         built: &mut [crate::reader::Built],
+        nth: (i64, i64),
         batch: &mut Batch,
         report: &mut Report,
     ) -> Result<()> {
@@ -307,7 +343,7 @@ impl Run<'_> {
         // One that asked for a node may have it now; those of this batch have
         // had their answer.
         store::owe_askers(conn, NODE, &settled.let_go).await?;
-        let wrote = store::write(conn, source, function, built).await?;
+        let wrote = store::write(conn, source, function, built, nth).await?;
         for (function, unit) in &settled.outranked {
             store::owe(conn, function, std::slice::from_ref(unit)).await?;
         }
@@ -357,7 +393,7 @@ impl Run<'_> {
         let mut guard = store.write_lock().acquire().await?;
         let marked = sql!(
             "etl.organize.clear_owed_sweep",
-            "DELETE FROM organize_owed WHERE function = ?"
+            "DELETE FROM organize_owed INDEXED BY organize_owed_in_turn WHERE function = ?"
         )
         .query()
         .bind(store::SWEEP)
@@ -385,7 +421,7 @@ impl Run<'_> {
         }
         store.keep_inputs_of_only(&[])?;
         let scopes: BTreeSet<String> = found.into_iter().map(|p| p.scope_key).collect();
-        store.drop_problems_in_no(&scopes)?;
+        store.keep_problems_in_only(&scopes)?;
         let changed: Vec<String> = changed.into_iter().collect();
         let conn = &mut store.write_lock().acquire().await?;
         store::owe_askers(conn.conn(), SUM, &changed).await?;
@@ -395,10 +431,16 @@ impl Run<'_> {
     /// Move the cursor to `raw`'s commit and owe, in the same transaction,
     /// every unit that move could change. Where it could change none the
     /// cursor stays, so that a sync that fetched nothing writes nothing.
-    async fn owe(&self, report: &mut Report) -> Result<()> {
+    async fn owe(
+        &self,
+        shapes: &Shapes,
+        held: &[&'static Table],
+        lacks: &Lacks,
+        report: &mut Report,
+    ) -> Result<()> {
         let (source, raw) = (self.source, self.raw);
         let to = raw.pin().commit().to_string();
-        let stamp = self.stamp().await?;
+        let stamp = self.stamp(shapes);
         let (step, file) = (step_of(self.raw_db), self.raw_db.file_name());
         let raw_store = step.zip(file.and_then(|f| f.to_str()));
         let raw_store = raw_store.map(|(step, file)| format!("{step}/{file}"));
@@ -429,15 +471,16 @@ impl Run<'_> {
                 report.moved = true;
                 store::forget_all_but(conn, source.functions()).await?;
                 for f in source.functions() {
-                    store::owe_everything(raw.pool(), conn, source, f).await?;
+                    store::owe_everything(raw.pool(), conn, source, held, lacks, f).await?;
                 }
                 store::owe(conn, store::SWEEP, &[String::new()]).await?;
             }
             Some(from) if from != to => {
-                let mut watch = Watch::new(conn, source, source.raw()).await?;
-                for table in source.raw() {
+                let mut watch = Watch::new(conn, source, held.to_vec()).await?;
+                for table in held {
+                    let range = (from.as_str(), to.as_str());
                     report.raw_changes +=
-                        store::diff(raw.pool(), conn, &mut watch, table, &from, &to).await?;
+                        store::diff(raw.pool(), conn, &mut watch, table, lacks, range).await?;
                 }
             }
             Some(_) => {}
@@ -465,34 +508,73 @@ impl Run<'_> {
     /// functions `organize_functions` lists: the source's version, the
     /// settings, and the raw tables' shapes, since a row diff across a
     /// change to one is not to be relied on.
-    async fn stamp(&self) -> Result<String> {
-        let source = self.source;
-        let raw: Vec<&str> = source.raw().iter().map(|t| t.name).collect();
-        let shapes: BTreeMap<String, String> = sql!(
-            "etl.organize.read_table_shapes",
-            "SELECT name, sql FROM sqlite_master \
-          WHERE type = 'table' AND name IN (SELECT value FROM json_each(?))"
-        )
-        .query_as::<(String, String)>()
-        .bind(serde_json::to_string(&raw)?)
-        .fetch_all(self.raw.pool())
-        .await?
-        .into_iter()
-        .collect();
-        if let Some(table) = raw.iter().find(|t| !shapes.contains_key(**t)) {
-            bail!("the raw store has no table {table}");
-        }
-        Ok(serde_json::json!({
-            "version": source.version(),
+    fn stamp(&self, shapes: &Shapes) -> String {
+        serde_json::json!({
+            "version": self.source.version(),
             "params": self.params,
             "raw": shapes,
         })
-        .to_string())
+        .to_string()
+    }
+
+    /// The columns of each raw table the store has, and which tables and
+    /// columns it is without.
+    async fn raw_shapes(&self) -> Result<(Shapes, Lacks)> {
+        let raw = self.source.raw();
+        let names: Vec<&str> = raw.iter().map(|t| t.name).collect();
+        let found: Vec<(String, String, i64)> = sql!(
+            "etl.organize.list_raw_columns",
+            "SELECT t.value, c.name, c.pk FROM json_each(?) t, pragma_table_info(t.value) c"
+        )
+        .query_as()
+        .bind(serde_json::to_string(&names)?)
+        .fetch_all(self.raw.pool())
+        .await?;
+        let mut shapes = Shapes::new();
+        for (table, column, in_key) in found {
+            shapes.entry(table).or_default().insert(column, in_key);
+        }
+        let optional: Vec<&str> = self.source.optional().iter().map(|t| t.name).collect();
+        // One the download has never filled has none of them, and holds nothing.
+        let mut needed = raw.iter().filter(|t| !optional.contains(&t.name));
+        let never_filled = needed.all(|t| !shapes.contains_key(t.name));
+        let mut lacks = Lacks::default();
+        for Table {
+            name,
+            columns: used,
+            ..
+        } in raw
+        {
+            let Some(has) = shapes.get(*name) else {
+                if !optional.contains(name) && !never_filled {
+                    bail!("the raw store has no table {name}");
+                }
+                lacks.tables.insert(name);
+                continue;
+            };
+            for column in *used {
+                let mut from = column.raw().into_iter();
+                let Some(missing) = from.find(|c| !has.contains_key(*c)) else {
+                    continue;
+                };
+                if !column.optional {
+                    bail!("the raw store's {name} has no column {missing}");
+                }
+                lacks.columns.insert((name, column.name));
+            }
+        }
+        Ok((shapes, lacks))
     }
 
     /// Owe the units named by a row that differs between the commit `since`
     /// and the raw store's.
-    async fn owe_named(&self, since: &str, report: &mut Report) -> Result<()> {
+    async fn owe_named(
+        &self,
+        since: &str,
+        held: &[&'static Table],
+        lacks: &Lacks,
+        report: &mut Report,
+    ) -> Result<()> {
         let (source, raw) = (self.source, self.raw);
         let to = raw.pin().commit().to_string();
         let mut guard = self.store.write_lock().acquire().await?;
@@ -504,10 +586,11 @@ impl Run<'_> {
                 }
             }
         }
-        let mut watch = Watch::new(conn, source, source.raw()).await?;
-        for table in source.raw() {
+        let mut watch = Watch::new(conn, source, held.to_vec()).await?;
+        for table in held {
+            let range = (since, to.as_str());
             report.raw_changes +=
-                store::diff(raw.pool(), conn, &mut watch, table, since, &to).await?;
+                store::diff(raw.pool(), conn, &mut watch, table, lacks, range).await?;
         }
         Ok(())
     }

@@ -10,7 +10,7 @@ use std::path::Path;
 
 use anyhow::Result;
 use datalib_etl::doltlite_raw::{self, Migration};
-use datalib_etl_sqlite_mirror::MirrorIndex;
+use datalib_etl::raw_index::RawIndex;
 use sqlx::SqlitePool;
 
 /// The tables that hold one image's facts, each naming it in `image`.
@@ -33,157 +33,114 @@ pub const IMAGE_TABLES: &[&str] = &[
 /// person by its face, and each of [`IMAGE_TABLES`] by `image`. Every
 /// table the render joins by `id_local` keeps it unique, as the catalog
 /// does, where the mirror keys the table on `id_global`.
-pub const CATALOG_INDEXES: &[MirrorIndex] = &[
-    MirrorIndex {
-        name: "adobe_images_by_id_global",
-        table: "Adobe_images",
-        columns: &["id_global"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "adobe_images_by_id_local",
-        table: "Adobe_images",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aglibraryfile_by_id_local",
-        table: "AgLibraryFile",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aglibraryface_by_id_local",
-        table: "AgLibraryFace",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aglibraryrootfolder_by_id_local",
-        table: "AgLibraryRootFolder",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aglibraryfolder_by_id_local",
-        table: "AgLibraryFolder",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aglibrarykeyword_by_id_local",
-        table: "AgLibraryKeyword",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aginternedexifcameramodel_by_id_local",
-        table: "AgInternedExifCameraModel",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aginternedexiflens_by_id_local",
-        table: "AgInternedExifLens",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aginternediptccity_by_id_local",
-        table: "AgInternedIptcCity",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aginternediptcstate_by_id_local",
-        table: "AgInternedIptcState",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aginternediptccountry_by_id_local",
-        table: "AgInternedIptcCountry",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aginternediptclocation_by_id_local",
-        table: "AgInternedIptcLocation",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aginternediptccreator_by_id_local",
-        table: "AgInternedIptcCreator",
-        columns: &["id_local"],
-        unique: true,
-    },
-    MirrorIndex {
-        name: "aglibrarykeywordface_by_face",
-        table: "AgLibraryKeywordFace",
-        columns: &["face"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "aglibraryiptc_by_image",
-        table: "AgLibraryIPTC",
-        columns: &["image"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "agharvestedexifmetadata_by_image",
-        table: "AgHarvestedExifMetadata",
-        columns: &["image"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "agharvestediptcmetadata_by_image",
-        table: "AgHarvestedIptcMetadata",
-        columns: &["image"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "aglibrarykeywordimage_by_image",
-        table: "AgLibraryKeywordImage",
-        columns: &["image"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "aglibraryface_by_image",
-        table: "AgLibraryFace",
-        columns: &["image"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "aglibrarycollectionimage_by_image",
-        table: "AgLibraryCollectionImage",
-        columns: &["image"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "aglibrarypublishedcollectionimage_by_image",
-        table: "AgLibraryPublishedCollectionImage",
-        columns: &["image"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "adobe_additionalmetadata_by_image",
-        table: "Adobe_AdditionalMetadata",
-        columns: &["image"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "agvideoinfo_by_image",
-        table: "AgVideoInfo",
-        columns: &["image"],
-        unique: false,
-    },
-    MirrorIndex {
-        name: "adobe_imagedevelopsettings_by_image",
-        table: "Adobe_imageDevelopSettings",
-        columns: &["image"],
-        unique: false,
-    },
+pub const CATALOG_INDEXES: &[RawIndex] = &[
+    RawIndex::new("adobe_images_by_id_global", "Adobe_images", "{id_global}"),
+    RawIndex::new("adobe_images_by_id_local", "Adobe_images", "{id_local}").unique(),
+    RawIndex::new("aglibraryfile_by_id_local", "AgLibraryFile", "{id_local}").unique(),
+    RawIndex::new("aglibraryface_by_id_local", "AgLibraryFace", "{id_local}").unique(),
+    RawIndex::new(
+        "aglibraryrootfolder_by_id_local",
+        "AgLibraryRootFolder",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aglibraryfolder_by_id_local",
+        "AgLibraryFolder",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aglibrarykeyword_by_id_local",
+        "AgLibraryKeyword",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aginternedexifcameramodel_by_id_local",
+        "AgInternedExifCameraModel",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aginternedexiflens_by_id_local",
+        "AgInternedExifLens",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aginternediptccity_by_id_local",
+        "AgInternedIptcCity",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aginternediptcstate_by_id_local",
+        "AgInternedIptcState",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aginternediptccountry_by_id_local",
+        "AgInternedIptcCountry",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aginternediptclocation_by_id_local",
+        "AgInternedIptcLocation",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aginternediptccreator_by_id_local",
+        "AgInternedIptcCreator",
+        "{id_local}",
+    )
+    .unique(),
+    RawIndex::new(
+        "aglibrarykeywordface_by_face",
+        "AgLibraryKeywordFace",
+        "{face}",
+    ),
+    RawIndex::new("aglibraryiptc_by_image", "AgLibraryIPTC", "{image}"),
+    RawIndex::new(
+        "agharvestedexifmetadata_by_image",
+        "AgHarvestedExifMetadata",
+        "{image}",
+    ),
+    RawIndex::new(
+        "agharvestediptcmetadata_by_image",
+        "AgHarvestedIptcMetadata",
+        "{image}",
+    ),
+    RawIndex::new(
+        "aglibrarykeywordimage_by_image",
+        "AgLibraryKeywordImage",
+        "{image}",
+    ),
+    RawIndex::new("aglibraryface_by_image", "AgLibraryFace", "{image}"),
+    RawIndex::new(
+        "aglibrarycollectionimage_by_image",
+        "AgLibraryCollectionImage",
+        "{image}",
+    ),
+    RawIndex::new(
+        "aglibrarypublishedcollectionimage_by_image",
+        "AgLibraryPublishedCollectionImage",
+        "{image}",
+    ),
+    RawIndex::new(
+        "adobe_additionalmetadata_by_image",
+        "Adobe_AdditionalMetadata",
+        "{image}",
+    ),
+    RawIndex::new("agvideoinfo_by_image", "AgVideoInfo", "{image}"),
+    RawIndex::new(
+        "adobe_imagedevelopsettings_by_image",
+        "Adobe_imageDevelopSettings",
+        "{image}",
+    ),
 ];
 
 /// The raw store's migration ladder (etl/README.md §"The migration

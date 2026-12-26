@@ -1,835 +1,289 @@
-//! Render what the export holds: through the shared chat renderer, a
-//! document per Google Chat space, Google Voice conversation and activity
-//! feed (Gemini, YouTube, Maps photos: [`crate::feeds`]), and per My Maps
-//! map and Play Books book ([`crate::pages`]); as documents of their own
-//! shape, the Maps reviews, starred places and lists ([`crate::maps`]) and
-//! what `export_records` holds ([`crate::exports`]).
+//! What the products are drawn with: their pages, and an item and a node by
+//! the account the export is of.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
-
-use anyhow::{Context, Result};
-use datalib_etl::blob_cas::CasEdgeRow;
-use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::changed_chats;
-use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile, RenderUnits};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    own_stamp_ms, AuthorKind, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
-    NormalizedChatItem, NormalizedDoc, Recipient, UpstreamRef,
+    own_stamp_ms, AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChat,
+    NormalizedChatItem,
 };
-use datalib_etl_chat_common::{render_batched, ChatBlobs};
-use datalib_etl_render::blocks::{self, strong, text, Block};
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::{changed_rows, keys_reading, Inputs, RawRange, RenderUnit};
+use datalib_etl_chat_common::Layout;
+use datalib_etl_doc_common::record_page::Node;
+use datalib_etl_doc_common::Inline;
+use datalib_etl_render::blocks::{self, Block};
+use datalib_etl_render::order_key::OrderKey;
 use datalib_handle::Handle;
+use datalib_id::Identity;
 use datalib_schema::data_nodes::DataNodeRow;
+use datalib_schema::kinds::Kind;
 use datalib_schema::problems::Problem;
+use datalib_schema::providers::Provider;
+use datalib_time::record_stamp_from_unix_millis_at;
 use serde_json::Value;
 
-use crate::exports::{self, Held};
-use crate::feeds::{self, FileRow, Row};
-use crate::maps::{self, MapsRows};
-use crate::{chat, gemini, ids, maps_photos, pages, youtube};
+use crate::raw::Record;
+use crate::{ids, kinds};
 
-use datalib_etl_google_takeout::ingest::google_voice::schema_raw::VoiceAttachmentRow;
-use datalib_etl_google_takeout::ingest::{db_path_for, RawDb};
-use datalib_schema::providers::Provider;
-use datalib_sql::{sql_id, Sql};
+/// Bump when what this crate writes for a row changes.
+pub const RENDER_VERSION: u32 = 26;
 
-/// Bump when what this crate writes for a document changes, so that the
-/// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 25;
-
-fn profile() -> RenderProfile {
-    RenderProfile {
-        stamp_precision: ids::STAMP_PRECISION,
-        provider: Provider::GoogleTakeout,
-        source_label: "Google Chat".to_string(),
-        chat_kind: crate::kinds::GOOGLE_CHAT,
-        message_kind: crate::kinds::GOOGLE_CHAT_MESSAGE,
-        reaction_kind: crate::kinds::GOOGLE_CHAT_REACTION,
-        chat_entity_kind: ids::KIND_SPACE,
-        render_version: RENDER_VERSION,
-        layout: datalib_etl_chat_common::Layout::Chat,
-        remote_media: None,
-    }
-}
-
-fn voice_profile() -> RenderProfile {
-    RenderProfile {
-        stamp_precision: ids::STAMP_PRECISION,
-        provider: Provider::GoogleTakeout,
-        source_label: "Google Voice".to_string(),
-        chat_kind: crate::kinds::GOOGLE_VOICE_CONVERSATION,
-        message_kind: crate::kinds::GOOGLE_VOICE_MESSAGE,
-        reaction_kind: crate::kinds::GOOGLE_VOICE_REACTION,
-        chat_entity_kind: ids::KIND_VOICE_CONVERSATION,
-        render_version: RENDER_VERSION,
-        layout: datalib_etl_chat_common::Layout::Chat,
-        remote_media: None,
-    }
-}
-
-/// A Chat attachment edge's row id is the bundle key; its name is its
-/// name less the message it is under.
-const CHAT_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
-            NULL AS content_type, \
-            substr(name, length(owner_id) + 2) AS upstream_name \
-     FROM chat_attachments \
-     WHERE id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
-
-/// The Gemini attachment edge's row id is the bundle key; its name is
-/// its name less the activity it is under.
-const GEMINI_BLOB_PROJECTION: &str = "SELECT id AS ref_id, blake3, \
-            NULL AS content_type, \
-            substr(name, length(owner_id) + 2) AS upstream_name \
-     FROM gemini_attachments \
-     WHERE id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
-
-/// A Maps photo's media is its edge's; the photo's id is the bundle key.
-const MAPS_PHOTO_BLOB_PROJECTION: &str = "SELECT owner_id AS ref_id, blake3, \
-            NULL AS content_type, name AS upstream_name \
-     FROM maps_photo_files INDEXED BY maps_photo_files_by_owner_id \
-     WHERE owner_id IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL";
-
-/// Every row one pass reads off the store. Attachment bytes are not
-/// among them: render reads those a batch of chats at a time.
-struct Loaded {
-    messages: Vec<(String, Value)>,
-    groups: Vec<(String, Value)>,
-    users: Vec<(String, Value)>,
-    voice_messages: Vec<(String, Value)>,
-    gemini: Vec<Row>,
-    watches: Vec<Row>,
-    subscriptions: Vec<Row>,
-    reviews: Vec<Row>,
-    starred: Vec<Row>,
-    photos: Vec<Row>,
-    saved_lists: Vec<FileRow>,
-    placemarks: Vec<FileRow>,
-    book_entries: Vec<FileRow>,
-    scan: datalib_etl::doltlite_raw::DiffScan,
-    exports: Vec<FileRow>,
-    keep_files: Vec<Held>,
-    /// The rows of [`maps::TABLES`] and [`exports::TABLES`] that changed
-    /// since the cursor; `None` when nothing can say.
-    changed: Option<HashMap<String, HashSet<String>>>,
-}
-
-/// What one render pass did: the render units to declare and the commit read.
-#[derive(Debug, Default)]
-pub struct RenderOutcome {
-    /// Every conversation this run looked at, named first with nothing
-    /// and then, for the rendered ones, with what they read.
-    pub render_units: RenderUnits,
-    pub new_head: Option<String>,
-    /// Every product a stored conversation or feed is in, once.
-    pub products: Vec<DataNodeRow>,
-}
-
-/// What a product's own row is labelled with in the grid.
+/// What a product's own node is labelled with.
 pub const SOURCE_LABEL: &str = "Google Takeout";
 
-/// The render unit the products are emitted under, and every table a
-/// conversation or a feed is read from.
-pub const PRODUCTS_RENDER_UNIT: &str = "products";
-pub const PRODUCTS_READ: &[&str] = &[
-    "chat_messages",
-    "voice_messages",
-    "gemini_activity",
-    "youtube_watch_history",
-    "youtube_subscriptions",
-    "maps_reviews",
-    "maps_saved_places",
-    "maps_photos",
-    "maps_saved_lists",
-    "my_maps_placemarks",
-    "play_books_annotations",
-    "export_records",
+/// Who the account's own items are by.
+pub const ME: &str = "Me";
+
+// ── Pages ───────────────────────────────────────────────────────────
+
+/// A document many raw rows are on, by how its key starts. The rest of the
+/// key tells it from others of its kind; a key with no `:` at its end is
+/// whole.
+pub struct PageKind {
+    pub key: &'static str,
+    /// The product it is under, and its source label.
+    pub product: &'static str,
+    entity: &'static str,
+    pub drawn: Drawn,
+}
+
+#[derive(Clone, Copy)]
+pub enum Drawn {
+    /// Messages: the kinds of the chat, of a message and of a reaction.
+    Chat(Layout, [Kind; 3]),
+    /// Things under headings.
+    List,
+}
+
+const fn page(key: &'static str, product: &'static str, drawn: Drawn) -> PageKind {
+    PageKind {
+        key,
+        product,
+        entity: ids::KIND_FEED,
+        drawn,
+    }
+}
+
+const fn feed(kinds: [Kind; 3]) -> Drawn {
+    Drawn::Chat(Layout::Conversation, kinds)
+}
+
+pub const SPACE: &str = "space:";
+pub const VOICE: &str = "voice:";
+pub const GEMINI: &str = "feed:gemini";
+pub const YOUTUBE_HISTORY: &str = "feed:youtube_history";
+pub const YOUTUBE_SUBSCRIPTIONS: &str = "feed:youtube_subscriptions";
+pub const PHOTOS: &str = "feed:maps";
+pub const MY_MAP: &str = "feed:my_map:";
+pub const PLAY_BOOK: &str = "feed:play_book:";
+pub const STARRED: &str = "feed:maps_starred";
+pub const SAVED_LIST: &str = "feed:saved_list:";
+pub const ACTIVITY: &str = "export:my_activity:";
+pub const NOTEBOOK: &str = "export:notebook:";
+pub const PLAY_LIST: &str = "export:play_list:";
+pub const MEET_CALLS: &str = "export:meet_calls:";
+
+pub const GOOGLE_CHAT: &str = "Google Chat";
+pub const MAPS: &str = "Google Maps";
+pub const NOTEBOOKLM: &str = "NotebookLM";
+
+pub static PAGES: [PageKind; 14] = [
+    PageKind {
+        entity: ids::KIND_SPACE,
+        ..page(
+            SPACE,
+            GOOGLE_CHAT,
+            Drawn::Chat(
+                Layout::Chat,
+                [
+                    kinds::GOOGLE_CHAT,
+                    kinds::GOOGLE_CHAT_MESSAGE,
+                    kinds::GOOGLE_CHAT_REACTION,
+                ],
+            ),
+        )
+    },
+    PageKind {
+        entity: ids::KIND_VOICE_CONVERSATION,
+        ..page(
+            VOICE,
+            "Google Voice",
+            Drawn::Chat(
+                Layout::Chat,
+                [
+                    kinds::GOOGLE_VOICE_CONVERSATION,
+                    kinds::GOOGLE_VOICE_MESSAGE,
+                    kinds::GOOGLE_VOICE_REACTION,
+                ],
+            ),
+        )
+    },
+    page(
+        GEMINI,
+        "Gemini",
+        feed([
+            kinds::GEMINI_ACTIVITY,
+            kinds::GEMINI_PROMPT,
+            kinds::GEMINI_REACTION,
+        ]),
+    ),
+    page(
+        YOUTUBE_HISTORY,
+        "YouTube",
+        feed([
+            kinds::YOUTUBE_HISTORY,
+            kinds::YOUTUBE_WATCH,
+            kinds::YOUTUBE_REACTION,
+        ]),
+    ),
+    page(
+        YOUTUBE_SUBSCRIPTIONS,
+        "YouTube",
+        feed([
+            kinds::YOUTUBE_SUBSCRIPTIONS,
+            kinds::YOUTUBE_SUBSCRIPTION,
+            kinds::YOUTUBE_REACTION,
+        ]),
+    ),
+    page(
+        PHOTOS,
+        MAPS,
+        feed([
+            kinds::GOOGLE_MAPS_PHOTOS,
+            kinds::GOOGLE_MAPS_PHOTO,
+            kinds::GOOGLE_MAPS_REACTION,
+        ]),
+    ),
+    page(
+        MY_MAP,
+        "My Maps",
+        feed([
+            kinds::MY_MAPS_MAP,
+            kinds::MY_MAPS_PLACEMARK,
+            kinds::MY_MAPS_REACTION,
+        ]),
+    ),
+    page(
+        PLAY_BOOK,
+        "Play Books",
+        feed([
+            kinds::PLAY_BOOKS_BOOK,
+            kinds::PLAY_BOOKS_ENTRY,
+            kinds::PLAY_BOOKS_REACTION,
+        ]),
+    ),
+    page(STARRED, MAPS, Drawn::List),
+    page(SAVED_LIST, MAPS, Drawn::List),
+    page(ACTIVITY, "My Activity", Drawn::List),
+    page(NOTEBOOK, NOTEBOOKLM, Drawn::List),
+    page(PLAY_LIST, "Google Play", Drawn::List),
+    page(MEET_CALLS, "Google Meet", Drawn::List),
 ];
 
-/// One of Google's products, as the export's folders are: a place a
-/// person opens, emitted once ([`RenderOutcome::products`]).
+impl PageKind {
+    /// The kind of the page `key` names, and which of that kind it is.
+    pub fn of(key: &str) -> Option<(&'static Self, &str)> {
+        PAGES.iter().find_map(|page| {
+            let rest = key.strip_prefix(page.key)?;
+            (rest.is_empty() || page.key.ends_with(':')).then_some((page, rest))
+        })
+    }
+
+    /// The page `key` as a node, `key` being of this kind.
+    pub fn identity(&self, source_id: &str, key: &str) -> Identity {
+        let named = match self.key {
+            SPACE => &key[SPACE.len()..],
+            _ => key,
+        };
+        ids::feed_item(source_id, self.entity, named, None)
+    }
+
+    pub fn profile(&self) -> Option<RenderProfile> {
+        let Drawn::Chat(layout, [chat_kind, message_kind, reaction_kind]) = self.drawn else {
+            return None;
+        };
+        Some(RenderProfile {
+            stamp_precision: ids::STAMP_PRECISION,
+            provider: Provider::GoogleTakeout,
+            source_label: self.product.to_string(),
+            chat_kind,
+            message_kind,
+            reaction_kind,
+            chat_entity_kind: self.entity,
+            render_version: RENDER_VERSION,
+            layout,
+            remote_media: None,
+        })
+    }
+}
+
+/// One of Google's products, as the export's folders are: a place a person
+/// opens.
 pub fn product_node(source_id: &str, name: &str) -> DataNodeRow {
     let id = ids::product(source_id, name);
-    DataNodeRow::new(id.uuid, source_id, crate::kinds::GOOGLE_PRODUCT)
+    DataNodeRow::new(id.uuid, source_id, kinds::GOOGLE_PRODUCT)
         .named(Some(name.to_string()))
         .upstream(id.entity_kind, id.natural_key, None)
         .place()
 }
 
-/// Renders the store under `raw_dir`, its attachment bytes read a batch
-/// of at most `blob_bytes` at a time.
-pub fn render(
-    raw_dir: &Path,
-    source_id: &str,
-    progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
-    range: RawRange<'_>,
-    blob_bytes: u64,
-) -> Result<RenderOutcome> {
-    let db_path = db_path_for(raw_dir);
-    if !db_path.exists() {
-        return Ok(RenderOutcome::default());
-    }
-    // Pinned at open: the driver's pin when it made one, else HEAD. No
-    // commit means nothing has been committed here to render, which is
-    // emptiness rather than a reason to read the working set.
-    let Some(db) = block_on(RawDb::open_reader(&db_path, range.pin))? else {
-        return Ok(RenderOutcome::default());
-    };
-    let blob_step = datalib_etl::blob_cas::step_of_store(&db_path);
-    let rendered = render_open(
-        &db,
-        source_id,
-        &blob_step,
-        progress,
-        on_doc_complete,
-        range,
-        blob_bytes,
-    );
-    // Closed, not dropped: the next open of this store is a second
-    // connection until this one is actually gone.
-    block_on(db.close());
-    rendered
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_open(
-    db: &RawDb,
-    source_id: &str,
-    blob_step: &str,
-    progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
-    range: RawRange<'_>,
-    blob_bytes: u64,
-) -> Result<RenderOutcome> {
-    let pin = db.pin().expect("a reader is pinned at open").clone();
-    let (all_chats, maps_docs, export_docs, scan) = {
-        let l = block_on(load(db, range, &pin))?;
-        let mut all_chats = chat::build(source_id, &l.messages, &l.groups, &l.users);
-        all_chats.extend(build_voice_chats(source_id, &l.voice_messages));
-        all_chats.extend(gemini::build(source_id, &l.gemini));
-        all_chats.extend(youtube::build_history(source_id, &l.watches));
-        all_chats.extend(youtube::build_subscriptions(source_id, &l.subscriptions));
-        all_chats.extend(maps_photos::build(source_id, &l.photos));
-        all_chats.extend(pages::my_maps(source_id, &l.placemarks));
-        all_chats.extend(pages::play_books(source_id, &l.book_entries));
-        let maps_rows = MapsRows {
-            reviews: &l.reviews,
-            starred: &l.starred,
-            list_entries: &l.saved_lists,
-        };
-        let render = range.narrow(l.scan.render.as_ref());
-        // A list reads a review or a starred place by its Google id, so
-        // which list a new one belongs in is known once the list is built.
-        let wanted = |unit: &RenderUnit| match (&render, &l.changed) {
-            (Some(keys), Some(changed)) => {
-                keys.contains(&unit.key)
-                    || !keys_reading(changed, [(unit.key.as_str(), unit.inputs.as_slice())])
-                        .is_empty()
-            }
-            _ => true,
-        };
-        let maps_docs =
-            (!maps_rows.is_empty()).then(|| maps::documents(source_id, maps_rows, &wanted));
-        let held = exports::Files {
-            step: blob_step,
-            held: &l.keep_files,
-        };
-        let export_docs = exports::documents(source_id, &l.exports, held, &wanted);
-        (all_chats, maps_docs, export_docs, l.scan)
-    };
-    let mut products: Vec<DataNodeRow> = all_chats
-        .iter()
-        .flat_map(|c| c.containers.iter().cloned())
-        .chain(
-            maps_docs
-                .as_ref()
-                .map(|_| product_node(source_id, maps::PRODUCT)),
-        )
-        .chain(
-            export_docs
-                .products
-                .iter()
-                .map(|product| product_node(source_id, product)),
-        )
-        .collect();
-    products.sort_by(|a, b| a.uuid.cmp(&b.uuid));
-    products.dedup_by(|a, b| a.uuid == b.uuid);
-    let changed = changed_chats(all_chats, range, scan.render.as_ref());
-    let mut outcome = RenderOutcome {
-        render_units: changed.render_units,
-        new_head: scan.new_head,
-        products,
-    };
-    let (feed_chats, chats): (Vec<NormalizedChat>, Vec<NormalizedChat>) = changed
-        .chats
-        .into_iter()
-        .partition(|c| feeds::is_feed(&c.id));
-    let (voice_chats, chats): (Vec<NormalizedChat>, Vec<NormalizedChat>) =
-        chats.into_iter().partition(|c| is_voice(&c.id));
-
-    let blobs = ChatBlobs::new(db.pool(), Some(db.cas()), &blob_projection);
-    let mut render_as = |profile: &RenderProfile, chats: &[NormalizedChat]| -> Result<()> {
-        if chats.is_empty() {
-            return Ok(());
-        }
-        let mut renderer = ChatRenderer::new(
-            profile,
-            source_id,
-            blob_step,
-            chats.iter().map(|c| c.render_units.len()).sum(),
-            progress,
-            &mut *on_doc_complete,
-        );
-        render_batched(&mut renderer, chats, &blobs, blob_bytes)?;
-        outcome.render_units.extend(renderer.finish().render_units);
-        Ok(())
-    };
-    render_as(&profile(), &chats)?;
-    render_as(&voice_profile(), &voice_chats)?;
-    for feed in feed_chats {
-        render_as(&feeds::profile(&feed.id), std::slice::from_ref(&feed))?;
-    }
-    for (render_unit, document) in maps_docs.into_iter().flatten().chain(export_docs.rendered) {
-        on_doc_complete(document)?;
-        outcome.render_units.push(render_unit);
-    }
-    Ok(outcome)
-}
-
-/// The edge table a chat's attachments are named in.
-fn blob_projection(chat: &NormalizedChat) -> &'static str {
-    match chat.id.as_str() {
-        feeds::GEMINI => GEMINI_BLOB_PROJECTION,
-        feeds::MAPS => MAPS_PHOTO_BLOB_PROJECTION,
-        id if is_voice(id) => VoiceAttachmentRow::BLOB_PROJECTION,
-        _ => CHAT_BLOB_PROJECTION,
+/// A page of the account's own doings, called `display`.
+pub fn feed_chat(id: Identity, display: &str) -> NormalizedChat {
+    NormalizedChat {
+        author: Some(ME.to_string()),
+        ..NormalizedChat::new(id, display.to_string())
     }
 }
 
-fn block_on<F: std::future::Future>(f: F) -> F::Output {
-    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(f))
-}
+// ── Items ───────────────────────────────────────────────────────────
 
-async fn load(db: &RawDb, range: RawRange<'_>, pin: &datalib_etl::pin::Pin) -> Result<Loaded> {
-    Ok(Loaded {
-        messages: db.load_payloads_with_id("chat_messages").await?,
-        // (dir name, group_info payload) — the directory name carries the
-        // space id, which `group_info.json` itself does not.
-        groups: db.load_payloads_with_id("chat_groups").await?,
-        users: db.load_payloads_with_id("chat_users").await?,
-        voice_messages: db.load_payloads_with_id("voice_messages").await?,
-        gemini: load_rows(db, "gemini_activity", Dated::Yes).await?,
-        watches: load_rows(db, "youtube_watch_history", Dated::Yes).await?,
-        subscriptions: load_rows(db, "youtube_subscriptions", Dated::No).await?,
-        reviews: load_rows(db, "maps_reviews", Dated::Yes).await?,
-        starred: load_rows(db, "maps_saved_places", Dated::Yes).await?,
-        photos: load_rows(db, "maps_photos", Dated::Yes).await?,
-        saved_lists: load_file_rows(db, "maps_saved_lists", Dated::No).await?,
-        placemarks: load_file_rows(db, "my_maps_placemarks", Dated::No).await?,
-        book_entries: load_file_rows(db, "play_books_annotations", Dated::Yes).await?,
-        scan: scan_diff(db.pool(), range.cursor, pin).await?,
-        exports: load_file_rows(db, "export_records", Dated::Yes).await?,
-        keep_files: exports::load_held(db).await?,
-        changed: changed_rows(
-            db.pool(),
-            range,
-            pin,
-            &[maps::TABLES, exports::TABLES].concat(),
-        )
-        .await?,
-    })
-}
-
-enum Dated {
-    Yes,
-    No,
-}
-
-async fn load_rows(db: &RawDb, table: &'static str, dated: Dated) -> Result<Vec<Row>> {
-    let when = match dated {
-        Dated::Yes => "occurred_at",
-        Dated::No => "NULL",
-    };
-    // Audited: `table` is a literal at every call, `when` one of two.
-    let sql = Sql::dynamic(
-        sql_id!("google_takeout_render.list_rows"),
-        format!("SELECT id, json(payload), {when} FROM {table} ORDER BY id"),
-    );
-    let rows: Vec<(String, Option<String>, Option<String>)> = sql
-        .query_as()
-        .fetch_all(db.pool())
-        .await
-        .with_context(|| format!("select {table}"))?;
-    rows.into_iter()
-        .map(|(id, payload, when)| {
-            let payload = match payload {
-                Some(p) => serde_json::from_str(&p).with_context(|| format!("{table} {id}"))?,
-                None => Value::Null,
-            };
-            Ok(Row { id, payload, when })
-        })
-        .collect()
-}
-
-/// A table whose rows each name the export file they came from.
-async fn load_file_rows(db: &RawDb, table: &'static str, dated: Dated) -> Result<Vec<FileRow>> {
-    let when = match dated {
-        Dated::Yes => "occurred_at",
-        Dated::No => "NULL",
-    };
-    // Audited: `table` is a literal at every call, `when` one of two.
-    let sql = Sql::dynamic(
-        sql_id!("google_takeout_render.list_file_rows"),
-        format!("SELECT id, json(payload), {when}, file FROM {table} ORDER BY id"),
-    );
-    let rows: Vec<(String, Option<String>, Option<String>, String)> = sql
-        .query_as()
-        .fetch_all(db.pool())
-        .await
-        .with_context(|| format!("select {table}"))?;
-    rows.into_iter()
-        .map(|(id, payload, when, file)| {
-            let payload = match payload {
-                Some(p) => serde_json::from_str(&p).with_context(|| format!("{table} {id}"))?,
-                None => Value::Null,
-            };
-            Ok(FileRow {
-                row: Row { id, payload, when },
-                file,
-            })
-        })
-        .collect()
-}
-
-fn is_voice(chat_id: &str) -> bool {
-    chat_id.starts_with("voice:")
-}
-
-/// Which conversations a new or changed row maps to: a Google Chat
-/// message names its space (the first segment of its id), a group's
-/// members the spaces of the messages filed under it, a Google Voice
-/// message or attachment its conversation, an activity row its feed.
-/// Maps' reviews, starred places and lists and the export's records are
-/// [`Loaded::changed`]'s.
-/// Everything a rendered conversation read is declared, so this only has
-/// to catch what the declarations cannot — rows that were not there to
-/// declare.
-async fn scan_diff(
-    pool: &sqlx::SqlitePool,
-    cursor: Option<&str>,
-    pin: &datalib_etl::pin::Pin,
-) -> Result<datalib_etl::doltlite_raw::DiffScan> {
-    datalib_etl::doltlite_raw::scan_render_units(
-        pool,
-        cursor,
-        pin,
-        &datalib_etl::doltlite_raw::DiffScanSpec {
-            fanout_query: None,
-            render_unit_query: "
-                SELECT DISTINCT render_unit FROM (
-                    SELECT CASE WHEN instr(m.id, '/') > 0
-                                THEN substr(m.id, 1, instr(m.id, '/') - 1)
-                                ELSE m.id END AS render_unit
-                      FROM (SELECT coalesce(to_id, from_id) AS id
-                              FROM dolt_diff_chat_messages
-                             WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged') m
-                    UNION
-                    SELECT CASE WHEN instr(m.id, '/') > 0
-                                THEN substr(m.id, 1, instr(m.id, '/') - 1)
-                                ELSE m.id END
-                      FROM dolt_diff_chat_groups g
-                      JOIN chat_messages m INDEXED BY chat_messages_by_group ON m.group_id = coalesce(g.to_id, g.from_id)
-                     WHERE g.from_ref = ?1 AND g.to_ref = ?2 AND g.diff_type != 'unchanged'
-                    UNION
-                    SELECT CASE WHEN instr(m.id, '/') > 0
-                                THEN substr(m.id, 1, instr(m.id, '/') - 1)
-                                ELSE m.id END
-                      FROM dolt_diff_chat_attachments a
-                      JOIN chat_messages m ON m.id = coalesce(a.to_owner_id, a.from_owner_id)
-                     WHERE a.from_ref = ?1 AND a.to_ref = ?2 AND a.diff_type != 'unchanged'
-                    UNION
-                    SELECT CASE WHEN instr(m.id, '/') > 0
-                                THEN substr(m.id, 1, instr(m.id, '/') - 1)
-                                ELSE m.id END
-                      FROM chat_messages m
-                     WHERE EXISTS (SELECT 1 FROM dolt_diff_chat_users
-                                    WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged')
-                    UNION
-                    SELECT 'voice:' || coalesce(to_conversation_key, from_conversation_key)
-                      FROM dolt_diff_voice_messages
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'voice:' || m.conversation_key
-                      FROM dolt_diff_voice_attachments d
-                      JOIN voice_messages m ON m.id = coalesce(d.to_owner_id, d.from_owner_id)
-                     WHERE d.from_ref = ?1 AND d.to_ref = ?2 AND d.diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:gemini' FROM dolt_diff_gemini_activity
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:gemini' FROM dolt_diff_gemini_attachments
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:youtube_history' FROM dolt_diff_youtube_watch_history
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:youtube_subscriptions' FROM dolt_diff_youtube_subscriptions
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:maps' FROM dolt_diff_maps_photos
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:maps' FROM dolt_diff_maps_photo_files
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:my_map:' || coalesce(to_file, from_file)
-                      FROM dolt_diff_my_maps_placemarks
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                    UNION
-                    SELECT 'feed:play_book:' || coalesce(to_file, from_file)
-                      FROM dolt_diff_play_books_annotations
-                     WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'
-                )
-                WHERE render_unit IS NOT NULL AND render_unit != '' AND render_unit != 'voice:'
-            ",
-        },
-    )
-    .await
-}
-
-// ── Google Voice ────────────────────────────────────────────────────
-
-fn voice_chat_id(m: &Value) -> String {
-    let key = m
-        .get("conversation_key")
-        .and_then(Value::as_str)
-        .unwrap_or("unknown");
-    format!("voice:{key}")
-}
-
-fn voice_attachment_refs(m: &Value) -> Vec<String> {
-    let mut refs = Vec::new();
-    if let Some(arr) = m.get("attachments").and_then(Value::as_array) {
-        refs.extend(arr.iter().filter_map(|v| v.as_str().map(str::to_string)));
-    }
-    if let Some(audio) = m.get("audio").and_then(Value::as_str) {
-        refs.push(audio.to_string());
-    }
-    refs
-}
-
-/// One [`NormalizedChat`] per conversation (contact or participant set),
-/// in one document. Conversations are keyed on the
-/// phone number so name-labeled and number-labeled exports of the same
-/// contact merge (see `google_voice::derive_channel`).
-fn build_voice_chats(source_id: &str, messages: &[(String, Value)]) -> Vec<NormalizedChat> {
-    let mut by_chat: BTreeMap<String, (Vec<&Value>, Inputs)> = BTreeMap::new();
-    for (row_id, m) in messages {
-        let (rows, inputs) = by_chat.entry(voice_chat_id(m)).or_default();
-        inputs.read("voice_messages", row_id);
-        for ref_name in voice_attachment_refs(m) {
-            inputs.read(
-                "voice_attachments",
-                &VoiceAttachmentRow::pk_recipe(row_id, &ref_name),
-            );
-        }
-        rows.push(m);
-    }
-
-    let mut chats = Vec::with_capacity(by_chat.len());
-    for (chat_id, (msgs, inputs)) in by_chat {
-        // Display: prefer a human contact name over a bare number.
-        let display = msgs
-            .iter()
-            .filter_map(|m| m.get("conversation_display").and_then(Value::as_str))
-            .find(|d| !d.is_empty() && !d.starts_with('+'))
-            .or_else(|| {
-                msgs.iter()
-                    .filter_map(|m| m.get("conversation_display").and_then(Value::as_str))
-                    .find(|d| !d.is_empty())
-            })
-            .unwrap_or(&chat_id)
-            .to_string();
-        let mut items: Vec<NormalizedChatItem> =
-            msgs.iter().map(|m| voice_item(source_id, m)).collect();
-        items.sort_by_key(|i| i.date_ms);
-
-        let named_after = voice_named_after(&chat_id, &display, &msgs);
-        let conversation = ids::voice_conversation(source_id, &chat_id);
-        chats.push(NormalizedChat {
-            named_after,
-            account_handles: Vec::new(),
-            inputs: inputs.declared(),
-            id: chat_id.clone(),
-            containers: vec![product_node(source_id, "Google Voice")],
-            filed_under: Vec::new(),
-            kind: None,
-            chat_uuid: conversation.uuid.clone(),
-            display,
-            author: None,
-            external_id: Some(conversation.natural_key),
-            source_url: None,
-            upstream_account: None,
-            title: None,
-            render_units: vec![NormalizedDoc {
-                orphan_reactions: Vec::new(),
-                document_uuid: conversation.uuid,
-                source_ref: None,
-                items,
-            }],
-        });
-    }
-    chats
-}
-
-fn voice_item(source_id: &str, m: &Value) -> NormalizedChatItem {
-    let kind = m.get("kind").and_then(Value::as_str).unwrap_or("text");
-    let mut problems = Vec::new();
-    let date_ms = voice_date_ms(m, &mut problems);
-    let id = ids::voice_message(
-        source_id,
-        m.get("id").and_then(Value::as_str).unwrap_or(""),
-        date_ms,
-    );
-    let message_uuid = id.uuid.clone();
-    let source_ref = Some(UpstreamRef::new(id.entity_kind, id.natural_key));
-
-    let attachments: Vec<NormalizedAttachment> = voice_attachment_refs(m)
-        .into_iter()
-        .map(|ref_name| NormalizedAttachment {
-            mime_type: mime_of(&ref_name),
-            file_name: Some(ref_name.clone()),
-            href: None,
-            byte_len: None,
-            source_url: None,
-            key: Some(datalib_etl_chat_common::FileKey::of::<VoiceAttachmentRow>(
-                &ref_name,
-            )),
-            ref_id: Some(ref_name),
-        })
-        .collect();
-
-    match kind {
-        "text" => {
-            let is_me = m.get("is_me").and_then(Value::as_bool).unwrap_or(false);
-            let sender = m.get("sender");
-            let (author_display, author_kind) = if is_me {
-                ("Me".to_string(), AuthorKind::Account)
-            } else {
-                shown(sender)
-            };
-            let author_handle = sender
-                .and_then(|s| s.get("tel").and_then(Value::as_str))
-                .filter(|_| !is_me)
-                .and_then(Handle::phone);
-            let body = crate::feeds::words(m.get("body").and_then(Value::as_str));
-            NormalizedChatItem {
-                place: None,
-                reply_to: None,
-                message_uuid,
-                author_handle,
-                author_kind,
-                author_display,
-                date_ms,
-                date_offset_secs: None,
-                text: body,
-                kind: if attachments.is_empty() {
-                    ItemKind::Text
-                } else {
-                    ItemKind::Attachment
-                },
-                attachments,
-                reactions: Vec::new(),
-                labels: Vec::new(),
-                system_note: None,
-                source_url: None,
-                kind_label: None,
-                source_ref: source_ref.clone(),
-                is_aside: false,
-                message_id_header: None,
-                branch: Vec::new(),
-                unread: false,
-                replies: None,
-                recipients: (!is_me).then(Recipient::the_account).into_iter().collect(),
-                mentions: Vec::new(),
-                problems: problems.clone(),
-            }
-        }
-        "voicemail" | "recorded" => {
-            let party = m.get("party");
-            let (author_display, author_kind) = shown(party);
-            let transcript = m.get("transcript").and_then(Value::as_str);
-            let label = if kind == "voicemail" {
-                "Voicemail"
-            } else {
-                "Recorded call"
-            };
-            let caption = match transcript {
-                Some(t) if !t.trim().is_empty() => {
-                    let mut said = vec![strong(format!("{label}:")), text(" ")];
-                    said.extend(blocks::lines(t));
-                    said
-                }
-                _ => vec![strong(label)],
-            };
-            NormalizedChatItem {
-                place: None,
-                reply_to: None,
-                message_uuid,
-                author_handle: party_handle(party),
-                author_kind,
-                author_display,
-                date_ms,
-                date_offset_secs: None,
-                text: vec![Block::Para(caption)],
-                // Attachment so the audio blob renders an inline player.
-                kind: ItemKind::Attachment,
-                attachments,
-                reactions: Vec::new(),
-                labels: Vec::new(),
-                system_note: None,
-                source_url: None,
-                kind_label: None,
-                source_ref: source_ref.clone(),
-                is_aside: false,
-                message_id_header: None,
-                branch: Vec::new(),
-                unread: false,
-                replies: None,
-                recipients: (kind == "voicemail")
-                    .then(Recipient::the_account)
-                    .into_iter()
-                    .collect(),
-                mentions: Vec::new(),
-                problems: problems.clone(),
-            }
-        }
-        // missed / placed / received — a call with no media: a system note.
-        other => {
-            let party = m.get("party");
-            let note = match other {
-                "missed" => "Missed call",
-                "placed" => "Placed call",
-                "received" => "Received call",
-                _ => "Call",
-            };
-            let (author_display, author_kind) = shown(party);
-            let author_handle = party_handle(party);
-            let line = vec![
-                text(format!("{note} — ")),
-                blocks::person(&author_display, author_handle.as_ref()),
-            ];
-            NormalizedChatItem {
-                place: None,
-                reply_to: None,
-                message_uuid,
-                author_handle,
-                author_kind,
-                author_display,
-                date_ms,
-                date_offset_secs: None,
-                text: vec![Block::Para(line)],
-                kind: ItemKind::System,
-                attachments: Vec::new(),
-                reactions: Vec::new(),
-                labels: Vec::new(),
-                system_note: None,
-                source_url: None,
-                kind_label: None,
-                source_ref: source_ref.clone(),
-                is_aside: false,
-                message_id_header: None,
-                branch: Vec::new(),
-                unread: false,
-                replies: None,
-                recipients: Vec::new(),
-                mentions: Vec::new(),
-                problems: problems.clone(),
-            }
-        }
+/// One of the account's own.
+pub fn own_item(id: Identity, date_ms: Option<i64>, kind: Kind) -> NormalizedChatItem {
+    NormalizedChatItem {
+        author_kind: AuthorKind::Account,
+        ..item(id, ME, date_ms, kind)
     }
 }
 
-/// Who a Voice conversation is named after: the one number it is with,
-/// or for a group with no title of its own (`Group (N people)`, as
-/// `google_voice::derive_channel` writes it) everyone who wrote or called
-/// in it, in the order they first did. A titled group is named by its
-/// title, after nobody.
-fn voice_named_after(chat_id: &str, display: &str, msgs: &[&Value]) -> Vec<NamedPerson> {
-    let key = chat_id.strip_prefix("voice:").unwrap_or(chat_id);
-    if let Some(handle) = Handle::phone(key) {
-        return vec![NamedPerson {
-            shown: display.to_string(),
-            handle: Some(handle),
-        }];
-    }
-    if !(key.starts_with("group:") && display.starts_with("Group (")) {
-        return Vec::new();
-    }
-    let mut out: Vec<NamedPerson> = Vec::new();
-    for m in msgs {
-        if m.get("is_me").and_then(Value::as_bool) == Some(true) {
-            continue;
-        }
-        let who = m.get("sender").or_else(|| m.get("party"));
-        let Some(handle) = party_handle(who) else {
-            continue;
-        };
-        if out.iter().any(|p| p.handle.as_ref() == Some(&handle)) {
-            continue;
-        }
-        out.push(NamedPerson {
-            shown: shown(who).0,
-            handle: Some(handle),
-        });
-    }
-    out
-}
-
-/// A Voice sender or call party as an item shows them: their name, else
-/// their number, else an "Unknown" that names nobody.
-fn shown(who: Option<&Value>) -> (String, AuthorKind) {
-    let name = who
-        .and_then(|w| w.get("name").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-        .or_else(|| who.and_then(|w| w.get("tel").and_then(Value::as_str)));
-    match name {
-        Some(name) => (name.to_string(), AuthorKind::Named),
-        None => ("Unknown".to_string(), AuthorKind::Unknown),
+pub fn item(id: Identity, author: &str, date_ms: Option<i64>, kind: Kind) -> NormalizedChatItem {
+    NormalizedChatItem {
+        author_kind: AuthorKind::Named,
+        author_display: author.to_string(),
+        kind_label: Some(kind),
+        ..NormalizedChatItem::new(id, date_ms)
     }
 }
 
-fn party_handle(party: Option<&Value>) -> Option<Handle> {
-    party
-        .and_then(|p| p.get("tel").and_then(Value::as_str))
-        .and_then(Handle::phone)
+/// Oldest first, then those with no date.
+pub fn by_date(date_ms: Option<i64>, id: &str) -> OrderKey {
+    let at = date_ms.unwrap_or(i64::MAX);
+    OrderKey::default().number(at).text(id)
 }
 
-/// Unix millis from the canonical `when` (RFC 3339), falling back to the
-/// raw value, then to `None` — recorded when there was a value and it
-/// would not parse.
-fn voice_date_ms(m: &Value, problems: &mut Vec<Problem>) -> Option<i64> {
-    let ts = m
-        .get("when")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .or_else(|| m.get("when_raw").and_then(Value::as_str));
-    own_stamp_ms(
-        ts,
-        "when",
-        |s| {
-            datalib_time::parse_strict(s)
-                .ok()
-                .map(|t| t.to_unix_millis())
-        },
-        problems,
-    )
+pub fn with_files(
+    mut item: NormalizedChatItem,
+    files: Vec<NormalizedAttachment>,
+) -> NormalizedChatItem {
+    if !files.is_empty() {
+        item.kind = ItemKind::Attachment;
+    }
+    item.attachments = files;
+    item
 }
 
-pub(crate) fn mime_of(name: &str) -> Option<String> {
+/// The file whose row of its edge table is `edge`, shown as `name` and
+/// linked by `key`; its type is read off `file`, the name in the export.
+pub fn attachment(edge: String, name: &str, file: &str, key: FileKey) -> NormalizedAttachment {
+    NormalizedAttachment {
+        href: None,
+        file_name: Some(name.to_string()),
+        mime_type: mime_of(file),
+        byte_len: None,
+        source_url: None,
+        ref_id: Some(edge),
+        key: Some(key),
+    }
+}
+
+fn mime_of(name: &str) -> Option<String> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
     let ct = match ext.as_str() {
         "jpg" | "jpeg" => "image/jpeg",
@@ -851,309 +305,135 @@ pub(crate) fn mime_of(name: &str) -> Option<String> {
     Some(ct.to_string())
 }
 
+// ── Nodes of a page of things under headings ────────────────────────
+
+/// The account's own, and saying nothing yet.
+pub fn own_node(id: Identity, kind: Kind) -> Node {
+    Node {
+        by: Some((ME.to_string(), Some(Handle::me()))),
+        ..Node::new(id, kind)
+    }
+}
+
+/// The node of `record`, whose uuid carries its date.
+pub fn dated_node(source_id: &str, entity: &'static str, record: &Record, kind: Kind) -> Node {
+    let mut problems = Vec::new();
+    let ms = stamp_ms(record.when(), &mut problems);
+    Node {
+        created_at: stamp(ms),
+        problems,
+        ..own_node(ids::feed_item(source_id, entity, record.id(), ms), kind)
+    }
+}
+
+pub fn para(s: impl AsRef<str>) -> datalib_etl_doc_common::Block {
+    datalib_etl_doc_common::Block::Para(vec![Inline::plain(s.as_ref())])
+}
+
+/// Text as a person typed it, or nothing.
+pub fn typed(value: Option<&str>) -> Vec<datalib_etl_doc_common::Block> {
+    let said = words(value).into_iter();
+    said.map(datalib_etl_doc_common::Block::Page).collect()
+}
+
+// ── Reading a payload ───────────────────────────────────────────────
+
+pub fn str_at<'a>(v: &'a Value, pointer: &str) -> Option<&'a str> {
+    let said = v.pointer(pointer).and_then(Value::as_str);
+    said.map(str::trim).filter(|s| !s.is_empty())
+}
+
+pub fn list<'a>(v: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    v.get(key).and_then(Value::as_array).into_iter().flatten()
+}
+
+/// `written` as unix millis; one that does not read is said in `problems`.
+pub fn stamp_ms(written: Option<&str>, problems: &mut Vec<Problem>) -> Option<i64> {
+    own_stamp_ms(written, "occurred_at", rfc_3339_ms, problems)
+}
+
+pub fn rfc_3339_ms(s: &str) -> Option<i64> {
+    let at = datalib_time::parse_strict(s).ok()?;
+    Some(at.to_unix_millis())
+}
+
+pub fn stamp(ms: Option<i64>) -> Option<String> {
+    record_stamp_from_unix_millis_at(ms, None, ids::STAMP_PRECISION)
+}
+
+/// `value` as a person typed it, or nothing.
+pub fn words(value: Option<&str>) -> Vec<Block> {
+    value.map(blocks::typed).unwrap_or_default()
+}
+
+/// A link named by what it opens, under a mark for what that is.
+pub fn marked_link(mark: &str, url: &str, title: &str) -> Block {
+    let link = blocks::link(url, vec![blocks::text(title)]);
+    Block::Para(vec![blocks::text(format!("{mark} ")), link])
+}
+
+/// HTML someone wrote: a pin's description, Gemini's answer. Pictures
+/// are left to the attachments that carry them. HTML nested too deep to
+/// convert is left out, and said in `problems`.
+pub fn html(html: &str, problems: &mut Vec<Problem>) -> Vec<Block> {
+    let builder = htmd::HtmlToMarkdown::builder().skip_tags(vec!["script", "style", "img"]);
+    match datalib_etl_chat_common::html::markdown(builder, html) {
+        Ok(md) => blocks::markdown(md.trim()),
+        Err(too_deep) => {
+            problems.push(Problem::lossy_explained(
+                datalib_etl_chat_common::html::RULE,
+                None,
+                &too_deep.to_string(),
+            ));
+            Vec::new()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn with_ids(rows: &[Value], id_key: &str) -> Vec<(String, Value)> {
-        rows.iter()
-            .map(|v| {
-                (
-                    v.get(id_key)
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    v.clone(),
-                )
-            })
-            .collect()
-    }
+    use crate::raw::WATCHES;
     use serde_json::json;
 
-    #[test]
-    fn groups_by_space_and_renders_display() {
-        // Real Takeout shape: message_id is "<space>/<topic>/<message>",
-        // and group_info.json has only `members` (no `name`); the space
-        // id lives in the takeout directory name ("DM AAA").
-        let messages = vec![
-            json!({"message_id":"AAA/T1/M2","created_date":"Tuesday, February 11, 2025 at 11:34:00\u{202f}AM UTC","creator":{"name":"William Riker","email":"r@e"},"text":"Aye, sir."}),
-            json!({"message_id":"AAA/T1/M1","created_date":"Tuesday, February 11, 2025 at 11:33:35\u{202f}AM UTC","creator":{"name":"Jean-Luc Picard","email":"p@e"},"text":"Set a course."}),
-        ];
-        let groups = vec![(
-            "DM AAA".to_string(),
-            json!({"members":[{"name":"Jean-Luc Picard"},{"name":"William Riker"}]}),
-        )];
-        let chats = chat::build("gt", &with_ids(&messages, "message_id"), &groups, &[]);
-        assert_eq!(chats.len(), 1, "two messages in one space => one chat");
-        assert_eq!(chats[0].id, "AAA");
-        assert_eq!(chats[0].display, "Jean-Luc Picard, William Riker");
-        // Sorted oldest-first.
-        assert_eq!(chats[0].render_units.len(), 1);
-        assert_eq!(
-            datalib_etl_render::blocks::draw(&chats[0].render_units[0].items[0].text).trim_end(),
-            "Set a course."
-        );
-    }
-
-    /// A space was a document per month, each under a uuid minted from
-    /// the month; it is one document under the space's own uuid.
-    #[test]
-    fn a_space_spanning_two_months_is_one_document() {
-        let messages = vec![
-            json!({"message_id":"BBB/T1/M1","created_date":"Tuesday, February 11, 2025 at 11:33:35\u{202f}AM UTC","creator":{"name":"Picard","email":"p@e"},"text":"Feb."}),
-            json!({"message_id":"BBB/T2/M2","created_date":"Wednesday, March 5, 2025 at 9:34:00\u{202f}PM UTC","creator":{"name":"Riker","email":"r@e"},"text":"March."}),
-        ];
-        let groups: Vec<(String, Value)> = vec![];
-        let chats = chat::build("gt", &with_ids(&messages, "message_id"), &groups, &[]);
-        let [chat] = chats.as_slice() else {
-            panic!("one chat: {chats:?}")
-        };
-        let [doc] = chat.render_units.as_slice() else {
-            panic!("one document: {:?}", chat.render_units)
-        };
-        assert_eq!(doc.document_uuid, chat.chat_uuid);
-        assert!(doc.source_ref.is_none());
-        let texts: Vec<_> = doc
-            .items
-            .iter()
-            .map(|i| datalib_etl_render::blocks::words(&i.text).text)
-            .collect();
-        assert_eq!(texts, ["Feb.", "March."]);
-        // Falls back to the bare space id when no group dir provided members.
-        assert_eq!(chats[0].display, "BBB");
+    fn when(at: Option<&str>, payload: Value) -> (Option<i64>, Vec<Problem>) {
+        let row = WATCHES.row("r").set("occurred_at", at.map(String::from));
+        let mut problems = Vec::new();
+        let ms = stamp_ms(Record::holding(row, payload).when(), &mut problems);
+        (ms, problems)
     }
 
     #[test]
-    fn space_prefix() {
-        // Real shape: first path segment is the space id.
-        assert_eq!(chat::space_of("AAA/T1/M1"), "AAA");
-        assert_eq!(chat::space_of("weird"), "weird");
-        // Dir name carries the space id in its trailing token.
-        assert_eq!(chat::space_of_dir("DM AAA"), "AAA");
-        assert_eq!(chat::space_of_dir("Space FooBar"), "FooBar");
+    fn a_stamp_reads_as_rfc_3339() {
+        let (ms, problems) = when(Some("2364-03-01T09:00:00Z"), Value::Null);
+        assert_eq!(ms, Some(12_438_608_400_000));
+        assert!(problems.is_empty());
+        let (ms, problems) = when(Some("stardate 41153.7"), Value::Null);
+        assert_eq!(ms, None);
+        assert_eq!(problems.len(), 1, "a stamp that will not read is said");
+    }
+
+    /// A YouTube watch whose date the ingest could not read was stored with
+    /// no `occurred_at`, and rendered undated with nothing said.
+    #[test]
+    fn a_date_the_ingest_could_not_read_is_said() {
+        let (ms, problems) = when(None, json!({"whenStr": "Mar 1, 2364, 9:00:00 AM IST"}));
+        assert_eq!(ms, None);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].sample.contains("IST"), "{problems:?}");
+
+        let (ms, problems) = when(None, json!({"channelTitle": "Starfleet Academy"}));
+        assert_eq!(ms, None);
+        assert!(problems.is_empty(), "a row with no date has nothing to say");
     }
 
     #[test]
-    fn parse_date_ms_handles_narrow_no_break_space() {
-        let feb = chat::parse_date_ms("Tuesday, February 11, 2025 at 11:33:35\u{202f}AM UTC");
-        assert!(
-            feb.is_some_and(|ms| ms > 0),
-            "narrow no-break space must still parse"
-        );
-        assert_eq!(feb, Some(1_739_273_615_000));
-    }
-
-    /// A Chat message dated in a zone outside North America got its time
-    /// from the ingest and none from the render, which read only `UTC`.
-    #[test]
-    fn a_chat_date_in_any_zone_the_ingest_reads_parses() {
-        assert_eq!(
-            chat::parse_date_ms("Tuesday, February 11, 2025 at 11:33:35 AM CET"),
-            chat::parse_date_ms("Tuesday, February 11, 2025 at 10:33:35 AM UTC"),
-        );
-        assert!(
-            chat::parse_date_ms("Tuesday, February 11, 2025 at 11:33:35 AM GMT+5:30").is_some()
-        );
-    }
-
-    /// A shape we don't recognize must produce no timestamp, never the
-    /// epoch: a row dated `0` sorts into the grid as a real 1970 record.
-    #[test]
-    fn unparseable_dates_yield_none_not_the_epoch() {
-        for bad in [
-            "",
-            "not a date",
-            // Right words, wrong shape (no weekday, no "at").
-            "February 11, 2025 11:33:35 AM UTC",
-            // A zone name two zones share — refusing is the point.
-            "Tuesday, February 11, 2025 at 11:33:35 AM IST",
-        ] {
-            assert_eq!(
-                chat::parse_date_ms(bad),
-                None,
-                "chat::parse_date_ms({bad:?}) fabricated a stamp"
-            );
-        }
-    }
-
-    #[test]
-    fn voice_date_ms_yields_none_when_undated() {
-        assert_eq!(voice_date_ms(&json!({}), &mut Vec::new()), None);
-        assert_eq!(voice_date_ms(&json!({"when": ""}), &mut Vec::new()), None);
-        assert_eq!(
-            voice_date_ms(&json!({"when": "yesterday"}), &mut Vec::new()),
-            None
-        );
-        assert_eq!(
-            voice_date_ms(
-                &json!({"when": "2364-03-01T09:00:00.742-08:00"}),
-                &mut Vec::new()
-            ),
-            Some(12_438_637_200_742),
-        );
-    }
-
-    #[test]
-    fn voice_groups_by_contact_into_one_document() {
-        let messages = vec![
-            json!({"id":"u1","kind":"text","conversation_key":"+12025550102","conversation_display":"William Riker","when":"2364-03-01T09:00:00.742-08:00","sender":{"tel":"+12025550102","name":"William Riker"},"is_me":false,"body":"Hello","attachments":[]}),
-            json!({"id":"u2","kind":"text","conversation_key":"+12025550102","conversation_display":"+12025550102","when":"2364-04-02T10:00:00.000-08:00","sender":{"tel":"+12025550100","name":null},"is_me":true,"body":"Hi back","attachments":[]}),
-        ];
-        let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        assert_eq!(chats.len(), 1);
-        // Human name wins over the bare-number display.
-        assert_eq!(chats[0].display, "William Riker");
-        assert_eq!(chats[0].id, "voice:+12025550102");
-        // Two months, one document under the conversation's own uuid.
-        let [doc] = chats[0].render_units.as_slice() else {
-            panic!("one document: {:?}", chats[0].render_units)
-        };
-        assert_eq!(doc.document_uuid, chats[0].chat_uuid);
-        assert_eq!(doc.items.len(), 2);
-        // is_me → "Me".
-        assert_eq!(doc.items[1].author_display, "Me");
-        assert_eq!(doc.items[1].author_kind, AuthorKind::Account);
-        // Named after the person it is with, by their number, so the
-        // search list titles it by their name, not a bare number.
-        assert_eq!(
-            chats[0].named_after,
-            vec![NamedPerson {
-                shown: "William Riker".into(),
-                handle: Handle::tel("+12025550102"),
-            }]
-        );
-    }
-
-    /// An untitled group is named after the people in it, a titled one
-    /// after nobody: its title is its name.
-    #[test]
-    fn a_voice_group_is_named_after_its_members_until_it_has_a_title() {
-        let msg = |id: &str, key: &str, display: &str, tel: &str, name: &str| {
-            json!({"id":id,"kind":"text","conversation_key":key,"conversation_display":display,
-                   "when":"2364-03-01T09:00:00.000-08:00","sender":{"tel":tel,"name":name},
-                   "is_me":false,"body":"Hi","attachments":[]})
-        };
-        let messages = vec![
-            msg(
-                "g1",
-                "group:aaaa",
-                "Group (2 people)",
-                "+12025550102",
-                "William Riker",
-            ),
-            msg(
-                "g2",
-                "group:aaaa",
-                "Group (2 people)",
-                "+12025550103",
-                "Data",
-            ),
-            msg(
-                "g3",
-                "group:aaaa",
-                "Group (2 people)",
-                "+12025550102",
-                "William Riker",
-            ),
-            msg(
-                "t1",
-                "group:bbbb",
-                "Poker night",
-                "+12025550102",
-                "William Riker",
-            ),
-        ];
-        let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        let untitled = chats.iter().find(|c| c.id == "voice:group:aaaa").unwrap();
-        assert_eq!(
-            untitled.named_after,
-            vec![
-                NamedPerson {
-                    shown: "William Riker".into(),
-                    handle: Handle::tel("+12025550102"),
-                },
-                NamedPerson {
-                    shown: "Data".into(),
-                    handle: Handle::tel("+12025550103"),
-                },
-            ]
-        );
-        let titled = chats.iter().find(|c| c.id == "voice:group:bbbb").unwrap();
-        assert!(titled.named_after.is_empty());
-    }
-
-    /// A text and a transcript are what was said; the bold label around
-    /// the transcript is ours.
-    #[test]
-    fn voice_text_in_markup_renders_escaped() {
-        let messages = vec![
-            json!({
-                "id":"t1","kind":"text","conversation_key":"+1555","conversation_display":"Q",
-                "when":"2364-02-18T16:10:05.000-08:00","sender":{"tel":"+1555","name":"Q"},
-                "body":"<script>x</script> & co"
-            }),
-            json!({
-                "id":"v1","kind":"voicemail","conversation_key":"+1555","conversation_display":"Q",
-                "when":"2364-02-18T16:11:05.000-08:00","party":{"tel":"+1555","name":"Q"},
-                "transcript":"<script>x</script> & co","audio":"vm.mp3"
-            }),
-        ];
-        let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        let items = &chats[0].render_units[0].items;
-        assert_eq!(
-            datalib_etl_render::blocks::draw(&items[0].text).trim_end(),
-            "&lt;script&gt;x&lt;/script&gt; &amp; co"
-        );
-        assert_eq!(
-            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
-            "**Voicemail:** &lt;script&gt;x&lt;/script&gt; &amp; co"
-        );
-    }
-
-    #[test]
-    fn voicemail_is_attachment_with_transcript_caption() {
-        let messages = vec![json!({
-            "id":"v1","kind":"voicemail","conversation_key":"+1555","conversation_display":"Jean-Luc Picard",
-            "when":"2364-02-18T16:10:05.000-08:00","party":{"tel":"+1555","name":"Jean-Luc Picard"},
-            "transcript":"Make it so.","duration":"PT13S","audio":"vm.mp3"
-        })];
-        let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        let item = &chats[0].render_units[0].items[0];
-        assert_eq!(item.kind, ItemKind::Attachment);
-        assert_eq!(
-            datalib_etl_render::blocks::draw(&item.text).trim_end(),
-            "**Voicemail:** Make it so."
-        );
-        assert_eq!(item.attachments.len(), 1);
-        assert_eq!(item.attachments[0].ref_id.as_deref(), Some("vm.mp3"));
-        assert_eq!(item.attachments[0].mime_type.as_deref(), Some("audio/mpeg"));
-    }
-
-    #[test]
-    fn a_missed_call_names_the_caller_as_a_chip() {
-        let messages = vec![json!({
-            "id":"c1","kind":"missed","conversation_key":"+12025550199","conversation_display":"Q",
-            "when":"2364-03-06T09:50:34.000-08:00","party":{"tel":"+12025550199","name":"Q"}
-        })];
-        let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        let item = &chats[0].render_units[0].items[0];
-        assert_eq!(item.kind, ItemKind::System);
-        assert_eq!(
-            datalib_etl_render::blocks::draw(&item.text).trim_end(),
-            "Missed call — [Q](tel:+12025550199 \"Q (+12025550199)\")"
-        );
-    }
-
-    #[test]
-    fn voice_mms_text_becomes_attachment_item() {
-        let messages = vec![json!({
-            "id":"t1","kind":"text","conversation_key":"+1202","conversation_display":"+1202",
-            "when":"2364-03-02T09:06:01.024-08:00","sender":{"tel":"+1202","name":null},"is_me":false,
-            "body":"pic","attachments":["+1202 - Text - x-1-1.jpg"]
-        })];
-        let chats = build_voice_chats("gt", &with_ids(&messages, "id"));
-        let item = &chats[0].render_units[0].items[0];
-        assert_eq!(item.kind, ItemKind::Attachment);
-        assert_eq!(item.attachments[0].mime_type.as_deref(), Some("image/jpeg"));
+    fn a_key_names_one_kind_of_page() {
+        let kind = |key| PageKind::of(key).map(|(page, rest)| (page.key, rest));
+        assert_eq!(kind("feed:maps"), Some((PHOTOS, "")));
+        assert_eq!(kind("feed:maps_starred"), Some((STARRED, "")));
+        assert_eq!(kind("voice:+1701"), Some((VOICE, "+1701")));
+        assert_eq!(kind("export:meet_calls:"), Some((MEET_CALLS, "")));
+        assert_eq!(kind("feed:warp"), None);
     }
 }

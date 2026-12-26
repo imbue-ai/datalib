@@ -292,7 +292,7 @@ impl RawDb {
     pub async fn load_conversations(&self) -> Result<Vec<LoadedConversation>> {
         let rows = sql!(
             "chatgpt.load_conversations_with_bookkeeping",
-            "SELECT c.id, json(c.payload) AS payload, b.fetched_at_utc,
+            "SELECT c.id, json(c.payload) AS payload,
                     json(b.volatile_payload) AS volatile
              FROM conversations c
              LEFT JOIN conversations_bookkeeping b ON b.id = c.id
@@ -310,9 +310,6 @@ impl RawDb {
                 Ok(s) => s,
                 Err(_) => continue,
             };
-            let fetched_at_utc: Option<String> = r
-                .try_get("fetched_at_utc")
-                .context("conversations fetched_at_utc")?;
             let Ok(payload_v) = serde_json::from_str::<Value>(&payload) else {
                 continue;
             };
@@ -328,37 +325,26 @@ impl RawDb {
                     Some(v) => dr::overlay(&payload_v, v),
                     None => payload_v,
                 },
-                fetched_at_utc,
             });
         }
         Ok(out)
     }
 }
 
-/// One row's worth of loaded conversation data — payload plus the
-/// fetch timestamp. Rows only exist post-detail-fetch.
 #[derive(Debug, Clone)]
 pub struct LoadedConversation {
     pub id: String,
     pub payload: Value,
-    pub fetched_at_utc: Option<String>,
 }
 
-/// The account and every conversation, as [`block_on_load_all`] returns
-/// them. It carries no attachment bytes: render's `parse` loads a per-doc
-/// [`BlobBundle`] for each conversation, keeping render fully sync.
 #[derive(Clone, Default)]
 pub struct LoadedRaw {
     pub account: Option<Value>,
     pub conversations: Vec<LoadedConversation>,
 }
 
-/// Synchronous helper for tests that want a snapshot of every entity
-/// table at a fixed point in time. Production render uses
-/// `datalib_etl_chatgpt_render::render::parse::parse(..., last_render_hash)` instead;
-/// this one ignores the cursor and loads everything. Attachment bytes
-/// are NOT loaded here — tests that need them load a [`BlobBundle`]
-/// via `BlobBundle::load_many(...)` directly.
+/// The account and every conversation, for a test: the render reads the
+/// tables itself.
 pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
     let path = db_path.to_path_buf();
     tokio::task::block_in_place(|| {

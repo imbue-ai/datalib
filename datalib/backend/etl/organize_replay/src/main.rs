@@ -5,7 +5,7 @@
 // Its report on stdout is what it is for.
 #![allow(clippy::disallowed_macros)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -54,11 +54,86 @@ struct Args {
     stop_after: usize,
 }
 
+/// What a source whose tools' results are cut shows of each: its config's
+/// default.
+const MAX_TOOL_RESULT_BYTES: usize = 16 * 1024;
+
 fn source(args: &Args) -> Result<Box<dyn Source>> {
     let source_id = args.source_id.clone();
     Ok(match args.kind.as_str() {
+        "apple_messages" => {
+            Box::new(datalib_etl_apple_messages_render::organize::AppleMessages { source_id })
+        }
         "calendar" => Box::new(datalib_etl_calendar_render::organize::Calendars { source_id }),
+        "beeper" => Box::new(datalib_etl_beeper_render::organize::Beeper {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+            networks: None,
+        }),
+        "email" => Box::new(datalib_etl_email_render::organize::Email {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+            outlink: None,
+            only_labels: BTreeSet::new(),
+        }),
+        "chatgpt" => Box::new(datalib_etl_chatgpt_render::organize::Chatgpt {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "claude" => Box::new(datalib_etl_claude_render::organize::Claude {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+            max_project_doc_bytes: None,
+        }),
+        "claude_code" => {
+            let files_in = blob_cas::step_of_store(&args.raw);
+            let shown = MAX_TOOL_RESULT_BYTES;
+            Box::new(datalib_etl_claude_code_render::organize::ClaudeCode::new(
+                source_id, files_in, shown,
+            ))
+        }
+        "codex" => {
+            let files_in = blob_cas::step_of_store(&args.raw);
+            let shown = MAX_TOOL_RESULT_BYTES;
+            Box::new(datalib_etl_codex_render::organize::Codex::new(
+                source_id, files_in, shown,
+            ))
+        }
         "discord" => Box::new(datalib_etl_discord_render::organize::Discord {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "google_chat" => Box::new(datalib_etl_google_chat_render::organize::GoogleChat {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "facebook" => Box::new(datalib_etl_facebook_render::organize::Facebook::of_store(
+            source_id,
+            blob_cas::step_of_store(&args.raw),
+            &args.raw,
+        )?),
+        "google_takeout" => Box::new(datalib_etl_google_takeout_render::organize::Takeout {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "granola" => Box::new(datalib_etl_granola_render::organize::Granola {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "linkedin" => Box::new(datalib_etl_linkedin_render::organize::Linkedin { source_id }),
+        "signal" => Box::new(datalib_etl_signal_render::organize::Signal {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "whatsapp" => Box::new(datalib_etl_whatsapp_render::organize::Whatsapp {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "slack" => Box::new(datalib_etl_slack_render::organize::Slack {
+            source_id,
+            files_in: blob_cas::step_of_store(&args.raw),
+        }),
+        "sms_backup_restore" => Box::new(datalib_etl_sms_backup_restore_render::organize::Sms {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),

@@ -11,6 +11,7 @@ use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_etl_render::node_parts::{Checked, NodeParts};
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_sql::{sql, sql_id, values::fetch as values};
+use rayon::prelude::*;
 use sqlx::SqliteConnection;
 
 use crate::reader::{Built, Read};
@@ -35,8 +36,7 @@ pub(crate) struct Settled {
     pub outranked: Vec<(String, String)>,
 }
 
-/// Store what `built`, units of function `position` in order of name,
-/// emitted, and take away what they no longer do. A unit that failed, or
+/// Store what `built`, units of function `position`, emitted, and take away what they no longer do. A unit that failed, or
 /// that emitted a node no store would take, keeps what it had, marked.
 pub(crate) async fn settle(
     store: &IndexedMarkdownStore,
@@ -46,14 +46,16 @@ pub(crate) async fn settle(
 ) -> Result<Settled> {
     let name = source.functions()[position].name;
     let mut out = Settled::default();
-    let mut emitted: Vec<(usize, Checked)> = Vec::new();
-    for (i, b) in built.iter_mut().enumerate() {
-        let Ok(output) = &mut b.outcome else { continue };
-        match sound(std::mem::take(&mut output.nodes)) {
-            Ok(own) => emitted.extend(own.into_iter().map(|n| (i, n))),
-            Err(why) => b.outcome = Err(why),
-        }
-    }
+    let sound = built.par_iter_mut().enumerate().flat_map_iter(|(i, b)| {
+        let nodes = b.outcome.as_mut().map(|o| std::mem::take(&mut o.nodes));
+        let own = sound(nodes.unwrap_or_default()).unwrap_or_else(|why| {
+            b.outcome = Err(why);
+            Vec::new()
+        });
+        own.into_iter().map(move |n| (i, n))
+    });
+    let mut emitted: Vec<(usize, Checked)> = sound.collect();
+    emitted.sort_by(|(a, _), (b, _)| built[*a].unit.cmp(&built[*b].unit));
 
     let mut guard = store.write_lock().acquire().await?;
     let conn = guard.conn();

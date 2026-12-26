@@ -330,19 +330,21 @@ EXPECTED_RENDER_PROBLEMS: dict[str, list[str]] = {
             "tunnels below it, simulated"
         ),
     ],
-    # What `user_info.json` says of the Ten Forward space, on its first message.
+    # What `user_info.json` says of the Ten Forward space, on that file's row.
     "google-takeout": [
         (
-            "00000000-0000-834e-9bf5-2eadd73182c9|warning|not_shown"
-            "|00000000-0000-8e5f-8eb1-967f63ffb4eb|019573e8-ee00-8ccc-bca0-7b369a4046d2"
-            "|starred_group_id was trimmed by the rule not_shown: 1 conversation(s) "
-            "the account starred, which no page says"
+            "00000000-0000-8600-aba8-2f406428ec0b|warning|not_shown"
+            "|chat_users:User 1234567890|00000000-0000-884c-b909-7be4d881133f"
+            "|starred_group_id of a record of chat_users was trimmed by the rule "
+            "not_shown: 1 conversation(s) the account starred, which no page says "
+            "(User 1234567890)"
         ),
         (
-            "00000000-0000-8975-a3d0-ab81ff50c011|warning|not_shown"
-            "|00000000-0000-8e5f-8eb1-967f63ffb4eb|019573e8-ee00-8ccc-bca0-7b369a4046d2"
-            "|membership_state was trimmed by the rule not_shown: 1 conversation(s) "
-            "the account is not joined to, which no page says"
+            "00000000-0000-8e95-b55e-cf87d7322eb4|warning|not_shown"
+            "|chat_users:User 1234567890|00000000-0000-884c-b909-7be4d881133f"
+            "|membership_state of a record of chat_users was trimmed by the rule "
+            "not_shown: 1 conversation(s) the account is not joined to, which no "
+            "page says (User 1234567890)"
         ),
     ],
     # A system notice in a chat the backup no longer has (TNG0027), with
@@ -432,6 +434,18 @@ ROWS_PEOPLE = (
 CONTACTS_DIFF_GROUP = "tng_contacts-diff"
 SLACK_DIFF_GROUP = "slack-diff"
 DIFF_GROUPS = (CONTACTS_DIFF_GROUP, SLACK_DIFF_GROUP)
+
+# The functions of a source on `etl/organize`, by source type, that make no
+# node of anything the fixture holds, and why.
+FUNCTIONS_MAKING_NOTHING = {
+    ("beeper", "absent"): "every reaction's message is mirrored",
+    ("claude_code", "lost_session"): "every session's own row is held",
+    ("codex", "lost_thread"): "every thread's own row is held",
+    ("email", "filter"): "it only reports a label filter that names no mailbox",
+    ("facebook", "unshown"): "it only reports what no page shows",
+    ("linkedin", "not_shown"): "it only reports what no page shows",
+    ("whatsapp", "reaction"): "it only reports a reaction no message shows",
+}
 
 EXPECTED_PROVIDERS = frozenset(
     {
@@ -1095,6 +1109,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     "EXCEPT SELECT uuid FROM problem_nodes;",
                 )
             ]
+            held = self._query(self.workspace / raw, "SELECT name FROM sqlite_master;")
             named: dict[str, set[str]] = {}
             for line in self._query(
                 store,
@@ -1105,6 +1120,17 @@ class IngestedTngPipelineTest(unittest.TestCase):
                     named.setdefault(fn, set()).add(column)
                     continue
                 here = table.startswith("organize_")
+                # A file this export left out.
+                if not here and table not in held:
+                    continue
+                if not here:
+                    # An index's name stands for what the index is on.
+                    on = self._query(
+                        self.workspace / raw,
+                        "SELECT substr(sql, instr(sql, '(')) FROM sqlite_master "
+                        f"WHERE type = 'index' AND name = '{column}';",
+                    )
+                    column = on[0] if on else column
                 named.setdefault(fn, set()).update(
                     self._query(
                         store if here else self.workspace / raw,
@@ -1125,10 +1151,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         return out
 
     def _render_units_never_emitting(self) -> list[str]:
-        """Each render unit that recorded what it read but emitted no
-        document and no node in any source of its type, as `type|unit`.
-        A diff group's unit for a document that did not change emits
-        nothing by design, so the diff groups are left out."""
+        """What makes no document and no node in any source of its type, as
+        `type|unit`: a render unit that recorded what it read, or, of a
+        source on `etl/organize`, a function that writes no table for a
+        later one. A diff group's unit for a document that did not change
+        emits nothing by design, so the diff groups are left out."""
         config = tomllib.loads((self.workspace / "dag.toml").read_text())
         types = {g["id"]: g["type"] for g in config["groups"] if "type" in g}
         emitted: dict[tuple[str, str], bool] = {}
@@ -1138,19 +1165,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
             source = store.parent.parent.name
             if source in DIFF_GROUPS:
                 continue
-            # A source that is a list of `organize` functions keeps what
-            # each of their units read in a table of its own.
             organized = self._query(
-                store, "SELECT name FROM sqlite_master WHERE name = 'organize_reads';"
+                store,
+                "SELECT name FROM sqlite_master WHERE name = 'organize_functions';",
             )
-            # One of them may write only rows for a later one.
             units, made = (
                 (
-                    (
-                        "SELECT DISTINCT function || ' ' || unit AS k FROM organize_reads "
-                        "WHERE function IN (SELECT function FROM organize_nodes)"
-                    ),
-                    "organize_nodes n WHERE n.function || ' ' || n.unit = k",
+                    "SELECT DISTINCT function AS k FROM organize_functions WHERE writes IS NULL",
+                    "organize_nodes n WHERE n.function = k",
                 )
                 if organized
                 else (
@@ -1938,8 +1960,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 f"FROM {ROWS_PEOPLE} p "
                 "WHERE p.handle = 'google:id/110000000000000001708' ORDER BY 1;",
             ),
-            ["author|Guinan", "mentioned|", "subject|Guinan"],
-            "a Google Chat member with no address, by her account's id",
+            ["author|", "mentioned|", "subject|Guinan"],
+            "a Google Chat member with no address, by her account's id; "
+            "only her card holds her name",
         )
         # The Signal fixture is two phones: the backup the account moved
         # from, holding the PNG's bytes, and the one it moved to, which
@@ -2083,8 +2106,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # the person, and any other markdown viewer shows a link whose
         # title says who it names (docs/dev/chips.md).
         self.assertIn(
-            "[@Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "
-            '"@Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)"), I must object',
+            "@[Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "
+            '"Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)"), I must object',
             self._markdown("slack", "beaming down unarmed"),
             "a <@U…> mention in a Slack body renders as a chip link",
         )
@@ -2149,15 +2172,14 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # The Slack diff, which is chat-common under a diff: three #bridge
         # threads moved between the two captures. A new thread (its chat
         # row and message added); the "status report" thread grown by a
-        # reply (the reply added, the chat row modified, its three
-        # messages and three reactions unchanged as rows, though the
-        # root's page now counts one more reply); Worf's one-message
-        # thread edited (the message and chat row modified, the new
+        # reply (the reply added, the chat row modified, the root there
+        # because it now counts one more reply, unchanged as a row); Worf's
+        # one-message thread edited (the message and chat row modified, the new
         # reaction added). Nothing removed: an incremental sync cannot
         # carry a deletion, which is the contacts diff's job.
         self.assertEqual(
             self._diff_fates(SLACK_DIFF_GROUP),
-            {"added": 4, "modified": 3, "unchanged": 6},
+            {"added": 4, "modified": 3, "unchanged": 1},
             "the slack diff between the two captures",
         )
         self.assertEqual(
@@ -2219,10 +2241,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # a pill, whose count and reactor are each added.
         self.assertIn("<ins>🛡️ 1</ins>", worf, "the reaction added")
         self.assertIn(
-            "<ins>[Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD "
-            '"Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)")</ins>',
+            "<ins>[U_PICARD](slack://user?team=T_NCC1701D&id=U_PICARD "
+            '"U_PICARD (slack:T_NCC1701D/U_PICARD)")</ins>',
             worf,
-            "the reactor added",
+            "the reactor added, by their id: the card that names them did not "
+            "change, so the diff does not hold it",
         )
         # A diff keeps the tree of what it compares, pruned to what
         # changed: every parent its rows and nodes name is one of its own
@@ -2335,7 +2358,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # unit emits something in some source of its type.
         self.assertEqual(
             self._render_units_never_emitting(),
-            [],
+            sorted(f"{t}|{f}" for t, f in FUNCTIONS_MAKING_NOTHING),
             "render units that emitted nothing in any source of their type",
         )
         self.assertEqual(
@@ -2675,23 +2698,13 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "store HEAD; a source missing here is one the index will "
             "re-read whole on every run",
         )
-        # And the payoff: a steady-state run reads nothing out of those
-        # stores at all.
-        #
-        # Every pass, not one pass: since `render` streams, a producer
-        # finishing can dispatch `unified_grid_and_search_index` before its siblings are done,
-        # so a run has one pass per source whose version moved plus the
-        # final one. What must hold either way is that each of them reads
-        # nothing — that is the claim, and it does not depend on how many
-        # times the step was dispatched.
-        reads2 = self._index_step_reads(run2.stderr)
-        self.assertTrue(reads2, "run 2 recorded no index step pass at all")
+        # And the payoff: no render store moved, so the index step does not
+        # run at all, and reads nothing out of them.
         self.assertEqual(
-            set(reads2),
-            {0},
-            "every one of run 2's index step passes must read 0 documents: "
-            "nothing changed, so every source's dolt_diff should have come "
-            f"back empty (got {reads2})",
+            self._index_step_reads(run2.stderr),
+            [],
+            "run 2 changed no document, so nothing should have the index read "
+            "what the render stores hold",
         )
         self.assertEqual(
             self._signal_cursor(), cursor1, "run 2 must not disturb signal's cursor"

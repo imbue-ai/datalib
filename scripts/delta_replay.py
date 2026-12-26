@@ -289,7 +289,8 @@ class Tools:
         )
         if done.returncode or done.stderr.strip():
             raise Failed(f"{db}: {text[:300]}\n{done.stderr.strip()[:2000]}")
-        return [line.split("\x1f") for line in done.stdout.splitlines()]
+        # Not `splitlines`, which ends a line at characters a message can hold.
+        return [line.split("\x1f") for line in done.stdout.split("\n")[:-1]]
 
     def point(self, db: Path, commit: str) -> None:
         """Every branch a step reads or writes, at `commit`."""

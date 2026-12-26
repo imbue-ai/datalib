@@ -5,21 +5,24 @@
 //! says the rules in prose. Each row's id is a readable name where a
 //! provider would mint a uuid.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
+use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    NormalizedReaction, Recipient, RecipientRole, UpstreamRef,
+    AuthorKind, NamedPerson, NormalizedChat, NormalizedChatItem, NormalizedReaction, Recipient,
+    RecipientRole, UpstreamRef,
 };
+use datalib_etl_chat_common::whole::{made_up, WholeChat};
 use datalib_etl_chat_common::{RecordStampPrecision, RenderProfile};
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_render::grid_index::{
     apply_nodes, apply_one, open_index, RenderedDocument, RenderedNode, WriteLock,
 };
+use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::kinds::{Kind, NodeKey};
@@ -46,58 +49,38 @@ fn slack_user(user_id: &str) -> Handle {
 
 fn message(uuid: &str, author: &str, handle: Handle, at: i64, text: &str) -> NormalizedChatItem {
     NormalizedChatItem {
-        place: None,
-        reply_to: None,
-        message_uuid: uuid.into(),
-        recipients: Vec::new(),
-        mentions: Vec::new(),
         author_handle: Some(handle),
         author_kind: AuthorKind::Named,
         author_display: author.into(),
-        date_ms: Some(at),
-        date_offset_secs: None,
         text: datalib_etl_render::blocks::typed(text),
-        kind: ItemKind::Text,
-        attachments: Vec::new(),
-        reactions: Vec::new(),
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
-        kind_label: None,
         source_ref: None,
-        is_aside: false,
-        message_id_header: None,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
-        problems: Vec::new(),
+        ..NormalizedChatItem::new(made_up(uuid), Some(at))
     }
 }
 
-/// A chat rendered whole into one document, whose id is the chat's own.
-fn chat(uuid: &str, display: &str, item: NormalizedChatItem) -> NormalizedChat {
-    NormalizedChat {
-        named_after: Vec::new(),
-        id: uuid.into(),
-        containers: Vec::new(),
-        filed_under: Vec::new(),
-        kind: None,
-        chat_uuid: uuid.into(),
-        display: display.into(),
-        title: None,
-        author: None,
-        external_id: None,
-        upstream_account: None,
-        source_url: None,
-        render_units: vec![NormalizedDoc {
-            document_uuid: uuid.into(),
-            source_ref: None,
-            items: vec![item],
-            orphan_reactions: Vec::new(),
-        }],
-        account_handles: Vec::new(),
-        inputs: Vec::new(),
+fn chat(uuid: &str, display: &str, item: NormalizedChatItem) -> WholeChat {
+    WholeChat {
+        chat: NormalizedChat {
+            external_id: None,
+            ..NormalizedChat::new(made_up(uuid), display.into())
+        },
+        items: vec![item],
+        absent: Vec::new(),
     }
+}
+
+/// `chats` as `source` holds them, what each adds up to asked of a render
+/// store as it is in a real one.
+fn rendered(profile: &RenderProfile, source: &str, chats: &[WholeChat]) -> Vec<RenderedDocument> {
+    let dir = tempfile::tempdir().unwrap();
+    let store = IndexedMarkdownStore::open(dir.path(), profile.provider).unwrap();
+    let files_in = format!("{source}/ingest");
+    let document = |chat: &WholeChat| {
+        let said = chat.said(profile, source, &files_in, &BlobBundle::default())?;
+        let sum = store.sum_with(&chat.chat.chat_uuid, &said)?;
+        chat.document(profile, source, said, sum)
+    };
+    chats.iter().map(|c| document(c).unwrap()).collect()
 }
 
 fn chat_profile(
@@ -136,7 +119,7 @@ fn mailbox() -> DataNodeRow {
 }
 
 /// Riker writes to Picard, copying Troi, in Picard's mailbox.
-fn riker_email() -> NormalizedChat {
+fn riker_email() -> WholeChat {
     let mut item = message(
         "riker-email",
         "William Riker",
@@ -161,16 +144,16 @@ fn riker_email() -> NormalizedChat {
     item.labels = vec!["Inbox".into(), "Away Missions".into()];
     item.source_ref = Some(UpstreamRef::new("email", "M-ncc1701-0042"));
     let mut thread = chat("riker-thread", "Away team roster", item);
-    thread.containers = vec![mailbox()];
-    thread.external_id = Some(RIKER_THREAD_ID.into());
+    thread.chat.containers = vec![mailbox()];
+    thread.chat.external_id = Some(RIKER_THREAD_ID.into());
     // The mailbox is Picard's, so his address is the account's own.
-    thread.account_handles = vec![Handle::email("picard@enterprise.org").unwrap()];
+    thread.chat.account_handles = vec![Handle::email("picard@enterprise.org").unwrap()];
     thread
 }
 
 /// Picard texts from his own phone, which shows him as "Me" and names
 /// no number for him.
-fn picard_text() -> NormalizedChat {
+fn picard_text() -> WholeChat {
     let mut item = message(
         "captain-text",
         "Me",
@@ -185,7 +168,7 @@ fn picard_text() -> NormalizedChat {
 
 /// Worf asks Data, by an @-mention, for a diagnostic; Q, whom the
 /// source knows by name alone, reacts.
-fn worf_slack() -> NormalizedChat {
+fn worf_slack() -> WholeChat {
     let mut item = message(
         "worf-slack",
         "Worf",
@@ -210,7 +193,7 @@ fn worf_slack() -> NormalizedChat {
 
 /// Worf writes to Data in a direct message, which Slack names after Data;
 /// Data has not answered.
-fn worf_to_data() -> NormalizedChat {
+fn worf_to_data() -> WholeChat {
     let item = message(
         "dm-message",
         "Worf",
@@ -219,7 +202,7 @@ fn worf_to_data() -> NormalizedChat {
         "The diagnostic is overdue.",
     );
     let mut dm = chat("dm-thread", "@Data", item);
-    dm.named_after = vec![NamedPerson {
+    dm.chat.named_after = vec![NamedPerson {
         shown: "Data".into(),
         handle: Some(slack_user("U0000002")),
     }];
@@ -312,13 +295,7 @@ async fn index(root: &Path, docs: &[RenderedDocument]) {
 
 fn cast_documents() -> Vec<RenderedDocument> {
     let mut docs: Vec<RenderedDocument> = Vec::new();
-    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
-        docs.push(md);
-        Ok(())
-    };
-    let none = HashMap::new();
-    let progress = Progress::noop();
-    datalib_etl_chat_common::render_all(
+    docs.extend(rendered(
         &chat_profile(
             Provider::Email,
             "Mail",
@@ -326,15 +303,10 @@ fn cast_documents() -> Vec<RenderedDocument> {
             "Email",
             "Mail Reaction",
         ),
-        &[riker_email()],
         "mail",
-        "mail/ingest",
-        &none,
-        &progress,
-        &mut keep,
-    )
-    .unwrap();
-    datalib_etl_chat_common::render_all(
+        &[riker_email()],
+    ));
+    docs.extend(rendered(
         &chat_profile(
             Provider::Slack,
             "Slack",
@@ -342,15 +314,10 @@ fn cast_documents() -> Vec<RenderedDocument> {
             "Slack Message",
             "Slack Reaction",
         ),
-        &[worf_slack(), worf_to_data()],
         "slack",
-        "slack/ingest",
-        &none,
-        &progress,
-        &mut keep,
-    )
-    .unwrap();
-    datalib_etl_chat_common::render_all(
+        &[worf_slack(), worf_to_data()],
+    ));
+    docs.extend(rendered(
         &chat_profile(
             Provider::AppleMessages,
             "Messages",
@@ -358,14 +325,14 @@ fn cast_documents() -> Vec<RenderedDocument> {
             "Message",
             "Messages Reaction",
         ),
-        &[picard_text()],
         "messages",
-        "messages/ingest",
-        &none,
-        &progress,
-        &mut keep,
-    )
-    .unwrap();
+        &[picard_text()],
+    ));
+    let progress = Progress::noop();
+    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
+        docs.push(md);
+        Ok(())
+    };
     // The real contacts source renders a person and a group under two
     // profiles that differ only in the kind.
     for (kind, doc) in ["Contact", "Contact Group"].into_iter().zip(cards()) {
@@ -468,7 +435,7 @@ async fn found(s: &Index, q: &str, part: Option<Part>) -> Vec<String> {
 /// How rows are filed, and which queries find them: the rules of
 /// `terms_keys.rs` and the grid's column keys, each shown on one row of
 /// a small cast.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn how_rows_are_filed_and_which_searches_find_them() {
     let tmp = tempfile::tempdir().unwrap();
     let supplied = render_cast(tmp.path()).await;
@@ -765,7 +732,7 @@ async fn how_rows_are_filed_and_which_searches_find_them() {
 }
 
 /// A result's link is its own node's name, a message's as a page's.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_row_links_to_its_own_node() {
     let tmp = tempfile::tempdir().unwrap();
     render_cast(tmp.path()).await;
@@ -788,12 +755,6 @@ async fn a_row_links_to_its_own_node() {
 /// a second card that writes it the way it is dialled at home.
 fn one_number_in_every_source() -> Vec<RenderedDocument> {
     let mut docs: Vec<RenderedDocument> = Vec::new();
-    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
-        docs.push(md);
-        Ok(())
-    };
-    let none = HashMap::new();
-    let progress = Progress::noop();
 
     let text = message(
         "his-text",
@@ -802,7 +763,7 @@ fn one_number_in_every_source() -> Vec<RenderedDocument> {
         T0,
         "Make it so.",
     );
-    datalib_etl_chat_common::render_all(
+    docs.extend(rendered(
         &chat_profile(
             Provider::SmsBackupRestore,
             "Texts",
@@ -810,14 +771,9 @@ fn one_number_in_every_source() -> Vec<RenderedDocument> {
             "SMS",
             "Texts Reaction",
         ),
-        &[chat("text-thread", "Jean-Luc Picard", text)],
         "texts",
-        "texts/ingest",
-        &none,
-        &progress,
-        &mut keep,
-    )
-    .unwrap();
+        &[chat("text-thread", "Jean-Luc Picard", text)],
+    ));
 
     let mut to_him = message(
         "to-him",
@@ -832,7 +788,7 @@ fn one_number_in_every_source() -> Vec<RenderedDocument> {
         handle: Handle::whatsapp_jid("12025550101@s.whatsapp.net"),
         drawn: true,
     }];
-    datalib_etl_chat_common::render_all(
+    docs.extend(rendered(
         &chat_profile(
             Provider::Whatsapp,
             "WhatsApp",
@@ -840,15 +796,15 @@ fn one_number_in_every_source() -> Vec<RenderedDocument> {
             "WhatsApp",
             "WhatsApp Reaction",
         ),
-        &[chat("whatsapp-thread", "Jean-Luc Picard", to_him)],
         "whatsapp",
-        "whatsapp/ingest",
-        &none,
-        &progress,
-        &mut keep,
-    )
-    .unwrap();
+        &[chat("whatsapp-thread", "Jean-Luc Picard", to_him)],
+    ));
 
+    let progress = Progress::noop();
+    let mut keep = |md: RenderedDocument| -> anyhow::Result<()> {
+        docs.push(md);
+        Ok(())
+    };
     let mut full = card("his-card", ContactKind::Person, "Jean-Luc Picard", &[]);
     full.contact.handles = vec![ContactHandle::phone(None, "tel:+1-202-555-0101;ext=1")];
     let mut home = card("home-card", ContactKind::Person, "Uncle Jean-Luc", &[]);
@@ -873,7 +829,7 @@ fn one_number_in_every_source() -> Vec<RenderedDocument> {
 
 /// However a number is written, by a source or in the search box, it is
 /// one number: `from:`, `to:` and `with:` find the same rows.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_number_is_found_however_it_is_written() {
     let tmp = tempfile::tempdir().unwrap();
     index(tmp.path(), &one_number_in_every_source()).await;

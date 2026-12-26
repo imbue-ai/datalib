@@ -10,7 +10,7 @@ Status report.
 
 
 --- chunk 1
-title: Will Riker | text: Will Riker <+17015550101> — Sat 11 Apr 2364 00:01
+title: Will Riker | text: +17015550101 — Sat 11 Apr 2364 00:01
 
 All decks at green status, Captain.
 
@@ -89,31 +89,31 @@ Phone: +17015550107
 
 === signal 00000000-0000-8dcb-b58e-bf4dc9fb57a8 Bridge Crew
 --- chunk 0
-title: Bridge Crew | text: Data Soong <+17015550102> — Sat 11 Apr 2364 00:02
+title: Bridge Crew | text: +17015550102 — Sat 11 Apr 2364 00:02
 
 Sensors detect an unidentified vessel.
 
 
 --- chunk 1
-title: Bridge Crew | text: Geordi La Forge <+17015550103> — Sat 11 Apr 2364 00:03
+title: Bridge Crew | text: +17015550103 — Sat 11 Apr 2364 00:03
 
 Warp engines online. Ready for your order.
 
 
 --- chunk 2
-title: Bridge Crew | text: Worf Rozhenko <+17015550104> — Sat 11 Apr 2364 00:04
+title: Bridge Crew | text: +17015550104 — Sat 11 Apr 2364 00:04
 
 Shields at maximum, Captain.
 
 
 --- chunk 3
-title: Bridge Crew | text: Deanna Troi <+17015550105> — Sat 11 Apr 2364 00:05
+title: Bridge Crew | text: +17015550105 — Sat 11 Apr 2364 00:05
 
 I'm sensing a deep curiosity from them.
 
 
 --- chunk 4
-title: Bridge Crew | text: Beverly Crusher <+17015550106> — Sat 11 Apr 2364 00:06
+title: Bridge Crew | text: +17015550106 — Sat 11 Apr 2364 00:06
 
 Sickbay reports no casualties.
 
@@ -125,13 +125,13 @@ Mr. Data, open hailing frequencies.
 
 
 --- chunk 6
-title: Bridge Crew | text: Data Soong <+17015550102> — Sat 11 Apr 2364 00:08
+title: Bridge Crew | text: +17015550102 — Sat 11 Apr 2364 00:08
 
 Hailing frequencies open, sir.
 
 
 --- chunk 7
-title: Bridge Crew | text: Q — Sat 11 Apr 2364 00:10
+title: Bridge Crew | text: Sat 11 Apr 2364 00:10
 
 Mon capitaine, you are so predictable.
 
@@ -139,11 +139,11 @@ Mon capitaine, you are so predictable.
 --- chunk 8
 title: Bridge Crew | text: Guinan — Sat 11 Apr 2364 00:11
 
-@Will Riker <+17015550101>, Ten Forward is open, if you need it.
+@+17015550101, Ten Forward is open, if you need it.
 
 
 --- chunk 9
-title: Bridge Crew | text: Will Riker <+17015550101> — Sat 11 Apr 2364 23:46
+title: Bridge Crew | text: +17015550101 — Sat 11 Apr 2364 23:46
 
 Captain, the new console is online.
 

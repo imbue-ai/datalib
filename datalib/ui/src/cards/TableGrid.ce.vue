@@ -34,6 +34,7 @@ import { menuOnCells, noMenu, type MenuCell, type MenuMake } from "@/grid/menu";
 import { dragSelectedRows } from "@/grid/dragRows";
 import type { Subject } from "./annotateMany";
 import ChipMenu from "./ChipMenu.ce.vue";
+import { keepKeyboard } from "@/grid/keepKeyboard";
 import { stampRowKeys } from "@/grid/rowKeys";
 import { treeColumnField, typedColumns, type SlickColumnOptions } from "./typedColumns";
 import type { TableGridApi } from "./tableGridApi";
@@ -653,6 +654,7 @@ function createGrid() {
   }
   for (const r of props.rows) painted.set(keyOf(r), JSON.stringify(r));
   handed = props.rows.map(keyOf);
+  keepKeyboard(b.slickGrid);
   stampRowKeys(b.slickGrid, b.dataView, (item) => keyOf(item as T));
   b.slickGrid.onBeforeEditCell.subscribe(onBeforeEditCell);
   b.slickGrid.onCellChange.subscribe(onCellChange);

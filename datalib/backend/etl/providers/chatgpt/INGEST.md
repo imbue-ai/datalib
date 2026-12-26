@@ -16,10 +16,6 @@ shared remote-media table
 ([`etl/README.md`](../../README.md#a-documents-remote-media)), and
 `ingested_files` is `file_checkpoint`'s.
 
-`conversations_by_gizmo` indexes each conversation's
-`json_extract(payload, '$.gizmo_id')`, the project or custom GPT it was
-held in, so they are listed without reading a payload.
-
 `payload` is the endpoint's JSON response, stored as JSONB, with the
 changes the page lists so that an unchanged record serializes
 identically to itself. The set-like top-level arrays are sorted in

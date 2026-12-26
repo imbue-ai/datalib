@@ -13,7 +13,7 @@ mod table;
 pub use reader::{Known, Reader};
 pub use run::{Batch, Limits, Observer, Report, Run};
 pub use store::shape_hash;
-pub use table::{json, text, Column, Row, Table};
+pub use table::{blob, json, text, value, worked_out, Column, Row, Table};
 
 use async_trait::async_trait;
 pub use datalib_etl_render::node_parts::NodeParts;
@@ -40,6 +40,14 @@ impl Units {
             Units::Rows(table) => Some((table, table.key)),
             Units::Values(table, column) => Some((table, column)),
             Units::One(_) => None,
+        }
+    }
+
+    /// The table whose rows they are.
+    pub(crate) fn row(self) -> Option<&'static Table> {
+        match self {
+            Units::Rows(table) => Some(table),
+            Units::Values(..) | Units::One(_) => None,
         }
     }
 }
@@ -70,33 +78,40 @@ impl Output {
     }
 }
 
+/// The most places the units of one function come from: a source of many
+/// kinds of record that go the same way, as a Google Takeout is, has a table
+/// for each.
+const MOST_PLACES: usize = 12;
+
 /// One step of sorting a source: what it is run once for, and the table it
 /// alone writes, for the functions after it to read.
 #[derive(Debug, Clone, Copy)]
 pub struct Function {
     /// One word: what a unit owns is stored under this and the unit.
     pub name: &'static str,
-    units: [Option<Units>; 3],
+    units: [Option<Units>; MOST_PLACES],
     writes: Option<&'static Table>,
 }
 
 impl Function {
     pub const fn new(name: &'static str, units: Units) -> Self {
-        Function {
+        let none = Function {
             name,
-            units: [Some(units), None, None],
+            units: [None; MOST_PLACES],
             writes: None,
-        }
+        };
+        none.and(units)
     }
 
     /// Run once for each of these too.
-    pub const fn and(self, units: Units) -> Self {
-        let units = match self.units {
-            [a, None, _] => [a, Some(units), None],
-            [a, b, None] => [a, b, Some(units)],
-            _ => panic!("a function's units come from three places at most"),
-        };
-        Function { units, ..self }
+    pub const fn and(mut self, units: Units) -> Self {
+        let mut at = 0;
+        while self.units[at].is_some() {
+            at += 1;
+            assert!(at < MOST_PLACES, "units from too many places");
+        }
+        self.units[at] = Some(units);
+        self
     }
 
     pub const fn writes(self, table: &'static Table) -> Self {
@@ -135,6 +150,14 @@ pub trait Source: Send + Sync {
     }
     /// Every raw table a function reads.
     fn raw(&self) -> Vec<&'static Table>;
+    /// Those of [`Source::raw`] a raw store may be without, such as a table
+    /// only some versions of an app have: one that is not there is read as
+    /// holding nothing. Any other missing is an error, unless all are, as in
+    /// a store no download has filled yet; so is a column that is not
+    /// [`Column::optional`].
+    fn optional(&self) -> Vec<&'static Table> {
+        Vec::new()
+    }
     /// In order: one may read the tables of those before it.
     fn functions(&self) -> &'static [Function];
     /// What `unit` of the function `name` owns. A function of the unit, the

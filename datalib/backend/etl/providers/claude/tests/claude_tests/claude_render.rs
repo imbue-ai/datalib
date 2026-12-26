@@ -1,12 +1,10 @@
-//! Golden test for Claude render::render against the TNG fixture.
+//! Golden test of what the TNG export renders to.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use datalib_etl_claude::ingest::export::{ingest, IngestOptions};
-use datalib_etl_claude_render::render::parse::parse;
-use datalib_etl_claude_render::render::render::render_all;
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_claude_render::organize::Claude;
+use datalib_etl_organize_replay::{self as organize_replay, Rendered};
 
 fn fixture_dir() -> PathBuf {
     if let Ok(d) = std::env::var("CLAUDE_FIXTURE_DIR") {
@@ -67,88 +65,42 @@ async fn ingest_fixture(raw: &Path) {
     db.close().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn renders_tng_fixture() {
-    let raw = tempfile::tempdir().expect("raw");
-    ingest_fixture(raw.path()).await;
-    let parsed = parse(raw.path(), RawRange::cold()).expect("parse");
-    let mut docs = Vec::new();
-    render_all(
-        &parsed,
-        "claude_export",
-        "claude_export/ingest",
-        Default::default(),
-        &datalib_etl::progress::Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-        // One conversation's attachments a batch.
-        1,
-    )
-    .expect("render");
-
-    let md: BTreeMap<&str, String> = docs
-        .iter()
-        .map(|d| (d.document_uuid.as_str(), d.markdown()))
-        .collect();
-    let mut bundle = String::new();
-    for (uuid, body) in &md {
-        bundle.push_str("=== ");
-        bundle.push_str(uuid);
-        bundle.push_str(" ===\n");
-        bundle.push_str(body);
-        bundle.push('\n');
-    }
-    insta::assert_snapshot!("tng_md_tree", bundle);
-
-    insta::assert_snapshot!("tng_rendered_docs", docs_bundle(&docs));
-
-    // The `stellar_cartography` project carries no `created_at` /
-    // `updated_at` — a real shape, found in the live manual-e2e corpus,
-    // where a Claude project row rendered `created_at` as
-    // `1970-01-01T00:00:00+00:00`. Until this fixture landed, no
-    // checked-in record anywhere was undated, so the goldens agreed
-    // with the bug and could not have caught it.
-    const PROJECT: &str = "70000002-1701-4d00-8000-000000000702";
-    let undated = docs
-        .iter()
-        .find(|d| {
-            d.rows
-                .iter()
-                .any(|r| r.upstream_id.as_deref() == Some(PROJECT))
-        })
-        .expect("the undated project rendered a document");
-    assert!(
-        !undated.rows.is_empty(),
-        "the undated project produced rows"
-    );
-    for r in &undated.rows {
-        assert!(
-            r.created_at.is_none(),
-            "a project with no created_at/updated_at must leave created_at null, \
-             never a fabricated epoch — got {:?} on kind={}",
-            r.created_at,
-            r.kind
-        );
-    }
+/// Render the raw store in `raw`, a step's directory, as the source whose
+/// directory that one is in.
+pub(crate) async fn rendered(raw: &Path) -> Rendered {
+    let files_in = datalib_etl::blob_cas::step_of_tree(raw);
+    let source = Claude {
+        source_id: files_in.split('/').next().unwrap().to_string(),
+        files_in,
+        max_project_doc_bytes: Some(128 * 1024),
+    };
+    organize_replay::rendered(&source, raw)
+        .await
+        .expect("render")
 }
 
-fn docs_bundle(docs: &[datalib_etl_render::grid_index::RenderedDocument]) -> String {
-    let mut sorted: Vec<&datalib_etl_render::grid_index::RenderedDocument> = docs.iter().collect();
-    sorted.sort_by(|a, b| a.document_uuid.cmp(&b.document_uuid));
-    let mut out = String::new();
-    for d in sorted {
-        out.push_str("=== ");
-        out.push_str(&d.document_uuid);
-        out.push_str(" ===\n");
-        let v = serde_json::json!({
-            "render_version": d.render_version,
-            "rows": d.rows,
-            "edges": d.edges,
-        });
-        out.push_str(&serde_json::to_string_pretty(&v).unwrap());
-        out.push('\n');
+#[tokio::test(flavor = "multi_thread")]
+async fn renders_tng_fixture() {
+    let root = tempfile::tempdir().expect("raw");
+    let raw = root.path().join("claude_export/ingest");
+    std::fs::create_dir_all(&raw).unwrap();
+    ingest_fixture(&raw).await;
+    let made = rendered(&raw).await;
+
+    let mut bundle = String::new();
+    for (uuid, body) in &made.pages {
+        bundle.push_str(&format!("=== {uuid} ===\n{body}\n"));
     }
-    out
+    insta::assert_snapshot!("tng_md_tree", bundle);
+    let nodes = serde_json::to_string_pretty(&made.nodes).unwrap();
+    insta::assert_snapshot!("tng_nodes", nodes);
+
+    // The `stellar_cartography` project carries no `created_at` or
+    // `updated_at`, a real shape: neither it nor what it says of itself
+    // has a date, never a made-up epoch.
+    let of = Some("70000002-1701-4d00-8000-000000000702");
+    let undated = made.nodes.iter().filter(|n| n.upstream_id.as_deref() == of);
+    let dates: Vec<_> = undated.map(|n| &n.created_at).collect();
+    assert!(dates.len() > 1, "a project and its sections");
+    assert!(dates.iter().all(|d| d.is_none()), "{dates:?}");
 }

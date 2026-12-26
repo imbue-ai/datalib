@@ -1,15 +1,19 @@
 //! The `DataProcessor` for the `apple_messages` source's ingest step.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 
+use datalib_etl::doltlite_raw;
 use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
 use datalib_etl::raw_layout;
 use datalib_etl::run_problems;
 use datalib_etl_apple_messages_config::{chat_db_path, AppleMessagesConfig};
 use datalib_etl_sqlite_mirror::{mirror, MirrorOptions};
+use sqlx::sqlite::SqlitePool;
+
+use crate::schema_raw::{INDEXES, LADDER};
 
 pub fn mirror_options(config: &AppleMessagesConfig) -> Result<MirrorOptions> {
     let messages = config
@@ -28,12 +32,17 @@ pub fn mirror_options(config: &AppleMessagesConfig) -> Result<MirrorOptions> {
         // With "Keep messages" set to a window, Messages evicts what is
         // older, and keeping it is the reason to mirror the database.
         append_only: true,
+        indexes: INDEXES,
         ..MirrorOptions::new(chat_db_path(&messages, messages.is_dir()))
     })
 }
 
-pub async fn migrate(raw_dir: &std::path::Path) -> anyhow::Result<()> {
-    let pool = mirror::open_mirror(&datalib_etl::raw_layout::entities_db(raw_dir)).await?;
+pub async fn open(raw_dir: &Path) -> Result<SqlitePool> {
+    doltlite_raw::open_migrating(&raw_layout::entities_db(raw_dir), &[], LADDER).await
+}
+
+pub async fn migrate(raw_dir: &Path) -> Result<()> {
+    let pool = open(raw_dir).await?;
     pool.close().await;
     Ok(())
 }
@@ -64,8 +73,7 @@ impl DataProcessor for AppleMessagesIngest {
     }
 
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
-        let entity_db = raw_layout::entities_db(&self.raw_path);
-        let pool = mirror::open_mirror(&entity_db).await?;
+        let pool = open(&self.raw_path).await?;
         let pool = &pool;
         ctx.run_store(pool.clone(), None, |_| async move {
             run_problems::collecting(

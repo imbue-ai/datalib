@@ -6,8 +6,7 @@
 //! to it moves the store's version (`doltlite_raw::moves_version`).
 //!
 //! A source whose raw store is a straight copy of an app's database
-//! (Apple Messages, WhatsApp) keeps its marks where the app keeps them;
-//! its render builds the same [`ReadMark`]s from those columns.
+//! (Apple Messages, WhatsApp) keeps its marks where the app keeps them.
 
 use std::collections::BTreeMap;
 
@@ -70,7 +69,7 @@ impl ReadMarkRow {
     }
 }
 
-/// A mark as a render uses it.
+/// What a [`ReadMarkRow`] says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadMark {
     /// Everything up to and including this item has been read.
@@ -130,217 +129,36 @@ pub async fn load(pool: &SqlitePool) -> Result<BTreeMap<String, ReadMark>> {
         .collect())
 }
 
-/// A mark that changed between two commits: what it was and what it is
-/// now, `None` where there was or is none.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MovedMark {
-    pub id: String,
-    pub was: Option<ReadMark>,
-    pub is: Option<ReadMark>,
-}
-
-/// The marks whose reading changed between `from` and `to`; a mute alone
-/// redraws nothing. Empty when either commit has no `read_marks` table: a
-/// render reading across the rung that created it treats the marks it
-/// starts from as unchanged, rather than every mark as new.
-pub async fn moved(pool: &SqlitePool, from: &str, to: &str) -> Result<Vec<MovedMark>> {
-    if !crate::doltlite_raw::table_exists(pool, TABLE).await? {
-        return Ok(Vec::new());
-    }
-    let created_between: i64 = sql!(
-        "etl.read_marks.check_table_added_between",
-        "SELECT COUNT(*) FROM dolt_diff_summary WHERE from_ref = ? AND to_ref = ? \
-         AND to_table_name = ? AND diff_type = 'added'"
-    )
-    .query_scalar()
-    .bind(from)
-    .bind(to)
-    .bind(TABLE)
-    .fetch_one(pool)
-    .await
-    .context("was read_marks created between the two commits")?;
-    if created_between > 0 {
-        return Ok(Vec::new());
-    }
-    type Diff = (
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<i64>,
-        Option<String>,
-        Option<i64>,
-    );
-    let rows: Vec<Diff> = sql!(
-        "etl.read_marks.list_changed_marks",
-        "SELECT from_id, to_id, from_read_through, from_read, to_read_through, to_read \
-         FROM dolt_diff_read_marks WHERE from_ref = ? AND to_ref = ? AND diff_type != 'unchanged'"
-    )
-    .query_as()
-    .bind(from)
-    .bind(to)
-    .fetch_all(pool)
-    .await
-    .context("dolt_diff_read_marks")?;
-    let mark = |through: Option<String>, read: Option<i64>| {
-        ReadMarkRow {
-            id: String::new(),
-            read_through: through,
-            read,
-            muted: None,
-        }
-        .mark()
-    };
-    Ok(rows
-        .into_iter()
-        .filter_map(|(from_id, to_id, ft, fr, tt, tr)| {
-            Some(MovedMark {
-                id: to_id.or(from_id)?,
-                was: mark(ft, fr),
-                is: mark(tt, tr),
-            })
-        })
-        .filter(|moved| moved.was != moved.is)
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doltlite_raw::{commit_run, head_commit, open};
+    use crate::doltlite_raw::open;
 
-    use datalib_sql::test_sql;
-    /// What a render reads: every mark, and which moved between two
-    /// commits. Across the commit that created the table, none did, or a
-    /// store's first render after its rung would redraw every document.
     #[tokio::test]
-    async fn moved_names_what_changed_and_nothing_across_the_tables_creation() {
+    async fn a_mark_is_the_last_written_until_it_is_deleted() {
         let td = tempfile::tempdir().unwrap();
-        let path = td.path().join("entities.doltlite_db");
-        let pool = open(&path, &[]).await.unwrap();
-        let before = head_commit(&pool).await.unwrap().unwrap();
-        pool.close().await;
-
         let ddl = ReadMarkRow::all_ddl();
         let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
+        let path = td.path().join("entities.doltlite_db");
         let pool = open(&path, &ddl).await.unwrap();
         let mut tx = pool.begin().await.unwrap();
-        write(
-            &mut tx,
-            &[
-                ReadMarkRow::through("C1", "1735689600.000100"),
-                ReadMarkRow::read("m1", false),
-                ReadMarkRow::read("m2", true),
-            ],
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        commit_run(&pool, "marks").await.unwrap();
-        let created = head_commit(&pool).await.unwrap().unwrap();
-        assert_eq!(moved(&pool, &before, &created).await.unwrap(), vec![]);
-
-        let mut tx = pool.begin().await.unwrap();
-        write(
-            &mut tx,
-            &[
-                ReadMarkRow::through("C1", "1735689600.000200"),
-                ReadMarkRow::read("m1", true),
-            ],
-        )
-        .await
-        .unwrap();
+        let first = [
+            ReadMarkRow::through("C1", "1735689600.000100"),
+            ReadMarkRow::read("m1", false),
+            ReadMarkRow::read("m2", true),
+        ];
+        write(&mut tx, &first).await.unwrap();
+        let then = [
+            ReadMarkRow::through("C1", "1735689600.000200"),
+            ReadMarkRow::read("m1", true),
+        ];
+        write(&mut tx, &then).await.unwrap();
         delete(&mut tx, &["m2".to_string()]).await.unwrap();
         tx.commit().await.unwrap();
-        commit_run(&pool, "read").await.unwrap();
-        let after = head_commit(&pool).await.unwrap().unwrap();
-
-        let mut got = moved(&pool, &created, &after).await.unwrap();
-        got.sort_by(|a, b| a.id.cmp(&b.id));
-        assert_eq!(
-            got,
-            vec![
-                MovedMark {
-                    id: "C1".into(),
-                    was: Some(ReadMark::Through("1735689600.000100".into())),
-                    is: Some(ReadMark::Through("1735689600.000200".into())),
-                },
-                MovedMark {
-                    id: "m1".into(),
-                    was: Some(ReadMark::Read(false)),
-                    is: Some(ReadMark::Read(true)),
-                },
-                MovedMark {
-                    id: "m2".into(),
-                    was: Some(ReadMark::Read(true)),
-                    is: None,
-                },
-            ]
-        );
-        let all = load(&pool).await.unwrap();
-        assert_eq!(all.len(), 2);
-        assert_eq!(all["m1"], ReadMark::Read(true));
-        pool.close().await;
-    }
-
-    /// Filling in who is muted touches every mark of a store once. Each
-    /// mark moving would redraw every document, for a change no document
-    /// shows.
-    #[tokio::test]
-    async fn a_mute_alone_is_not_a_moved_mark() {
-        let td = tempfile::tempdir().unwrap();
-        let path = td.path().join("entities.doltlite_db");
-        let ddl = ReadMarkRow::all_ddl();
-        let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
-        let pool = open(&path, &ddl).await.unwrap();
-        let mut tx = pool.begin().await.unwrap();
-        write(&mut tx, &[ReadMarkRow::read("m1", false)])
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        commit_run(&pool, "unread").await.unwrap();
-        let before = head_commit(&pool).await.unwrap().unwrap();
-
-        let mut tx = pool.begin().await.unwrap();
-        write(
-            &mut tx,
-            &[ReadMarkRow::read("m1", false).with_muted(Some(true))],
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        commit_run(&pool, "muted").await.unwrap();
-        let after = head_commit(&pool).await.unwrap().unwrap();
-
-        assert_eq!(moved(&pool, &before, &after).await.unwrap(), vec![]);
-        let muted: Option<i64> = test_sql!("SELECT muted FROM read_marks WHERE id = 'm1'")
-            .query_scalar()
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(muted, Some(1));
-        pool.close().await;
-    }
-
-    /// A mark is content: a read moves the store's version, so the render
-    /// that draws it runs.
-    #[tokio::test]
-    async fn a_read_moves_the_version() {
-        let td = tempfile::tempdir().unwrap();
-        let path = td.path().join("entities.doltlite_db");
-        let ddl = ReadMarkRow::all_ddl();
-        let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
-        let pool = open(&path, &ddl).await.unwrap();
-        let version = crate::doltlite_raw::content_commit(&pool).await.unwrap();
-        let mut tx = pool.begin().await.unwrap();
-        write(&mut tx, &[ReadMarkRow::through("C1", "1")])
-            .await
-            .unwrap();
-        tx.commit().await.unwrap();
-        commit_run(&pool, "read").await.unwrap();
-        assert_ne!(
-            crate::doltlite_raw::content_commit(&pool).await.unwrap(),
-            version
-        );
+        let through = ReadMark::Through("1735689600.000200".into());
+        let held = [("C1", through), ("m1", ReadMark::Read(true))];
+        let held = held.map(|(id, mark)| (id.to_string(), mark));
+        assert_eq!(load(&pool).await.unwrap(), BTreeMap::from(held));
         pool.close().await;
     }
 }

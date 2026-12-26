@@ -225,8 +225,9 @@ is kept apart from the stamp: split out, a `Z` stamp's would read `+00:00`,
 a clock that really was UTC, and lose that the clock is unknown.
 
 - **On a document's row** `created_at` is the earliest moment in the
-  document and `modified_at` the latest. Through `chat-common` that is the
-  min and max over the items' stamps, reactions counting towards the max.
+  document and `modified_at` the latest. For a source on
+  `etl/organize` that is one query over the document's nodes, a reaction
+  counting towards the latest.
 - **On a row inside a document** `created_at` is its own stamp (for a chat
   item with none, bumped a microsecond off its parent), and `modified_at` is
   the edit stamp where the source keeps one, else **null**, never a copy of
@@ -318,8 +319,10 @@ A document's items have two orders, which need not agree:
   on, and a GitHub pull request shows its reviews before its comments. No
   node holds a position: one arriving late would move every node after it.
 
-**How a render hands a node over.** One of two ways, and a node goes one way
-only:
+**How a render hands a node over.** A source on
+[`etl/organize`](../../datalib/backend/etl/organize/README.md) returns every
+node by itself, a document's own among them. The rest have two ways, and a
+node goes one way only:
 
 1. **As a row of a document** (`RenderedDocument::rows`), the document's own
    row among them. Every row must name that document; the store refuses one

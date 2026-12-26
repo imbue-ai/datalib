@@ -9,6 +9,7 @@ use sqlx::sqlite::{SqliteConnection, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection, Row};
 
 use datalib_etl::progress::Progress;
+use datalib_etl::raw_index::{self, RawIndex};
 use datalib_etl::run_problems::RunProblems;
 use datalib_source_common::glob_match;
 
@@ -57,40 +58,13 @@ pub struct MirrorOptions {
     pub append_only: bool,
     /// Indexes the provider's render reads a mirrored table by, made
     /// each time the table is filled.
-    pub indexes: &'static [MirrorIndex],
-}
-
-/// An index on a mirrored table, over columns that are not its key, so
-/// a render can read the rows of one parent (a chat's messages) without
-/// walking the table. The source's own indexes are not mirrored; a
-/// provider names the ones its render needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MirrorIndex {
-    pub name: &'static str,
-    pub table: &'static str,
-    pub columns: &'static [&'static str],
-    /// For the key the source declared on a table the mirror keys on a
-    /// stable column (`Z_PK` beside `ZUUID`): the mirror then refuses a
-    /// row the source would, and a render joining by it finds one row.
-    pub unique: bool,
-}
-
-impl MirrorIndex {
-    pub fn create_sql(&self) -> String {
-        let columns: Vec<String> = self.columns.iter().map(|c| plan::quote_ident(c)).collect();
-        format!(
-            "CREATE {}INDEX IF NOT EXISTS {} ON {} ({})",
-            if self.unique { "UNIQUE " } else { "" },
-            plan::quote_ident(self.name),
-            plan::quote_ident(self.table),
-            columns.join(", ")
-        )
-    }
+    /// The source's own indexes are not mirrored.
+    pub indexes: &'static [RawIndex],
 }
 
 /// Makes each of `indexes` whose table the store holds. One on a table
 /// the store does not hold yet is made by the run that first mirrors it.
-pub async fn create_indexes(conn: &mut SqliteConnection, indexes: &[MirrorIndex]) -> Result<()> {
+pub async fn create_indexes(conn: &mut SqliteConnection, indexes: &[RawIndex]) -> Result<()> {
     let held = plan::table_names(&mut *conn, "main").await?;
     for index in indexes
         .iter()
@@ -101,9 +75,8 @@ pub async fn create_indexes(conn: &mut SqliteConnection, indexes: &[MirrorIndex]
     Ok(())
 }
 
-async fn create_index(conn: &mut SqliteConnection, index: &MirrorIndex) -> Result<()> {
-    // Audited: the names are a provider's `&'static str`s, through
-    // `plan::quote_ident`.
+async fn create_index(conn: &mut SqliteConnection, index: &RawIndex) -> Result<()> {
+    // Audited: it is made of a provider's `&'static str`s alone.
     Sql::dynamic(
         sql_id!("etl.sqlite_mirror.create_index"),
         index.create_sql(),
@@ -120,13 +93,11 @@ async fn create_index(conn: &mut SqliteConnection, index: &MirrorIndex) -> Resul
 async fn index_table(
     conn: &mut SqliteConnection,
     spec: &TableSpec,
-    indexes: &[MirrorIndex],
+    indexes: &[RawIndex],
 ) -> Result<()> {
     for index in indexes.iter().filter(|ix| ix.table == spec.name) {
-        if let Some(missing) = index
-            .columns
-            .iter()
-            .find(|c| !spec.columns.iter().any(|col| col.name == **c))
+        if let Some(missing) =
+            raw_index::columns(index.on).find(|c| !spec.columns.iter().any(|col| col.name == *c))
         {
             bail!(
                 "index {} names column {missing:?} of table {:?}, which is not mirrored",
@@ -884,7 +855,7 @@ pub fn build_spec(
 async fn rebuild_table(
     conn: &mut SqliteConnection,
     spec: &TableSpec,
-    indexes: &[MirrorIndex],
+    indexes: &[RawIndex],
 ) -> Result<u64> {
     let mut tx = conn
         .begin()
@@ -966,7 +937,7 @@ async fn check_append_keys(conn: &mut SqliteConnection, specs: &[TableSpec]) -> 
 async fn append_table(
     conn: &mut SqliteConnection,
     spec: &TableSpec,
-    indexes: &[MirrorIndex],
+    indexes: &[RawIndex],
 ) -> Result<u64> {
     let held = plan::table_columns(&mut *conn, "main", &spec.name).await?;
     let mut tx = conn

@@ -5,14 +5,17 @@ use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::row_images::RowImage;
+use datalib_schema::sections::{ItemForm, ReadWith};
 use datalib_sql::test_sql;
 
 use super::*;
 use crate::blocks::Block;
 use crate::front_matter::Front;
+use crate::indexed_markdown::PageAsk;
+use crate::item::Item;
 use crate::node_parts::{DocumentFacts, NodeParts};
 use crate::order_key::OrderKey;
-use crate::section::Section;
+use crate::section::{ChatFacts, Section};
 
 const VERSION: u32 = 7;
 
@@ -123,6 +126,46 @@ fn all_of(s: &IndexedMarkdownStore) -> Vec<String> {
         }
     });
     out
+}
+
+/// The account reads a channel: the channel's row says how far, and what it
+/// has left unread in a thread there follows, with no message written and
+/// the thread's key, which the search index goes by, as it was.
+#[test]
+fn reading_a_channel_changes_its_row_alone() {
+    let td = tempfile::tempdir().unwrap();
+    let s = store(td.path());
+    let channel = |read: i64| NodeParts {
+        read_through: Some(OrderKey::default().number(read)),
+        ..NodeParts::of(row("bridge", None, "Bridge"))
+    };
+    let mut thread = chat("thread", "Course");
+    thread.row.parent_uuid = Some("bridge".into());
+    let mut said = message("m1", "thread", 20, "Engage.");
+    let engage = Item::new(ItemForm::Chat, vec![Block::Plain("Engage.".into())]);
+    let piece = Section::item("m1", "msg".into(), engage).in_chat(ChatFacts {
+        read_with: Some(ReadWith::Place),
+        ..ChatFacts::default()
+    });
+    let key = OrderKey::default().number(20).text("m1");
+    said.section = Some(piece.at(key));
+    put(&s, vec![channel(10), thread, said], &[]);
+
+    let unread = || {
+        let page = s.document_page("thread", PageAsk::Start, 10).unwrap();
+        crate::layout::joined(&page.unwrap().nodes).contains("first-unread")
+    };
+    assert!(unread());
+    let before = all_of(&s);
+    put(&s, vec![channel(20)], &[]);
+    assert!(!unread());
+    let after = all_of(&s);
+    let moved: Vec<&String> = after.iter().filter(|r| !before.contains(r)).collect();
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert!(
+        moved[0].starts_with("node_renders [\"bridge\""),
+        "{moved:?}"
+    );
 }
 
 fn written_at_once(parts: Vec<NodeParts>) -> Vec<String> {

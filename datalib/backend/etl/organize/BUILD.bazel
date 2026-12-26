@@ -17,8 +17,11 @@ rust_library(
         "//datalib/backend/store_meta:datalib_store_meta",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:futures",
+        "@datalib_crates//:hex",
+        "@datalib_crates//:rayon",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
+        "@datalib_crates//:tokio",
     ],
 )
 

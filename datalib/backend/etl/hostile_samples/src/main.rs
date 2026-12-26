@@ -17,31 +17,33 @@
 //! (`edges.rs`), for `text_edges.test.ts` to judge the same way.
 
 mod kinds;
-use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{bail, Context, Result};
 use datalib_contact_schema::{ContactKind, Detail, NormalizedContact};
+use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl::progress::Progress;
 use datalib_etl_calendar_common::{Calendar, EventDocument};
 use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::{AuthorKind, OrphanReactions, Recipient, RecipientRole};
+use datalib_etl_chat_common::whole::{made_up, WholeChat};
 use datalib_etl_chat_common::{
-    ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    NormalizedReaction, RecordStampPrecision, RenderProfile,
+    ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedReaction,
+    RecordStampPrecision, RenderProfile,
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
 use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
 use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_organize::Known;
 use datalib_etl_render::blocks::{draw, typed};
 use datalib_etl_render::event::{
     Attendee, Changed, Event, EventLink, EventPage, EventTime, GuestAnswers, Person, QuestionAnswer,
 };
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
-use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::indexed_markdown::DocumentSum;
 use datalib_etl_render::message::MessageHeader;
 use datalib_etl_render::title::Title;
-use datalib_etl_slack_render::render::mrkdwn::{self, Labels};
+use datalib_etl_slack_render::{mrkdwn, raw, raw::Names};
 use datalib_id::Identity;
 use datalib_schema::providers::Provider;
 use serde::Serialize;
@@ -221,31 +223,10 @@ fn chat_common() -> Result<Vec<Document>> {
         remote_media: None,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
-        place: None,
-        reply_to: None,
-        message_uuid: uuid.to_string(),
-        author_handle: None,
         author_kind: AuthorKind::Named,
         author_display: author,
-        date_ms: Some(12_602_794_200_000),
-        date_offset_secs: None,
         text: typed(&text.unwrap_or_default()),
-        kind: ItemKind::Text,
-        attachments: vec![],
-        reactions: vec![],
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
-        kind_label: None,
-        source_ref: None,
-        is_aside: false,
-        message_id_header: None,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
+        ..NormalizedChatItem::new(made_up(uuid), Some(12_602_794_200_000))
     };
     let reaction = |uuid: &str, emoji: String, who: String| NormalizedReaction {
         count: 1,
@@ -298,49 +279,30 @@ fn chat_common() -> Result<Vec<Document>> {
             Some(f.hostile("unfetched attachment url")),
         ),
     ];
-    let chat = NormalizedChat {
-        named_after: Vec::new(),
-        account_handles: Vec::new(),
-        inputs: Vec::new(),
-        id: "hostile-chat".into(),
-        containers: Vec::new(),
-        filed_under: Vec::new(),
-        kind: None,
-        chat_uuid: "00000000-0000-8000-8000-0000000000c1".into(),
-        display: f.hostile("chat display"),
-        title: Some(f.hostile("chat title")),
-        author: None,
-        external_id: Some(f.hostile("chat external id")),
-        upstream_account: None,
-        source_url: None,
-        render_units: vec![NormalizedDoc {
-            document_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
-            source_ref: None,
-            items: vec![said, system, files],
-            orphan_reactions: vec![OrphanReactions {
-                target_native_id: f.hostile("orphan target id"),
-                target_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
-                reactions: vec![reaction(
-                    "r2",
-                    f.hostile("orphan reaction emoji"),
-                    f.hostile("orphan reactor"),
-                )],
-            }],
+    let id = made_up("00000000-0000-8000-8000-0000000000d1");
+    let mut head = NormalizedChat::new(id, f.hostile("chat display"));
+    head.title = Some(f.hostile("chat title"));
+    head.external_id = Some(f.hostile("chat external id"));
+    let chat = WholeChat {
+        chat: head,
+        items: vec![said, system, files],
+        absent: vec![OrphanReactions {
+            target_native_id: f.hostile("orphan target id"),
+            target_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
+            reactions: vec![reaction(
+                "r2",
+                f.hostile("orphan reaction emoji"),
+                f.hostile("orphan reactor"),
+            )],
         }],
     };
-    let mut docs = Vec::new();
-    datalib_etl_chat_common::render_all(
+    let said = chat.said(
         &profile,
-        &[chat],
         "hostile",
         "hostile/ingest",
-        &HashMap::new(),
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
+        &BlobBundle::default(),
     )?;
+    let docs = vec![chat.document(&profile, "hostile", said, DocumentSum::default())?];
     let expect = [
         "item author",
         "item text (plain)",
@@ -641,16 +603,18 @@ fn slack() -> Vec<Document> {
     let label = f.tag("slack mention label");
     let channel = f.tag("slack channel name");
     let link = f.tag("slack link label");
-    let users = BTreeMap::from([("U1".to_string(), hostile(&user))]);
-    let channels = BTreeMap::from([("C1".to_string(), hostile(&channel))]);
-    let inputs = Inputs::default();
-    // A workspace id, so each mention is a chip link: the hostile name
-    // then appears in a link's text and its title too.
-    let labels = Labels {
-        users: inputs.lookup("users", &users),
-        channels: inputs.lookup("channels", &channels),
+    // The hostile name is said in the text, as a thread's name says it, and
+    // so in a link's text and its title too.
+    let named = serde_json::json!({ "real_name": hostile(&user) }).to_string();
+    let known = Known::holding([
+        raw::USERS.row("U1").set("payload", named),
+        raw::CHANNELS.row("C1").set("name", hostile(&channel)),
+    ]);
+    let names = Names {
+        known: &known,
         team_id: "T1",
-        emoji: None,
+        files_in: "slack/ingest",
+        spelled: true,
     };
     let text = format!(
         "{}\nby <@U1> and <@U2|{}> in <#C1>, see <https://x.test/a|{}>",
@@ -682,7 +646,7 @@ fn slack() -> Vec<Document> {
     ];
     vec![Document {
         name: "slack mrkdwn".into(),
-        md: draw(&mrkdwn::read(&text, labels)),
+        md: draw(&mrkdwn::read(&text, names)),
         expect,
     }]
 }
@@ -730,17 +694,15 @@ fn slack_code() -> Document {
         field: "slack link label beside code",
         typed: format!("{label}`b <img src=x>"),
     });
-    let inputs = Inputs::default();
-    let none = BTreeMap::new();
-    let labels = Labels {
-        users: inputs.lookup("users", &none),
-        channels: inputs.lookup("channels", &none),
+    let names = Names {
+        known: &Known::default(),
         team_id: "T1",
-        emoji: None,
+        files_in: "slack/ingest",
+        spelled: false,
     };
     Document {
         name: "slack code".into(),
-        md: draw(&mrkdwn::read(&text.join("\n\n"), labels)),
+        md: draw(&mrkdwn::read(&text.join("\n\n"), names)),
         expect,
     }
 }

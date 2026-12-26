@@ -20,6 +20,7 @@ use datalib_schema::row_images::RowImageRow;
 use datalib_schema::sections::SectionRow;
 use datalib_schema::source_photos::SourcePhotoRow;
 use datalib_sql::{sql, Sql};
+use rayon::prelude::*;
 use sqlx::SqliteConnection;
 
 use super::{blocking, upsert_folds, upsert_sections, IndexedMarkdownStore, REMOVED_KEPT};
@@ -161,18 +162,24 @@ impl Side {
     }
 
     fn of(parts: &[Checked]) -> Self {
-        let mut out = Side::default();
-        for part in parts {
+        let each = parts.par_iter().map(|part| {
             let mut row = part.row.clone();
             row.size_bytes = None;
+            let (mut piece, mut fold) = (None, None);
             if let (Some(section), Some(document)) = (&part.section, part.document_uuid()) {
                 let key = section.order_key.clone().unwrap_or_default().into_string();
-                let piece = section.stored_at(document, &key);
-                row.size_bytes = Some(piece.text.len() as i64);
-                out.sections.push(piece);
-                out.folds.extend(section.fold_at(document, &key));
+                let own = section.stored_at(document, &key);
+                row.size_bytes = Some(own.text.len() as i64);
+                piece = Some(own);
+                fold = section.fold_at(document, &key);
             }
+            (row, piece, fold)
+        });
+        let mut out = Side::default();
+        for (row, piece, fold) in each.collect::<Vec<_>>() {
             out.rows.push(row);
+            out.sections.extend(piece);
+            out.folds.extend(fold);
         }
         out
     }
@@ -204,16 +211,20 @@ impl Side {
     /// Puts all of it in the key of the document it is in, or takes it out.
     /// A problem filed in a document is no part of what it says.
     fn toggle_in(&self, keys: &mut BTreeMap<String, DocumentKey>) {
-        for row in self.rows.iter().filter(|r| r.kind != PROBLEM.label()) {
-            if let Some(document) = &row.document_uuid {
-                keys.entry(document.clone()).or_default().row(row);
-            }
-        }
-        for s in &self.sections {
-            keys.entry(s.document_uuid.clone()).or_default().section(s);
-        }
-        for f in &self.folds {
-            keys.entry(f.document_uuid.clone()).or_default().fold(f);
+        let own = |put: &dyn Fn(&mut DocumentKey)| {
+            let mut key = DocumentKey::default();
+            put(&mut key);
+            key
+        };
+        let said = self.rows.par_iter().filter(|r| r.kind != PROBLEM.label());
+        let said = said.filter_map(|r| Some((r.document_uuid.as_ref()?, own(&|k| k.row(r)))));
+        let sections = self.sections.par_iter();
+        let sections = sections.map(|s| (&s.document_uuid, own(&|k| k.section(s))));
+        let folds = self.folds.par_iter();
+        let folds = folds.map(|f| (&f.document_uuid, own(&|k| k.fold(f))));
+        let all: Vec<(&String, DocumentKey)> = said.chain(sections).chain(folds).collect();
+        for (document, key) in all {
+            keys.entry(document.clone()).or_default().toggle_all(&key);
         }
     }
 
@@ -465,6 +476,8 @@ async fn renders_after<'m>(
             key.heading(row.heading.as_deref());
             let front = facts.map(|f| &f.front).filter(|f| !f.is_empty());
             row.front = front.map(|f| f.to_json());
+            let read = owner.and_then(|p| p.read_through.as_ref());
+            row.read_through = read.map(|key| key.to_string());
             let maker = owner.and_then(|_| maker(uuid));
             row.renderer_version =
                 maker.map(|m| format!("{RENDERER_VERSION}.{}", m.render_version));
@@ -489,6 +502,7 @@ fn only_named(uuid: &str) -> RenderedNodeRow {
         text_hash_blake3: None,
         front: None,
         heading: None,
+        read_through: None,
     }
 }
 

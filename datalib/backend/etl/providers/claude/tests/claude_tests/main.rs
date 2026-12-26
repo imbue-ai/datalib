@@ -4,7 +4,6 @@
 mod claude_conv_uuid_problems;
 mod claude_projects;
 mod claude_render;
-mod claude_translate;
 mod cowork;
 mod interrupt;
 mod live;

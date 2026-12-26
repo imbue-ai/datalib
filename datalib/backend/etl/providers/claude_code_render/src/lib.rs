@@ -1,7 +1,10 @@
-//! The render half of the `claude_code` provider: raw store → markdown
-//! and `datalib_nodes`, one document per transcript. The ingest half is
-//! [`datalib_etl_claude_code`].
+//! The render half of the `claude_code` provider: one document per
+//! transcript, a node in it for each thing a record says, and the project
+//! over them. The ingest half is [`datalib_etl_claude_code`]; what becomes
+//! what is TRANSLATE.md.
 
 pub mod kinds;
+pub mod organize;
 pub mod processor;
-pub mod render;
+mod raw;
+mod render;
