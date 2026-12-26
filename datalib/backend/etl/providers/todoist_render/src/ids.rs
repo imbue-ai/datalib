@@ -13,6 +13,8 @@ pub const KIND_COMMENT: &str = "comment";
 pub const KIND_PROJECT_COMMENT: &str = "project_comment";
 pub const KIND_SECTION: &str = "section";
 pub const KIND_PART: &str = "part";
+pub const KIND_USER: &str = "user";
+pub const KIND_PEOPLE: &str = "people";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
 
@@ -23,8 +25,19 @@ pub fn project(source_id: &str, project_id: &str) -> Identity {
     IDS.mint(source_id, KIND_PROJECT, project_id.to_string(), None)
 }
 
+/// The card of the person `handle` names. No stamp: a person has no time.
+pub fn user(source_id: &str, handle: &str) -> Identity {
+    IDS.mint(source_id, KIND_USER, handle.to_string(), None)
+}
+
+/// The source's one `People` place.
+pub fn people(source_id: &str) -> Identity {
+    IDS.mint(source_id, KIND_PEOPLE, String::new(), None)
+}
+
 /// A part of the project's document Datalib composes, by what it is:
-/// `comments`. No stamp: a part has no time of its own.
+/// `comments`, `completed`, or `completed` and a section's id. No stamp: a
+/// part has no time of its own.
 pub fn part(source_id: &str, project_id: &str, what: &str) -> Identity {
     IDS.mint(
         source_id,

@@ -1,5 +1,6 @@
-//! The render half of the `airvisual` provider: raw store -> markdown
-//! and `datalib_nodes`. The ingest half is [`datalib_etl_airvisual`].
+//! The `airvisual` provider's render half: its monitors as one page, a
+//! chart per physical quantity and a part per device, and as time series.
 
 pub mod processor;
-pub mod render;
+pub mod sensors;
+pub mod units;

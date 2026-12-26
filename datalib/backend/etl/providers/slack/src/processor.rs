@@ -1,4 +1,4 @@
-//! The `DataProcessor`s for the slack source (download + render).
+//! The slack source's download `DataProcessor`.
 
 use std::path::PathBuf;
 use std::sync::Arc;

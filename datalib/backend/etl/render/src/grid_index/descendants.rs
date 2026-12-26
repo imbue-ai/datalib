@@ -451,13 +451,13 @@ mod tests {
     use crate::grid_index::source_cursor_tests::doc;
     use crate::grid_index::{
         apply_nodes, apply_one, close_index, delete_documents, open_index, seal, RenderedDocument,
-        RenderedNode, WriteLock,
+        WriteLock,
     };
 
-    fn place(uuid: &str, parent: Option<&str>) -> RenderedNode {
+    fn place(uuid: &str, parent: Option<&str>) -> crate::node_parts::NodeParts {
         let mut node = DataNodeRow::new(uuid, "src", Kind::new("Test Place"));
         node.parent_uuid = parent.map(str::to_string);
-        RenderedNode::new(node, Provider::Test, "Test", "unit", 1)
+        crate::node_parts::NodeParts::place(&node, Provider::Test, "Test").unwrap()
     }
 
     fn thread(uuid: &str, parent: &str) -> RenderedDocument {

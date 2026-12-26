@@ -1,5 +1,5 @@
 //! The raw store's shape beyond the mirrored tables: the indexes the
-//! render reads a page of photos by, and the ladder that makes them in a
+//! render finds a photo's rows by, and the ladder that makes them in a
 //! store an older build mirrored into.
 //!
 //! The mirror copies no index of the library's (`MirrorOptions::indexes`),
@@ -13,14 +13,13 @@ use datalib_etl::doltlite_raw::{self, Migration};
 use datalib_etl::raw_index::RawIndex;
 use sqlx::SqlitePool;
 
-/// Each walks or finds one photo's rows: `ZASSET` by its uuid (the render
-/// unit's key) and by `Z_PK` (what the other tables name it by), and each
-/// table that holds one photo's facts by the column naming its photo.
-/// Every table the render joins by `Z_PK` keeps it unique, as the library
-/// does, where the mirror keys the table on `ZUUID`.
+/// `ZASSET` by its uuid, and each table that holds one photo's facts by the
+/// column naming its photo; an album, a keyword and a person by the `Z_PK`
+/// a photo names it by. Each `Z_PK` is kept unique, as the library does,
+/// where the mirror keys the table on `ZUUID`. The album join's own is
+/// [`crate::joins::index_albums_by_photo`].
 pub const PHOTOS_INDEXES: &[RawIndex] = &[
     RawIndex::new("zasset_by_uuid", "ZASSET", "{ZUUID}"),
-    RawIndex::new("zasset_by_pk", "ZASSET", "{Z_PK}").unique(),
     RawIndex::new("zkeyword_by_pk", "ZKEYWORD", "{Z_PK}").unique(),
     RawIndex::new("zgenericalbum_by_pk", "ZGENERICALBUM", "{Z_PK}").unique(),
     RawIndex::new("zperson_by_pk", "ZPERSON", "{Z_PK}").unique(),
@@ -28,11 +27,6 @@ pub const PHOTOS_INDEXES: &[RawIndex] = &[
         "zadditionalassetattributes_by_asset",
         "ZADDITIONALASSETATTRIBUTES",
         "{ZASSET}",
-    ),
-    RawIndex::new(
-        "zadditionalassetattributes_by_pk",
-        "ZADDITIONALASSETATTRIBUTES",
-        "{Z_PK}, {ZASSET}",
     ),
     RawIndex::new(
         "zassetdescription_by_attributes",
@@ -49,16 +43,23 @@ pub const PHOTOS_INDEXES: &[RawIndex] = &[
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
-pub const LADDER: &[Migration] = &[Migration {
-    version: 1,
-    name: "the indexes the render reads a page of photos by are made",
-    apply: |conn| {
-        Box::pin(datalib_etl_sqlite_mirror::create_indexes(
-            conn,
-            PHOTOS_INDEXES,
-        ))
+pub const LADDER: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "the indexes the render finds a photo's rows by are made",
+        apply: |conn| {
+            Box::pin(datalib_etl_sqlite_mirror::create_indexes(
+                conn,
+                PHOTOS_INDEXES,
+            ))
+        },
     },
-}];
+    Migration {
+        version: 2,
+        name: "a photo's albums are found by the photo",
+        apply: |conn| Box::pin(crate::joins::index_albums_by_photo(conn)),
+    },
+];
 
 /// The raw store, its ladder climbed: the one way this source opens it.
 pub async fn open(db_path: &Path) -> Result<SqlitePool> {

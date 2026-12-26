@@ -1064,8 +1064,6 @@ mod tests {
             heading: None,
             document_uuid: uuid.to_string(),
             source_id: group.to_string(),
-            render_unit_key: None,
-            render_version: 1,
             rows,
             sections,
             front: Default::default(),
@@ -1969,8 +1967,8 @@ mod tests {
             )
             .unwrap();
             store
-                .put_nodes(vec![datalib_etl_render::grid_index::RenderedNode::new(
-                    datalib_schema::data_nodes::DataNodeRow::new(
+                .put_places(vec![datalib_etl_render::node_parts::NodeParts::place(
+                    &datalib_schema::data_nodes::DataNodeRow::new(
                         "bridge",
                         GROUP,
                         datalib_schema::kinds::Kind::new("Folder"),
@@ -1979,10 +1977,8 @@ mod tests {
                     .place(),
                     Provider::Test,
                     "Test",
-                    "folders",
-                    1,
                 )
-                .into()])
+                .unwrap()])
                 .unwrap();
             store.commit("test").unwrap();
             store.close();
@@ -2032,14 +2028,12 @@ mod tests {
         row.parent_uuid = parent.map(str::to_string);
         row.place_uuid = parent.map(str::to_string);
         store
-            .put_nodes(vec![datalib_etl_render::grid_index::RenderedNode::new(
-                row,
+            .put_places(vec![datalib_etl_render::node_parts::NodeParts::place(
+                &row,
                 Provider::Test,
                 "Test",
-                "folders",
-                1,
             )
-            .into()])
+            .unwrap()])
             .unwrap();
         store.commit("test").unwrap();
         store.close();
@@ -2339,8 +2333,8 @@ mod tests {
 
         let store = IndexedMarkdownStore::open(&render_root(root), Provider::Test).unwrap();
         store
-            .put_nodes(vec![datalib_etl_render::grid_index::RenderedNode::new(
-                datalib_schema::data_nodes::DataNodeRow::new(
+            .put_places(vec![datalib_etl_render::node_parts::NodeParts::place(
+                &datalib_schema::data_nodes::DataNodeRow::new(
                     "l-away",
                     GROUP,
                     datalib_schema::kinds::Kind::new("Label"),
@@ -2349,10 +2343,8 @@ mod tests {
                 .place(),
                 Provider::Test,
                 "Test",
-                "labels",
-                1,
             )
-            .into()])
+            .unwrap()])
             .unwrap();
         store.commit("test").unwrap();
         store.close();

@@ -134,11 +134,11 @@ impl IndexProgress for Loading<'_> {
         self.progress.set_message(msg);
     }
 
-    fn loaded(&self, source: &str, documents: usize) {
+    fn loaded(&self, source: &str, nodes: usize) {
         let from = format!("{source}/{}", datalib_etl::layout::RENDER_MARKDOWN_DIR);
         if self.inputs.contains(&from) {
             self.progress
-                .metric(datalib_metrics::READ, &[("from", &from)], documents as i64);
+                .metric(datalib_metrics::READ, &[("from", &from)], nodes as i64);
         }
     }
 

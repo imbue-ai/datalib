@@ -28,7 +28,7 @@
   },
   "apple_photos": {
     "schema_hash": "ab4780dc31cde132c028cc019752a6ab1daaaca5504874bda79fdfeebac2d3c0",
-    "schema_version": 1,
+    "schema_version": 2,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
@@ -359,8 +359,8 @@
     ]
   },
   "garmin": {
-    "schema_hash": "758b4779fa8e11f8fec0fda90d0bcc041b4727132217d3e62a73cc5bab50ee3f",
-    "schema_version": 4,
+    "schema_hash": "5d7da9874ab01f2244935e7eb96d9e801248a9ee2e9c36a761d41877b81168d9",
+    "schema_version": 5,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
@@ -376,7 +376,6 @@
       "CREATE INDEX garmin_activity_files_by_owner_id ON garmin_activity_files(owner_id)",
       "CREATE TABLE garmin_daily( id TEXT PRIMARY KEY, payload BLOB NULL, metric TEXT NOT NULL, calendar_date TEXT NOT NULL)",
       "CREATE TABLE garmin_daily_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
-      "CREATE INDEX garmin_daily_by_metric_date ON garmin_daily(metric, calendar_date)",
       "CREATE TABLE garmin_devices( id TEXT PRIMARY KEY, payload BLOB NULL, product_display_name TEXT NULL)",
       "CREATE TABLE garmin_devices_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE garmin_items( id TEXT PRIMARY KEY, payload BLOB NULL, kind TEXT NOT NULL, upstream_id TEXT NOT NULL)",
@@ -490,7 +489,7 @@
     ]
   },
   "google_drive": {
-    "schema_hash": "ad4db7658101f2d5ceaaca1c18718414a24e259019565bceb6a244a4063f3b25",
+    "schema_hash": "fc1a72dfe75591f3213ba8537b12b329c3693c66bcb77c573934c708fde1e86f",
     "schema_version": 4,
     "shared_schema_version": 7,
     "sql": [
@@ -503,12 +502,14 @@
       "CREATE INDEX captures_by_file ON captures(file_id)",
       "CREATE TABLE comments( id TEXT PRIMARY KEY, payload BLOB NULL, file_id TEXT NOT NULL)",
       "CREATE TABLE comments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX comments_by_file ON comments(file_id)",
       "CREATE TABLE drives( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE drives_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE file_parents( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE file_parents_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE files( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE files_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX files_by_account ON \"files\"(CASE WHEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.owners[0].me' END THEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.owners[0].emailAddress' END || ' ' || coalesce(CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.owners[0].displayName' END, '') WHEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.lastModifyingUser.me' END THEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.lastModifyingUser.emailAddress' END || ' ' || coalesce(CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.lastModifyingUser.displayName' END, '') WHEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.sharingUser.me' END THEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.sharingUser.emailAddress' END || ' ' || coalesce(CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.sharingUser.displayName' END, '') END)",
       "CREATE TABLE folders( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE folders_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
@@ -615,7 +616,7 @@
   },
   "lightroom": {
     "schema_hash": "ab4780dc31cde132c028cc019752a6ab1daaaca5504874bda79fdfeebac2d3c0",
-    "schema_version": 1,
+    "schema_version": 2,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
@@ -726,8 +727,8 @@
     ]
   },
   "notion": {
-    "schema_hash": "f1a33e5f5e663ba34cfe8092abd67160d8ea14305b7cbcd10350dd4b6d175864",
-    "schema_version": 7,
+    "schema_hash": "121c766fbb1e4e560618f7eaef0c9d994060d9031e50155c809cbdc812298eec",
+    "schema_version": 8,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE account( id TEXT PRIMARY KEY, payload BLOB NULL)",
@@ -736,6 +737,7 @@
       "CREATE TABLE comment_anchors_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE comments( id TEXT PRIMARY KEY, discussion_id TEXT NULL, parent_type TEXT NULL, parent_id TEXT NULL, page_id TEXT NULL, created_time TEXT NULL, last_edited_time TEXT NULL, payload BLOB NULL)",
       "CREATE TABLE comments_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX comments_discussion ON comments(discussion_id)",
       "CREATE INDEX comments_page ON comments(page_id)",
       "CREATE TABLE coverage(scope TEXT NOT NULL, lo TEXT NOT NULL, hi TEXT NOT NULL, PRIMARY KEY(scope, lo))",
       "CREATE TABLE listed_pages(id TEXT PRIMARY KEY, version TEXT NULL)",
@@ -878,7 +880,7 @@
     ]
   },
   "todoist": {
-    "schema_hash": "b6a07e90493fb771ef833071e7f21c7af63bc0150106e0b250970c1fb78626d7",
+    "schema_hash": "5458f92cd80ca72e4a6890bd412c7ffcbe86a6d9174ab41a7a7695995e6acbfe",
     "schema_version": 0,
     "shared_schema_version": 7,
     "sql": [
@@ -897,8 +899,10 @@
       "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
       "CREATE TABLE project_notes( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE project_notes_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX project_notes_by_project ON \"project_notes\"(CASE WHEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.is_deleted' END IS NOT 1 THEN CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.project_id' END END)",
       "CREATE TABLE projects( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE projects_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX projects_by_parent ON \"projects\"(CASE WHEN json_valid(\"payload\", 10) THEN \"payload\" ->> '$.parent_id' END)",
       "CREATE TABLE sections( id TEXT PRIMARY KEY, payload BLOB NULL)",
       "CREATE TABLE sections_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",

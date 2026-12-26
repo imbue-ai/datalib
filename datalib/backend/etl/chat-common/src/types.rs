@@ -39,7 +39,7 @@ pub struct NormalizedAttachment {
     /// `source_url`). Surfaced when `href` is missing so a reader
     /// can still trace where the bytes were supposed to come from.
     pub source_url: Option<String>,
-    /// The id the provider hands its per-chat `BlobBundle` for this
+    /// The id the provider hands its per-message `BlobBundle` for this
     /// attachment's bytes. The bundle says whether the blob store lost
     /// them, and, for an attachment with no `key`, where they are.
     pub ref_id: Option<String>,

@@ -13,12 +13,14 @@ use datalib_sql::{sql, Sql};
 use super::{blocking, IndexedMarkdownStore};
 use crate::node_parts::NodeParts;
 
-/// A document's messages are the nodes right under it that count as one
-/// (`item_count`): not a reaction, a tool call or a note that someone
-/// joined.
+/// A document's messages are the nodes in it, however deep, that count as
+/// one (`item_count`): not a tool call or a note that someone joined, and
+/// not a reaction, whose count is of those who reacted and which has no
+/// piece of the page.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentSum {
-    /// The earliest stamp of a node right under it, as its source wrote it.
+    /// The earliest stamp of a message or of a node right under it, as its
+    /// source wrote it.
     pub first: Option<String>,
     /// The latest of any node in it: a reaction is a change to a chat.
     pub last: Option<String>,
@@ -33,14 +35,16 @@ pub struct DocumentSum {
 /// Stamps are compared in UTC, and handed on as they were written.
 const ENDS: Sql = sql!(
     "etl.render.sums.read_ends",
-    "SELECT document_uuid, \
-            min(CASE WHEN parent_uuid = document_uuid \
-                     THEN created_at_utc || ' ' || created_at END), \
-            max(created_at_utc || ' ' || created_at), \
-            coalesce(sum(CASE WHEN parent_uuid = document_uuid THEN item_count END), 0) \
-       FROM datalib_nodes INDEXED BY nodes_by_document \
-      WHERE document_uuid IN (SELECT value FROM json_each(?)) AND is_document = 0 \
-        AND uuid NOT IN (SELECT uuid FROM problem_nodes) \
+    "SELECT document_uuid, min(CASE WHEN told THEN stamp END), max(stamp), \
+            coalesce(sum(CASE WHEN told THEN item_count END), 0) \
+       FROM (SELECT n.document_uuid, n.item_count, \
+                    n.created_at_utc || ' ' || n.created_at AS stamp, \
+                    n.parent_uuid = n.document_uuid OR n.item_count IS NOT NULL AND EXISTS \
+                      (SELECT 1 FROM sections s INDEXED BY sections_by_node \
+                        WHERE s.uuid = n.uuid AND s.document_uuid = n.document_uuid) AS told \
+               FROM datalib_nodes n INDEXED BY nodes_by_document \
+              WHERE n.document_uuid IN (SELECT value FROM json_each(?)) AND n.is_document = 0 \
+                AND n.uuid NOT IN (SELECT uuid FROM problem_nodes)) \
       GROUP BY document_uuid"
 );
 /// A name is looked up only where there is no handle to go by.
@@ -53,7 +57,10 @@ const PEOPLE: Sql = sql!(
             END, n.people \
        FROM datalib_nodes n INDEXED BY nodes_by_document \
       WHERE n.document_uuid IN (SELECT value FROM json_each(?)) \
-        AND n.parent_uuid = n.document_uuid AND n.item_count IS NOT NULL"
+        AND n.is_document = 0 AND n.item_count IS NOT NULL \
+        AND (n.parent_uuid = n.document_uuid OR EXISTS \
+              (SELECT 1 FROM sections s INDEXED BY sections_by_node \
+                WHERE s.uuid = n.uuid AND s.document_uuid = n.document_uuid))"
 );
 /// As many messages as could fill a preview a letter at a time. A version
 /// of a conversation the account left is not how it starts. An aside is no
@@ -64,7 +71,7 @@ const FIRST_WORDS: Sql = sql!(
     "SELECT d.value, (SELECT group_concat(preview, ' ') FROM \
        (SELECT n.preview FROM sections s INDEXED BY sqlite_autoindex_sections_1 \
           JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 ON n.uuid = s.uuid \
-         WHERE s.document_uuid = d.value AND n.parent_uuid = d.value \
+         WHERE s.document_uuid = d.value AND n.is_document = 0 \
            AND NOT s.aside \
            AND n.item_count IS NOT NULL AND s.branch IS NULL AND n.preview <> '' \
          ORDER BY s.order_key LIMIT 121)) \
@@ -149,5 +156,55 @@ fn person(handle: Option<String>, name: Option<&str>) -> Option<String> {
     match handle {
         Some(handle) => (!is_me(&handle)).then_some(handle),
         None => Some(name?.trim().to_string()).filter(|n| !n.is_empty()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use datalib_schema::datalib_nodes::DatalibNode;
+    use datalib_schema::kinds::Kind;
+    use datalib_schema::providers::Provider;
+
+    use super::*;
+    use crate::blocks::Block;
+    use crate::order_key::OrderKey;
+    use crate::section::Section;
+
+    fn node(uuid: &str, under: &str, hour: usize, says: bool) -> NodeParts {
+        let row = DatalibNode::builder()
+            .uuid(uuid)
+            .provider(Provider::Test)
+            .kind(Kind::new("Task"))
+            .source_label("Test")
+            .document_uuid(Some("duties".to_string()))
+            .parent_uuid(Some(under.to_string()))
+            .created_at(Some(format!("2364-04-13T{hour:02}:00:00+00:00")))
+            .words(uuid)
+            .item_count(Some(5 - 4 * i64::from(says)));
+        let piece = Section::says(Some(uuid), vec![Block::Plain(uuid.to_string())]);
+        NodeParts {
+            section: says.then(|| piece.at(OrderKey::position(hour))),
+            ..NodeParts::of(DatalibNode {
+                source_id: Some("tng".to_string()),
+                ..row.build().unwrap()
+            })
+        }
+    }
+
+    /// A task is in its section and a comment in its task, and each is one
+    /// of the things in the document; five who reacted to one are not.
+    #[test]
+    fn what_is_deep_in_a_document_counts_and_a_reaction_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = IndexedMarkdownStore::open(dir.path(), Provider::Test).unwrap();
+        let said = [
+            node("swab decks", "a section", 9, true),
+            node("aye", "swab decks", 10, true),
+            node("reacted", "aye", 8, false),
+        ];
+        let sum = store.sum_with("duties", &said).unwrap();
+        assert_eq!(sum.item_count, 2);
+        assert_eq!(sum.first.as_deref(), Some("2364-04-13T09:00:00+00:00"));
+        assert_eq!(sum.words, "swab decks aye");
     }
 }

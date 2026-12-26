@@ -93,8 +93,6 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         heading: None,
         document_uuid: uuid.to_string(),
         source_id: "mail".into(),
-        render_unit_key: None,
-        render_version: 1,
         rows: vec![row],
         sections: Vec::new(),
         front: Default::default(),

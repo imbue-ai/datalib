@@ -7,7 +7,8 @@ use jiff::{SignedDuration, Timestamp};
 use datalib_etl::progress::Progress;
 use datalib_etl_render::blocks::{attrs, para, text as plain, Block, Inline};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
+use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::node_parts::NodeParts;
 use datalib_etl_render::section::Section as DocSection;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
@@ -17,10 +18,9 @@ use datalib_schema::providers::Provider;
 use super::align::{split, PerseusAlignments, Sentence};
 use super::parse::{Book, Chapter, Edition, ParsedPerseus, Section};
 use super::tree;
-use super::RENDER_VERSION;
 use crate::ids;
 use datalib_etl_perseus::{WORK_SHORT, WORK_TITLE, WORK_URN};
-use datalib_id::edge_id;
+use datalib_id::{edge_id, Identity};
 
 /// The edition a book page links out to: the one Scaife opens by default.
 const DEFAULT_EDITION_URN: &str = "urn:cts:greekLit:tlg0003.tlg001.perseus-grc2";
@@ -42,29 +42,12 @@ pub struct RenderSummary {
     pub rows_emitted: usize,
 }
 
-/// The whole tree renders as one unit every run, so it is one render unit:
-/// what the store holds under it that a run did not emit is gone.
-pub fn render_unit_key(source_id: &str) -> String {
-    source_id.to_string()
-}
-
-/// The work and its editions, emitted once under the same render unit as
-/// every document, since everything renders every run.
-pub fn emit_containers(
-    parsed: &ParsedPerseus,
-    source_id: &str,
-    emit: &mut dyn FnMut(RenderedNode) -> Result<()>,
-) -> Result<()> {
-    for node in tree::containers(source_id, &parsed.editions) {
-        emit(RenderedNode::new(
-            node,
-            Provider::Perseus,
-            "Perseus",
-            render_unit_key(source_id),
-            RENDER_VERSION,
-        ))?;
-    }
-    Ok(())
+/// The work and its editions.
+pub fn containers(parsed: &ParsedPerseus, source_id: &str) -> Result<Vec<NodeParts>> {
+    tree::containers(source_id, &parsed.editions)
+        .iter()
+        .map(|node| NodeParts::place(node, Provider::Perseus, "Perseus"))
+        .collect()
 }
 
 pub fn render_all(
@@ -152,8 +135,6 @@ fn render_book(
         heading: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
-        render_unit_key: Some(render_unit_key(source_id)),
-        render_version: RENDER_VERSION,
         rows,
         front,
         sections: vec![DocSection::says(Some(&m_uuid), says)],
@@ -220,6 +201,23 @@ fn render_chapter(
         &conversation_name(&book.n, &chapter.n, edition),
     );
     tree::place(&mut rows, &chain);
+    if alignments.is_aligned(&edition.id) {
+        for sec in &chapter.sections {
+            let uuid = ids::section(source_id, &book.n, &chapter.n, &sec.n, &edition.id).uuid;
+            let Some(within) = rows.iter().find(|r| r.uuid == uuid).cloned() else {
+                continue;
+            };
+            let id = |nth| ids::sentence(source_id, &book.n, &chapter.n, &sec.n, &edition.id, nth);
+            let sentences = split::split_for(&edition.lang, sec.text(&edition.id));
+            rows.extend(sentence_nodes(
+                &within,
+                &sentences,
+                id,
+                source_id,
+                &mut problems,
+            ));
+        }
+    }
     let edges = chapter_edges(source_id, book, chapter, edition, &m_uuid, alignments);
 
     summary.rows_emitted += rows.len();
@@ -227,8 +225,6 @@ fn render_chapter(
         heading: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
-        render_unit_key: Some(render_unit_key(source_id)),
-        render_version: RENDER_VERSION,
         rows,
         front,
         sections,
@@ -494,6 +490,41 @@ fn section_datalib_node(
         .build_or_record(stanza, ch_uuid, problems)
 }
 
+/// The sentences of the section `within`, each a node, since that is what a
+/// link starts at.
+fn sentence_nodes(
+    within: &DatalibNode,
+    sentences: &[Sentence],
+    id: impl Fn(usize) -> Identity,
+    stanza: &str,
+    problems: &mut Vec<ProblemRow>,
+) -> Vec<DatalibNode> {
+    let chapter = within.document_uuid.as_deref().unwrap_or_default();
+    let node = |(nth, sentence): (usize, &Sentence)| {
+        let id = id(nth);
+        let row = DatalibNode::builder()
+            .uuid(id.uuid)
+            .provider(Provider::Perseus)
+            .kind(crate::kinds::SENTENCE)
+            .source_label("Perseus")
+            .created_at(within.created_at.clone())
+            .author(within.author.clone())
+            .words(sentence.text.clone())
+            .source_url(within.source_url.clone())
+            .upstream_id(Some(id.natural_key))
+            .upstream_entity_kind(Some(id.entity_kind.to_string()))
+            .document_uuid(Some(chapter.to_string()))
+            .build_or_record(stanza, chapter, problems)?;
+        Some(DatalibNode {
+            parent_uuid: Some(within.uuid.clone()),
+            place_uuid: within.place_uuid.clone(),
+            sort_key: format!("{nth:010}"),
+            ..row
+        })
+    };
+    sentences.iter().enumerate().filter_map(node).collect()
+}
+
 /// Edges from this edition's chapter doc to its configured alignment
 /// counterparts: one doc-level edge per counterpart edition (label =
 /// counterpart short id) plus one `bilingual-alignment` edge per
@@ -577,6 +608,7 @@ fn chapter_edges(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::align::align_all;
     use crate::render::parse::{Book, Chapter, Edition, Section};
     use datalib_etl_render::section::join;
     use std::collections::BTreeMap;
@@ -646,24 +678,13 @@ mod tests {
         let section = ids::section("perseus", "1", "1", "1", "perseus-grc2").uuid;
         let book_doc = &docs[0];
         assert_eq!(book_doc.rows[0].parent_uuid.as_deref(), Some(work.as_str()));
-        let mut emitted = Vec::new();
-        emit_containers(&parsed, "perseus", &mut |n| {
-            emitted.push(n);
-            Ok(())
-        })
-        .unwrap();
-        let emitted: Vec<_> = emitted
+        let places = containers(&parsed, "perseus").unwrap();
+        let places: Vec<_> = places
             .iter()
-            .map(|n| {
-                (
-                    n.node.uuid.as_str(),
-                    n.node.parent_uuid.as_deref(),
-                    n.node.is_place,
-                )
-            })
+            .map(|n| (n.uuid(), n.row.parent_uuid.as_deref(), n.row.is_place))
             .collect();
         assert_eq!(
-            emitted,
+            places,
             [
                 (work.as_str(), None, true),
                 (edition.as_str(), Some(work.as_str()), true)
@@ -779,5 +800,58 @@ mod tests {
             conversation_name("6", "98", &ed),
             "6.98 History of the Peloponnesian War — Crawley"
         );
+    }
+
+    /// A link starts at a node, so an aligned edition's sentences are nodes
+    /// of the section they are in, and the store takes the chapter.
+    #[test]
+    fn a_link_between_two_editions_starts_at_a_sentence() {
+        let (grc, eng) = ("perseus-grc2", "1st1K-eng1");
+        let both = [(grc, "Θουκυδίδης ξυνέγραψε."), (eng, "Thucydides wrote.")];
+        let parsed = ParsedPerseus {
+            books: vec![Book {
+                n: "1".into(),
+                chapters: vec![Chapter {
+                    book_n: "1".into(),
+                    n: "1".into(),
+                    sections: vec![section("1", &both)],
+                }],
+            }],
+            editions: vec![edition(grc, "grc", "Greek"), edition(eng, "eng", "English")],
+            ..ParsedPerseus::default()
+        };
+        let pair = [(grc.to_string(), eng.to_string())];
+        // One sentence a side, so no model is loaded.
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let alignments = runtime.unwrap().block_on(align_all(&parsed, &pair));
+        let alignments = alignments.unwrap();
+        let mut nodes = Vec::new();
+        render_all(
+            &parsed,
+            &alignments,
+            "perseus",
+            &Progress::noop(),
+            &mut |d| {
+                for part in d.into_parts()? {
+                    nodes.push(part.checked()?);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        let sentence = |e| ids::sentence("perseus", "1", "1", "1", e, 0).uuid;
+        for (own, other) in [(grc, eng), (eng, grc)] {
+            let node = nodes.iter().find(|n| n.uuid() == sentence(own));
+            let node: &NodeParts = node.expect("the sentence is a node");
+            let section = ids::section("perseus", "1", "1", "1", own).uuid;
+            assert_eq!(node.row.parent_uuid, Some(section));
+            let to: Vec<_> = node
+                .edges
+                .iter()
+                .map(|e| e.dst_anchor_uuid.clone())
+                .collect();
+            assert_eq!(to, [Some(sentence(other))]);
+        }
     }
 }

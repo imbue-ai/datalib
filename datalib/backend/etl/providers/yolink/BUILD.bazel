@@ -75,27 +75,6 @@ rust_test(
     ],
 )
 
-# End-to-end render over a doltlite store the test builds itself. Needs
-# the doltlite-linked sqlite (dolt_commit / dolt_log) that `rust_test`
-# picks up through the crate's own sqlx dependency, same as the other
-# providers' *_e2e tests.
-rust_test(
-    name = "yolink_render_e2e",
-    size = "small",
-    srcs = ["tests/render_e2e.rs"],
-    edition = "2021",
-    deps = [
-        ":datalib_etl_yolink",
-        "//datalib/backend/etl/providers/yolink_render:datalib_etl_yolink_render",
-        "//datalib/backend/etl:datalib_etl",
-        "//datalib/backend/etl/render:datalib_etl_render",
-        "//datalib/backend/time:datalib_time",
-        "@datalib_crates//:sqlx",
-        "@datalib_crates//:tempfile",
-        "@datalib_crates//:tokio",
-    ],
-)
-
 # Every hermetic test of the download that needs a playback tape, one
 # binary.
 rust_test(

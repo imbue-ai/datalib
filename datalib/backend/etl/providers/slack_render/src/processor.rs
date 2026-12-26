@@ -4,7 +4,7 @@ use anyhow::Result;
 use datalib_etl::blob_cas::{self, CasEdgeRow};
 use datalib_etl::processor::PlanContext;
 use datalib_etl_organize::Source;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_etl_slack::ingest::schema_raw::{split_key, SlackAttachmentRow, THREADS};
 use datalib_etl_slack_config::SlackRenderConfig;
 

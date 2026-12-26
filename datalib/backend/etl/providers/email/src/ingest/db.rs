@@ -69,8 +69,6 @@ impl RawDb {
         dr::upsert_scope_stamp(self.pool(), scope, at).await
     }
 
-    // ── loads (consumed by render) ───────────────────────────────
-
     pub async fn load_accounts(&self) -> Result<Vec<Value>> {
         dr::load_payloads(self.pool(), "accounts").await
     }

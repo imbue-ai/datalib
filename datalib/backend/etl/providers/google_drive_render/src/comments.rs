@@ -1,6 +1,5 @@
 //! A file's comment threads: each comment and reply as a message under
-//! the header every chat uses, and the place in the document each thread
-//! belongs. Drive does not say where a Docs comment is anchored (its
+//! the header every chat uses, and which text of the document it follows. Drive does not say where a Docs comment is anchored (its
 //! `anchor` is an id only the editor can resolve), but it does say what
 //! text was selected, so a thread follows the first block quoting it.
 
@@ -14,12 +13,9 @@ use datalib_schema::providers::Provider;
 use serde_json::Value;
 
 use crate::ids;
-use datalib_etl_doc_common::Block;
 
 #[derive(Debug, Clone)]
 pub struct Thread {
-    /// The raw store's key, `{file}#{comment}`.
-    pub key: String,
     pub comment_id: String,
     /// The text the comment was made on, as a reader would see it.
     pub quote: Option<String>,
@@ -42,50 +38,37 @@ pub struct Message {
     pub note: Option<&'static str>,
 }
 
-/// Every thread on a file, oldest first. `me` is the account's own
-/// handle where this file names it; a comment the account wrote is
-/// otherwise known, like anyone's, by the name it shows.
-pub fn threads(source_id: &str, rows: &[(String, Value)], me: Option<&Handle>) -> Vec<Thread> {
-    let mut out: Vec<Thread> = rows
-        .iter()
-        .map(|(key, c)| {
-            let comment_id = key.split_once('#').map_or(key.as_str(), |(_, c)| c);
-            let mut messages = vec![message(
-                c,
-                me,
-                ids::comment(source_id, key, str_at(c, "createdTime")),
-            )];
-            for r in c
-                .get("replies")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let reply_key = format!("{key}#{}", str_at(r, "id").unwrap_or(""));
-                messages.push(message(
-                    r,
-                    me,
-                    ids::reply(source_id, &reply_key, str_at(r, "createdTime")),
-                ));
-            }
-            Thread {
-                key: key.clone(),
-                comment_id: comment_id.to_string(),
-                quote: c
-                    .pointer("/quotedFileContent/value")
-                    .and_then(Value::as_str)
-                    .map(|q| datalib_html_entities::decode(q).into_owned())
-                    .filter(|q| !q.trim().is_empty()),
-                resolved: c.get("resolved").and_then(Value::as_bool) == Some(true),
-                messages,
-            }
-        })
-        .collect();
-    out.sort_by(|a, b| {
-        let at = |t: &Thread| t.messages[0].created.clone();
-        at(a).cmp(&at(b)).then_with(|| a.key.cmp(&b.key))
-    });
-    out
+impl Thread {
+    /// The thread `key` names. `me` is the account's own handle; anyone else
+    /// is known only by the name they show.
+    pub fn of(source_id: &str, key: &str, says: &Value, me: Option<&Handle>) -> Thread {
+        let id = ids::comment(source_id, key, str_at(says, "createdTime"));
+        let mut messages = vec![message(says, me, id)];
+        let replies = says.get("replies").and_then(Value::as_array);
+        for reply in replies.into_iter().flatten() {
+            let key = format!("{key}#{}", str_at(reply, "id").unwrap_or(""));
+            let id = ids::reply(source_id, &key, str_at(reply, "createdTime"));
+            messages.push(message(reply, me, id));
+        }
+        Thread {
+            comment_id: comment_id(key).to_string(),
+            quote: quote(says),
+            resolved: says.get("resolved").and_then(Value::as_bool) == Some(true),
+            messages,
+        }
+    }
+}
+
+/// Drive's id of the comment the raw store calls `{file}#{comment}`.
+pub fn comment_id(key: &str) -> &str {
+    key.split_once('#').map_or(key, |(_, comment)| comment)
+}
+
+/// The text a comment was made on, as a reader would see it.
+pub fn quote(says: &Value) -> Option<String> {
+    let quote = says.pointer("/quotedFileContent/value")?.as_str()?;
+    let quote = datalib_html_entities::decode(quote).into_owned();
+    Some(quote).filter(|q| !q.trim().is_empty())
 }
 
 fn message(v: &Value, me: Option<&Handle>, id: Identity) -> Message {
@@ -123,7 +106,7 @@ fn message(v: &Value, me: Option<&Handle>, id: Identity) -> Message {
     }
 }
 
-fn str_at<'v>(v: &'v Value, key: &str) -> Option<&'v str> {
+pub fn str_at<'v>(v: &'v Value, key: &str) -> Option<&'v str> {
     v.get(key).and_then(Value::as_str)
 }
 
@@ -131,28 +114,20 @@ fn str_at<'v>(v: &'v Value, key: &str) -> Option<&'v str> {
 /// a thread whose text was edited since to follow that block.
 const EDITED_QUOTE_MIN_CHARS: usize = 24;
 
-/// Which block each thread follows: the first whose text holds the
-/// first line of the thread's quote, else, for text edited since the
-/// comment, the one holding the longest opening of it. `None` for a
-/// thread with no quote, or one whose text is no longer there.
-pub fn place(threads: &[Thread], blocks: &[Block]) -> Vec<Option<usize>> {
-    let texts: Vec<String> = blocks.iter().map(|b| squash(&b.text())).collect();
-    threads
-        .iter()
-        .map(|t| {
-            let quote = t.quote.as_deref()?;
-            let first = quote.lines().map(squash).find(|l| !l.is_empty())?;
-            if let Some(i) = texts.iter().position(|text| text.contains(&first)) {
-                return Some(i);
-            }
-            let (i, shared) = texts
-                .iter()
-                .map(|text| shared_opening(&first, text))
-                .enumerate()
-                .max_by_key(|&(i, n)| (n, std::cmp::Reverse(i)))?;
-            (shared >= EDITED_QUOTE_MIN_CHARS).then_some(i)
-        })
-        .collect()
+/// Which of `texts`, a document's blocks as [`squash`] has them, a thread
+/// on `quote` follows: the first that holds the quote's first line, else,
+/// for text edited since the comment, the one holding the longest opening of
+/// it. `None` where the text is no longer there.
+pub fn place(quote: &str, texts: &[String]) -> Option<usize> {
+    let first = quote.lines().map(squash).find(|l| !l.is_empty())?;
+    if let Some(i) = texts.iter().position(|text| text.contains(&first)) {
+        return Some(i);
+    }
+    let shared = texts.iter().map(|text| shared_opening(&first, text));
+    let (i, shared) = shared
+        .enumerate()
+        .max_by_key(|&(i, n)| (n, std::cmp::Reverse(i)))?;
+    (shared >= EDITED_QUOTE_MIN_CHARS).then_some(i)
 }
 
 /// How many characters of `quote`'s opening `text` holds somewhere.
@@ -173,7 +148,8 @@ fn shared_opening(quote: &str, text: &str) -> usize {
     lo
 }
 
-fn squash(s: &str) -> String {
+/// `s` with every run of white space one space.
+pub fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -222,35 +198,32 @@ mod tests {
     use datalib_etl_render::section::join;
     use serde_json::json;
 
-    fn block(text: &str) -> Block {
-        Block::Para(vec![datalib_etl_doc_common::Inline::plain(text)])
+    fn thread(says: &Value, me: Option<&Handle>) -> Thread {
+        Thread::of("src", "1Log#AAA", says, me)
     }
 
-    fn thread_rows() -> Vec<(String, Value)> {
-        vec![(
-            "1Log#AAA".to_string(),
-            json!({"id": "AAA", "createdTime": "2364-03-02T09:00:00.000Z",
-            "modifiedTime": "2364-03-02T09:00:00.000Z",
-            "author": {"displayName": "Geordi La Forge", "me": false},
-            "content": "Recalibrate first.", "resolved": true,
-            "quotedFileContent": {"mimeType": "text/html", "value": "warp &amp; impulse"},
-            "replies": [
-                {"id": "R1", "createdTime": "2364-03-02T10:00:00.000Z",
-                 "author": {"displayName": "Jean-Luc Picard", "me": true},
-                 "content": "Make it so."},
-                {"id": "R2", "createdTime": "2364-03-02T11:00:00.000Z",
-                 "author": {"displayName": "Jean-Luc Picard", "me": true},
-                 "content": "", "action": "resolve"},
-                {"id": "R3", "createdTime": "2364-03-02T12:00:00.000Z",
-                 "author": {"displayName": "Worf", "me": false}, "deleted": true},
-            ]}),
-        )]
+    fn says() -> Value {
+        json!({"id": "AAA", "createdTime": "2364-03-02T09:00:00.000Z",
+        "modifiedTime": "2364-03-02T09:00:00.000Z",
+        "author": {"displayName": "Geordi La Forge", "me": false},
+        "content": "Recalibrate first.", "resolved": true,
+        "quotedFileContent": {"mimeType": "text/html", "value": "warp &amp; impulse"},
+        "replies": [
+            {"id": "R1", "createdTime": "2364-03-02T10:00:00.000Z",
+             "author": {"displayName": "Jean-Luc Picard", "me": true},
+             "content": "Make it so."},
+            {"id": "R2", "createdTime": "2364-03-02T11:00:00.000Z",
+             "author": {"displayName": "Jean-Luc Picard", "me": true},
+             "content": "", "action": "resolve"},
+            {"id": "R3", "createdTime": "2364-03-02T12:00:00.000Z",
+             "author": {"displayName": "Worf", "me": false}, "deleted": true},
+        ]})
     }
 
     #[test]
     fn a_thread_is_its_comment_then_its_replies_each_attributed() {
         let me = Handle::email("picard@enterprise.test").unwrap();
-        let t = &threads("src", &thread_rows(), Some(&me))[0];
+        let t = thread(&says(), Some(&me));
         assert_eq!(t.quote.as_deref(), Some("warp & impulse"));
         let who: Vec<(&str, Option<&str>, Option<&str>)> = t
             .messages
@@ -280,7 +253,7 @@ mod tests {
                 ("Worf", Some("google:name/Worf"), Some("deleted")),
             ]
         );
-        let md = join(&sections(t));
+        let md = join(&sections(&t));
         assert!(
             md.starts_with(
                 "<details class=\"comment-thread\">\n<summary>💬 4 comments · resolved on \
@@ -303,62 +276,32 @@ mod tests {
         assert!(md.ends_with("</div>\n\n</details>\n\n"), "{md}");
     }
 
-    #[test]
-    fn a_thread_follows_the_block_holding_its_quote() {
-        let blocks = vec![
-            block("Captain's log."),
-            block("Set warp  & impulse to standby.\nThen engage."),
-        ];
-        let mut rows = thread_rows();
-        rows.push((
-            "1Log#BBB".to_string(),
-            json!({"id": "BBB", "createdTime": "2364-03-03T09:00:00.000Z",
-                   "author": {"displayName": "Data"}, "content": "On the whole page."}),
-        ));
-        rows.push((
-            "1Log#CCC".to_string(),
-            json!({"id": "CCC", "createdTime": "2364-03-04T09:00:00.000Z",
-                   "author": {"displayName": "Data"}, "content": "Gone.",
-                   "quotedFileContent": {"value": "text since deleted"}}),
-        ));
-        let t = threads("src", &rows, None);
-        assert_eq!(place(&t, &blocks), vec![Some(1), None, None]);
-    }
-
     /// Text edited after the comment still finds its paragraph when the
     /// quote's opening is there; a short shared opening is not enough.
     #[test]
-    fn a_thread_on_edited_text_follows_its_longest_shared_opening() {
-        let blocks = vec![
-            block("Set a course for the Neutral Zone."),
-            block("Set a course for Starbase 74, warp factor six, and hold."),
+    fn a_thread_follows_the_block_that_holds_its_quote_or_most_of_it() {
+        let blocks = [
+            "Set a course for the Neutral Zone.",
+            "Set a course for Starbase 74,  warp factor six,\nand hold.",
         ];
-        let rows = |quote: &str| {
-            vec![(
-                "1Log#AAA".to_string(),
-                json!({"author": {"displayName": "Data"}, "content": "Noted.",
-                       "quotedFileContent": {"value": quote}}),
-            )]
-        };
-        let edited = threads(
-            "src",
-            &rows("Set a course for Starbase 74, warp factor five"),
-            None,
+        let texts = blocks.map(squash);
+        let on = |quote: &str| place(quote, &texts);
+        assert_eq!(on("\nwarp factor  six\nThen engage."), Some(1));
+        assert_eq!(on("Set a course for"), Some(0));
+        assert_eq!(
+            on("Set a course for Starbase 74, warp factor five"),
+            Some(1)
         );
-        assert_eq!(place(&edited, &blocks), vec![Some(1)]);
-        let unlike = threads("src", &rows("Set a course for Risa"), None);
-        assert_eq!(place(&unlike, &blocks), vec![None]);
+        assert_eq!(on("Set a course for Risa"), None);
+        assert_eq!(on("text since deleted"), None);
     }
 
     #[test]
     fn a_comment_in_markup_reads_as_typed() {
-        let rows = vec![(
-            "1Log#AAA".to_string(),
-            json!({"id": "AAA", "author": {"displayName": "<b>Q</b>"},
-                   "content": "<script>x</script> & co\n# not a heading",
-                   "quotedFileContent": {"value": "&lt;i&gt;omnipotent&lt;/i&gt;"}}),
-        )];
-        let md = join(&sections(&threads("src", &rows, None)[0]));
+        let says = json!({"id": "AAA", "author": {"displayName": "<b>Q</b>"},
+                          "content": "<script>x</script> & co\n# not a heading",
+                          "quotedFileContent": {"value": "&lt;i&gt;omnipotent&lt;/i&gt;"}});
+        let md = join(&sections(&thread(&says, None)));
         assert!(!md.contains("<script>") && !md.contains("<i>"), "{md}");
         // The link's title is an attribute, which markdown-it escapes.
         assert!(

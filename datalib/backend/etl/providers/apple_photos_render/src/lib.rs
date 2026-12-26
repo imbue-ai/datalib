@@ -1,10 +1,9 @@
-//! Render half of the `apple_photos` provider: a mirrored library's photos
-//! and videos as the `NormalizedPhoto`s `photo-common` makes each a
-//! document from, and its albums, keywords and people as places. No
-//! markdown is written (`TRANSLATE.md`).
+//! `datalib-etl-apple-photos-render` — a mirrored Apple Photos library's
+//! photos and videos as the `NormalizedPhoto`s `photo-common` makes each a
+//! node from, and its albums, keywords and people as places.
 
+mod filed;
 pub mod kinds;
-pub mod photo;
+pub mod organize;
+mod photo;
 pub mod processor;
-pub mod read;
-pub mod tree;

@@ -7,14 +7,16 @@ use std::time::Duration;
 use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_github::ingest::{
-    block_on_load_all, db_path_for, fetch, FetchOptions, RawDb, ENTITY_ISSUE_COMMENT, ENTITY_PR,
-    ENTITY_PR_REVIEW, ENTITY_PR_REVIEW_COMMENT, ENTITY_SELF,
+    db_path_for, fetch, FetchOptions, RawDb, ENTITY_ISSUE_COMMENT, ENTITY_PR, ENTITY_PR_REVIEW,
+    ENTITY_PR_REVIEW_COMMENT, ENTITY_SELF,
 };
 use datalib_etl_github::synthesize::GithubSynth;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 use serde_json::{json, Map, Value};
 use tempfile::tempdir;
+
+use crate::support::payloads;
 
 fn write_event(api: &std::path::Path, entity: &str, key: Map<String, Value>, raw: Value) {
     let rec = make_record(key, raw);
@@ -98,17 +100,14 @@ async fn github_synth_playback_extract_roundtrip() {
     assert_eq!(summary.new_reviews, 1);
     assert_eq!(summary.new_review_comments, 1);
 
-    let raw = block_on_load_all(&db_path_for(&out_db)).expect("load db");
-    let me = raw.account.expect("the account");
-    assert_eq!(me["id"], 42);
-    assert_eq!(me["login"], "octocat");
-
-    assert_eq!(raw.pull_requests.len(), 1);
-    assert_eq!(raw.pull_requests[0].payload, pr_raw);
-    assert_eq!(raw.issue_comments.len(), 1);
-    assert_eq!(raw.issue_comments[0].payload, ic_raw);
-    assert_eq!(raw.pr_reviews.len(), 1);
-    assert_eq!(raw.pr_reviews[0].payload, rev_raw);
-    assert_eq!(raw.pr_review_comments.len(), 1);
-    assert_eq!(raw.pr_review_comments[0].payload, rc_raw);
+    let held = |table| payloads(&out_db, table);
+    let me = held("account").await;
+    assert_eq!(
+        (&me[0]["id"], &me[0]["login"]),
+        (&json!(42), &json!("octocat"))
+    );
+    assert_eq!(held("pull_requests").await, [pr_raw]);
+    assert_eq!(held("issue_comments").await, [ic_raw]);
+    assert_eq!(held("pr_reviews").await, [rev_raw]);
+    assert_eq!(held("pr_review_comments").await, [rc_raw]);
 }

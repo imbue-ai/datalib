@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 
 use datalib_etl::processor::DataProcessor;
-use datalib_etl_organize::Source;
-use datalib_etl_render::processor::RenderProcessor;
+use datalib_etl_organize::{Function, Output, Reader, Source, Table};
+use datalib_etl_render::all_at_once::AllAtOnce;
 use datalib_source_common::{DownloadParams, Reach};
 
 use crate::source_type::SourceType;
@@ -35,56 +35,49 @@ pub struct PlannedSource {
     pub processors: Processors,
 }
 
-/// A planned source's processors, which are of a different type per
-/// phase: download and render share no trait, because they share no run
-/// context.
+/// What a planned source's step runs, by phase.
 pub enum Processors {
     Ingest(Vec<Box<dyn DataProcessor>>),
     /// A download whose params say `common.download = false`: nothing to
     /// run, and the raw store it has is what it publishes.
     Kept,
-    Render(Renders),
+    Render(Box<dyn Source>),
+    /// A render that makes everything there is on every run.
+    RenderAll(Box<dyn AllAtOnce>),
 }
 
-/// What makes a source's documents and nodes: render processors, each
-/// deciding for itself what a change touches, or the `organize` functions
-/// that replace them, which leave that to `datalib_etl_organize`.
-pub enum Renders {
-    Processors(Vec<Box<dyn RenderProcessor>>),
-    Organize(Box<dyn Source>),
-}
-
-impl From<Vec<Box<dyn RenderProcessor>>> for Renders {
-    fn from(processors: Vec<Box<dyn RenderProcessor>>) -> Self {
-        Renders::Processors(processors)
-    }
-}
-
-impl From<Box<dyn Source>> for Renders {
+impl From<Box<dyn Source>> for Processors {
     fn from(source: Box<dyn Source>) -> Self {
-        Renders::Organize(source)
+        Processors::Render(source)
     }
 }
 
-impl Renders {
-    pub fn len(&self) -> usize {
-        match self {
-            Renders::Processors(p) => p.len(),
-            Renders::Organize(source) => source.functions().len(),
-        }
+impl From<Box<dyn AllAtOnce>> for Processors {
+    fn from(source: Box<dyn AllAtOnce>) -> Self {
+        Processors::RenderAll(source)
     }
+}
 
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
+/// A source with no documents: its render step counts the rows its download
+/// keeps ([`SourceType::item_table`]) and files its problems.
+pub struct RendersNothing(pub String);
+
+#[async_trait::async_trait]
+impl Source for RendersNothing {
+    fn id(&self) -> &str {
+        &self.0
     }
-
-    /// What the stored documents depend on besides the raw rows: a run
-    /// whose params are not the stored ones makes every document again.
-    pub fn declared_params(&self) -> serde_json::Value {
-        match self {
-            Renders::Processors(p) => crate::render::declared_render_params(p),
-            Renders::Organize(source) => crate::organize::declared_params(&**source),
-        }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn raw(&self) -> Vec<&'static Table> {
+        Vec::new()
+    }
+    fn functions(&self) -> &'static [Function] {
+        &[]
+    }
+    async fn build(&self, name: &str, _: &str, _: &Reader) -> anyhow::Result<Output> {
+        anyhow::bail!("no function {name}")
     }
 }
 
@@ -93,7 +86,18 @@ impl Processors {
         match self {
             Processors::Ingest(p) => p.len(),
             Processors::Kept => 0,
-            Processors::Render(p) => p.len(),
+            Processors::Render(source) => source.functions().len(),
+            Processors::RenderAll(_) => 1,
+        }
+    }
+
+    /// What every node a render makes depends on besides its input; `None`
+    /// for a download.
+    pub fn declared_params(&self) -> Option<serde_json::Value> {
+        match self {
+            Processors::Ingest(_) | Processors::Kept => None,
+            Processors::Render(source) => Some(crate::organize::declared_params(&**source)),
+            Processors::RenderAll(source) => Some(crate::all_at_once::declared_params(&**source)),
         }
     }
 

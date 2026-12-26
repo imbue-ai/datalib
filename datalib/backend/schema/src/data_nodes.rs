@@ -3,9 +3,8 @@
 // of `datalib_nodes` is a node; this is the part of one that says where it
 // sits and what finds it. A node that is a row of a document (a thread, a
 // chat) is that row, built with `DatalibNodeBuilder::node`. A node in no
-// document (a channel, a folder) is emitted on its own
-// (`RenderCtx::emit_node`) and gets its row when it is written
-// (`etl/render/src/grid_index/nodes.rs`).
+// document (a channel, a folder) is one of its own
+// (`NodeParts::place`, `etl/render/src/node_parts.rs`).
 
 use serde::{Deserialize, Serialize};
 

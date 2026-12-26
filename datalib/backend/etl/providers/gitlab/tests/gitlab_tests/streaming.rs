@@ -15,11 +15,13 @@ use datalib_etl::doltlite_raw::content_commit_at_path;
 use datalib_etl::download_metrics::DownloadMetrics;
 use datalib_etl::processor::{PlanContext, RunCtx};
 use datalib_etl::progress::{Progress, ProgressSink};
+use datalib_etl_forge_render_common::organize::Forge;
 use datalib_etl_gitlab::ingest::{db_path_for, RawDb};
 use datalib_etl_gitlab::processor::plan_ingest;
 use datalib_etl_gitlab_config::{GitlabApiSync, GitlabConfig};
-use datalib_etl_gitlab_render::render::{parse_api_dir, render_gitlab};
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_gitlab_render::raw::GITLAB;
+use datalib_etl_organize::Limits;
+use datalib_etl_organize_replay::{contents, organize, rendered};
 use datalib_etl_web::playback;
 
 use crate::interrupt::{tape, Edition};
@@ -97,11 +99,13 @@ async fn read_at(raw: &Path, commit: &str) -> (BTreeMap<String, usize>, HashSet<
         .unwrap()
         .expect("every seal is readable");
     let mut mrs: BTreeMap<String, usize> = BTreeMap::new();
-    for mr in db.load_merge_requests().await.unwrap() {
-        mrs.insert(mr.id, 0);
+    let ids = test_sql!("SELECT id FROM merge_requests");
+    for id in ids.query_scalar().fetch_all(db.pool()).await.unwrap() {
+        mrs.insert(id, 0);
     }
-    for d in db.load_discussions().await.unwrap() {
-        let key = format!("{}!{}", d.project_full_path, d.mr_iid);
+    let on = test_sql!("SELECT project_full_path || '!' || mr_iid FROM discussions");
+    let on: Vec<String> = on.query_scalar().fetch_all(db.pool()).await.unwrap();
+    for key in on {
         *mrs.get_mut(&key)
             .unwrap_or_else(|| panic!("a discussion of {key}, with no such MR, at {commit}")) += 1;
     }
@@ -147,68 +151,51 @@ async fn every_seal_holds_each_merge_request_whole() {
     }
 }
 
-/// One render run after another, each from where the last stopped, as
-/// the runner starts them on each seal. Returns each document it wrote,
-/// in order, as `(render unit key, the markdown)`.
-fn render_each_seal(
-    raw: &Path,
-    cursor: &mut Option<String>,
-    seals: &[String],
-) -> Vec<(String, String)> {
-    let mut written = Vec::new();
-    let none = HashSet::new();
+/// One render after another, as the runner starts them on each seal, into
+/// the store in `out`. Returns how many documents they wrote.
+async fn render_each_seal(raw: &Path, out: &Path, seals: &[String]) -> usize {
+    let (source, raw) = (source(), db_path_for(raw));
+    let mut written = 0;
     for commit in seals {
-        let range = RawRange {
-            cursor: cursor.as_deref(),
-            pin: Some(commit),
-            stale: Some(&none),
-        };
-        let parsed = parse_api_dir(raw, "gitlab", range).unwrap();
-        render_gitlab(
-            &parsed,
-            "gitlab",
-            "gitlab/ingest",
-            &Progress::noop(),
-            &mut |doc| {
-                written.push((
-                    doc.render_unit_key.clone().unwrap_or_default(),
-                    doc.markdown(),
-                ));
-                Ok(())
-            },
-        )
-        .unwrap();
-        *cursor = Some(commit.clone());
+        let report = organize(&source, &raw, commit, out, Limits::default());
+        let report = report.await.unwrap();
+        assert_eq!(report.failed, 0, "at {commit}");
+        written += report.documents;
     }
     written
 }
 
+fn source() -> Forge {
+    Forge {
+        profile: &GITLAB,
+        source_id: "gitlab".into(),
+        files_in: "gitlab/ingest".into(),
+    }
+}
+
 /// Render runs again on every seal, and only what a seal changed renders:
 /// each document is written once however many render runs there are. A later
-/// seal that changes an MR renders that MR again, with what it now has,
+/// seal that changes one MR renders that MR again, with what it now has,
 /// and leaves the others alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_render_on_every_seal_writes_each_document_once() {
     let d = tempfile::tempdir().unwrap();
-    let raw = d.path().join("raw");
+    let (raw, out) = (d.path().join("raw"), d.path().join("rendered"));
     std::fs::create_dir_all(&raw).unwrap();
 
     let seals = ingest(&raw, &tape(d.path(), Edition::Before), NOW).await;
-    let mut cursor = None;
-    let first = render_each_seal(&raw, &mut cursor, &seals);
-    let keys: Vec<&str> = first.iter().map(|(key, _)| key.as_str()).collect();
-    assert_eq!(keys, [format!("{PROJECT}!1"), format!("{PROJECT}!2")]);
+    let written = render_each_seal(&raw, &out, &seals).await;
+    assert_eq!(written, 3, "two MRs and the account");
 
     let seals = ingest(&raw, &tape(d.path(), Edition::After), LATER).await;
-    let later = render_each_seal(&raw, &mut cursor, &seals);
-    let keys: Vec<&str> = later.iter().map(|(key, _)| key.as_str()).collect();
-    assert_eq!(
-        keys,
-        [format!("{PROJECT}!3"), format!("{PROJECT}!1")],
-        "MR 2 did not move"
-    );
-    let (_, mr1) = &later[1];
-    for said in ["Safety protocols, revised", "Looks good.", "Make it so."] {
-        assert!(mr1.contains(said), "{said} is missing from {mr1}");
+    let written = render_each_seal(&raw, &out, &seals).await;
+    assert_eq!(written, 2, "MR 3 is new, MR 1 has moved, MR 2 has not");
+
+    let made = rendered(&source(), &raw).await.unwrap();
+    let kept = contents(&out).await.unwrap();
+    assert_eq!(kept["datalib_nodes"].0, made.nodes.len());
+    let said = made.pages.into_values().collect::<String>();
+    for want in ["Safety protocols, revised", "Looks good.", "Make it so."] {
+        assert!(said.contains(want), "{want} is missing from {said}");
     }
 }

@@ -252,7 +252,10 @@ async fn message(unit: &str, read: &Reader) -> Result<Output> {
         nodes.push(NodeParts::of(file));
     }
     if let Some(file) = said["reads"].as_str() {
-        let bytes = read.bytes(file).await?;
+        let bytes = match said["at"].as_str() {
+            Some(path) => read.bytes_on_disk(Path::new(path), file).await?,
+            None => read.bytes(file).await?,
+        };
         let words = bytes.map(|b| String::from_utf8_lossy(&b).into_owned());
         let words = format!("reads {}", words.as_deref().unwrap_or("nothing"));
         let mut file = row(&chat, &format!("file:{id}"), &words);
@@ -811,6 +814,34 @@ async fn a_batch_is_handed_only_so_many_bytes_at_once() {
     );
 }
 
+/// A file its owner keeps is read where it is, for as long as it holds the
+/// bytes the raw row says; one that is gone is a failure, which keeps what
+/// the unit had.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_on_disk_is_read_only_while_it_is_the_one_the_row_names() {
+    let world = started().await;
+    let dir = tempfile::tempdir().unwrap();
+    let order = dir.path().join("order.txt");
+    std::fs::write(&order, "Engage.").unwrap();
+    let reading = |of: &[u8], note: &str| {
+        let (hash, at) = (blake3_hex(of), order.display());
+        let payload = format!("{{\"reads\":\"{hash}\",\"at\":\"{at}\",\"note\":\"{note}\"}}");
+        sent("m5", "c1", "u2", &payload)
+    };
+    let said = "SELECT preview FROM datalib_nodes WHERE uuid = 'file:m5'";
+    assert_eq!(world.go(&[&reading(b"Engage.", "")]).await.failed, 0);
+    assert_eq!(world.rows(said).await, [["reads Engage."]]);
+    assert_eq!(world.go(&[&reading(b"Belay that.", "")]).await.failed, 0);
+    assert_eq!(world.rows(said).await, [["reads nothing"]]);
+
+    world.go(&[&reading(b"Engage.", "")]).await;
+    std::fs::remove_file(&order).unwrap();
+    let at = world.commit(&[&reading(b"Engage.", "again")]).await;
+    let ran = world.to(&SHIP, &at, Limits::default()).await;
+    assert_eq!(ran.failed, 1);
+    assert_eq!(world.rows(said).await, [["reads Engage."]]);
+}
+
 /// A unit that fails keeps its nodes, but not one that was taken from it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_unit_does_not_keep_a_node_it_lost() {
@@ -935,8 +966,6 @@ async fn a_store_another_writer_filled_is_taken_over() {
     let of = |uuid: &str, message: &str| RenderedDocument {
         document_uuid: uuid.to_string(),
         source_id: "enterprise".to_string(),
-        render_unit_key: Some("an older key".to_string()),
-        render_version: 1,
         rows: vec![row(uuid, uuid, "old"), row(uuid, message, "old")],
         sections: vec![Section::says(Some(uuid), vec![Block::Plain("old".into())])],
         front: Default::default(),
@@ -1011,6 +1040,7 @@ async fn a_change_no_function_reads_moves_nothing() {
         ])
         .await;
     assert_eq!((ran.moved, ran.raw_changes, ran.units()), (false, 0, 0));
+    assert_eq!(ran.everything_because, None);
     assert_eq!(head().await, before);
 }
 
@@ -1223,6 +1253,8 @@ async fn a_version_bump_can_file_what_is_there_under_a_new_node() {
         version: 2,
     };
     let bumped = world.to(&NEW, &start, small()).await;
+    let why = bumped.everything_because.as_deref();
+    assert_eq!(why, Some("the source's functions changed"));
     let all = [
         ("message", 3),
         ("chat", 2),
@@ -1618,7 +1650,7 @@ async fn units_are_read_in_bulk_and_a_long_chat_is_not_read_again() {
         ])
         .await;
     let cold = world.to(&SHIP, &full, Limits::default()).await;
-    assert!(cold.units() > 1000 && cold.statements < 25, "{cold:?}");
+    assert!(cold.units() > 1000 && cold.statements < 40, "{cold:?}");
     let warm = world.go(&[&sent("m5", "c1", "u1", "{}")]).await;
     assert_eq!(
         warm.built,

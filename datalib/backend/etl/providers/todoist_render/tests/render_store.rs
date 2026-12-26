@@ -1,415 +1,351 @@
-//! A TNG account written into a real raw store the way the download
-//! writes it, then read back and rendered: the store reads (JSONB
-//! payloads, the diff that narrows a run to the projects that changed)
-//! are what the unit tests cannot reach.
+//! Whatever order an account's rows come, change and go in, the nodes are
+//! the ones a run from nothing makes: `World` checks that after each change.
 
-use datalib_etl::doltlite_raw::commit_run;
-use datalib_etl_render::inputs::{Inputs, RawRange};
-use datalib_etl_todoist::ingest::db::{self, Stamp};
-use datalib_etl_todoist::ingest::schema_raw::{self, Kind};
-use datalib_etl_todoist::ingest::RawDb;
-use datalib_etl_todoist_render::render::{self, build};
-use datalib_etl_todoist_render::{ids, store};
-use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_time::IsoOffsetTimestamp;
+use std::collections::BTreeSet;
+
+use datalib_etl_organize_replay::World;
+use datalib_etl_todoist::ingest::schema_raw::full_ddl;
+use datalib_etl_todoist_render::{ids, organize::Todoist};
 use serde_json::{json, Value};
 
 const REFIT: &str = "6RefitProject";
-const INBOX: &str = "6InboxPicard";
-const AWAY: &str = "6AwayMissions";
-const GONE: &str = "6ArchivedProject";
 
-fn task(
-    id: &str,
-    project: &str,
-    section: Option<&str>,
-    parent: Option<&str>,
-    content: &str,
-    order: i64,
-) -> Value {
-    json!({"id": id, "user_id": "1701", "project_id": project, "content": content,
-           "description": "", "priority": 1, "due": null, "deadline": null,
-           "parent_id": parent, "child_order": order, "section_id": section, "labels": [],
-           "added_by_uid": "1701", "responsible_uid": null, "checked": false,
-           "is_deleted": false, "added_at": "2026-09-20T08:00:00.000000Z",
-           "updated_at": "2026-09-20T08:00:00.000000Z", "completed_at": null})
+fn row(table: &str, says: Value) -> String {
+    let id = says["id"].as_str().unwrap().to_string();
+    let says = says.to_string().replace('\'', "''");
+    format!("INSERT OR REPLACE INTO {table} (id, payload) VALUES ('{id}', jsonb('{says}'))")
 }
 
-fn account() -> Vec<(Kind, Vec<Value>)> {
-    let mut coils = task(
-        "6TaskCoils",
-        REFIT,
-        Some("6SecEngineering"),
-        None,
-        "Recalibrate the warp coils",
-        1,
-    );
-    coils["priority"] = json!(4);
-    coils["labels"] = json!(["engineering", "warp"]);
-    coils["responsible_uid"] = json!("1702");
-    coils["description"] = json!("Check the **dilithium** matrix first.");
-    coils["due"] = json!({"date": "2026-10-03", "string": "Oct 3", "is_recurring": false});
-    let mut tea = task("6TaskTea", INBOX, None, None, "Tea, Earl Grey, hot", 1);
-    tea["description"] = json!("Steep <b>three</b> minutes & serve.");
-    let mut farpoint = task(
-        "6TaskFarpoint",
-        AWAY,
-        None,
-        None,
-        "Survey Farpoint station",
-        1,
-    );
-    farpoint["is_deleted"] = json!(true);
-    let mut chair = task(
-        "6TaskChair",
-        REFIT,
-        Some("6SecBridge"),
-        None,
-        "Polish the captain's chair",
-        1,
-    );
-    chair["checked"] = json!(true);
-    chair["completed_at"] = json!("2026-09-25T10:00:00.000000Z");
-    let project = |id: &str, name: &str| {
-        json!({"id": id, "name": name, "is_deleted": false, "is_archived": false,
-               "created_at": "2026-03-02T09:00:00Z", "updated_at": "2026-09-01T09:00:00Z"})
-    };
-    vec![
-        (
-            schema_raw::USER,
-            vec![json!({"id": "1701", "email": "picard@enterprise.test",
-                        "full_name": "Jean-Luc Picard", "joined_at": "2026-03-02T09:00:00Z"})],
+/// `says` with each of `more`'s fields.
+fn with(mut says: Value, more: Value) -> Value {
+    let fields = more.as_object().unwrap().clone();
+    says.as_object_mut().unwrap().extend(fields);
+    says
+}
+
+fn project(id: &str, more: Value) -> String {
+    let says = json!({"id": id, "name": "Enterprise refit", "is_deleted": false,
+                      "created_at": "2026-03-02T09:00:00Z"});
+    row("projects", with(says, more))
+}
+
+fn section(id: &str, name: &str, order: i64, more: Value) -> String {
+    let says = json!({"id": id, "name": name, "project_id": REFIT, "section_order": order,
+                      "is_deleted": false});
+    row("sections", with(says, more))
+}
+
+fn item(id: &str, content: &str, more: Value) -> Value {
+    let says = json!({"id": id, "project_id": REFIT, "content": content, "child_order": 1,
+                      "added_by_uid": "1701", "checked": false, "is_deleted": false,
+                      "added_at": "2026-09-20T08:00:00.000000Z"});
+    with(says, more)
+}
+
+fn task(id: &str, content: &str, more: Value) -> String {
+    row("items", item(id, content, more))
+}
+
+fn completed(id: &str, content: &str, more: Value) -> String {
+    row("completed_items", item(id, content, more))
+}
+
+fn note(id: &str, task: &str, says: &str, at: &str) -> String {
+    let says = json!({"id": id, "posted_uid": "1702", "item_id": task, "content": says,
+                      "is_deleted": false, "posted_at": at});
+    row("notes", says)
+}
+
+fn account() -> [String; 2] {
+    [
+        row(
+            "user",
+            json!({"id": "1701", "email": "picard@enterprise.test",
+                              "full_name": "Jean-Luc Picard"}),
         ),
-        (
-            schema_raw::PROJECTS,
-            vec![
-                project(INBOX, "Inbox"),
-                project(REFIT, "Enterprise refit"),
-                project(AWAY, "Away missions"),
-            ],
-        ),
-        (
-            schema_raw::SECTIONS,
-            vec![
-                json!({"id": "6SecBridge", "name": "Bridge", "project_id": REFIT, "section_order": 2,
-                       "is_deleted": false, "is_archived": false}),
-                json!({"id": "6SecEngineering", "name": "Engineering", "project_id": REFIT,
-                       "section_order": 1, "is_deleted": false, "is_archived": false}),
-            ],
-        ),
-        (
-            schema_raw::ITEMS,
-            vec![
-                coils,
-                task(
-                    "6TaskConduit",
-                    REFIT,
-                    Some("6SecEngineering"),
-                    Some("6TaskCoils"),
-                    "Replace the plasma conduit",
-                    1,
-                ),
-                chair,
-                tea,
-                farpoint,
-            ],
-        ),
-        (
-            schema_raw::NOTES,
-            vec![
-                json!({"id": "6NoteCoils1", "posted_uid": "1702", "item_id": "6TaskCoils",
-                        "content": "The coils need a full day.", "is_deleted": false,
-                        "posted_at": "2026-09-20T09:00:00.000000Z",
-                        "file_attachment": {"file_name": "coil-specs.pdf",
-                                            "file_url": "https://files.todoist.test/coil-specs.pdf"}}),
-            ],
-        ),
-        (
-            schema_raw::PROJECT_NOTES,
-            vec![
-                json!({"id": "6PNoteRefit", "posted_uid": 1701, "project_id": REFIT,
-                        "content": "The refit begins at Utopia Planitia.", "is_deleted": false,
-                        "posted_at": "2026-09-19T09:00:00.000000Z"}),
-            ],
-        ),
-        (
-            schema_raw::COLLABORATORS,
-            vec![json!({"id": "1702", "email": "laforge@enterprise.test",
-                        "full_name": "Geordi La Forge"})],
-        ),
-        (
-            schema_raw::COMPLETED_ITEMS,
-            vec![
-                json!({"id": "6DonePhysical", "project_id": INBOX, "content": "Pass the Starfleet physical",
-                       "checked": true, "is_deleted": false, "added_at": "2026-03-10T08:00:00Z",
-                       "completed_at": "2026-09-12T15:00:00.000000Z",
-                       "updated_at": "2026-09-12T15:00:00.000000Z"}),
-                json!({"id": "6DoneOld", "project_id": GONE, "content": "Decommission the Stargazer",
-                       "checked": true, "is_deleted": false, "added_at": "2026-03-10T08:00:00Z",
-                       "completed_at": "2026-04-01T15:00:00.000000Z",
-                       "updated_at": "2026-04-01T15:00:00.000000Z"}),
-            ],
+        row(
+            "collaborators",
+            json!({"id": "1702", "email": "laforge@enterprise.test",
+                                       "full_name": "Geordi La Forge"}),
         ),
     ]
 }
 
-async fn write(db: &RawDb, records: Vec<(Kind, Vec<Value>)>) {
-    let now = IsoOffsetTimestamp::now_local();
-    let mut tx = db.pool().begin().await.unwrap();
-    for (kind, rows) in records {
-        db::write(&mut tx, kind, &rows, Stamp::Fetched, &now)
-            .await
-            .unwrap();
-    }
-    tx.commit().await.unwrap();
+/// The refit: engineering before the bridge, whatever order they came in.
+fn refit() -> Vec<String> {
+    let engineering = json!({"section_id": "engineering"});
+    let mut rows = account().to_vec();
+    rows.extend([
+        project(REFIT, json!({})),
+        section("bridge", "Bridge", 2, json!({})),
+        section("engineering", "Engineering", 1, json!({})),
+        task("coils", "Recalibrate the coils", engineering.clone()),
+        task(
+            "conduit",
+            "Replace the conduit",
+            with(engineering, json!({"parent_id": "coils"})),
+        ),
+        note(
+            "n1",
+            "coils",
+            "The coils need a day.",
+            "2026-09-20T09:00:00Z",
+        ),
+    ]);
+    rows
 }
 
-fn doc_rows(rows: &[DatalibNode]) -> usize {
-    rows.iter().filter(|r| r.is_document).count()
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn each_project_renders_its_sections_tasks_and_comments() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ingest").join("entities.doltlite_db");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let db = RawDb::open(&path).await.unwrap();
-    write(&db, account()).await;
-    commit_run(db.pool(), "test fixture").await.unwrap();
-    db.close().await;
-
-    let db = RawDb::open_reader(&path, None)
-        .await
-        .unwrap()
-        .expect("committed");
-    let s = store::load(&db, RawRange::cold()).await.unwrap();
-    db.close().await;
-    assert_eq!(s.render, None, "a cold run renders everything");
-    assert_eq!(s.project_ids(), [GONE, AWAY, INBOX, REFIT]);
-
-    let refit = build("todoist", &s, REFIT, &Inputs::default());
-    let md = datalib_etl_render::section::join(&refit.sections);
-    let at = |needle: &str| {
-        md.find(needle)
-            .unwrap_or_else(|| panic!("no {needle:?} in:\n{md}"))
+async fn world() -> World<Todoist> {
+    let source = Todoist {
+        source_id: "tng".into(),
     };
-    assert!(at("## Comments on the project") < at("The refit begins at Utopia Planitia."));
-    assert!(at("## Engineering") < at("### ☐ Recalibrate the warp coils"));
-    assert!(at("### ☐ Recalibrate the warp coils") < at("The coils need a full day."));
-    assert!(at("The coils need a full day.") < at("#### ☐ Replace the plasma conduit"));
-    assert!(at("#### ☐ Replace the plasma conduit") < at("## Bridge"));
-    assert!(at("## Bridge") < at("<summary>✓ 1 completed</summary>"));
-    assert!(at("<summary>✓ 1 completed</summary>") < at("### ☑ Polish the captain's chair"));
-    at("p1 · due <time");
-    at("@engineering @warp");
-    at("assigned to [Geordi La Forge]");
-    at("Check the **dilithium** matrix first.");
-    at("📎 [coil-specs.pdf](https://files.todoist.test/coil-specs.pdf)");
-    at("data-section-uuid=");
-
-    let kinds: Vec<&str> = refit.rows.iter().map(|r| r.kind.as_str()).collect();
-    assert_eq!(
-        kinds,
-        [
-            "Todoist Project",
-            "Part",
-            "Todoist Section",
-            "Todoist Section",
-            "Todoist Comment",
-            "Todoist Task",
-            "Todoist Comment",
-            "Todoist Task",
-            "Todoist Task",
-        ]
-    );
-    assert_eq!(doc_rows(&refit.rows), 1);
-    assert_eq!(refit.rows[0].item_count, Some(5));
-    assert_eq!(
-        refit.rows[1].name.as_deref(),
-        Some("Comments on the project")
-    );
-    assert_eq!(
-        refit.rows[4].parent_uuid.as_ref(),
-        Some(&refit.rows[1].uuid),
-        "a comment on the project sits in the group"
-    );
-    let comment = &refit.rows[6];
-    assert_eq!(comment.author.as_deref(), Some("Geordi La Forge"));
-    assert!(refit.problems.is_empty(), "{:?}", refit.problems);
-
-    // A description is markdown its author wrote and goes in as written,
-    // in its task's own section, which the page renders alone.
-    let inbox = build("todoist", &s, INBOX, &Inputs::default());
-    let md: String = inbox.sections.iter().map(|x| x.md()).collect();
-    assert!(
-        inbox
-            .sections
-            .iter()
-            .any(|x| x.uuid.is_some() && x.md().contains("Steep <b>three</b> minutes & serve.")),
-        "{md}"
-    );
-    assert!(
-        md.contains("Pass the Starfleet physical"),
-        "a completed-only task renders: {md}"
-    );
-
-    // A deleted task is gone; the project stays.
-    let away = build("todoist", &s, AWAY, &Inputs::default());
-    let md: String = away.sections.iter().map(|x| x.md()).collect();
-    assert!(!md.contains("Farpoint"), "{md}");
-    assert_eq!(away.rows.len(), 1, "the project");
-
-    // A project only a completed task names still gets its tasks a home.
-    let gone = build("todoist", &s, GONE, &Inputs::default());
-    let md: String = gone.sections.iter().map(|x| x.md()).collect();
-    assert!(md.contains("Decommission the Stargazer"), "{md}");
-    assert!(md.contains("did not send this project"), "{md}");
+    World::new(source, &full_ddl()).await
 }
 
-/// A new comment on one task names that task's project, and only it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_later_render_narrows_to_the_projects_whose_rows_moved() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("ingest").join("entities.doltlite_db");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let db = RawDb::open(&path).await.unwrap();
-    write(&db, account()).await;
-    let first = commit_run(db.pool(), "first")
-        .await
-        .unwrap()
-        .expect("a commit");
-    write(
-        &db,
-        vec![(
-            schema_raw::NOTES,
-            vec![
-                json!({"id": "6NoteConduit", "posted_uid": "1701", "item_id": "6TaskConduit",
-                        "content": "Make it so.", "is_deleted": false,
-                        "posted_at": "2026-09-21T09:00:00.000000Z"}),
-            ],
-        )],
+async fn after(world: &World<Todoist>, change: &[String]) -> BTreeSet<String> {
+    let change: Vec<&str> = change.iter().map(String::as_str).collect();
+    world.after(&change).await
+}
+
+fn page(world: &World<Todoist>, project: &str) -> String {
+    world.page(&ids::project("tng", project).uuid)
+}
+
+/// `page` says all of `said`, in that order.
+fn in_order(page: &str, said: &[&str]) {
+    let at: Vec<Option<usize>> = said.iter().map(|text| page.find(text)).collect();
+    assert!(
+        at.iter().all(Option::is_some) && at.is_sorted(),
+        "{said:?} at {at:?} in {page}"
+    );
+}
+
+fn has(made: &BTreeSet<String>, node: &str) {
+    assert!(made.contains(node), "no {node:?} in {made:#?}");
+}
+
+/// Sections and tasks are in Todoist's order, a task's comments are before
+/// its subtasks, and a subtask is in its task.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_is_its_sections_and_their_tasks_in_todoists_order() {
+    let world = world().await;
+    let made = after(&world, &refit()).await;
+    has(&made, "Todoist Section Engineering < Enterprise refit");
+    let order = [
+        "## Engineering",
+        "### ☐ Recalibrate the coils",
+        "The coils need a day.",
+        "#### ☐ Replace the conduit",
+        "## Bridge",
+    ];
+    in_order(&page(&world, REFIT), &order);
+
+    // Before the task that was first, and in no section before both.
+    let earlier = json!({"section_id": "engineering", "child_order": 0});
+    let change = [
+        task("matrix", "Check the matrix", earlier),
+        task("tea", "Tea, Earl Grey, hot", json!({"child_order": 9})),
+    ];
+    after(&world, &change).await;
+    let order = [
+        "### ☐ Tea, Earl Grey, hot",
+        "## Engineering",
+        "### ☐ Check the matrix",
+        "### ☐ Recalibrate the coils",
+    ];
+    in_order(&page(&world, REFIT), &order);
+
+    // The sections change places, and the tasks go with theirs.
+    let change = [section("engineering", "Engineering", 3, json!({}))];
+    after(&world, &change).await;
+    let order = ["## Bridge", "## Engineering", "#### ☐ Replace the conduit"];
+    in_order(&page(&world, REFIT), &order);
+
+    // One that is gone leaves its tasks to the project.
+    let gone = json!({"is_deleted": true});
+    after(&world, &[section("engineering", "Engineering", 3, gone)]).await;
+    let said = page(&world, REFIT);
+    assert!(!said.contains("Engineering"), "{said}");
+    in_order(&said, &["### ☐ Recalibrate the coils", "## Bridge"]);
+}
+
+/// A completed task is folded with its comments, the last completed first,
+/// and its open subtask is one of the section's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn completed_tasks_are_folded_under_their_section() {
+    let world = world().await;
+    after(&world, &refit()).await;
+    let checked = json!({"section_id": "engineering", "checked": true,
+                         "completed_at": "2026-09-25T10:00:00Z"});
+    let listed = |at: &str| json!({"section_id": "engineering", "completed_at": at});
+    let change = [
+        task("coils", "Recalibrate the coils", checked),
+        completed("core", "Eject the core", listed("2026-09-26T10:00:00Z")),
+        completed("old", "Seal the hatch", listed("2026-09-01T10:00:00Z")),
+    ];
+    let made = after(&world, &change).await;
+    has(&made, "Part Completed < Engineering");
+    let order = [
+        "## Engineering",
+        "### ☐ Replace the conduit",
+        "<summary>✓ Completed</summary>",
+        "### ☑ Eject the core",
+        "### ☑ Recalibrate the coils",
+        "The coils need a day.",
+        "### ☑ Seal the hatch",
+        "</details>",
+        "## Bridge",
+    ];
+    in_order(&page(&world, REFIT), &order);
+
+    // Opened again: the sync's row wins over the completed list's.
+    let again = json!({"section_id": "engineering"});
+    after(&world, &[task("core", "Eject the core", again)]).await;
+    in_order(&page(&world, REFIT), &["### ☐ Eject the core", "<summary>"]);
+    let gone = |id: &str| format!("DELETE FROM completed_items WHERE id = '{id}'");
+    let open = json!({"section_id": "engineering"});
+    let change = [gone("old"), task("coils", "Recalibrate the coils", open)];
+    after(&world, &change).await;
+    let said = page(&world, REFIT);
+    assert!(!said.contains("<summary>"), "{said}");
+}
+
+/// A task moved to another project takes its comments; a subtask left
+/// behind is one of the project's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_is_where_it_was_moved_to() {
+    let world = world().await;
+    let mut rows = refit();
+    rows.push(project("6Inbox", json!({"name": "Inbox"})));
+    after(&world, &rows).await;
+    let moved = json!({"project_id": "6Inbox"});
+    after(&world, &[task("coils", "Recalibrate the coils", moved)]).await;
+    in_order(
+        &page(&world, "6Inbox"),
+        &["### ☐ Recalibrate the coils", "The coils need a day."],
+    );
+    let said = page(&world, REFIT);
+    assert!(!said.contains("coils"), "{said}");
+    in_order(&said, &["## Engineering", "\n### ☐ Replace the conduit"]);
+
+    let gone = json!({"is_deleted": true});
+    after(&world, &[task("coils", "Recalibrate the coils", gone)]).await;
+    let said = page(&world, "6Inbox");
+    assert!(!said.contains("coils"), "{said}");
+}
+
+/// Two tasks each under the other, which no page can draw, are still shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn tasks_under_each_other_are_both_shown() {
+    let world = world().await;
+    let change = [
+        project(REFIT, json!({})),
+        task("a", "Raise shields", json!({"parent_id": "b"})),
+        task("b", "Lower shields", json!({"parent_id": "a"})),
+        task("c", "Hail them", json!({"parent_id": "c"})),
+    ];
+    after(&world, &change).await;
+    let said = page(&world, REFIT);
+    for task in ["Raise shields", "Lower shields", "Hail them"] {
+        assert!(said.contains(task), "no {task:?} in {said}");
+    }
+}
+
+/// The project's own comments are under a heading that is there only while
+/// one is.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_projects_own_comments_come_first() {
+    let world = world().await;
+    after(&world, &refit()).await;
+    let comment = |more: Value| {
+        let says = json!({"id": "p1", "posted_uid": 1701, "project_id": REFIT,
+                          "content": "The refit begins at Utopia Planitia.",
+                          "posted_at": "2026-09-19T09:00:00Z",
+                          "file_attachment": {"file_name": "plans.pdf",
+                                              "file_url": "https://files.todoist.test/plans.pdf"}});
+        row("project_notes", with(says, more))
+    };
+    let made = after(&world, &[comment(json!({}))]).await;
+    has(&made, "Part Comments on the project < Enterprise refit");
+    let order = [
+        "## Comments on the project",
+        "The refit begins at Utopia Planitia.",
+        "📎 [plans.pdf](https://files.todoist.test/plans.pdf)",
+        "## Engineering",
+    ];
+    in_order(&page(&world, REFIT), &order);
+    after(&world, &[comment(json!({"is_deleted": true}))]).await;
+    let said = page(&world, REFIT);
+    assert!(!said.contains("Comments on the project"), "{said}");
+}
+
+/// What a task says beside its text: a description is markdown its author
+/// wrote, and a person is named by their address.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_says_when_it_is_due_and_whose_it_is() {
+    let world = world().await;
+    let more = json!({"priority": 4, "labels": ["warp", "urgent"], "responsible_uid": "1702",
+                      "description": "Steep <b>three</b> minutes & serve.",
+                      "due": {"date": "2026-10-03", "string": "Oct 3", "is_recurring": false}});
+    let mut change = account().to_vec();
+    change.extend([
+        project(REFIT, json!({})),
+        task("tea", "Tea, Earl Grey, hot", more),
+    ]);
+    let made = after(&world, &change).await;
+    has(&made, "Contact Geordi La Forge < People");
+    has(&made, "Contact Jean-Luc Picard < People");
+    let order = [
+        "p1 · due <time",
+        "@warp @urgent",
+        "assigned to ",
+        "laforge@enterprise.test",
+        "Steep <b>three</b> minutes & serve.",
+    ];
+    in_order(&page(&world, REFIT), &order);
+
+    // One who left, whom nothing names now.
+    after(&world, &["DELETE FROM collaborators".into()]).await;
+    in_order(&page(&world, REFIT), &["assigned to Todoist user 1702"]);
+}
+
+/// A project the sync did not send is a document while a task names it; a
+/// deleted one is only a place, and only for a project in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_that_is_missing_or_deleted() {
+    let world = world().await;
+    let away = json!({"project_id": "6Away", "completed_at": "2026-04-01T15:00:00Z"});
+    after(
+        &world,
+        &[completed("old", "Decommission the Stargazer", away)],
     )
     .await;
-    commit_run(db.pool(), "second").await.unwrap();
-    db.close().await;
+    let order = [
+        "Project 6Away",
+        "did not send this project",
+        "### ☑ Decommission the Stargazer",
+    ];
+    in_order(&page(&world, "6Away"), &order);
 
-    let db = RawDb::open_reader(&path, None)
-        .await
-        .unwrap()
-        .expect("committed");
-    // As the driver hands it over: a cursor, and no render unit whose
-    // declared rows moved.
-    let stale = std::collections::HashSet::new();
-    let range = RawRange {
-        cursor: Some(&first),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let s = store::load(&db, range).await;
-    db.close().await;
-    let s = s.unwrap();
-    let render = s.render.expect("a cursor narrows the run");
-    assert_eq!(render.into_iter().collect::<Vec<_>>(), [REFIT]);
-}
-
-/// A project is read together and a place, inside the project above it;
-/// a task sits in its section, a sub-task in its task, and a comment in
-/// the task it is on. Siblings keep Todoist's own order.
-#[test]
-fn a_task_sits_in_its_section_its_parent_and_its_project() {
-    let mut s = store::Store::default();
-    s.projects.insert(
-        "6Fleet".into(),
-        json!({"id": "6Fleet", "name": "Fleet", "is_deleted": false}),
-    );
-    s.projects.insert(
-        REFIT.into(),
-        json!({"id": REFIT, "name": "Enterprise refit", "parent_id": "6Fleet",
-               "is_deleted": false}),
-    );
-    s.sections.insert(
-        "6SecEngineering".into(),
-        json!({"id": "6SecEngineering", "name": "Engineering", "project_id": REFIT,
-               "section_order": 1, "is_deleted": false}),
-    );
-    s.items.insert(
-        "6TaskCoils".into(),
-        task(
-            "6TaskCoils",
-            REFIT,
-            Some("6SecEngineering"),
-            None,
-            "Coils",
-            1,
-        ),
-    );
-    s.items.insert(
-        "6TaskConduit".into(),
-        task(
-            "6TaskConduit",
-            REFIT,
-            Some("6SecEngineering"),
-            Some("6TaskCoils"),
-            "Conduit",
-            2,
-        ),
-    );
-    s.notes.insert(
-        "6NoteCoils".into(),
-        json!({"id": "6NoteCoils", "item_id": "6TaskConduit", "content": "Soon.",
-               "is_deleted": false, "posted_at": "2026-09-21T09:00:00.000000Z"}),
-    );
-    let doc = build("todoist", &s, REFIT, &Inputs::default());
-    let fleet = ids::project("todoist", "6Fleet").uuid;
-    let refit = ids::project("todoist", REFIT).uuid;
-    let section = ids::section("todoist", "6SecEngineering").uuid;
-    let above_the_tasks: Vec<(&str, Option<&str>, bool)> = doc
-        .rows
+    let mut change = refit();
+    change.extend([
+        project(REFIT, json!({"parent_id": "6Mid"})),
+        project("6Mid", json!({"name": "Fleet", "parent_id": "6Top"})),
+        project("6Top", json!({"name": "Starfleet"})),
+    ]);
+    let made = after(&world, &change).await;
+    has(&made, "Todoist Project Enterprise refit < Fleet");
+    let gone = |id: &str, more: Value| project(id, with(more, json!({"is_deleted": true})));
+    let change = [
+        gone("6Mid", json!({"name": "Fleet", "parent_id": "6Top"})),
+        gone("6Top", json!({"name": "Starfleet"})),
+    ];
+    let made = after(&world, &change).await;
+    has(&made, "Todoist Project Fleet < Starfleet");
+    let made = after(&world, &[gone(REFIT, json!({"parent_id": "6Mid"}))]).await;
+    let left: Vec<&String> = made
         .iter()
-        .filter(|r| r.kind == "Todoist Project" || r.kind == "Todoist Section")
-        .map(|n| (n.uuid.as_str(), n.parent_uuid.as_deref(), n.is_place))
+        .filter(|node| node.starts_with("Todoist"))
         .collect();
-    // The project above is its own document, so this one's own row
-    // points at it; the section is a row of this document.
-    assert_eq!(
-        above_the_tasks,
-        vec![
-            (refit.as_str(), Some(fleet.as_str()), true),
-            (section.as_str(), Some(refit.as_str()), false),
-        ]
-    );
-    assert!(
-        render::containers(&s, "todoist").is_empty(),
-        "every project above is a document of its own"
-    );
-    // Once Todoist deletes the one above, it is no document, and is
-    // emitted on its own so the project below still sits in it.
-    s.projects.get_mut("6Fleet").unwrap()["is_deleted"] = json!(true);
-    let emitted: Vec<_> = render::containers(&s, "todoist")
-        .into_iter()
-        .map(|n| (n.uuid, n.parent_uuid))
-        .collect();
-    assert_eq!(emitted, [(fleet.clone(), None)]);
-    let by_kind =
-        |kind: &str| -> Vec<&DatalibNode> { doc.rows.iter().filter(|r| r.kind == kind).collect() };
-    let project_row = by_kind("Todoist Project")[0];
-    assert_eq!(project_row.parent_uuid.as_deref(), Some(fleet.as_str()));
-    let tasks = by_kind("Todoist Task");
-    assert_eq!(tasks[0].parent_uuid.as_deref(), Some(section.as_str()));
-    assert_eq!(
-        tasks[1].parent_uuid.as_deref(),
-        Some(tasks[0].uuid.as_str())
-    );
-    assert!(tasks[0].sort_key < tasks[1].sort_key, "Todoist's order");
-    let comment = by_kind("Todoist Comment")[0];
-    assert_eq!(comment.parent_uuid.as_deref(), Some(tasks[1].uuid.as_str()));
-    for r in &doc.rows[1..] {
-        assert_eq!(
-            r.document_uuid.as_deref(),
-            Some(refit.as_str()),
-            "{}",
-            r.kind
-        );
-        assert_eq!(r.place_uuid.as_deref(), Some(refit.as_str()), "{}", r.kind);
-    }
+    assert_eq!(left.len(), 2, "the missing project and its task: {left:#?}");
 }

@@ -4,7 +4,6 @@
 use anyhow::{Context as _, Result};
 use datalib_etl_render::blocks as page;
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::node_parts::{DocumentFacts, NodeParts};
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
@@ -26,13 +25,24 @@ pub struct PageSource<'a> {
     pub source_id: &'a str,
     pub provider: Provider,
     pub source_label: &'a str,
-    pub render_version: u32,
 }
 
 pub struct Page {
     pub itself: Node,
     /// What is on it, in page order.
     pub parts: Vec<Node>,
+}
+
+impl Page {
+    /// The nodes of a page under `folder` whose every part is known.
+    pub fn nodes(self, source: PageSource<'_>, folder: &DataNodeRow) -> Result<Vec<NodeParts>> {
+        let document = self.itself.id.uuid.clone();
+        let itself = source.page(self.itself, folder, self.parts.len() as i64)?;
+        let parts = self.parts.into_iter().enumerate();
+        let parts =
+            parts.map(|(n, part)| source.part(part, folder, &document, OrderKey::position(n)));
+        std::iter::once(Ok(itself)).chain(parts).collect()
+    }
 }
 
 pub struct Node {
@@ -254,56 +264,11 @@ impl PageSource<'_> {
     }
 }
 
-/// `page`, of the render unit `key`, under `folder`.
-pub fn rendered(
-    source: PageSource<'_>,
-    folder: &DataNodeRow,
-    key: &str,
-    page: Page,
-) -> RenderedDocument {
-    let Page { itself, parts } = page;
-    let uuid = itself.id.uuid.clone();
-    let mut problems: Vec<ProblemRow> = Vec::new();
-    let (row, section, front) = source.head(&itself, folder, parts.len() as i64, &mut problems);
-    let (mut rows, mut sections) = (Vec::from_iter(row), vec![section]);
-    for (nth, part) in parts.iter().enumerate() {
-        let sort_key = Some(format!("{nth:08}"));
-        let (row, section) = source.item(part, folder, &uuid, sort_key, &mut problems);
-        rows.extend(row);
-        sections.push(section);
-    }
-
-    let mut images: Vec<RowImage> = std::iter::once(&itself)
-        .chain(&parts)
-        .flat_map(|n| n.images.iter().cloned())
-        .collect();
-    images.sort();
-    images.dedup();
-
-    RenderedDocument {
-        heading: None,
-        document_uuid: uuid,
-        source_id: source.source_id.to_string(),
-        render_unit_key: Some(key.to_string()),
-        render_version: source.render_version,
-        rows,
-        front,
-        sections,
-        edges: Vec::new(),
-        contact: None,
-        filings: Vec::new(),
-        photos: Vec::new(),
-        images,
-        problems,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use datalib_etl_render::kinds::FOLDER;
     use datalib_id::{IdNamespace, Minter};
-    use datalib_schema::problems::Reason;
 
     #[test]
     fn each_part_of_a_page_is_a_node_under_it_in_page_order() {
@@ -332,15 +297,14 @@ mod tests {
             source_id: "src",
             provider: Provider::Facebook,
             source_label: "Test",
-            render_version: 1,
         };
-        let doc = rendered(source, &folder, "unit", page);
-        let rows: Vec<_> = doc
-            .rows
+        let nodes = page.nodes(source, &folder).unwrap();
+        let rows: Vec<_> = nodes
             .iter()
+            .map(|n| &n.row)
             .map(|r| (r.name.as_deref(), r.parent_uuid.as_deref(), r.is_document))
             .collect();
-        let itself = doc.document_uuid.as_str();
+        let itself = nodes[0].uuid();
         assert_eq!(
             rows,
             [
@@ -349,55 +313,20 @@ mod tests {
                 (Some("Labarre"), Some(itself), false),
             ]
         );
-        assert!(doc.rows[1].sort_key < doc.rows[2].sort_key);
-        let body = doc.body();
+        assert!(nodes[1].row.sort_key < nodes[2].row.sort_key);
+        let says = |n: &NodeParts| n.section.as_ref().map(Section::md).unwrap_or_default();
+        let (risa, labarre) = (says(&nodes[1]), says(&nodes[2]));
         assert!(
-            body.contains("## [Risa](https://example.test/risa)"),
-            "{body}"
+            risa.contains("## [Risa](https://example.test/risa)"),
+            "{risa}"
         );
-        assert!(body.contains("## Labarre"), "{body}");
-    }
-
-    /// A part built alone is the one its page would give it.
-    #[test]
-    fn a_page_and_its_parts_are_the_same_made_apart() {
-        let ids = Minter::unstamped(IdNamespace::Facebook);
-        let node = |key: &str| Node {
-            name: Some(key.into()),
-            spot: Some((51.5, -0.1)),
-            problems: vec![Problem::field("warp", Reason::UncoveredType, "int")],
-            ..Node::new(ids.mint("src", "record", key.to_string(), None), FOLDER)
-        };
-        let folder = DataNodeRow::new("folder", "src", FOLDER).place();
-        let source = PageSource {
-            source_id: "src",
-            provider: Provider::Facebook,
-            source_label: "Test",
-            render_version: 1,
-        };
-        let page = Page {
-            itself: node("Helm"),
-            parts: vec![node("Risa")],
-        };
-        let whole = rendered(source, &folder, "unit", page)
-            .into_parts()
-            .unwrap();
-        let itself = source.page(node("Helm"), &folder, 1).unwrap();
-        let title = itself.section.clone().unwrap().order_key.unwrap();
-        let (document, order) = (itself.uuid().to_string(), OrderKey::position(0));
-        assert!(title < order);
-        let part = source.part(node("Risa"), &folder, &document, order);
-        for (whole, apart) in whole.into_iter().zip([itself, part.unwrap()]) {
-            let sort_key = whole.row.sort_key.clone();
-            let row = |n: &NodeParts| DatalibNode {
-                sort_key: sort_key.clone(),
-                ..n.row.clone()
-            };
-            assert_eq!(whole.row, row(&apart));
-            let md = |n: &NodeParts| n.section.as_ref().map(Section::md);
-            assert_eq!(md(&whole), md(&apart));
-            assert_eq!(whole.problems.len(), apart.problems.len());
-            apart.checked().unwrap();
+        assert!(labarre.contains("## Labarre"), "{labarre}");
+        assert!(
+            nodes[0].section.clone().unwrap().order_key
+                < nodes[1].section.clone().unwrap().order_key
+        );
+        for node in nodes {
+            node.checked().unwrap();
         }
     }
 }

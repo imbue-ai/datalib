@@ -1,39 +1,27 @@
-//! A photo as a document: its node and search terms, its front matter,
-//! the text a diff of two renders compares, and the `RenderedDocument` the
-//! render store keeps it in. Pure; a source's render crate builds the
-//! [`PhotoDoc`] and emits what this returns.
+//! A photo as a node: its row and search terms, its front matter, the text
+//! a diff of two renders compares, and what it is filed under. Pure; a
+//! source builds the [`PhotoDoc`].
 
+use anyhow::Result;
+use datalib_etl_organize::NodeParts;
 use datalib_etl_render::blocks::{self, name, text, Block, Inline};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::node_parts::DocumentFacts;
+use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::section::Section;
 use datalib_photo_schema::{MediaKind, NormalizedPhoto, OffsetFrom, Person};
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::ProblemRow;
-use datalib_schema::providers::Provider;
 use datalib_schema::row_people::{PersonRole, RowPerson};
 use datalib_schema::search_terms::{SearchTerm, SearchTermKind};
 
+use crate::places::inside;
 use crate::problems::UNKNOWN_TIME_ZONE;
+use crate::PhotoSource;
 
 /// How a nested album's path is shown.
-pub const PATH_SEPARATOR: &str = " › ";
-
-/// What a source's photos have in common: who wrote them, and the render
-/// version a change to any of them bumps.
-pub struct PhotoSource {
-    pub provider: Provider,
-    /// What the grid's Source column says.
-    pub label: &'static str,
-    /// The upstream record a photo is, as its row names it: `image`, `asset`.
-    pub entity_kind: &'static str,
-    pub render_version: u32,
-    /// Where a photo read as UTC had no zone, said after "the photo
-    /// records no time zone": ` in the library`.
-    pub no_time_zone: &'static str,
-}
+const PATH_SEPARATOR: &str = " › ";
 
 /// One photo as its source describes it.
 pub struct PhotoDoc {
@@ -44,72 +32,38 @@ pub struct PhotoDoc {
     pub albums: Vec<Vec<String>>,
     /// The source's own id for it, which it answers to in search.
     pub upstream_id: String,
+    /// The place it sits in, by uuid.
+    pub within: String,
+    /// Each album, keyword and person it is filed under besides, by uuid.
+    pub filed: Vec<String>,
 }
 
-pub struct Built {
-    pub photo: NormalizedPhoto,
-    pub row: Option<DatalibNode>,
-    /// What identifies it, drawn only at the head of an export.
-    pub front: Front,
-    pub section: Section,
-    pub problems: Vec<ProblemRow>,
-}
-
-pub fn build(source: &PhotoSource, mut doc: PhotoDoc) -> Built {
-    doc.photo.albums = doc.albums.iter().map(|a| a.join(PATH_SEPARATOR)).collect();
-    let mut problems = Vec::new();
-    let row = datalib_node(source, &doc, &mut problems);
-    if doc.photo.offset_from == Some(OffsetFrom::AssumedUtc) {
-        problems.push(crate::problems::assumed_utc(
-            &doc.photo.source_id,
-            &doc.photo.uuid,
-            source.no_time_zone,
-        ));
-    }
-    let front = front(source, &doc);
-    let section = Section::says(Some(&doc.photo.uuid), summary(&doc.photo));
-    Built {
-        photo: doc.photo,
-        row,
-        front,
-        section,
-        problems,
-    }
-}
-
-/// The photo's document: its row, its text, its photo, and where it sits.
-/// `own` is the photo's own node, which its row is, of the row's kind and
-/// named as the row is.
-pub fn document(
-    built: Built,
-    own: DataNodeRow,
-    filings: Vec<FilingRow>,
-    render_unit: &str,
-    render_version: u32,
-) -> RenderedDocument {
-    let row = built.row.map(|mut row| {
-        row.set_node(&DataNodeRow {
-            kind: row.kind.clone(),
-            name: row.name.clone(),
+impl PhotoSource {
+    /// The photo's node: a document that is one thing.
+    pub fn photo(&self, mut doc: PhotoDoc) -> Result<NodeParts> {
+        doc.photo.albums = doc.albums.iter().map(|a| a.join(PATH_SEPARATOR)).collect();
+        let photo = &doc.photo;
+        let mut own = datalib_node(self, &doc)?;
+        if photo.offset_from == Some(OffsetFrom::AssumedUtc) {
+            own.problems.push(crate::problems::assumed_utc(
+                &photo.source_id,
+                &photo.uuid,
+                self.no_time_zone,
+            ));
+        }
+        let section = Section::says(Some(&photo.uuid), summary(photo));
+        let filed = doc.filed.iter();
+        let filings = filed.map(|under| FilingRow::new(&photo.uuid, &photo.uuid, under));
+        Ok(NodeParts {
+            section: Some(section.at(OrderKey::position(0))),
+            filings: filings.collect(),
+            document: Some(DocumentFacts {
+                front: front(self, &doc),
+                photos: vec![doc.photo],
+                ..DocumentFacts::default()
+            }),
             ..own
-        });
-        row
-    });
-    RenderedDocument {
-        heading: None,
-        document_uuid: built.photo.uuid.clone(),
-        source_id: built.photo.source_id.clone(),
-        render_unit_key: Some(render_unit.to_string()),
-        render_version,
-        rows: row.into_iter().collect(),
-        sections: vec![built.section],
-        front: built.front,
-        edges: Vec::new(),
-        contact: None,
-        filings,
-        photos: vec![built.photo],
-        images: Vec::new(),
-        problems: built.problems,
+        })
     }
 }
 
@@ -133,19 +87,19 @@ fn subject(photo: &NormalizedPhoto) -> String {
         .unwrap_or_else(|| photo.file_name.clone())
 }
 
-fn datalib_node(
-    source: &PhotoSource,
-    doc: &PhotoDoc,
-    problems: &mut Vec<ProblemRow>,
-) -> Option<DatalibNode> {
+fn datalib_node(source: &PhotoSource, doc: &PhotoDoc) -> Result<NodeParts> {
     let photo = &doc.photo;
-    let mut row = DatalibNode::builder()
-        .uuid(photo.uuid.clone())
+    let kind = match photo.kind {
+        MediaKind::Photo => crate::kinds::PHOTO,
+        MediaKind::Video => crate::kinds::VIDEO,
+    };
+    let node = DataNodeRow::new(&photo.uuid, &photo.source_id, kind)
+        .named(subject(photo))
+        .upstream(source.photo, &doc.upstream_id, None)
+        .under(&inside(&doc.within));
+    let row = DatalibNode::builder()
+        .node(&node)
         .provider(source.provider)
-        .kind(match photo.kind {
-            MediaKind::Photo => crate::kinds::PHOTO,
-            MediaKind::Video => crate::kinds::VIDEO,
-        })
         .source_label(source.label)
         .is_document(true)
         .item_count(Some(1))
@@ -154,17 +108,14 @@ fn datalib_node(
         // A grid of photos newest first means newest taken, not edited.
         .touched_at(photo.captured_at.clone().or(photo.edited_at_utc.clone()))
         .author(photo.creator.clone())
-        .name(Some(subject(photo)))
         .words(photo.caption.clone().unwrap_or_default())
         .document_uuid(Some(photo.uuid.clone()))
-        .upstream_id(Some(doc.upstream_id.clone()))
-        .upstream_entity_kind(Some(source.entity_kind.to_string()))
         .image(Some(datalib_uri::Name::photo(&photo.uuid).write()))
-        .geo(photo.geo.map(|g| (g.latitude, g.longitude)))
-        .build_or_record(&photo.source_id, &photo.uuid, problems)?;
-    row.set_supplied_terms(terms(doc));
-    row.set_people(photo.people.iter().filter_map(pictured));
-    Some(row)
+        .geo(photo.geo.map(|g| (g.latitude, g.longitude)));
+    let mut own = NodeParts::built(row, &photo.source_id, &photo.uuid)?;
+    own.row.set_supplied_terms(terms(doc));
+    own.row.set_people(photo.people.iter().filter_map(pictured));
+    Ok(own)
 }
 
 /// Someone in a photo as its row names them, who `pictured:` and `with:`
@@ -186,7 +137,7 @@ fn pictured(person: &Person) -> Option<RowPerson> {
 /// free text to find. Its location is the row's own column, which `h3:`,
 /// `near:` and `bbox:` read.
 /// Keywords, people and albums are labels too, so `label:` finds them.
-pub fn terms(doc: &PhotoDoc) -> Vec<SearchTerm> {
+fn terms(doc: &PhotoDoc) -> Vec<SearchTerm> {
     let photo = &doc.photo;
     let term = |kind, value: &str| SearchTerm::new(kind, value);
     let label = |v: &str| term(SearchTermKind::Label, v);
@@ -293,22 +244,35 @@ fn people(people: &[Person]) -> Vec<Inline> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use datalib_handle::Handle;
+    use datalib_id::IdNamespace;
     use datalib_photo_schema::{Exposure, Original, Pictures, Place};
+    use datalib_schema::providers::Provider;
 
     const TROI: &str = "C1D2E3F4-0209-4000-8000-000000000209";
 
-    const SOURCE: PhotoSource = PhotoSource {
-        provider: Provider::Test,
-        label: "Test",
-        entity_kind: "image",
-        render_version: 1,
-        no_time_zone: " in the test",
-    };
+    fn node(doc: PhotoDoc) -> NodeParts {
+        let kind = datalib_schema::kinds::Kind::new("Test Shelf");
+        let source = PhotoSource {
+            source_id: "photos".into(),
+            provider: Provider::Test,
+            label: "Test",
+            ids: IdNamespace::ApplePhotos,
+            photo: "image",
+            library: ("library", kind),
+            section: kind,
+            no_time_zone: " in the test",
+        };
+        source.photo(doc).unwrap()
+    }
 
-    pub(crate) fn photo(file_name: &str) -> NormalizedPhoto {
+    fn says(node: &NodeParts) -> String {
+        node.section.as_ref().unwrap().md()
+    }
+
+    fn photo(file_name: &str) -> NormalizedPhoto {
         NormalizedPhoto {
             uuid: "00000000-0000-4000-8000-000000000001".into(),
             source_id: "photos".into(),
@@ -353,6 +317,8 @@ pub(crate) mod tests {
             photo,
             albums,
             upstream_id: "G1".into(),
+            within: "shelf".into(),
+            filed: vec!["risa".into()],
         }
     }
 
@@ -361,18 +327,15 @@ pub(crate) mod tests {
     #[test]
     fn the_text_a_diff_shows_reads_as_typed() {
         let hide = "<div style=\"display:none\">";
-        let built = build(
-            &SOURCE,
-            doc(
-                NormalizedPhoto {
-                    caption: Some(format!("Engage.\n{hide}\n\nhidden")),
-                    keywords: vec![vec![hide.to_string()]],
-                    ..photo(&format!("{hide}warp"))
-                },
-                vec![vec![hide.to_string()]],
-            ),
-        );
-        let md = &built.section.md();
+        let built = node(doc(
+            NormalizedPhoto {
+                caption: Some(format!("Engage.\n{hide}\n\nhidden")),
+                keywords: vec![vec![hide.to_string()]],
+                ..photo(&format!("{hide}warp"))
+            },
+            vec![vec![hide.to_string()]],
+        ));
+        let md = says(&built);
         assert!(!md.contains('<'), "{md}");
         assert!(
             md.starts_with("# &lt;div style=\"display:none\"&gt;warp\n\nEngage.\n"),
@@ -404,9 +367,9 @@ pub(crate) mod tests {
             ],
         );
         let terms = terms(&d);
-        let built = build(&SOURCE, d);
+        let built = node(d);
         assert_eq!(
-            built.photo.albums,
+            built.document.unwrap().photos[0].albums,
             ["Shore leave › Risa", "Quick Collection"]
         );
         let of = |kind: SearchTermKind| -> Vec<&str> {
@@ -455,27 +418,24 @@ pub(crate) mod tests {
             handle,
             face: None,
         };
-        let built = build(
-            &SOURCE,
-            doc(
-                NormalizedPhoto {
-                    people: vec![person("Deanna Troi", troi.clone()), person("Guinan", None)],
-                    ..photo("away-team.jpg")
-                },
-                Vec::new(),
-            ),
-        );
+        let built = node(doc(
+            NormalizedPhoto {
+                people: vec![person("Deanna Troi", troi.clone()), person("Guinan", None)],
+                ..photo("away-team.jpg")
+            },
+            Vec::new(),
+        ));
         let handle = troi.unwrap();
         assert!(
-            built.section.md().contains(&format!(
+            says(&built).contains(&format!(
                 "People: [Deanna Troi]({} \"Deanna Troi ({})\"), Guinan",
                 handle.to_uri(),
                 handle.as_str()
             )),
             "{}",
-            built.section.md()
+            says(&built)
         );
-        let people = built.row.unwrap().people().unwrap();
+        let people = built.row.people().unwrap();
         let terms: Vec<_> = people.iter().filter_map(RowPerson::term).collect();
         assert_eq!(
             terms,
@@ -487,50 +447,45 @@ pub(crate) mod tests {
         assert_eq!(people[1].name.as_deref(), Some("Deanna Troi"));
     }
 
-    /// A photo read as UTC answers to `time_zone:unknown`, and one whose
-    /// offset came from anywhere else does not.
+    /// A photo read as UTC answers to `time_zone:unknown` and carries a
+    /// warning saying so; one whose offset came from anywhere else does
+    /// neither.
     #[test]
-    fn a_photo_read_as_utc_answers_to_an_unknown_time_zone() {
+    fn a_photo_read_as_utc_says_so() {
         let zone = |from| {
-            let d = doc(
-                NormalizedPhoto {
-                    offset_from: Some(from),
-                    ..photo("a.jpg")
-                },
-                Vec::new(),
-            );
-            terms(&d)
-                .into_iter()
-                .filter(|t| t.kind == SearchTermKind::TimeZone)
-                .map(|t| t.value)
-                .collect::<Vec<_>>()
+            let photo = NormalizedPhoto {
+                offset_from: Some(from),
+                ..photo("a.jpg")
+            };
+            let node = node(doc(photo, Vec::new()));
+            let terms = node.row.supplied_terms().unwrap().into_iter();
+            let zones = terms.filter(|t| t.kind == SearchTermKind::TimeZone);
+            let rules = node.problems.into_iter().filter_map(|p| p.rule);
+            zones.map(|t| t.value).chain(rules).collect::<Vec<String>>()
         };
-        assert_eq!(zone(OffsetFrom::AssumedUtc), [UNKNOWN_TIME_ZONE]);
+        assert_eq!(
+            zone(OffsetFrom::AssumedUtc),
+            [UNKNOWN_TIME_ZONE, crate::problems::ASSUMED_UTC_RULE]
+        );
         assert!(zone(OffsetFrom::Library).is_empty());
         assert!(zone(OffsetFrom::DateTimeOriginal).is_empty());
     }
 
-    /// The row is the photo's own node, of the row's kind and named as the
-    /// row is, and the document is that same node, with no second one beside it.
+    /// The node is the photo's own: named as it is, in its place, filed
+    /// under what it is filed under, and holding its photo.
     #[test]
-    fn the_photos_row_is_its_node() {
-        let built = build(
-            &SOURCE,
-            doc(
-                NormalizedPhoto {
-                    title: Some("Ten Forward".into()),
-                    ..photo("a.jpg")
-                },
-                Vec::new(),
-            ),
-        );
-        let uuid = built.photo.uuid.clone();
-        let own = DataNodeRow::new(&uuid, "photos", datalib_schema::kinds::Kind::new("X"));
-        let rendered = document(built, own, Vec::new(), "library", 1);
-        assert_eq!(rendered.rows.len(), 1);
-        assert_eq!(rendered.rows[0].kind, "Photo");
-        assert_eq!(rendered.rows[0].name.as_deref(), Some("Ten Forward"));
-        assert_eq!(rendered.photos.len(), 1);
-        assert_eq!(rendered.render_unit_key.as_deref(), Some("library"));
+    fn a_photo_is_one_node_where_it_sits() {
+        let titled = NormalizedPhoto {
+            title: Some("Ten Forward".into()),
+            ..photo("a.jpg")
+        };
+        let built = node(doc(titled, Vec::new()));
+        assert_eq!(built.row.kind, "Photo");
+        assert_eq!(built.row.name.as_deref(), Some("Ten Forward"));
+        assert_eq!(built.row.place_uuid.as_deref(), Some("shelf"));
+        assert_eq!(built.row.upstream_entity_kind.as_deref(), Some("image"));
+        assert_eq!(built.filings[0].under_uuid, "risa");
+        assert_eq!(built.document.as_ref().unwrap().photos.len(), 1);
+        built.checked().unwrap();
     }
 }

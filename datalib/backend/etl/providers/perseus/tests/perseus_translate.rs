@@ -71,13 +71,6 @@ fn renders_all_books_chapters_and_editions() {
     assert_eq!(summary.documents_total, 10);
     assert_eq!(summary.documents_rendered, 10);
     assert_eq!(emitted.len(), 10);
-    // One render unit for the whole tree, so the driver's sweep of what a
-    // run did not emit reaches every document; and the files it names
-    // are what the render unit declares as its inputs.
-    let render_unit = render::render_unit_key("perseus");
-    assert!(emitted
-        .iter()
-        .all(|d| d.render_unit_key.as_deref() == Some(render_unit.as_str())));
     assert_eq!(
         parsed.files,
         [
@@ -124,7 +117,6 @@ fn documents_carry_stable_uuids_and_provider_metadata() {
         .iter()
         .find(|d| d.document_uuid == expected)
         .expect("the grc chapter was emitted");
-    assert!(chapter.render_version > 0);
 
     let row = &chapter.rows[0];
     assert_eq!(row.uuid, expected);

@@ -11,7 +11,7 @@ use datalib_etl_chatgpt::ids;
 use datalib_etl_chatgpt::ingest::schema_raw::{ConversationAttachmentRow, REMOTE_MEDIA};
 use datalib_etl_organize::{Function, NodeParts, Output, Reader, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_schema::providers::Provider;
 use serde_json::{json, Value};
 

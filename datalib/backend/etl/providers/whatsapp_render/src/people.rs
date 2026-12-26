@@ -94,12 +94,10 @@ pub fn card(source_id: &str, handle: Handle, known_by: &[Person]) -> Option<Cont
         differs_in: Vec::new(),
         doc_uuid: ids::contact(source_id, &contact.key).uuid,
         contact,
-        group_label: "People".to_string(),
         address_book: Some(people_node(source_id, ids::people(source_id).uuid)),
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     })
 }

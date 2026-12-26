@@ -80,8 +80,8 @@ that is anything else fails there. Two consequences:
 **A document row carries no stamp.** chat-common sets a document's
 `created_at` to its earliest item, so the value is derived and moves
 when an older message arrives; a re-keyed document orphans its
-`datalib:node/…` name. Documents are also
-rewritten every sync their chat is touched, wherever their first message
+`datalib:node/…` name. A document's own row is also
+rewritten every sync its chat is touched, wherever its first message
 fell, so a time prefix buys them no adjacency — clustering at the left
 edge does. The same goes for a page Datalib composes (a source's
 timeseries) and for a device row whose stamp is its
@@ -256,10 +256,10 @@ is ambiguous without it.
 **`//tests/fixtures:ingested_tng_test`** recomputes the uuid of every row in
 a document from its backpointer, its source and its stamp and compares
 (`_roundtrip_failures`), and asserts that `datalib_nodes.uuid` is unique and
-that every primary key is a uuid. Beside it, the store refuses two documents
-written in one run that mint the same id (`grid_index::page::each_named_once`), naming
-the document already holding it. (A row whose id an *earlier* run's document
-holds has moved, and the incoming document takes it over.)
+that every primary key is a uuid. Beside it, where two units of a
+source mint one id the engine keeps the first one's node and reports the
+other as a problem, naming both
+([`etl/organize`](../../datalib/backend/etl/organize/README.md) §"Problems").
 
 ## Known instabilities
 
@@ -298,20 +298,20 @@ order.
    `ContactRenderProfile::contact_entity_kind` and
    `ContactDoc::upstream_account` (the external id is the contact's `key`).
 3. Thread `source_id` — the render's `ctx.name` — to wherever the ids
-   are minted. A render unit key is the raw key, not the minted id, so
-   a re-key of the id leaves the render units alone.
-4. Bump the provider's `RENDER_VERSION`. The next render is then a full
-   walk, whose sweep removes every document the walk did not produce, old
-   ids included
-   ([`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md#the-sweep)).
+   are minted. What a render builds is named by the raw key, not the
+   minted id, so a re-key of the id leaves that alone.
+4. Bump the provider's `RENDER_VERSION`. The next render then builds
+   every unit again, and each unit's old nodes go as its new ones are
+   stored
+   ([`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md#when-everything-is-built-again)).
    Without the bump nothing happens on an existing data root: the raw store
    has not moved, so nothing renders again and the old ids stay.
 
 ## What a re-key costs an existing data root
 
 Anything holding an old id breaks: a link handed out naming one does not
-survive, and that is not recoverable. The stores need no help. The full
-walk's sweep removes the old documents from the render store, and the index
-reads each re-keyed document from the store's diff, as a deletion and an
+survive, and that is not recoverable. The stores need no help. Building
+every unit again takes the old nodes out of the render store, and the index
+reads each re-keyed one from the store's diff, as a deletion and an
 addition. No re-download: a raw store's keys are the upstream's own and
 never move with a recipe.

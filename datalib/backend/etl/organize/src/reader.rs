@@ -5,10 +5,11 @@
 
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use anyhow::{bail, Context, Result};
-use datalib_etl::blob_cas::{BlobCas, Described};
+use datalib_etl::blob_cas::{blake3_hex, BlobCas, Described};
 use datalib_etl::doltlite_raw::quote_ident;
 use datalib_etl::run_problems::catching_panics;
 use datalib_etl_render::grid_index::WriteLockGuard;
@@ -16,8 +17,11 @@ use datalib_etl_render::indexed_markdown::{DocumentSum, IndexedMarkdownStore};
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_sql::{sql, sql_id, Sql};
 use futures::channel::oneshot;
+use futures::stream::BoxStream;
+use futures::TryStreamExt as _;
 use rayon::prelude::*;
 use serde_json::Value;
+use sqlx::sqlite::SqliteRow;
 use sqlx::{Row as _, SqliteConnection, SqlitePool};
 
 use crate::store::key_of;
@@ -50,14 +54,23 @@ struct Question {
 }
 
 type BlobAnswer = oneshot::Sender<Option<Described>>;
-type FileAnswer = oneshot::Sender<Option<Arc<Vec<u8>>>>;
+/// A file's bytes, none where nothing holds them, or why it did not read.
+type FileRead = std::result::Result<Option<Arc<Vec<u8>>>, String>;
+type FileAnswer = oneshot::Sender<FileRead>;
+
+/// Where the bytes with a hash are asked for.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Bytes {
+    InStore(String),
+    OnDisk(PathBuf, String),
+}
 
 /// What a unit has asked and is still to be answered.
 #[derive(Default)]
 struct Asked {
     rows: Vec<Question>,
     blobs: Vec<(String, BlobAnswer)>,
-    files: Vec<(String, FileAnswer)>,
+    files: Vec<(Bytes, FileAnswer)>,
     sums: Vec<(String, oneshot::Sender<DocumentSum>)>,
 }
 
@@ -154,10 +167,24 @@ impl Reader {
     /// names. A batch is handed no more of them at once than its limit, so
     /// ask last: a unit that waits for something else still holds its own.
     pub async fn bytes(&self, blake3: &str) -> Result<Option<Arc<Vec<u8>>>> {
+        self.file(Bytes::InStore(blake3.to_string())).await
+    }
+
+    /// The bytes of the file at `path`, which a row it read says are those
+    /// `blake3` is the hash of; none where the file holds others now, and an
+    /// error where it cannot be read. For a source whose files stay where
+    /// their owner keeps them. Handed out as [`Reader::bytes`] are.
+    pub async fn bytes_on_disk(&self, path: &Path, blake3: &str) -> Result<Option<Arc<Vec<u8>>>> {
+        let file = Bytes::OnDisk(path.to_path_buf(), blake3.to_string());
+        self.file(file).await
+    }
+
+    async fn file(&self, file: Bytes) -> Result<Option<Arc<Vec<u8>>>> {
         let (answer, answered) = oneshot::channel();
-        let asked = (blake3.to_string(), answer);
-        self.asked().files.push(asked);
-        answered.await.context("the batch ended before it answered")
+        self.asked().files.push((file, answer));
+        let read = answered.await;
+        let read = read.context("the batch ended before it answered")?;
+        read.map_err(anyhow::Error::msg)
     }
 
     fn ask_blob(&self, blake3: &str) -> oneshot::Receiver<Option<Described>> {
@@ -210,7 +237,7 @@ impl Reader {
         match serde_json::from_str(text) {
             Ok(value) => Some(value),
             Err(_) => {
-                self.report_unread(row.table, &row.key, text);
+                self.report_unread(row.table, row.key(), text);
                 None
             }
         }
@@ -221,7 +248,7 @@ impl Reader {
     /// else it is made from, each of them reads for itself, so that it is
     /// recorded; what `make` reports is reported by them all.
     pub fn once<T: Send + Sync + 'static>(&self, row: &Row, make: impl FnOnce() -> T) -> Arc<T> {
-        let which = (TypeId::of::<T>(), row.table.name, row.key.clone());
+        let which = (TypeId::of::<T>(), row.table.name, row.key().to_string());
         let making = self
             .made
             .lock()
@@ -338,7 +365,7 @@ pub struct Known {
 impl Known {
     /// These rows and no others: for a test of what is made of them.
     pub fn holding(rows: impl IntoIterator<Item = Row>) -> Self {
-        let of = |row: Row| ((row.table.name, row.key.clone()), Some(row));
+        let of = |row: Row| ((row.table.name, row.key().to_string()), Some(row));
         Known {
             rows: rows.into_iter().map(of).collect(),
             ..Known::default()
@@ -403,7 +430,7 @@ impl Known {
 
 /// A file a unit waits for.
 struct Wanted {
-    hash: String,
+    file: Bytes,
     size: usize,
     answer: FileAnswer,
 }
@@ -724,10 +751,14 @@ impl<'a> Answers<'a> {
         Ok(())
     }
 
-    /// How long each file is; whoever asked for one that is not held is
-    /// told so.
-    async fn sizes_of(&mut self, asked: Vec<(String, FileAnswer)>) -> Result<Vec<Wanted>> {
-        let hashes: BTreeSet<&str> = asked.iter().map(|(hash, _)| hash.as_str()).collect();
+    /// How long each file is; whoever asked for one that is not held, or
+    /// that is not to be read, is told so.
+    async fn sizes_of(&mut self, asked: Vec<(Bytes, FileAnswer)>) -> Result<Vec<Wanted>> {
+        let in_store = asked.iter().filter_map(|(file, _)| match file {
+            Bytes::InStore(hash) => Some(hash.as_str()),
+            Bytes::OnDisk(..) => None,
+        });
+        let hashes: BTreeSet<&str> = in_store.collect();
         let held = match self.blobs {
             Some(blobs) if !hashes.is_empty() => {
                 self.statements += 1;
@@ -736,14 +767,18 @@ impl<'a> Answers<'a> {
             _ => HashMap::new(),
         };
         let mut wanted = Vec::new();
-        for (hash, answer) in asked {
-            match held.get(&hash) {
-                Some(blob) => wanted.push(Wanted {
-                    size: blob.byte_len as usize,
-                    hash,
-                    answer,
-                }),
-                None => drop(answer.send(None)),
+        for (file, answer) in asked {
+            let size = match &file {
+                Bytes::InStore(hash) => Ok(held.get(hash).map(|blob| blob.byte_len as usize)),
+                Bytes::OnDisk(path, _) => match std::fs::metadata(path) {
+                    Ok(of) => Ok(Some(of.len() as usize)),
+                    Err(e) => Err(format!("read {}: {e}", path.display())),
+                },
+            };
+            match size {
+                Ok(Some(size)) => wanted.push(Wanted { file, size, answer }),
+                Ok(None) => drop(answer.send(Ok(None))),
+                Err(why) => drop(answer.send(Err(why))),
             }
         }
         Ok(wanted)
@@ -752,28 +787,44 @@ impl<'a> Answers<'a> {
     /// Hand out as many of `wanted` as may be held at once, and give back
     /// the rest.
     async fn answer_files(&mut self, mut wanted: Vec<Wanted>) -> Result<Vec<Wanted>> {
-        let Some(blobs) = self.blobs.filter(|_| !wanted.is_empty()) else {
+        if wanted.is_empty() {
             return Ok(wanted);
-        };
-        let (mut now, mut size): (BTreeSet<&str>, usize) = (BTreeSet::new(), 0);
+        }
+        let (mut now, mut size): (BTreeSet<&Bytes>, usize) = (BTreeSet::new(), 0);
         for w in &wanted {
-            if now.contains(w.hash.as_str()) {
+            if now.contains(&w.file) {
                 continue;
             }
             if !now.is_empty() && size + w.size > self.files_at_once {
                 break;
             }
             size += w.size;
-            now.insert(&w.hash);
+            now.insert(&w.file);
         }
-        self.statements += 1;
-        let files = blobs.bytes_of(&Vec::from_iter(now)).await?;
-        let files: HashMap<String, Arc<Vec<u8>>> =
-            files.into_iter().map(|(h, b)| (h, Arc::new(b))).collect();
-        let answered = |w: &mut Wanted| files.contains_key(&w.hash);
-        let later = wanted.extract_if(.., |w| !answered(w)).collect();
+        self.bytes += size;
+        let mut files: HashMap<Bytes, FileRead> = HashMap::new();
+        let mut in_store: Vec<&str> = Vec::new();
+        let mut on_disk: Vec<(&PathBuf, &str)> = Vec::new();
+        for file in now {
+            match file {
+                Bytes::InStore(hash) => in_store.push(hash),
+                Bytes::OnDisk(path, hash) => on_disk.push((path, hash)),
+            }
+        }
+        if let Some(blobs) = self.blobs.filter(|_| !in_store.is_empty()) {
+            self.statements += 1;
+            let held = blobs.bytes_of(&in_store).await?;
+            let held = held.into_iter();
+            files.extend(held.map(|(h, b)| (Bytes::InStore(h), Ok(Some(Arc::new(b))))));
+        }
+        files.par_extend(on_disk.into_par_iter().map(|(path, hash)| {
+            let file = Bytes::OnDisk(path.clone(), hash.to_string());
+            (file, read_if_it_is(path, hash))
+        }));
+        let later = wanted.extract_if(.., |w| !files.contains_key(&w.file));
+        let later = later.collect();
         for w in wanted {
-            let _ = w.answer.send(files.get(&w.hash).cloned());
+            let _ = w.answer.send(files[&w.file].clone());
         }
         Ok(later)
     }
@@ -813,6 +864,12 @@ impl<'a> Answers<'a> {
         self.indexes.insert((table.name, column), clause.clone());
         Ok(clause)
     }
+}
+
+/// What the file at `path` holds, if that is what `blake3` is the hash of.
+fn read_if_it_is(path: &Path, blake3: &str) -> FileRead {
+    let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    Ok((blake3_hex(&bytes) == blake3).then(|| Arc::new(bytes)))
 }
 
 /// The `INDEXED BY` for a read of `table` by `column`, empty where that
@@ -886,18 +943,34 @@ pub(crate) fn row_columns(table: &Table, prefix: &str, lacks: &Lacks) -> String 
 }
 
 /// The [`Row`] whose [`row_columns`] start at column `at`.
-pub(crate) fn row_at(
-    table: &'static Table,
-    r: &sqlx::sqlite::SqliteRow,
-    at: usize,
-) -> Result<Option<Row>> {
+pub(crate) fn row_at(table: &'static Table, r: &SqliteRow, at: usize) -> Result<Option<Row>> {
     let Some(key) = r.try_get::<Option<String>, _>(at)? else {
         return Ok(None);
     };
     let values = (1..=table.columns.len())
-        .map(|i| Ok(r.try_get::<Option<String>, _>(at + i)?.map(Arc::from)))
+        .map(|i| {
+            let value: Option<String> = r.try_get(at + i)?;
+            Ok(value.map(String::into_boxed_str))
+        })
         .collect::<Result<_>>()?;
-    Ok(Some(Row { table, key, values }))
+    Ok(Some(Row::new(table, key, values)))
+}
+
+/// Hand over each [`Row`] of `found` as it is read: a device's readings
+/// are hundreds of thousands, and sqlx's own form of a row is larger than
+/// this one.
+pub(crate) async fn each_row(
+    table: &'static Table,
+    mut found: BoxStream<'_, Result<SqliteRow, sqlx::Error>>,
+    mut take: impl FnMut(Row),
+) -> Result<()> {
+    let context = || format!("read rows of {}", table.name);
+    while let Some(r) = found.try_next().await.with_context(context)? {
+        if let Some(row) = row_at(table, &r, 0)? {
+            take(row);
+        }
+    }
+    Ok(())
 }
 
 /// What was asked for, each once, in the order the units are in, which is
@@ -911,7 +984,10 @@ fn each_once(questions: &[Question]) -> Result<String> {
 
 /// The columns `table` is stored in the order of, where its key names one
 /// row and no more.
-async fn order_of_units(conn: &mut SqliteConnection, table: &Table) -> Result<Option<String>> {
+pub(crate) async fn order_of_units(
+    conn: &mut SqliteConnection,
+    table: &Table,
+) -> Result<Option<String>> {
     let names_one: bool = sql!(
         "etl.organize.check_key_is_unique",
         "SELECT (SELECT group_concat(name) FROM pragma_table_info(?1) WHERE pk > 0) = ?2 \
@@ -955,15 +1031,33 @@ async fn run_of(
     );
     let first = units.first();
     let found = sql.query().bind(first).bind(units.len() as i64);
-    let found = found
-        .fetch_all(conn)
-        .await
-        .with_context(|| format!("read a run of {}", table.name))?;
     let asked: HashSet<&str> = units.iter().map(String::as_str).collect();
-    let rows = found.iter().filter_map(|r| row_at(table, r, 0).transpose());
-    let rows = rows.filter(|r| r.as_ref().map_or(true, |r| asked.contains(r.key.as_str())));
-    rows.map(|r| r.map(|r| (r.key.clone(), Arc::new(vec![r]))))
-        .collect()
+    let mut out = HashMap::new();
+    each_row(table, found.fetch(conn), |row| {
+        if asked.contains(row.key()) {
+            out.insert(row.key().to_string(), Arc::new(vec![row]));
+        }
+    })
+    .await?;
+    Ok(out)
+}
+
+/// Every row of `table` in the raw store `raw`, by what its `column` holds:
+/// for whoever reads one whole, outside a run.
+pub async fn rows_by(
+    raw: &SqlitePool,
+    table: &'static Table,
+    column: &str,
+) -> Result<HashMap<String, Vec<Row>>> {
+    let conn = &mut *raw.acquire().await?;
+    let read = row_columns(table, "", &Lacks::default());
+    let all = rows(conn, table, WHOLE, &read, "", "").await?;
+    let mut out: HashMap<String, Vec<Row>> = HashMap::new();
+    for row in all.into_values().flat_map(Arc::unwrap_or_clone) {
+        let by = row.by(column).unwrap_or_default().to_string();
+        out.entry(by).or_default().push(row);
+    }
+    Ok(out)
 }
 
 /// The rows of `table` whose `column` is one of `asked`, a JSON array, by
@@ -996,24 +1090,20 @@ async fn rows(
     if column != WHOLE {
         query = query.bind(asked);
     }
-    let found = query
-        .fetch_all(conn)
-        .await
-        .with_context(|| format!("read {} by {column}", table.name))?;
     let mut out: HashMap<String, Vec<Row>> = HashMap::new();
-    for r in &found {
-        let Some(row) = row_at(table, r, 0)? else {
-            continue;
-        };
+    each_row(table, query.fetch(conn), |row| {
         let by = match column {
-            WHOLE => String::new(),
-            c => row.by(c).unwrap_or_default().to_string(),
+            WHOLE => "",
+            c => row.by(c).unwrap_or_default(),
         };
-        out.entry(by).or_default().push(row);
-    }
+        match out.get_mut(by) {
+            Some(rows) => rows.push(row),
+            None => drop(out.insert(by.to_string(), vec![row])),
+        }
+    })
+    .await?;
     let sorted = out.into_iter().map(|(by, mut rows)| {
-        // By what they hold too, where the key names several.
-        rows.sort_by(|a, b| (&a.key, &a.values).cmp(&(&b.key, &b.values)));
+        rows.sort_by(|a, b| a.held.cmp(&b.held));
         (by, Arc::new(rows))
     });
     Ok(sorted.collect())

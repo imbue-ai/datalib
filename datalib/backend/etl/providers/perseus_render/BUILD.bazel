@@ -9,9 +9,6 @@ rust_library(
     crate_name = "datalib_etl_perseus_render",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
-    proc_macro_deps = [
-        "@datalib_crates//:async-trait",
-    ],
     deps = [
         "//datalib/backend/etl/providers/perseus:datalib_etl_perseus",
         "//datalib/backend/etl/providers/perseus_config:datalib_etl_perseus_config",

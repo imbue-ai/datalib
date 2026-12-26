@@ -183,8 +183,6 @@ pub(crate) mod tests {
         RenderedDocument {
             document_uuid: "md-1".into(),
             source_id: "src".into(),
-            render_unit_key: None,
-            render_version: 1,
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),
@@ -302,8 +300,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// A diff group's documents are written straight to the store, never
-    /// through `emit_doc`, and kept their controls.
+    /// A diff group's documents once reached the store another way, and kept
+    /// their controls.
     #[test]
     fn a_document_written_straight_to_the_store_is_cleaned_too() {
         let r = row().author(format!("Pic{RLO}ard")).build().unwrap();

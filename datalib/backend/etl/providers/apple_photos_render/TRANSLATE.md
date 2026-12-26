@@ -1,25 +1,34 @@
-# Apple Photos render
+# Apple Photos: what becomes what
 
-Each asset in the mirrored `Photos.sqlite`
-([`../apple_photos/INGEST.md`](../apple_photos/INGEST.md)) becomes a
-`NormalizedPhoto`, which
-[`photo-common`](../../photo-common/README.md) makes into one node, as it
-does for Lightroom. An asset in Recently Deleted (`ZTRASHEDSTATE = 1`)
-is left out and its document removed, and the run's summary counts the
-ones it looked at.
+One document per photo or video of the mirrored `Photos.sqlite`
+([`../apple_photos/INGEST.md`](../apple_photos/INGEST.md)), made from its
+facts as [`photo-common`](../../photo-common/README.md) makes every
+photo. One in Recently Deleted (`ZTRASHEDSTATE = 1`) is not made.
 
-Each photo is a render unit of its own, keyed by its `ZUUID`, read 500
-at a time, so a sync that changed one photo renders that one
-([photo-common §"A pass"](../../photo-common/README.md#a-pass)). A row
-only that photo has (its attributes, caption, EXIF, faces, or its row in
-a join table) is mapped back to it through the column that names it; a
-keyword, album or person it names is one of its declared inputs, so
-renaming one renders the photos filed under it. The albums, keywords and
-people are read whole, as one more unit that lays out the tree.
+## Incrementality
+
+[`organize.rs`](src/organize.rs) is five functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `photo` | row of `ZASSET` | the photo |
+| `album` | row of `ZGENERICALBUM` | the album or folder |
+| `keyword` | row of `ZKEYWORD` | the keyword |
+| `person` | row of `ZPERSON` | the person |
+| `library` | library | the library and its three sections |
+
+A photo looks up the rows that are its own by its `Z_PK`, and each album,
+folder, keyword and person it names; a new name for one of those makes it
+again.
+
+## The tree
+
+A photo sits in the library. It is filed under each album it is in (an
+album is in its folders, and those in the Albums section), each of its
+keywords (Keywords) and each person in it (People).
 
 ## Where a photo's facts are
-
-As `src/read.rs` reads them:
 
 | what | where |
 | --- | --- |
@@ -37,7 +46,7 @@ As `src/read.rs` reads them:
 
 The join tables are found by their columns, since their digits change
 between macOS versions; two tables that both fit one join are refused.
-Of `ZGENERICALBUM` only the albums Photos lists are read: `ZKIND` 2 (an
+Of `ZGENERICALBUM` only the albums Photos lists are made: `ZKIND` 2 (an
 album), 1505 (shared), 1507 (smart), 4000 (a folder) and 3999 (the
 untitled folder at the top). An import (1506) and Photos' own system
 albums are not albums a person made, and file nothing.
@@ -47,13 +56,6 @@ Photos. What Photos records for one that was is not known here.
 
 Not read: place names (`ZADDITIONALASSETATTRIBUTES.ZREVERSELOCATIONDATA`,
 a binary plist).
-
-## Where a photo sits
-
-A photo sits in the library, and is filed under each album (inside its
-folders, under the Albums section), each keyword (under Keywords) and
-each person in it (under People), as `src/tree.rs` lays them out. An
-empty album or folder is a node too.
 
 ## The library's path
 

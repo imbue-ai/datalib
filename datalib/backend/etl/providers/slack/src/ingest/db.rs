@@ -1538,8 +1538,7 @@ pub struct MessageInput {
     pub payload: Value,
 }
 
-/// One row's worth of loaded message data — payload plus the columns
-/// the render path needs at hand.
+/// A stored message.
 #[derive(Debug, Clone)]
 pub struct LoadedMessage {
     pub id: String,
@@ -1552,9 +1551,7 @@ pub struct LoadedMessage {
     pub payload: Value,
 }
 
-/// Bag returned to the synchronous render path. No `BlobReader`
-/// here — render attaches per-thread [`BlobBundle`]s separately via
-/// `parse_doltlite_async`.
+/// All a store holds, for a test to look through.
 #[derive(Clone, Default)]
 pub struct LoadedRaw {
     pub workspace: Option<Value>,

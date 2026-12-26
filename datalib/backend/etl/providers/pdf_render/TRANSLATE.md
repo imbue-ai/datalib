@@ -2,9 +2,24 @@
 
 The raw store names each PDF, says where it is and how much of it can be
 read ([`../pdf/INGEST.md`](../pdf/INGEST.md)); the bytes stay in the
-person's folder. Render reads each file again, converts it with
-`pdf-inspector` (`src/render/convert.rs`), and converts only bytes that
-hash to the document.
+person's folder.
+
+## Functions
+
+[`organize.rs`](src/organize.rs) is three functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | reads besides | makes |
+|---|---|---|---|
+| `path` | row of `pdf_paths` | | a row of `organize_in_folders` for each folder above it |
+| `folder` | folder there | | its node |
+| `document` | row of `pdf_documents` | the paths that hold its bytes, the scan's root, the file | the document and its pages |
+
+`document` reads the file again, and converts it with `pdf-inspector`
+(`src/convert.rs`) only when what it holds still hashes to the document.
+A file that cannot be read or converted is a problem on the document,
+whose page stays as it was; it is tried again when one of its rows
+changes, or a new version makes every document again.
 
 ## Nodes
 
@@ -12,11 +27,8 @@ A `PDF Document`'s own body is its title, and it holds one `PDF Page`
 for each page the conversion returns. It sits in
 the folder of its first path (the least, as text) and is filed under the
 folder of each other path that holds its bytes; one at the root sits at
-the top. The folders are those a PDF is in, at any depth, worked out from
-`pdf_paths`, each emitted once (`src/render/datalib_nodes.rs`,
-`folder_nodes`) under a `folders` render unit that reads `pdf_paths`
-whole. A folder is keyed by its path, so a rename on disk is a new
-folder.
+the top. The folders are those a PDF is in, at any depth. A folder is
+keyed by its path, so a rename on disk is a new folder.
 
 A list of authors collapses to `First Author et al.` in the node's
 `author`; the whole list is in the page's front matter. The column is
@@ -67,4 +79,4 @@ WHERE has_encoding_issues = 0 AND page_count > ocr_page_count
 - **Dense forms convert poorly.** A tax form has no prose reading order
   to recover; the output is a scramble of field labels.
 
-`RENDER_VERSION` is in `src/render/convert.rs`.
+`RENDER_VERSION` is in `src/convert.rs`.

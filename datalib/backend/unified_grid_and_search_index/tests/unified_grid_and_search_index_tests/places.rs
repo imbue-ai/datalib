@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::grid_index::{
-    build_grid_index_for, close_index, RenderedDocument, RenderedNode,
-};
+use datalib_etl_render::grid_index::{build_grid_index_for, close_index, RenderedDocument};
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_schema::data_nodes::TREE_INDEXES;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -123,8 +121,6 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         heading: None,
         document_uuid: t.to_string(),
         source_id: SOURCE.to_string(),
-        render_unit_key: None,
-        render_version: 1,
         rows: vec![own],
         sections: Vec::new(),
         front: Default::default(),
@@ -202,17 +198,17 @@ pub(crate) async fn sync(
 ) {
     let rendered = datalib_etl::layout::render_markdown_root(root, SOURCE);
     let gone: Vec<String> = gone.into_iter().map(String::from).collect();
-    let nodes: Vec<datalib_etl_render::processor::Emitted> = nodes
+    let nodes: Vec<_> = nodes
         .into_iter()
         .map(|n| {
-            RenderedNode::new(n, Provider::Slack, "Slack", "workspaces and channels", 1).into()
+            datalib_etl_render::node_parts::NodeParts::place(&n, Provider::Slack, "Slack").unwrap()
         })
         .collect();
     tokio::task::spawn_blocking(move || {
         let store =
             IndexedMarkdownStore::open(&rendered, datalib_schema::providers::Provider::Test)
                 .expect("open the render store");
-        store.put_nodes(nodes).expect("emit the containers");
+        store.put_places(nodes).expect("emit the containers");
         for d in &docs {
             store.put_document(d).expect("render a document");
         }

@@ -1,9 +1,9 @@
-//! Content-addressable blob store + per-render-unit attachment bundle.
+//! Content-addressable blob store, and the bundle of one item's attachments.
 //!
 //! Bytes live once in `cas_objects`, keyed by blake3; each provider declares
-//! its own `(owner_id, name, blake3)` edge table. Download fills a bundle,
-//! parse loads every document's bundle in one pass, and render consumes an
-//! already-loaded bag of bytes. See the crate README.
+//! its own `(owner_id, name, blake3)` edge table. A bundle says of each
+//! attachment its hash and where its bytes are, not the bytes. See the crate
+//! README.
 //!
 //! One payload can reach a bundle under two refs with different metadata, so
 //! the name a page shows for it is chosen by the content hash rather than
@@ -608,8 +608,6 @@ fn name_rank(name: &str) -> (bool, std::cmp::Reverse<&str>) {
     (name.contains('.'), std::cmp::Reverse(name))
 }
 
-// BlobBundle — per-doc unit of attachment data, read + write
-
 /// Where a page finds a [`Blob`]'s bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Held {
@@ -648,8 +646,7 @@ impl Blob {
     }
 }
 
-/// Per-doc bundle of attachment data. Travels through the whole
-/// pipeline:
+/// The attachments of one item, a message or a page, by their refs.
 #[derive(Debug, Clone, Default)]
 pub struct BlobBundle {
     by_ref: HashMap<String, Blob>,

@@ -1,8 +1,8 @@
 # `edges` — directed links between source and destination anchors
 
 `edges` stores directed links between documents, or between spans
-inside documents. A renderer returns a document's outgoing edges on
-`RenderedDocument::edges`, and they are kept beside its nodes, in the
+inside documents. A renderer returns a node's outgoing edges with the
+node (`NodeParts::edges`), and they are kept beside its nodes, in the
 source's render store and in the grid index
 ([`datalib_nodes.md`](datalib_nodes.md)). The row is the `EdgeRow` struct
 in `datalib/backend/schema/src/edges.rs`.
@@ -17,9 +17,8 @@ baked into the body as `data-section-uuid`). The primary key,
 `edge_uuid`, is `datalib_id::edge_id` over that tuple less `kind`, so
 re-rendering is idempotent. Its leading bits are its source end's
 stamp (the anchor's, else the document's), so an edge is stored beside
-the row it leaves from. A document owns the edges whose
-`src_document_uuid` is its own: each time the document is stored, its
-old set is replaced.
+the row it leaves from. An edge belongs to the node it
+leaves from: each time the node is stored, its old edges are replaced.
 
 `kind` says what the edge means, an `EdgeKind` stored as its number:
 `Link` (0), a link the page draws, or `ReplyTo` (1), an
@@ -35,17 +34,16 @@ quote-reply, an email's `In-Reply-To`. Both anchors are messages.
 
 **forge-render-common** (GitHub, GitLab) writes a `ReplyTo` edge from
 each comment that answers another on the same pull request or merge
-request (`tree::reply_edges`). Both anchors are comments.
+request (`reply` in `forge-render-common/src/organize.rs`). Both anchors are comments.
 
 **calendar-common** links a recurring series to each changed
 occurrence, and the occurrence back to its series (`Link`, labelled
 with the occurrence's or series' title).
 
-**Perseus** (`datalib/backend/etl/providers/perseus_render/`,
-`chapter_edges`) writes `Link` edges for an edition named in an
-`alignment_pairs` entry. Per chapter document it emits:
+**Perseus** (`datalib/backend/etl/providers/perseus_render/`) writes `Link`
+edges for an edition named in an `alignment_pairs` entry:
 
-- one doc-level edge to the same chapter in each counterpart edition.
+- one from a chapter to the same chapter in each counterpart edition.
   Its `label` is the counterpart edition's short id.
 - one `bilingual-alignment` edge per aligned sentence pair, from the
   sentence span on this side to the sentence span on the other.

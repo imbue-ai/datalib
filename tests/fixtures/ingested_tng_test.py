@@ -441,6 +441,7 @@ FUNCTIONS_MAKING_NOTHING = {
     ("beeper", "absent"): "every reaction's message is mirrored",
     ("claude_code", "lost_session"): "every session's own row is held",
     ("codex", "lost_thread"): "every thread's own row is held",
+    ("contacts", "category"): "no card of the fixture is in a category",
     ("email", "filter"): "it only reports a label filter that names no mailbox",
     ("facebook", "unshown"): "it only reports what no page shows",
     ("linkedin", "not_shown"): "it only reports what no page shows",
@@ -664,7 +665,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         result = subprocess.run(
             [str(Path(self.cwd) / self.doltlite_bin), str(db), sql],
             check=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
             text=True,
         )
         return [ln.strip() for ln in result.stdout.splitlines() if ln.strip()]
@@ -1083,8 +1084,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         return sorted(out)
 
     def _organized_nodes_without_a_row(self) -> list[str]:
-        """Each node of a source that is a list of `organize` functions that
-        cannot be taken back to the row it is of by what its store says
+        """Each node that cannot be taken back to the row it is of by what its store says
         alone: which table and column name its unit, and which raw store and
         commit that table is in. As `source|function|uuid`, the function
         empty where no unit owns the node, which is so only of a problem."""
@@ -1094,9 +1094,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
             self.workspace.glob("*/render_markdown/indexed_markdown.doltlite_db")
         ):
             source = store.parent.parent.name
-            if source in DIFF_GROUPS or not self._query(
-                store, "SELECT name FROM sqlite_master WHERE name = 'organize_nodes';"
-            ):
+            if source in DIFF_GROUPS:
                 continue
             (raw, commit) = self._scalar(
                 store, "SELECT raw_store, raw_commit FROM organize_raw_cursor;"
@@ -1150,12 +1148,11 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertNotEqual(followed, set(), "no source is a list of functions")
         return out
 
-    def _render_units_never_emitting(self) -> list[str]:
-        """What makes no document and no node in any source of its type, as
-        `type|unit`: a render unit that recorded what it read, or, of a
-        source on `etl/organize`, a function that writes no table for a
-        later one. A diff group's unit for a document that did not change
-        emits nothing by design, so the diff groups are left out."""
+    def _functions_making_nothing(self) -> list[str]:
+        """The functions that made no node in any source of their type, as
+        `type|function`, but for those that write a table for a later one.
+        A diff group makes nothing of what did not change, so those are
+        left out."""
         config = tomllib.loads((self.workspace / "dag.toml").read_text())
         types = {g["id"]: g["type"] for g in config["groups"] if "type" in g}
         emitted: dict[tuple[str, str], bool] = {}
@@ -1165,29 +1162,15 @@ class IngestedTngPipelineTest(unittest.TestCase):
             source = store.parent.parent.name
             if source in DIFF_GROUPS:
                 continue
-            organized = self._query(
-                store,
-                "SELECT name FROM sqlite_master WHERE name = 'organize_functions';",
-            )
-            units, made = (
-                (
-                    "SELECT DISTINCT function AS k FROM organize_functions WHERE writes IS NULL",
-                    "organize_nodes n WHERE n.function = k",
-                )
-                if organized
-                else (
-                    "SELECT DISTINCT render_unit_key AS k FROM render_inputs",
-                    "node_renders n WHERE n.render_unit_key = k",
-                )
-            )
             for line in self._query(
                 store,
-                f"SELECT k || '|' || EXISTS (SELECT 1 FROM {made}) FROM ({units});",
+                "SELECT DISTINCT function || '|' || EXISTS (SELECT 1 FROM organize_nodes n "
+                "WHERE n.function = f.function) FROM organize_functions f WHERE writes IS NULL;",
             ):
                 unit, did = line.rsplit("|", 1)
                 key = (types[source], unit)
                 emitted[key] = emitted.get(key, False) or did == "1"
-        self.assertNotEqual(emitted, {}, "the render stores recorded no render unit")
+        self.assertNotEqual(emitted, {}, "the render stores list no function")
         return sorted(f"{t}|{u}" for (t, u), did in emitted.items() if not did)
 
     def _whatsapp_attachments(self) -> tuple[list[str], list[str]]:
@@ -2351,15 +2334,13 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertNotEqual(stores, {}, "every rendering source must write a store")
         for source, rows in stores.items():
             self.assertGreater(rows, 0, f"{source}'s render store holds no rows")
-        # A render unit that reads a whole table to make containers (a
-        # ChatGPT project, a Notion database, a calendar account's card)
-        # emits nothing when the corpus has no rows of that shape, and
-        # then its code runs on every build and is checked by none. Each
-        # unit emits something in some source of its type.
+        # A function whose rows the corpus has none of (a ChatGPT project, a
+        # Notion database) is checked by nothing. Each makes a node in some
+        # source of its type.
         self.assertEqual(
-            self._render_units_never_emitting(),
+            self._functions_making_nothing(),
             sorted(f"{t}|{f}" for t, f in FUNCTIONS_MAKING_NOTHING),
-            "render units that emitted nothing in any source of their type",
+            "functions that made nothing in any source of their type",
         )
         self.assertEqual(
             self._organized_nodes_without_a_row(),
@@ -2714,7 +2695,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # render stores did not move, and a document re-rendered to the
         # same bytes does not move them — which is how pdf re-converted
         # every document on every run for months while this passed: a
-        # scan stamp on a row the documents declared as an input.
+        # scan stamp on a row the documents read.
         self.assertEqual(
             self._documents_rendered_in_newest_run(),
             {},
@@ -2809,7 +2790,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         #
         # Everything above proves the pipeline ADDS and KEEPS. This proves
         # it can SUBTRACT, which is a separate mechanism and was missing
-        # entirely: render only ever had `emit_doc`, so a raw row that went
+        # entirely: render could only add, so a raw row that went
         # away left its markdown on disk and its rows in the grid forever.
         #
         # The deletion is made in the raw store rather than in the fixture
@@ -2847,8 +2828,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
 
         # Delete it the way an upstream loss reaches us: the row goes, and
-        # the store commits, so the render step's `dolt_diff` names the
-        # render unit as changed and finds nothing behind it.
+        # the store commits, so the render step's `dolt_diff` names
+        # the row, and what it alone named is taken away.
         self._query(
             self._claude_entities_db,
             f"DELETE FROM conversations WHERE id = '{victim}'; "
@@ -2909,20 +2890,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "run 5 removed one conversation, not a provider",
         )
 
-        # --- Run 6: the same, for a whole-store renderer.
-        #
-        # A separate mechanism, so it needs its own coverage. Claude's
-        # renderer is narrowed by a `dolt_diff` scan and names the vanished
-        # ids it found; github's walks its whole raw store every run and
-        # instead declares the complete set it saw, letting the driver
-        # sweep the difference. The two cannot share a test: what proves
-        # one says nothing about the other.
-        #
-        # The sweep is the more dangerous of the two — it deletes on the
-        # *absence* of a name rather than the presence of one — so what
-        # matters most here is the second assertion, that the untouched PRs
-        # survived. A renderer that reported only what it re-rendered
-        # would pass the first and wipe the source on the second.
+        # --- Run 6: the same, for a source whose documents are made from
+        # rows of several tables: the pull request goes and its comments stay
+        # behind, naming a pull request that is not there.
         victim_pr = self._scalar(
             self._github_entities_db,
             "SELECT id FROM pull_requests ORDER BY id LIMIT 1;",
@@ -2936,8 +2906,8 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertGreater(
             len(github_docs_before),
             1,
-            "the fixture needs more than one github document, or 'the sweep "
-            "kept the others' is not a claim this can check",
+            "the fixture needs more than one github document, or 'the others "
+            "stayed' is not a claim this can check",
         )
 
         self._query(
@@ -2962,13 +2932,9 @@ class IngestedTngPipelineTest(unittest.TestCase):
         self.assertEqual(
             len(github_docs_after),
             len(github_docs_before) - 1,
-            "the deleted PR's document must be swept out of the index, and "
+            "the deleted PR's document must leave the index, and "
             "exactly one document with it",
         )
-        # The sweep deletes on the ABSENCE of a name, so a renderer that
-        # under-reports what it saw takes the whole source with it. This is
-        # the assertion that catches that, and it matters more than the one
-        # above.
         self.assertTrue(
             github_docs_after < github_docs_before,
             "the survivors must be the same documents, not re-minted ones",

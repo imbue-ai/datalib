@@ -1,6 +1,6 @@
 //! The download processor and its run context: the one shape every
 //! source's download step takes. The render side's counterpart is
-//! `datalib_etl_render::processor`.
+//! `datalib_etl_organize::Source`.
 
 use std::collections::HashSet;
 
@@ -60,8 +60,8 @@ pub struct PlanContext {
 pub struct RunCtx<'a> {
     /// The source's group id.
     pub name: &'a str,
-    /// Workspace root — the parent of the `render_markdown/` tree render
-    /// processors write into.
+    /// Workspace root — the parent of the `render_markdown/` tree the
+    /// render step writes.
     pub root: &'a Path,
     /// Run timestamp, threaded through for deterministic stamping.
     pub now: &'a str,

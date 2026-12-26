@@ -2,7 +2,7 @@
 //! People API, a CardDAV server, or a tree of `.vcf` files, chosen by
 //! which method table the config sets. [`plan_ingest`] makes that choice,
 //! so `datalib_step`'s dispatch reads nothing of the config itself. The
-//! render processor is in `datalib_etl_contacts_render`.
+//! render is `datalib_etl_contacts_render`.
 
 use std::path::PathBuf;
 
@@ -110,7 +110,7 @@ impl DataProcessor for ContactsIngest {
 
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let db = ingest::RawDb::open(&ingest::db_path_for(&self.raw_path)).await?;
-        let (pool, cas_pool) = (db.pool().clone(), db.cas().map(|c| c.pool().clone()));
+        let (pool, cas_pool) = (db.pool().clone(), Some(db.cas().pool().clone()));
         ctx.run_store(pool, cas_pool, |sealer| async {
             Ok(match &self.mode {
                 DownloadMode::Google {

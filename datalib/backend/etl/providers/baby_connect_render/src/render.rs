@@ -1,24 +1,23 @@
-//! One document per child: the days in order, every entry logged for the
-//! child under its day, with who logged it and the note typed with it. A
-//! node for the child and for each entry. Months are a grouping a
-//! search chooses, not a document.
+//! A child, the days that have an entry of theirs, and the entries, each a
+//! node made alone: a child is one document, with every entry logged for
+//! them under its day, who logged it and the note typed with it.
 //! TRANSLATE.md says what becomes what.
 
-use std::collections::BTreeMap;
-
+use anyhow::Result;
+use datalib_etl_organize::NodeParts;
 use datalib_etl_render::blocks::{
     em, joined, name, para, strong, text as plain, typed, Block, Inline,
 };
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::indexed_markdown::DocumentSum;
+use datalib_etl_render::node_parts::DocumentFacts;
+use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::parts;
 use datalib_etl_render::section::{msg_class, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
-use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeBuilder};
 use datalib_schema::problems::{Problem, ProblemRow, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use datalib_time::{IsoOffsetTimestamp, NamedZone};
@@ -28,13 +27,22 @@ use serde_json::Value;
 
 use crate::categories;
 use crate::ids;
-use crate::store::{id_of, str_of, Store};
-
-/// Bump when what this crate writes for a document changes, so that the
-/// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 4;
+use crate::kinds::{of_category, CHILD};
 
 const SOURCE_LABEL: &str = "Baby Connect";
+
+fn str_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// An id Baby Connect sends as a number, or as a string.
+pub fn id_of(v: &Value, k: &str) -> Option<String> {
+    match v.get(k)? {
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        _ => None,
+    }
+}
 
 /// When an entry was logged for: its day (`Pdt`) and its clock time
 /// (`Utm`, `HHMM`), a reading with no zone.
@@ -76,275 +84,193 @@ fn entry_time(entry: &Value, zone: Option<&NamedZone>) -> Option<String> {
 }
 
 /// Whoever logged an entry, as the day's answers named them.
-struct Person {
+pub struct Person {
     name: String,
     handle: Option<Handle>,
 }
 
-fn person(store: &Store, inputs: &Inputs, by: Option<String>) -> Option<Person> {
-    let by = by?;
-    inputs.read("users", &by);
-    let Some(u) = store.users.get(&by) else {
-        return Some(Person {
-            name: format!("Baby Connect user {by}"),
-            handle: None,
-        });
-    };
-    let handle = str_of(u, "Email").and_then(Handle::email);
-    let name = str_of(u, "Name")
-        .map(String::from)
-        .or_else(|| handle.as_ref().map(|h| h.value().to_string()))
-        .unwrap_or_else(|| format!("Baby Connect user {by}"));
-    Some(Person { name, handle })
+impl Person {
+    /// The one with this id, whose row, where there is one, is `user`.
+    pub fn of(id: &str, user: Option<&Value>) -> Self {
+        let handle = user.and_then(|u| str_of(u, "Email"));
+        let handle = handle.and_then(Handle::email);
+        let named = user.and_then(|u| str_of(u, "Name")).map(String::from);
+        let named = named.or_else(|| handle.as_ref().map(|h| h.value().to_string()));
+        Person {
+            name: named.unwrap_or_else(|| format!("Baby Connect user {id}")),
+            handle,
+        }
+    }
 }
 
-/// One child's document: what the store holds of them. `inputs` gets
-/// every raw row it read.
-pub fn build(
-    source_id: &str,
-    store: &Store,
-    kid: &str,
-    zone: Option<&NamedZone>,
-    inputs: &Inputs,
-) -> RenderedDocument {
-    inputs.read("kids", kid);
-    let kid_row = store.kids.get(kid);
-    let kid_name = kid_row
-        .and_then(|k| str_of(k, "Name"))
-        .map(String::from)
-        .unwrap_or_else(|| format!("Child {kid}"));
-    let id = ids::kid(source_id, kid);
-    let title = kid_name.clone();
-    let front = front(&id, &title, kid);
+/// The entries of one account, and the zone their clocks are in.
+pub struct Account {
+    pub source_id: String,
+    pub zone: Option<NamedZone>,
+}
 
-    let mut entries: Vec<(&String, &Value)> = store
-        .entries
-        .iter()
-        .filter(|(_, e)| id_of(e, "Kid").as_deref() == Some(kid))
-        .collect();
-    entries.sort_by_key(|(id, e)| (wall_clock(e), id.to_string()));
-
-    // The child is both the place and what is read together, as a chat is.
-    let kid_node = DataNodeRow::new(id.uuid.clone(), source_id, crate::kinds::CHILD)
-        .named(Some(kid_name.clone()))
-        .upstream(ids::KIND_KID, kid, None)
-        .place()
-        .under(&Lineage::top());
-    let in_kid = Lineage::top().below(&kid_node);
-
-    let mut out = Out {
-        source_id,
-        doc: &id,
-        at: in_kid.clone(),
-        sections: vec![Section::says(Some(&id.uuid), head(&id, &title, zone))],
-        composed: Vec::new(),
-        rows: Vec::new(),
-        problems: Vec::new(),
-        stamps: Vec::new(),
-    };
-    if zone.is_none() {
-        out.problems.push(assumed_utc(source_id, &id.uuid));
+impl Account {
+    pub fn kid_uuid(&self, kid: &str) -> String {
+        ids::kid(&self.source_id, kid).uuid
     }
-    let mut by_day: BTreeMap<Option<Date>, Vec<(&String, &Value)>> = BTreeMap::new();
-    for (eid, e) in entries {
-        inputs.read("entries", eid);
-        by_day
-            .entry(wall_clock(e).map(|w| w.date()))
-            .or_default()
-            .push((eid, e));
+
+    /// A child: both a place and what is read together, as a chat is.
+    fn kid_node(&self, kid: &str) -> DataNodeRow {
+        DataNodeRow::new(self.kid_uuid(kid), &self.source_id, CHILD)
+            .upstream(ids::KIND_KID, kid, None)
+            .place()
+            .under(&Lineage::top())
     }
-    for (day, list) in by_day {
-        let (heading, key, name, sort_key) = match day {
-            Some(d) => {
-                let d = d.to_string();
-                (Inline::Time(d.clone()), d.clone(), d.clone(), d)
-            }
-            None => (
-                plain("Undated"),
-                "undated".to_string(),
-                "Undated".to_string(),
-                "0 undated".to_string(),
-            ),
+
+    /// One of a child's days; `day` is empty for what has no date.
+    fn day_node(&self, kid: &str, day: &str) -> DataNodeRow {
+        let (key, name, sort_key) = match day {
+            "" => ("undated", "Undated", "0 undated"),
+            day => (day, day, day),
         };
-        let day_id = ids::part(source_id, kid, &["day", &key]);
-        let node = parts::named(day_id, source_id, &in_kid, &name, &sort_key);
-        out.at = in_kid.below(&node);
-        out.sections.push(Section::says(
-            Some(&node.uuid),
-            vec![Block::Heading(2, vec![heading])],
-        ));
-        out.composed.push((node, name));
-        for (eid, e) in list {
-            let who = person(store, inputs, id_of(e, "By"));
-            out.entry(eid, e, who, zone);
+        let id = ids::part(&self.source_id, kid, &["day", key]);
+        let in_kid = Lineage::top().below(&self.kid_node(kid));
+        parts::named(id, &self.source_id, &in_kid, name, sort_key)
+    }
+
+    /// `node`, which says `says`, on the page of `kid`.
+    fn on_page(
+        &self,
+        kid: &str,
+        node: &DataNodeRow,
+        (says, order): (Section, OrderKey),
+        rest: impl FnOnce(DatalibNodeBuilder) -> DatalibNodeBuilder,
+    ) -> Result<NodeParts> {
+        let row = DatalibNode::builder()
+            .node(node)
+            .provider(Provider::BabyConnect)
+            .source_label(SOURCE_LABEL)
+            .document_uuid(Some(self.kid_uuid(kid)));
+        Ok(NodeParts {
+            section: Some(says.at(order)),
+            ..NodeParts::built(rest(row), &self.source_id, &self.kid_uuid(kid))?
+        })
+    }
+
+    /// The document of the child `kid`, whose row, where there is one, is
+    /// `known`, and whose entries add up to `held`.
+    pub fn kid(&self, kid: &str, known: Option<&Value>, held: &DocumentSum) -> Result<NodeParts> {
+        let title = known.and_then(|k| str_of(k, "Name")).map(String::from);
+        let title = title.unwrap_or_else(|| format!("Child {kid}"));
+        let node = self.kid_node(kid).named(Some(title.clone()));
+        let uuid = node.uuid.clone();
+        let h1 = Title {
+            text: &title,
+            suffix: None,
+            document_uuid: Some(&uuid),
+            source_url: None,
+        };
+        let mut says = vec![h1.block()];
+        if self.zone.is_none() {
+            says.push(Block::Para(vec![em(
+                "Baby Connect keeps no time zone and this source names none (time_zone), so \
+                 these times are read as UTC.",
+            )]));
         }
+        let says = Section::says(Some(&uuid), says);
+        let own = self.on_page(kid, &node, (says, OrderKey::position(0)), |row| {
+            row.is_document(true)
+                .item_count(Some(held.item_count))
+                .created_at(held.first.clone())
+                .modified_at(held.last.clone())
+                .words(title.clone())
+        })?;
+        let front = Front::new()
+            .name("name", &title)
+            .plain("provider", Provider::BabyConnect)
+            .text("source_label", SOURCE_LABEL)
+            .plain("document_uuid", &uuid)
+            .text("kid_id", kid);
+        let assumed = self.zone.is_none().then(|| self.assumed_utc(&uuid));
+        Ok(NodeParts {
+            document: Some(DocumentFacts {
+                front,
+                ..DocumentFacts::default()
+            }),
+            problems: assumed.into_iter().collect(),
+            ..own
+        })
     }
 
-    let Out {
-        sections,
-        mut rows,
-        composed,
-        mut problems,
-        stamps,
-        ..
-    } = out;
-    let items = rows.len() as i64;
-    for (node, words) in composed {
-        rows.extend(
-            DatalibNode::builder()
-                .node(&node)
-                .provider(Provider::BabyConnect)
-                .source_label(SOURCE_LABEL)
-                .words(words)
-                .document_uuid(Some(id.uuid.clone()))
-                .build_or_record(source_id, &id.natural_key, &mut problems),
-        );
+    fn assumed_utc(&self, uuid: &str) -> ProblemRow {
+        ProblemRow::new(
+            &self.source_id,
+            Stage::Render,
+            Scope::Markdown(uuid),
+            Some(uuid),
+            Severity::Warning,
+            Problem::lossy_explained(
+                "entry_time_assumed_utc",
+                Some("created_at".to_string()),
+                "Baby Connect keeps an entry's time with no zone and the source names none \
+                 (`time_zone`), so its times are read as UTC",
+            ),
+        )
     }
-    let created = stamps.iter().min().cloned();
-    let modified = stamps.iter().max().cloned();
-    let doc_row = DatalibNode::builder()
-        .node(&kid_node)
-        .provider(Provider::BabyConnect)
-        .source_label(SOURCE_LABEL)
-        .is_document(true)
-        .item_count(Some(items))
-        .created_at(created)
-        .modified_at(modified)
-        .words(title.clone())
-        .document_uuid(Some(id.uuid.clone()))
-        .build_or_record(source_id, &id.natural_key, &mut problems);
-    rows.splice(0..0, doc_row);
-    RenderedDocument {
-        heading: None,
-        document_uuid: id.uuid.clone(),
-        source_id: source_id.to_string(),
-        render_unit_key: Some(kid.to_string()),
-        render_version: RENDER_VERSION,
-        rows,
-        sections,
-        front,
-        edges: Vec::new(),
-        contact: None,
-        filings: Vec::new(),
-        photos: Vec::new(),
-        images: Vec::new(),
-        problems,
+
+    pub fn day(&self, kid: &str, day: &str) -> Result<NodeParts> {
+        let node = self.day_node(kid, day);
+        let words = node.name.clone().unwrap_or_default();
+        let heading = match day {
+            "" => plain(&words),
+            day => Inline::Time(day.to_string()),
+        };
+        let says = vec![Block::Heading(2, vec![heading])];
+        let says = Section::says(Some(&node.uuid), says);
+        let order = OrderKey::position(1).text(day);
+        self.on_page(kid, &node, (says, order), |row| row.words(words))
     }
-}
 
-fn front(id: &Identity, title: &str, kid: &str) -> Front {
-    Front::new()
-        .name("name", title)
-        .plain("provider", Provider::BabyConnect)
-        .text("source_label", SOURCE_LABEL)
-        .plain("document_uuid", &id.uuid)
-        .text("kid_id", kid)
-}
-
-fn head(id: &Identity, title: &str, zone: Option<&NamedZone>) -> Vec<Block> {
-    let title = Title {
-        text: title,
-        suffix: None,
-        document_uuid: Some(&id.uuid),
-        source_url: None,
-    };
-    let mut says = vec![title.block()];
-    if zone.is_none() {
-        says.push(Block::Para(vec![em(
-            "Baby Connect keeps no time zone and this source names none (time_zone), so \
-             these times are read as UTC.",
-        )]));
-    }
-    says
-}
-
-fn assumed_utc(source_id: &str, uuid: &str) -> ProblemRow {
-    ProblemRow::new(
-        source_id,
-        Stage::Render,
-        Scope::Markdown(uuid),
-        Some(uuid),
-        Severity::Warning,
-        Problem::lossy_explained(
-            "entry_time_assumed_utc",
-            Some("created_at".to_string()),
-            "Baby Connect keeps an entry's time with no zone and the source names none \
-             (`time_zone`), so its times are read as UTC",
-        ),
-    )
-}
-
-struct Out<'a> {
-    source_id: &'a str,
-    doc: &'a Identity,
-    /// Where the next entry sits: in its day.
-    at: Lineage,
-    sections: Vec<Section>,
-    /// The nodes Datalib composes, one for each day, with their
-    /// search words.
-    composed: Vec<(DataNodeRow, String)>,
-    /// The entries'.
-    rows: Vec<DatalibNode>,
-    problems: Vec<ProblemRow>,
-    /// Every entry's stamp, for the document row's span.
-    stamps: Vec<String>,
-}
-
-impl Out<'_> {
-    fn entry(&mut self, entry_id: &str, e: &Value, who: Option<Person>, zone: Option<&NamedZone>) {
-        let at = entry_time(e, zone);
-        let id = ids::entry(self.source_id, entry_id, at.as_deref());
-        if let Some(at) = &at {
-            self.stamps.push(at.clone());
-        }
+    /// The entry `id`, that `by` logged for `kid` on `day`.
+    pub fn entry(
+        &self,
+        id: &str,
+        e: &Value,
+        by: Option<Person>,
+        kid: &str,
+        day: &str,
+    ) -> Result<NodeParts> {
+        let at = entry_time(e, self.zone.as_ref());
+        let known = ids::entry(&self.source_id, id, at.as_deref());
         let cat = e.get("Cat").and_then(Value::as_i64);
-        let category = categories::name(cat);
-        let text = str_of(e, "Txt");
-        let note = str_of(e, "n");
+        let (text, note) = (str_of(e, "Txt"), str_of(e, "n"));
 
-        let line = at
-            .iter()
-            .map(|at| Inline::Time(at.clone()))
-            .chain([strong(category)])
-            .chain(who.iter().map(|p| name(&p.name)));
+        let line = at.iter().map(|at| Inline::Time(at.clone()));
+        let line = line.chain([strong(categories::name(cat))]);
+        let line = line.chain(by.iter().map(|p| name(&p.name)));
         let line = joined(line.map(|run| vec![run]), plain(" · "));
         let mut says = vec![Block::Para(line)];
         says.extend(text.map(para));
         says.extend(note.map(|n| Block::Quote(typed(n))));
-        self.sections.push(Section::in_box(
-            &id.uuid,
-            msg_class(Provider::BabyConnect, &["baby-connect-entry"]),
-            says,
-        ));
+        let class = msg_class(Provider::BabyConnect, &["baby-connect-entry"]);
+        let says = Section::in_box(&known.uuid, class, says);
 
-        let body = [text, note]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("\n");
-        let built = DatalibNode::builder()
-            .uuid(id.uuid.clone())
-            .provider(Provider::BabyConnect)
-            .kind(crate::kinds::of_category(cat))
-            .source_label(SOURCE_LABEL)
-            .item_count(Some(1))
-            .created_at(at)
-            .author(who.as_ref().map(|p| p.name.clone()))
-            .author_handle(who.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
-            .words(body)
-            .upstream_id(Some(id.natural_key.clone()))
-            .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .document_uuid(Some(self.doc.uuid.clone()))
-            .lineage(&self.at)
-            .build_or_record(self.source_id, entry_id, &mut self.problems);
-        self.rows.extend(built);
+        let in_day = Lineage::top().below(&self.kid_node(kid));
+        let node = DataNodeRow::new(known.uuid, &self.source_id, of_category(cat))
+            .upstream(known.entity_kind, known.natural_key, None)
+            .under(&in_day.below(&self.day_node(kid, day)));
+        let time = wall_clock(e).map(|w| w.time().to_string());
+        let order = OrderKey::position(1).text(day);
+        let order = order.text(&time.unwrap_or_default()).text(id);
+        let (by, handle) = by.map(|p| (p.name, p.handle)).unzip();
+        self.on_page(kid, &node, (says, order), |row| {
+            row.item_count(Some(1))
+                .created_at(at)
+                .author(by)
+                .author_handle(handle.flatten().map(|h| h.as_str().to_string()))
+                .words(text.into_iter().chain(note).collect::<Vec<_>>().join("\n"))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_render::section::join;
     use serde_json::json;
 
     fn la() -> NamedZone {
@@ -393,110 +319,5 @@ mod tests {
         let at = entry_time(&json!({"Pdt": 140119, "Utm": 210}), None).unwrap();
         assert_eq!(at, "2014-01-19T02:10:00Z");
         assert_eq!(wall_clock(&json!({"Pdt": 141319})), None);
-    }
-
-    fn store() -> Store {
-        let mut s = Store::default();
-        s.kids.insert(
-            "11".into(),
-            json!({"Id": 11, "Name": "Wesley", "BDay": "10/12/2048"}),
-        );
-        s.users.insert(
-            "7".into(),
-            json!({"Id": 7, "Name": "Beverly Crusher", "Email": "beverly@enterprise.test"}),
-        );
-        s.entries.insert(
-            "2".into(),
-            json!({"Id": 2, "Kid": 11, "Pdt": 481013, "Utm": 905, "Cat": 2600, "By": 7,
-                   "Txt": "Diary", "n": "He grabbed Jack's finger.\nJack says he has an engineer's grip."}),
-        );
-        s.entries.insert(
-            "1".into(),
-            json!({"Id": 1, "Kid": 11, "Pdt": 481012, "Utm": 210, "Cat": 352, "By": 7,
-                   "Txt": "Wesley nursed (left) for 15 min"}),
-        );
-        s.entries.insert(
-            "3".into(),
-            json!({"Id": 3, "Kid": 12, "Pdt": 481012, "Utm": 300, "Cat": 402, "By": 7,
-                   "Txt": "Another child's diaper"}),
-        );
-        s
-    }
-
-    /// A child is one document holding all their entries, across months,
-    /// in time order; the child is its one place, read together, and each
-    /// day is a node in it holding that day's entries.
-    #[test]
-    fn a_child_holds_their_entries_in_time_order_with_their_notes() {
-        let mut s = store();
-        s.entries.insert(
-            "4".into(),
-            json!({"Id": 4, "Kid": 11, "Pdt": 481104, "Utm": 800, "Cat": 2600, "By": 7,
-                   "Txt": "Diary", "n": "First word: warp."}),
-        );
-        let doc = build("bc", &s, "11", Some(&la()), &Inputs::default());
-        let md = join(&doc.sections);
-        assert!(md.contains("Wesley"), "{md}");
-        assert!(
-            md.find("grabbed").unwrap() < md.find("First word").unwrap(),
-            "{md}"
-        );
-        let node = doc.rows.iter().find(|r| r.is_document).unwrap();
-        assert!(node.is_place, "{node:?}");
-        assert_eq!(node.uuid, doc.document_uuid);
-        assert_eq!(doc.render_unit_key.as_deref(), Some("11"));
-        let composed = |r: &&DatalibNode| r.kind == "Part";
-        let days: Vec<&DatalibNode> = doc.rows.iter().filter(|r| r.kind == "Part").collect();
-        let days_named: Vec<Option<&str>> = days.iter().map(|d| d.name.as_deref()).collect();
-        assert_eq!(
-            days_named,
-            [Some("2048-10-12"), Some("2048-10-13"), Some("2048-11-04")]
-        );
-        assert!(days
-            .iter()
-            .all(|d| d.parent_uuid.as_deref() == Some(doc.document_uuid.as_str())));
-        let in_day = |r: &DatalibNode| days.iter().any(|d| r.parent_uuid.as_ref() == Some(&d.uuid));
-        assert!(doc
-            .rows
-            .iter()
-            .filter(|r| !r.is_document && !composed(r))
-            .all(in_day));
-        let nursed = md.find("nursed").unwrap();
-        let diary = md.find("grabbed").unwrap();
-        assert!(nursed < diary, "{md}");
-        assert!(
-            md.contains("> Jack says he has an engineer's grip."),
-            "{md}"
-        );
-        assert!(!md.contains("Another child"), "{md}");
-        assert!(md.contains("2048-10-12T02:10:00-07:00"), "{md}");
-
-        assert_eq!(doc.rows.iter().filter(|r| r.is_document).count(), 1);
-        let entry_rows: Vec<&DatalibNode> = doc
-            .rows
-            .iter()
-            .filter(|r| !r.is_document && !composed(r))
-            .collect();
-        assert_eq!(entry_rows.len(), 3);
-        assert_eq!(entry_rows[0].kind, "Nursing");
-        assert_eq!(entry_rows[1].kind, "Diary");
-        assert!(
-            entry_rows[1].preview.contains("engineer's grip"),
-            "{}",
-            entry_rows[1].preview
-        );
-        assert_eq!(entry_rows[1].author.as_deref(), Some("Beverly Crusher"));
-        assert_eq!(
-            entry_rows[1].author_handle.as_deref(),
-            Some("email:beverly@enterprise.test")
-        );
-        assert!(doc.problems.is_empty(), "{:?}", doc.problems);
-    }
-
-    #[test]
-    fn a_child_with_no_zone_says_their_times_are_read_as_utc() {
-        let doc = build("bc", &store(), "11", None, &Inputs::default());
-        assert_eq!(doc.problems.len(), 1);
-        assert!(join(&doc.sections).contains("read as UTC"));
     }
 }

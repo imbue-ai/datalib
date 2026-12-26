@@ -80,8 +80,6 @@ rust_test(
     ],
     edition = "2021",
     env = {"NODE_RLOC": "$(rlocationpath @nodejs_host//:node_bin)"},
-    # Stub `RenderProcessor`s for the render-version staleness tests.
-    proc_macro_deps = ["@datalib_crates//:async-trait"],
     deps = [
         "//datalib/backend/columns:datalib_columns",
         "//datalib/backend/contact_schema:datalib_contact_schema",

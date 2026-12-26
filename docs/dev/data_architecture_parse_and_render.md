@@ -11,8 +11,8 @@ tables this one fills are [`datalib_nodes.md`](datalib_nodes.md) and
 ## 1. Words
 
 - **parse**: deserialize a stored payload into the provider's typed
-  in-memory representation. Pure, no I/O; usually `render/parse.rs` in
-  the provider's `_render` crate.
+  in-memory representation. Pure, no I/O; usually `src/raw.rs` in the
+  provider's `_render` crate.
 - **render**: turn that representation into what the render store keeps:
   nodes (rows of `datalib_nodes`), and for each node that is a document
   its markdown, section by section. No `.md` file is written.
@@ -20,11 +20,11 @@ tables this one fills are [`datalib_nodes.md`](datalib_nodes.md) and
   `render_markdown` step of a source's group; there is no parse step. A
   record that "fails to parse" is one render could not deserialize, and
   its fix is a re-render, never a re-fetch.
-- **render unit**: what a provider loads and renders together, and what a
-  run decides to render again: a conversation, a thread, a PR, a page.
-  Almost every one makes one document. Garmin, AirVisual, YoLink and
-  Perseus render their whole source as one unit, which may hold several
-  documents.
+- **unit**: what one of a source's functions is run once for, and what a run
+  decides to build again: a message, an event, a page. It makes a node, or
+  a few; never a chat with its messages in it. Perseus alone has none: it
+  reads files, not a raw store, and makes everything on every run
+  (`etl/render/src/all_at_once.rs`).
 
 Two other steps read a raw store and share none of this: a source of
 numbers over time writes time series with `render_time_series`
@@ -51,22 +51,22 @@ is generated from those:
 | table | holds |
 |---|---|
 | `datalib_nodes` | every node the render emitted ([`datalib_nodes.md`](datalib_nodes.md)) |
-| `node_renders` | per node, what only the render knows of it: its `renderer_version` and `render_unit_key`, and for a document the hash of its text, its front matter (`front`) and, for a chat, the `<h1>` over it (`heading`) |
+| `node_renders` | per node, what only the render knows of it: its `renderer_version`, and for a document the hash of its text, its front matter (`front`) and, for a chat, the `<h1>` over it (`heading`) |
 | `edges`, `edge_kinds`, `node_filings` | a document's outgoing links, the word for each `edges.kind`, and what it is filed under besides its parent |
 | `sections` | what each piece of a document says, in order, kept apart from how it is drawn (below) |
 | `folds` | where a page draws a `<details>` around a run of its pieces, marked at the piece that opens it and the one that closes it |
 | `contact_records` | the person or group a card is, as its source describes them ([`contacts.md`](contacts.md)) |
 | `source_photos`, `row_images` | a photo as its source describes it; the images a node carries |
 | `problem_nodes` | what render could not do getting there (§4) and what the download could not do: beside each one's node, its severity, its code and the step that found it |
-| `render_inputs`, `render_cursor`, `kept_documents` | how the next run decides what to do (§5) |
-| `organize_*` | the same for a source that is a list of functions, as Calendar and every chat source moved to it is ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
+| `render_cursor` | the raw commit the store was last made from, and the params it was made with |
+| `organize_*` | what each node was made from and what is still to be built ([`etl/organize/README.md`](../../datalib/backend/etl/organize/README.md)) |
 
 What the store promises whoever reads it:
 
-- **Each commit is complete.** A document's rows are written in one SQL
-  transaction, and the step writes what it is handed a page at a time
-  (`emitted_page::EmittedPage`), each page before the next checkpoint, so
-  no commit holds part of a document.
+- **Each node is whole in every commit**: its row, what it says, its edges
+  and its problems are written in one SQL transaction. A checkpoint may
+  land between two batches, so until a run ends a commit may hold some of
+  a document's nodes and not others.
 - **Nothing is stamped per run.** A document that renders the same writes
   identical rows, which doltlite records as no change. So a `dolt_diff`
   between two commits names exactly the rows that changed, and those that
@@ -77,8 +77,8 @@ What the store promises whoever reads it:
   `document_text` with its front matter in front). Nobody reads it back
   for structure: a structured fact is a column
   ([AGENTS.md](/AGENTS.md) §"Rendered markdown is never parsed back").
-- **A document whose every row was dropped is not stored**: its
-  problems are the whole record of it.
+- **A unit that would not build keeps what it made before**, with a problem
+  on it. One that had made nothing is only its problem, on the source.
 
 **Front matter says what the document is, never where it sits.** It is
 handed over as facts in order (`front_matter::Front`): its `name`, its
@@ -223,8 +223,7 @@ from the text.
   `<div id="m-{uuid}" data-section-uuid="{uuid}">` with no class, so it
   looks as it did and a link to its node still finds it
   (`renderDocument.ts`, `ui/tests/node_anchors.test.ts`).
-- **A fold around a run of pieces** is `Section::fold_open` and
-  `fold_close`, never `<details>` written into a piece. A fold's mark
+- **A fold around a run of pieces** is `section::fold`, never `<details>` written into a piece. A fold's mark
   that says nothing names no node.
 - **Whatever draws a document** renders and sanitizes each piece as a
   fragment of its own, draws the boxes and folds itself, takes only the
@@ -242,14 +241,11 @@ A record has three shapes in turn:
 
 1. **The stored payload**: JSONB as upstream sent it, owned by the
    download and described in `schema_raw.rs`.
-2. **The provider's own types**, in `src/raw.rs` or `render/parse.rs`, in
-   that provider's vocabulary. Keeping them apart from any shared type
+2. **The provider's own types**, in `src/raw.rs`, in that
+   provider's vocabulary. Keeping them apart from any shared type
    keeps a provider's oddities in one file.
-3. **The rows**: nodes, edges and sections. A source on
-   [`etl/organize`](../../datalib/backend/etl/organize/README.md) returns
-   each node by itself, as `NodeParts`. The others hand back a whole
-   `RenderedDocument` through `ctx.emit_doc`, or a node in no document
-   through `ctx.emit_containers`.
+3. **The rows**: each node by itself, with its edges and what it says, as
+   [`NodeParts`](../../datalib/backend/etl/render/src/node_parts.rs).
 
 ### Identity and backpointers are first-class in the projection
 
@@ -286,9 +282,9 @@ in it.
 
 The rules for a new provider:
 
-1. **One bad record is that record's problem.** Parse returns the records
-   it read and the ones it could not (`Unparsed`), and never `continue`s
-   past one silently (§4).
+1. **One bad record is that record's problem.** A row that will
+   not read is reported (`Reader::report_row`), never passed over
+   silently (§4).
 2. **A field of a type you did not expect is nulled and reported**, never
    passed through or guessed at.
 3. **A value that means the same across sources is read by one shared
@@ -311,13 +307,13 @@ What render could not do to a record is a node under it, one per problem
 per record, with a row of `problem_nodes`. How each part of it files one, and
 what clears it:
 
-| part | how a problem gets in | swept by |
+| part | how a problem gets in | what clears it |
 | --- | --- | --- |
-| node | `DatalibNodeBuilder::build_or_record` | the document, when re-rendered |
-| parse, in a document | `NormalizedChatItem::problems` (`own_stamp_ms` for a stamp) | the document |
-| parse, no document yet | `RenderCtx::report_unparsed` with a `ReadScope` | the tables the parse read whole |
-| render, whole document | `RenderCtx::report_document_failed` | the document, when it next renders |
-| drawing what is stored | a trial draw as each document is written (`etl/render/src/trial.rs`); the piece that will not draw says "This could not be shown." | the document |
+| node | `DatalibNodeBuilder::build_or_record` | the unit that made the node, when it is next built |
+| parse, in a document | `NormalizedChatItem::problems` (`own_stamp_ms` for a stamp) | the same |
+| build, a raw row it could not read | `Reader::report_row`, `Reader::report_unread` | the same |
+| build, all of it | an error from `Source::build` | the same |
+| drawing what is stored | a trial draw of each node as it is stored (`etl/render/src/trial.rs`); a node that will not draw says "This could not be shown." | the same |
 
 The download's are in its raw store, by its own rules
 ([ingestion § "Error handling"](data_architecture_ingestion.md#error-handling)),
@@ -361,154 +357,54 @@ and shares no code with the projection.
 ## 5. Incrementality and deletion
 
 A run answers one question: *given the raw rows that changed since the
-last render, which documents need rendering again?* Deletion is the other
-half of it, since a document whose rows are gone renders to nothing. The
+last render, which nodes have to be built again?* Deletion is the other
+half of it, since what was made from rows that are gone goes too. The
 rule both rest on:
 
 > **`dolt_diff` between two commits of our own raw store reports every
 > row that left. Render never infers a deletion from anything else.**
 
-A document's absence from a run has three meanings (gone, not looked at,
+A node's absence from a run has three meanings (gone, not looked at,
 could not look), and reading it as "gone" deletes live data.
 
-There are two ways a source does this. **A source that is a list of
-functions** says what one unit is and what it reads, and
-[`etl/organize`](../../datalib/backend/etl/organize/README.md) works out
-the rest: it hands over nodes, each built on its own, never a whole
-document. Calendar and Discord are two. **Every other source**
-does what the rest of this section says.
+How that is done is one crate's to say,
+[`etl/organize`](../../datalib/backend/etl/organize/README.md): a source
+lists functions, each run once per **unit** (a row, or a value of a
+column), and the engine records what every unit read and builds again the
+ones a changed row reaches. No source writes a diff, a work list or a
+deletion. What this section adds is what the step around the engine does.
 
-### What is recorded
+### When everything is built again
 
-The driver (`datalib_step/lib/src/render.rs`) writes two tables:
+- **The source's version or its params changed** (`Source::version`, bumped
+  as `RENDER_VERSION`, and `Source::params`: a label filter, a size cap).
+- **What every source shares changed** (`declared_params` in
+  `datalib_step/lib/src/organize.rs`): the shape of the store's tables, the
+  handle rules' version, `SHARED_RULES_VERSION`. So a new `datalib_nodes`
+  column builds every source again with nothing bumped by hand.
+- **The cursor names a commit the raw store does not have**, because the
+  file was replaced.
 
-- **`render_cursor`**, one row: the raw commit the last run consumed and
-  the render params it ran with. The params are each processor's own
-  (`RenderProcessor::render_params`: a label filter, a size cap) and three
-  of every source's: the render store's DDL hash, the handle rules'
-  version and `SHARED_RULES_VERSION`. So a new `datalib_nodes` column
-  renders every source again with no `RENDER_VERSION` bumped. The cursor
-  is written in the same transaction as the run's last work. A run that
-  rendered nothing, over a range where only bookkeeping moved, leaves it
-  where it was, so the store's version stays put.
-- **`render_inputs`**, `(render_unit_key, input_table, input_id)`: one row
-  per raw row a render unit's render **asked for, found or not**. A thread
-  rendered before its author's `users` row was fetched records
-  `(users, U123)` anyway, so the row's arrival names the thread. A render
-  unit may hold inputs and no document: one that found nothing to emit
-  this time keeps them so that a later row names it.
+It is the same path with a longer list, and **it keeps the store and its
+history**: a node that comes out the same is no change, one whose uuid is
+minted another way is a deletion and an addition. `--prepare` asks for the
+run, so that it does not wait for the source's next record.
 
-A provider declares each render unit once, with
-`RenderCtx::declare_render_unit(key, inputs)`, and every document it emits
-carries that key:
-
-- **The key is the raw key the provider loads the unit by** (a Slack
-  thread's `team|channel|ts`, a WhatsApp chat's JID), never a minted uuid.
-  The driver hands a stale unit back by its key, and a uuid could be
-  found only by hashing every key the store holds.
-- **Inputs are collected where the rows are read**:
-  `datalib_etl_render::inputs::Inputs` as a unit is built, and `Lookup`
-  around a lookup table (users, channels), so a key cannot be read
-  without being declared, a miss included. A processor that reads a whole
-  table declares `Input::whole_table`, which any row of it matches. A
-  composite key is its columns in `pragma_table_info` order, joined by
-  `|`.
-
-**A row read and not declared will not re-render the unit when it
-changes, and nothing else will notice.** `render_contract_test.py`
-(below) is the check.
-
-### How a run decides what to render
-
-A renderer version no processor declares any more, or changed params,
-means **everything**. Otherwise the run diffs from the stored commit; with
-no cursor at all the provider reads its whole store.
-
-1. **The reverse lookup** (`reverse_lookup`) pins the raw store's HEAD,
-   asks `dolt_diff` for every changed key in every table `render_inputs`
-   names, between the cursor and the pin, and reads back the units that
-   declared any of them. (A table emptied since the cursor, as by a
-   `--reset`, is answered by looking the units' keys up at the cursor
-   instead of reading every row that left.) The provider is handed the pin
-   and that stale set (`RawRange`), and reads at the pin, never at HEAD.
-2. **The provider's forward scan** adds the rows that *arrived*, which
-   were nobody's input yet: `scan_render_units` over the added and
-   modified rows of its primary tables, or `changed_rows` where the key is
-   inside the payload. `RawRange::narrow` joins the two sets.
-   `fanout_query` names a change that re-renders the whole source; only
-   email under a label filter sets it, over the mailbox columns the filter
-   reads.
-3. The processor declares every key in the set with nothing first, and the
-   ones it renders replace that, so a key whose rows are gone is declared
-   gone.
-
-**Every emitted document is written**; no fingerprint decides whether to,
-since an identical row is no change to doltlite
-([diffs](doltlite.md#diffs)). What keeps that true is that **nothing
-per-run is written into a row whose content did not change**.
-
-### The sweep
-
-Deletion happens at the end of a run that got through every processor, in
-the same transaction as the cursor (`seal_run`).
-
-**Per render unit, every run.** A processor ends each render unit it
-looked at one of three ways, which decides what becomes of the documents
-the store holds under its key (`fate`):
-
-| the processor said | the render unit's documents |
-|---|---|
-| `declare_render_unit` with the rows it read | replaced by what it emitted; any other document under the key is removed |
-| `declare_render_unit` with no rows, and emitted nothing | removed **only when its rows left it** (next). Otherwise they stay, each with a `no_document` warning, and the unit keeps its old `render_inputs` |
-| `exclude_render_unit`: left out on purpose (email's label filter), or known gone (a calendar key no event mints any more, though its row is still there) | removed, on the renderer's word |
-| `fail_render_unit(why)`: its build failed | kept, each with a `render_failed` error carrying `why`, even on a full walk |
-
-A unit's rows left it when, of the rows it was last built from, either:
-
-- one was removed, by the raw diff, or
-- every one is now read by a unit new this run. Its key is minted from
-  something that changed (a renamed address book re-keys its cards), and
-  its rows build that unit instead. A unit that already read those rows is
-  no evidence: a Claude project page's rows are all read by its
-  conversations.
-
-A whole-table input is never evidence, and a run with no diff to read (no
-cursor, or a range the store cannot resolve) removes nothing this way. A
-unit the run never looked at says nothing about its documents.
-
-**Whole store, on a full walk only.** A *full walk* is a run that rendered
-everything **and** in which every processor reported the raw commit it
-read (`RenderCtx::consumed`). Then a document the walk did not produce, a
-uuid minted by the old recipe, is gone, except those the table above
-keeps, and the `render_inputs` of every unit it did not declare go too. A
-first run is not a full walk, and neither is one in which a processor
-found no store to read.
-
-A kept document carries the render version that last built it, and is
-listed in `kept_documents` so that the version check passes over it:
-otherwise one unit that will not build would make every later run a full
-walk.
-
-**A version bump or a params change keeps the store**, its history and its
-cursor. "Render everything again" and "forget where I was" are different
-requests, and only the first is wanted: a re-keyed document is then a
-deletion and an addition in the store's diff.
+**Nothing per-run may be written into a row whose content did not
+change**, or every run would move the store's version and the index would
+read the whole source again ([diffs](doltlite.md#diffs)). A run that built
+nothing leaves the cursor where it was.
 
 ### Edge cases
 
 1. **A reset of the raw store.** `datalib-pipeline reset` empties the raw
    tables in a commit of their own and the next sync refills them. The
-   render cursor stays, so the next diff runs from the old commit to the
+   cursor stays, so the next diff runs from the old commit to the
    refilled one, and an unchanged row diffs as unchanged. A reset of the
    render store empties the cursor too, so the next render is a first run.
 2. **A raw store with tables but no commit** (a test that bypasses the
-   runner). `pin::head` refuses to pin it, the provider reads nothing, and
-   the cursor stays. Have the test commit after its download.
-3. **A cursor the store cannot resolve** (the file was replaced) is a full
-   walk.
-4. **A scan that names a table or column the store does not have is an
-   error**, not a cold start: starting cold past it would re-render
-   everything on every run and never say why.
+   runner). `pin::head` refuses to pin it, nothing is read, and the cursor
+   stays. Have the test commit after its download.
 
 ### Incremental equals cold: the property the tests hold
 
@@ -516,119 +412,56 @@ deletion and an addition in the store's diff.
 > render store after the last run holds what one cold render of the raw
 > store at its last commit would.**
 
-"Holds the same" leaves out per-run stamps and commit hashes. Every commit
-on the way is truthful too: the cold render of some of the render units at
-the pin, never a document half written or a store emptied ahead of a
-refill.
+"Holds the same" leaves out per-run stamps and commit hashes, and a node
+whose build failed, which keeps what it said before. The engine's README
+says why it is so and what is left to a source's author: `build` reads
+only through its reader, and a changed `build` has a new version.
 
-The framework keeps the property for a provider that keeps five promises:
+- **The engine's own tests** take a small made-up source through every pair
+  of changes and through random histories with runs cut off.
+- **`tests/fixtures/render_contract_test.py`** edits each raw table of every
+  real source's TNG store, renders incrementally and cold, and compares.
+  Known breaches are in `KNOWN_GAPS`, an exact list. A table the fixture
+  leaves empty is passed over without a word, so a gap there goes unseen.
+- **[`delta_replay`](delta_replay.md) and `organize_replay`** do the same
+  over a real library's own history, on a copy.
 
-1. **Pure.** What it emits is a function of the raw store at the pin and
-   of its `render_params`: not of the clock (`RenderCtx::now` is stamped,
-   never read to decide anything), not of files outside the raw store, not
-   of iteration order.
-2. **The changed set is complete.** Every render unit whose documents
-   would differ between two commits is named, by its forward scan or by
-   the rows it declared. A miss is silent: the run succeeds and the
-   document is simply old.
-3. **Removals are declared.** It declares every render unit it looked at,
-   with nothing when the unit's rows are gone (§"The sweep").
-4. **Byte-stable.** The same render unit rendered twice from one commit
-   gives identical rows, so a steady-state run moves nothing.
-5. **`consumed` exactly when it read.** It reports the commit it pinned
-   when it read the store, and nothing when it could not.
+### Memory: a batch at a time
 
-Two tests hold it:
+A render's memory follows how much it reads at once, not how big the
+source is. The engine reads and writes its units in batches of at most
+5,000, and of 64 MB of what they read from the blob store.
+`DATALIB_STEP_RENDER_PAGES = "<units>,<blob_mb>"` in a config's `[env]`
+table sets the size, either side left empty for its default. It changes no
+document, so it is not a render param.
 
-- **`datalib_step/lib/src/render_model_test.rs`** drives the real driver
-  and the index with one fake provider over random histories, random cuts
-  into runs and runs that fail partway, against a reference renderer. A
-  failure prints its seed and the whole history.
-- **`tests/fixtures/render_contract_test.py`** checks promises 2 and 3 for
-  every real provider against its TNG store: it edits each raw table,
-  renders incrementally and cold, and compares. Known breaches are in
-  `KNOWN_GAPS`, an exact list. A table the fixture leaves empty is passed
-  over without a word, so a gap there goes unseen. Promise 1 has no
-  general test; a render that reads the clock shows up here as a
-  difference, and the rest is review.
-
-### Memory: a page at a time
-
-A render's memory should follow how much it reads at once, not how big the
-source is. Loading every row first needs several GB for a large mailbox;
-one query per render unit costs too many queries in a source of 200k
-threads. Between them is a **page**: a few hundred render units read and
-rendered together, then dropped before the next.
-
-`datalib_etl_render::pages::RenderUnitPages` hands out render unit keys a
-page at a time: on a full walk by reading the primary table's key column
-in order from the last key it handed out, on a narrowed run from the
-sorted stale set. A provider that lists its own ids (Notion, Google Drive)
-hands them over with `RenderUnitPages::listed`.
-
-The provider loads what hangs off a page's keys with one bound JSON array
-each (`etl/README.md` §"Binding a set of values"), renders it, and
-declares the page's units before reading the next. Only the small lookup
-tables (users, channels, mailboxes) are read whole. A source on
-[`etl/organize`](../../datalib/backend/etl/organize/README.md) has none of
-this to do: the engine reads and writes its units in batches. Two traps for
-the rest:
-
-- A page loads rows by the render unit's key, so that key needs an index. A
-  source mirrored from SQLite has only the indexes its keys make, and
-  names any other for the mirror to make
-  (`sqlite_mirror::MirrorOptions::indexes`).
-- Some renders still read every row first
-  ([#1959](https://github.com/imbue-ai/datalib/issues/1959) lists them).
-
-`DATALIB_STEP_RENDER_PAGES = "<render_units>,<blob_mb>"` in a config's
-`[env]` table sets the size, either side left empty for its default of 500
-and 64. It changes no document, so it is not a render param.
-
-What a page bounds is the reading side, which on a large Slack store was
-most of a cold render's peak: paging cut it to about a third. The rest is
-the writer's pending edits. **Don't commit the SQL transaction more often
-to trim it**: each commit pins pages that later checkpoints keep on disk,
-and committing every 32 MB grew the store by half for an eighth less
-memory. To measure a change, render a large store cold and read the
-step's `peak_rss_bytes` from the run store
-([`logging.md`](logging.md#one-store)).
+**Don't commit the SQL transaction more often to trim memory**: each
+commit pins pages that later checkpoints keep on disk, and committing
+every 32 MB grew one store by half for an eighth less memory. To measure a
+change, render a large store cold and read the step's `peak_rss_bytes`
+from the run store ([`logging.md`](logging.md#one-store)).
 
 ### Rendering the delta itself
 
 A **diff group** shows the difference between two commits of a raw store
-([config](config_model.md)). The source's own render processors run at
-both commits into a collecting sink, and the two sides are subtracted per
-document (`datalib_etl_render::diff`): rows by `uuid`, each `added`,
-`removed`, `modified` or `unchanged`, and sections by their uuid, wrapped
-in `diff-added`, `diff-removed` or `diff-modified` bands. The result is an
-ordinary render store, every uuid minted again under the diff group. It
-asks nothing more of a renderer than §5's promises; one that declares no
-sections has each document diff as one block.
+([config](config_model.md)). The source's own functions build, at each of
+the two commits and in a scratch store, only the units a changed row
+reaches. The two sides are then compared node by node
+(`datalib_etl_render::diff`): each is `added`, `removed`, `modified` or
+`unchanged`, and what it says is wrapped in a `diff-added`, `diff-removed`
+or `diff-modified` band. The result is an ordinary render store, every
+uuid minted again under the diff group.
 
 How the step gets there (`datalib_step/lib/src/render_diff.rs`):
 
-- **One pass per side, each scanning from the other.** A deleted row has
-  no render unit at `to`, so only the pass at `from` names it, and an
-  added row only the pass at `to`. Each pass is handed an empty stale set,
-  so the provider's forward scan alone decides.
-- **A source organized node by node gives only the nodes that changed.**
-  A chat in a diff holds its own node and the messages added, removed or
-  changed, without the messages around them, and its count and dates are
-  of those. Someone whose card did not change is named by their handle's
-  id in the stored page. Each side is built in a store of its own, which is
-  thrown away.
-  **A diff of a calendar is incomplete for the same reason**: an event
-  whose series, changed occurrences or Calendly guests are in other rows
-  is built without those rows, or left out where only they changed.
-- **Every run is a full walk of its pair.** A document that renders the
-  same on both sides is not a document of the diff. A removed row is the
-  `from` side's row as it was.
-- **The containers above a change come with it.** Each side emits every
-  container its source has (`RenderCtx::emitting_every_container`), and the
-  ones between a changed document and the top of the source are kept, with
-  a `diff_status` of `added` or `removed` when every document under them
-  was, `modified` otherwise. A document's filings are not carried.
+- **Every run starts from nothing.** A document that is the same on both
+  sides is not in the diff. A removed node is the `from` side's as it was.
+- **The places above a change come with it**, with a `diff_status` of
+  `added` or `removed` when every document under them was, `modified`
+  otherwise. So **a function that makes a place has to be named by the
+  changed row itself** (a calendar by each event's `calendar_id`), or the
+  step fails, saying which place neither side made. A document's filings
+  are not carried.
 - **A commit made before an upgrade is read through a copy.** An upgrade
   reshapes a raw store's latest commit and leaves the ones before it as
   they were. When either commit records another shape, the step copies the
@@ -638,10 +471,14 @@ How the step gets there (`datalib_step/lib/src/render_diff.rs`):
 
 What a diff cannot show:
 
-- **A change only in a lookup table** (a user renamed, no message
-  touched), which names no render unit in a forward scan.
-- **A source rendered as one unit by staleness alone** (AirVisual, Garmin,
-  YoLink): with an empty stale set its page is never stale.
+- **What is around a change.** A chat holds its own node and the messages
+  added, removed or changed, and its count and dates are of those. An
+  event whose series, changed occurrences or Calendly guests are in other
+  rows is built without them.
+- **A name behind a handle.** Someone whose card did not change is named
+  by their handle's id.
+- **A change only in a table that is looked things up in** (a user
+  renamed, no message touched).
 - **What the ingest never saw**: a change made and undone between two syncs
   is in neither commit.
 
@@ -679,7 +516,7 @@ device's last sync, which Garmin writes without an offset.
 When upstream gives no timestamp and no parent has one to bump,
 `created_at` is **null**: not the epoch, not "now", not midnight of the
 row's date, and `before:` and `after:` leave the row out. A stamp that
-will not parse is null too, and its failure a `problems` row, so an
+will not parse is null too, and its failure a problem on the node, so an
 empty time is never mistaken for a record that had none.
 
 Perseus breaks this rule: it stamps each section 2026-01-01 plus an offset

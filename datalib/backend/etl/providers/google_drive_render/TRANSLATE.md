@@ -9,6 +9,26 @@ Each file's native JSON is read into the blocks of the shared document
 model ([`../../doc-common/README.md`](../../doc-common/README.md)),
 which writes the markdown.
 
+## Functions
+
+[`organize.rs`](src/organize.rs) lists them, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `account` | way a file spells the account | its row of `organize_account` |
+| `above` | row of `files` | a row of `organize_above` for each folder and shared drive the file is in, at any depth |
+| `folder` | folder and shared drive in `organize_above` | its node |
+| `file` | row of `files` | the document's own node, its headings or slides, and the text after each comment thread |
+| `thread` | row of `comments` | the thread and its replies |
+| `card` | source | the account's card, and the `People` place |
+
+A file's content is one blob, so `file` makes every node of it at once.
+`thread` reads the same content, to find the text it was made on: it is
+unpacked once for all of a file's threads built together. Which capture is
+newest, a capture's parts and a file's comments are each found by an index
+of the raw store.
+
 ## What a Doc becomes
 
 `src/doc.rs` reads the Docs API's `documents.get` answer, every tab,
@@ -149,14 +169,12 @@ it, else in the file.
 
 **Who wrote it.** Drive names a comment's author by display name only:
 no address. The author's handle is `google:name/<the name>`. The
-account's own comments use its
-address, where the file names the account among its owners, last editor
-or sharer.
+account's own comments use its address, which any file may give: its
+owner, its last editor or whoever shared it, marked `me`.
 
 **The account.** The account is one card under the source's `People`,
-with its address and display name, marked as the account. Any file may
-name the account, so the card reads every listing entry, and a file's
-own node does not name it.
+with its address and display name, marked as the account. A file's own
+node does not name it.
 
 **A file whose text is lost.** When the store no longer holds a
 capture's native JSON, or it will not unpack, the file still
@@ -189,33 +207,14 @@ Each node's `source_url` opens the file in Docs, Sheets or Slides; a comment's
 opens that comment (`?disco=<comment id>`). The document's id is minted from the
 file id alone, so a fetch problem keyed `files:<id>` lands on it.
 
-**A render unit is a file.** It reads its `files` row, its newest `captures`
-row, that capture's `capture_parts`, its `comments` and its
-`file_parents`. Every key in those tables is the file id or starts with
-it, which is how the forward scan maps a changed row to the file to
-render again. It also declares a read of each `folders` and `drives`
-row above it, including a lookup that found no row, so a rename, a move
-or a folder that arrives later renders it again by the reverse lookup.
-
-**What a run reads** (`src/store.rs`). Every run reads each file's id,
-MIME type and `parents`, extracted in SQL, not the listing entry
-itself; which files have a capture, from the `captures_by_file` index;
-the users any listing entry marks `me`, for the account; and
-`folders`, `drives` and `file_parents` whole. The files it renders it
-reads a page of render units at a time (`store::load_page`): their
-`files` rows, newest captures and parts and comments, each by its key,
-so what a run holds follows the page size and not the size of the
-Drive. A run narrowed to one file reads that one file's rows.
-
-**Where a file sits** (`datalib_nodes.md` §"`parent_uuid`…"; `src/tree.rs`).
+**Where a file sits** (`datalib_nodes.md` §"`parent_uuid`…").
 The file is in its folder, under the folders above that one, each a
 place of kind `Folder`, named. The file is a place as well, and so is each
 heading or slide in it, so the tree opens a Doc down to its last heading;
 files sort by name, after the folders. A file's folders are its
 `file_parents` row, from the newest listing, else its `files` row's
 `parents`, as of its capture. The row's own `parents` come first, then
-the folders of each shortcut that points at the file, each folder once
-(`tree::places_of`). It sits in the first, and is filed (`node_filings`)
+the folders of each shortcut that points at the file, each folder once. It sits in the first, and is filed (`node_filings`)
 under each of the others. So a file shared with the account, in no
 folder it can see, sits in the folder a person put a shortcut to it in.
 
@@ -230,12 +229,10 @@ A folder's own chain follows its first parent up to the top:
   its name;
 - a folder shared with the account whose parent it cannot see is at the
   top itself; an id the store holds neither as a folder nor as a drive
-  is a folder with no name, at the top.
+  is a folder with no name, at the top;
+- a folder that is in itself, however deep, is at the top.
 
-Each folder and shared drive a rendered file is in, at any depth, is
-emitted once on its own (`Places::containers`), under a `folders` render
-unit that reads `folders`, `drives`, `file_parents`, `files` and
-`captures` whole, so any change to which files sit where emits them again.
+Each folder and shared drive a document is in, at any depth, is a node.
 A folder no rendered file is
 under is left out: the raw store keeps a folder Drive deleted, which
 would stay in the tree for good. A file in no folder sits at

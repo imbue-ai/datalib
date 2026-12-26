@@ -380,12 +380,10 @@ pub fn card(source_id: &str, user: &User, team_id: &str, me: Option<&str>) -> Op
         differs_in: Vec::new(),
         doc_uuid: ids::user(source_id, &user.team_id, &contact.key).uuid,
         contact,
-        group_label: "People".to_string(),
         address_book: Some(people(source_id, team_id)),
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: Some(user.team_id.clone()),
-        inputs: Vec::new(),
         problems: Vec::new(),
     })
 }

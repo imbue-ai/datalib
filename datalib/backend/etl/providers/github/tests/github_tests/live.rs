@@ -11,9 +11,10 @@
 //! for the whole binary, and the snapshot `.update` targets already
 //! use it.
 
+use datalib_etl_forge_render_common::organize::Forge;
 use datalib_etl_github::ingest::{self as github, parse_pr_ref, FetchOptions};
-use datalib_etl_github_render::render::{parse_api_dir, render_github};
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_github_render::raw::GITHUB;
+use datalib_etl_organize_replay::rendered;
 use insta::assert_json_snapshot;
 use serde_json::json;
 
@@ -49,57 +50,40 @@ async fn github_live_single_pr_snapshot() {
     r.expect("github fetch failed");
     sealed.expect("seal the raw store");
 
-    let parsed = parse_api_dir(&tmp, "github", RawRange::cold()).expect("parse_api_dir");
-    assert_eq!(parsed.change_requests.len(), 1, "expected exactly one PR");
-    let pr = &parsed.change_requests[0];
-
-    let stanza = "github_live";
-    let mut docs: Vec<datalib_etl_render::grid_index::RenderedDocument> = Vec::new();
-    render_github(
-        &parsed,
-        stanza,
-        "github_live/ingest",
-        &datalib_etl::progress::Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-    )
-    .expect("render_github failed");
-
-    let document_rendered = docs.iter().any(|d| d.document_uuid == pr.uuid);
+    let source = Forge {
+        profile: &GITHUB,
+        source_id: "github_live".into(),
+        files_in: "github_live/ingest".into(),
+    };
+    let made = rendered(&source, &tmp).await.expect("render failed");
+    let documents = made.nodes.iter().filter(|n| n.kind == "GitHub PR");
+    let documents: Vec<_> = documents.collect();
+    let [pr] = documents[..] else {
+        panic!("expected exactly one PR, not {}", documents.len());
+    };
+    let document_rendered = made.pages.contains_key(&pr.uuid);
     assert!(document_rendered, "no document rendered for {}", pr.uuid);
-    assert!(
-        docs.iter().any(|d| !d.rows.is_empty()),
-        "render emitted no rows"
-    );
-
-    let mut sections: Vec<&'static str> = Vec::new();
-    use datalib_etl_github_render::render::Section;
-    if parsed.comments.iter().any(|c| c.section == Section::Review) {
-        sections.push("Review");
-    }
-    if parsed
-        .comments
-        .iter()
-        .any(|c| c.section == Section::General)
-    {
-        sections.push("General");
-    }
-    if parsed.comments.iter().any(|c| c.section == Section::Inline) {
-        sections.push("Inline");
-    }
+    let part = |name: &str| {
+        let mut nodes = made.nodes.iter();
+        nodes.any(|n| n.kind == "Part" && n.name.as_deref() == Some(name))
+    };
+    let sections = [
+        ("Review", "Reviews"),
+        ("General", "General discussion"),
+        ("Inline", "Inline comments"),
+    ];
+    let sections = sections.into_iter().filter(|(_, name)| part(name));
 
     let view = json!({
-        "repo": pr.container,
-        "pr_number": pr.number,
-        "has_title": !pr.title.is_empty(),
-        "has_html_url": pr.url.is_some(),
-        "state_known": pr.state.is_some(),
-        "comment_count": parsed.comments.len(),
-        "sections_present": sections,
+        "repo": repo,
+        "pr_number": num,
+        "has_title": pr.name.is_some(),
+        "has_html_url": pr.source_url.is_some(),
+        "state_known": made.pages[&pr.uuid].contains("\nstate: \""),
+        "comment_count": pr.item_count.unwrap_or_default() - 1,
+        "sections_present": sections.map(|(called, _)| called).collect::<Vec<_>>(),
         "document_rendered": document_rendered,
-        "rows_emitted": docs.iter().any(|d| !d.rows.is_empty()),
+        "rows_emitted": !made.nodes.is_empty(),
     });
 
     insta::with_settings!({ sort_maps => true }, {

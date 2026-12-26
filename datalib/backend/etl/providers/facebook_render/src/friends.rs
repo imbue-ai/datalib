@@ -12,8 +12,6 @@ use serde_json::Value;
 use crate::common::{str_field, ts_ms, unread_keys, RENDER_VERSION, SOURCE_LABEL};
 use crate::ids;
 
-const GROUP_LABEL: &str = "Friends";
-
 pub fn friends_profile() -> ContactRenderProfile {
     ContactRenderProfile {
         provider: Provider::Facebook,
@@ -41,12 +39,10 @@ pub fn friend(source_id: &str, row_id: &str, v: &Value) -> ContactDoc {
             ..NormalizedContact::new(source_id, id.natural_key, ContactKind::Person)
         },
         doc_uuid: id.uuid,
-        group_label: GROUP_LABEL.to_string(),
         address_book: Some(people_node(source_id, ids::people(source_id).uuid)),
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         differs_in: Vec::new(),
         problems: unread_keys(v, &["name", "timestamp", "fbid"], ""),
     }
@@ -70,7 +66,6 @@ mod tests {
         let v = json!({"name": "William Riker", "timestamp": 12_400_000_000_i64});
         let friend = friend("fb", "f1", &v);
         assert_eq!(friend.contact.name(), Some("William Riker"));
-        assert_eq!(friend.group_label, "Friends");
         let handle = friend.contact.handles[0].handle.as_ref();
         assert_eq!(
             handle.map(|h| h.as_str()),

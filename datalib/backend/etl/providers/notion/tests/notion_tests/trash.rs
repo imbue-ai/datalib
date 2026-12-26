@@ -3,16 +3,10 @@
 //! document. The search by edit time shows none of this, so without the
 //! pass each of these reads as an ordinary page.
 
-use std::collections::HashSet;
 use std::path::Path;
 
-use datalib_etl::progress::Progress;
 use datalib_etl_notion::ingest::official::BASE;
 use datalib_etl_notion::ingest::{FetchOptions, RawDb};
-use datalib_etl_notion_render::render::parse_api_dir;
-use datalib_etl_notion_render::render::render::render_notion;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
 use datalib_etl_web::playback::{Asked, Playback};
 use serde_json::{json, Value};
 use tempfile::tempdir;
@@ -53,50 +47,10 @@ async fn body(store: &Path, id: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The document a cold render of `store` writes for `id`.
-fn document(store: &Path, id: &str) -> String {
-    let parsed = parse_api_dir(store, RawRange::cold()).unwrap();
-    let mut docs = Vec::new();
-    let mut on_doc = |md: datalib_etl_render::grid_index::RenderedDocument| {
-        docs.push((md.render_unit_key.clone(), join(&md.sections)));
-        Ok(())
-    };
-    render_notion(
-        &parsed,
-        "notion",
-        "notion/ingest",
-        &Progress::noop(),
-        &mut on_doc,
-    )
-    .unwrap();
-    docs.into_iter()
-        .find(|(render_unit, _)| render_unit.as_deref() == Some(id))
-        .map(|(_, markdown)| markdown)
-        .unwrap()
-}
-
-/// The commit a render resuming from now would read from.
-fn head(store: &Path) -> String {
-    parse_api_dir(store, RawRange::cold())
-        .unwrap()
-        .head
-        .unwrap()
-}
-
-/// The render units a warm render from `from` is handed.
-fn rendered_since(store: &Path, from: &str) -> HashSet<String> {
-    let stale: HashSet<String> = HashSet::new();
-    parse_api_dir(
-        store,
-        RawRange {
-            cursor: Some(from),
-            pin: None,
-            stale: Some(&stale),
-        },
-    )
-    .unwrap()
-    .render
-    .unwrap()
+/// The page `id` as it reads.
+async fn document(store: &Path, id: &str) -> String {
+    let mut made = rendered(store).await;
+    made.pages.remove(&page_uuid(id)).expect("the page")
 }
 
 /// A workspace of two pages at [`EDITED`], mirrored.
@@ -129,8 +83,7 @@ async fn a_page_trashed_upstream_shows_the_note_and_a_restored_one_loses_it() {
     let (tape, store) = (d.path().join("tape"), d.path().join("s.doltlite_db"));
     mirrored(&tape, &store).await;
     assert!(!flagged(&store, BRIDGE).await);
-    assert!(!document(&store, BRIDGE).contains(NOTE));
-    let before = head(&store);
+    assert!(!document(&store, BRIDGE).await.contains(NOTE));
 
     goes_in(&tape, EDITED);
     let went_in = run(&tape, &store, &[]).await.unwrap();
@@ -141,16 +94,10 @@ async fn a_page_trashed_upstream_shows_the_note_and_a_restored_one_loses_it() {
     );
     assert!(flagged(&store, BRIDGE).await);
     assert!(!flagged(&store, SICKBAY).await);
-    let doc = document(&store, BRIDGE);
+    let doc = document(&store, BRIDGE).await;
     assert!(doc.contains(NOTE), "{doc}");
     assert!(doc.contains("Captain's log."), "the body stays: {doc}");
-    assert!(!document(&store, SICKBAY).contains(NOTE));
-    assert!(
-        rendered_since(&store, &before).contains(BRIDGE),
-        "a page going into the trash is named for render"
-    );
-    assert!(!rendered_since(&store, &before).contains(SICKBAY));
-    let in_trash = head(&store);
+    assert!(!document(&store, SICKBAY).await.contains(NOTE));
 
     serve_trash(&tape, None, json!([]), None);
     serve_search(
@@ -166,9 +113,8 @@ async fn a_page_trashed_upstream_shows_the_note_and_a_restored_one_loses_it() {
         "who the token acts as, the search, the trash, and the page itself"
     );
     assert!(!flagged(&store, BRIDGE).await);
-    let doc = document(&store, BRIDGE);
+    let doc = document(&store, BRIDGE).await;
     assert!(!doc.contains(NOTE), "{doc}");
-    assert!(rendered_since(&store, &in_trash).contains(BRIDGE));
 
     let quiet = run(&tape, &store, &[]).await.unwrap();
     assert_eq!(
@@ -178,7 +124,7 @@ async fn a_page_trashed_upstream_shows_the_note_and_a_restored_one_loses_it() {
 
     goes_in(&tape, EDITED);
     run(&tape, &store, &[]).await.unwrap();
-    assert!(document(&store, BRIDGE).contains(NOTE), "and back in");
+    assert!(document(&store, BRIDGE).await.contains(NOTE), "and back in");
     assert!(problems(&store).await.is_empty());
 }
 
@@ -214,7 +160,7 @@ async fn a_stamp_that_moves_going_in_and_coming_out_is_an_edit() {
         .await
         .unwrap();
     assert!(!flagged(&store, BRIDGE).await);
-    assert!(!document(&store, BRIDGE).contains(NOTE));
+    assert!(!document(&store, BRIDGE).await.contains(NOTE));
     assert_eq!(came_out.restored_pages, 0);
     assert_eq!(came_out.upd_pages, 1, "the search brought it back");
     assert_eq!(
@@ -250,7 +196,7 @@ async fn a_page_deleted_for_good_is_asked_about_once() {
         true,
         "the object as Notion last returned it"
     );
-    let doc = document(&store, BRIDGE);
+    let doc = document(&store, BRIDGE).await;
     assert!(doc.contains(NOTE), "{doc}");
     assert!(doc.contains("Captain's log."), "{doc}");
     assert!(problems(&store).await.is_empty());
@@ -415,7 +361,7 @@ async fn under_roots_a_trashed_page_is_not_owed_against_its_old_stamp() {
     let went_in = run(&tape, &store, &[BRIDGE]).await.unwrap();
     assert_eq!(went_in.trashed_pages, 1);
     assert!(flagged(&store, BRIDGE).await);
-    assert!(document(&store, BRIDGE).contains(NOTE));
+    assert!(document(&store, BRIDGE).await.contains(NOTE));
 
     let after = run(&tape, &store, &[BRIDGE]).await.unwrap();
     assert_eq!(
@@ -428,7 +374,7 @@ async fn under_roots_a_trashed_page_is_not_owed_against_its_old_stamp() {
     let came_out = run(&tape, &store, &[BRIDGE]).await.unwrap();
     assert_eq!(came_out.restored_pages, 1);
     assert!(!flagged(&store, BRIDGE).await);
-    assert!(!document(&store, BRIDGE).contains(NOTE));
+    assert!(!document(&store, BRIDGE).await.contains(NOTE));
 }
 
 /// One page and nothing under it reaches none of a full run's listings:

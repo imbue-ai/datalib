@@ -200,8 +200,8 @@ Chat", and Beeper's say `Beeper:<network>` ("Beeper:Signal"), so
 True on exactly one row per document, the row whose `uuid` is the
 document's `document_uuid`, and false on every other. "Has a
 `document_uuid`" is not the same: a row inside a document has one too. Each
-renderer says so through `DatalibNodeBuilder::is_document`, and a document
-with any number of them other than one fails the render. `is:document`
+renderer says so through `DatalibNodeBuilder::is_document`, and a node that
+says it wrongly fails the unit that built it. `is:document`
 keeps these rows.
 
 A source may have more than one kind of document: Claude's `Chat` and
@@ -225,9 +225,8 @@ is kept apart from the stamp: split out, a `Z` stamp's would read `+00:00`,
 a clock that really was UTC, and lose that the clock is unknown.
 
 - **On a document's row** `created_at` is the earliest moment in the
-  document and `modified_at` the latest. For a source on
-  `etl/organize` that is one query over the document's nodes, a reaction
-  counting towards the latest.
+  document and `modified_at` the latest: one query over the document's
+  nodes (`Reader::adds_up`), a reaction counting towards the latest.
 - **On a row inside a document** `created_at` is its own stamp (for a chat
   item with none, bumped a microsecond off its parent), and `modified_at` is
   the edit stamp where the source keeps one, else **null**, never a copy of
@@ -319,24 +318,16 @@ A document's items have two orders, which need not agree:
   on, and a GitHub pull request shows its reviews before its comments. No
   node holds a position: one arriving late would move every node after it.
 
-**How a render hands a node over.** A source on
-[`etl/organize`](../../datalib/backend/etl/organize/README.md) returns every
-node by itself, a document's own among them. The rest have two ways, and a
-node goes one way only:
+**How a render hands a node over.** By itself
+([`NodeParts`](../../datalib/backend/etl/render/src/node_parts.rs)): its row,
+and all that is stored of it alone. A document's own node is one like any
+other, and a node in no document has its `kind`, its `name`, its place in
+the tree and its upstream id, and no author, time or text.
 
-1. **As a row of a document** (`RenderedDocument::rows`), the document's own
-   row among them. Every row must name that document; the store refuses one
-   that names another (`misfiled` in `grid_index.rs`).
-2. **On its own** (`RenderCtx::emit_containers`, `emit_node`), for a node in
-   no document. It has its `kind`, its `name`, its place in the tree and its
-   upstream id, and no author, time or text.
-
-A render unit removes a node by not emitting it again. A node is keyed by
-its uuid alone: emitting a node replaces a document of its uuid, and the
-other way round, so one that turns from one into the other is never held
-twice. A uuid that is both at once is refused, naming it
-(`grid_index/page.rs`); across two sources in the index, that means a
-uuid recipe that left the source out.
+A node is keyed by its uuid alone, so one that turns from a document into a
+place is never held twice. Where two units of a source make one uuid the
+first keeps it and the other is a problem; across two sources in the index,
+two of one uuid are refused (`grid_index/page.rs`), and mean a uuid recipe that left the source out.
 
 A document carries no copy of what is above it: its row points at its
 parent, which is emitted on its own or is a document of its own (a Notion
@@ -417,9 +408,8 @@ already rendered.
 ### `source_id`
 
 The id of the source a row is filed under: its group's id, never the name a
-person gave it. A renderer names it on the document
-(`RenderedDocument::source_id`), and a document that names none is refused;
-the writer then files each row under the group whose store holds it.
+person gave it. A renderer names it on the node, and one that names none
+is refused; the writer then files each row under the group whose store holds it.
 `source:` compares it.
 
 ### `size_bytes`, `item_count`

@@ -75,6 +75,10 @@ DOLTLITE_DEFINES = [
     # far more than the loop on any real statement.
     "-DSQLITE_ENABLE_STMT_SCANSTATUS",
     "-DSQLITE_THREADSAFE=1",
+    # Counting the bytes in use takes one lock for the whole process on every
+    # allocation. sqlx makes rows on one thread and drops them on another, and
+    # a bulk read spent more time waiting for it than reading. Nothing asks.
+    "-DSQLITE_DEFAULT_MEMSTATUS=0",
     # Do NOT add `-DSQLITE_DEFAULT_FOREIGN_KEYS=1`: the upstream build
     # omits it, and sqlx sends `PRAGMA foreign_keys = ON` itself.
 ]

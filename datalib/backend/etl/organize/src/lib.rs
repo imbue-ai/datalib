@@ -10,14 +10,14 @@ mod run;
 mod store;
 mod table;
 
-pub use reader::{Known, Reader};
+pub use reader::{rows_by, Known, Reader};
 pub use run::{Batch, Limits, Observer, Report, Run};
 pub use store::shape_hash;
 pub use table::{blob, json, text, value, worked_out, Column, Row, Table};
 
 use async_trait::async_trait;
 pub use datalib_etl_render::node_parts::NodeParts;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 
 /// Where the units of a function come from. A unit is there for as long
 /// as one of these names it: it is built when a row that names it changes,

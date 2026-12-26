@@ -1,24 +1,40 @@
 # Lightroom: what becomes what
 
-The raw store is the catalog, table for table
-([`../lightroom/INGEST.md`](../lightroom/INGEST.md)). Render reads it
-into one `NormalizedPhoto` (`datalib_photo_schema`) per image, and
-[`photo-common`](../../photo-common/README.md) makes the photo's node,
-its terms and its one section from that.
+One document per photo or video of the mirrored catalog
+([`../lightroom/INGEST.md`](../lightroom/INGEST.md)), made from its facts
+as [`photo-common`](../../photo-common/README.md) makes every photo.
 
-## Where a photo sits
+## Incrementality
+
+[`organize.rs`](src/organize.rs) is seven functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `levels` | row of `AgLibraryFolder` | a row of `organize_lightroom_levels` for each level of its path |
+| `folder` | row of `AgLibraryRootFolder`, and each level | the folder |
+| `keyword` | row of `AgLibraryKeyword` | the keyword, or the person |
+| `collection` | row of `AgLibraryCollection` | the collection |
+| `published` | row of `AgLibraryPublishedCollection` | the publish service's collection |
+| `photo` | row of `Adobe_images` | the photo |
+| `catalog` | catalog | the catalog and its four sections |
+
+`organize_lightroom_levels` is there because a catalog may have a row for
+`Enterprise/Bridge/` and none for `Enterprise/`, which is a folder too.
+
+A photo looks up the rows that are its own by its `id_local`, and each
+folder, keyword, collection and interned value it names; a new name for
+one of those makes it again.
+
+## The tree
 
 A photo sits in its folder, under its root folder and the catalog's
 Folders section. It is also filed under each keyword and collection it
 has (the Keywords and Collections sections) and each person in it (the
-People section) (`src/tree.rs`). Every container is emitted once, from
-the catalog's own tables, as the Library panel lists it, an empty one
-too: the catalog and its four sections, each root folder and folder, each
-keyword, each person keyword (under People rather than Keywords), and
-each collection and set. A smart collection holds nothing: the catalog
-keeps its rules (`AgLibraryCollectionContent`), not its members.
+People section). A smart collection holds nothing: the catalog keeps its
+rules (`AgLibraryCollectionContent`), not its members.
 
-A container's uuid comes from the catalog's id for it, not its name or
+A place's uuid comes from the catalog's id for it, not its name or
 path, so a rename or a move inside Lightroom keeps its node:
 
 - **A keyword or collection** by its table's `id_local`. A collection
@@ -28,23 +44,14 @@ path, so a rename or a move inside Lightroom keeps its node:
   `pathFromRoot` is empty, not by its `AgLibraryRootFolder` row, which
   Lightroom replaces, `id_global` and all, when a copied catalog is
   pointed at the photos again.
-- **A folder level or a root with no `AgLibraryFolder` row** by its
-  path, so renaming it makes a new node.
+- **A folder with no `AgLibraryFolder` row** by its path, so renaming it
+  makes a new node.
 
 ## Where a photo's facts are
 
 **One photo or video is one `Adobe_images` row**, named everywhere else
 by its `id_local`, mostly in a column called `image`; its `id_global` is
-a UUID, which the mirror keys the table on. Each photo is a render unit
-of its own, keyed by that `id_global` and read 500 at a time, so a sync
-that changed one photo renders that one ([photo-common §"A
-pass"](../../photo-common/README.md#a-pass)). A row of a table keyed by
-`image` (`../lightroom/src/schema_raw.rs::IMAGE_TABLES`), or a face's
-keyword, is mapped back to its photo; a keyword, collection, folder or
-interned name it names is one of its declared inputs, so renaming one
-renders the photos under it. The catalog's folders, keywords and
-collections, and `Adobe_variablesTable` where the catalog has it, are
-read whole, as one more unit that lays out the tree.
+a UUID, which the mirror keys the table on.
 
 | what | where |
 | --- | --- |

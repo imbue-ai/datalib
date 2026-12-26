@@ -1,48 +1,12 @@
-//! A source's directory of the people it knows: one `People` place and a
-//! card for each person, emitted together as one render unit that reads
-//! whole tables. Once any of those tables moves, every card is rendered
-//! again, so a person the source no longer lists loses theirs.
+//! The signed-in account as a person the source knows: a card under one
+//! `People` place.
 
-use anyhow::{Context, Result};
 use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
-use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
-use datalib_etl_render::processor::{Containers, RenderCtx};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::DataNodeRow;
 
-use crate::render::{people_node, render_all, ContactRenderProfile};
+use crate::render::people_node;
 use crate::types::ContactDoc;
-
-/// Emits `places` (each source's `People`, placed) and `cards` under
-/// `unit` when the driver finds it stale; nothing otherwise.
-pub fn emit_directory(
-    ctx: &RenderCtx<'_>,
-    unit: &Containers<'_>,
-    profile: &ContactRenderProfile,
-    directory: impl FnOnce() -> Result<(Vec<DataNodeRow>, Vec<ContactDoc>)>,
-) -> Result<()> {
-    if !ctx.raw_range().is_stale(unit.render_unit_key) {
-        return Ok(());
-    }
-    let (places, cards) = directory()?;
-    for place in places {
-        ctx.emit_node(RenderedNode::new(
-            place,
-            unit.provider,
-            unit.source_label,
-            unit.render_unit_key,
-            unit.render_version,
-        ))?;
-    }
-    let mut on_doc = |mut doc: RenderedDocument| {
-        doc.render_unit_key = Some(unit.render_unit_key.to_string());
-        ctx.emit_doc(doc)
-    };
-    render_all(profile, &cards, ctx.name, &Progress::noop(), &mut on_doc)
-        .with_context(|| format!("render {}'s people", ctx.name))?;
-    ctx.declare_whole_tables(unit)
-}
 
 /// The signed-in account, as a source's own records name it: the handle
 /// its posts carry, and the name its profile gives, if any.
@@ -80,12 +44,10 @@ pub fn account_directory(
         differs_in: Vec::new(),
         doc_uuid: ids.card,
         contact,
-        group_label: "People".to_string(),
         address_book: Some(place.clone()),
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     };
     (vec![place], vec![card])

@@ -605,8 +605,6 @@ mod tests {
             heading: None,
             document_uuid: uuid.to_string(),
             source_id: "enterprise".into(),
-            render_unit_key: None,
-            render_version: 1,
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),

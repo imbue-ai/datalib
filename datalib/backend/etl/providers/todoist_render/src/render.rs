@@ -1,35 +1,31 @@
-//! One document per Todoist project: its comments, then its sections in
-//! order, each section's open tasks as a tree with every task's
-//! comments after it, then the section's completed tasks, folded. A
-//! node for the project, each task and each comment. TRANSLATE.md
-//! says what becomes what.
+//! What each of a Todoist project's rows says as a node, and where on the
+//! project's page it goes. TRANSLATE.md says what becomes what.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-
-use datalib_etl_render::blocks::{
-    chip, em, joined, link, markdown, name, text, words, Block, Inline,
-};
+use datalib_contact_schema::{ContactHandle, ContactKind, NormalizedContact};
+use datalib_etl_chat_common::organize::Who;
+use datalib_etl_contact_common::{kinds::CONTACT, people_node, ContactDoc, ContactRenderProfile};
+use datalib_etl_organize::NodeParts;
+use datalib_etl_render::blocks::{em, joined, link, markdown, name, text, words, Block, Inline};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::indexed_markdown::DocumentSum;
 use datalib_etl_render::message::MessageHeader;
+use datalib_etl_render::node_parts::DocumentFacts;
+use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::parts;
-use datalib_etl_render::section::{fold, msg_class, Section};
+use datalib_etl_render::section::{msg_class, Fold, Section};
 use datalib_etl_render::title::Title;
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::ProblemRow;
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeBuilder};
 use datalib_schema::providers::Provider;
+use datalib_time::{record_stamp_ms, written_offset_secs};
 use serde_json::Value;
 
 use crate::ids;
-use crate::store::{flag, str_of, uid_of, Store};
 
-/// Bump when what this crate writes for a document changes, so that the
-/// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 10;
+/// Bump when what this crate writes for a project changes.
+pub const RENDER_VERSION: u32 = 11;
 
 pub const SOURCE_LABEL: &str = "Todoist";
 
@@ -42,790 +38,527 @@ pub fn task_url(id: &str) -> String {
     format!("https://app.todoist.com/app/task/{id}")
 }
 
-/// A person a row names: who added a task, who is to do it, who wrote a
-/// comment. Todoist names them by user id; the account and its
-/// collaborators say who that is.
-#[derive(Debug, Clone)]
-struct Person {
-    name: String,
-    handle: Option<Handle>,
+pub fn str_of<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-struct People<'a> {
-    store: &'a Store,
-    inputs: &'a Inputs,
-}
-
-impl People<'_> {
-    fn get(&self, uid: Option<String>) -> Option<Person> {
-        let uid = uid?;
-        let uid = uid.as_str();
-        let from_user = self
-            .store
-            .user
-            .as_ref()
-            .filter(|(id, _)| id == uid)
-            .map(|(_, u)| u);
-        let found = match from_user {
-            Some(u) => Some(u),
-            None => {
-                self.inputs.read("collaborators", uid);
-                self.store.collaborators.get(uid)
-            }
-        };
-        let Some(p) = found else {
-            return Some(Person {
-                name: format!("Todoist user {uid}"),
-                handle: None,
-            });
-        };
-        let handle = str_of(p, "email").and_then(Handle::email);
-        let name = str_of(p, "full_name")
-            .map(String::from)
-            .or_else(|| handle.as_ref().map(|h| h.value().to_string()))
-            .unwrap_or_else(|| format!("Todoist user {uid}"));
-        Some(Person { name, handle })
+/// A user id: a string in API v1, though the reference shows a
+/// project comment's `posted_uid` as a number.
+pub fn uid_of(v: &Value, k: &str) -> Option<String> {
+    match v.get(k)? {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
     }
 }
 
-/// One task as it renders: the row that says the most about it now.
-#[derive(Debug, Clone)]
-struct Task<'a> {
-    id: &'a str,
-    row: &'a Value,
-    done: bool,
+pub fn flag(v: &Value, k: &str) -> bool {
+    v.get(k).and_then(Value::as_bool) == Some(true)
+}
+
+/// What to call a user no row describes.
+pub fn unnamed(uid: &str) -> String {
+    format!("Todoist user {uid}")
+}
+
+pub struct Task {
+    pub id: String,
+    /// The row that says the most about it now.
+    pub says: Value,
+    pub done: bool,
     /// When it was completed, from either row.
-    completed_at: Option<&'a str>,
+    pub completed_at: Option<String>,
 }
 
-impl<'a> Task<'a> {
-    fn section(&self) -> Option<&'a str> {
-        str_of(self.row, "section_id")
-    }
-    fn parent(&self) -> Option<&'a str> {
-        str_of(self.row, "parent_id")
-    }
-    fn order(&self) -> i64 {
-        self.row
-            .get("child_order")
-            .and_then(Value::as_i64)
-            .unwrap_or(i64::MAX)
+impl Task {
+    pub fn identity(&self, source_id: &str) -> Identity {
+        ids::task(source_id, &self.id, str_of(&self.says, "added_at"))
     }
 }
 
-/// A project's tasks. The sync's row wins over the completed list's: it
-/// is the more recent of the two, and it says whether a completed task
-/// was opened again. A task the winning row calls deleted is gone.
-fn tasks_of<'a>(store: &'a Store, project: &str, inputs: &Inputs) -> Vec<Task<'a>> {
+/// A section, by its place among its project's and its id.
+type InSection = Option<(String, i64)>;
+
+/// Where a task is.
+pub struct Place {
+    pub project: String,
+    pub section: InSection,
+    /// The node of the task it is under.
+    pub under: Option<String>,
+    /// Among the completed tasks of its section, which are folded.
+    pub folded: bool,
+    /// How many of the open tasks above it are drawn above it.
+    pub depth: usize,
+    /// Those and itself, top first, each as its place among those beside it
+    /// and its id.
+    pub steps: Vec<(i64, String)>,
+}
+
+/// The page's own order: the project, its comments, the tasks in no section,
+/// then each section.
+const TITLE: i64 = 0;
+const COMMENTS: i64 = 1;
+const LOOSE: i64 = 2;
+const SECTIONS: i64 = 3;
+/// In each of those, and in a task: what it says itself, then what is in it.
+const ITSELF: i64 = 0;
+const SAID: i64 = 1;
+const TASKS: i64 = 2;
+const COMPLETED: i64 = 3;
+
+fn section_key(section: &InSection) -> OrderKey {
+    match section {
+        Some((id, order)) => key(SECTIONS).number(*order).text(id),
+        None => key(LOOSE),
+    }
+}
+
+fn key(n: i64) -> OrderKey {
+    OrderKey::default().number(n)
+}
+
+impl Place {
+    fn key(&self) -> OrderKey {
+        let mut key = section_key(&self.section);
+        for (order, id) in &self.steps {
+            let part = if self.folded { COMPLETED } else { TASKS };
+            key = key.number(part).number(*order).text(id);
+        }
+        key
+    }
+}
+
+/// A section's place among its project's.
+pub fn section_order(section: &Value) -> i64 {
+    let order = section.get("section_order").and_then(Value::as_i64);
+    order.unwrap_or(i64::MIN)
+}
+
+/// Upstream's order among siblings as a key that sorts as text.
+fn sort_key(order: i64) -> String {
+    format!("{:020}", (order as i128 - i64::MIN as i128) as u64)
+}
+
+/// A project: a document and a place, or a place alone where it is only
+/// known for those in it.
+pub fn project_node(source_id: &str, id: &str, says: Option<&Value>) -> DataNodeRow {
+    let node = |id: &str| {
+        let uuid = ids::project(source_id, id).uuid;
+        DataNodeRow::new(uuid, source_id, crate::kinds::TODOIST_PROJECT).place()
+    };
+    let parent = says.and_then(|p| str_of(p, "parent_id"));
+    let above = parent.map(|id| Lineage::top().below(&node(id)));
+    node(id)
+        .named(says.and_then(|p| str_of(p, "name")).map(String::from))
+        .upstream(ids::KIND_PROJECT, id, None)
+        .under(&above.unwrap_or_default())
+}
+
+/// Directly in the project `id`.
+fn in_project(source_id: &str, id: &str) -> Lineage {
+    let uuid = ids::project(source_id, id).uuid;
+    Lineage {
+        parent_uuid: Some(uuid.clone()),
+        place_uuid: Some(uuid),
+    }
+}
+
+/// `row` as a node in the project `project`, saying `section`.
+fn part(
+    source_id: &str,
+    project: &str,
+    row: DatalibNodeBuilder,
+    section: Section,
+) -> anyhow::Result<NodeParts> {
+    let document = ids::project(source_id, project).uuid;
+    let row = row
+        .provider(Provider::Todoist)
+        .source_label(SOURCE_LABEL)
+        .document_uuid(Some(document.clone()));
+    Ok(NodeParts {
+        section: Some(section),
+        ..NodeParts::built(row, source_id, &document)?
+    })
+}
+
+/// The project's own node; `says` is none for one the sync did not send.
+pub fn project(
+    source_id: &str,
+    id: &str,
+    says: Option<&Value>,
+    sum: DocumentSum,
+) -> anyhow::Result<NodeParts> {
+    let of = |key: &str| says.and_then(|p| str_of(p, key));
+    let title = of("name").map_or_else(|| format!("Project {id}"), String::from);
+    let node = project_node(source_id, id, says).named(title.clone());
+    let url = project_url(id);
+    let front = Front::new()
+        .name("name", &title)
+        .plain("provider", Provider::Todoist)
+        .text("source_label", SOURCE_LABEL)
+        .plain("document_uuid", &node.uuid)
+        .text("project_id", id)
+        .text_if("created_at", of("created_at"))
+        .text_if("modified_at", of("updated_at"))
+        .text("source_url", &url);
+    let described = markdown(of("description").unwrap_or(""));
+    let mut body = title.clone();
+    if !described.is_empty() {
+        body = format!("{body}\n{}", words(&described).text);
+    }
+    let ends = |own: Option<&str>, tasks: Option<String>| {
+        let both = own.map(String::from).into_iter().chain(tasks);
+        both.filter_map(|at| Some((record_stamp_ms(&at)?, at)))
+    };
+    let created = ends(of("created_at"), sum.first).min();
+    let modified = ends(of("updated_at"), sum.last).max();
+    let row = DatalibNode::builder()
+        .node(&node)
+        .is_document(true)
+        .item_count(Some(sum.item_count))
+        .created_at(created.map(|(_, at)| at))
+        .modified_at(modified.map(|(_, at)| at))
+        .words(body)
+        .source_url(Some(url.clone()));
+
+    let head = Title {
+        text: &title,
+        suffix: None,
+        document_uuid: Some(&node.uuid),
+        source_url: Some(&url),
+    };
+    let note = |said: &str| Block::Para(vec![em(said)]);
+    let mut on_page = vec![head.block()];
+    if says.is_none() {
+        on_page.push(note(
+            "Todoist's sync did not send this project, so only its tasks are known; it may be \
+             archived.",
+        ));
+    }
+    let archived = says.is_some_and(|p| flag(p, "is_archived"));
+    on_page.extend(archived.then(|| note("Archived.")));
+    on_page.extend(described);
+    let section = Section::says(Some(&node.uuid), on_page).at(key(TITLE));
+    let facts = DocumentFacts {
+        front,
+        ..DocumentFacts::default()
+    };
+    Ok(NodeParts {
+        document: Some(facts),
+        ..part(source_id, id, row, section)?
+    })
+}
+
+fn comments_node(source_id: &str, project: &str) -> DataNodeRow {
+    let id = ids::part(source_id, project, "comments");
+    let at = in_project(source_id, project);
+    parts::named(id, source_id, &at, "Comments on the project", "0 comments")
+}
+
+/// The heading over the project's own comments.
+pub fn project_comments(source_id: &str, project: &str) -> anyhow::Result<NodeParts> {
+    let node = comments_node(source_id, project);
+    let title = node.name.clone().unwrap_or_default();
+    let heading = vec![Block::Heading(2, vec![text(&title)])];
+    let section = Section::says(Some(&node.uuid), heading).at(key(COMMENTS).number(ITSELF));
+    let row = DatalibNode::builder().node(&node).words(title);
+    part(source_id, project, row, section)
+}
+
+/// The section `id` of `project`: its heading.
+pub fn section(
+    source_id: &str,
+    project: &str,
+    id: &str,
+    says: &Value,
+    account: Option<&str>,
+) -> anyhow::Result<NodeParts> {
+    let title = str_of(says, "name");
+    let order = says.get("section_order").and_then(Value::as_i64);
+    let uuid = ids::section(source_id, id).uuid;
+    let node = DataNodeRow::new(&uuid, source_id, crate::kinds::TODOIST_SECTION)
+        .named(title.map(String::from))
+        .upstream(ids::KIND_SECTION, id, account.map(String::from))
+        .sort_key(order.map(sort_key))
+        .under(&in_project(source_id, project));
+    let archived = match flag(says, "is_archived") {
+        true => " (archived)",
+        false => "",
+    };
+    let heading = vec![name(title.unwrap_or("(untitled section)")), text(archived)];
+    let at = section_key(&Some((id.to_string(), section_order(says)))).number(ITSELF);
+    let section = Section::says(Some(&uuid), vec![Block::Heading(2, heading)]).at(at);
+    let row = DatalibNode::builder().node(&node);
+    let row = row.words(title.unwrap_or_default());
+    part(source_id, project, row, section)
+}
+
+/// What the completed tasks of `section`, or of none, are folded under.
+pub fn completed(source_id: &str, project: &str, section: InSection) -> anyhow::Result<NodeParts> {
+    let what = match &section {
+        Some((id, _)) => format!("completed {id}"),
+        None => "completed".to_string(),
+    };
+    let at = match &section {
+        Some((id, _)) => Lineage {
+            parent_uuid: Some(ids::section(source_id, id).uuid),
+            ..in_project(source_id, project)
+        },
+        None => in_project(source_id, project),
+    };
+    let title = "Completed";
+    let id = ids::part(source_id, project, &what);
+    let node = parts::named(id, source_id, &at, title, "completed");
+    let section = Section {
+        fold: Some(Fold::First {
+            class: "todoist-completed".to_string(),
+            summary: format!("✓ {title}"),
+        }),
+        ..Section::says(Some(&node.uuid), Vec::new())
+            .at(section_key(&section).number(COMPLETED).number(i64::MIN))
+    };
+    let row = DatalibNode::builder().node(&node).words(title);
+    part(source_id, project, row, section)
+}
+
+fn handle_of(who: Option<&Who>) -> Option<String> {
+    Some(who?.handle()?.as_str().to_string())
+}
+
+/// Shown for one with no card, whose name is on it.
+fn name_of(who: Option<&Who>) -> Option<String> {
+    match who? {
+        Who::Named(name) => Some(name.clone()),
+        Who::Account | Who::Handle(_) => None,
+    }
+}
+
+pub fn task(
+    source_id: &str,
+    task: &Task,
+    place: &Place,
+    added_by: Option<Who>,
+    assigned: Option<Who>,
+) -> anyhow::Result<NodeParts> {
+    let of = |key: &str| str_of(&task.says, key);
+    let id = task.identity(source_id);
+    let content = of("content").unwrap_or("(no text)");
+    let check = if task.done { "☑" } else { "☐" };
+    let level = "#".repeat((3 + place.depth).min(6));
+    // The task's own words are markdown, so the line is.
+    let line = content.replace(['\r', '\n'], " ");
+    let mut says = markdown(&format!("{level} {check} {line}"));
+    let meta = meta(task, assigned.as_ref());
+    if !meta.is_empty() {
+        says.push(Block::Para(joined(meta, text(" · "))));
+    }
+    let described = markdown(of("description").unwrap_or(""));
+    says.extend(described.clone());
+    let class = msg_class(Provider::Todoist, &["todoist-task"]);
+    let section = Section {
+        fold: place.folded.then_some(Fold::Rest),
+        ..Section::in_box(&id.uuid, class, says).at(place.key().number(ITSELF))
+    };
+
+    let mut body = words(&markdown(content)).text;
+    if !described.is_empty() {
+        body = format!("{body}\n{}", words(&described).text);
+    }
+    let labels = labelled(&task.says);
+    if !labels.is_empty() {
+        body = format!("{body}\n{labels}");
+    }
+    // In its parent task where upstream names one in this project, else in
+    // its section, else in the project.
+    let in_project = in_project(source_id, &place.project);
+    let section_uuid = |(id, _): &(String, i64)| ids::section(source_id, id).uuid;
+    let parent = place.under.clone();
+    let parent = parent.or_else(|| place.section.as_ref().map(section_uuid));
+    let at = Lineage {
+        parent_uuid: parent.or(in_project.parent_uuid),
+        ..in_project
+    };
+    let added = of("added_at").map(String::from);
+    let modified = of("updated_at").map(String::from);
+    let order = task.says.get("child_order").and_then(Value::as_i64);
+    let row = DatalibNode::builder()
+        .uuid(id.uuid)
+        .kind(crate::kinds::TODOIST_TASK)
+        .item_count(Some(1))
+        .modified_at(modified.filter(|m| Some(m) != added.as_ref()))
+        .created_at(added)
+        .author(name_of(added_by.as_ref()))
+        .author_handle(handle_of(added_by.as_ref()))
+        .words(body)
+        .source_url(Some(task_url(&task.id)))
+        .upstream_id(Some(id.natural_key))
+        .upstream_entity_kind(Some(id.entity_kind.to_string()))
+        .lineage(&at)
+        .sort_key(order.map(sort_key));
+    part(source_id, &place.project, row, section)
+}
+
+/// The line under a task's text: its priority, dates, labels, who
+/// is to do it, and when it was done.
+fn meta(t: &Task, assigned: Option<&Who>) -> Vec<Vec<Inline>> {
+    let row = &t.says;
+    let dated = |said: &str, at: &str| vec![text(said), Inline::Time(at.to_string())];
     let mut out = Vec::new();
-    let ids = store
-        .items
-        .iter()
-        .chain(store.completed.iter())
-        .filter(|(_, t)| str_of(t, "project_id") == Some(project))
-        .map(|(id, _)| id.as_str());
-    let mut seen: Vec<&str> = ids.collect();
-    seen.sort_unstable();
-    seen.dedup();
-    for id in seen {
-        let synced = store.items.get(id);
-        let completed = store.completed.get(id);
-        if synced.is_some() {
-            inputs.read("items", id);
+    // The API counts priority up (4 is most urgent); the app shows
+    // it down (p1).
+    if let Some(p @ 2..=4) = row.get("priority").and_then(Value::as_i64) {
+        out.push(vec![text(format!("p{}", 5 - p))]);
+    }
+    if let Some(due) = row.get("due").filter(|d| d.is_object()) {
+        if let Some(date) = str_of(due, "date") {
+            let mut s = dated("due ", date);
+            let said = str_of(due, "string").filter(|_| flag(due, "is_recurring"));
+            s.extend(said.map(|said| text(format!(" ({said})"))));
+            out.push(s);
         }
-        if completed.is_some() {
-            inputs.read("completed_items", id);
+    }
+    if let Some(date) = row.get("deadline").and_then(|d| str_of(d, "date")) {
+        out.push(dated("deadline ", date));
+    }
+    if let Some(d) = row.get("duration").filter(|d| d.is_object()) {
+        if let (Some(n), Some(unit)) = (d.get("amount").and_then(Value::as_i64), str_of(d, "unit"))
+        {
+            let s = if n == 1 { "" } else { "s" };
+            out.push(vec![text(format!("takes {n} {unit}{s}"))]);
         }
-        let row = match (synced, completed) {
-            (Some(s), _) => s,
-            (None, Some(c)) => c,
-            (None, None) => continue,
-        };
-        // A task moved out of this project since the completed list saw it.
-        if str_of(row, "project_id") != Some(project) || flag(row, "is_deleted") {
-            continue;
-        }
-        let done = synced.is_none() || flag(row, "checked");
-        let completed_at = str_of(row, "completed_at")
-            .or_else(|| completed.and_then(|c| str_of(c, "completed_at")));
-        out.push(Task {
-            id,
-            row,
-            done,
-            completed_at: if done { completed_at } else { None },
+    }
+    let labels = labelled(row);
+    if !labels.is_empty() {
+        out.push(vec![name(labels)]);
+    }
+    if let Some(who) = assigned {
+        out.push(vec![text("assigned to "), who.drawn()]);
+    }
+    if t.done {
+        out.push(match &t.completed_at {
+            Some(at) => dated("completed ", at),
+            None => vec![text("completed")],
         });
     }
     out
 }
 
-/// What the head, the rows and the sections of one project share.
-struct ProjectFacts {
-    source_id: String,
-    project_id: String,
-    id: Identity,
-    name: String,
-    known: bool,
-    url: String,
-    account: Option<String>,
-}
-
-/// One project's document: what the store holds of it. `inputs` gets
-/// every raw row it read.
-pub fn build(
+/// A comment on the task whose node and place `on` is.
+pub fn comment(
     source_id: &str,
-    store: &Store,
-    project_id: &str,
-    inputs: &Inputs,
-) -> RenderedDocument {
-    inputs.read("projects", project_id);
-    let project = store.projects.get(project_id);
-    if let Some((uid, _)) = &store.user {
-        inputs.read("user", uid);
-    }
-    let people = People { store, inputs };
-    let id = ids::project(source_id, project_id);
-    let facts = ProjectFacts {
-        source_id: source_id.to_string(),
-        project_id: project_id.to_string(),
-        id,
-        name: project
-            .and_then(|p| str_of(p, "name"))
-            .map(String::from)
-            .unwrap_or_else(|| format!("Project {project_id}")),
-        known: project.is_some(),
-        url: project_url(project_id),
-        account: store
-            .user
-            .as_ref()
-            .and_then(|(_, u)| str_of(u, "email"))
-            .map(String::from),
+    id: &str,
+    says: &Value,
+    (task, on): (&str, &Place),
+    by: Option<Who>,
+) -> anyhow::Result<NodeParts> {
+    let posted = str_of(says, "posted_at");
+    let at = Lineage {
+        parent_uuid: Some(task.to_string()),
+        ..in_project(source_id, &on.project)
     };
+    let (row, section) = said(says, ids::comment(source_id, id, posted), by);
+    let url = str_of(says, "item_id").map(task_url);
+    let key = on.key().number(SAID);
+    let section = Section {
+        fold: on.folded.then_some(Fold::Rest),
+        ..section.at(key.text(posted.unwrap_or_default()).text(id))
+    };
+    let row = row.source_url(url).lineage(&at);
+    part(source_id, &on.project, row, section)
+}
 
-    let tasks = tasks_of(store, project_id, inputs);
-    let mut notes: HashMap<&str, Vec<(&str, &Value)>> = HashMap::new();
-    for (id, n) in &store.notes {
-        let Some(task) = str_of(n, "item_id") else {
-            continue;
+pub fn project_comment(
+    source_id: &str,
+    id: &str,
+    says: &Value,
+    project: &str,
+    by: Option<Who>,
+) -> anyhow::Result<NodeParts> {
+    let posted = str_of(says, "posted_at");
+    let at = in_project(source_id, project).below(&comments_node(source_id, project));
+    let (row, section) = said(says, ids::project_comment(source_id, id, posted), by);
+    let key = key(COMMENTS)
+        .number(SAID)
+        .text(posted.unwrap_or_default())
+        .text(id);
+    let row = row.source_url(Some(project_url(project))).lineage(&at);
+    part(source_id, project, row, section.at(key))
+}
+
+/// A comment, wherever it is.
+fn said(says: &Value, id: Identity, by: Option<Who>) -> (DatalibNodeBuilder, Section) {
+    let posted = str_of(says, "posted_at");
+    let shown = name_of(by.as_ref()).unwrap_or_default();
+    let header = MessageHeader {
+        author: &shown,
+        handle: by.as_ref().and_then(Who::handle),
+        date_ms: posted.and_then(record_stamp_ms),
+        offset_secs: posted.and_then(written_offset_secs),
+        ..Default::default()
+    };
+    let content = markdown(str_of(says, "content").unwrap_or(""));
+    let mut body = words(&content).text;
+    let mut on_page = vec![header.block()];
+    on_page.extend(content);
+    if let Some(file) = says.get("file_attachment").filter(|a| a.is_object()) {
+        let called = str_of(file, "file_name");
+        let shown = name(called.unwrap_or("attachment"));
+        let shown = match str_of(file, "file_url") {
+            Some(url) => link(url, vec![shown]),
+            None => shown,
         };
-        if tasks.iter().any(|t| t.id == task) {
-            inputs.read("notes", id);
-            if !flag(n, "is_deleted") {
-                notes.entry(task).or_default().push((id.as_str(), n));
-            }
-        }
+        on_page.push(Block::Para(vec![text("📎 "), shown]));
+        body.extend(called.map(|called| format!("\n{called}")));
     }
-    for list in notes.values_mut() {
-        list.sort_by(|a, b| (str_of(a.1, "posted_at"), a.0).cmp(&(str_of(b.1, "posted_at"), b.0)));
-    }
-    let mut project_notes: Vec<(&str, &Value)> = Vec::new();
-    for (id, n) in &store.project_notes {
-        if str_of(n, "project_id") == Some(project_id) {
-            inputs.read("project_notes", id);
-            if !flag(n, "is_deleted") {
-                project_notes.push((id.as_str(), n));
-            }
-        }
-    }
-    project_notes
-        .sort_by(|a, b| (str_of(a.1, "posted_at"), a.0).cmp(&(str_of(b.1, "posted_at"), b.0)));
-
-    // Sections in their order; tasks in no section, or in one that is
-    // gone, come first under no heading.
-    let mut sections: Vec<(&str, &Value)> = Vec::new();
-    for (id, s) in &store.sections {
-        if str_of(s, "project_id") == Some(project_id) {
-            inputs.read("sections", id);
-            if !flag(s, "is_deleted") {
-                sections.push((id.as_str(), s));
-            }
-        }
-    }
-    sections.sort_by_key(|(id, s)| (s.get("section_order").and_then(Value::as_i64), *id));
-    let section_ids: Vec<&str> = sections.iter().map(|(id, _)| *id).collect();
-    let mut grouped: BTreeMap<usize, Vec<&Task>> = BTreeMap::new();
-    for t in &tasks {
-        let at = t
-            .section()
-            .and_then(|s| section_ids.iter().position(|x| *x == s))
-            .map_or(0, |i| i + 1);
-        grouped.entry(at).or_default().push(t);
-    }
-
-    let (own, in_project) = project_nodes(&facts, store, inputs);
-    let mut section_nodes = Vec::new();
-    let mut in_section: HashMap<&str, Lineage> = HashMap::new();
-    for (id, s) in &sections {
-        let node = DataNodeRow::new(
-            ids::section(source_id, id).uuid,
-            source_id,
-            crate::kinds::TODOIST_SECTION,
-        )
-        .named(str_of(s, "name").map(String::from))
-        .upstream(ids::KIND_SECTION, *id, facts.account.clone())
-        .sort_key(
-            s.get("section_order")
-                .and_then(Value::as_i64)
-                .map(order_key),
-        )
-        .under(&in_project);
-        in_section.insert(id, in_project.below(&node));
-        section_nodes.push(node);
-    }
-    let task_uuids: HashMap<&str, String> = tasks
-        .iter()
-        .map(|t| {
-            let added = str_of(t.row, "added_at");
-            (t.id, ids::task(source_id, t.id, added).uuid)
-        })
-        .collect();
-
-    let mut composed = Vec::new();
-    let comments_name = "Comments on the project";
-    let comments = parts::named(
-        ids::part(source_id, project_id, "comments"),
-        source_id,
-        &in_project,
-        comments_name,
-        "0 comments",
-    );
-    let in_comments = in_project.below(&comments);
-    let mut out = Out {
-        facts: &facts,
-        people: &people,
-        in_project,
-        in_comments,
-        in_section,
-        task_uuids,
-        sections: vec![Section::says(Some(&facts.id.uuid), head(&facts, project))],
-        rows: Vec::new(),
-        problems: Vec::new(),
-        stamps: Vec::new(),
-        items: 0,
-    };
-    for s in [
-        project.and_then(|p| str_of(p, "created_at")),
-        project.and_then(|p| str_of(p, "updated_at")),
-    ] {
-        out.stamp(s);
-    }
-    if !project_notes.is_empty() {
-        let heading = Block::Heading(2, vec![text(comments_name)]);
-        out.sections
-            .push(Section::says(Some(&comments.uuid), vec![heading]));
-        composed.push((comments, comments_name.to_string()));
-        for (id, n) in &project_notes {
-            out.comment(id, n, None);
-        }
-    }
-    for (at, group) in grouped {
-        let section_name =
-            (at > 0).then(|| str_of(sections[at - 1].1, "name").unwrap_or("(untitled section)"));
-        if let Some(section) = section_name {
-            let archived = if flag(sections[at - 1].1, "is_archived") {
-                " (archived)"
-            } else {
-                ""
-            };
-            out.sections.push(Section::says(
-                Some(&ids::section(source_id, sections[at - 1].0).uuid),
-                vec![Block::Heading(2, vec![name(section), text(archived)])],
-            ));
-        }
-        let open: Vec<&Task> = group.iter().copied().filter(|t| !t.done).collect();
-        for (t, depth) in tree(&open) {
-            out.task(t, depth, notes.get(t.id));
-        }
-        let mut done: Vec<&Task> = group.iter().copied().filter(|t| t.done).collect();
-        done.sort_by(|a, b| (b.completed_at, b.id).cmp(&(a.completed_at, a.id)));
-        if !done.is_empty() {
-            let summary = format!("✓ {} completed", done.len());
-            let first = out.sections.len();
-            for t in done {
-                out.task(t, 0, notes.get(t.id));
-            }
-            fold("todoist-completed", &summary, &mut out.sections[first..]);
-        }
-    }
-
-    let Out {
-        sections: md_sections,
-        mut rows,
-        mut problems,
-        stamps,
-        items,
-        ..
-    } = out;
-    let created = stamps.iter().min().map(|(_, s)| s.clone());
-    let modified = stamps.iter().max().map(|(_, s)| s.clone());
-    let body = match project.and_then(|p| str_of(p, "description")) {
-        Some(d) => format!("{}\n{}", facts.name, words(&markdown(d)).text),
-        None => facts.name.clone(),
-    };
-    let doc_row = DatalibNode::builder()
-        .node(&own)
-        .provider(Provider::Todoist)
-        .source_label(SOURCE_LABEL)
-        .is_document(true)
-        .item_count(Some(items))
-        .created_at(created)
-        .modified_at(modified)
+    let class = msg_class(Provider::Todoist, &["todoist-comment"]);
+    let section = Section::in_box(&id.uuid, class, on_page);
+    let row = DatalibNode::builder()
+        .uuid(id.uuid)
+        .kind(crate::kinds::TODOIST_COMMENT)
+        .item_count(Some(1))
+        .created_at(posted.map(String::from))
+        .author(name_of(by.as_ref()))
+        .author_handle(handle_of(by.as_ref()))
         .words(body)
-        .source_url(Some(facts.url.clone()))
-        .document_uuid(Some(facts.id.uuid.clone()))
-        .build_or_record(source_id, project_id, &mut problems);
-    let named = section_nodes.into_iter().map(|node| {
-        let words = node.name.clone().unwrap_or_default();
-        (node, words)
-    });
-    let section_rows: Vec<DatalibNode> = composed
-        .into_iter()
-        .chain(named)
-        .filter_map(|(node, words)| {
-            DatalibNode::builder()
-                .node(&node)
-                .provider(Provider::Todoist)
-                .source_label(SOURCE_LABEL)
-                .words(words)
-                .document_uuid(Some(facts.id.uuid.clone()))
-                .build_or_record(source_id, project_id, &mut problems)
-        })
-        .collect();
-    rows.splice(0..0, doc_row.into_iter().chain(section_rows));
-    RenderedDocument {
-        heading: None,
-        document_uuid: facts.id.uuid.clone(),
-        source_id: source_id.to_string(),
-        render_unit_key: Some(project_id.to_string()),
+        .upstream_id(Some(id.natural_key))
+        .upstream_entity_kind(Some(id.entity_kind.to_string()));
+    (row, section)
+}
+
+/// The card of whoever `handle` is, which is what their tasks and comments
+/// name them by.
+pub fn card(source_id: &str, handle: Handle, names: Vec<String>, is_account: bool) -> ContactDoc {
+    let mut contact = NormalizedContact::new(source_id, handle.as_str(), ContactKind::Person);
+    contact.names = names;
+    contact.account = is_account;
+    let doc_uuid = ids::user(source_id, handle.as_str()).uuid;
+    contact.handles = vec![ContactHandle::of(handle)];
+    ContactDoc {
+        differs_in: Vec::new(),
+        doc_uuid,
+        contact,
+        address_book: Some(people_node(source_id, ids::people(source_id).uuid)),
+        groups: Vec::new(),
+        member_handles: Vec::new(),
+        upstream_account: None,
+        problems: Vec::new(),
+    }
+}
+
+pub fn people_profile() -> ContactRenderProfile {
+    ContactRenderProfile {
+        provider: Provider::Todoist,
+        source_label: SOURCE_LABEL.to_string(),
+        contact_kind: CONTACT,
+        contact_entity_kind: ids::KIND_USER,
         render_version: RENDER_VERSION,
-        rows,
-        sections: md_sections,
-        edges: Vec::new(),
-        contact: None,
-        filings: Vec::new(),
-        photos: Vec::new(),
-        images: Vec::new(),
-        problems,
-        front: front(&facts, project),
     }
 }
 
-/// A project: a document and a place, or, for one no document is rendered
-/// for, a node emitted once ([`containers`]); a project below it only
-/// says it sits there.
-fn project_node(source_id: &str, id: &str, name: Option<String>) -> DataNodeRow {
-    DataNodeRow::new(
-        ids::project(source_id, id).uuid,
-        source_id,
-        crate::kinds::TODOIST_PROJECT,
-    )
-    .named(name)
-    .upstream(ids::KIND_PROJECT, id, None)
-    .place()
-}
-
-/// The projects above `project_id`, top first, by id and name; a loop in
-/// the parents stops where it comes round again.
-fn ancestors<'s>(store: &'s Store, project_id: &str) -> Vec<(&'s str, Option<&'s str>)> {
-    let mut chain = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::from([project_id]);
-    let mut next = store
-        .projects
-        .get(project_id)
-        .and_then(|p| str_of(p, "parent_id"));
-    while let Some(id) = next.filter(|id| seen.insert(id)) {
-        let parent = store.projects.get(id);
-        chain.push((id, parent.and_then(|p| str_of(p, "name"))));
-        next = parent.and_then(|p| str_of(p, "parent_id"));
-    }
-    chain.reverse();
-    chain
-}
-
-/// Where a project sits: under the projects above it.
-fn lineage_of(source_id: &str, chain: &[(&str, Option<&str>)]) -> Lineage {
-    let mut at = Lineage::top();
-    for (id, name) in chain {
-        at = at.below(&project_node(source_id, id, name.map(String::from)));
-    }
-    at
-}
-
-/// This project's own node, under the projects above it. Returns where
-/// the project's own row sits and where what is in it sits.
-fn project_nodes(facts: &ProjectFacts, store: &Store, inputs: &Inputs) -> (DataNodeRow, Lineage) {
-    let chain = ancestors(store, &facts.project_id);
-    for (id, _) in &chain {
-        inputs.read("projects", id);
-    }
-    let at = lineage_of(&facts.source_id, &chain);
-    let own = project_node(
-        &facts.source_id,
-        &facts.project_id,
-        Some(facts.name.clone()),
-    )
-    .under(&at);
-    let inside = at.below(&own);
-    (own, inside)
-}
-
-/// The render unit the projects no document is rendered for are emitted
-/// under.
-pub const CONTAINERS_RENDER_UNIT: &str = "projects above a project";
-pub const CONTAINERS_READ: &[&str] = &["projects", "items", "completed"];
-
-/// Each project above a rendered one that is no document of its own,
-/// once: one Todoist deleted, or one the store holds no row of. Every
-/// other project is its own document.
-pub fn containers(store: &Store, source_id: &str) -> Vec<DataNodeRow> {
-    let documents: HashSet<String> = store
-        .project_ids()
-        .into_iter()
-        .filter(|p| !store.projects.get(p).is_some_and(|p| flag(p, "is_deleted")))
-        .collect();
-    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
-    for project in &documents {
-        let chain = ancestors(store, project);
-        for (i, (id, name)) in chain.iter().enumerate() {
-            if documents.contains(*id) {
-                continue;
-            }
-            let node = project_node(source_id, id, name.map(String::from))
-                .under(&lineage_of(source_id, &chain[..i]));
-            out.insert(node.uuid.clone(), node);
-        }
-    }
-    out.into_values().collect()
-}
-
-/// Upstream's order among siblings as a key that sorts as text: a
-/// section's `section_order`, a task's `child_order`.
-fn order_key(order: i64) -> String {
-    format!("{:020}", (order as i128 - i64::MIN as i128) as u64)
-}
-
-/// `tasks` in document order, each with its depth: every task after its
-/// parent, siblings by `child_order`. A task whose parent is not among
-/// them (completed, deleted, elsewhere) is a root.
-fn tree<'t, 'a>(tasks: &[&'t Task<'a>]) -> Vec<(&'t Task<'a>, usize)> {
-    let ids: Vec<&str> = tasks.iter().map(|t| t.id).collect();
-    let mut children: HashMap<Option<&str>, Vec<&'t Task<'a>>> = HashMap::new();
-    for t in tasks {
-        let parent = t.parent().filter(|p| ids.contains(p) && *p != t.id);
-        children.entry(parent).or_default().push(t);
-    }
-    for list in children.values_mut() {
-        list.sort_by_key(|t| (t.order(), t.id));
-    }
-    let mut out = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut stack: Vec<(&'t Task<'a>, usize)> = children
-        .get(&None)
-        .map(|r| r.iter().rev().map(|t| (*t, 0)).collect())
-        .unwrap_or_default();
-    while let Some((t, depth)) = stack.pop() {
-        // A cycle of parents would otherwise loop for good.
-        if !seen.insert(t.id) {
-            continue;
-        }
-        out.push((t, depth));
-        if let Some(kids) = children.get(&Some(t.id)) {
-            stack.extend(kids.iter().rev().map(|k| (*k, depth + 1)));
-        }
-    }
-    out
-}
-
-/// The document's front matter.
-fn front(facts: &ProjectFacts, project: Option<&Value>) -> Front {
-    let mut front = Front::new()
-        .name("name", &facts.name)
-        .plain("provider", Provider::Todoist)
-        .text("source_label", SOURCE_LABEL)
-        .plain("document_uuid", &facts.id.uuid)
-        .text("project_id", &facts.project_id);
-    for (key, upstream) in [("created_at", "created_at"), ("modified_at", "updated_at")] {
-        front = front.text_if(key, project.and_then(|p| str_of(p, upstream)));
-    }
-    front.text("source_url", &facts.url)
-}
-
-fn head(facts: &ProjectFacts, project: Option<&Value>) -> Vec<Block> {
-    let title = Title {
-        text: &facts.name,
-        suffix: None,
-        document_uuid: Some(&facts.id.uuid),
-        source_url: Some(&facts.url),
-    };
-    let note = |said: &str| Block::Para(vec![em(said)]);
-    let mut says = vec![title.block()];
-    if !facts.known {
-        says.push(note(
-            "Todoist's sync did not send this project, so only its tasks are known; it may be \
-             archived.",
-        ));
-    }
-    if let Some(p) = project {
-        says.extend(flag(p, "is_archived").then(|| note("Archived.")));
-        says.extend(markdown(str_of(p, "description").unwrap_or("")));
-    }
-    says
-}
-
-struct Out<'f, 'p, 'a> {
-    facts: &'f ProjectFacts,
-    people: &'p People<'a>,
-    /// Where a task in no section sits.
-    in_project: Lineage,
-    /// Where a comment on the project sits.
-    in_comments: Lineage,
-    in_section: HashMap<&'a str, Lineage>,
-    /// Every task of the project, by Todoist's id: a sub-task sits in its
-    /// parent, a comment in its task.
-    task_uuids: HashMap<&'a str, String>,
-    sections: Vec<Section>,
-    rows: Vec<DatalibNode>,
-    problems: Vec<ProblemRow>,
-    /// Every stamp in the document, as `(ms, as written)`, for the
-    /// document row's span.
-    stamps: Vec<(i64, String)>,
-    items: i64,
-}
-
-impl Out<'_, '_, '_> {
-    fn stamp(&mut self, s: Option<&str>) {
-        let Some(s) = s.and_then(datalib_time::coerce_record_stamp) else {
-            return;
-        };
-        if let Some(ms) = datalib_time::record_stamp_ms(&s) {
-            self.stamps.push((ms, s));
-        }
-    }
-
-    fn task(&mut self, t: &Task, depth: usize, notes: Option<&Vec<(&str, &Value)>>) {
-        let row = t.row;
-        let added = str_of(row, "added_at");
-        let updated = str_of(row, "updated_at");
-        let id = ids::task(&self.facts.source_id, t.id, added);
-        self.stamp(added);
-        self.stamp(updated);
-        self.stamp(t.completed_at);
-        let content = str_of(row, "content").unwrap_or("(no text)");
-        let description = str_of(row, "description");
-
-        let check = if t.done { "☑" } else { "☐" };
-        let level = "#".repeat((3 + depth).min(6));
-        // The task's own words are markdown, so the line is.
-        let line = content.replace(['\r', '\n'], " ");
-        let mut says = markdown(&format!("{level} {check} {line}"));
-        let meta = self.meta(t);
-        if !meta.is_empty() {
-            says.push(Block::Para(joined(meta, text(" · "))));
-        }
-        let described = markdown(description.unwrap_or(""));
-        says.extend(described.clone());
-        self.sections.push(Section::in_box(
-            &id.uuid,
-            msg_class(Provider::Todoist, &["todoist-task"]),
-            says,
-        ));
-
-        let adder = self
-            .people
-            .get(uid_of(row, "added_by_uid").or_else(|| uid_of(row, "user_id")));
-        let labels = labels(row);
-        let mut body = words(&markdown(content)).text;
-        if !described.is_empty() {
-            body.push('\n');
-            body.push_str(&words(&described).text);
-        }
-        if !labels.is_empty() {
-            body.push('\n');
-            body.push_str(
-                &labels
-                    .iter()
-                    .map(|l| format!("@{l}"))
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            );
-        }
-        let modified = updated.filter(|u| Some(*u) != added).map(String::from);
-        let built = DatalibNode::builder()
-            .uuid(id.uuid.clone())
-            .provider(Provider::Todoist)
-            .kind(crate::kinds::TODOIST_TASK)
-            .source_label(SOURCE_LABEL)
-            .item_count(Some(1))
-            .created_at(added.map(String::from))
-            .modified_at(modified)
-            .author(adder.as_ref().map(|p| p.name.clone()))
-            .author_handle(adder.and_then(|p| p.handle).map(|h| h.as_str().to_string()))
-            .words(body)
-            .source_url(Some(task_url(t.id)))
-            .upstream_id(Some(id.natural_key.clone()))
-            .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .document_uuid(Some(self.facts.id.uuid.clone()))
-            .lineage(&self.task_at(t))
-            .sort_key((t.order() != i64::MAX).then(|| order_key(t.order())))
-            .build_or_record(&self.facts.source_id, t.id, &mut self.problems);
-        self.rows.extend(built);
-        self.items += 1;
-
-        for (note_id, n) in notes.into_iter().flatten() {
-            self.comment(note_id, n, Some(&id.uuid));
-        }
-    }
-
-    /// The line under a task's text: its priority, dates, labels, who
-    /// is to do it, and when it was done.
-    fn meta(&self, t: &Task) -> Vec<Vec<Inline>> {
-        let row = t.row;
-        let dated = |said: &str, at: &str| vec![text(said), Inline::Time(at.to_string())];
-        let mut out = Vec::new();
-        // The API counts priority up (4 is most urgent); the app shows
-        // it down (p1).
-        if let Some(p @ 2..=4) = row.get("priority").and_then(Value::as_i64) {
-            out.push(vec![text(format!("p{}", 5 - p))]);
-        }
-        if let Some(due) = row.get("due").filter(|d| d.is_object()) {
-            if let Some(date) = str_of(due, "date") {
-                let mut s = dated("due ", date);
-                let said = str_of(due, "string").filter(|_| flag(due, "is_recurring"));
-                s.extend(said.map(|said| text(format!(" ({said})"))));
-                out.push(s);
-            }
-        }
-        if let Some(date) = row.get("deadline").and_then(|d| str_of(d, "date")) {
-            out.push(dated("deadline ", date));
-        }
-        if let Some(d) = row.get("duration").filter(|d| d.is_object()) {
-            if let (Some(n), Some(unit)) =
-                (d.get("amount").and_then(Value::as_i64), str_of(d, "unit"))
-            {
-                let s = if n == 1 { "" } else { "s" };
-                out.push(vec![text(format!("takes {n} {unit}{s}"))]);
-            }
-        }
-        let labels: Vec<String> = labels(row).iter().map(|l| format!("@{l}")).collect();
-        if !labels.is_empty() {
-            out.push(vec![name(labels.join(" "))]);
-        }
-        if let Some(p) = self.people.get(uid_of(row, "responsible_uid")) {
-            let who = match &p.handle {
-                Some(h) => chip(&p.name, h),
-                None => name(&p.name),
-            };
-            out.push(vec![text("assigned to "), who]);
-        }
-        if t.done {
-            out.push(match t.completed_at {
-                Some(at) => dated("completed ", at),
-                None => vec![text("completed")],
-            });
-        }
-        out
-    }
-
-    /// In its parent task where upstream names one in this project, else
-    /// in its section, else in the project.
-    fn task_at(&self, t: &Task) -> Lineage {
-        let parent = t
-            .parent()
-            .filter(|p| *p != t.id)
-            .and_then(|p| self.task_uuids.get(p));
-        match (parent, t.section().and_then(|s| self.in_section.get(s))) {
-            (Some(parent), _) => self.inside(parent),
-            (None, Some(section)) => section.clone(),
-            (None, None) => self.in_project.clone(),
-        }
-    }
-
-    /// Inside a task, which is neither read together nor a place.
-    fn inside(&self, task_uuid: &str) -> Lineage {
-        Lineage {
-            parent_uuid: Some(task_uuid.to_string()),
-            ..self.in_project.clone()
-        }
-    }
-
-    /// `task` is the uuid of the task it is on; `None` for a comment on
-    /// the project.
-    fn comment(&mut self, note_id: &str, n: &Value, task: Option<&str>) {
-        let posted = str_of(n, "posted_at");
-        let id = match task {
-            None => ids::project_comment(&self.facts.source_id, note_id, posted),
-            Some(_) => ids::comment(&self.facts.source_id, note_id, posted),
-        };
-        let at = match task {
-            None => self.in_comments.clone(),
-            Some(task) => self.inside(task),
-        };
-        self.stamp(posted);
-        let author = self.people.get(uid_of(n, "posted_uid"));
-        let content = str_of(n, "content").unwrap_or("");
-        let header = MessageHeader {
-            author: author.as_ref().map_or("", |p| p.name.as_str()),
-            handle: author.as_ref().and_then(|p| p.handle.as_ref()),
-            date_ms: posted.and_then(datalib_time::record_stamp_ms),
-            offset_secs: posted.and_then(datalib_time::written_offset_secs),
-            source_url: None,
-            ..Default::default()
-        };
-        let said = markdown(content);
-        let mut body = words(&said).text;
-        let mut says = vec![header.block()];
-        says.extend(said);
-        let attachment = n.get("file_attachment").filter(|a| a.is_object());
-        if let Some(a) = attachment {
-            let file = name(str_of(a, "file_name").unwrap_or("attachment"));
-            let file = match str_of(a, "file_url") {
-                Some(url) => link(url, vec![file]),
-                None => file,
-            };
-            says.push(Block::Para(vec![text("📎 "), file]));
-        }
-        self.sections.push(Section::in_box(
-            &id.uuid,
-            msg_class(Provider::Todoist, &["todoist-comment"]),
-            says,
-        ));
-
-        if let Some(name) = attachment.and_then(|a| str_of(a, "file_name")) {
-            body.push('\n');
-            body.push_str(name);
-        }
-        let built = DatalibNode::builder()
-            .uuid(id.uuid.clone())
-            .provider(Provider::Todoist)
-            .kind(crate::kinds::TODOIST_COMMENT)
-            .source_label(SOURCE_LABEL)
-            .item_count(Some(1))
-            .created_at(posted.map(String::from))
-            .author(author.as_ref().map(|p| p.name.clone()))
-            .author_handle(
-                author
-                    .and_then(|p| p.handle)
-                    .map(|h| h.as_str().to_string()),
-            )
-            .words(body)
-            .source_url(Some(match str_of(n, "item_id") {
-                Some(task) => task_url(task),
-                None => self.facts.url.clone(),
-            }))
-            .upstream_id(Some(id.natural_key.clone()))
-            .upstream_entity_kind(Some(id.entity_kind.to_string()))
-            .document_uuid(Some(self.facts.id.uuid.clone()))
-            .lineage(&at)
-            .build_or_record(&self.facts.source_id, note_id, &mut self.problems);
-        self.rows.extend(built);
-        self.items += 1;
-    }
-}
-
-fn labels(row: &Value) -> Vec<&str> {
-    row.get("labels")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect()
+/// A task's labels as Todoist shows them.
+fn labelled(row: &Value) -> String {
+    let labels = row.get("labels").and_then(Value::as_array);
+    let labels = labels.into_iter().flatten().filter_map(Value::as_str);
+    let labels: Vec<String> = labels.map(|l| format!("@{l}")).collect();
+    labels.join(" ")
 }

@@ -1,16 +1,17 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# What the time-series providers' render crates share: the sensor
-# page, the quantity/metric vocabulary, the series type, a sensor
-# source's time series and the text helpers. A provider's render crate contributes its metric
-# table and its parse, and little else.
+# What the time-series providers' render crates share: a whole source of
+# sensors, made of a provider's tables and its metric table, and the pieces
+# Garmin uses of it.
 rust_library(
     name = "datalib_etl_timeseries_render",
     srcs = glob(["src/**/*.rs"]),
     crate_name = "datalib_etl_timeseries_render",
     edition = "2021",
+    proc_macro_deps = ["@datalib_crates//:async-trait"],
     visibility = ["//datalib:__subpackages__"],
     deps = [
+        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/id:datalib_id",
@@ -18,7 +19,6 @@ rust_library(
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/time_series_schema:datalib_time_series_schema",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:tracing",
     ],
 )
 

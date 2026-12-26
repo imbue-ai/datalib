@@ -8,7 +8,7 @@ use datalib_etl_discord::ingest::schema_raw::{
 };
 use datalib_etl_discord_config::DiscordRenderConfig;
 use datalib_etl_organize::Source;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 
 use crate::ids;
 use crate::organize::Discord;

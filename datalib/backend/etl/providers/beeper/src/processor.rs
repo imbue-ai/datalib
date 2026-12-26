@@ -1,5 +1,5 @@
 //! The download `DataProcessor` for the `beeper` source: present when
-//! `texts` is configured. The render processor lives in `datalib_etl_beeper_render`.
+//! `texts` is configured. The render is `datalib_etl_beeper_render`.
 
 use std::path::PathBuf;
 

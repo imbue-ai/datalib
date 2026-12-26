@@ -231,7 +231,7 @@ def exif(dto: str, offset: str | None = None) -> dict:
 
 
 def run(*args):
-    subprocess.run(args, check=True, capture_output=True)
+    subprocess.run(args, check=True, stdout=subprocess.PIPE)
 
 
 def make_media(c: Case, path: str):
@@ -321,7 +321,7 @@ def written(path: str) -> str:
     out = subprocess.run(
         ["exiftool", "-a", "-G1", "-s", "-time:all", "-x", "System:all", path],
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     ).stdout
     return "; ".join(" ".join(line.split()) for line in out.splitlines())

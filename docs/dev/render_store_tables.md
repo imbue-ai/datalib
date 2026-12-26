@@ -11,10 +11,9 @@ nodes, as its render step wrote them.
 says how it is written, and [doltlite](doltlite.md) how to open it.
 
 A source may have a few more tables, holding what its nodes look up in one
-another. A chat source has one or both of `organize_people` and
-`organize_chats`, whose columns are described in `chat-common`'s
-`organize.rs`; Calendar has `organize_events`, described in
-`calendar_render`'s.
+another: `organize_people` and `organize_chats` in a chat source,
+`organize_events` in Calendar. Each one's columns are described where the
+source declares it, in its `organize.rs` or `chat-common`'s.
 
 ## Nodes and documents
 
@@ -190,19 +189,10 @@ How each document was made, and each node in no document: by which version of Da
 |---|---|
 | `uuid` | The node, a `datalib_nodes.uuid`. |
 | `renderer_version` | The version of the code that made it, `<Datalib's>.<the source's>`. NULL on a problem, and on a node an earlier version made that is not made again yet. |
-| `render_unit_key` | What it was made from: the conversation, thread or page, by the key `render_inputs.render_unit_key` lists its raw rows under. NULL in a store that has an `organize_nodes` table, which says it there. |
 | `text_hash_blake3` | A hash of all that a document says and of who and when: it changes when anything shown in the document does. `<how it was worked out>:<BLAKE3 in hex>`. NULL on a node in no document. |
 | `front` | A document's front matter, the facts listed above its text, as JSON: its keys in order, each with its value. NULL on a node in no document. |
 | `heading` | The title drawn above a document that keeps its nodes' text apart, as a chat does. NULL on a document whose own text starts with its title, and on a node in no document. |
 | `read_through` | How far the account has read here, where the source keeps that: a `sections.order_key`, or the start of one. What comes after it is unread. NULL where the source does not say. |
-
-### `kept_documents`
-
-Documents left as an earlier run made them, because making them again failed.
-
-| column | what it holds |
-|---|---|
-| `document_uuid` | The document, a `datalib_nodes.uuid`. |
 
 ### `render_cursor`
 
@@ -216,16 +206,6 @@ How far this store has followed the source's raw store, the one its download wri
 | `rendered_at_utc` | When this row was last written, in UTC. |
 | `tz_offset` | The clock's offset from UTC when it was. |
 
-### `render_inputs`
-
-Which raw rows each render unit (a conversation, a thread, a page) was made from, found or not. Empty in a store that has an `organize_reads` table, which says it there.
-
-| column | what it holds |
-|---|---|
-| `render_unit_key` | The render unit, as `node_renders.render_unit_key` names it. |
-| `input_table` | A table of the raw store. |
-| `input_id` | The row's primary key in it as text, the columns of a longer key joined by `\|`. |
-
 ### `_datalib_meta`
 
 Which version of Datalib last wrote this store, and the shape its tables are in.
@@ -237,7 +217,7 @@ Which version of Datalib last wrote this store, and the shape its tables are in.
 | `written_at_utc` | When it last changed, in UTC. |
 | `tz_offset` | The clock's offset from UTC when it did. |
 
-## How they were made, for Discord and Calendar
+## What each node was made from
 
 ### `organize_functions`
 

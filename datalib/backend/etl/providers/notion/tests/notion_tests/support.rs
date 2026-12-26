@@ -5,7 +5,9 @@ use std::path::Path;
 
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_notion::ingest::official::{query_body, search_body, BASE, PAGE_SIZE};
-use datalib_etl_notion::ingest::{fetch, FetchOptions, FetchSummary, RawDb};
+use datalib_etl_notion::ingest::{fetch, ids, FetchOptions, FetchSummary, RawDb};
+use datalib_etl_notion_render::organize::Notion;
+use datalib_etl_organize_replay::Rendered;
 use datalib_etl_web::http::{fixture_key, HttpRequest, HttpResponse, HttpService};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::{json_response, write_fixture};
@@ -325,4 +327,19 @@ pub async fn stored_comments(store: &Path) -> Vec<(String, String)> {
     db.close().await;
     out.sort();
     out
+}
+
+/// What a render makes of `store`.
+pub async fn rendered(store: &Path) -> Rendered {
+    let source = Notion {
+        source_id: "notion".into(),
+        files_in: "notion/ingest".into(),
+    };
+    let made = datalib_etl_organize_replay::rendered(&source, store).await;
+    made.expect("the store renders")
+}
+
+/// The uuid of a page that says no time it was made.
+pub fn page_uuid(id: &str) -> String {
+    ids::page("notion", id, None).uuid
 }

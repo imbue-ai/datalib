@@ -14,7 +14,7 @@ use datalib_etl_email::ingest::schema_raw::EMAILS_BY_MESSAGE_ID;
 use datalib_etl_email::ingest::schema_raw::{EmlBlobRow, REMOTE_MEDIA};
 use datalib_etl_email::mailbox_labels::{paths_by_id, MailboxNode};
 use datalib_etl_organize::{text, Function, NodeParts, Output, Reader, Row, Source, Table, Units};
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 

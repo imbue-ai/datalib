@@ -8,7 +8,7 @@ title: AirVisual monitors — ship-air | text: Source: AirVisual
 
 AirVisual monitors — ship-air
 
-2 devices · 81 samples across 20 series, Fri Aug 30th, 2024 at 23:00 — Sun Nov 3rd, 2024 at 11:45.
+721 points in 20 series, Fri Aug 30th, 2024 at 23:00 — Sun Nov 3rd, 2024 at 11:45.
 
 Every value is as the device logged it; the sampling interval follows the device's own sensor-mode schedule, so the markers are unevenly spaced by design.
 
@@ -54,7 +54,7 @@ title: AirVisual monitors — ship-air | text: Source: AirVisual
 
 ### Sickbay
 
-*serial `SICKBAY01` · model 30 · firmware 1.1937 / KBG66F85 · clock in America/Denver · last sample Sun Sep 1st, 2024 at 11:25*
+*serial `SICKBAY01` · model 30 · firmware 1.1937 / KBG66F85 · clock in America/Denver · latest Sun Sep 1st, 2024 at 11:25*
 
 | Column | Unit | Samples | Min | Max | Mean | Latest | First | Last | Median gap |
 | `aqi_cn` | AQI | 30 | 2.0 | 232.0 | 26.1 | 2.0 | Fri Aug 30th, 2024 at 23:00 | Sun Sep 1st, 2024 at 11:25 | 5.0m |
@@ -79,7 +79,7 @@ title: AirVisual monitors — ship-air | text: Source: AirVisual
 
 ### Ten Forward
 
-*serial `TENFWD10X` · model 30 · firmware 1.1937 / KBG66F85 · clock in America/Los_Angeles · last sample Sun Nov 3rd, 2024 at 11:45*
+*serial `TENFWD10X` · model 30 · firmware 1.1937 / KBG66F85 · clock in America/Los_Angeles · latest Sun Nov 3rd, 2024 at 11:45*
 
 | Column | Unit | Samples | Min | Max | Mean | Latest | First | Last | Median gap |
 | `aqi_cn` | AQI | 38 | 1.0 | 13.0 | 5.5 | 2.0 | Sat Aug 31st, 2024 at 02:00 | Sun Nov 3rd, 2024 at 11:45 | 15.0m |
@@ -98,23 +98,3 @@ title: AirVisual monitors — ship-air | text: Source: AirVisual
  Sat Aug 31st, 2024 at 02:00 | Sun Nov 3rd, 2024 at 11:45 | 15.0m |
 | `pm25_ugm3` | µg/m³ | 38 | 1.0 | 8.9 | 3.8 | 1.2 | Sat Aug 31st, 2024 at 02:00 | Sun Nov 3rd, 2024 at 11:45 | 15.0m |
 | `temperature_c` | °C | 38 | 21.0 | 23.5 | 22.0 | 21.5 | Sat Aug 31st, 2024 at 02:00 | Sun Nov 3rd, 2024 at 11:45 | 15.0m |
-
---- chunk 6
-title: AirVisual monitors — ship-air | text: Source: AirVisual
-
-## Store
-
-| Samples | 81 |
-| History files read | 9 |
-| History bytes read | 7,075 |
-
-| File | Bytes |
-| `202409_AirVisual_values.txt` | 610 |
-| `202411_AirVisual_values.txt` | 400 |
-| `archive1/197001_AirVisual_values.txt` | 261 |
-| `archive1/202408_AirVisual_values.txt` | 1,893 |
-| `archive1/202408_AirVisual_values.txt` | 1,613 |
-| `archive1/corrupt_202409_AirVisual_values.txt` | 647 |
-| `archive1/restored_202409_AirVisual_values.txt` | 285 |
-| `archive2/202409_AirVisual_values.txt` | 998 |
-| `archive2/202411_AirVisual_values.txt` | 368 |

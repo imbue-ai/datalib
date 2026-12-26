@@ -78,7 +78,7 @@ pub const MEMBERS_BY_SPACE_INDEX_DDL: &str =
 /// A person's memberships, which render finds their name and address by.
 pub const MEMBERS_BY_USER_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS members_by_user ON members(user)";
-/// A space's messages, which render reads a space at a time.
+/// Which spaces have messages.
 pub const MESSAGES_BY_SPACE_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_space ON messages(space, id)";
 pub const MESSAGES_BY_NAME_INDEX_DDL: &str =

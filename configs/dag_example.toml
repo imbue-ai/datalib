@@ -352,15 +352,12 @@ network = "none"
 # Settings `datalib-step` reads, which the runner hands to every step as
 # environment variables.
 [env]
-# How much a render holds in memory at once. It reads the raw store a
-# page of render units at a time (threads, conversations: whatever the
-# source renders as one unit), and loads at most `blob_mb` of their
-# attachments together. Smaller pages hold less and cost more queries;
-# changing them changes no document. The value is `<render_units>,<blob_mb>`;
-# leave it out, or either side empty, for the defaults, which are these.
-# Photos, Notion and Google Drive read the first; chat, email and calendar
-# sources read the second, as the most they hold of rows or files at once.
-DATALIB_STEP_RENDER_PAGES = "500,64"
+# How much a render holds in memory at once: it builds so many units
+# (messages, events, pages) together, and loads at most `blob_mb` of files
+# for them. Fewer hold less and cost more queries; changing this changes
+# no document. The value is `<units>,<blob_mb>`; leave it out, or either
+# side empty, for the defaults, which are these.
+DATALIB_STEP_RENDER_PAGES = "5000,64"
 # What every `embed` and `embed_images` step that sends its work to Modal
 # shares (they do only when their params set
 # `embed_on_modal_from_n_chunks` or `embed_on_modal_from_n_pictures`):

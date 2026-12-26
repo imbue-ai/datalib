@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::CasEdgeRow as _;
-use datalib_etl::blob_cas::{cas_path_for, load_blake3_index, BlobCas, CasEdgeAccumulator};
+use datalib_etl::blob_cas::{load_blake3_index, BlobCas, CasEdgeAccumulator};
 use datalib_etl::bulk::BulkUpsertable as _;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw::{self as dr};
@@ -22,16 +22,13 @@ use datalib_etl::download_problems::RunProblem;
 use datalib_etl::progress::Progress;
 use datalib_etl::prune;
 use datalib_etl::run_problems::{self, RunProblems};
-use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_files::export_files::ExportFiles;
 use datalib_etl_files::file_changes_scan::ScannedFile;
 use datalib_etl_files::file_checkpoint;
-use datalib_etl_macros::RawStoreHandle;
 use datalib_problems::Reason;
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
 use serde_json::{json, Value};
-use sqlx::sqlite::SqlitePool;
 use uuid::Uuid;
 
 use datalib_sql::{sql, sql_id, Sql};
@@ -52,74 +49,8 @@ const INSERT_CHUNK: usize = 400;
 /// export's photos can run to gigabytes, so the walk flushes as it goes.
 const MEDIA_FLUSH_BYTES: usize = 32 * 1024 * 1024;
 
-#[derive(Clone, Debug, RawStoreHandle)]
-pub struct RawDb {
-    pool: SqlitePool,
-    /// The media bytes. `Some` on the ingest path always; `None` only on a
-    /// reader whose store predates any media, since opening a missing
-    /// file read-only is an error and creating it would be a write
-    /// render does not own.
-    cas: Option<BlobCas>,
-    /// The commit a reader is pinned at; `None` for the writer.
-    pin: Option<datalib_etl::pin::Pin>,
-}
-
-impl RawDb {
-    /// Open the store to write it. The record tables are created as the
-    /// walk meets their files, so only the fixed tables are DDL here.
-    pub async fn open(db_path: &Path) -> Result<Self> {
-        let ddl = store_ddl();
-        let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
-        let pool = dr::open_migrating(db_path, &ddl, schema_raw::LADDER).await?;
-        let cas = BlobCas::open(&cas_path_for(db_path)).await?;
-        Ok(Self {
-            pool,
-            cas: Some(cas),
-            pin: None,
-        })
-    }
-
-    /// Open the store to *read* it, for the render step: no discard of
-    /// the working set, no DDL, no commit — three writes to a file render
-    /// does not own. See `datalib_etl::doltlite_raw::open_reader`.
-    ///
-    /// Pinned at `commit`, else HEAD; `None` when nothing is committed.
-    pub async fn open_reader(db_path: &Path, commit: Option<&str>) -> Result<Option<Self>> {
-        let Some(reader) = dr::open_reader(db_path, commit).await? else {
-            return Ok(None);
-        };
-        let cas = BlobCas::open_for_render(db_path).await?;
-        Ok(Some(Self {
-            pool: reader.pool().clone(),
-            cas,
-            pin: Some(reader.pin().clone()),
-        }))
-    }
-
-    pub fn pool(&self) -> &SqlitePool {
-        &self.pool
-    }
-
-    /// The commit this reader reads at. `None` on the writer's handle.
-    pub fn pin(&self) -> Option<&datalib_etl::pin::Pin> {
-        self.pin.as_ref()
-    }
-
-    /// `None` only on a reader whose store has no CAS file — see the field.
-    pub fn cas(&self) -> Option<&BlobCas> {
-        self.cas.as_ref()
-    }
-
-    /// Release every store this handle opened, and wait for the
-    /// connections to go away. Dropping only schedules that.
-    pub async fn close(self) {
-        self.close_all().await;
-    }
-
-    pub async fn load_payloads(&self, table: &str) -> Result<Vec<Value>> {
-        dr::load_payloads(&self.pool, table).await
-    }
-}
+// The record tables are created as the walk meets their files.
+datalib_etl::raw_db!(pub RawDb: CasEntityStore, store_ddl(), schema_raw::LADDER);
 
 #[derive(Debug, Clone)]
 pub struct FetchOptions {
@@ -270,18 +201,16 @@ async fn read_export(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
     // Media after the records are committed: an edge is additive, and a
     // photo that fails to read costs its edge's problem, never the rows.
     // Through the handle's own CAS, so nothing here opens a second store.
-    if let Some(cas) = db.cas() {
-        store_media(
-            &db,
-            cas,
-            &export,
-            &by_table,
-            &opts.progress,
-            found.now(),
-            &mut summary,
-        )
-        .await?;
-    }
+    store_media(
+        &db,
+        db.cas(),
+        &export,
+        &by_table,
+        &opts.progress,
+        found.now(),
+        &mut summary,
+    )
+    .await?;
     found.extend(problems);
     Ok(summary)
 }

@@ -1,11 +1,8 @@
 //! One device's values for one metric, ascending by time — what a
 //! provider's parse produces and a plot consumes.
 
-use std::collections::BTreeMap;
-
 #[derive(Debug, Clone)]
 pub struct Series {
-    pub device: String,
     /// The provider's metric name; the key into its metric table.
     pub metric: String,
     /// Unix milliseconds, ascending.
@@ -16,10 +13,9 @@ pub struct Series {
 }
 
 impl Series {
-    pub fn new(device: String, metric: String) -> Self {
+    pub fn new(metric: impl Into<String>) -> Self {
         Self {
-            device,
-            metric,
+            metric: metric.into(),
             ts_ms: Vec::new(),
             values: Vec::new(),
         }
@@ -28,6 +24,18 @@ impl Series {
     pub fn push(&mut self, ts_ms: i64, value: f64) {
         self.ts_ms.push(ts_ms);
         self.values.push(value);
+    }
+
+    /// Put the points in time order, one moment said twice (as by a file and
+    /// its repaired copy) keeping the later value.
+    pub fn in_order(&mut self) {
+        let points = self.ts_ms.iter().copied().zip(self.values.iter().copied());
+        let mut points: Vec<(i64, f64)> = points.collect();
+        points.sort_by_key(|(t, _)| *t);
+        points.reverse();
+        points.dedup_by_key(|(t, _)| *t);
+        points.reverse();
+        (self.ts_ms, self.values) = points.into_iter().unzip();
     }
 
     pub fn len(&self) -> usize {
@@ -39,18 +47,21 @@ impl Series {
     }
 }
 
-pub fn by_device(series: &[Series]) -> BTreeMap<&str, Vec<&Series>> {
-    let mut out: BTreeMap<&str, Vec<&Series>> = BTreeMap::new();
-    for s in series {
-        out.entry(s.device.as_str()).or_default().push(s);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The clocks going back put an hour's readings after the hour they
+    /// follow in the device's own count, and a pair of files can say one
+    /// moment twice.
+    #[test]
+    fn readings_are_put_in_real_order_and_a_repeat_keeps_the_later() {
+        let mut series = Series::new("m");
+        for (t, v) in [(30, 3.0), (10, 1.0), (20, 2.0), (10, 9.0)] {
+            series.push(t, v);
+        }
+        series.in_order();
+        assert_eq!(series.ts_ms, [10, 20, 30]);
+        assert_eq!(series.values, [9.0, 2.0, 3.0]);
     }
-    out
-}
-
-pub fn latest_ts_ms(series: &[Series]) -> Option<i64> {
-    series.iter().filter_map(|s| s.ts_ms.last()).max().copied()
-}
-
-pub fn earliest_ts_ms(series: &[Series]) -> Option<i64> {
-    series.iter().filter_map(|s| s.ts_ms.first()).min().copied()
 }

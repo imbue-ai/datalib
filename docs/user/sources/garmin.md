@@ -199,7 +199,7 @@ SELECT display_name, json_extract(payload, '$.fullName') AS full_name
 ```
 
 **A metric over days.** The field paths of the usual metrics are in
-`garmin_render/src/render/daily.rs` (`FIELDS`); for example the sleep
+`garmin_render/src/daily.rs` (`FIELDS`); for example the sleep
 score and the resting heart rate:
 
 ```sql

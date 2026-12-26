@@ -52,9 +52,7 @@ pub struct ChatItemRow {
     pub date_sent: i64,
 }
 
-/// Index on `chat_items(chat_id, date_sent)` — supports the
-/// "all messages in a chat, ordered by time" query that render
-/// uses to materialize one document per chat.
+/// Which chats have messages, and a chat's in the order they were sent.
 pub const CHAT_ITEMS_BY_CHAT_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS chat_items_by_chat ON chat_items(chat_id, date_sent)";
 /// A message by its chat and when it was sent, which is all a quote says

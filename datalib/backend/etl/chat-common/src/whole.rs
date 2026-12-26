@@ -63,7 +63,7 @@ impl WholeChat {
     ) -> Result<RenderedDocument> {
         let own = chat_part(profile, source_id, &self.chat, sum)?;
         let parts = std::iter::once(own).chain(said);
-        RenderedDocument::of_parts(&self.chat.chat_uuid, profile.render_version, parts)
+        RenderedDocument::of_parts(&self.chat.chat_uuid, parts)
     }
 }
 

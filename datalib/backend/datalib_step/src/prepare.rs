@@ -70,7 +70,7 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
     if env.function == Function::RenderMarkdown
         && readable
         && !emitter.reported_needs_rerun()
-        && another_version_rendered(env, &tree, crate::source::params_from_env()?).await?
+        && another_build_made(env, &tree, crate::source::params_from_env()?).await?
     {
         tracing::info!(
             step = %env.step,
@@ -472,13 +472,9 @@ async fn reopen(env: &StepEnv, tree: &Path, store: &Path) -> Result<()> {
     }
 }
 
-/// Whether another version of this render made what the store holds
-/// ([`crate::render::another_version_rendered`]).
-async fn another_version_rendered(
-    env: &StepEnv,
-    tree: &Path,
-    params: serde_json::Value,
-) -> Result<bool> {
+/// Whether another build made what the store holds
+/// ([`crate::organize::another_build_made`]).
+async fn another_build_made(env: &StepEnv, tree: &Path, params: serde_json::Value) -> Result<bool> {
     let (source_type, params) = if env.is_diff_group() {
         let (_, params) = crate::render_diff::split_params(params)?;
         (env.diff_source_type()?, params)
@@ -486,7 +482,7 @@ async fn another_version_rendered(
         (env.source_type()?, params)
     };
     let tree = tree.to_path_buf();
-    // Only what the processors declare is read, never the raw store.
+    // Only what the source declares is read, never the raw store.
     let planned = crate::dispatch::plan(
         source_type,
         crate::planned_source::Phase::Render,
@@ -494,10 +490,10 @@ async fn another_version_rendered(
         tree.clone(),
         params,
     )?;
-    let crate::planned_source::Processors::Render(renders) = planned.processors else {
+    let Some(declared) = planned.processors.declared_params() else {
         return Ok(false);
     };
-    tokio::task::spawn_blocking(move || crate::render::another_version_rendered(&tree, &renders))
+    tokio::task::spawn_blocking(move || crate::organize::another_build_made(&tree, &declared))
         .await
         .context("reading the render store's versions panicked")?
 }
@@ -1704,52 +1700,42 @@ mod tests {
     }
 
     /// A `RENDER_VERSION` raised with no table changed is a rerun too, or
-    /// what the new render says would wait for the source's next record. A
-    /// source on `etl/organize` has its version in its params.
+    /// what the new render says would wait for the source's next record.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn documents_another_render_version_made_report_needs_rerun() {
-        use datalib_etl_render::grid_index::RenderedDocument;
+        use datalib_schema::render_cursor::RenderCursorRow;
         let root = tempfile::tempdir().unwrap();
         let env = env_of_type("notion", "notes/render_markdown", Function::RenderMarkdown);
         let tree = root.path().join(&env.step);
-        let this_build = datalib_etl_notion_render::render::render::RENDER_VERSION;
-        for (version, owed) in [(this_build, false), (this_build - 1, true)] {
+        let planned = crate::dispatch::plan(
+            "notion",
+            crate::planned_source::Phase::Render,
+            "notes",
+            tree.clone(),
+            serde_json::json!({}),
+        );
+        let crate::planned_source::Processors::Render(source) = planned.unwrap().processors else {
+            panic!("a render step has a source");
+        };
+        let this_build = crate::organize::declared_params(&*source);
+        let mut before = this_build.clone();
+        before["_organize_version"] = serde_json::json!(source.version() - 1);
+        for (params, owed) in [(this_build, false), (before, true)] {
             let tree = tree.clone();
+            let cursor = RenderCursorRow {
+                source_id: "notes".into(),
+                raw_commit: "c1".into(),
+                params: params.to_string(),
+                rendered_at_utc: "2369-04-15T00:00:00Z".into(),
+                tz_offset: None,
+            };
             tokio::task::spawn_blocking(move || {
                 let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
                     &tree,
-                    datalib_schema::providers::Provider::Test,
+                    datalib_schema::providers::Provider::Notion,
                 )
                 .unwrap();
-                let row = datalib_schema::datalib_nodes::DatalibNode::builder()
-                    .uuid("d1")
-                    .provider(datalib_schema::providers::Provider::Test)
-                    .kind(datalib_schema::kinds::Kind::new("Test"))
-                    .source_label("Test")
-                    .words("Engage.")
-                    .document_uuid(Some("d1".to_string()))
-                    .is_document(true)
-                    .item_count(Some(1))
-                    .build()
-                    .unwrap();
-                store
-                    .put_document(&RenderedDocument {
-                        heading: None,
-                        document_uuid: "d1".into(),
-                        source_id: "notes".into(),
-                        render_unit_key: None,
-                        render_version: version,
-                        rows: vec![row],
-                        sections: Vec::new(),
-                        front: Default::default(),
-                        edges: Vec::new(),
-                        contact: None,
-                        filings: Vec::new(),
-                        photos: Vec::new(),
-                        images: Vec::new(),
-                        problems: Vec::new(),
-                    })
-                    .unwrap();
+                store.write_cursor(&cursor).unwrap();
                 store.commit("test").unwrap();
                 store.close();
             })
@@ -1757,7 +1743,7 @@ mod tests {
             .unwrap();
             let emitter = Emitter::new(env.step.clone());
             run(&env, root.path(), &emitter).await.unwrap();
-            assert_eq!(emitter.reported_needs_rerun(), owed, "version {version}");
+            assert_eq!(emitter.reported_needs_rerun(), owed, "{params}");
         }
     }
 
@@ -1785,7 +1771,7 @@ mod tests {
         .unwrap();
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
-        test_sql!("DROP INDEX node_renders_by_render_unit")
+        test_sql!("DROP INDEX sections_by_node")
             .query()
             .execute(&pool)
             .await
@@ -1813,7 +1799,7 @@ mod tests {
         let pool = plain_pool(&db).await;
         let made: i64 = test_sql!(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index' \
-             AND name = 'node_renders_by_render_unit'"
+             AND name = 'sections_by_node'"
         )
         .query_scalar()
         .fetch_one(&pool)

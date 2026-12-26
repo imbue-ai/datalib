@@ -131,11 +131,7 @@ impl Table {
 
     /// A row of this table to write, every column null.
     pub fn row(&'static self, key: impl Into<String>) -> Row {
-        Row {
-            table: self,
-            key: key.into(),
-            values: vec![None; self.columns.len()],
-        }
+        Row::new(self, key.into(), vec![None; self.columns.len()])
     }
 }
 
@@ -144,14 +140,25 @@ impl Table {
 #[derive(Debug, Clone)]
 pub struct Row {
     pub(crate) table: &'static Table,
-    pub(crate) key: String,
-    /// Shared by every unit that reads the row.
-    pub(crate) values: Vec<Option<Arc<str>>>,
+    /// Shared by every unit that reads the row, so a clone costs nothing.
+    pub(crate) held: Arc<Held>,
+}
+
+/// In the order rows are listed in: by key, then by what they hold.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Held {
+    key: String,
+    pub values: Vec<Option<Box<str>>>,
 }
 
 impl Row {
+    pub(crate) fn new(table: &'static Table, key: String, values: Vec<Option<Box<str>>>) -> Self {
+        let held = Arc::new(Held { key, values });
+        Row { table, held }
+    }
+
     pub fn key(&self) -> &str {
-        &self.key
+        &self.held.key
     }
 
     fn at(&self, column: &str) -> usize {
@@ -164,7 +171,7 @@ impl Row {
     }
 
     pub fn get(&self, column: &str) -> Option<&str> {
-        self.values[self.at(column)].as_deref()
+        self.held.values[self.at(column)].as_deref()
     }
 
     /// A column that holds a number.
@@ -184,21 +191,28 @@ impl Row {
 
     pub fn set(mut self, column: &str, value: impl Into<Option<String>>) -> Self {
         let at = self.at(column);
-        self.values[at] = value.into().map(Arc::from);
+        Arc::make_mut(&mut self.held).values[at] = value.into().map(String::into_boxed_str);
         self
     }
 
     /// The value a unit or a read can name the row by.
     pub(crate) fn by(&self, column: &str) -> Option<&str> {
         if column == self.table.key {
-            Some(&self.key)
+            Some(self.key())
         } else {
             self.get(column)
         }
     }
 
     pub(crate) fn size(&self) -> usize {
-        self.key.len() + self.values.iter().flatten().map(|v| v.len()).sum::<usize>()
+        self.key().len()
+            + self
+                .held
+                .values
+                .iter()
+                .flatten()
+                .map(|v| v.len())
+                .sum::<usize>()
     }
 }
 

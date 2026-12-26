@@ -28,13 +28,6 @@ pub struct EventBatch<'a> {
 /// unusually wide rows should chunk smaller.
 pub const SQL_CHUNK: usize = 400;
 
-/// The most `?` one statement may bind: SQLite's compile-time default,
-/// which doltlite keeps. A `?` run sized from a whole load set passes
-/// every small test and fails on the user with the big mailbox (#1156);
-/// bind an IN list as one JSON array instead (`etl/README.md`
-/// §"Binding a set of values").
-pub const SQLITE_MAX_VARIABLES: usize = datalib_sql::values::MAX_VARIABLES;
-
 pub fn push_placeholders(sql: &mut String, count: usize, cols: usize) {
     for i in 0..count {
         if i > 0 {

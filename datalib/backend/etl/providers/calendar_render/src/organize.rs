@@ -14,7 +14,7 @@ use datalib_etl_organize::{
     json, text, Function, NodeParts, Output, Reader, Row, Source, Table, Units,
 };
 use datalib_etl_render::event::{Changed, Event, EventPage, Series};
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::providers::Provider;

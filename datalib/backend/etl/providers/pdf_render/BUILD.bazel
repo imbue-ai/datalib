@@ -13,6 +13,8 @@ rust_library(
         "@datalib_crates//:async-trait",
     ],
     deps = [
+        "//datalib/backend/etl/doc-common:datalib_etl_doc_common",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/providers/pdf:datalib_etl_pdf",
         "//datalib/backend/etl/providers/pdf_config:datalib_etl_pdf_config",
         "//datalib/backend/etl/render:datalib_etl_render",
@@ -23,7 +25,6 @@ rust_library(
         "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:pdf-inspector",
-        "@datalib_crates//:tracing",
     ],
 )
 
@@ -32,5 +33,21 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_pdf_render",
     edition = "2021",
-    deps = ["@datalib_crates//:tempfile"],
+)
+
+rust_test(
+    name = "render_store_test",
+    size = "small",
+    srcs = ["tests/render_store.rs"],
+    data = ["//datalib/backend/etl/providers/pdf:pdf_fixture"],
+    edition = "2021",
+    env = {"PDF_FIXTURE_DIR": "datalib/backend/etl/providers/pdf/tests/fixtures/pdf_tng"},
+    deps = [
+        ":datalib_etl_pdf_render",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "//datalib/backend/etl/providers/pdf:datalib_etl_pdf",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
 )

@@ -13,8 +13,8 @@ What each source still does itself:
   `src/sheet.rs`, `src/slide.rs`, `notion_render/src/render/enhanced.rs`),
   deciding what
   of it markdown can show;
-- makes its `RenderedDocument`: its title, rows, comments and where it
-  sits in the Library tree.
+- makes its nodes: its title, comments and where it sits in the Library
+  tree.
 
 ## The model
 
@@ -40,10 +40,9 @@ a page's own run (`Page`, a video's player).
 
 ## A page of records
 
-`record_page` makes the `RenderedDocument` of a page that lists records:
-the page is a node, and each record on it a node under it, drawn as its
-name over what it says, in a box of its own (`Page`, `Node`,
-`rendered`). The source says what each record is called, when it was made
+`record_page` makes the nodes of a page that lists records: the page's
+own, and each record's under it, drawn as its name over what it says, in
+a box of its own (`Page`, `Node`, `Page::nodes`). The source says what each record is called, when it was made
 and what blocks it says. Facebook's pages of export files are drawn this
 way (`facebook_render/src/pages.rs`).
 

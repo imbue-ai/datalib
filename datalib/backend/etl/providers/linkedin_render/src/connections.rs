@@ -11,9 +11,6 @@ use crate::ids;
 use crate::raw::field;
 use crate::render::{RENDER_VERSION, SOURCE_LABEL};
 
-/// Human label + grouping for every LinkedIn connection.
-const GROUP_LABEL: &str = "Connections";
-
 pub fn profile() -> ContactRenderProfile {
     ContactRenderProfile {
         provider: Provider::Linkedin,
@@ -63,12 +60,10 @@ pub fn card(source_id: &str, row: &Value) -> ContactDoc {
         differs_in: Vec::new(),
         contact: person,
         doc_uuid: id.uuid,
-        group_label: GROUP_LABEL.to_string(),
         address_book: Some(people(source_id)),
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     }
 }
@@ -117,7 +112,6 @@ mod tests {
             c.contact.source_url.as_deref(),
             Some("https://www.linkedin.com/in/angelicajeannelim")
         );
-        assert_eq!(c.group_label, "Connections");
         // The bare `16 Jun 2026` date is normalized to an offset-bearing
         // RFC 3339 timestamp (midnight UTC) so the grid can sort/derive
         // `created_at_utc` from it — a raw `16 Jun 2026` would render

@@ -2,37 +2,100 @@
 //! `datalib_etl_organize` decides what a run owes and keeps the store
 //! right; this gives it the stores and says how far it is.
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{self, BlobCas};
 use datalib_etl::checkpointer::Checkpointer;
 use datalib_etl::doltlite_raw::{self, Reader as RawStore};
 use datalib_etl::progress::Progress;
 use datalib_etl_organize::{shape_hash, Batch, Limits, Observer, Report, Run, Source};
-use datalib_etl_render::indexed_markdown::{blocking, IndexedMarkdownStore};
+use datalib_etl_render::indexed_markdown::{blocking, schema_hash, IndexedMarkdownStore};
+use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::render_cursor::RenderCursorRow;
-use serde_json::Value;
+use datalib_sql::sql;
+use serde_json::{Map, Value};
 
-use crate::render::{
-    download_problems, report_holdings, with_the_builds, RenderReport, RenderSource,
-};
+use crate::render::{report_holdings, RenderReport, RenderSource};
 
-/// The key the source's version sits under in the stored params, so that a
-/// store another version made is known without the raw one.
-pub(crate) const VERSION_PARAM: &str = "_organize_version";
+/// What every node of a source depends on besides its rows, by the key it is
+/// stored under: a run whose params are not the stored ones makes every node
+/// again. The first is a person's, and the rest are the build's.
+const OWN_PARAM: &str = "organize";
+/// The source's version.
+const VERSION_PARAM: &str = "_organize_version";
+/// A hash of its `organize_` tables.
+const TABLES_PARAM: &str = "_organize_tables";
+/// A hash of the render store's own tables.
+const STORE_SCHEMA_PARAM: &str = "_store_schema";
+/// What a handle normalizes to.
+const HANDLE_RULES_PARAM: &str = "_handle_rules";
+/// What the shared writers put on every source's pages.
+const SHARED_RULES_PARAM: &str = "_shared_render_rules";
 
-/// The key a hash of its `organize_` tables sits under, for the same
-/// reason: they are made again, and filled again, by the next run.
-pub(crate) const TABLES_PARAM: &str = "_organize_tables";
-
-/// What every node of the source depends on besides its rows.
 pub fn declared_params(source: &dyn Source) -> Value {
-    let own = [
-        ("organize".to_string(), Value::from(source.params())),
-        (VERSION_PARAM.to_string(), Value::from(source.version())),
-        (TABLES_PARAM.to_string(), Value::from(shape_hash(source))),
+    let mut params = params_of(source.params(), source.version());
+    params[TABLES_PARAM] = shape_hash(source).into();
+    params
+}
+
+/// What a render with these settings, at this version, declares.
+pub(crate) fn params_of(own: String, version: u32) -> Value {
+    let params = [
+        (OWN_PARAM, Value::from(own)),
+        (VERSION_PARAM, Value::from(version)),
+        (STORE_SCHEMA_PARAM, Value::from(schema_hash())),
+        (
+            HANDLE_RULES_PARAM,
+            Value::from(datalib_handle::RULES_VERSION),
+        ),
+        (
+            SHARED_RULES_PARAM,
+            Value::from(datalib_etl_render::SHARED_RULES_VERSION),
+        ),
     ];
-    with_the_builds(own.into_iter()).into()
+    let params = params.map(|(key, value)| (key.to_string(), value));
+    params.into_iter().collect::<Map<_, _>>().into()
+}
+
+/// The params that differ between `stored` and `declared`, by key.
+fn changed_params(stored: &str, declared: &Value) -> Vec<String> {
+    let stored: Map<String, Value> = serde_json::from_str(stored).unwrap_or_default();
+    let empty = Map::new();
+    let declared = declared.as_object().unwrap_or(&empty);
+    let keys: BTreeSet<&String> = stored.keys().chain(declared.keys()).collect();
+    keys.into_iter()
+        .filter(|key| stored.get(*key) != declared.get(*key))
+        .cloned()
+        .collect()
+}
+
+/// Whether another build made what is under `rendered_root`, so that the next
+/// run makes all of it again, which nothing else would say is owed. A param a
+/// person changed is the runner's to notice.
+pub fn another_build_made(rendered_root: &Path, declared: &Value) -> Result<bool> {
+    let Some(store) = IndexedMarkdownStore::open_for_reading(rendered_root, None)? else {
+        return Ok(false);
+    };
+    let cursor = store.cursor();
+    store.close();
+    let changed = cursor?.map(|c| changed_params(&c.params, declared));
+    Ok(changed.is_some_and(|changed| changed.iter().any(|key| key != OWN_PARAM)))
+}
+
+/// What the raw store says its download could not do, as its reader sees it.
+async fn download_problems(raw: &RawStore) -> Result<Vec<ProblemRow>> {
+    let rows = sql!(
+        "datalib_step.organize.read_download_problems",
+        "SELECT * FROM problems ORDER BY problem_uuid"
+    )
+    .query()
+    .fetch_all(raw.pool())
+    .await
+    .context("read the raw store's problems")?;
+    rows.iter().map(ProblemRow::from_row).collect()
 }
 
 struct Stores {
@@ -43,7 +106,7 @@ struct Stores {
 impl Stores {
     /// The raw store at `pin`, or at its last commit; none where nothing
     /// was ever downloaded.
-    async fn open(raw_db: &std::path::Path, pin: Option<&str>) -> Result<Option<Self>> {
+    async fn open(raw_db: &Path, pin: Option<&str>) -> Result<Option<Self>> {
         if !raw_db.exists() {
             return Ok(None);
         }
@@ -121,12 +184,10 @@ pub fn organize_source(source: &dyn Source, run: RenderSource) -> Result<RenderR
         rendered_root,
         now,
         cadence,
-        page_size,
+        limits,
         raw_db,
         progress,
-        ..
     } = run;
-    let raw_db = raw_db.context("a source that is organized has a raw store")?;
     let declared = declared_params(source).to_string();
     let store = IndexedMarkdownStore::open(&rendered_root, provider)
         .map(|s| s.with_now(&now))
@@ -138,10 +199,6 @@ pub fn organize_source(source: &dyn Source, run: RenderSource) -> Result<RenderR
         checkpointer: Checkpointer::new(cadence),
         units: 0,
         docs: 0,
-    };
-    let limits = Limits {
-        bytes: page_size.bytes as usize,
-        ..Limits::default()
     };
     let ran = blocking(async {
         let Some(stores) = Stores::open(&raw_db, None).await? else {
@@ -158,10 +215,11 @@ pub fn organize_source(source: &dyn Source, run: RenderSource) -> Result<RenderR
         };
         let ran = run.bring_up_to_date(&mut sealing).await;
         let commit = stores.raw.pin().commit().to_string();
+        let found = download_problems(&stores.raw).await;
         stores.close().await;
-        ran.map(|report| Some((report, commit)))
+        anyhow::Ok(Some((ran?, commit, found?)))
     });
-    let ran: Option<(Report, String)> = match ran {
+    let ran: Option<(Report, String, Vec<ProblemRow>)> = match ran {
         Ok(ran) => ran,
         Err(e) => {
             store.close();
@@ -170,7 +228,7 @@ pub fn organize_source(source: &dyn Source, run: RenderSource) -> Result<RenderR
     };
     let (docs, unsealed) = (sealing.docs, sealing.checkpointer.pending());
     let mut removed = 0;
-    if let Some((report, raw_commit)) = &ran {
+    if let Some((report, raw_commit, found)) = &ran {
         removed = report.documents_removed;
         log(&name, report, started.elapsed());
         let stored = store.cursor()?;
@@ -186,33 +244,17 @@ pub fn organize_source(source: &dyn Source, run: RenderSource) -> Result<RenderR
             })?;
         }
         // Last, so under nodes this store still holds.
-        let found = download_problems(&raw_db, Some(raw_commit))
-            .with_context(|| format!("read the download's problems for {name}"))?;
         let step = datalib_store_meta::step_of(&raw_db)
             .with_context(|| format!("{} is in no step's tree", raw_db.display()))?;
         store
-            .file_download_problems(&step, &found, |table, id| source.nodes_of_record(table, id))
+            .file_download_problems(&step, found, |table, id| source.nodes_of_record(table, id))
             .with_context(|| format!("file the problems of {name}'s download"))?;
     }
     let mut summary = format!("render {name}: {docs} document(s)");
     if removed > 0 {
         summary.push_str(&format!(", {removed} removed upstream"));
     }
-    store
-        .commit(&summary)
-        .with_context(|| format!("commit render store for {name}"))?;
-    let problems = store.own_problem_counts()?;
-    let holdings = store.holdings()?;
-    let head = store.content_version()?;
-    store.close();
-    Ok(RenderReport {
-        docs,
-        removed,
-        holdings,
-        problems,
-        head,
-        unsealed,
-    })
+    RenderReport::of(store, &summary, docs, removed, unsealed)
 }
 
 fn log(name: &str, report: &Report, took: std::time::Duration) {
@@ -224,6 +266,7 @@ fn log(name: &str, report: &Report, took: std::time::Duration) {
         .collect();
     tracing::info!(
         source = name,
+        everything_because = report.everything_because,
         raw_changes = report.raw_changes,
         units = units.join(", "),
         failed = report.failed,
@@ -258,7 +301,7 @@ impl Observer for Handing<'_> {
 /// their own, which is thrown away.
 pub(crate) fn made_at(
     source: &dyn Source,
-    raw_db: &std::path::Path,
+    raw_db: &Path,
     pin: &str,
     since: &str,
     on_batch: &mut (dyn FnMut(Batch) -> Result<()> + Send),
@@ -290,8 +333,11 @@ pub(crate) fn made_at(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::planned_source::Renders;
+    use crate::bridge::{commit, Bridge};
     use datalib_etl_organize::{text, Function, Output, Reader, Table, Units};
+    use datalib_etl_render::grid_index::{build_grid_index, open_index};
+    use datalib_etl_render::indexed_markdown::path_for;
+    use datalib_sql::{test_sql_id, Sql};
 
     static RAW: Table = Table {
         name: "logs",
@@ -351,9 +397,102 @@ mod tests {
         store.commit("test").unwrap();
         store.close();
         for (functions, owed) in [(OLD, false), (NEW, true)] {
-            let renders = Renders::Organize(Box::new(Logs(functions)));
-            let owes = crate::render::another_version_rendered(root.path(), &renders).unwrap();
+            let owes = another_build_made(root.path(), &declared_params(&Logs(functions))).unwrap();
             assert_eq!(owes, owed);
         }
+    }
+
+    async fn run(root: &Path) -> RenderReport {
+        let source = crate::bridge::run_in(root);
+        let ran = tokio::task::spawn_blocking(move || organize_source(&Bridge, source));
+        ran.await.unwrap().unwrap()
+    }
+
+    fn raw_db(root: &Path) -> std::path::PathBuf {
+        crate::bridge::run_in(root).raw_db
+    }
+
+    const SENT: &str = "INSERT INTO messages VALUES ('m1', 'bridge', 'Engage.')";
+
+    /// Every download commits a `sync_runs` row, so a raw store's head moves
+    /// on every sync. A render that then moved its own version would run
+    /// everything downstream again with nothing to do.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_with_nothing_to_build_moves_no_version() {
+        let root = tempfile::tempdir().unwrap();
+        let raw = raw_db(root.path());
+        commit(&raw, &[SENT]).await;
+        let first = run(root.path()).await.head;
+        assert!(first.is_some());
+        assert_eq!(run(root.path()).await.head, first, "the same raw commit");
+        commit(
+            &raw,
+            &[
+                "CREATE TABLE noted (id TEXT)",
+                "INSERT INTO noted VALUES ('x')",
+            ],
+        )
+        .await;
+        assert_eq!(
+            run(root.path()).await.head,
+            first,
+            "a raw commit of nothing it reads"
+        );
+    }
+
+    /// Spelled any other way, the index would run once more on every sync,
+    /// for a commit it had already read at the seal.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_reports_its_head_as_the_store_spells_it() {
+        let root = tempfile::tempdir().unwrap();
+        commit(&raw_db(root.path()), &[SENT]).await;
+        let report = run(root.path()).await;
+        let store = path_for(&crate::bridge::run_in(root.path()).rendered_root);
+        let head = doltlite_raw::content_version_at_path(&store).await.unwrap();
+        let claims = crate::render::claims("bridge/render_markdown", &report);
+        assert_eq!(claims[0].version, head.expect("the run committed"));
+    }
+
+    /// Whatever the raw rows did, the index a pass over each run leaves holds
+    /// what the store does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_index_follows_every_run() {
+        let root = tempfile::tempdir().unwrap();
+        let (raw, rendered) = (raw_db(root.path()), crate::bridge::run_in(root.path()));
+        let index = datalib_core::layout::grid_index_db(root.path());
+        let index = open_index(&index).await.unwrap();
+        // The index files what the store has at the top under the source's node.
+        const NODES: &str = "SELECT json_array(uuid, document_uuid, preview, item_count, \
+            (SELECT uuid FROM datalib_nodes p WHERE p.uuid = n.parent_uuid AND p.source_id = 'bridge')) \
+            FROM datalib_nodes n WHERE source_id = 'bridge' ORDER BY uuid";
+        for (changes, nodes) in [
+            (vec![SENT], 2),
+            (
+                vec!["INSERT INTO messages VALUES ('m2', 'bridge', 'Hold.'), ('m3', 'sickbay', 'Next.')"],
+                5,
+            ),
+            (vec!["UPDATE messages SET says = 'Belay that.' WHERE id = 'm2'"], 5),
+            (vec!["UPDATE messages SET chat_id = 'sickbay' WHERE id = 'm1'"], 5),
+            (vec!["DELETE FROM messages WHERE chat_id = 'bridge'"], 3),
+            (vec!["DELETE FROM messages", "INSERT INTO messages VALUES ('m2', 'bridge', 'Again.')"], 2),
+            (vec!["DELETE FROM messages"], 0),
+        ] {
+            commit(&raw, &changes).await;
+            run(root.path()).await;
+            build_grid_index(&index, root.path(), |_: &str| {}, None)
+                .await
+                .unwrap();
+            let store = path_for(&rendered.rendered_root);
+            let store = doltlite_raw::open_reader(&store, None).await.unwrap().unwrap();
+            let read = |pool: sqlx::SqlitePool| async move {
+                let nodes = Sql::dynamic(test_sql_id!(), NODES);
+                nodes.query_scalar::<String>().fetch_all(&pool).await.unwrap()
+            };
+            let made = read(store.pool().clone()).await;
+            store.close().await;
+            assert_eq!(made.len(), nodes, "{changes:?}: {made:?}");
+            assert_eq!(read(index.clone()).await, made, "after {changes:?}");
+        }
+        index.close().await;
     }
 }

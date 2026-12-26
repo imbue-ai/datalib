@@ -37,7 +37,7 @@ shape.
 | core | shell that feeds it | what it decides |
 |---|---|---|
 | `supervisor::tick::tick(shape, intent, facts) -> Tick` in `dag/src/supervisor/tick.rs` | the loop in `supervisor/round.rs` | what each step is doing, and what to start, stop and close |
-| `RenderPlan::decide(stored, params, version_changed)` in `datalib_step/lib/src/render.rs` | `render_source` | diff from the cursor, or render everything |
+| `go_on_from(cursor, …)` in `etl/organize/src/run.rs` | `Run::owe` | the commit to diff from, or why every unit is built again |
 | `select_targets` in `slack/src/ingest/mod.rs` | `fetch` | which conversations to walk |
 | `coverage::gaps(want, held)` in `etl/web/src/coverage.rs` | each provider's walk | which stretches of a range are still owed |
 | `Scan::changes_since(prev) -> Changes` in `etl/files/src/file_changes_scan.rs` | `scan` | which files were added, modified, moved, removed |
@@ -55,15 +55,14 @@ function over values; the I/O stays behind.
 
 Concretely:
 
-- **Name the decision as a type** (`RenderPlan::{FromCursor,
-  Everything}`, `Changes`, `StatusView`), so it can be asserted on,
-  logged and shown.
+- **Name the decision as a type** (`Changes`, `StatusView`), so it can be
+  asserted on, logged and shown.
 - **Pass `now` in.** A core function that needs the time takes it as
   an argument; the shell reads the clock once (`DATALIB_DAG_NOW`
   where a step has it).
 - **A value that already carries the bytes should not also write
-  them.** The write belongs in the sink that receives a
-  `RenderedDocument`, not in the renderer that built it.
+  them.** The write belongs in what receives a `NodeParts`, not in the
+  renderer that built it.
 - **A plan before a loop.** When a walk has passes — a forward walk
   from a cursor, a refresh window, a backfill — compute the list of
   passes first, as a value, then loop over it.
@@ -83,7 +82,7 @@ is the whole pattern.
 ### Tests
 
 Name a core function's tests for the rule they pin
-(`a_param_change_renders_everything`), not the mechanism. A shell's
+(`a_setting_that_changed_is_named_and_its_value_is_not`), not the mechanism. A shell's
 tests run against a store, a tempdir or a subprocess, and there should be
 few of them. If one is asserting on a decision, the decision is on the
 wrong side of the line.
@@ -146,7 +145,7 @@ A clone is a candidate, not a verdict. For each one, decide:
   one home both callers can already reach: the same file, the same
   crate, or a shared crate both already depend on (`chat-common`,
   `timeseries_render`, `forge-*-common`, `agent_sessions*`,
-  `datalib_etl_render::processor`, `datalib_id::Minter`,
+  `datalib_etl_organize`, `datalib_id::Minter`,
   `datalib_etl::entity_store`). A new dependency edge is fine only if it
   respects the graph's direction: render depends on ingest, never the
   reverse, and `chat-common` stays render-only.

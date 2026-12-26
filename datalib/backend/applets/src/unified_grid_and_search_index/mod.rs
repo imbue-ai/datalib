@@ -2251,8 +2251,6 @@ mod tests {
             heading: None,
             document_uuid: row.uuid.clone(),
             source_id: source,
-            render_unit_key: None,
-            render_version: 1,
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),

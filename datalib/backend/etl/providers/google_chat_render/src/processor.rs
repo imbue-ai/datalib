@@ -6,7 +6,7 @@ use datalib_etl::processor::PlanContext;
 use datalib_etl_google_chat::ingest::schema_raw::{split_message_key, GoogleChatAttachmentRow};
 use datalib_etl_google_chat_config::GoogleChatRenderConfig;
 use datalib_etl_organize::Source;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 
 use crate::ids;
 use crate::organize::GoogleChat;

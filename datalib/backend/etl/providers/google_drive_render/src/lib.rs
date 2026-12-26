@@ -7,12 +7,11 @@ pub mod comments;
 pub mod doc;
 pub mod ids;
 pub mod kinds;
+pub mod organize;
 pub mod processor;
 pub mod render;
 pub mod sheet;
 pub mod slide;
-pub mod store;
-pub mod tree;
 pub mod unsupported;
 
 /// What `blocks` show, as the markdown their tests read.

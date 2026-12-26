@@ -7,7 +7,9 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_etl::doltlite_raw::{self, StoreKind};
+use datalib_etl_airvisual_render::sensors::SENSORS as AIRVISUAL;
 use datalib_etl_time_series::{index, store, Summary};
+use datalib_etl_yolink_render::sensors::SENSORS as YOLINK;
 use datalib_time_series_schema::{TimeSeries, Unreadable};
 
 use crate::events::{Emitter, OutputClaim};
@@ -26,24 +28,18 @@ pub fn index_rel() -> String {
 /// Every time series a source's raw store holds, read at its head, and
 /// each record that could not be read. An arm here is a type
 /// [`SourceType::renders_time_series`] says yes for.
-fn read(
+async fn read(
     source_type: SourceType,
     raw: &Path,
     source_id: &str,
 ) -> Result<(Vec<TimeSeries>, Vec<Unreadable>)> {
     match source_type {
         SourceType::Garmin => {
-            let read = datalib_etl_garmin_render::render::time_series::read(raw, source_id, None)?;
+            let read = datalib_etl_garmin_render::time_series::read(raw, source_id).await?;
             Ok((read.time_series, read.unreadable))
         }
-        SourceType::Yolink => Ok((
-            datalib_etl_yolink_render::render::time_series::read(raw, source_id)?,
-            Vec::new(),
-        )),
-        SourceType::Airvisual => Ok((
-            datalib_etl_airvisual_render::render::time_series::read(raw, source_id)?,
-            Vec::new(),
-        )),
+        SourceType::Yolink => Ok((YOLINK.time_series(raw, source_id).await?, Vec::new())),
+        SourceType::Airvisual => Ok((AIRVISUAL.time_series(raw, source_id).await?, Vec::new())),
         other => anyhow::bail!(
             "a `{}` source renders no time series; take its `render_time_series` step out \
              of the config",
@@ -61,7 +57,7 @@ pub async fn run_render(
     let source_type = SourceType::parse(env.source_type()?)
         .with_context(|| format!("unknown source type {:?}", env.group_type))?;
     let raw = data_root.join(env.raw_store_rel()?);
-    let (wanted, unreadable) = read(source_type, &raw, &env.group)?;
+    let (wanted, unreadable) = read(source_type, &raw, &env.group).await?;
     // A file that could not be read costs its own time series and
     // nothing else; it is a warning row in this step's own store, which
     // the index files a node for (`datalib_step_problems::of_step`).

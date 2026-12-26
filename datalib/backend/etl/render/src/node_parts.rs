@@ -1,17 +1,16 @@
 //! One node and all that is stored of it alone: its row, what it says in
 //! its document, and what hangs off it. Everything a render store or the
 //! grid index holds is written from these, so what one message costs does
-//! not depend on its chat. A source that still renders a document whole has
-//! it taken apart here ([`RenderedDocument::into_parts`]).
+//! not depend on its chat.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ops::Deref;
 
 use anyhow::{bail, ensure, Context, Result};
 use datalib_contact_schema::NormalizedContact;
 use datalib_photo_schema::NormalizedPhoto;
 use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeBuilder};
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::ProblemRow;
@@ -19,9 +18,8 @@ use datalib_schema::providers::Provider;
 use datalib_schema::row_images::RowImage;
 
 use crate::front_matter::Front;
-use crate::grid_index::{first_repeated, RenderedDocument, RenderedNode};
+use crate::grid_index::{first_repeated, RenderedDocument};
 use crate::order_key::OrderKey;
-use crate::processor::Emitted;
 use crate::section::Section;
 
 #[derive(Debug, Clone)]
@@ -67,6 +65,22 @@ impl NodeParts {
             document: None,
             problems: Vec::new(),
         }
+    }
+
+    /// A node that is only `row`, in the document `document`, with a problem
+    /// for whatever of the row had to give. An error where nothing is left to
+    /// name the node by.
+    pub fn built(row: DatalibNodeBuilder, source_id: &str, document: &str) -> Result<Self> {
+        let mut problems = Vec::new();
+        let row = row.build_or_record(source_id, document, &mut problems);
+        let row = row.with_context(|| format!("a node of {document}: {problems:?}"))?;
+        Ok(NodeParts {
+            problems,
+            ..NodeParts::of(DatalibNode {
+                source_id: Some(source_id.to_string()),
+                ..row
+            })
+        })
     }
 
     /// A node in no document: a folder, a channel, an account.
@@ -310,19 +324,15 @@ impl RenderedDocument {
         Ok(())
     }
 
-    /// The document those of `parts` that are in it make, for a diff, which
-    /// compares documents.
+    /// The document those of `parts` that are in it make.
     pub fn of_parts(
         document_uuid: &str,
-        render_version: u32,
         parts: impl IntoIterator<Item = NodeParts>,
     ) -> Result<Self> {
         let mut facts = None;
         let mut out = RenderedDocument {
             document_uuid: document_uuid.to_string(),
             source_id: String::new(),
-            render_unit_key: Some(document_uuid.to_string()),
-            render_version,
             rows: Vec::new(),
             sections: Vec::new(),
             front: Front::default(),
@@ -334,7 +344,7 @@ impl RenderedDocument {
             images: Vec::new(),
             problems: Vec::new(),
         };
-        let mut sections: BTreeMap<OrderKey, Section> = BTreeMap::new();
+        let mut sections: std::collections::BTreeMap<OrderKey, Section> = Default::default();
         for part in parts {
             if let Some(section) = part.section {
                 let key = section.order_key.clone().unwrap_or_default();
@@ -358,74 +368,5 @@ impl RenderedDocument {
         out.contact = facts.contact;
         out.photos = facts.photos;
         Ok(out)
-    }
-}
-
-impl TryFrom<RenderedNode> for NodeParts {
-    type Error = anyhow::Error;
-
-    fn try_from(n: RenderedNode) -> Result<Self> {
-        let mut place = NodeParts::place(&n.node, n.provider, &n.source_label)?;
-        place.row.diff_status = n.diff_status.map(|s| s.as_str().to_string());
-        Ok(place)
-    }
-}
-
-/// What made a node, as `node_renders` keeps it of a document or a place.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Maker {
-    /// `None` for a source whose nodes are each made on their own.
-    pub render_unit_key: Option<String>,
-    pub render_version: u32,
-}
-
-/// All there is to be under one uuid, in place of all there was: a document
-/// with its nodes, a place, or nothing.
-pub(crate) struct Whole {
-    pub uuid: String,
-    pub maker: Maker,
-    pub parts: Vec<Checked>,
-    pub problems: Vec<ProblemRow>,
-}
-
-impl Whole {
-    pub fn nothing(uuid: &str) -> Self {
-        Whole {
-            uuid: uuid.to_string(),
-            maker: Maker::default(),
-            parts: Vec::new(),
-            problems: Vec::new(),
-        }
-    }
-}
-
-impl TryFrom<Emitted> for Whole {
-    type Error = anyhow::Error;
-
-    fn try_from(out: Emitted) -> Result<Self> {
-        let uuid = out.owner().to_string();
-        let maker = Maker {
-            render_unit_key: out.render_unit_key().map(str::to_string),
-            render_version: out.render_version(),
-        };
-        let (parts, mut problems) = match out {
-            Emitted::Document(mut md) => {
-                let problems = std::mem::take(&mut md.problems);
-                (md.into_parts()?, problems)
-            }
-            Emitted::Node(n) => (vec![n.try_into()?], Vec::new()),
-        };
-        let mut parts = parts
-            .into_iter()
-            .map(NodeParts::checked)
-            .collect::<Result<Vec<_>>>()
-            .with_context(|| format!("document {uuid}"))?;
-        problems.extend(parts.iter_mut().flat_map(Checked::take_problems));
-        Ok(Whole {
-            uuid,
-            maker,
-            parts,
-            problems,
-        })
     }
 }

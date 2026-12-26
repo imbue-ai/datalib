@@ -10,7 +10,7 @@ use datalib_etl_google_chat::ingest::schema_raw::GoogleChatAttachmentRow;
 use datalib_etl_google_chat::ingest::schema_raw::MESSAGES_BY_THREAD_STARTED;
 use datalib_etl_organize::{Function, NodeParts, Output, Reader, Row, Source, Table, Units};
 use datalib_etl_render::order_key::OrderKey;
-use datalib_etl_render::processor::NodeName;
+use datalib_etl_render::problem::NodeName;
 use datalib_handle::Handle;
 use datalib_schema::providers::Provider;
 
