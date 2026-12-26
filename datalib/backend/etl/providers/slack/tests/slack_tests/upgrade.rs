@@ -283,7 +283,7 @@ async fn a_store_with_read_marks_in_its_sidecars_opens_with_them_in_read_marks()
             ),
         ]
     );
-    let read_states = db.load_read_states().await.unwrap();
+    let read_states = datalib_etl_slack_loaded::read_states(&db).await.unwrap();
     assert_eq!(read_states[0]["last_read"], "1.5", "{read_states:?}");
     db.close().await;
 }

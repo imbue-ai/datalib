@@ -51,11 +51,7 @@ pub static MEDIA: Table = Table {
 };
 
 /// Which files the backup holds.
-pub static MEDIA_FILES: Table = Table {
-    name: "wa_media_files",
-    key: "id",
-    columns: &[text("blake3")],
-};
+pub static MEDIA_FILES: Table = Table::by_id("wa_media_files", &[text("blake3")]);
 
 /// What is put on a message: a reaction, where [`EMOJI`] has its row.
 pub static ADD_ONS: Table = Table {

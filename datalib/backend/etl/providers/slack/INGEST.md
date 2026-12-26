@@ -761,8 +761,7 @@ and is only logged
   `last_read` goes to `read_marks` (below); **the rest is volatile**:
   the content payload is just `{"id": …}`, and the state lives in the
   `volatile_payload` column of `channel_read_states_bookkeeping`, so a
-  new `latest` alone does not move the store's version.
-  `RawDb::load_read_states` lays the three back together. Upserted every
+  new `latest` alone does not move the store's version. Upserted every
   run; never pruned.
 - **A followed thread's own mark.** `conversations.replies` puts
   `last_read` and `subscribed` on its copy of the root of a thread the

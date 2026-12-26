@@ -237,6 +237,9 @@ pub fn unified_index_block() -> String {
          # and puts it in the keyword search. Sources go above this block.\n\
          \n\
          [[groups]]\nid = \"{g}\"\nname = \"Grid and Search Index\"\n\n{}\n\
+         # Search finds people a message holds only an id for by the name you\n\
+         # gave them in the contacts app, else by what the source calls them.\n\
+         [steps.params]\nresolve_names = \"contact_or_source\"\n\n\
          [[applets]]\ngroup = \"{g}\"\nid = \"{g}\"\ncommand = \"datalib-applet {g}\"\n\
          network = \"any\"\n\n\
          [[applets]]\ngroup = \"{g}\"\nid = \"datalib_contacts\"\n\
@@ -718,6 +721,9 @@ mod tests {
         let locks: Vec<&str> = cfg.locks.iter().map(|l| l.name.as_str()).collect();
         assert_eq!(locks, ["index"]);
         assert_eq!(cfg.applets.len(), 3);
+        assert!(appended
+            .text
+            .contains("resolve_names = \"contact_or_source\""));
         let source_at = appended.text.find("[[groups]]\nid = \"slack\"").unwrap();
         let index_at = appended
             .text

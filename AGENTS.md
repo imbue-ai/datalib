@@ -32,7 +32,7 @@ can, so nothing new should depend on that copy.
 Everything has an address, a `datalib:` link
 ([`uri/README.md`](datalib/backend/uri/README.md)), and everything sits
 in one tree, the Library, where a person makes folders and keeps links
-([`home/README.md`](datalib/backend/home/README.md)). Give a new thing a
+([`annotations/README.md`](datalib/backend/annotations/README.md)). Give a new thing a
 `datalib:` name and a place in that tree. Don't build a second way (a
 bookmark list, a tag store, another hierarchy).
 

@@ -107,7 +107,7 @@ network = "any"
 
 # Search finds someone a record names by handle alone under the name of the
 # contact they are linked to. No source here names anyone so today.
-INDEX_PARAMS = {"resolve_names": "contact"}
+INDEX_PARAMS = {"resolve_names": "contact_or_source"}
 
 # What the build leaves under the root that a library has no use for.
 BUILD_ONLY = (

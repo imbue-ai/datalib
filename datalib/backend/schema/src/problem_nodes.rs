@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 /// Something that went wrong with a record or a document. Each problem is a
 /// node too: its words are its `datalib_nodes` row, and this row has the
-/// rest.
+/// rest. Its `parent_uuid` there is what it is about: a node of this store,
+/// or the source or the step, whose nodes only the grid index has.
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, PortableTable, sqlx::FromRow,
 )]

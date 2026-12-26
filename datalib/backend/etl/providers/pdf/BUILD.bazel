@@ -79,6 +79,7 @@ rust_test(
     edition = "2021",
     env = {"PDF_FIXTURE_DIR": "datalib/backend/etl/providers/pdf/tests/fixtures/pdf_tng"},
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         ":datalib_etl_pdf",
         "//datalib/backend/etl/providers/pdf_render:datalib_etl_pdf_render",
         "//datalib/backend/etl:datalib_etl",

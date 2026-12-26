@@ -6,66 +6,47 @@ use datalib_etl_organize::{json, text, worked_out, Row, Table};
 use serde_json::Value;
 
 /// By what it is of: [`PROFILE`] is who the account is.
-pub static ACCOUNT: Table = Table {
-    name: "garmin_account",
-    key: "id",
-    columns: &[json("payload")],
-};
+pub static ACCOUNT: Table = Table::by_id("garmin_account", &[json("payload")]);
 pub const PROFILE: &str = "social_profile";
 
 /// A row per metric and day.
-pub static DAILY: Table = Table {
-    name: "garmin_daily",
-    key: "id",
-    columns: &[
+pub static DAILY: Table = Table::by_id(
+    "garmin_daily",
+    &[
         text("metric"),
         text("calendar_date"),
         worked_out("said", SAID),
     ],
-};
+);
 /// What a metric said of the day, of one that [`FIELDS`](crate::daily::FIELDS)
 /// are read from: the others go by the minute, and are most of the store.
 const SAID: &str = "CASE WHEN {metric} IN ('daily_summary', 'fitness_age', 'hrv', \
      'max_metrics', 'respiration', 'sleep', 'spo2', 'training_readiness') \
      THEN CASE WHEN json_valid({payload}, 10) THEN json({payload}) ELSE 'not JSON' END END";
-pub static WEIGH_INS: Table = Table {
-    name: "garmin_weigh_ins",
-    key: "id",
-    columns: &[
+pub static WEIGH_INS: Table = Table::by_id(
+    "garmin_weigh_ins",
+    &[
         text("timestamp_gmt"),
         text("weight_g"),
         text("source_type"),
         json("payload"),
     ],
-};
-pub static DEVICES: Table = Table {
-    name: "garmin_devices",
-    key: "id",
-    columns: &[text("product_display_name"), json("payload")],
-};
-pub static ACTIVITIES: Table = Table {
-    name: "garmin_activities",
-    key: "id",
-    columns: &[json("payload")],
-};
+);
+pub static DEVICES: Table = Table::by_id(
+    "garmin_devices",
+    &[text("product_display_name"), json("payload")],
+);
+pub static ACTIVITIES: Table = Table::by_id("garmin_activities", &[json("payload")]);
 /// By the activity's id.
-pub static DETAILS: Table = Table {
-    name: "garmin_activity_details",
-    key: "id",
-    columns: &[json("payload")],
-};
+pub static DETAILS: Table = Table::by_id("garmin_activity_details", &[json("payload")]);
 /// An activity's original files, by `owner_id`.
-pub static FILES: Table = Table {
-    name: "garmin_activity_files",
-    key: "id",
-    columns: &[text("owner_id"), text("blake3")],
-};
+pub static FILES: Table =
+    Table::by_id("garmin_activity_files", &[text("owner_id"), text("blake3")]);
 /// Personal records, badges, gear, workouts and goals.
-pub static ITEMS: Table = Table {
-    name: "garmin_items",
-    key: "id",
-    columns: &[text("kind"), text("upstream_id"), json("payload")],
-};
+pub static ITEMS: Table = Table::by_id(
+    "garmin_items",
+    &[text("kind"), text("upstream_id"), json("payload")],
+);
 
 /// What `payload` says at `key`, as text.
 fn said(payload: &Value, key: &str) -> Option<String> {

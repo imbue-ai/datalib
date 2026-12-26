@@ -2,10 +2,12 @@
 // load their own list — through the same probe and the same grid the
 // email and Claude forms use.
 import { test, expect, type Page } from "@playwright/test";
-import { reviewToml, row, wizardOf } from "./wizard-helpers";
+import { openAdvanced, reviewToml, row, wizardOf } from "./wizard-helpers";
 import {
   fillConfigEditor,
   gotoManageWithConfig,
+  groupRow,
+  pickRowMenu,
   savedConfig,
   expectSyncEverything,
   SAVE_ANSWERED,
@@ -291,4 +293,45 @@ test("the attachment cap is edited in units and written the same way", async ({ 
   // Clearing the number drops the cap entirely: no limit, not zero.
   await amount.fill("");
   await expect(toml).not.toContainText("blob_size_limit_bytes");
+});
+
+/// Slack's messages hold ids, so the form asks what name search finds
+/// people by. The setting is the whole library's: a source added to a
+/// config that does not say writes the default, and an edit writes only
+/// an answer that changed.
+test("adding Slack says whose names search looks up, and an edit keeps it", async ({
+  page,
+  request,
+}) => {
+  expect(original).not.toContain("resolve_names");
+  await pickSlack(page);
+  await row(page, "Name").locator(".wiz-input").fill("Away Slack");
+  await openAdvanced(page);
+  const names = wizard(page).getByRole("radiogroup", { name: "Names in search" });
+  const byContact = names.getByRole("radio", { name: "The name you gave them" });
+  await expect(byContact).toBeChecked();
+  await wizard(page).getByRole("button", { name: "Add source" }).click();
+  await expect(page.getByText("Added Away Slack.")).toBeVisible({ timeout: SAVE_ANSWERED });
+  const added = await savedConfig(request);
+  expect(added.match(/^resolve_names = .*$/gm)).toEqual(['resolve_names = "contact_or_source"']);
+
+  const reopen = async () => {
+    await pickRowMenu(page, groupRow(page, "away-slack"), "Edit settings…", wizard(page));
+    await openAdvanced(page);
+  };
+  const save = async () => {
+    await wizard(page).getByRole("button", { name: "Save changes" }).click();
+    await expect(wizard(page)).toHaveCount(0, { timeout: SAVE_ANSWERED });
+  };
+  await reopen();
+  await expect(byContact).toBeChecked();
+  await save();
+  expect(await savedConfig(request)).toBe(added);
+
+  await reopen();
+  await names.getByRole("radio", { name: /^None/ }).check();
+  await save();
+  expect(await savedConfig(request)).toBe(
+    added.replace('resolve_names = "contact_or_source"', 'resolve_names = "off"'),
+  );
 });

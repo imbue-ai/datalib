@@ -66,6 +66,7 @@ rust_test(
     },
     proc_macro_deps = ["@datalib_crates//:async-trait"],
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
         "//datalib/backend/etl/providers/claude_render:datalib_etl_claude_render",

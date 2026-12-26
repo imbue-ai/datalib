@@ -93,8 +93,7 @@ at all on those rows. `content_tables_changed` is the check: ingest
 the same input twice under two nows and it must name no table — each
 file-backed provider's tests do exactly that.
 
-Every object row gets a sidecar row in the same transaction; use
-`ensure_object_row` to seed both. Two kinds of table keep none, since a
+Every object row gets a sidecar row in the same transaction. Two kinds of table keep none, since a
 file read whole has no per-record fetch to stamp: a table the mirror
 engine copies from a SQLite file (`etl/sqlite_mirror`), and an export's
 per-file tables (`datalib_etl_files::export_files`).

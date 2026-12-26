@@ -10,11 +10,6 @@ id = "sms_backup_restore/ingest"
 command = "datalib-step run ingest sms_backup_restore"
 network = "any"
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # The directory is the whole archive: every *.xml in it is read, and a
 # message no backup file still holds leaves the mirror on the next sync.
 [steps.params.backup]

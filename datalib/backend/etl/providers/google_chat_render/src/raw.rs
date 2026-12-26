@@ -12,42 +12,24 @@ use crate::formatted::users_in;
 
 /// The one row of the account, by the name latchkey gives it: its address,
 /// for a browser sign-in.
-pub static ACCOUNT: Table = Table {
-    name: schema_raw::ACCOUNT,
-    key: "id",
-    columns: &[],
-};
-pub static SPACES: Table = Table {
-    name: schema_raw::SPACES,
-    key: "id",
-    columns: &[json("payload")],
-};
-pub static MEMBERS: Table = Table {
-    name: schema_raw::MEMBERS,
-    key: "id",
-    columns: &[text("space"), text("user"), json("payload")],
-};
+pub static ACCOUNT: Table = Table::by_id(schema_raw::ACCOUNT, &[]);
+pub static SPACES: Table = Table::by_id(schema_raw::SPACES, &[json("payload")]);
+pub static MEMBERS: Table = Table::by_id(
+    schema_raw::MEMBERS,
+    &[text("space"), text("user"), json("payload")],
+);
 /// Everyone who sent a message, by `users/<id>`.
-pub static USERS: Table = Table {
-    name: schema_raw::USERS,
-    key: "id",
-    columns: &[json("payload")],
-};
-pub static MESSAGES: Table = Table {
-    name: schema_raw::MESSAGES,
-    key: "id",
-    columns: &[
+pub static USERS: Table = Table::by_id(schema_raw::USERS, &[json("payload")]);
+pub static MESSAGES: Table = Table::by_id(
+    schema_raw::MESSAGES,
+    &[
         text("space"),
         value(&schema_raw::MESSAGES_BY_THREAD_STARTED),
         json("payload"),
     ],
-};
+);
 /// Which blob each file a message carries is, by message and file.
-pub static ATTACHMENTS: Table = Table {
-    name: schema_raw::ATTACHMENTS,
-    key: "id",
-    columns: &[text("blake3")],
-};
+pub static ATTACHMENTS: Table = Table::by_id(schema_raw::ATTACHMENTS, &[text("blake3")]);
 
 pub fn said(v: &Value, pointer: &str) -> Option<String> {
     let text = v.pointer(pointer).and_then(Value::as_str).map(str::trim);

@@ -168,7 +168,7 @@ async fn a_closed_dm_is_checked_again_a_day_after_its_last_walk() {
 
     sync(&api, &out, |o| FetchOptions { now: at(25), ..o }).await;
     assert_eq!(checked_at(&out).await["D2"], at(25));
-    let raw = datalib_etl_slack::ingest::block_on_load_all(&db_path_for(&out)).unwrap();
+    let raw = datalib_etl_slack_loaded::block_on_load_all(&db_path_for(&out)).unwrap();
     let later: BTreeSet<&str> = raw
         .messages
         .iter()
@@ -256,7 +256,7 @@ async fn a_dm_is_walked_again_when_it_gets_activity() {
     record_run(&run2, &[("C1", T2), ("D1", T1), ("G1", T2), ("D2", T1)]);
     sync(&run2, &out, |o| o).await;
 
-    let raw = datalib_etl_slack::ingest::block_on_load_all(&db_path_for(&out)).unwrap();
+    let raw = datalib_etl_slack_loaded::block_on_load_all(&db_path_for(&out)).unwrap();
     let held: BTreeSet<(String, String)> = raw
         .messages
         .iter()

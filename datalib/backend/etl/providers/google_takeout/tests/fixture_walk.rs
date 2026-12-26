@@ -2,6 +2,7 @@
 //! TNG-themed Takeout tree and assert each feed lands the rows
 //! the provider's INGEST.md promises.
 
+use datalib_etl_test_support::copy_tree;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -513,19 +514,6 @@ async fn a_link_in_an_unpacked_export_is_not_read() {
 }
 
 // ── #898: a file that is gone takes its records with it ─────────────
-
-fn copy_tree(from: &Path, to: &Path) {
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dest = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            std::fs::create_dir_all(&dest).unwrap();
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).unwrap();
-        }
-    }
-}
 
 /// A private copy of the fixture export, a store, and a cache, so a test
 /// can delete files between syncs.

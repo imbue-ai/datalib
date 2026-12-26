@@ -34,41 +34,24 @@ use sqlx::{Row as _, SqlitePool};
 
 const NOW: &str = "2369-04-15T00:00:00+00:00";
 
-static CHATS: Table = Table {
-    name: "chats",
-    key: "id",
-    columns: &[text("name"), text("kind")],
-};
-static MESSAGES: Table = Table {
-    name: "messages",
-    key: "id",
-    columns: &[
+static CHATS: Table = Table::by_id("chats", &[text("name"), text("kind")]);
+static MESSAGES: Table = Table::by_id(
+    "messages",
+    &[
         text("chat_id"),
         text("author"),
         json("payload"),
         value(&MESSAGES_BY_ANSWERED),
     ],
-};
+);
 /// Which message each answers, which only its payload says.
 static MESSAGES_BY_ANSWERED: RawIndex =
     RawIndex::new("messages_by_answered", "messages", "{payload->$.reply_to}");
-static USERS: Table = Table {
-    name: "users",
-    key: "id",
-    columns: &[json("payload")],
-};
+static USERS: Table = Table::by_id("users", &[json("payload")]);
 /// One the source does not list.
-static LOGS: Table = Table {
-    name: "logs",
-    key: "id",
-    columns: &[],
-};
+static LOGS: Table = Table::by_id("logs", &[]);
 /// A message under each tag its payload names, which no raw column does.
-static TAGGED: Table = Table {
-    name: "organize_tagged",
-    key: "id",
-    columns: &[text("tag").indexed()],
-};
+static TAGGED: Table = Table::by_id("organize_tagged", &[text("tag").indexed()]);
 
 const RAW_DDL: &[&str] = &[
     // `seen` is a column the source does not declare.
@@ -1370,11 +1353,7 @@ async fn a_table_declared_in_other_words_is_the_same_table() {
     world.check(&SHIP, &reworded, "reworded").await;
 }
 
-static BADGES: Table = Table {
-    name: "badges",
-    key: "id",
-    columns: &[text("says")],
-};
+static BADGES: Table = Table::by_id("badges", &[text("says")]);
 
 /// Everyone's badge, in a table only some stores have.
 struct Badges {
@@ -1538,11 +1517,7 @@ async fn rows_that_share_a_key_and_a_column_some_stores_lack_are_read() {
 }
 
 /// A log kept in the order it was written, whatever its entries' ids.
-static LOG: Table = Table {
-    name: "log",
-    key: "id",
-    columns: &[text("says")],
-};
+static LOG: Table = Table::by_id("log", &[text("says")]);
 
 struct Log;
 

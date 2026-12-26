@@ -32,11 +32,7 @@ pub static SESSIONS: Table = Table {
 };
 
 /// Which blob each image of a record is.
-pub static RECORD_BLOBS: Table = Table {
-    name: "record_blobs",
-    key: "id",
-    columns: &[text("blake3")],
-};
+pub static RECORD_BLOBS: Table = Table::by_id("record_blobs", &[text("blake3")]);
 
 /// What a raw `transcripts` row says of its document.
 #[derive(Debug, Default)]

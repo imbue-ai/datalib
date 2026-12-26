@@ -244,6 +244,41 @@ async fn reactions_and_files_come_and_go() {
     assert!(page(&world, RIKER).contains("IMG-1701.jpg"));
 }
 
+/// A caption is what its message says, whether or not the backup names the
+/// file, and it was once drawn as the file's address.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caption_is_its_messages_text() {
+    let world = world().await;
+    world
+        .after(&[
+            &said(1, 2, 1, 1, ""),
+            &said(2, 2, 1, 3, ""),
+            &said(3, 2, 1, 1, "Its own words."),
+            "INSERT INTO message_media (message_row_id, file_path, media_caption) VALUES \
+             (1, NULL, 'The viewscreen, @100000000000108.'), \
+             (2, 'Media/warp-core.mp4', 'Before the shudder.'), \
+             (3, NULL, 'Its caption.')",
+        ])
+        .await;
+    let drawn = page(&world, BRIDGE);
+    assert!(drawn.contains("The viewscreen, "), "{drawn}");
+    assert!(
+        drawn.contains("datalib:handle/whatsapp/100000000000108"),
+        "a caption names people too: {drawn}"
+    );
+    assert!(drawn.contains("Before the shudder."), "{drawn}");
+    assert!(drawn.contains("Its own words."), "{drawn}");
+    assert!(!drawn.contains("Its caption."), "{drawn}");
+    assert!(!drawn.contains("(source: "), "{drawn}");
+
+    world
+        .after(&["UPDATE message_media SET media_caption = 'After it.' WHERE message_row_id = 2"])
+        .await;
+    let drawn = page(&world, BRIDGE);
+    assert!(drawn.contains("After it."), "{drawn}");
+    assert!(!drawn.contains("Before the shudder."), "{drawn}");
+}
+
 /// Each chat has a mark, in the order WhatsApp keeps its messages in, and
 /// nobody's own message is unread.
 #[tokio::test(flavor = "multi_thread")]

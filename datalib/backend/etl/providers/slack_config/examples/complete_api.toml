@@ -19,11 +19,6 @@ blob_size_limit_bytes = "1 MB"  # skip an attachment larger than this; unset is 
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 100       # Slack rate-limits hard; the default is 50
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]

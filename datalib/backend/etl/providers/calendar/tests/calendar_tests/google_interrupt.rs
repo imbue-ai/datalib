@@ -1,6 +1,6 @@
 //! A Google Calendar download cut off at any request, then run again,
 //! ends with the store an uninterrupted run leaves
-//! (`datalib_etl_web::interrupt`). The primary calendar lists over
+//! (`datalib_etl_test_support::interrupt`). The primary calendar lists over
 //! two pages; run from an empty store, and from the store that run left
 //! against calendars where one series was cancelled but for an occurrence
 //! that stands, another with nothing said of its occurrence (so the
@@ -13,15 +13,13 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::stop::StopFlag;
-use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_calendar::ingest::google::{self, events_url};
 use datalib_etl_calendar::ingest::{db_path_for, RawDb};
+use datalib_etl_test_support::interrupt::{dump_tables, every_cut_resumes, run_whole, Rig};
 use datalib_etl_web::http::LatchkeySettings;
-use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
 use datalib_etl_web::playback;
 use serde_json::json;
 
-use crate::caldav_interrupt::{copy_store, every};
 use crate::google_playback::{calendar_list, fixture, page, AWAY, PRIMARY};
 
 /// The listing carries whole events and the token moves with the last
@@ -168,11 +166,8 @@ struct Google {
 impl Rig for Google {
     type Store = RawDb;
 
-    async fn seed(&self, dir: &Path) -> Result<()> {
-        match &self.earlier {
-            Some(earlier) => copy_store(earlier, dir),
-            None => Ok(()),
-        }
+    fn earlier(&self) -> Option<&Path> {
+        self.earlier.as_deref()
     }
 
     async fn open(&self, dir: &Path) -> Result<RawDb> {
@@ -196,17 +191,8 @@ impl Rig for Google {
         playback::scope(&self.playback, download).await.map(|_| ())
     }
 
-    async fn seal(&self, db: RawDb) -> Result<()> {
-        db.commit_all("test").await?;
-        db.close().await;
-        Ok(())
-    }
-
-    async fn contents(&self, dir: &Path) -> Result<String> {
-        let db = self.open(dir).await?;
-        let out = dump_tables(db.pool(), TABLES).await;
-        db.close().await;
-        out
+    async fn contents(&self, db: &RawDb) -> Result<String> {
+        dump_tables(db.pool(), TABLES).await
     }
 }
 
@@ -217,12 +203,7 @@ async fn a_first_google_sync_cut_off_at_any_request_resumes_to_the_same_store() 
         playback: tape(d.path(), Edition::Before),
         earlier: None,
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -233,19 +214,11 @@ async fn a_later_google_sync_cut_off_at_any_request_resumes_to_the_same_store() 
         earlier: None,
     };
     let earlier = d.path().join("earlier");
-    std::fs::create_dir_all(&earlier).unwrap();
-    let db = first.open(&earlier).await.unwrap();
-    first.download(&db, StopFlag::new()).await.unwrap();
-    first.seal(db).await.unwrap();
+    run_whole(&first, &earlier).await.unwrap();
 
     let rig = Google {
         playback: tape(d.path(), Edition::After),
         earlier: Some(earlier),
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
 }

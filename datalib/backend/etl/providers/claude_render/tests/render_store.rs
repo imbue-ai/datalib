@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use datalib_etl_claude::{ids, ingest::schema_raw::full_ddl};
 use datalib_etl_claude_render::organize::Claude;
+use datalib_etl_organize_replay::in_order;
 use datalib_etl_organize_replay::World;
 use serde_json::{json, Value};
 
@@ -65,16 +66,6 @@ fn doc(id: &str, name: &str, created_at: Option<&str>) -> String {
     let payload = json!({"file_name": name, "content": format!("What {name} says."),
                          "created_at": created_at});
     put("project_docs", id, ("project_uuid", STAFF), payload)
-}
-
-/// Each of `parts` is on the page, after the one before it.
-fn in_order(page: &str, parts: &[&str]) {
-    let mut rest = page;
-    for part in parts {
-        let at = rest.find(part);
-        let at = at.unwrap_or_else(|| panic!("no {part:?} left in:\n{page}"));
-        rest = &rest[at + part.len()..];
-    }
 }
 
 fn set<const N: usize>(tree: [&str; N]) -> BTreeSet<String> {
@@ -164,6 +155,28 @@ async fn a_conversation_reads_down_the_branch_last_seen() {
     // Going back to the first question shows that branch, after the other.
     world.after(&[&chat("m-2", None, messages)]).await;
     in_order(&page(), &["How fast, exactly?", "How fast?", "Quite fast."]);
+}
+
+/// claude.ai sends some thoughts with no words, between two tool calls as
+/// anywhere: one was a bare header that split the run of them in two.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thought_with_no_words_is_left_out() {
+    let world = world().await;
+    let call = |id: &str| json!({"type": "tool_use", "id": id, "name": "Read", "input": {}});
+    let thought = |words: &str| json!({"type": "thinking", "thinking": words});
+    let steps = json!([
+        thought("Read it twice."),
+        call("t-1"),
+        thought(""),
+        call("t-2"),
+        {"type": "text", "text": "Warp nine."},
+    ]);
+    let messages = vec![said("m-1", "assistant", 0, None, steps)];
+    let tree = world.after(&[&chat("m-1", None, messages)]).await;
+    let thoughts = tree.iter().filter(|n| n.starts_with("LLM Thinking"));
+    assert_eq!(thoughts.count(), 1, "{tree:?}");
+    let page = world.page(&ids::conversation("tng", "c-1").uuid);
+    assert!(page.contains("3 tool steps"), "{page}");
 }
 
 /// A task's log is read in its own order, not its events' ids'; and an

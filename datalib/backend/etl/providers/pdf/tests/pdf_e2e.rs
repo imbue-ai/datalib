@@ -1,5 +1,6 @@
 //! End-to-end over the fixture corpus: scan → store → render.
 
+use datalib_etl_test_support::copy_tree;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -521,20 +522,6 @@ async fn every_page_is_a_node_in_its_document() -> Result<()> {
     found.sort();
     assert_eq!(found, [false, true]);
     Ok(())
-}
-
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dest = to.join(entry.file_name());
-        // Bazel's runfiles are symlinks; follow them.
-        if std::fs::metadata(entry.path()).unwrap().is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).unwrap();
-        }
-    }
 }
 
 async fn problems(h: &Harness) -> Result<Vec<(String, String)>> {

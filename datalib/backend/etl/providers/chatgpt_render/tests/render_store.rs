@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use datalib_etl_chatgpt::{ids, ingest::schema_raw::full_ddl};
 use datalib_etl_chatgpt_render::organize::Chatgpt;
+use datalib_etl_organize_replay::in_order;
 use datalib_etl_organize_replay::{costs_the_same_in_a_larger_store, World};
 use serde_json::{json, Value};
 
@@ -62,16 +63,6 @@ fn chat(
 fn asks(id: &str, title: &str, gizmo: Option<&str>) -> String {
     let question = said("user", Some(0), text("Status?"));
     chat(id, title, gizmo, "m-1", &[("m-1", "root", question)])
-}
-
-/// Each of `parts` is on the page, after the one before it.
-fn in_order(page: &str, parts: &[&str]) {
-    let mut rest = page;
-    for part in parts {
-        let at = rest.find(part);
-        let at = at.unwrap_or_else(|| panic!("no {part:?} left in:\n{page}"));
-        rest = &rest[at + part.len()..];
-    }
 }
 
 fn set<const N: usize>(tree: [&str; N]) -> BTreeSet<String> {

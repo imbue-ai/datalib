@@ -43,7 +43,7 @@
                                                   on one; written only by the
                                                   `datalib_contacts` applet, read by
                                                   the index's step where the config
-                                                  says `resolve_names = "contact"`
+                                                  says `resolve_names = "contact_or_source"`
 <data_root>/datalib_curated/datalib_annotations/annotations.doltlite_db
                                                   the labels a person made and what a
                                                   person or an agent said about things:

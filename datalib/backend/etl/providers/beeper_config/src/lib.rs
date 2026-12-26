@@ -27,8 +27,8 @@ pub const EXAMPLES: &[datalib_source_common::ConfigExample] = &[
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BeeperConfig {
-    /// The options every source takes: an attachment size limit, when to
-    /// give up on failing requests, and the debugging event tape.
+    /// The options every source takes: an attachment size limit, and when
+    /// to give up on failing requests.
     #[serde(default)]
     pub common: SourceCommon,
     #[serde(default)]

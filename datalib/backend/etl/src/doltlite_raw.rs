@@ -3089,40 +3089,6 @@ async fn fold_on(pool: &SqlitePool) -> Result<Option<Folded>> {
 
 // ── Generic object-table ops ────────────────────────────────────────
 
-/// Pre-seed an `id`-only row (NULL payload) and its sidecar, for an entity
-/// we know exists upstream but haven't fetched. Existing rows are untouched.
-/// Takes a transaction so both inserts land atomically.
-///
-/// `table` is interpolated; callers pass a trusted identifier.
-pub async fn ensure_object_row(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    table: &str,
-    id: &str,
-) -> Result<()> {
-    let data_sql = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.insert_object_stub"),
-        format!("INSERT INTO {table} (id) VALUES (?) ON CONFLICT(id) DO NOTHING"),
-    );
-    // Audited: `table` interpolated per the contract above; `id` is bound.
-    data_sql
-        .query()
-        .bind(id)
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("ensure_object_row data {table}={id}"))?;
-
-    let bk_sql = Sql::dynamic(sql_id!("etl.doltlite_raw.insert_object_stub_bookkeeping"), format!(
-        "INSERT INTO {table}_bookkeeping (id, attempt_count) VALUES (?, 0) ON CONFLICT(id) DO NOTHING"
-    ));
-    bk_sql
-        .query()
-        .bind(id)
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("ensure_object_row bookkeeping {table}={id}"))?;
-    Ok(())
-}
-
 /// What an upsert of `bk_table` sets `attempt_count` to: one more for a
 /// sync that has not tried the record yet. Every write a sync makes is
 /// stamped with that sync's one now, so the writes of one fetch (the
@@ -3139,8 +3105,6 @@ pub(crate) fn attempt_count_after(bk_table: &str) -> String {
 /// `Some(err)` is failure (leaves `fetched_at_utc`, sets `last_error`). Both
 /// set `last_attempt_at_utc`, and count the attempt once per sync
 /// ([`attempt_count_after`]).
-///
-/// Upserts, so it is safe even when [`ensure_object_row`] hasn't pre-seeded.
 pub async fn record_object_attempt(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     table: &str,
@@ -3257,7 +3221,7 @@ async fn record_object_bookkeeping(
 ///
 /// The bookkeeping is a failed attempt's, deliberately: `last_error`
 /// carries what the rule measured, and keeps the record among the
-/// unfetched ones ([`failed_ids`]). That alone fetches nothing: only a
+/// unfetched ones. That alone fetches nothing: only a
 /// provider that tries those records again — Slack's attachment retry —
 /// picks the file up once the limit allows it. Only the `problems` row
 /// differs: a warning with the rule's own reason, because nothing
@@ -3368,111 +3332,12 @@ async fn record_fetch_problem(
     write_fetch_problems(tx, &key, severity, [problem], &earlier, now).await
 }
 
-/// The single chokepoint a provider calls once its own
-/// `INSERT … ON CONFLICT(id) DO UPDATE` has run inside `tx`: stamp
-/// bookkeeping, commit, then mirror the rows to the wire tape.
-///
-/// The tape append fires only after the commit succeeds, so a rolled-back tx
-/// leaves no orphan line. A tape failure logs at `error!` but does not fail
-/// the caller — the doltlite row is the source of truth, and failing here
-/// would lie about whether the data landed.
-pub async fn write_events_to_raw_storage_layer(
-    mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
-    tape: Option<&crate::event_tape::EventTape>,
-    events: &[(&str, &str, &serde_json::Value)],
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    for (table, id, _) in events {
-        record_object_attempt(&mut tx, table, id, None, now).await?;
-    }
-    tx.commit()
-        .await
-        .context("commit write_events_to_raw_storage_layer tx")?;
-    if let Some(t) = tape {
-        for (table, id, payload) in events {
-            if let Err(e) = t.append(table, id, payload) {
-                tracing::error!(
-                    event = "event_tape_append_failed",
-                    table = *table,
-                    id = *id,
-                    error = %format!("{e:#}"),
-                    "event tape append failed after doltlite commit; row IS persisted, tape is missing a line — investigate"
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-// Defined in `crate::bulk` (a primitive of the bulk write path), re-exported
-// here because providers reach for it next to the chokepoint.
-pub use crate::bulk::EventBatch;
-
-/// Bulk sibling of [`write_events_to_raw_storage_layer`], for a provider that
-/// has already issued its chunked entity upserts inside `tx`: stamps one
-/// bookkeeping batch per [`EventBatch`], commits, then appends to the tape.
-///
-/// Non-event tables (sidecars, file-imported data with no wire) want
-/// [`crate::bulk::bulk_upsert_bookkeeping`] directly, with no tape.
-pub async fn bulk_upsert_events(
-    mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
-    tape: Option<&crate::event_tape::EventTape>,
-    batches: &[EventBatch<'_>],
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    for b in batches {
-        crate::bulk::bulk_upsert_bookkeeping(
-            &mut tx,
-            b.table,
-            b.rows.iter().map(|(id, _)| *id),
-            now,
-        )
-        .await?;
-    }
-    tx.commit().await.context("commit bulk_upsert_events tx")?;
-    if let Some(t) = tape {
-        for b in batches {
-            if b.rows.is_empty() {
-                continue;
-            }
-            if let Err(e) = t.append_batch(b) {
-                tracing::error!(
-                    event = "event_tape_append_failed",
-                    table = b.table,
-                    count = b.rows.len(),
-                    error = %format!("{e:#}"),
-                    "event tape append_batch failed after doltlite commit; rows ARE persisted, tape is missing lines — investigate"
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-/// [`bulk_upsert_events`] for the common case where the caller has a
-/// [`crate::bulk::BulkUpsertable`] row vec rather than rows already written
-/// into a transaction. `payloads` carries one `(id, &Value)` per row so the
-/// tape line can mirror the upstream JSON.
-pub async fn bulk_upsert_with_tape<T: crate::bulk::BulkUpsertable>(
+/// [`crate::bulk::bulk_upsert`] for rows whose per-fetch fields
+/// [`split_volatile`] took out: `volatile` goes to the sidecar in the same
+/// transaction, and an id absent from it leaves `volatile_payload` NULL.
+pub async fn bulk_upsert_split<T: crate::bulk::BulkUpsertable>(
     pool: &sqlx::SqlitePool,
-    tape: Option<&crate::event_tape::EventTape>,
     rows: &[T],
-    payloads: &[(&str, &serde_json::Value)],
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    bulk_upsert_with_tape_split(pool, tape, rows, payloads, &[], now).await
-}
-
-/// [`bulk_upsert_with_tape`] where the caller has already run
-/// [`split_volatile`]: `rows` carry the content half, `volatile` the split-out
-/// fields (written to the sidecar in the same tx), and `tape_payloads` the
-/// full reconstructed wire object. Ids absent from `volatile` leave
-/// `volatile_payload` NULL.
-pub async fn bulk_upsert_with_tape_split<T: crate::bulk::BulkUpsertable>(
-    pool: &sqlx::SqlitePool,
-    tape: Option<&crate::event_tape::EventTape>,
-    rows: &[T],
-    tape_payloads: &[(&str, &serde_json::Value)],
     volatile: &[(&str, &serde_json::Value)],
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
@@ -3482,28 +3347,12 @@ pub async fn bulk_upsert_with_tape_split<T: crate::bulk::BulkUpsertable>(
     let mut tx = pool
         .begin()
         .await
-        .with_context(|| format!("begin bulk_upsert_with_tape {} tx", T::TABLE))?;
+        .with_context(|| format!("begin bulk_upsert_split {} tx", T::TABLE))?;
     crate::bulk::bulk_upsert_in_tx(&mut tx, rows, now).await?;
     set_volatile_payloads_in_tx(&mut tx, T::TABLE, volatile).await?;
     tx.commit()
         .await
-        .with_context(|| format!("commit bulk_upsert_with_tape {} tx", T::TABLE))?;
-    if let Some(t) = tape {
-        let batch = EventBatch {
-            table: T::TABLE,
-            rows: tape_payloads,
-        };
-        if let Err(e) = t.append_batch(&batch) {
-            tracing::error!(
-                event = "event_tape_append_failed",
-                table = T::TABLE,
-                count = tape_payloads.len(),
-                error = %format!("{e:#}"),
-                "event tape append_batch failed after doltlite commit; rows ARE persisted, tape is missing lines — investigate"
-            );
-        }
-    }
-    Ok(())
+        .with_context(|| format!("commit bulk_upsert_split {} tx", T::TABLE))
 }
 
 pub async fn set_volatile_payloads_in_tx(
@@ -3694,28 +3543,6 @@ pub async fn record_object_error(
     record_object_attempt(tx, table, id, Some(err), now).await
 }
 
-pub async fn failed_ids(pool: &SqlitePool, table: &str) -> Result<Vec<String>> {
-    let sql = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.list_failed_object_ids"),
-        format!(
-            "SELECT t.id FROM {table} t \
-         LEFT JOIN {table}_bookkeeping b ON b.id = t.id \
-         WHERE b.last_error IS NOT NULL \
-            OR (t.payload IS NULL AND COALESCE(b.attempt_count, 0) > 0)"
-        ),
-    );
-    // Audited: `table` interpolated as an identifier; no runtime values.
-    let rows = sql
-        .query()
-        .fetch_all(pool)
-        .await
-        .with_context(|| format!("select failed_ids({table})"))?;
-    rows.iter()
-        .map(|r| r.try_get::<String, _>("id"))
-        .collect::<Result<_, _>>()
-        .with_context(|| format!("decode failed_ids({table})"))
-}
-
 pub async fn load_payloads(pool: &SqlitePool, table: &str) -> Result<Vec<Value>> {
     // `json(payload)` so we get text back whether the column holds a JSONB
     // blob or a JSON text literal.
@@ -3739,35 +3566,6 @@ pub async fn load_payloads(pool: &SqlitePool, table: &str) -> Result<Vec<Value>>
         })
         .collect::<Result<_>>()
         .with_context(|| format!("read {table} payloads"))
-}
-
-pub async fn load_payloads_with_id(pool: &SqlitePool, table: &str) -> Result<Vec<(String, Value)>> {
-    let sql = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.list_payloads_with_id"),
-        format!(
-        "SELECT id, json(payload) AS payload FROM {table} WHERE payload IS NOT NULL ORDER BY id"
-    ),
-    );
-    let rows = sql
-        .query()
-        .fetch_all(pool)
-        .await
-        .with_context(|| format!("select {table} id+payloads"))?;
-    decode_id_payloads(table, &rows)
-}
-
-fn decode_id_payloads(
-    table: &str,
-    rows: &[sqlx::sqlite::SqliteRow],
-) -> Result<Vec<(String, Value)>> {
-    rows.iter()
-        .map(|r| {
-            let id: String = r.try_get("id")?;
-            let payload: String = r.try_get("payload")?;
-            Ok((id, serde_json::from_str::<Value>(&payload)?))
-        })
-        .collect::<Result<_>>()
-        .with_context(|| format!("read {table} id+payloads"))
 }
 
 // ── sync_scope_state ────────────────────────────────────────────────
@@ -3907,14 +3705,15 @@ mod tests {
             .await
             .unwrap();
         for sql in [
-            test_sql!("CREATE TABLE crew (id ANY, payload TEXT)"),
+            test_sql!("CREATE TABLE crew (id TEXT, payload TEXT)"),
+            // SQLite's `json()` passes `1e999`, which overflows an f64.
             test_sql!(
-                r#"INSERT INTO crew VALUES ('picard', '{"rank":"captain"}'), (1701, '{"rank":"ensign"}')"#
+                r#"INSERT INTO crew VALUES ('picard', '{"rank":"captain"}'), ('data', '{"warp":1e999}')"#
             ),
         ] {
             sql.query().execute(&pool).await.unwrap();
         }
-        let err = load_payloads_with_id(&pool, "crew").await.unwrap_err();
+        let err = load_payloads(&pool, "crew").await.unwrap_err();
         assert!(format!("{err:#}").contains("crew"), "{err:#}");
         pool.close().await;
     }
@@ -4742,10 +4541,27 @@ mod tests {
         assert_eq!(overlay(&base_v, &vol_v), full);
     }
 
+    async fn failed_widgets(pool: &SqlitePool) -> Vec<String> {
+        test_sql!("SELECT id FROM widgets_bookkeeping WHERE last_error IS NOT NULL")
+            .query_scalar()
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    /// `w1` as a listing leaves it: known, and never fetched.
+    async fn seed(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) {
+        test_sql!("INSERT INTO widgets (id) VALUES ('w1') ON CONFLICT (id) DO NOTHING")
+            .query()
+            .execute(&mut **tx)
+            .await
+            .unwrap();
+    }
+
     /// A record the config told us not to fetch is not a failure. It
     /// reads `warning` with the rule's own reason, where a failure on a
-    /// never-fetched record reads `error`. It stays in `failed_ids`, where a provider's
-    /// retry finds it.
+    /// never-fetched record reads `error`. Its sidecar keeps `last_error`, where
+    /// a provider's retry finds it.
     #[tokio::test]
     async fn a_skip_the_config_asked_for_is_not_a_failed_fetch() {
         use datalib_problems::{Reason, Severity};
@@ -4777,7 +4593,7 @@ mod tests {
         assert_eq!(row.get::<String, _>(2), "size 25107330 > limit 5000000");
 
         assert_eq!(
-            failed_ids(&pool, "widgets").await.unwrap(),
+            failed_widgets(&pool).await,
             vec!["w1".to_string()],
             "a skip stays among the unfetched records"
         );
@@ -6661,7 +6477,7 @@ mod tests {
         // syncs.
         {
             let mut tx = pool.begin().await.unwrap();
-            ensure_object_row(&mut tx, "widgets", "w1").await.unwrap();
+            seed(&mut tx).await;
             tx.commit().await.unwrap();
         }
         let later = datalib_time::parse_strict("2369-04-16T09:00:00+02:00").unwrap();
@@ -6672,7 +6488,7 @@ mod tests {
                 .unwrap();
             tx.commit().await.unwrap();
         }
-        let failed = failed_ids(&pool, "widgets").await.unwrap();
+        let failed = failed_widgets(&pool).await;
         assert_eq!(failed, vec!["w1".to_string()]);
 
         let attempts: i64 =
@@ -6751,7 +6567,7 @@ mod tests {
             vec![off_host],
         ] {
             let mut tx = pool.begin().await.unwrap();
-            ensure_object_row(&mut tx, "widgets", "w1").await.unwrap();
+            seed(&mut tx).await;
             record_object_unusable(&mut tx, "widgets", "w1", &lost, &now())
                 .await
                 .unwrap();

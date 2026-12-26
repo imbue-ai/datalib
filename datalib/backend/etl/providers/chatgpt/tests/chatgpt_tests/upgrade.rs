@@ -7,23 +7,10 @@ use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
 use datalib_etl_chatgpt::ingest::schema_raw::{ConversationAttachmentRow, ConversationRow};
 use datalib_etl_chatgpt::ingest::{db_path_for, RawDb};
+use datalib_etl_test_support::{old_bookkeeping_ddl, strings};
 use datalib_etl_web::owed::{self, Listed};
 use datalib_problems::Reason;
-use datalib_sql::{test_sql, Sql};
-
-/// The sidecar as the build before `held_version` wrote it.
-fn old_bookkeeping_ddl(table: &str) -> String {
-    format!(
-        "CREATE TABLE IF NOT EXISTS {table}_bookkeeping (id TEXT PRIMARY KEY, \
-         fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, \
-         last_attempt_at_utc TEXT NULL, last_error TEXT NULL, \
-         volatile_payload TEXT NULL, tz_offset TEXT NULL)"
-    )
-}
-
-async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
-    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
-}
+use datalib_sql::test_sql;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had() {

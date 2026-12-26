@@ -4,12 +4,11 @@
 //! refusal to prune when the list request failed — where an empty result is
 //! indistinguishable from "everything was deleted".
 
-use std::collections::HashMap;
+use datalib_etl_test_support::write_event;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_github::ingest::{
     db_path_for, fetch, FetchOptions, RawDb, ENTITY_ISSUE_COMMENT, ENTITY_PR, ENTITY_SELF,
@@ -19,18 +18,13 @@ use datalib_etl_web::http::{fixture_key, HttpRequest, HttpService};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 use datalib_sql::test_sql;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map};
 use tempfile::tempdir;
 
 use crate::support::payloads;
 
 const REPO: &str = "octocat/hello";
 const NUM: u64 = 7;
-
-fn write_event(api: &Path, entity: &str, key: Map<String, Value>, raw: Value) {
-    let rec = make_record(key, raw);
-    diff_and_save(api, entity, &[rec], &HashMap::new(), |r| r.to_string()).unwrap();
-}
 
 /// An event store holding the PR plus whichever issue-comment ids are
 /// named. Two of these, differing only in that list, is how a deletion is

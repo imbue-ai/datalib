@@ -14,28 +14,12 @@ use serde_json::Value;
 
 use crate::kinds;
 
-static PULL_REQUESTS: Table = Table {
-    name: "pull_requests",
-    key: "id",
-    columns: &[json("payload")],
-};
+static PULL_REQUESTS: Table = Table::by_id("pull_requests", &[json("payload")]);
 /// The conversation on a pull request as a whole.
-static ISSUE_COMMENTS: Table = Table {
-    name: "issue_comments",
-    key: "id",
-    columns: COMMENT,
-};
-static REVIEWS: Table = Table {
-    name: "pr_reviews",
-    key: "id",
-    columns: COMMENT,
-};
+static ISSUE_COMMENTS: Table = Table::by_id("issue_comments", COMMENT);
+static REVIEWS: Table = Table::by_id("pr_reviews", COMMENT);
 /// Comments on a line of the diff.
-static REVIEW_COMMENTS: Table = Table {
-    name: "pr_review_comments",
-    key: "id",
-    columns: COMMENT,
-};
+static REVIEW_COMMENTS: Table = Table::by_id("pr_review_comments", COMMENT);
 const COMMENT: &[Column] = &[
     // The key of the pull request it is on.
     worked_out("change_request", "{repo_full_name} || '#' || {pr_number}"),

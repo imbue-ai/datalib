@@ -12,17 +12,16 @@ pub static THREADS: Table = Table {
 };
 
 /// Everyone in each room: a row for each room a person is in.
-pub static PARTICIPANTS: Table = Table {
-    name: "participants",
-    key: "id",
-    columns: &[
+pub static PARTICIPANTS: Table = Table::by_id(
+    "participants",
+    &[
         text("room_id"),
         text("full_name"),
         text("nickname"),
         text("img_url"),
         text("is_self"),
     ],
-};
+);
 
 /// The numbers and addresses Beeper lists for a person.
 pub static IDENTIFIERS: Table = Table {
@@ -62,8 +61,5 @@ pub static REACTIONS: Table = Table {
 };
 
 /// The cached files the download copied.
-pub static MEDIA_FILES: Table = Table {
-    name: datalib_etl_beeper::ingest::MEDIA_FILES,
-    key: "id",
-    columns: &[text("blake3")],
-};
+pub static MEDIA_FILES: Table =
+    Table::by_id(datalib_etl_beeper::ingest::MEDIA_FILES, &[text("blake3")]);

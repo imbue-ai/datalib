@@ -1,5 +1,5 @@
 //! A download cut off at any request, then run again, ends with the
-//! store an uninterrupted run leaves (`datalib_etl_web::interrupt`).
+//! store an uninterrupted run leaves (`datalib_etl_test_support::interrupt`).
 //! The tape is a small TNG org: three conversations, one with two
 //! files, one of which claude.ai no longer serves, and two projects
 //! with knowledge docs, and three Cowork tasks. Run from an empty store
@@ -13,6 +13,7 @@
 //! attachment edges that name its files, is made by taking the blob
 //! store away ([`a_death_between_the_row_and_its_attachments`]).
 
+use datalib_etl_test_support::write_json;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,14 +21,15 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::stop::StopFlag;
-use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_claude::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_claude::synthesize::ClaudeSynth;
+use datalib_etl_test_support::interrupt::{
+    dump_held, dump_tables, every_cut_resumes, read_back, run_whole, seal, Rig,
+};
 use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
-use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::{write_fixture, Synthesizer};
-use datalib_sql::{test_sql, test_sql_id, Sql};
+use datalib_sql::test_sql;
 use serde_json::{json, Value};
 
 const ORG: (&str, &str) = ("org-a", "Enterprise");
@@ -62,28 +64,6 @@ const HELD: &[&str] = &[
     "claude_attachments",
     "cowork_sessions",
 ];
-
-async fn dump_held(pool: &sqlx::SqlitePool) -> Result<String> {
-    let mut out = String::new();
-    for table in HELD {
-        out.push_str(&format!("== {table} held\n"));
-        // Audited: `table` is a literal of HELD.
-        let rows: Vec<(String, bool, Option<String>)> = Sql::dynamic(
-            test_sql_id!(),
-            format!(
-                "SELECT id, fetched_at_utc IS NOT NULL, held_version \
-                 FROM {table}_bookkeeping ORDER BY id"
-            ),
-        )
-        .query_as()
-        .fetch_all(pool)
-        .await?;
-        for (id, fetched, held) in rows {
-            out.push_str(&format!("{id} fetched={fetched} @ {held:?}\n"));
-        }
-    }
-    Ok(out)
-}
 
 fn file(uuid: &str) -> Value {
     json!({
@@ -149,11 +129,6 @@ fn task(id: &str, last_event_at: &str, prompts: &[&str]) -> Value {
                     "tags": ["cowork-remote"]},
         "events": events,
     })
-}
-
-fn write_json(path: &Path, v: &Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec_pretty(v).unwrap()).unwrap();
 }
 
 fn contents(uuid: &str) -> HttpRequest {
@@ -295,14 +270,8 @@ struct Claude {
 impl Rig for Claude {
     type Store = RawDb;
 
-    async fn seed(&self, dir: &Path) -> Result<()> {
-        if let Some(earlier) = &self.earlier {
-            for entry in fs::read_dir(earlier)? {
-                let entry = entry?;
-                fs::copy(entry.path(), dir.join(entry.file_name()))?;
-            }
-        }
-        Ok(())
+    fn earlier(&self) -> Option<&Path> {
+        self.earlier.as_deref()
     }
 
     async fn open(&self, dir: &Path) -> Result<RawDb> {
@@ -322,28 +291,11 @@ impl Rig for Claude {
         playback::scope(&self.playback, download).await.map(|_| ())
     }
 
-    async fn seal(&self, db: RawDb) -> Result<()> {
-        db.commit_all("test").await?;
-        db.close().await;
-        Ok(())
+    async fn contents(&self, db: &RawDb) -> Result<String> {
+        let tables = dump_tables(db.pool(), TABLES).await?;
+        let blobs = dump_tables(db.cas().pool(), &["cas_objects"]).await?;
+        Ok(tables + &blobs + &dump_held(db.pool(), HELD).await?)
     }
-
-    async fn contents(&self, dir: &Path) -> Result<String> {
-        let db = self.open(dir).await?;
-        let out = async {
-            let tables = dump_tables(db.pool(), TABLES).await?;
-            let blobs = dump_tables(db.cas().pool(), &["cas_objects"]).await?;
-            let held = dump_held(db.pool()).await?;
-            Ok::<_, anyhow::Error>(tables + &blobs + &held)
-        }
-        .await;
-        db.close().await;
-        out
-    }
-}
-
-fn every(n: u64) -> Vec<u64> {
-    (1..=n).collect()
 }
 
 fn rig(dir: &Path, edition: Edition, earlier: Option<PathBuf>) -> Claude {
@@ -359,12 +311,7 @@ fn rig(dir: &Path, edition: Edition, earlier: Option<PathBuf>) -> Claude {
 async fn a_first_sync_cut_off_at_any_request_resumes_to_the_same_store() {
     let d = tempfile::tempdir().unwrap();
     let rig = rig(d.path(), Edition::Before, None);
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
 }
 
 /// A store an earlier run filled, and an upstream that has moved since.
@@ -379,25 +326,17 @@ async fn a_later_sync_cut_off_at_any_request_resumes_to_the_same_store() {
     let d = tempfile::tempdir().unwrap();
     let first = rig(d.path(), Edition::Before, None);
     let earlier = d.path().join("earlier");
-    fs::create_dir_all(&earlier).unwrap();
-    let db = first.open(&earlier).await.unwrap();
-    first.download(&db, StopFlag::new()).await.unwrap();
-    first.seal(db).await.unwrap();
+    run_whole(&first, &earlier).await.unwrap();
 
     let rig = rig(d.path(), Edition::After, Some(earlier));
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
 }
 
 /// The conversation's row and its freshness were committed in one
 /// transaction and its attachment edges in a later one. A run that died
 /// between them left a conversation that read as up to date with no
 /// edge to say it had files, and no later run fetched them. The
-/// `datalib_etl_web::interrupt` harness cuts only at requests, so the gap is opened here by
+/// `datalib_etl_test_support::interrupt` harness cuts only at requests, so the gap is opened here by
 /// taking the blob store away: the edge flush fails, whatever the run
 /// had committed before it is sealed, and the next run has to finish.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -405,11 +344,8 @@ async fn a_death_between_the_row_and_its_attachments_leaves_them_owed() {
     let d = tempfile::tempdir().unwrap();
     let rig = rig(d.path(), Edition::Before, None);
     let whole = d.path().join("whole");
-    fs::create_dir_all(&whole).unwrap();
-    let db = rig.open(&whole).await.unwrap();
-    rig.download(&db, StopFlag::new()).await.unwrap();
-    rig.seal(db).await.unwrap();
-    let want = rig.contents(&whole).await.unwrap();
+    run_whole(&rig, &whole).await.unwrap();
+    let want = read_back(&rig, &whole).await.unwrap();
 
     let cut = d.path().join("cut");
     fs::create_dir_all(&cut).unwrap();
@@ -420,12 +356,10 @@ async fn a_death_between_the_row_and_its_attachments_leaves_them_owed() {
         .await
         .expect_err("the blob store is gone, so the run cannot finish");
     assert!(format!("{err:#}").contains("closed"), "{err:#}");
-    rig.seal(db).await.unwrap();
+    seal(&db).await.unwrap();
 
-    let db = rig.open(&cut).await.unwrap();
-    rig.download(&db, StopFlag::new()).await.unwrap();
-    rig.seal(db).await.unwrap();
-    let got = rig.contents(&cut).await.unwrap();
+    run_whole(&rig, &cut).await.unwrap();
+    let got = read_back(&rig, &cut).await.unwrap();
     assert_eq!(
         got, want,
         "the run after the death did not finish the store"
@@ -455,11 +389,8 @@ async fn cowork_tasks_follow_the_listing() {
     }
     let d = tempfile::tempdir().unwrap();
     let store = d.path().join("store");
-    fs::create_dir_all(&store).unwrap();
     let first = rig(d.path(), Edition::Before, None);
-    let db = first.open(&store).await.unwrap();
-    first.download(&db, StopFlag::new()).await.unwrap();
-    first.seal(db).await.unwrap();
+    run_whole(&first, &store).await.unwrap();
     let pair = |id: &str, n: i64| (id.to_string(), n);
     assert_eq!(
         held(&first, &store).await,
@@ -467,9 +398,7 @@ async fn cowork_tasks_follow_the_listing() {
     );
 
     let later = rig(d.path(), Edition::After, None);
-    let db = later.open(&store).await.unwrap();
-    later.download(&db, StopFlag::new()).await.unwrap();
-    later.seal(db).await.unwrap();
+    run_whole(&later, &store).await.unwrap();
     assert_eq!(
         held(&later, &store).await,
         [pair("cse_Guinan", 2), pair("cse_Worf", 4)]

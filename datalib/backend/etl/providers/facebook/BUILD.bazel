@@ -66,6 +66,7 @@ rust_test(
     edition = "2021",
     env = {"FACEBOOK_TNG_FIXTURE": "datalib/backend/etl/providers/facebook/tests/fixtures/facebook_tng"},
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         ":datalib_etl_facebook",
         "//datalib/backend/etl/providers/facebook_render:datalib_etl_facebook_render",
         "//datalib/backend/etl:datalib_etl",

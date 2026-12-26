@@ -14,10 +14,6 @@ pub const DATA_TABLES: &[&str] = &["sms_messages", "sms_calls"];
 /// in `blobs.sqlite` beside it, which a reset does not touch.
 pub const EDGE_TABLES: &[&str] = &["sms_attachments"];
 
-/// The prefix of every file-cursor scope this provider owns
-/// (`ingest::SCOPE`).
-pub const CURSOR_SCOPE_PREFIX: &str = "sms_backup_restore/";
-
 fn sms_ns() -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_DNS, b"sms-backup-restore.datalib")
 }

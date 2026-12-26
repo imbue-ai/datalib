@@ -96,6 +96,12 @@ when they are important.
   knows they are there. Saving a form with no changes leaves the file
   byte-for-byte as it was, and `tests/edit_source.test.ts` checks that
   for every wizard.
+- **A setting of the whole library says so on the form.** A few settings
+  belong to a step or an applet every source shares: the offered app, and
+  Names in search (`resolve_names`). Such a control says it is for every
+  source. Adding a source shows what the config already says, and the
+  default where it says nothing; an edit shows what the config does today
+  and writes only an answer the person changed.
 - **A setting a form cannot ask stays out of it, and the docs say so.**
   A repeated table such as `gmail.fetch` has no kind of field. It is written
   in the config editor, kept through an edit like any other key the form does

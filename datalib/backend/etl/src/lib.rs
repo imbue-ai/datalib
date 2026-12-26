@@ -20,7 +20,6 @@ pub mod download_run;
 pub mod draft;
 pub mod entity_store;
 pub mod event_store;
-pub mod event_tape;
 pub mod events;
 pub mod expansion;
 pub mod ids;

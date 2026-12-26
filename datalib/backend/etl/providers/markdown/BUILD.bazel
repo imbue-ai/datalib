@@ -59,6 +59,7 @@ rust_test(
         "MARKDOWN_FIXTURE_LINKS": "datalib/backend/etl/providers/markdown/tests/fixtures/markdown_tng_links.json",
     },
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         ":datalib_etl_markdown",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",

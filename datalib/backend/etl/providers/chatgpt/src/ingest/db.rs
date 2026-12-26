@@ -5,15 +5,14 @@
 //! record done on its own.
 
 use std::collections::HashSet;
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Sqlite, Transaction};
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::bulk_upsert_entity_in_tx;
-use datalib_etl::doltlite_raw::{self as dr, WirePayload};
+use datalib_etl::doltlite_raw::WirePayload;
 use datalib_etl::prune::Scope;
 use datalib_etl_web::owed::Listed;
 
@@ -286,78 +285,6 @@ impl RawDb {
         .with_context(|| format!("record the bytes of {edge_id}"))?;
         Ok(())
     }
-
-    // ── loads ───────────────────────────────────────────────────────
-
-    pub async fn load_conversations(&self) -> Result<Vec<LoadedConversation>> {
-        let rows = sql!(
-            "chatgpt.load_conversations_with_bookkeeping",
-            "SELECT c.id, json(c.payload) AS payload,
-                    json(b.volatile_payload) AS volatile
-             FROM conversations c
-             LEFT JOIN conversations_bookkeeping b ON b.id = c.id
-             WHERE c.payload IS NOT NULL
-             ORDER BY c.id"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("select conversations")?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let id: String = r.try_get("id")?;
-            let payload: String = match r.try_get("payload") {
-                Ok(s) => s,
-                Err(_) => continue,
-            };
-            let Ok(payload_v) = serde_json::from_str::<Value>(&payload) else {
-                continue;
-            };
-            let volatile: Option<Value> = r
-                .try_get::<Option<String>, _>("volatile")
-                .context("conversations volatile_payload")?
-                .map(|v| serde_json::from_str(&v))
-                .transpose()
-                .context("parse conversations volatile_payload")?;
-            out.push(LoadedConversation {
-                id,
-                payload: match &volatile {
-                    Some(v) => dr::overlay(&payload_v, v),
-                    None => payload_v,
-                },
-            });
-        }
-        Ok(out)
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct LoadedConversation {
-    pub id: String,
-    pub payload: Value,
-}
-
-#[derive(Clone, Default)]
-pub struct LoadedRaw {
-    pub account: Option<Value>,
-    pub conversations: Vec<LoadedConversation>,
-}
-
-/// The account and every conversation, for a test: the render reads the
-/// tables itself.
-pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
-    let path = db_path.to_path_buf();
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let db = RawDb::open(&path).await?;
-            Ok::<_, anyhow::Error>(LoadedRaw {
-                account: datalib_etl::account::load(db.pool())
-                    .await?
-                    .map(|(_, me)| me),
-                conversations: db.load_conversations().await?,
-            })
-        })
-    })
 }
 
 /// Deletes the attachment and remote-media edges of `owners`, which go.

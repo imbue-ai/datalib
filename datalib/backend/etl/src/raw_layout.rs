@@ -4,21 +4,12 @@ use std::path::{Path, PathBuf};
 
 pub use datalib_runtime::layout::{BLOBS_DB, ENTITIES_DB};
 
-/// Plain-text, append-only JSONL mirror of what came off the wire, one
-/// subfile per table. Debug aid only — never read by the pipeline, safe
-/// to delete. See `docs/dev/data_architecture_ingestion.md`.
-pub const EVENTS_DIR: &str = "events";
-
 pub fn entities_db(raw_dir: &Path) -> PathBuf {
     raw_dir.join(ENTITIES_DB)
 }
 
 pub fn blobs_db(raw_dir: &Path) -> PathBuf {
     raw_dir.join(BLOBS_DB)
-}
-
-pub fn events_dir(raw_dir: &Path) -> PathBuf {
-    raw_dir.join(EVENTS_DIR)
 }
 
 #[cfg(test)]
@@ -33,6 +24,5 @@ mod tests {
             PathBuf::from("/tmp/raw/slack/entities.doltlite_db")
         );
         assert_eq!(blobs_db(dir), PathBuf::from("/tmp/raw/slack/blobs.sqlite"));
-        assert_eq!(events_dir(dir), PathBuf::from("/tmp/raw/slack/events"));
     }
 }

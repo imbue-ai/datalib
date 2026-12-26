@@ -75,6 +75,12 @@ inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
 
+# The name a message is found by where it holds only its people's ids:
+# "contact_or_source", the contact you linked them to, else as "source";
+# "source", what the source calls them; "off", none.
+[steps.params]
+resolve_names = "contact_or_source"
+
 # The app's search, grid and document view.
 [[applets]]
 group = "unified_grid_and_search_index"
@@ -393,11 +399,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -466,11 +467,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 # Fastmail's calendar and contacts app passwords share `fastmail-dav`, so
@@ -538,11 +534,6 @@ network = "any"
 [steps.params.common.download_params]
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
 
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
@@ -614,11 +605,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -676,11 +662,6 @@ type = "calendar"
 id = "calendar-ics/ingest"
 command = "datalib-step run ingest calendar"
 network = "any"
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
 
 [steps.params.ics]
 path = "~/Downloads/calendar-export"  # the folder; each `.ics` file in it is one calendar
@@ -1066,11 +1047,6 @@ blob_size_limit_bytes = "5 MB"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -1118,11 +1094,6 @@ network = "any"
 [steps.params.common.download_params]
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
 
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
@@ -1172,11 +1143,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -1219,11 +1185,6 @@ type = "contacts"
 id = "contacts-vcf/ingest"
 command = "datalib-step run ingest contacts"
 network = "any"
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
 
 [steps.params.vcf]
 # The folder. Each `.vcf` in it is an address book: a card a file no longer
@@ -2224,11 +2185,6 @@ ignore = ["templates/**", "**/archive/**"]  # gitignore-style patterns to skip, 
                                             # .gitignore in the tree; default none
 max_bytes = "16 MiB"  # skip a larger file, with a warning naming it; the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 [steps.params.fswalk]
 path = "~/Documents/Notes"  # the folder to scan, and everything under it
 
@@ -2367,11 +2323,6 @@ ignore = ["drafts/**", "**/.Trash/**"]  # gitignore-style patterns to skip, on t
 max_bytes = "512 MiB"  # skip a larger file, with a warning naming it; the default
 ocr = false            # OCR for pages with no text: not supported yet, so it must stay false
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 [steps.params.fswalk]
 path = "~/Documents/papers"  # the folder to scan, and everything under it
 
@@ -2408,11 +2359,6 @@ type = "perseus"
 id = "perseus/ingest"
 command = "datalib-step run ingest perseus"
 network = "any"
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
 
 [steps.params.github]
 # TEI files to fetch, as paths inside PerseusDL/canonical-greekLit's
@@ -2466,11 +2412,6 @@ id = "signal/ingest"
 command = "datalib-step run ingest signal"
 network = "any"
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 [steps.params.backup]
 path = "~/Downloads/signal-backup"  # the folder holding the signal-backup-* snapshots
 aep_env_var = "SIGNAL_BACKUP_PASSPHRASE_PICARD"  # env var holding the passphrase;
@@ -2515,11 +2456,6 @@ blob_size_limit_bytes = "1 MB"  # skip an attachment larger than this; unset is 
 [steps.params.common.download_params]
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 100       # Slack rate-limits hard; the default is 50
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
 
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
@@ -2591,11 +2527,6 @@ type = "sms_backup_restore"
 id = "sms_backup_restore/ingest"
 command = "datalib-step run ingest sms_backup_restore"
 network = "any"
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
 
 # The directory is the whole archive: every *.xml in it is read, and a
 # message no backup file still holds leaves the mirror on the next sync.

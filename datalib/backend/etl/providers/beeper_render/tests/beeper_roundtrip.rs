@@ -3,7 +3,8 @@
 //! a run from nothing makes (`Followed`), and a cache read again commits
 //! only what changed.
 
-use std::path::{Path, PathBuf};
+use datalib_etl_test_support::copy_tree;
+use std::path::PathBuf;
 
 use anyhow::Result;
 use datalib_etl::doltlite_raw as dr;
@@ -128,24 +129,6 @@ impl Fixture {
     }
 }
 
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("mkdir");
-    for entry in std::fs::read_dir(from).expect("read fixture dir") {
-        let entry = entry.expect("fixture entry");
-        let dest = to.join(entry.file_name());
-        if entry.file_type().expect("file type").is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).expect("copy fixture file");
-            // Runfiles are read-only, and the copy keeps their mode.
-            let mut perms = std::fs::metadata(&dest).expect("stat").permissions();
-            #[allow(clippy::permissions_set_readonly_false)]
-            perms.set_readonly(false);
-            std::fs::set_permissions(&dest, perms).expect("chmod");
-        }
-    }
-}
-
 const DATA_ROOM: &str = "!tng-data:ba_TNG.local-signal.localhost";
 const SLACK_ROOM: &str = "!tng-slack-bridge:beeper.com";
 const RIKER_ROOM: &str = "!tng-gchat-riker:beeper.local";
@@ -183,7 +166,9 @@ async fn each_room_is_one_document() -> Result<()> {
         slack.contains("href=\"https://slack.com/app_redirect?channel=C0BRIDGE&amp;team=T1701D\""),
         "{slack}"
     );
-    assert!(slack.contains("↪ in reply to"), "{slack}");
+    assert!(slack.contains("> ↪ "), "{slack}");
+    assert!(slack.contains(" Captain, a Romulan warbird"), "{slack}");
+    assert!(!slack.contains("in reply to"), "{slack}");
     let data = page(&made, DATA_ROOM);
     for emoji in ["❤️", "🤔"] {
         let pill = format!("<span class=\"msg-reaction\">{emoji} 1<span class=\"msg-reactors\"> ");
@@ -518,7 +503,7 @@ async fn people_are_cards_by_their_handles() -> Result<()> {
 }
 
 /// A message that answers another is a reply edge from it to the one it
-/// answers, not only an "in reply to" line.
+/// answers, not only a line that quotes it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reply_is_an_edge_to_the_message_it_answers() -> Result<()> {
     let fx = Fixture::new();
@@ -526,7 +511,7 @@ async fn a_reply_is_an_edge_to_the_message_it_answers() -> Result<()> {
     let store = fx.followed();
     store.catch_up().await;
     let replies: Vec<String> = store.replies().await.into_iter().collect();
-    let [data, slack] = replies.as_slice() else {
+    let [slack, data] = replies.as_slice() else {
         panic!("one in Data's room and one in #bridge: {replies:?}");
     };
     assert!(data.contains("a quantum lattice.\"}] -> Mr. Data, regarding"));

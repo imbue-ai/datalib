@@ -14,60 +14,33 @@ use datalib_etl_slack::ingest::schema_raw::{
 use datalib_handle::Handle;
 use serde_json::Value;
 
-pub static WORKSPACES: Table = Table {
-    name: "workspaces",
-    key: "id",
-    columns: &[json("payload")],
-};
-pub static USERS: Table = Table {
-    name: "users",
-    key: "id",
-    columns: &[text("team_id"), json("payload")],
-};
-pub static BOTS: Table = Table {
-    name: schema_raw::BOTS,
-    key: "id",
-    columns: &[text("name")],
-};
-pub static CHANNELS: Table = Table {
-    name: "channels",
-    key: "id",
-    columns: &[text("name"), text("is_dm"), text("dm_user_ids")],
-};
-pub static MESSAGES: Table = Table {
-    name: "messages",
-    key: "id",
-    columns: &[
+pub static WORKSPACES: Table = Table::by_id("workspaces", &[json("payload")]);
+pub static USERS: Table = Table::by_id("users", &[text("team_id"), json("payload")]);
+pub static BOTS: Table = Table::by_id(schema_raw::BOTS, &[text("name")]);
+pub static CHANNELS: Table = Table::by_id(
+    "channels",
+    &[text("name"), text("is_dm"), text("dm_user_ids")],
+);
+pub static MESSAGES: Table = Table::by_id(
+    "messages",
+    &[
         text("thread_key"),
         text("is_top_level"),
         text("user_id"),
         json("payload"),
     ],
-};
+);
 /// Which blob each file a message carries is, by message and file.
-pub static ATTACHMENTS: Table = Table {
-    name: "slack_attachments",
-    key: "id",
-    columns: &[text("blake3")],
-};
+pub static ATTACHMENTS: Table = Table::by_id("slack_attachments", &[text("blake3")]);
 /// How far the account has read, by channel and by thread it follows.
-pub static READ_MARKS: Table = Table {
-    name: datalib_etl::read_marks::TABLE,
-    key: "id",
-    columns: &[text("read_through")],
-};
+pub static READ_MARKS: Table =
+    Table::by_id(datalib_etl::read_marks::TABLE, &[text("read_through")]);
 /// What `emoji.list` says a custom emoji is: an image, or another name.
-pub static CUSTOM_EMOJI: Table = Table {
-    name: schema_raw::CUSTOM_EMOJI,
-    key: "id",
-    columns: &[text("url"), text("alias_for")],
-};
+pub static CUSTOM_EMOJI: Table =
+    Table::by_id(schema_raw::CUSTOM_EMOJI, &[text("url"), text("alias_for")]);
 /// Which blob each custom emoji's image is, by name and address.
-pub static CUSTOM_EMOJI_IMAGES: Table = Table {
-    name: schema_raw::CUSTOM_EMOJI_IMAGES,
-    key: "id",
-    columns: &[text("blake3")],
-};
+pub static CUSTOM_EMOJI_IMAGES: Table =
+    Table::by_id(schema_raw::CUSTOM_EMOJI_IMAGES, &[text("blake3")]);
 
 pub fn said<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     let text = v.get(key).and_then(Value::as_str);
