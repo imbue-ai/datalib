@@ -226,12 +226,13 @@ impl Pages<'_> {
     fn overview_node(&self) -> DataNodeRow {
         let uuid = document_uuid(self.source_id);
         DataNodeRow::new(&uuid, self.source_id, kinds::GARMIN_WEIGHT)
-            .named(Some(self.title("Garmin")))
+            .named(Some(self.title("Weight and devices")))
             .upstream(KIND_PAGE, self.source_id, None)
     }
 
-    /// The overview and its Devices group. `weighed` is oldest first.
-    pub fn overview(&self, weighed: &[WeighIn]) -> Result<Vec<NodeParts>> {
+    /// The overview, and its Devices group where there are any. `weighed` is
+    /// oldest first.
+    pub fn overview(&self, weighed: &[WeighIn], has_devices: bool) -> Result<Vec<NodeParts>> {
         let page = self.overview_node();
         let title = page.name.clone().unwrap_or_default();
         let mut words = format!("{title}\n{} weigh-ins", weighed.len());
@@ -241,10 +242,10 @@ impl Pages<'_> {
         }
         let when = |w: Option<&WeighIn>| w.and_then(|w| iso(w.timestamp_gmt_ms));
         let span = (when(weighed.first()), when(weighed.last()));
-        let devices = self.group(&page, "devices", "Devices", 1)?;
+        let devices = has_devices.then(|| self.group(&page, "devices", "Devices", 1));
         let says = weight(self.source_id, weighed);
         let own = self.page(page, weighed.len() as i64, words, span, says)?;
-        Ok(vec![own, devices])
+        Ok(devices.transpose()?.into_iter().chain([own]).collect())
     }
 
     pub fn device(&self, d: &Device) -> Result<NodeParts> {
@@ -476,7 +477,7 @@ mod tests {
             "{device}"
         );
         assert!(device.contains("*device &lt;i&gt;1&lt;/i&gt;*"), "{device}");
-        let page = pages.overview(&[weighed]).unwrap().remove(0);
+        let page = pages.overview(&[weighed], false).unwrap().remove(0);
         let page = join(&[page.section.unwrap()]);
         assert!(
             page.contains("| &lt;b&gt;scale&lt;/b&gt; \\| x |"),

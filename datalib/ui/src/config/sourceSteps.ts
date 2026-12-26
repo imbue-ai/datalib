@@ -1502,6 +1502,49 @@ export function setSearchSteps(text: string, group: string, asked: SearchIndexin
   return indexing === "none" ? setPictureSteps(next, group, false) : next;
 }
 
+/// The name search indexes a message under where it holds only its people's
+/// ids (`params.resolve_names` on the index step), the wizard's default
+/// first: the contact a person linked them to, else as `source`; what the
+/// source calls them; or none.
+export const RESOLVE_NAMES = ["contact_or_source", "source", "off"] as const;
+export type ResolveNames = (typeof RESOLVE_NAMES)[number];
+
+/// The source types whose messages hold their people's ids and no names, so
+/// `resolve_names` decides whether a name typed finds them. Hand-kept in
+/// step with the renders that name an author by handle alone.
+export const NAMES_BY_ID_TYPES = [
+  "beeper",
+  "discord",
+  "google_chat",
+  "notion",
+  "signal",
+  "slack",
+  "todoist",
+  "whatsapp",
+];
+
+/// Whether `resolve_names` changes how a source of `type` is found.
+export function namesPeopleById(type: string | null | undefined): boolean {
+  return !!type && NAMES_BY_ID_TYPES.includes(type);
+}
+
+/// What the config says of names in search; null where it says nothing,
+/// which the step reads as `off`.
+export function resolveNamesOf(steps: ConfiguredStep[]): ResolveNames | null {
+  const said = steps.find((s) => s.kind === "step" && s.id === UNIFIED_GRID_AND_SEARCH_INDEX_STEP)
+    ?.params?.resolve_names;
+  return RESOLVE_NAMES.find((r) => r === said) ?? null;
+}
+
+/// Say it in the config, for every source the index step reads. `off` is
+/// written out, so that adding the next source does not turn names back on.
+export function setResolveNames(text: string, names: ResolveNames): string {
+  const steps = listSteps(text).filter((s) => s.kind === "step");
+  const at = steps.findIndex((s) => s.id === UNIFIED_GRID_AND_SEARCH_INDEX_STEP);
+  if (at < 0 || resolveNamesOf(steps) === names) return text;
+  return setIn(text, { array: "steps", index: at }, ["params", "resolve_names"], quote(names));
+}
+
 /// The source types whose pictures an `embed_images` step reads: a
 /// Lightroom catalog's previews, the JPEGs an Apple Photos library drew of
 /// its photos, and the images a chat source's messages,

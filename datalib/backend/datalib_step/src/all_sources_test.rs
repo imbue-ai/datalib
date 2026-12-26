@@ -125,6 +125,10 @@ fn generate() -> String {
          # source out of search.\n\
          [[groups]]\nid = \"{DOCUMENT_INDEX}\"\nname = \"Grid and Search Index\"\n\n\
          {}\n\
+         # The name a message is found by where it holds only its people's ids:\n\
+         # \"contact_or_source\", the contact you linked them to, else as \"source\";\n\
+         # \"source\", what the source calls them; \"off\", none.\n\
+         [steps.params]\nresolve_names = \"contact_or_source\"\n\n\
          # The app's search, grid and document view.\n\
          [[applets]]\ngroup = \"{DOCUMENT_INDEX}\"\nid = \"{DOCUMENT_INDEX}\"\n\
          command = \"datalib-applet {DOCUMENT_INDEX}\"\nnetwork = \"any\"\n\n\

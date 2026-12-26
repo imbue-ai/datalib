@@ -8,39 +8,26 @@ use datalib_handle::Handle;
 use datalib_signal_backup::backup;
 use serde_json::Value;
 
-pub static RECIPIENTS: Table = Table {
-    name: "recipients",
-    key: "id",
-    columns: &[text("display_name"), text("phone"), json("payload")],
-};
-pub static CHATS: Table = Table {
-    name: "chats",
-    key: "id",
-    columns: &[text("recipient_id")],
-};
-pub static CHAT_ITEMS: Table = Table {
-    name: "chat_items",
-    key: "id",
-    columns: &[
+pub static RECIPIENTS: Table = Table::by_id(
+    "recipients",
+    &[text("display_name"), text("phone"), json("payload")],
+);
+pub static CHATS: Table = Table::by_id("chats", &[text("recipient_id")]);
+pub static CHAT_ITEMS: Table = Table::by_id(
+    "chat_items",
+    &[
         text("chat_id"),
         text("author_id"),
         text("date_sent"),
         value(&CHAT_ITEMS_BY_SENT),
         json("payload"),
     ],
-};
+);
 /// Which blob each attachment slot of a message is.
-pub static ATTACHMENTS: Table = Table {
-    name: "chat_item_attachments",
-    key: "id",
-    columns: &[text("name"), text("blake3")],
-};
+pub static ATTACHMENTS: Table =
+    Table::by_id("chat_item_attachments", &[text("name"), text("blake3")]);
 /// Whether the account has read a message, by the message.
-pub static READ_MARKS: Table = Table {
-    name: "read_marks",
-    key: "id",
-    columns: &[text("read")],
-};
+pub static READ_MARKS: Table = Table::by_id("read_marks", &[text("read")]);
 
 #[derive(Debug, Clone, Default)]
 pub struct Recipient {

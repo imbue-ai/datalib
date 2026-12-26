@@ -706,13 +706,27 @@ test("a handle is marked as no longer working, dated, and as working again", asy
   await card.getByRole("button", { name: `${address} no longer works` }).click({ timeout: 15_000 });
   const by = card.getByLabel("stopped working by");
   await expect(by).toHaveValue(/^\d{4}-\d{2}-\d{2}$/);
+  // Until the card has read the new date it still holds today's, which
+  // Remove would keep for Undo, so no button works before then.
+  let letAnswersLand!: () => void;
+  const answersMayLand = new Promise<void>((land) => (letAnswersLand = land));
+  const answers = "**/applet/datalib_contacts/resolve";
+  await page.route(answers, async (r) => {
+    await answersMayLand;
+    await r.fallback();
+  });
   await by.fill("2364");
   await by.press("Enter");
   await expect.poll(stoppedBy).toEqual(["2364"]);
+  const remove = card.getByRole("button", { name: `Remove ${address} from Ro Laren` });
+  await expect(remove).toBeDisabled();
+  letAnswersLand();
+  await expect(remove).toBeEnabled();
+  await page.unroute(answers);
   const chip = card.locator(`.person-mine a.chip[data-handle="${old}"]`);
   await expect(chip).toHaveClass(/handle-stale/);
 
-  await card.getByRole("button", { name: `Remove ${address} from Ro Laren` }).click();
+  await remove.click();
   await expect.poll(stoppedBy).toEqual([]);
   await card.getByRole("button", { name: "Undo" }).click();
   await expect.poll(stoppedBy).toEqual(["2364"]);

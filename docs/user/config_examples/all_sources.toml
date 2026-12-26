@@ -75,6 +75,12 @@ inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
 
+# The name a message is found by where it holds only its people's ids:
+# "contact_or_source", the contact you linked them to, else as "source";
+# "source", what the source calls them; "off", none.
+[steps.params]
+resolve_names = "contact_or_source"
+
 # The app's search, grid and document view.
 [[applets]]
 group = "unified_grid_and_search_index"

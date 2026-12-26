@@ -1,6 +1,7 @@
 //! What the playback tests share: a tape of TNG pages served request
 //! by request, one download into a store, and the store read back.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use datalib_etl::store_handle::RawStoreHandle;
@@ -298,7 +299,7 @@ pub fn row(key: &str, severity: &str) -> (String, String) {
 pub async fn stored_pages(store: &Path) -> Vec<String> {
     let db = RawDb::open(store).await.unwrap();
     let mut ids: Vec<String> = db
-        .load_pages()
+        .load_payloads("pages")
         .await
         .unwrap()
         .iter()
@@ -312,18 +313,12 @@ pub async fn stored_pages(store: &Path) -> Vec<String> {
 /// `(page_id, comment_id)` for every stored comment.
 pub async fn stored_comments(store: &Path) -> Vec<(String, String)> {
     let db = RawDb::open(store).await.unwrap();
-    let mut out: Vec<(String, String)> = db
-        .load_comments()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|(c, page)| {
-            (
-                page.unwrap_or_default(),
-                c["id"].as_str().unwrap().to_string(),
-            )
-        })
-        .collect();
+    let mut out: Vec<(String, String)> =
+        test_sql!("SELECT coalesce(page_id, ''), id FROM comments WHERE payload IS NOT NULL")
+            .query_as()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
     db.close().await;
     out.sort();
     out
@@ -342,4 +337,30 @@ pub async fn rendered(store: &Path) -> Rendered {
 /// The uuid of a page that says no time it was made.
 pub fn page_uuid(id: &str) -> String {
     ids::page("notion", id, None).uuid
+}
+
+/// `(page_id, markdown)` for every stored page body.
+pub async fn stored_bodies(db: &RawDb) -> Vec<(String, String)> {
+    test_sql!("SELECT id, markdown FROM page_markdown WHERE markdown IS NOT NULL ORDER BY id")
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+}
+
+/// The words a comment hangs off, by block.
+pub async fn stored_anchors(db: &RawDb) -> HashMap<String, String> {
+    let anchors = test_sql!("SELECT id, plain_text FROM comment_anchors WHERE plain_text <> ''")
+        .query_as()
+        .fetch_all(db.pool());
+    anchors.await.unwrap().into_iter().collect()
+}
+
+/// `(id, name, email)` for every stored user.
+pub async fn stored_users(db: &RawDb) -> Vec<(String, Option<String>, Option<String>)> {
+    test_sql!("SELECT id, name, payload ->> '$.person.email' FROM users ORDER BY id")
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
 }

@@ -26,64 +26,46 @@ use crate::vcard::{self, Vcard};
 use crate::{google, ids, kinds};
 
 /// Read for who is signed in to Google.
-static ACCOUNTS: Table = Table {
-    name: "accounts",
-    key: "id",
-    columns: &[text("login")],
-};
-static BOOKS: Table = Table {
-    name: "addressbooks",
-    key: "id",
-    columns: &[text("display_name"), text("href")],
-};
-static VCARDS: Table = Table {
-    name: "contacts",
-    key: "id",
-    columns: &[text("addressbook_id"), text("uid"), json("payload")],
-};
+static ACCOUNTS: Table = Table::by_id("accounts", &[text("login")]);
+static BOOKS: Table = Table::by_id("addressbooks", &[text("display_name"), text("href")]);
+static VCARDS: Table = Table::by_id(
+    "contacts",
+    &[text("addressbook_id"), text("uid"), json("payload")],
+);
 /// The photo a vCard carries, keyed by its row, a `#`, and its place in it.
-static VCARD_PHOTOS: Table = Table {
-    name: "contact_photos",
-    key: "id",
-    columns: &[text("blake3")],
-};
-static PEOPLE: Table = Table {
-    name: "google_people",
-    key: "id",
-    columns: &[
+static VCARD_PHOTOS: Table = Table::by_id("contact_photos", &[text("blake3")]);
+static PEOPLE: Table = Table::by_id(
+    "google_people",
+    &[
         text("addressbook_id"),
         text("resource_name"),
         json("payload"),
     ],
-};
+);
 /// When Google last stamped each place it knows a person from, which the
 /// download keeps out of the person's own row.
-static PEOPLE_STAMPS: Table = Table {
-    name: "google_people_bookkeeping",
-    key: "id",
-    columns: &[worked_out("stamps", "{volatile_payload->$.metadata}")],
-};
-static PEOPLE_PHOTOS: Table = Table {
-    name: GooglePhotoRow::TABLE,
-    key: "id",
-    columns: &[text("owner_id"), text("name"), text("blake3")],
-};
+static PEOPLE_STAMPS: Table = Table::by_id(
+    "google_people_bookkeeping",
+    &[worked_out("stamps", "{volatile_payload->$.metadata}")],
+);
+static PEOPLE_PHOTOS: Table = Table::by_id(
+    GooglePhotoRow::TABLE,
+    &[text("owner_id"), text("name"), text("blake3")],
+);
 /// A person's labels, and Google's own groups (`starred`).
-static GROUPS: Table = Table {
-    name: "google_contact_groups",
-    key: "id",
-    columns: &[
+static GROUPS: Table = Table::by_id(
+    "google_contact_groups",
+    &[
         text("addressbook_id"),
         text("resource_name"),
         json("payload"),
     ],
-};
+);
 
 /// Each card of a raw row, keyed `<raw row> <n>` for the nth it holds.
-static CARDS: Table = Table {
-    name: "organize_cards",
-    key: "id",
-    columns: &[
+static CARDS: Table = Table::by_id(
+    "organize_cards",
+    &[
         // The table of the raw store the raw row is in.
         text("raw_table"),
         // The card's node: one for a `UID`, whichever books hold it.
@@ -95,14 +77,13 @@ static CARDS: Table = Table {
         text("name"),
         text("handle"),
     ],
-};
+);
 /// What each card is filed under: a row for each member a group names, and
 /// for each category a card does, keyed by the raw row that says so and the
 /// place there.
-static FILED: Table = Table {
-    name: "organize_filed",
-    key: "id",
-    columns: &[
+static FILED: Table = Table::by_id(
+    "organize_filed",
+    &[
         // An `in_book` of `organize_cards`. NULL where the group names no
         // card, as by an address.
         text("member").indexed(),
@@ -114,7 +95,7 @@ static FILED: Table = Table {
         // Google's own groups: a JSON array of its address book and name.
         text("category").indexed(),
     ],
-};
+);
 /// The tables that hold cards.
 static RAW: [&Table; 3] = [&VCARDS, &PEOPLE, &GROUPS];
 

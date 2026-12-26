@@ -69,11 +69,13 @@ impl Function {
                  tables beside them. Goes under the `unified_grid_and_search_index` group, \
                  and reads every source's render. `params.not_searched` lists the sources \
                  kept out of search. `params.resolve_names` is the name a message is indexed \
-                 under where it has only its people's ids (Discord): `source`, what the \
-                 source calls them; `contact`, what the contact you linked them to is \
-                 called, else as `source`; `off`, the default, none: words find what was \
-                 said, `from:` finds who said it, and a name that changes moves nothing in \
-                 the index."
+                 under where it has only its people's ids, as Beeper, Discord, Google Chat, \
+                 Notion, Signal, Slack, Todoist and WhatsApp do: `contact_or_source`, which a new \
+                 library's config says, what the contact you linked them to is called, else \
+                 as `source`; `source`, what the source calls them; `off`, the same as \
+                 leaving it out, none: words find what was said, `from:` finds who said it, \
+                 and a name that changes moves nothing in the index. Changing it indexes \
+                 those sources again and embeds again the chunks that hold a name."
             }
             Function::Embed => {
                 "Cut a source's documents into chunks and embed the ones the search index \

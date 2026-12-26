@@ -22,8 +22,8 @@ raw jid.
 
 ## What a message draws as
 
-Its body is `message.text_data`; `message_text` and
-`message_media.media_caption` are not rendered. The rest depends on its
+Its body is `message.text_data`, or `message_media.media_caption` where
+that is empty; `message_text` is not rendered. The rest depends on its
 `message_type` and on which table has a row for it:
 
 | the message | draws as |

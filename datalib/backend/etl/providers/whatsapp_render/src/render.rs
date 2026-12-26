@@ -21,7 +21,7 @@ use crate::people::with_mentions;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 26;
+pub const RENDER_VERSION: u32 = 27;
 
 pub const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -75,11 +75,21 @@ pub fn read_through(sort_id: i64) -> OrderKey {
 /// What a message's own tables say of it, beyond its row.
 #[derive(Default)]
 pub struct Beside {
+    /// What [`text_of`] says it says.
+    pub text: Option<String>,
     pub attachment: Option<NormalizedAttachment>,
     pub detail: Option<Detail>,
     /// Who the digits after an `@` in its text are.
     pub mentioned: Vec<(String, Handle)>,
     pub reactions: Vec<NormalizedReaction>,
+}
+
+/// What a message says: its own text, or the caption of its media.
+pub fn text_of(message: &Row, media: Option<&Row>) -> Option<String> {
+    let caption = media.and_then(|media| media.get("media_caption"));
+    let said = [message.get("text_data"), caption].into_iter().flatten();
+    let mut said = said.filter(|text| !text.trim().is_empty());
+    said.next().map(String::from)
 }
 
 pub fn item(
@@ -99,8 +109,7 @@ pub fn item(
     let mut item = NormalizedChatItem::new(id, sent.at);
     let author = between.author.clone();
     (item.author_handle, item.author_display, item.author_kind) = author.signed();
-    let typed = row.get("text_data").filter(|t| !t.trim().is_empty());
-    let typed = typed.map(|text| {
+    let typed = beside.text.as_deref().map(|text| {
         let held = |digits: &str| beside.mentioned.iter().find(|(d, _)| d == digits);
         with_mentions(text, |digits| {
             held(digits).map(|(_, handle)| handle.clone())
@@ -137,7 +146,7 @@ pub fn attachment(row: &Row) -> Result<NormalizedAttachment> {
         file_name: own("media_name").or_else(|| base.map(String::from)),
         mime_type: own("mime_type"),
         byte_len: row.number("file_size")?,
-        source_url: path.clone().or_else(|| own("media_caption")),
+        source_url: path.clone(),
         ref_id: path.clone(),
         key: path.map(FileKey::of::<WaMediaFileRow>),
     })

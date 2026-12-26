@@ -721,16 +721,19 @@ config says otherwise:
 - **Found by a person's name**: `params.resolve_names` on
   `unified_grid_and_search_index`. It matters only for a source whose
   messages hold their people's ids and no names, which today is Beeper,
-  Discord, Google Chat, Signal, Slack and WhatsApp.
-  - `"off"`, the default: the index holds what the message holds. Words
-    find what was said and `from:` finds who said it. Someone who changes
-    their name moves nothing in the index.
+  Discord, Google Chat, Notion, Signal, Slack, Todoist and WhatsApp
+  (`NAMES_BY_ID_TYPES` in `sourceSteps.ts`, by hand). A new library's
+  config says `"contact_or_source"`, and so does the wizard when it adds
+  one of those to a config without the key.
+  - `"off"`, and a config without the key: the index holds what the
+    message holds. Words find what was said and `from:` finds who said it.
+    Someone who changes their name moves nothing in the index.
   - `"source"`: each message is indexed and embedded under the names on
     its people's cards in that source, so `riker warp` finds what Riker
     said of the warp core.
-  - `"contact"`: the same, with the name of the contact you linked a
-    person to in the contacts app, and the card's for anyone you have
-    not. While the app is open, linking or renaming a contact starts the
+  - `"contact_or_source"`: the same, with the name of the contact you
+    linked a person to in the contacts app, and the card's for anyone you
+    have not. While the app is open, linking or renaming a contact starts the
     step; an edit it missed is picked up by the next sync that reaches the
     step.
 

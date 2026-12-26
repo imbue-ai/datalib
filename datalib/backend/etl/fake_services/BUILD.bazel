@@ -58,6 +58,7 @@ FAKE_SERVICES_TEST_DEPS = [
     "//datalib/backend/etl/providers/linear:datalib_etl_linear",
     "//datalib/backend/etl/providers/linear_config:datalib_etl_linear_config",
     "//datalib/backend/etl/providers/slack:datalib_etl_slack",
+    "//datalib/backend/etl/providers/slack:datalib_etl_slack_loaded",
     "//datalib/backend/etl/providers/slack_config:datalib_etl_slack_config",
     "//datalib/backend/probe:datalib_probe",
     "//datalib/backend/sql:datalib_sql",

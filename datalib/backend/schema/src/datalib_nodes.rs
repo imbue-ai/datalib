@@ -128,14 +128,15 @@ pub struct DatalibNode {
     /// number of them other than one.
     #[col(sql = "INTEGER", is = "document")]
     pub is_document: bool,
-    /// Display name of the author, where the record itself gives one: an
-    /// email's `From`, the model slug for LLM responses, the account for user
-    /// input.
+    /// The author's name, where the record itself gives one: an email's
+    /// `From`, the model's slug on an assistant's reply, the account on a
+    /// prompt. Null beside an `author_handle` where it gives only an id, as
+    /// in Slack, Discord and most chats: the name is on the card that holds
+    /// that handle (`contact_record_handles`, then `contact_records.name`).
     ///
-    /// Null beside an `author_handle` where the record gives no name: the name
-    /// is then on the person's card, and the grid reads it there, their own
-    /// source's card first. Null alone where no one wrote the row: a heading
-    /// such as "Description" or a file's name, a count of reactors, a device.
+    /// The grid reads it there, their own source's card first. Null alone
+    /// where no one wrote the row: a heading such as "Description" or a
+    /// file's name, a count of reactors, a device.
     ///
     /// Searched through the search terms (`from:`, an `author` term), not by
     /// its own key.
@@ -176,7 +177,9 @@ pub struct DatalibNode {
     /// thread, page or session that holds it. Null where no container holds
     /// it.
     ///
-    /// Its siblings are the rows with the same parent.
+    /// Its siblings are the rows with the same parent. A problem with no
+    /// record or document to be under is under its source or its step, whose
+    /// nodes are in the grid index and in no render store.
     #[col(sql = "TEXT")]
     pub parent_uuid: Option<String>,
     /// How the row sorts among its parent's children: its `created_at_utc`
@@ -196,8 +199,9 @@ pub struct DatalibNode {
     /// mailbox, a workspace): what a person browses or filters by.
     #[col(sql = "TEXT")]
     pub place_uuid: Option<String>,
-    /// The start of what the node says, as plain text on one line. All of it
-    /// is in `sections.text`.
+    /// The start of what the node says, as plain text on one line, but that
+    /// someone it names only by an identifier is `<datalib:handle/…>`, which
+    /// the app shows as their name. All of it is in `sections.text`.
     ///
     /// What the grid's Contents column shows when there is no search term,
     /// cut from the body the producer hands the builder

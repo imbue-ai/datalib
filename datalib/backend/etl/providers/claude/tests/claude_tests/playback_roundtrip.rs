@@ -2,17 +2,25 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
 use std::time::Duration;
 
 use datalib_etl::store_handle::RawStoreHandle;
-use datalib_etl_claude::ingest::{
-    db::block_on_load_all, db::db_path_for, fetch, FetchOptions, RawDb,
-};
+use datalib_etl_claude::ingest::{db::db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_claude::synthesize::ClaudeSynth;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 use serde_json::{json, Value};
 use tempfile::tempdir;
+
+/// Every conversation the store at `db_path` holds, by uuid.
+pub async fn conversations(db_path: &Path) -> HashMap<String, Value> {
+    let db = RawDb::open(db_path).await.unwrap();
+    let held = db.load_payloads("conversations").await.unwrap();
+    db.close().await;
+    let uuid = |c: &Value| c["uuid"].as_str().unwrap().to_string();
+    held.into_iter().map(|c| (uuid(&c), c)).collect()
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_synth_playback_extract_roundtrip() {
@@ -78,12 +86,7 @@ async fn claude_synth_playback_extract_roundtrip() {
     assert_eq!(summary.fetched, 2);
     assert_eq!(summary.total, 2);
 
-    let raw = block_on_load_all(&db_path_for(&out_db)).expect("load db");
-    let by_id: HashMap<String, Value> = raw
-        .conversations
-        .into_iter()
-        .map(|c| (c.id, c.payload))
-        .collect();
+    let by_id = conversations(&db_path_for(&out_db)).await;
     let want_arr: Vec<Value> = convs.as_array().cloned().unwrap();
     let by_uuid_want: HashMap<String, &Value> = want_arr
         .iter()
@@ -113,9 +116,8 @@ async fn claude_synth_playback_extract_roundtrip() {
     assert_eq!(summary.fetched, 1);
     assert_eq!(summary.out_of_scope, 1);
     assert_eq!(summary.total, 1);
-    let raw = block_on_load_all(&db_path_for(&since_db)).expect("load since db");
-    assert_eq!(raw.conversations.len(), 1);
-    assert_eq!(raw.conversations[0].id, "c1");
+    let held = conversations(&db_path_for(&since_db)).await;
+    assert_eq!(held.keys().collect::<Vec<_>>(), ["c1"]);
 
     // Moving `since` further back backfills the newly-in-scope c2 as
     // missing while the already-fetched c1 classifies up to date.
@@ -134,6 +136,5 @@ async fn claude_synth_playback_extract_roundtrip() {
     assert_eq!(summary.fetched, 1);
     assert_eq!(summary.skipped, 1);
     assert_eq!(summary.out_of_scope, 0);
-    let raw = block_on_load_all(&db_path_for(&since_db)).expect("load since db");
-    assert_eq!(raw.conversations.len(), 2);
+    assert_eq!(conversations(&db_path_for(&since_db)).await.len(), 2);
 }

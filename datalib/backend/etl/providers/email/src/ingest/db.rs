@@ -69,16 +69,8 @@ impl RawDb {
         dr::upsert_scope_stamp(self.pool(), scope, at).await
     }
 
-    pub async fn load_accounts(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "accounts").await
-    }
-
     pub async fn load_mailboxes(&self) -> Result<Vec<Value>> {
         dr::load_payloads(self.pool(), "mailboxes").await
-    }
-
-    pub async fn load_threads(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "threads").await
     }
 
     pub async fn load_emails(&self) -> Result<Vec<LoadedEmail>> {
@@ -540,7 +532,7 @@ mod tests {
         )
         .unwrap();
         bulk(&db, &[row]).await;
-        let accts = db.load_accounts().await.unwrap();
+        let accts = db.load_payloads("accounts").await.unwrap();
         assert_eq!(accts.len(), 1);
         assert_eq!(accts[0]["name"], "thad@fastmail.com");
     }

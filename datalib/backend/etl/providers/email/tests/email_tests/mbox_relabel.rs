@@ -16,7 +16,6 @@ use datalib_etl::processor::RunCtx;
 use datalib_etl::progress::Progress;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_email::ingest::db::RawDb;
-use datalib_etl_email::ingest::envelope::{with_labels_header, LabelsHeader};
 use datalib_etl_email::ingest::mbox;
 use datalib_etl_email::ingest::remote_images::list;
 use datalib_sql::test_sql;
@@ -216,13 +215,8 @@ async fn a_labelled_eml_an_older_build_stored_goes_once_read_again() {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    let as_read = with_labels_header(
-        &eml.bytes,
-        &LabelsHeader {
-            at: at as usize,
-            header,
-        },
-    );
+    let mut as_read = eml.bytes.to_vec();
+    as_read.splice(at as usize..at as usize, header.bytes());
     let labelled = db
         .cas()
         .put(&as_read, Some("message/rfc822"))

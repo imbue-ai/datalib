@@ -17,11 +17,7 @@ use datalib_sql::{test_sql_id, Sql};
 
 use crate::render::RenderSource;
 
-static MESSAGES: Table = Table {
-    name: "messages",
-    key: "id",
-    columns: &[text("chat_id"), text("says")],
-};
+static MESSAGES: Table = Table::by_id("messages", &[text("chat_id"), text("says")]);
 
 fn row(chat: &str, uuid: &str, words: &str) -> DatalibNode {
     DatalibNode::builder()
