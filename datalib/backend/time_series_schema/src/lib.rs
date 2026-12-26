@@ -252,13 +252,10 @@ pub struct TimeSeries {
 }
 
 impl TimeSeries {
-    /// The row for this time series under `ts_key`, a key local to the
-    /// source's store.
-    pub fn row(&self, ts_key: i64) -> TimeSeriesRow {
+    pub fn row(&self) -> TimeSeriesRow {
         TimeSeriesRow {
-            source_id: self.source_id.clone(),
-            ts_key,
             time_series_id: self.time_series_id.clone(),
+            source_id: self.source_id.clone(),
             about_uuid: self.about_uuid.clone(),
             about_name: self.about_name.clone(),
             name: self.name.clone(),
@@ -290,12 +287,6 @@ pub fn index_ddl() -> Vec<&'static str> {
         .chain(sources::DDL.iter())
         .map(|(_, sql)| *sql)
         .collect()
-}
-
-/// The lookups by id, recorded apart from the tables (the store's
-/// `index_hash`), so adding one costs creating it rather than a rebuild.
-pub fn indexes() -> Vec<&'static str> {
-    series::INDEXES.iter().map(|(_, sql)| *sql).collect()
 }
 
 #[cfg(test)]
@@ -353,14 +344,14 @@ mod tests {
             time_kind: TimeKind::Day,
             points: Points::integers([(5, 48), (9, 50)]),
         };
-        let row = s.row(7);
-        assert_eq!((row.ts_key, row.point_count), (7, 2));
+        let row = s.row();
+        assert_eq!(row.point_count, 2);
         assert_eq!((row.first_t, row.last_t), (Some(5), Some(9)));
         assert_eq!(row.value_type, ValueType::Integer);
         let empty = TimeSeries {
             points: Points::floats([]),
             ..s
         };
-        assert_eq!(empty.row(1).first_t, None);
+        assert_eq!(empty.row().first_t, None);
     }
 }

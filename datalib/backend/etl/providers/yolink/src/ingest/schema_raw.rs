@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl_macros::WirePayloadRow;
 use datalib_etl_web::coverage;
 use datalib_sql::{sql, sql_id, Sql};
@@ -96,6 +97,14 @@ pub const YOLINK_READINGS_BY_DEVICE_TS_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS yolink_readings_by_device_ts
         ON yolink_readings(device_name, ts_ms)";
 
+/// A device's readings of one thirty-day stretch, counted from 1970: what a
+/// render reads again when one of them changes.
+pub const READINGS_BY_MONTH: RawIndex = RawIndex::new(
+    "yolink_readings_by_month",
+    "yolink_readings",
+    "{device_name} || '#' || ({ts_ms} / 2592000000)",
+);
+
 /// Recipe for the synthesized `yolink_readings` primary key.
 pub fn reading_id_recipe(device_name: &str, ts_ms: i64, metric: &str) -> String {
     format!("{device_name}#{ts_ms}#{metric}")
@@ -121,6 +130,7 @@ pub fn full_ddl() -> Vec<String> {
         YOLINK_DEVICES_DDL.to_string(),
         YolinkReadingRow::ddl(),
         YOLINK_READINGS_BY_DEVICE_TS_INDEX_DDL.to_string(),
+        READINGS_BY_MONTH.create_sql(),
         coverage::DDL.to_string(),
     ];
     for table in DATA_TABLES {

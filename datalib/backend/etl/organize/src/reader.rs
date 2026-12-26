@@ -1060,6 +1060,47 @@ pub async fn rows_by(
     Ok(out)
 }
 
+/// The rows of `table` in the raw store `raw` whose `column`, which an index
+/// starts with, is one of `values`, in the order [`Reader::list`] gives them:
+/// for whoever reads some, outside a run.
+pub async fn rows_of(
+    raw: &SqlitePool,
+    table: &'static Table,
+    column: &'static str,
+    values: &[String],
+) -> Result<Vec<Row>> {
+    let conn = &mut *raw.acquire().await?;
+    let through = index_clause(conn, table, column).await?;
+    let read = row_columns(table, "", &Lacks::default());
+    let asked = serde_json::to_string(values)?;
+    let found = rows(conn, table, column, &read, &through, &asked).await?;
+    let found = found.into_values().map(Arc::unwrap_or_clone);
+    let mut found: Vec<Row> = found.flatten().collect();
+    found.sort_by(|a, b| a.held.cmp(&b.held));
+    Ok(found)
+}
+
+/// Each distinct value of `column`, which an index starts with, in `table`.
+pub async fn values_of(
+    raw: &SqlitePool,
+    table: &'static Table,
+    column: &'static str,
+) -> Result<Vec<String>> {
+    let conn = &mut *raw.acquire().await?;
+    let through = index_clause(conn, table, column).await?;
+    // Audited: as in `rows`.
+    let sql = Sql::dynamic_on(
+        sql_id!("etl.organize.list_values_of"),
+        table.name,
+        format!(
+            "SELECT DISTINCT CAST({0} AS TEXT) FROM {1} {through} WHERE {0} IS NOT NULL",
+            table.sql(column, ""),
+            quote_ident(table.name)
+        ),
+    );
+    Ok(sql.query_scalar().fetch_all(conn).await?)
+}
+
 /// The rows of `table` whose `column` is one of `asked`, a JSON array, by
 /// which.
 async fn rows(

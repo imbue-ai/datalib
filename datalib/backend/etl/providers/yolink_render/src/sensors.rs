@@ -1,19 +1,20 @@
 //! What YoLink's raw store says of a device and of its readings.
 
 use anyhow::{Context, Result};
-use datalib_etl_organize::{text, Function, Row, Table, Units};
+use datalib_etl_organize::{text, value, Function, Row, Table};
 use datalib_etl_render::blocks::text as plain;
 use datalib_etl_timeseries_render::page::{Device, PageProfile};
 use datalib_etl_timeseries_render::sensors::{functions, Sensors, Told};
 use datalib_etl_timeseries_render::series::Series;
 use datalib_etl_timeseries_render::text::stamp;
+use datalib_etl_yolink::ingest::schema_raw::READINGS_BY_MONTH;
 use datalib_id::IdNamespace;
 use datalib_schema::providers::Provider;
 
 use crate::units::{METRICS, QUANTITIES};
 
 /// Bump when what this crate writes for the same rows changes.
-pub const RENDER_VERSION: u32 = 14;
+pub const RENDER_VERSION: u32 = 15;
 
 /// By the name its config gives it: the ids YoLink issues a device are read
 /// secrets, so they are neither read here nor a key.
@@ -26,13 +27,14 @@ static READINGS: Table = Table {
     name: "yolink_readings",
     key: "id",
     columns: &[
+        value(&READINGS_BY_MONTH),
         text("device_name"),
         text("metric"),
         text("ts_ms"),
         text("value"),
     ],
 };
-static FUNCTIONS: [Function; 2] = functions(&DEVICES, Units::Values(&READINGS, "device_name"));
+static FUNCTIONS: [Function; 3] = functions(&DEVICES, &READINGS, READINGS_BY_MONTH.name);
 
 pub static SENSORS: Sensors = Sensors {
     profile: PageProfile {
@@ -58,6 +60,8 @@ pub static SENSORS: Sensors = Sensors {
     devices: &DEVICES,
     readings: &READINGS,
     by: "device_name",
+    month: READINGS_BY_MONTH.name,
+    reach: |_| Ok(0),
     beside: None,
     functions: &FUNCTIONS,
     device,

@@ -12,12 +12,12 @@ pub mod plan;
 pub mod read;
 pub mod store;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use datalib_problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_time_series_schema::{TimeSeries, TimeSeriesRow, Unit, Unreadable};
-use sqlx::SqlitePool;
+use sqlx::SqliteConnection;
 
 /// The problem rows for the records a source's time series could not be
 /// read from: a warning each, at the record's node, since the record's
@@ -46,10 +46,20 @@ pub struct Summary {
     /// Time series whose row was written.
     pub written: usize,
     pub removed: usize,
-    /// Time series of which nothing was written.
+    /// Time series that were made again and of which nothing was written.
     pub unchanged: usize,
     pub chunks_written: usize,
     pub chunks_removed: usize,
+}
+
+impl std::ops::AddAssign for Summary {
+    fn add_assign(&mut self, more: Summary) {
+        self.written += more.written;
+        self.removed += more.removed;
+        self.unchanged += more.unchanged;
+        self.chunks_written += more.chunks_written;
+        self.chunks_removed += more.chunks_removed;
+    }
 }
 
 /// Why `wanted` cannot be stored as `source_id`'s time series, if it
@@ -79,55 +89,78 @@ pub fn problem(wanted: &[TimeSeries], source_id: &str) -> Option<String> {
     None
 }
 
-/// Make the store hold exactly `wanted`, `source_id`'s time series, in
-/// one transaction, writing only the rows and chunks that differ. The
-/// caller seals it (`commit_run`).
-pub async fn apply(pool: &SqlitePool, wanted: &[TimeSeries], source_id: &str) -> Result<Summary> {
+/// Every `t` there is.
+pub const EVER: (i64, i64) = (i64::MIN, i64::MAX);
+
+/// Make what the store holds of `source_id` exactly `wanted`, writing only
+/// what differs: of the time series about one node, or of them all, and of
+/// their points in `spans`, each some whole months ([`chunk::month_of`]) or
+/// [`EVER`]. The rest is left. One left with no points is removed.
+pub async fn apply(
+    conn: &mut SqliteConnection,
+    source_id: &str,
+    about: Option<&str>,
+    spans: &[(i64, i64)],
+    wanted: &[TimeSeries],
+) -> Result<Summary> {
     if let Some(p) = problem(wanted, source_id) {
         bail!("cannot store {source_id}'s time series: {p}");
     }
-    let held = store::rows(pool).await?;
-    let wanted_rows: Vec<TimeSeriesRow> = wanted.iter().map(|s| s.row(0)).collect();
-    let keyed = plan::assign_keys(&held, &wanted_rows);
-    let rows = plan::rows(&held, &keyed);
+    let mut held = store::rows(&mut *conn).await?;
+    held.retain(|r| about.is_none() || r.about_uuid.as_deref() == about);
+    let held = held.into_iter().map(|r| (r.time_series_id.clone(), r));
+    let held: BTreeMap<String, TimeSeriesRow> = held.collect();
+    let by_id = wanted.iter().map(|s| (&s.time_series_id, s));
+    let wanted: BTreeMap<&String, &TimeSeries> = by_id.collect();
 
-    // Read every held chunk before the transaction takes the pool's one
-    // connection.
-    let mut chunk_plans = Vec::with_capacity(wanted.len());
-    for (series, row) in wanted.iter().zip(&keyed) {
-        let held_chunks = store::all_chunks(pool, row.ts_key).await?;
-        let want = chunk::cut(row.ts_key, &series.points, chunk::CHUNK_POINTS);
-        chunk_plans.push((row.ts_key, plan::chunks(&held_chunks, &want)));
-    }
-
-    let mut summary = Summary {
-        written: rows.write.len(),
-        removed: rows.remove.len(),
-        ..Summary::default()
-    };
-    let mut tx = pool.begin().await.context("begin a time-series write")?;
-    for &key in &rows.remove {
-        store::remove_chunks(&mut tx, key).await?;
-        store::remove_row(&mut tx, source_id, key).await?;
-    }
-    for row in &rows.write {
-        store::write_row(&mut tx, row).await?;
-    }
-    for (ts_key, d) in &chunk_plans {
+    let mut summary = Summary::default();
+    for id in held
+        .keys()
+        .chain(wanted.keys().copied())
+        .collect::<BTreeSet<_>>()
+    {
+        let mut had = Vec::new();
+        for &(from, to) in spans {
+            had.extend(store::chunks(conn, id, from, to).await?);
+        }
+        let want = wanted
+            .get(id)
+            .map(|s| chunk::cut(id, &s.points, chunk::CHUNK_POINTS));
+        let d = plan::chunks(&had, &want.unwrap_or_default());
         for &first_t in &d.remove {
-            store::remove_chunk(&mut tx, *ts_key, first_t).await?;
+            store::remove_chunk(conn, id, first_t).await?;
         }
         for c in &d.write {
-            store::write_chunk(&mut tx, c).await?;
+            store::write_chunk(conn, c).await?;
         }
         summary.chunks_written += d.write.len();
         summary.chunks_removed += d.remove.len();
-        let row_written = rows.write.iter().any(|w| w.ts_key == *ts_key);
-        if !row_written && d.write.is_empty() && d.remove.is_empty() {
-            summary.unchanged += 1;
+
+        let was = held.get(id);
+        let row = wanted.get(id).map(|s| s.row()).or_else(|| was.cloned());
+        let row = row.expect("it is held or wanted");
+        match store::adds_up(conn, id).await? {
+            None if was.is_some() => {
+                store::remove_row(conn, id).await?;
+                summary.removed += 1;
+            }
+            None => {}
+            Some((point_count, first_t, last_t)) => {
+                let row = TimeSeriesRow {
+                    point_count,
+                    first_t: Some(first_t),
+                    last_t: Some(last_t),
+                    ..row
+                };
+                if was != Some(&row) {
+                    store::write_row(conn, &row).await?;
+                    summary.written += 1;
+                } else if d.write.is_empty() && d.remove.is_empty() {
+                    summary.unchanged += 1;
+                }
+            }
         }
     }
-    tx.commit().await.context("commit a time-series write")?;
     Ok(summary)
 }
 
@@ -135,6 +168,7 @@ pub async fn apply(pool: &SqlitePool, wanted: &[TimeSeries], source_id: &str) ->
 mod tests {
     use super::*;
     use datalib_time_series_schema::{Points, TimeKind};
+    use sqlx::SqlitePool;
 
     pub(crate) fn series(id: &str, source: &str, points: Points) -> TimeSeries {
         TimeSeries {
@@ -150,8 +184,16 @@ mod tests {
         }
     }
 
-    async fn points_of(pool: &SqlitePool, key: i64) -> Points {
-        let chunks = store::all_chunks(pool, key).await.unwrap();
+    pub(crate) async fn holding(pool: &SqlitePool, all: &[TimeSeries], source: &str) -> Summary {
+        let mut tx = pool.begin().await.unwrap();
+        let done = apply(&mut tx, source, None, &[EVER], all).await.unwrap();
+        tx.commit().await.unwrap();
+        done
+    }
+
+    async fn points_of(pool: &SqlitePool, id: &str) -> Points {
+        let conn = &mut *pool.acquire().await.unwrap();
+        let chunks = store::chunks(conn, id, EVER.0, EVER.1).await.unwrap();
         read::decoded(&chunks).unwrap()
     }
 
@@ -171,9 +213,7 @@ mod tests {
             Points::floats((0..n).map(|t| (t, 80.0 + t as f64 / 10.0))),
         );
         let hr = series("hr", "g", Points::integers([(1, 48)]));
-        let first = apply(&pool, &[weight.clone(), hr.clone()], "g")
-            .await
-            .unwrap();
+        let first = holding(&pool, &[weight.clone(), hr.clone()], "g").await;
         assert_eq!((first.written, first.chunks_written), (2, 4));
 
         let longer = series(
@@ -181,9 +221,7 @@ mod tests {
             "g",
             Points::floats((0..=n).map(|t| (t, 80.0 + t as f64 / 10.0))),
         );
-        let second = apply(&pool, &[longer.clone(), hr.clone()], "g")
-            .await
-            .unwrap();
+        let second = holding(&pool, &[longer.clone(), hr.clone()], "g").await;
         assert_eq!(
             second,
             Summary {
@@ -197,22 +235,19 @@ mod tests {
 
         let rows = store::rows(&pool).await.unwrap();
         let w = rows.iter().find(|r| r.name == "weight").unwrap();
-        assert_eq!(w, &longer.row(w.ts_key));
-        assert_eq!(points_of(&pool, w.ts_key).await, longer.points);
+        assert_eq!(w, &longer.row());
+        assert_eq!(points_of(&pool, &w.time_series_id).await, longer.points);
 
-        let again = apply(&pool, &[longer.clone(), hr.clone()], "g")
-            .await
-            .unwrap();
+        let again = holding(&pool, &[longer.clone(), hr.clone()], "g").await;
         assert_eq!(
             (again.written, again.unchanged, again.chunks_written),
             (0, 2, 0)
         );
 
-        let third = apply(&pool, &[longer], "g").await.unwrap();
-        assert_eq!((third.removed, third.chunks_removed), (1, 0));
+        let third = holding(&pool, &[longer], "g").await;
+        assert_eq!((third.removed, third.chunks_removed), (1, 1));
         assert_eq!(store::rows(&pool).await.unwrap().len(), 1);
-        let hr_key = rows.iter().find(|r| r.name == "hr").unwrap().ts_key;
-        assert!(store::all_chunks(&pool, hr_key).await.unwrap().is_empty());
+        assert!(points_of(&pool, "g/hr").await.is_empty());
         pool.close().await;
     }
 

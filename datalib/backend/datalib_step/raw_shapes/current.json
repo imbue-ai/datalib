@@ -1,12 +1,13 @@
 {
   "airvisual": {
-    "schema_hash": "6bbc3fcdd80c3a47bcfa7ec918cd45a5f5d07b6b9d853ce732940108c3073212",
+    "schema_hash": "fa0b25790487ed559d07a30419258867302fe4d2b8ef461db1080dee2139e7a7",
     "schema_version": 1,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE airvisual_clock_changes( device_id TEXT NOT NULL, archive INTEGER NOT NULL, previous_wall_s INTEGER NOT NULL, after_wall_s INTEGER NOT NULL, after_timezone TEXT NULL, PRIMARY KEY(device_id, archive))",
       "CREATE TABLE airvisual_devices( id TEXT PRIMARY KEY, name TEXT NOT NULL, model TEXT NULL, mac_address TEXT NULL, app_version TEXT NULL, system_version TEXT NULL, timezone TEXT NULL, last_wall_ms INTEGER NULL)",
       "CREATE TABLE airvisual_samples( device_id TEXT NOT NULL, wall_ms INTEGER NOT NULL, pm25_ugm3 REAL NULL, pm10_ugm3 REAL NULL, pm1_ugm3 REAL NULL, aqi_us REAL NULL, aqi_cn REAL NULL, outdoor_aqi_us REAL NULL, outdoor_aqi_cn REAL NULL, temperature_c REAL NULL, humidity_pct REAL NULL, co2_ppm REAL NULL, voc_ppb REAL NULL, source_file TEXT NOT NULL, PRIMARY KEY(device_id, wall_ms))",
+      "CREATE INDEX airvisual_samples_by_month ON \"airvisual_samples\"(\"device_id\" || '#' ||(\"wall_ms\" / 2592000000))",
       "CREATE TABLE airvisual_unplaced_samples( id TEXT PRIMARY KEY, payload BLOB NULL, device_id TEXT NOT NULL, source_file TEXT NOT NULL, line_no INTEGER NOT NULL, since_boot_s INTEGER NOT NULL)",
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
@@ -927,7 +928,7 @@
     ]
   },
   "yolink": {
-    "schema_hash": "092fdbbcaacc4219f70924d1c3ceaa5899e33557b7a8ff3fd51e4c5f00521e15",
+    "schema_hash": "ba6ad1b51b5d72c86f0cc1e545beed993eda90c51e5faff2287eab92fbd67d39",
     "schema_version": 1,
     "shared_schema_version": 7,
     "sql": [
@@ -940,7 +941,8 @@
       "CREATE TABLE yolink_devices_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE yolink_readings( id TEXT PRIMARY KEY, payload BLOB NULL, device_name TEXT NOT NULL, ts_ms INTEGER NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL)",
       "CREATE TABLE yolink_readings_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
-      "CREATE INDEX yolink_readings_by_device_ts ON yolink_readings(device_name, ts_ms)"
+      "CREATE INDEX yolink_readings_by_device_ts ON yolink_readings(device_name, ts_ms)",
+      "CREATE INDEX yolink_readings_by_month ON \"yolink_readings\"(\"device_name\" || '#' ||(\"ts_ms\" / 2592000000))"
     ]
   }
 }

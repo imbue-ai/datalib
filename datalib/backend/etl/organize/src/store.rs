@@ -12,6 +12,7 @@ use datalib_schema::organize_tables;
 use datalib_schema::problems::one_per_id;
 use datalib_sql::{sql, sql_id, Sql};
 use futures::TryStreamExt as _;
+use sqlx::sqlite::SqliteRow;
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::reader::{
@@ -290,16 +291,10 @@ impl<'a> Watch<'a> {
     }
 }
 
-/// Every changed row of a raw table between two commits, both sides,
-/// looking only at the columns the table declares.
-pub(crate) async fn diff(
-    raw: &SqlitePool,
-    conn: &mut SqliteConnection,
-    watch: &mut Watch<'_>,
-    table: &'static Table,
-    lacks: &Lacks,
-    (from, to): (&str, &str),
-) -> Result<usize> {
+/// Lists the rows of a raw table that differ between two commits, given as
+/// `?1` and `?2`, looking only at the columns the table declares: each as it
+/// was, then as it is.
+fn list_changed(table: &'static Table, lacks: &Lacks) -> Sql {
     let held = |c: &&Column| !lacks.column(table.name, c.name);
     // The column its rows are found by may not be the raw table's own key, so
     // it can change in a row that stays.
@@ -329,7 +324,7 @@ pub(crate) async fn diff(
         out.join(", ")
     };
     // Audited: every name is a `Table` constant's, quoted; both refs are bound.
-    let sql = Sql::dynamic_on(
+    Sql::dynamic_on(
         sql_id!("etl.organize.list_changed_rows"),
         table.name,
         format!(
@@ -339,8 +334,43 @@ pub(crate) async fn diff(
             small("to_"),
             quote_ident(&format!("dolt_diff_{}", table.name)),
         ),
-    );
-    let width = table.columns.len() + 1;
+    )
+}
+
+/// What [`list_changed`] gives of one row.
+fn sides(table: &'static Table, r: &SqliteRow) -> Result<[Option<Row>; 2]> {
+    Ok([
+        row_at(table, r, 0)?,
+        row_at(table, r, table.columns.len() + 1)?,
+    ])
+}
+
+/// Every row of `table` in the raw store `raw` that differs between two
+/// commits, as it was and as it is: for whoever follows one outside a run.
+pub async fn changed_rows(
+    raw: &SqlitePool,
+    table: &'static Table,
+    (from, to): (&str, &str),
+) -> Result<Vec<Row>> {
+    let sql = list_changed(table, &Lacks::default());
+    let mut rows = sql.query().bind(from).bind(to).fetch(raw);
+    let mut out = Vec::new();
+    while let Some(r) = rows.try_next().await? {
+        out.extend(sides(table, &r)?.into_iter().flatten());
+    }
+    Ok(out)
+}
+
+/// Owe what the rows of a raw table that differ between two commits reach.
+pub(crate) async fn diff(
+    raw: &SqlitePool,
+    conn: &mut SqliteConnection,
+    watch: &mut Watch<'_>,
+    table: &'static Table,
+    lacks: &Lacks,
+    (from, to): (&str, &str),
+) -> Result<usize> {
+    let sql = list_changed(table, lacks);
     let mut rows = sql.query().bind(from).bind(to).fetch(raw);
     let mut count = 0;
     while let Some(r) = rows
@@ -349,7 +379,7 @@ pub(crate) async fn diff(
         .with_context(|| format!("what changed in {} from {from} to {to}", table.name))?
     {
         count += 1;
-        let sides = [row_at(table, &r, 0)?, row_at(table, &r, width)?];
+        let sides = sides(table, &r)?;
         sides.iter().flatten().for_each(|row| watch.saw(row));
         if watch.is_full() {
             watch.owe(conn).await?;

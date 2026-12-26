@@ -78,6 +78,7 @@ rust_test(
         "//datalib/backend/etl/providers/airvisual_config:datalib_etl_airvisual_config",
         "//datalib/backend/etl/providers/airvisual_render:datalib_etl_airvisual_render",
         "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "//datalib/backend/etl/time_series:datalib_etl_time_series",
         "//datalib/backend/etl/timeseries_render:datalib_etl_timeseries_render",
         "//datalib/backend/time_series_schema:datalib_time_series_schema",
         "//datalib/backend/etl:datalib_etl",

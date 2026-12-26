@@ -16,6 +16,7 @@ use datalib_etl_garmin_render::pages::{
 };
 use datalib_etl_garmin_render::time_series;
 use datalib_etl_organize_replay::{rendered, World};
+use datalib_etl_time_series::{apply, EVER};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 
@@ -323,18 +324,18 @@ async fn time_series_are_stored_then_left_alone_when_nothing_moved() {
     )
     .await
     .unwrap();
-    let first = datalib_etl_time_series::apply(&store, &all, SOURCE)
-        .await
-        .unwrap();
+    let mut conn = store.acquire().await.unwrap();
+    let first = apply(&mut conn, SOURCE, None, &[EVER], &all).await.unwrap();
     assert_eq!(first.written, all.len());
-    assert_eq!(first.chunks_written, all.len());
+    assert!(first.chunks_written >= all.len());
     let again = time_series::read(&raw, SOURCE).await.unwrap().time_series;
-    let second = datalib_etl_time_series::apply(&store, &again, SOURCE)
+    let second = apply(&mut conn, SOURCE, None, &[EVER], &again)
         .await
         .unwrap();
     assert_eq!(
         (second.written, second.unchanged, second.chunks_written),
         (0, all.len(), 0)
     );
+    drop(conn);
     store.close().await;
 }
