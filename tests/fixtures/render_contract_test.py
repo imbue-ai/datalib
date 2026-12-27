@@ -218,6 +218,7 @@ KNOWN_GAPS: dict[str, str] = {
     # missing one, since nothing would bring it back until its inputs
     # move again. Not a gap in what the provider declares.
     "tng_pdfs: tweak pdf_scan_meta": "a failed conversion keeps its last page",
+    "tng_tracks: tweak gpx_scan_meta": "a file that will not open keeps its last page",
 }
 
 # Columns of the render store whose value is a stamp of *when* rather

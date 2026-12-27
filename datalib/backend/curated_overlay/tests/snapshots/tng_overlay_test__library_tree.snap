@@ -252,6 +252,16 @@ Data  [area]
       - warp_core_manual.pdf  (PDF Document)
     holodeck  [Folder]
       - A record of pdf_paths could not be fetched from the source: classify: Invalid PDF structure (holodeck/corrupt.pdf)  (Problem)
+  tng_tracks  [data]
+    enterprise  [Folder]
+      - Away team, Presidio  (GPX Track)
+    holodeck  [Folder]
+      - Holodeck 3 hike  (GPX Track)
+    routes  [Folder]
+      - Course to Starbase 74  (GPX Track)
+    shuttlecraft  [Folder]
+      - Driving @ Bozeman  (GPX Track)
+      - Shuttle Galileo survey  (GPX Track)
   garmin  [data]
   ship-air  [data]
   facebook  [data]
@@ -568,6 +578,10 @@ Manage  [area]
       render_time_series  [step]
       embed  [step]
     tng_pdfs  [group]
+      ingest  [step]
+      render_markdown  [step]
+      embed  [step]
+    tng_tracks  [group]
       ingest  [step]
       render_markdown  [step]
       embed  [step]

@@ -1165,7 +1165,8 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
 }
 
 /// The places map's tiles over the TNG fixture: every cell's count is what
-/// a search for `h3:<cell>` finds, with and without a filter. The
+/// a search for `h3:<cell>` finds, with and without a filter, but for the
+/// recorded tracks: they are found where they went and counted nowhere. The
 /// located photos, three in San Francisco and one in France, are all
 /// labelled in the world's one tile, a city tile labels only its three,
 /// and `bbox:` over the city finds those three. The numbers are pinned to
@@ -1213,7 +1214,7 @@ fn a_tiles_counts_are_what_their_cell_searches_find() {
     let world = datalib_h3_tiles::TileId::new(0, 0, 0).unwrap();
     let city = datalib_h3_tiles::TileId::containing(37.79, -122.40, 12).unwrap();
     for tile in [world, city] {
-        for filter in ["", "kind:Photo "] {
+        for filter in ["-kind:\"GPX Track\" ", "kind:Photo "] {
             let cells = labels(tile, filter.trim());
             assert!(!cells.is_empty(), "{tile:?} {filter:?}");
             for (cell, n) in cells {

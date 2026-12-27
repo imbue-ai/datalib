@@ -105,7 +105,8 @@ Hover a hexagon to see what is in it, and click it to see the cards of
 the things there, over the map: swipe sideways through them, or use the
 arrows. <b>Esc</b> closes them. Double-click a hexagon to open the search
 narrowed to it (<code>h3:&lt;cell&gt;</code>), with a modifier key in a
-new tab. <b>Search this area</b> opens the search narrowed to what the map
+new tab. The search also finds the recorded tracks that went through it, which
+no hexagon counts. <b>Search this area</b> opens the search narrowed to what the map
 shows (<code>bbox:west,south,east,north</code>).</p>
 <p>Opened from a place in a document (its <b>Show on the map</b>), the map
 starts there and marks it with a red dot.</p>
