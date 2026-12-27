@@ -45,10 +45,14 @@
 //                         only `sandboxes.list` by their tags finds them.
 //                         Each appends `{"queued":id}` to `<log>.queue`
 //                         when asked for and `{"ended":id}` when ended
+//
+// As the driver exits, the most memory it held, in KB, is written to
+// `<log>.peak_kb`.
 
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -59,6 +63,7 @@ import { dirname, join } from "node:path";
 
 const log = process.env.FAKE_MODAL_LOG;
 const REMOTE = "/tmp/datalib-embed";
+process.on("exit", () => writeFileSync(`${log}.peak_kb`, `${process.resourceUsage().maxRSS}`));
 
 function nextSandbox() {
   // Counted in a file beside the log, so a test can fail the first ones.
@@ -176,8 +181,9 @@ class Sandbox {
       },
       copyToLocal: async (path, to) => {
         answerFile();
-        const text = readFileSync(local(path), "utf8");
-        writeFileSync(to, this.short ? halved(text) : text);
+        // Never held here, as the SDK does not: what the driver holds is measured.
+        if (this.short) writeFileSync(to, halved(readFileSync(local(path), "utf8")));
+        else copyFileSync(local(path), to);
         this.copied.push([path, to]);
       },
     };

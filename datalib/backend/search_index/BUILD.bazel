@@ -87,6 +87,19 @@ rust_test(
     ],
 )
 
+# Reading the index holds little more than what it keeps.
+rust_test(
+    name = "memory_test",
+    size = "small",
+    srcs = ["tests/memory.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_search_index",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)
+
 # Filing a change costs what the change does, not what the document holds.
 rust_test(
     name = "cost_test",
