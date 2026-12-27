@@ -405,7 +405,7 @@ impl Reader {
         if !index.exists() {
             return Ok(None);
         }
-        let index_pool = connect_to_score(index).await?;
+        let index_pool = connect(index).await?;
         let started: Result<Option<i64>, sqlx::Error> = sql!(
             "search_index.read.find_generation_on_open",
             "SELECT generation FROM search_state WHERE id = 1"
@@ -1527,24 +1527,16 @@ fn best_first(mut hits: Vec<MessageHit>) -> Vec<MessageHit> {
     hits
 }
 
+/// Opens a file to read, scoring words with `bm25_counted_once`.
 pub(crate) async fn connect(path: &Path) -> Result<SqlitePool> {
-    connect_with(path, SqlitePoolOptions::new()).await
-}
-
-/// [`connect`], for a connection that scores words.
-async fn connect_to_score(path: &Path) -> Result<SqlitePool> {
-    let scoring = SqlitePoolOptions::new()
-        .after_connect(|conn, _| Box::pin(async move { bm25::register(conn).await }));
-    connect_with(path, scoring).await
-}
-
-async fn connect_with(path: &Path, pool: SqlitePoolOptions) -> Result<SqlitePool> {
     let opts = SqliteConnectOptions::new()
         .filename(datalib_runtime::plain_sqlite::uri(path))
         .read_only(true);
-    pool.max_connections(1)
+    SqlitePoolOptions::new()
+        .max_connections(1)
         .idle_timeout(None)
         .max_lifetime(None)
+        .after_connect(|conn, _| Box::pin(bm25::register(conn)))
         .connect_with(opts)
         .await
         .with_context(|| format!("open {} to read", path.display()))

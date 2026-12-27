@@ -107,10 +107,11 @@ unsafe fn create_function(db: *mut ffi::sqlite3) -> c_int {
     let mut api: *mut ffi::fts5_api = std::ptr::null_mut();
     let mut statement = std::ptr::null_mut();
     // The one way FTS5 hands out its API: a statement that writes it where
-    // a bound pointer says.
+    // a bound pointer says. sqlx cannot bind one, so the name `sql!` would
+    // give the statement is written out.
     let mut rc = ffi::sqlite3_prepare_v2(
         db,
-        c"SELECT fts5(?1)".as_ptr(),
+        c"/* sql:search_index.bm25.read_fts5_api */ SELECT fts5(?1)".as_ptr(),
         -1,
         &mut statement,
         std::ptr::null_mut(),
