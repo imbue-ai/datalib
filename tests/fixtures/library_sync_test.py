@@ -11,7 +11,8 @@ record of the sync its build ran (`library_builder.SYNC_RECORD`) opens
 with every step's last run in it, and its first sync redoes nothing; one
 that does not runs every step on its first sync. Either way the first
 sync leaves the grid with the rows the fixture build gave it, and the
-second redoes nothing.
+second redoes nothing. The app leaves a published library's config as
+written.
 """
 
 from __future__ import annotations
@@ -22,8 +23,11 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
+import urllib.error
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -36,6 +40,8 @@ LIBRARY: Path
 BIN_DIR: Path
 NOW: str
 SHIPS_RECORD: bool
+
+SERVER_DEADLINE_SECS = 60.0
 
 
 def lay_down(library: Path, into: Path) -> Path:
@@ -87,6 +93,45 @@ def redone(outcomes: dict[str, str]) -> dict[str, str]:
         if outcome != "skipped_up_to_date"
         and not (step.endswith("/ingest") and outcome == "succeeded, output unchanged")
     }
+
+
+def start_once(root: Path, env: dict[str, str], scratch: Path) -> None:
+    """Starts `datalib-http` on `root`, waits for its first answer, which
+    comes after it has brought the config forward, and stops it."""
+    url_file, log = scratch / "server.url", scratch / "server.log"
+    with log.open("w") as out:
+        server = subprocess.Popen(
+            [
+                str(BIN_DIR / "datalib-http"),
+                str(root),
+                "--no-open",
+                "--url-file",
+                str(url_file),
+            ],
+            env={**env, "DATALIB_BIND": "127.0.0.1:0"},
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+        deadline = time.monotonic() + SERVER_DEADLINE_SECS
+        while not (url_file.is_file() and url_file.read_text()):
+            if server.poll() is not None or time.monotonic() > deadline:
+                raise AssertionError(
+                    f"datalib-http wrote no URL (exit {server.poll()}):\n"
+                    f"{log.read_text()[-4000:]}"
+                )
+            time.sleep(0.05)
+        try:
+            with urllib.request.urlopen(
+                url_file.read_text().strip(), timeout=SERVER_DEADLINE_SECS
+            ):
+                pass
+        except urllib.error.HTTPError:
+            pass  # An answer, whatever it says.
+    finally:
+        server.terminate()
+        server.wait(timeout=SERVER_DEADLINE_SECS)
 
 
 class LibrarySyncTest(unittest.TestCase):
@@ -229,6 +274,22 @@ class LibrarySyncTest(unittest.TestCase):
     def test_the_second_sync_redoes_nothing(self) -> None:
         self.assertTrue(self.second, "the second sync named no steps")
         self.assertEqual(redone(self.second), {}, "the second sync redid work")
+
+    def test_the_app_leaves_the_config_as_written(self) -> None:
+        """One it would rewrite is rewritten at every start of a container
+        that serves the library from its image. The root `dev_tng` lays
+        down is not published, and the app adds the apps it leaves out."""
+        if not SHIPS_RECORD:
+            self.skipTest("not a published library")
+        config = self.root / "config.toml"
+        before = config.read_text()
+        start_once(self.root, self.env, Path(self.tmp.name))
+        self.assertTrue(
+            (self.root / "system/own-steps-held").exists(),
+            "the server answered before it had looked at the config",
+        )
+        self.assertEqual(before, config.read_text())
+        self.assertFalse((self.root / "config.toml.bak").exists())
 
 
 if __name__ == "__main__":
