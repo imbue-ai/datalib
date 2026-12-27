@@ -434,7 +434,7 @@ recording that passed in May, even if it ran on into June somewhere else. A
 time alone finds every recording that was going on during it. Tracks are kept
 by H3 cell, about 350 m across unless the source is set otherwise, so one that
 passed a cell's width outside the place can be found too. The places map
-counts waypoints, not tracks.
+shades the cells they went through, under what has a place of its own.
 
 ## Labels, photos and what is in them
 

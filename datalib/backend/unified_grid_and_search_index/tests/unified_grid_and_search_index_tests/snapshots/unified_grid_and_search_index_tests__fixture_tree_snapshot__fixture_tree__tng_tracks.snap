@@ -2,6 +2,20 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_tree_snapshot.rs
 expression: text
 ---
+Folder "daily"  00000000-0000-8035-b345-109fee7c968a [place]
+  GPX Track "2367-06-20"  00000000-0000-8a74-a751-95a98dce0a26 [document]
+  GPX Track "2367-06-21"  00000000-0000-856e-9987-bddf2150ee01 [document]
+  GPX Track "2367-06-22"  00000000-0000-821f-8e5a-c60e4ccb8968 [document]
+    GPX Waypoint "Market in Vesoul"  00000000-0000-82df-8f1e-c523d14fda44
+  GPX Track "2367-06-23"  00000000-0000-8825-ac0a-5a1fa40e361d [document]
+    GPX Waypoint "The citadel"  00000000-0000-8877-ac1b-fe143b6a6298
+  GPX Track "2368-03-02"  00000000-0000-8d2c-9052-149cda6a4a57 [document]
+  GPX Track "2368-03-03"  00000000-0000-868e-95c3-01252a2c91a0 [document]
+  GPX Track "2368-03-04"  00000000-0000-84bd-9ee0-1cdb33a129cd [document]
+  GPX Track "2368-03-05"  00000000-0000-8742-ba18-f79adb6263ac [document]
+  GPX Track "2368-03-06"  00000000-0000-8f2e-8a0c-1b59fbac4bde [document]
+    GPX Waypoint "Under the redwoods"  00000000-0000-8378-aeb0-b7b28db1f9d3
+  GPX Track "2368-03-07"  00000000-0000-81b2-9275-b494e42dcc0e [document]
 Folder "holodeck"  00000000-0000-8205-8871-87e93f07dd88 [place]
   GPX Track "Holodeck 3 hike"  00000000-0000-81bf-ac76-3d1d73763c56 [document]
 Folder "enterprise"  00000000-0000-8684-ae7d-596250cbca71 [place]

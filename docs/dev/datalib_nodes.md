@@ -511,7 +511,8 @@ an hour.
 
 They are not nodes, because they answer searches and are nothing a person
 would open: as nodes, a year of recording would be tens of thousands of
-results and would drown the places map.
+results. The places map counts them apart from the nodes, in a layer of their
+own (`datalib/backend/h3_tiles/README.md`).
 
 A search for a place, a time or both reads them first
 (`unified_grid_and_search_index/src/tracks.rs`), and adds the tracks it

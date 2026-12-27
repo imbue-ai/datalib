@@ -43,6 +43,7 @@ impl Ship {
         std::fs::create_dir_all(&raw).unwrap();
         let fixtures = std::env::var("GPX_FIXTURE_DIR").expect("the build sets it");
         copy_tree(Path::new(&fixtures), &folder);
+        std::fs::remove_dir_all(folder.join("daily")).unwrap();
         Ship {
             index: Followed::new(source(GpxRenderConfig::default()), &raw),
             folder,

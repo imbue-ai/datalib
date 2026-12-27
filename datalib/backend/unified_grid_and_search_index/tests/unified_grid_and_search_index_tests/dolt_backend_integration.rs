@@ -1473,6 +1473,7 @@ async fn a_place_and_a_time_find_the_tracks_that_were_there_then() {
         let next = day + 1;
         format!("after:2364-04-{day}T00:00:00Z before:2364-04-{next}T00:00:00Z")
     };
+    let mut asked = Vec::new();
     for (q, wanted) in [
         (
             near_bay.to_string(),
@@ -1506,12 +1507,69 @@ async fn a_place_and_a_time_find_the_tracks_that_were_there_then() {
         ),
         (format!("-{near_bay} {}", on(13)), vec![]),
         (format!("{near_bay} is:document source:nothing"), vec![]),
+        (
+            "is:document -id:nothing".into(),
+            vec!["coarse", "ferry", "later", "photo", "route"],
+        ),
     ] {
         let found = repo.search(&parse_query(&q), 10).await.unwrap();
         let mut found: Vec<String> = found.into_iter().map(|r| r.uuid).collect();
         found.sort();
         assert_eq!(found, wanted, "{q}");
+        asked.push(q);
     }
+
+    // The map counts in a cell the tracks that a search for that cell too
+    // finds, whichever of the resolutions they are held at.
+    let held = repo.track_resolutions().await.unwrap();
+    assert_eq!(held, [Resolution::Six, Resolution::Nine]);
+    let mut counted = 0;
+    for q in &asked {
+        for held in &held {
+            for drawn in [Resolution::Two, Resolution::Six, *held] {
+                let everywhere = [datalib_h3::all_stored_at(*held)];
+                let counts = repo
+                    .track_counts(&parse_query(q), drawn, &everywhere, None)
+                    .await
+                    .unwrap();
+                let of_held: &[&str] = match held {
+                    Resolution::Six => &["coarse"],
+                    _ => &["ferry", "route"],
+                };
+                for (cell, n) in counts {
+                    let cell = datalib_h3::from_stored(cell).unwrap();
+                    let there = parse_query(&format!("{q} h3:{cell}"));
+                    let there = repo.search(&there, 10).await.unwrap();
+                    let there = there.iter().filter(|r| of_held.contains(&r.uuid.as_str()));
+                    assert_eq!(n, there.count() as i64, "{q} in {cell}");
+                    counted += n;
+                }
+            }
+        }
+    }
+    assert!(counted > 0);
+    let bay_at = |r| stored(ancestor(locate(bay.0, bay.1).unwrap(), r).unwrap());
+    let sydney_at = |r| stored(ancestor(locate(sydney.0, sydney.1).unwrap(), r).unwrap());
+    let counts = async |q: &str, among: Option<&[String]>| {
+        let everywhere = [datalib_h3::all_stored_at(Resolution::Nine)];
+        let q = parse_query(q);
+        let mut counts = repo
+            .track_counts(&q, Resolution::Two, &everywhere, among)
+            .await
+            .unwrap();
+        counts.sort();
+        counts
+    };
+    let (in_bay, in_sydney) = (bay_at(Resolution::Two), sydney_at(Resolution::Two));
+    let mut both = vec![(in_bay, 2), (in_sydney, 1)];
+    both.sort();
+    assert_eq!(counts("", None).await, both);
+    // Where it was on the 13th, not everywhere it ever went.
+    assert_eq!(counts(&on(13), None).await, [(in_bay, 1)]);
+    let ferry = ["ferry".to_string()];
+    let mut ferrys = vec![(in_bay, 1), (in_sydney, 1)];
+    ferrys.sort();
+    assert_eq!(counts("", Some(&ferry)).await, ferrys);
 }
 
 /// `h3:<cell>` finds the rows located in a cell by H3's parent links, so

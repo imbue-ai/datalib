@@ -1749,6 +1749,34 @@ impl IndexRepo for DoltRepo {
             .map_err(|e| RepoError::Internal(format!("count rows by cell: {e}")))
     }
 
+    async fn track_resolutions(&self) -> Result<Vec<datalib_h3::Resolution>, RepoError> {
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        crate::tracks::held(&mut at.tx)
+            .await
+            .map_err(|e| RepoError::Internal(format!("list tracks' resolutions: {e}")))
+    }
+
+    async fn track_counts(
+        &self,
+        q: &ParsedQuery,
+        drawn: datalib_h3::Resolution,
+        ranges: &[std::ops::RangeInclusive<i64>],
+        among: Option<&[String]>,
+    ) -> Result<Vec<(i64, i64)>, RepoError> {
+        if ranges.is_empty() || among.is_some_and(|a| a.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(Vec::new());
+        };
+        let q = at.read_at(q).await?;
+        crate::tracks::counts(&mut at.tx, at.datalib_nodes, &q, drawn, ranges, among)
+            .await
+            .map_err(|e| RepoError::Internal(format!("count tracks by cell: {e}")))
+    }
+
     async fn rows_by_uuids(&self, uuids: &[String]) -> Result<Vec<SearchRow>, RepoError> {
         if uuids.is_empty() {
             return Ok(Vec::new());

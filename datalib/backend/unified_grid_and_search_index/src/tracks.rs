@@ -10,10 +10,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::ops::RangeInclusive;
 
-use datalib_h3::{CellIndex, Resolution};
+use datalib_h3::{CellIndex, ParentBits, Resolution};
 use datalib_query::table::Column;
+use datalib_schema::datalib_nodes::DatalibNodeColumn;
 use datalib_schema::track_cells::LONGEST_BUCKET_MS;
-use datalib_sql::{sql, Sql};
+use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
 use crate::query::{Field, ParsedQuery};
@@ -173,7 +174,99 @@ pub async fn read<C: Column>(
     Ok(found)
 }
 
-async fn held(conn: &mut SqliteConnection) -> Result<Vec<Resolution>, sqlx::Error> {
+/// How many of the tracks `q` finds went through each cell, as `(stored
+/// cell, tracks)`, while `q`'s time lasts: a search for that cell too finds
+/// as many. Of the tracks held at `held` alone, in `ranges` of its cells,
+/// counted by cells of `drawn`, which is no finer. `q` is as [`read`] left it.
+pub async fn counts(
+    conn: &mut SqliteConnection,
+    datalib_nodes: &str,
+    q: &ParsedQuery<DatalibNodeColumn>,
+    drawn: Resolution,
+    ranges: &[RangeInclusive<i64>],
+    among: Option<&[String]>,
+) -> Result<Vec<(i64, i64)>, sqlx::Error> {
+    let (filter, mut params) = crate::db::build_where(q);
+    let mut asked: Vec<String> = filter
+        .strip_prefix(" WHERE ")
+        .map(String::from)
+        .into_iter()
+        .collect();
+    if let Some(uuids) = among {
+        asked.push(crate::db::among_rows(datalib_nodes));
+        params.push(serde_json::to_string(uuids).expect("strings encode"));
+    }
+    let asked_time = window(q);
+    let (from, until) = (millis(&asked_time.from), millis(&asked_time.until));
+    let sql = counts_sql(
+        datalib_nodes,
+        &asked,
+        drawn,
+        from.is_some(),
+        until.is_some(),
+    );
+    // Audited: the table's literal name, bits computed from a resolution and
+    // `build_where`'s own column names; every value is bound.
+    let mut query = Sql::dynamic(
+        sql_id!("unified_grid_and_search_index.count_tracks_by_cell"),
+        sql,
+    )
+    .query_as::<(i64, i64)>();
+    for p in params {
+        query = query.bind(p);
+    }
+    query = query.bind(crate::db::spans(ranges));
+    for at in [from, until].into_iter().flatten() {
+        query = query.bind(at);
+    }
+    query.fetch_all(conn).await
+}
+
+/// What a filter asks is asked of the tracks alone, listed by stepping from
+/// each to the next in the primary key: there are thousands of them, and a
+/// million nodes it might match.
+fn counts_sql(
+    datalib_nodes: &str,
+    asked: &[String],
+    drawn: Resolution,
+    from: bool,
+    until: bool,
+) -> String {
+    let mut found = String::new();
+    let mut only = String::new();
+    if !asked.is_empty() {
+        found = format!(
+            "WITH RECURSIVE track(track_uuid) AS ( \
+                 SELECT min(document_uuid) FROM track_cells \
+                 UNION ALL \
+                 SELECT (SELECT min(document_uuid) FROM track_cells \
+                          WHERE document_uuid > track_uuid) \
+                   FROM track WHERE track_uuid IS NOT NULL), \
+             found AS MATERIALIZED ( \
+                 SELECT uuid FROM {datalib_nodes} \
+                  WHERE uuid IN (SELECT track_uuid FROM track) AND {}) ",
+            asked.join(" AND ")
+        );
+        only.push_str(" AND t.document_uuid IN (SELECT uuid FROM found)");
+    }
+    if from {
+        only.push_str(" AND t.last_ms >= ?");
+    }
+    if until {
+        only.push_str(" AND t.first_ms < ?");
+    }
+    let ParentBits { keep, set } = datalib_h3::parent_bits(drawn);
+    format!(
+        "{found}SELECT (t.cell & {keep}) | {set} AS drawn, COUNT(DISTINCT t.document_uuid) \
+           FROM json_each(?) span CROSS JOIN track_cells t INDEXED BY track_cells_by_place \
+          WHERE t.cell BETWEEN json_extract(span.value, '$[0]') \
+                           AND json_extract(span.value, '$[1]'){only} \
+          GROUP BY drawn"
+    )
+}
+
+/// The resolutions the index holds tracks at.
+pub async fn held(conn: &mut SqliteConnection) -> Result<Vec<Resolution>, sqlx::Error> {
     let each = Resolution::range(Resolution::Zero, Resolution::Fifteen).map(|r| {
         let all = datalib_h3::all_stored_at(r);
         [i64::from(u8::from(r)), *all.start(), *all.end()]

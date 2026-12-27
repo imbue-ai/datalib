@@ -253,6 +253,17 @@ Data  [area]
     holodeck  [Folder]
       - A record of pdf_paths could not be fetched from the source: classify: Invalid PDF structure (holodeck/corrupt.pdf)  (Problem)
   tng_tracks  [data]
+    daily  [Folder]
+      - 2367-06-20  (GPX Track)
+      - 2367-06-21  (GPX Track)
+      - 2367-06-22  (GPX Track)
+      - 2367-06-23  (GPX Track)
+      - 2368-03-02  (GPX Track)
+      - 2368-03-03  (GPX Track)
+      - 2368-03-04  (GPX Track)
+      - 2368-03-05  (GPX Track)
+      - 2368-03-06  (GPX Track)
+      - 2368-03-07  (GPX Track)
     enterprise  [Folder]
       - Away team, Presidio  (GPX Track)
     holodeck  [Folder]

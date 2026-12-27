@@ -18,6 +18,15 @@ fixed tile and the search, nothing about the screen, so MapLibre keeps
 each tile it fetched and panning back to a place it has drawn sends no
 request.
 
+`/track_cells/{z}/{x}/{y}`, with the same parameters, answers with the same
+kind of tile for recorded tracks: how many of those the search finds went
+through each cell (`unified_grid_and_search_index/src/tracks.rs`). They are
+tiles of their own so that the map draws the nodes without waiting for them,
+and asks for none when a person turns them off. A track is held in cells of
+one resolution (`docs/dev/datalib_nodes.md` §"Where a track went"), so a zoom
+that would draw finer ones draws those. Zoomed out, every row in the tile is
+read: 0.5 s for 1.4 million, 14 years of days.
+
 ## What a tile holds
 
 Two layers, each feature carrying `cell` (the cell's 15 hex digits, as

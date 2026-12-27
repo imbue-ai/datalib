@@ -2302,7 +2302,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # planned route has no times and still has places.
         self.assertEqual(
             self._shape_of("gpx"),
-            {"Folder": 4, "GPX Track": 5, "GPX Waypoint": 2},
+            {"Folder": 5, "GPX Track": 15, "GPX Waypoint": 5},
             "gpx datalib_nodes shape",
         )
         self.assertEqual(
@@ -2312,7 +2312,7 @@ class IngestedTngPipelineTest(unittest.TestCase):
                 "JOIN datalib_nodes n ON n.uuid = t.document_uuid "
                 "WHERE n.kind = 'GPX Track';",
             ),
-            "5",
+            "15",
             "every GPX track has the cells it went through",
         )
         # Cross-provider: every row is filed under its document's source.

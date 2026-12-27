@@ -178,6 +178,21 @@ pub trait IndexRepo: Send + Sync {
         among: Option<&[String]>,
     ) -> Result<Vec<(i64, i64)>, RepoError>;
 
+    /// The resolutions recorded tracks are held at.
+    async fn track_resolutions(&self) -> Result<Vec<datalib_h3::Resolution>, RepoError>;
+
+    /// How many recorded tracks `q` finds went through each cell of `drawn`,
+    /// as `(stored cell, count)`: those held at one resolution, which
+    /// `ranges` are of and `drawn` is no finer than, and among the documents
+    /// `among` names when given (`crate::tracks::counts`).
+    async fn track_counts(
+        &self,
+        q: &ParsedQuery,
+        drawn: datalib_h3::Resolution,
+        ranges: &[std::ops::RangeInclusive<i64>],
+        among: Option<&[String]>,
+    ) -> Result<Vec<(i64, i64)>, RepoError>;
+
     /// The rows `uuids` name, in that order; one the index no longer has is
     /// left out.
     async fn rows_by_uuids(&self, uuids: &[String]) -> Result<Vec<SearchRow>, RepoError>;
