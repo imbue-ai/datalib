@@ -7,14 +7,17 @@
 
 use std::path::PathBuf;
 
+use datalib_etl::blob_cas::step_of_tree;
 use datalib_etl::control::DownloadControl;
+use datalib_etl::doltlite_raw::{commit_run, head_commit, open_reader};
 use datalib_etl::progress::Progress;
+use datalib_etl_codex::ids;
 use datalib_etl_codex::ingest::{db_path_for, fetch, FetchOptions, RawDb};
-use datalib_etl_codex_render::render::render;
+use datalib_etl_codex_render::organize::Codex;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::pages::PageSize;
+use datalib_etl_organize::Limits;
+use datalib_etl_organize_replay::organize;
+use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
 use datalib_sql::{test_sql, Sql};
 
 const STANZA: &str = "codex";
@@ -32,6 +35,12 @@ fn fixture_dir() -> PathBuf {
 
 async fn count(pool: &sqlx::SqlitePool, sql: Sql) -> i64 {
     sql.query_scalar().fetch_one(pool).await.unwrap()
+}
+
+/// What `sql`, given one uuid, lists of the render store.
+async fn listed(pool: &sqlx::SqlitePool, sql: Sql, uuid: String) -> Vec<String> {
+    let found = sql.query_scalar().bind(uuid).fetch_all(pool);
+    found.await.unwrap()
 }
 
 /// The hashes of the files `md` links by their `record_blobs` key, each
@@ -243,42 +252,33 @@ async fn the_tng_fixture_ingests_and_renders() {
     let again = fetch(opts()).await.unwrap();
     assert_eq!((again.files, again.files_read), (4, 0));
 
-    datalib_etl::doltlite_raw::commit_run(pool, "fixture ingest")
-        .await
-        .unwrap();
+    commit_run(pool, "fixture ingest").await.unwrap();
+    let at = head_commit(pool).await.unwrap().expect("a commit");
     db.close().await;
 
-    let mut docs: Vec<RenderedDocument> = Vec::new();
-    let outcome = render(
-        &raw_path,
-        STANZA,
-        &Progress::default(),
-        &mut |md| {
-            docs.push(md);
-            Ok(())
-        },
-        &mut |_| Ok(()),
-        RawRange::cold(),
-        PageSize::DEFAULT,
-        16 * 1024,
-    )
-    .unwrap();
-    assert_eq!(outcome.rendered, 4);
-    assert_eq!(docs.len(), 4);
+    let store = root.join(STANZA).join("organized");
+    let source = Codex::new(STANZA.into(), step_of_tree(&raw_path), 16 * 1024);
+    let raw_db = db_path_for(&raw_path);
+    organize(&source, &raw_db, &at, &store, Limits::default())
+        .await
+        .unwrap();
+    let rendered = IndexedMarkdownStore::open_for_reading(&store, None);
+    let rendered = rendered.unwrap().expect("a render store");
+    let page = |thread: &str| {
+        let text = rendered.document_text(&ids::thread(STANZA, thread).uuid);
+        text.unwrap().expect("a document")
+    };
+    let reader = open_reader(&path_for(&store), None).await.unwrap();
+    let reader = reader.expect("a render store");
+    let kinds = |thread: &str| {
+        listed(
+            reader.pool(),
+            test_sql!("SELECT kind FROM datalib_nodes WHERE document_uuid = ?"),
+            ids::thread(STANZA, thread).uuid,
+        )
+    };
 
-    let title_of = |d: &RenderedDocument| {
-        d.rows
-            .iter()
-            .find_map(|r| r.name.clone())
-            .unwrap_or_default()
-    };
-    let by_title = |needle: &str| {
-        docs.iter()
-            .find(|d| title_of(d).starts_with(needle))
-            .unwrap_or_else(|| panic!("no document titled like {needle:?}"))
-    };
-    let t1 = by_title("The deflector dish drifts");
-    let md = t1.body();
+    let md = page(THREAD_1);
     assert!(md.contains("Tool call: shell"), "{md}");
     assert!(md.contains("Tool call: apply_patch"), "{md}");
     assert!(
@@ -300,7 +300,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         !md.contains("total_token_usage"),
         "event lines are not rendered"
     );
-    let kinds: std::collections::BTreeSet<&str> = t1.rows.iter().map(|r| r.kind.as_str()).collect();
+    let made = kinds(THREAD_1).await;
     for k in [
         "User Input",
         "Harness Message",
@@ -309,29 +309,40 @@ async fn the_tng_fixture_ingests_and_renders() {
         "Tool Result",
         "LLM Response",
     ] {
-        assert!(kinds.contains(k), "missing {k} in {kinds:?}");
+        assert!(made.iter().any(|m| m == k), "missing {k} in {made:?}");
     }
     assert_eq!(
-        t1.rows.iter().filter(|r| r.kind == "User Input").count(),
+        made.iter().filter(|m| *m == "User Input").count(),
         2,
         "two typed prompts; the AGENTS.md and turn_aborted injections are harness messages"
     );
-    let nodes = t1.nodes();
-    assert!(
-        !nodes.is_empty() && nodes.iter().all(|n| n.parent_uuid.is_some()),
-        "the session sits under its project: {nodes:?}"
+    let project = test_sql!(
+        "SELECT p.name FROM datalib_nodes n JOIN datalib_nodes p ON p.uuid = n.parent_uuid \
+          WHERE n.uuid = ?"
+    );
+    let thread_1 = ids::thread(STANZA, THREAD_1).uuid;
+    assert_eq!(
+        listed(reader.pool(), project, thread_1).await,
+        ["enterprise"],
+        "the session sits under its project"
     );
 
-    let agent = by_title("Data — sub-agent of The deflector dish");
-    let md = agent.body();
+    let name = test_sql!("SELECT name FROM datalib_nodes WHERE uuid = ?");
+    let agent = ids::thread(STANZA, AGENT_1).uuid;
+    let name = listed(reader.pool(), name, agent).await.remove(0);
+    assert!(
+        name.starts_with("Data — sub-agent of The deflector dish"),
+        "{name}"
+    );
+    let md = page(AGENT_1);
     assert!(md.contains("Tool call: shell"));
     assert!(md.contains("aft-sensors.log"));
 
     // The 0.155 thread: the tags decide what the person typed, the
     // `exec` tool's JavaScript is the call, and a list of content items
     // is its output.
-    let t3 = by_title("Audit the warp core containment logs");
-    let md = t3.body();
+    let md = page(THREAD_3);
+    let made = kinds(THREAD_3).await;
     assert!(md.contains("Tool result: view_image"), "{md}");
     assert_eq!(
         linked_blobs(&md, &blob_of),
@@ -352,7 +363,7 @@ async fn the_tng_fixture_ingests_and_renders() {
         "the newer line types are stored, not rendered"
     );
     assert_eq!(
-        t3.rows.iter().filter(|r| r.kind == "User Input").count(),
+        made.iter().filter(|m| *m == "User Input").count(),
         2,
         "two typed prompts — one of them opening with a tag, which only \
          `user.text` tells from an injection — and the AGENTS.md under \
@@ -363,16 +374,17 @@ async fn the_tng_fixture_ingests_and_renders() {
         "the prompt that looks injected is still a prompt"
     );
     assert!(
-        t3.rows.iter().any(|r| r.kind == "Harness Message"),
+        made.iter().any(|m| m == "Harness Message"),
         "and it is there as one"
     );
-    assert!(t3
-        .rows
-        .iter()
-        .any(|r| r.author.as_deref() == Some("gpt-5.6-terra")));
+    let authors = test_sql!(
+        "SELECT author FROM datalib_nodes WHERE document_uuid = ? AND author IS NOT NULL"
+    );
+    let thread_3 = ids::thread(STANZA, THREAD_3).uuid;
+    let authors = listed(reader.pool(), authors, thread_3).await;
+    assert!(authors.iter().any(|a| a == "gpt-5.6-terra"), "{authors:?}");
 
-    let t2 = by_title("Why does the replicator return cold Earl Grey");
-    let md = t2.body();
+    let md = page(THREAD_2);
     assert!(md.contains("Tool result: shell (error)"));
     assert_eq!(
         linked_blobs(&md, &blob_of),
@@ -383,4 +395,6 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert!(!md.contains("not shown"), "{md}");
     assert!(md.contains("gpt-5.2-codex"));
     assert!(md.contains("context compacted"), "{md}");
+    reader.close().await;
+    rendered.close();
 }

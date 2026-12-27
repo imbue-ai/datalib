@@ -22,7 +22,7 @@ api = {}
 [[steps]]
 id = "claude_chats/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "any"
+network = "none"
 reads = "pinned"
 inputs = ["claude_chats/ingest"]
 
@@ -41,7 +41,7 @@ id = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
 config_entries = true
-network = "any"
+network = "none"
 reads = "pinned"
 locks = ["index"]
 inputs = ["*/render_markdown"]
@@ -62,7 +62,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "any"
+network = "none"
 
 # The Annotations app: labels, stars, thumbs and comments on anything, the
 # contacts' labels among them. `datalib-step help annotations-app`.
@@ -70,7 +70,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "any"
+network = "none"
 
 # The verbs `datalib-step` takes (docs/dev/step_protocol.md § Verbs).
 [[programs]]

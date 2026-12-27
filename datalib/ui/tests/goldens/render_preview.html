@@ -588,8 +588,8 @@ code.hljs {
   color: inherit;
   background: var(--datalib-hover, #f0f0f0);
 }
-/* A message the account had not read upstream when it was rendered
-   (chat-common's `unread`). The first one in a document opens with a
+/* A message the account has not read upstream, as far as the last sync
+   knows. The first one in a document opens with a
    "New" rule, the way the upstream apps mark where you left off. The
    rule is drawn inside the card, not above it: a clamped card is
    clipped and would cut off anything outside its box. Declared
@@ -1960,7 +1960,7 @@ time.date-from-t0 {
 <div id="m-018e415b-8260-8b83-b444-b46320d4d948" data-section-uuid="018e415b-8260-8b83-b444-b46320d4d948" class="msg msg--beeper msg--chat">
 <h2><a href="tel:+15551234001" title="Mr. Data (+15551234001)" class="chip" data-handle="tel:+15551234001">Mr. Data</a> <time class="msg-ts" datetime="2024-03-15T09:05:00Z" title="2024-03-15 09:05:00 UTC">Fri Mar 15th, 2024 at 09:05</time></h2>
 <blockquote>
-<p>↪ in reply to <code>$tng-data-001:ba_TNG.local-signal.localhost</code></p>
+<p>↪ Jean-Luc Picard Mr. Data, regarding the Iconian artifact analysis...</p>
 </blockquote>
 <p>I have analyzed the artifact, Captain. It appears to be a quantum lattice.</p>
 </div>
@@ -1989,7 +1989,7 @@ time.date-from-t0 {
 <div id="m-018e61f5-74e0-831b-923a-ef97d75bb84e" data-section-uuid="018e61f5-74e0-831b-923a-ef97d75bb84e" class="msg msg--beeper msg--chat">
 <h2><a href="slack://user?team=T1701D&amp;id=U0PICARD" title="Jean-Luc Picard (slack:T1701D/U0PICARD)" class="chip" data-handle="slack:T1701D/U0PICARD">Jean-Luc Picard</a> <time class="msg-ts" datetime="2024-03-21T17:01:00Z" title="2024-03-21 17:01:00 UTC">Thu Mar 21st, 2024 at 17:01</time></h2>
 <blockquote>
-<p>↪ in reply to <code>$tng-slack-001:beeper.com</code></p>
+<p>↪ <a href="slack://user?team=T1701D&amp;id=U0WORF" title="Worf (slack:T1701D/U0WORF)" class="chip" data-handle="slack:T1701D/U0WORF">Worf</a> Captain, a Romulan warbird is decloaking off the port bow.</p>
 </blockquote>
 <p>Shields up. Red alert.</p>
 </div>
@@ -2097,9 +2097,9 @@ Thou art my muse, my console saboteur.</p>
 <div id="m-0b80f398-d940-86be-b5c8-5aa0bf279ef4" data-section-uuid="0b80f398-d940-86be-b5c8-5aa0bf279ef4" class="msg msg--chatgpt">
 <h2><a href="datalib:handle/ai_model/gpt-5" title="gpt-5" class="chip" data-handle="ai_model:gpt-5">gpt-5</a> <time class="msg-ts" datetime="2370-10-25T08:03:20Z" title="2370-10-25 08:03:20 UTC">Sun Oct 25th, 2370 at 08:03</time></h2>
 <pre><code class="language-python"><span class="hljs-keyword">import</span> numpy <span class="hljs-keyword">as</span> np
-x = np.array([<span class="hljs-number">1</span>,<span class="hljs-number">2</span>,<span class="hljs-number">3</span>,<span class="hljs-number">4</span>,<span class="hljs-number">5</span>])
-y = np.array([<span class="hljs-number">2.1</span>, <span class="hljs-number">4.0</span>, <span class="hljs-number">9.1</span>, <span class="hljs-number">15.8</span>, <span class="hljs-number">25.0</span>])
-coeffs = np.polyfit(x, y, <span class="hljs-number">2</span>)
+x = np.<span class="hljs-title function_ invoke__">array</span>([<span class="hljs-number">1</span>,<span class="hljs-number">2</span>,<span class="hljs-number">3</span>,<span class="hljs-number">4</span>,<span class="hljs-number">5</span>])
+y = np.<span class="hljs-title function_ invoke__">array</span>([<span class="hljs-number">2.1</span>, <span class="hljs-number">4.0</span>, <span class="hljs-number">9.1</span>, <span class="hljs-number">15.8</span>, <span class="hljs-number">25.0</span>])
+coeffs = np.<span class="hljs-title function_ invoke__">polyfit</span>(x, y, <span class="hljs-number">2</span>)
 <span class="hljs-built_in">print</span>(coeffs)
 </code></pre>
 </div>
@@ -2229,6 +2229,8 @@ plt.savefig('surveys.png')
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2369-04-14T10:00:00Z" title="2369-04-14 10:00:00 UTC">Mon Apr 14th, 2369 at 10:00</time></h2>
 <p>Look up the Klingon greeting &quot;nuqneH&quot; and propose a respectful opening line for a diplomatic dispatch to Chancellor K'mpec.</p>
 </div>
+<details class="tool-group">
+<summary>🛠 3 tool steps</summary>
 <div id="m-0b75b541-3a30-885a-9dfd-2041e3c3f6f6" data-section-uuid="0b75b541-3a30-885a-9dfd-2041e3c3f6f6" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-14T10:00:30Z" title="2369-04-14 10:00:30 UTC">Mon Apr 14th, 2369 at 10:00</time></h2>
 <details>
@@ -2238,8 +2240,6 @@ plt.savefig('surveys.png')
 </blockquote>
 </details>
 </div>
-<details class="tool-group">
-<summary>🛠 1 tool step</summary>
 <div id="m-0b75b541-4200-8e23-b3d9-d60b770534e3" data-section-uuid="0b75b541-4200-8e23-b3d9-d60b770534e3" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-14T10:00:32Z" title="2369-04-14 10:00:32 UTC">Mon Apr 14th, 2369 at 10:00</time></h2>
 <details>
@@ -2250,13 +2250,6 @@ plt.savefig('surveys.png')
 </code></pre>
 </details>
 </div>
-</details>
-<div id="m-0b75b541-af60-818f-9082-d636105c4a9c" data-section-uuid="0b75b541-af60-818f-9082-d636105c4a9c" class="msg msg--claude">
-<h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-14T10:01:00Z" title="2369-04-14 10:01:00 UTC">Mon Apr 14th, 2369 at 10:01</time></h2>
-<p>For a dispatch to Chancellor K'mpec, open with &quot;qaleghneS, Chancellor — nuqneH?&quot; (&quot;I am honored to see you — what do you want?&quot;). The honorific softens the bluntness of nuqneH; together they read as warm-but-direct, which Klingons respect.</p>
-</div>
-<details class="tool-group">
-<summary>🛠 1 tool step</summary>
 <div id="m-0b75b541-af60-85fe-a766-abc7e2f3cee4" data-section-uuid="0b75b541-af60-85fe-a766-abc7e2f3cee4" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-14T10:01:00Z" title="2369-04-14 10:01:00 UTC">Mon Apr 14th, 2369 at 10:01</time></h2>
 <details>
@@ -2275,6 +2268,10 @@ plt.savefig('surveys.png')
 </details>
 </div>
 </details>
+<div id="m-0b75b541-af60-818f-9082-d636105c4a9c" data-section-uuid="0b75b541-af60-818f-9082-d636105c4a9c" class="msg msg--claude">
+<h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-14T10:01:00Z" title="2369-04-14 10:01:00 UTC">Mon Apr 14th, 2369 at 10:01</time></h2>
+<p>For a dispatch to Chancellor K'mpec, open with &quot;qaleghneS, Chancellor — nuqneH?&quot; (&quot;I am honored to see you — what do you want?&quot;). The honorific softens the bluntness of nuqneH; together they read as warm-but-direct, which Klingons respect.</p>
+</div>
 <div id="m-0b75b542-99c0-8310-bcb9-5ca68ee391c2" data-section-uuid="0b75b542-99c0-8310-bcb9-5ca68ee391c2" class="msg msg--claude">
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2369-04-14T10:02:00Z" title="2369-04-14 10:02:00 UTC">Mon Apr 14th, 2369 at 10:02</time></h2>
 <p>Perfect. Make it so.</p>
@@ -2398,7 +2395,7 @@ Coil 2 is below threshold.
 <details>
 <summary>Tool use: bash_tool — Running the check</summary>
 <p>Check coil 2 against the threshold</p>
-<pre><code class="language-bash">python3 coil_check.py --coil 2
+<pre><code class="language-bash">python3 coil_check.py <span class="hljs-attr">--coil</span> 2
 </code></pre>
 </details>
 </div>
@@ -2425,7 +2422,7 @@ Coil 2 is below threshold.
 <p>Look up the Borg adaptive-shield signature 7-of-9-alpha and tell me if we have a counter on file.</p>
 </div>
 <details class="tool-group">
-<summary>🛠 2 tool steps</summary>
+<summary>🛠 4 tool steps</summary>
 <div id="m-0b75bf56-b590-8fe9-9121-9379373a2571" data-section-uuid="0b75bf56-b590-8fe9-9121-9379373a2571" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-16T09:00:10Z" title="2369-04-16 09:00:10 UTC">Wed Apr 16th, 2369 at 09:00</time></h2>
 <details>
@@ -2434,6 +2431,14 @@ Coil 2 is below threshold.
   <span class="hljs-attr">&quot;signature&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;7-of-9-alpha&quot;</span><span class="hljs-punctuation">,</span>
   <span class="hljs-attr">&quot;table&quot;</span><span class="hljs-punctuation">:</span> <span class="hljs-string">&quot;borg_shield_signatures&quot;</span>
 <span class="hljs-punctuation">}</span>
+</code></pre>
+</details>
+</div>
+<div id="m-0b75bf57-ee10-80b6-b3a5-35a42c423133" data-section-uuid="0b75bf57-ee10-80b6-b3a5-35a42c423133" class="msg msg--claude">
+<h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time></h2>
+<details>
+<summary>Tool result: starfleet_db_query (error)</summary>
+<pre><code>ERROR: connection to tactical-db.sf.test refused (subspace relay 4 offline)
 </code></pre>
 </details>
 </div>
@@ -2449,21 +2454,6 @@ Coil 2 is below threshold.
 </code></pre>
 </details>
 </div>
-</details>
-<div id="m-0b75bf57-ee10-829d-91c5-06f2e0045cbd" data-section-uuid="0b75bf57-ee10-829d-91c5-06f2e0045cbd" class="msg msg--claude">
-<h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time></h2>
-<p>Yes — we have a counter on file. Rotating phaser modulation at 257.4 MHz (±0.6) gives roughly two effective rounds before the Borg re-adapt. Recommend pre-loading the rotation pattern before engagement.</p>
-</div>
-<details class="tool-group">
-<summary>🛠 2 tool steps</summary>
-<div id="m-0b75bf57-ee10-80b6-b3a5-35a42c423133" data-section-uuid="0b75bf57-ee10-80b6-b3a5-35a42c423133" class="msg msg--claude">
-<h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time></h2>
-<details>
-<summary>Tool result: starfleet_db_query (error)</summary>
-<pre><code>ERROR: connection to tactical-db.sf.test refused (subspace relay 4 offline)
-</code></pre>
-</details>
-</div>
 <div id="m-0b75bf57-ee10-8410-b150-cd2fa6faefec" data-section-uuid="0b75bf57-ee10-8410-b150-cd2fa6faefec" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time></h2>
 <details>
@@ -2473,6 +2463,10 @@ Coil 2 is below threshold.
 </details>
 </div>
 </details>
+<div id="m-0b75bf57-ee10-829d-91c5-06f2e0045cbd" data-section-uuid="0b75bf57-ee10-829d-91c5-06f2e0045cbd" class="msg msg--claude">
+<h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-04-16T09:01:30Z" title="2369-04-16 09:01:30 UTC">Wed Apr 16th, 2369 at 09:01</time></h2>
+<p>Yes — we have a counter on file. Rotating phaser modulation at 257.4 MHz (±0.6) gives roughly two effective rounds before the Borg re-adapt. Recommend pre-loading the rotation pattern before engagement.</p>
+</div>
 </div>
 </div>
 <div class="preview-doc">
@@ -2611,6 +2605,8 @@ Coil 2 is below threshold.
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2369-05-02T10:00:00Z" title="2369-05-02 10:00:00 UTC">Fri May 2nd, 2369 at 10:00</time></h2>
 <p>Look up the three most recent holodeck malfunctions aboard the Enterprise and cite your sources.</p>
 </div>
+<details class="tool-group">
+<summary>🛠 3 tool steps</summary>
 <div id="m-0b7611f3-6410-8b4c-9b53-1c87201ee777" data-section-uuid="0b7611f3-6410-8b4c-9b53-1c87201ee777" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-05-02T10:00:10Z" title="2369-05-02 10:00:10 UTC">Fri May 2nd, 2369 at 10:00</time></h2>
 <details>
@@ -2620,8 +2616,6 @@ Coil 2 is below threshold.
 </blockquote>
 </details>
 </div>
-<details class="tool-group">
-<summary>🛠 2 tool steps</summary>
 <div id="m-0b7611f3-6be0-887a-8afa-fc9700525277" data-section-uuid="0b7611f3-6be0-887a-8afa-fc9700525277" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-05-02T10:00:12Z" title="2369-05-02 10:00:12 UTC">Fri May 2nd, 2369 at 10:00</time></h2>
 <details>
@@ -2656,6 +2650,8 @@ Coil 2 is below threshold.
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2369-05-02T10:02:00Z" title="2369-05-02 10:02:00 UTC">Fri May 2nd, 2369 at 10:02</time></h2>
 <p>Look up the four most recent holodeck malfunctions aboard the Enterprise and cite your sources.</p>
 </div>
+<details class="tool-group">
+<summary>🛠 3 tool steps</summary>
 <div id="m-0b7611f5-38d0-8624-badd-c85c173d5f15" data-section-uuid="0b7611f5-38d0-8624-badd-c85c173d5f15" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-05-02T10:02:10Z" title="2369-05-02 10:02:10 UTC">Fri May 2nd, 2369 at 10:02</time></h2>
 <details>
@@ -2665,8 +2661,6 @@ Coil 2 is below threshold.
 </blockquote>
 </details>
 </div>
-<details class="tool-group">
-<summary>🛠 2 tool steps</summary>
 <div id="m-0b7611f5-40a0-8dc4-a877-1ee3c3eda29b" data-section-uuid="0b7611f5-40a0-8dc4-a877-1ee3c3eda29b" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-05-02T10:02:12Z" title="2369-05-02 10:02:12 UTC">Fri May 2nd, 2369 at 10:02</time></h2>
 <details>
@@ -2701,6 +2695,8 @@ Coil 2 is below threshold.
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2369-05-02T10:03:00Z" title="2369-05-02 10:03:00 UTC">Fri May 2nd, 2369 at 10:03</time></h2>
 <p>Plot how long each malfunction lasted and send me the chart.</p>
 </div>
+<details class="tool-group">
+<summary>🛠 7 tool steps</summary>
 <div id="m-0b7611f6-0fa8-8cce-b7fe-d08773ffaf91" data-section-uuid="0b7611f6-0fa8-8cce-b7fe-d08773ffaf91" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-05-02T10:03:05Z" title="2369-05-02 10:03:05 UTC">Fri May 2nd, 2369 at 10:03</time></h2>
 <details>
@@ -2710,16 +2706,14 @@ Coil 2 is below threshold.
 </blockquote>
 </details>
 </div>
-<details class="tool-group">
-<summary>🛠 6 tool steps</summary>
 <div id="m-0b7611f6-2330-8b27-a61c-00a9a6232014" data-section-uuid="0b7611f6-2330-8b27-a61c-00a9a6232014" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-05-02T10:03:10Z" title="2369-05-02 10:03:10 UTC">Fri May 2nd, 2369 at 10:03</time></h2>
 <details>
 <summary>Tool use: Write — Created a file</summary>
 <p>Create <code>holodeck_chart.py</code></p>
 <pre><code class="language-python"><span class="hljs-keyword">import</span> matplotlib.pyplot <span class="hljs-keyword">as</span> plt
-plt.bar([<span class="hljs-string">&#x27;Moriarty&#x27;</span>, <span class="hljs-string">&#x27;Datas&#x27;</span>, <span class="hljs-string">&#x27;Robin Hood&#x27;</span>, <span class="hljs-string">&#x27;Fair Haven&#x27;</span>], [<span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>])
-plt.savefig(<span class="hljs-string">&#x27;holodeck_chart.png&#x27;</span>)
+plt.<span class="hljs-title function_ invoke__">bar</span>([<span class="hljs-string">&#x27;Moriarty&#x27;</span>, <span class="hljs-string">&#x27;Datas&#x27;</span>, <span class="hljs-string">&#x27;Robin Hood&#x27;</span>, <span class="hljs-string">&#x27;Fair Haven&#x27;</span>], [<span class="hljs-number">3</span>, <span class="hljs-number">1</span>, <span class="hljs-number">1</span>, <span class="hljs-number">2</span>])
+plt.<span class="hljs-title function_ invoke__">savefig</span>(<span class="hljs-string">&#x27;holodeck_chart.png&#x27;</span>)
 </code></pre>
 </details>
 </div>
@@ -2785,6 +2779,8 @@ plt.savefig(<span class="hljs-string">&#x27;holodeck_chart.png&#x27;</span>)
 </div>
 <details class="branch">
 <summary>✎ Another version · 4 messages</summary>
+<details class="tool-group">
+<summary>🛠 3 tool steps</summary>
 <div id="m-0b7611f7-e468-84c2-8dde-873bf5deca1f" data-section-uuid="0b7611f7-e468-84c2-8dde-873bf5deca1f" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-05-02T10:05:05Z" title="2369-05-02 10:05:05 UTC">Fri May 2nd, 2369 at 10:05</time></h2>
 <details>
@@ -2794,8 +2790,6 @@ plt.savefig(<span class="hljs-string">&#x27;holodeck_chart.png&#x27;</span>)
 </blockquote>
 </details>
 </div>
-<details class="tool-group">
-<summary>🛠 2 tool steps</summary>
 <div id="m-0b7611f7-f7f0-8979-9d66-05aeb2b9f860" data-section-uuid="0b7611f7-f7f0-8979-9d66-05aeb2b9f860" class="msg msg--claude">
 <h2><a href="datalib:handle/ai_model/claude-opus-4-7" title="claude-opus-4-7" class="chip" data-handle="ai_model:claude-opus-4-7">claude-opus-4-7</a> <time class="msg-ts" datetime="2369-05-02T10:05:10Z" title="2369-05-02 10:05:10 UTC">Fri May 2nd, 2369 at 10:05</time></h2>
 <details>
@@ -3485,7 +3479,7 @@ Output:
 <h3 class="preview-name">discord/00000000-0000-819f-bfc9-e60c29ea0b58.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-819f-bfc9-e60c29ea0b58">The temporal rift <a class="source-link" href="https://discord.com/channels/1224629393817601701/1235156257996801702" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-018f336f-8e20-889b-8f6b-4d02b0694980" data-section-uuid="018f336f-8e20-889b-8f6b-4d02b0694980" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-05-01T09:15:00Z" title="2024-05-01 09:15:00 UTC">Wed May 1st, 2024 at 09:15</time> — system: William T. Riker started this thread from a message</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-05-01T09:15:00Z" title="2024-05-01 09:15:00 UTC">Wed May 1st, 2024 at 09:15</time> — system: <a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> started this thread from a message</small></em></p>
 </div>
 <div id="m-018f3370-7880-8c69-acd0-643b1ea98129" data-section-uuid="018f3370-7880-8c69-acd0-643b1ea98129" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000006" title="Geordi La Forge (discord:170100000000000006)" class="chip" data-handle="discord:170100000000000006">Geordi La Forge</a> <time class="msg-ts" datetime="2024-05-01T09:16:00Z" title="2024-05-01 09:16:00 UTC">Wed May 1st, 2024 at 09:16</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1235156257996801702/1235157767946241703" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3501,7 +3495,7 @@ Output:
 </div>
 <div id="m-018f3374-2200-8df6-a657-7960bc048b86" data-section-uuid="018f3374-2200-8df6-a657-7960bc048b86" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000001" title="Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">Jean-Luc Picard</a> <time class="msg-ts" datetime="2024-05-01T09:20:00Z" title="2024-05-01 09:20:00 UTC">Wed May 1st, 2024 at 09:20</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1235156257996801702/1235158774579201701" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p>Thank you. <a href="datalib:handle/discord/170100000000000006" title="@Geordi La Forge (discord:170100000000000006)" class="chip" data-handle="discord:170100000000000006">@Geordi La Forge</a>, with me.</p>
+<p>Thank you. @<a href="datalib:handle/discord/170100000000000006" title="Geordi La Forge (discord:170100000000000006)" class="chip" data-handle="discord:170100000000000006">Geordi La Forge</a>, with me.</p>
 </div>
 </div>
 </div>
@@ -3518,7 +3512,7 @@ Output:
 <p><span class="msg-reaction">🖖 1<span class="msg-reactors"> <span id="m-018f332b-ce60-8e3d-b81b-3300f76d2461" data-section-uuid="018f332b-ce60-8e3d-b81b-3300f76d2461">1 person</span></span></span></p>
 </div>
 <div id="m-018f332c-b8c0-8a39-8a2f-f3bd211107fb" data-section-uuid="018f332c-b8c0-8a39-8a2f-f3bd211107fb" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-05-01T08:02:00Z" title="2024-05-01 08:02:00 UTC">Wed May 1st, 2024 at 08:02</time> — system: William T. Riker started a call</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-05-01T08:02:00Z" title="2024-05-01 08:02:00 UTC">Wed May 1st, 2024 at 08:02</time> — system: <a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> started a call</small></em></p>
 </div>
 <div id="m-018f3346-5b40-8af7-ae8b-49a22312338f" data-section-uuid="018f3346-5b40-8af7-ae8b-49a22312338f" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000001" title="Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">Jean-Luc Picard</a> <time class="msg-ts" datetime="2024-05-01T08:30:00Z" title="2024-05-01 08:30:00 UTC">Wed May 1st, 2024 at 08:30</time> <a class="source-link" href="https://discord.com/channels/@me/1234036378828801701/1235146191667201702" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3661,7 +3655,7 @@ Output:
 </div>
 <div id="m-018f3a76-9100-81a0-9d40-35b317a5af31" data-section-uuid="018f3a76-9100-81a0-9d40-35b317a5af31" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000004" title="Deanna Troi (discord:170100000000000004)" class="chip" data-handle="discord:170100000000000004">Deanna Troi</a> <time class="msg-ts" datetime="2024-05-02T18:00:00Z" title="2024-05-02 18:00:00 UTC">Thu May 2nd, 2024 at 18:00</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224634426982401701/1235652024729601702" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p>Nobody tell <a href="datalib:handle/discord/170100000000000001" title="@Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">@Jean-Luc Picard</a>!</p>
+<p>Nobody tell @<a href="datalib:handle/discord/170100000000000001" title="Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">Jean-Luc Picard</a>!</p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="SPOILER_captains_cake.png"></p>
 <p><span class="msg-reaction">🎂 8<span class="msg-reactors"> <span id="m-018f3a76-9100-82c1-a8a4-2fd78df06400" data-section-uuid="018f3a76-9100-82c1-a8a4-2fd78df06400">8 people</span></span></span></p>
 </div>
@@ -3836,13 +3830,13 @@ Output:
 <h3 class="preview-name">discord/00000000-0000-88dc-9673-98f058735e2a.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-88dc-9673-98f058735e2a">bridge <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632665374721701" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-018f23b7-d000-806b-aa07-7d5ca3d66a24" data-section-uuid="018f23b7-d000-806b-aa07-7d5ca3d66a24" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-28T08:00:00Z" title="2024-04-28 08:00:00 UTC">Sun Apr 28th, 2024 at 08:00</time> — system: William T. Riker joined the server</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-28T08:00:00Z" title="2024-04-28 08:00:00 UTC">Sun Apr 28th, 2024 at 08:00</time> — system: <a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> joined the server</small></em></p>
 </div>
 <div id="m-018f23b8-ba60-8893-aa09-de79d6b1c7c6" data-section-uuid="018f23b8-ba60-8893-aa09-de79d6b1c7c6" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-28T08:01:00Z" title="2024-04-28 08:01:00 UTC">Sun Apr 28th, 2024 at 08:01</time> — system: Data joined the server</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-28T08:01:00Z" title="2024-04-28 08:01:00 UTC">Sun Apr 28th, 2024 at 08:01</time> — system: <a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> joined the server</small></em></p>
 </div>
 <div id="m-018f23b9-a4c0-8dd6-bcc3-6f2aa9779f46" data-section-uuid="018f23b9-a4c0-8dd6-bcc3-6f2aa9779f46" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-28T08:02:00Z" title="2024-04-28 08:02:00 UTC">Sun Apr 28th, 2024 at 08:02</time> — system: Worf joined the server</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-28T08:02:00Z" title="2024-04-28 08:02:00 UTC">Sun Apr 28th, 2024 at 08:02</time> — system: <a href="datalib:handle/discord/170100000000000005" title="Worf (discord:170100000000000005)" class="chip" data-handle="discord:170100000000000005">Worf</a> joined the server</small></em></p>
 </div>
 <div id="m-018f3361-d280-8fd8-9086-c073f277c79d" data-section-uuid="018f3361-d280-8fd8-9086-c073f277c79d" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000001" title="Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">Jean-Luc Picard</a> <time class="msg-ts" datetime="2024-05-01T09:00:00Z" title="2024-05-01 09:00:00 UTC">Wed May 1st, 2024 at 09:00</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632665374721701/1235153741414401701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3850,13 +3844,13 @@ Output:
 <ol>
 <li>No subspace traffic. <em>None.</em></li>
 <li>No <u>technology</u> leaves the ship.</li>
-<li><a href="datalib:handle/discord/170100000000000003" title="@Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">@Data</a> has the calendar; <a href="datalib:handle/discord/170100000000000004" title="@Deanna Troi (discord:170100000000000004)" class="chip" data-handle="discord:170100000000000004">@Deanna Troi</a> has the crew.</li>
+<li>@<a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> has the calendar; @<a href="datalib:handle/discord/170100000000000004" title="Deanna Troi (discord:170100000000000004)" class="chip" data-handle="discord:170100000000000004">Deanna Troi</a> has the crew.</li>
 </ol>
 <p><small>Temporal Prime Directive, section 7</small></p>
 <p><span class="msg-reaction">:delta: 3<span class="msg-reactors"> <span id="m-018f3361-d280-8851-a833-8aea8c14a65b" data-section-uuid="018f3361-d280-8851-a833-8aea8c14a65b"><a href="datalib:handle/discord/170100000000000001" title="Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">Jean-Luc Picard</a></span>, <span id="m-018f3361-d280-8e40-8aee-c0c535a5081f" data-section-uuid="018f3361-d280-8e40-8aee-c0c535a5081f">2 others</span></span></span> <span class="msg-reaction">🫡 6<span class="msg-reactors"> <span id="m-018f3361-d280-836d-bbd8-d46708eeefa9" data-section-uuid="018f3361-d280-836d-bbd8-d46708eeefa9">6 people</span></span></span></p>
 </div>
 <div id="m-018f3362-bce0-81d0-8568-d8e715691d33" data-section-uuid="018f3362-bce0-81d0-8568-d8e715691d33" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-05-01T09:01:00Z" title="2024-05-01 09:01:00 UTC">Wed May 1st, 2024 at 09:01</time> — system: Jean-Luc Picard pinned a message</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-05-01T09:01:00Z" title="2024-05-01 09:01:00 UTC">Wed May 1st, 2024 at 09:01</time> — system: <a href="datalib:handle/discord/170100000000000001" title="Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">Jean-Luc Picard</a> pinned a message</small></em></p>
 </div>
 <div id="m-018f3363-a740-8bb4-949c-5cd32b062d9e" data-section-uuid="018f3363-a740-8bb4-949c-5cd32b062d9e" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> <time class="msg-ts" datetime="2024-05-01T09:02:00Z" title="2024-05-01 09:02:00 UTC">Wed May 1st, 2024 at 09:02</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632665374721701/1235154244730881701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3877,7 +3871,7 @@ Output:
 <h2><a href="datalib:handle/discord/170100000000000012" title="Ship's Computer (discord:170100000000000012)" class="chip" data-handle="discord:170100000000000012">Ship's Computer</a> <time class="msg-ts" datetime="2024-05-01T09:06:00Z" title="2024-05-01 09:06:00 UTC">Wed May 1st, 2024 at 09:06</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632665374721701/1235155251363841702" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <blockquote>
 <p>Ship's Computer · <strong><a href="https://enterprise.starfleet.example/status">Condition Yellow</a></strong></p>
-<p>All decks, stand by. Set by <a href="datalib:handle/discord/170100000000000005" title="@Worf (discord:170100000000000005)" class="chip" data-handle="discord:170100000000000005">@Worf</a>.</p>
+<p>All decks, stand by. Set by @<a href="datalib:handle/discord/170100000000000005" title="Worf (discord:170100000000000005)" class="chip" data-handle="discord:170100000000000005">Worf</a>.</p>
 <ul>
 <li><strong>Shields</strong> <strong>100%</strong></li>
 <li><strong>Decks sealed</strong> 4<br>10<br>36 to 38</li>
@@ -3902,7 +3896,7 @@ Output:
 <p><span class="msg-reaction">:warp_spin: 1<span class="msg-reactors"> <span id="m-018f336a-fa40-84f4-9465-285aaa8a4c69" data-section-uuid="018f336a-fa40-84f4-9465-285aaa8a4c69">1 person</span></span></span> <span class="msg-reaction">😍 5<span class="msg-reactors"> <span id="m-018f336a-fa40-8bcf-83a3-f7b96962b149" data-section-uuid="018f336a-fa40-8bcf-83a3-f7b96962b149"><a href="datalib:handle/discord/170100000000000001" title="Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">Jean-Luc Picard</a></span>, <span id="m-018f336a-fa40-8fe0-b34e-b17629b407d7" data-section-uuid="018f336a-fa40-8fe0-b34e-b17629b407d7">4 others</span></span></span></p>
 </div>
 <div id="m-018f3375-f6c0-8d2a-ab1c-6b4896f778d9" data-section-uuid="018f3375-f6c0-8d2a-ab1c-6b4896f778d9" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-05-01T09:22:00Z" title="2024-05-01 09:22:00 UTC">Wed May 1st, 2024 at 09:22</time> — system: William T. Riker started a thread: Shift rota</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-05-01T09:22:00Z" title="2024-05-01 09:22:00 UTC">Wed May 1st, 2024 at 09:22</time> — system: <a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> started a thread: Shift rota</small></em></p>
 </div>
 <div id="m-018f337d-49c0-82aa-880c-c0a11c9faca3" data-section-uuid="018f337d-49c0-82aa-880c-c0a11c9faca3" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> <time class="msg-ts" datetime="2024-05-01T09:30:00Z" title="2024-05-01 09:30:00 UTC">Wed May 1st, 2024 at 09:30</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632665374721701/1235161291161601701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3927,7 +3921,7 @@ Output:
 <div id="m-018f38c3-b0e0-89f4-afcd-dc61922a748d" data-section-uuid="018f38c3-b0e0-89f4-afcd-dc61922a748d" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000012" title="Ship's Computer (discord:170100000000000012)" class="chip" data-handle="discord:170100000000000012">Ship's Computer</a> <time class="msg-ts" datetime="2024-05-02T10:05:00Z" title="2024-05-02 10:05:00 UTC">Thu May 2nd, 2024 at 10:05</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632665374721701/1235532487065601701" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p><strong>Duty roster</strong></p>
-<p>Alpha: <a href="datalib:handle/discord/170100000000000002" title="@William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">@William T. Riker</a><br>Beta: <a href="datalib:handle/discord/170100000000000003" title="@Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">@Data</a></p>
+<p>Alpha: @<a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a><br>Beta: @<a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a></p>
 </div>
 <div id="m-018f38c4-9b40-836f-b3ce-583102f4c3a4" data-section-uuid="018f38c4-9b40-836f-b3ce-583102f4c3a4" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000005" title="Worf (discord:170100000000000005)" class="chip" data-handle="discord:170100000000000005">Worf</a> <time class="msg-ts" datetime="2024-05-02T10:06:00Z" title="2024-05-02 10:06:00 UTC">Thu May 2nd, 2024 at 10:06</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632665374721701/1235532738723841701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3939,7 +3933,7 @@ Output:
 </div>
 <div id="m-018f38cc-d8a0-8889-8588-42db69bca8c2" data-section-uuid="018f38cc-d8a0-8889-8588-42db69bca8c2" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000008" title="Guinan (discord:170100000000000008)" class="chip" data-handle="discord:170100000000000008">Guinan</a> <time class="msg-ts" datetime="2024-05-02T10:15:00Z" title="2024-05-02 10:15:00 UTC">Thu May 2nd, 2024 at 10:15</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632665374721701/1235535003648001701" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p>You should read <a href="https://example.com/rift">https://example.com/rift</a>, <a href="datalib:handle/discord/170100000000000001" title="@Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">@Jean-Luc Picard</a>, or <a href="https://example.com/rift-short">the short version</a>, or <a href="https://example.com/rift_(short)">this one</a>. See guide and <a href="https://example.com/a,b">https://example.com/a,b</a>.</p>
+<p>You should read <a href="https://example.com/rift">https://example.com/rift</a>, @<a href="datalib:handle/discord/170100000000000001" title="Jean-Luc Picard (discord:170100000000000001)" class="chip" data-handle="discord:170100000000000001">Jean-Luc Picard</a>, or <a href="https://example.com/rift-short">the short version</a>, or <a href="https://example.com/rift_(short)">this one</a>. See guide and <a href="https://example.com/a,b">https://example.com/a,b</a>.</p>
 </div>
 <div id="m-018f38d1-6c80-89bb-90a9-99a018bde118" data-section-uuid="018f38d1-6c80-89bb-90a9-99a018bde118" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> <time class="msg-ts" datetime="2024-05-02T10:20:00Z" title="2024-05-02 10:20:00 UTC">Thu May 2nd, 2024 at 10:20</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224632665374721701/1235536261939201701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3970,26 +3964,26 @@ Output:
 <h3 class="preview-name">discord/00000000-0000-8907-97e7-9af627f4eb3d.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8907-97e7-9af627f4eb3d">bridge <a class="source-link" href="https://discord.com/channels/1224636943564801701/1224637195223041701" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-018ec73c-4680-8e8f-9a22-e606dbb53e32" data-section-uuid="018ec73c-4680-8e8f-9a22-e606dbb53e32" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:00:00Z" title="2024-04-10 09:00:00 UTC">Wed Apr 10th, 2024 at 09:00</time> — system: Wesley Crusher joined the server</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:00:00Z" title="2024-04-10 09:00:00 UTC">Wed Apr 10th, 2024 at 09:00</time> — system: <a href="datalib:handle/discord/170100000000000009" title="Wesley Crusher (discord:170100000000000009)" class="chip" data-handle="discord:170100000000000009">Wesley Crusher</a> joined the server</small></em></p>
 </div>
 <div id="m-018ec73d-30e0-8eaf-8ab1-856a84334c11" data-section-uuid="018ec73d-30e0-8eaf-8ab1-856a84334c11" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000009" title="Wesley Crusher (discord:170100000000000009)" class="chip" data-handle="discord:170100000000000009">Wesley Crusher</a> <time class="msg-ts" datetime="2024-04-10T09:01:00Z" title="2024-04-10 09:01:00 UTC">Wed Apr 10th, 2024 at 09:01</time> <a class="source-link" href="https://discord.com/channels/1224636943564801701/1224637195223041701/1227543847895041701" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Kobayashi Maru, Tuesday. Who's in?</p>
 </div>
 <div id="m-018ec73e-1b40-875a-a80f-968e4c29fae0" data-section-uuid="018ec73e-1b40-875a-a80f-968e4c29fae0" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:02:00Z" title="2024-04-10 09:02:00 UTC">Wed Apr 10th, 2024 at 09:02</time> — system: Wesley Crusher boosted the server</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:02:00Z" title="2024-04-10 09:02:00 UTC">Wed Apr 10th, 2024 at 09:02</time> — system: <a href="datalib:handle/discord/170100000000000009" title="Wesley Crusher (discord:170100000000000009)" class="chip" data-handle="discord:170100000000000009">Wesley Crusher</a> boosted the server</small></em></p>
 </div>
 <div id="m-018ec73f-05a0-8de5-bee2-25aed243c830" data-section-uuid="018ec73f-05a0-8de5-bee2-25aed243c830" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:03:00Z" title="2024-04-10 09:03:00 UTC">Wed Apr 10th, 2024 at 09:03</time> — system: Wesley Crusher boosted the server</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:03:00Z" title="2024-04-10 09:03:00 UTC">Wed Apr 10th, 2024 at 09:03</time> — system: <a href="datalib:handle/discord/170100000000000009" title="Wesley Crusher (discord:170100000000000009)" class="chip" data-handle="discord:170100000000000009">Wesley Crusher</a> boosted the server</small></em></p>
 </div>
 <div id="m-018ec73f-f000-81ac-868f-bdba9068f6d1" data-section-uuid="018ec73f-f000-81ac-868f-bdba9068f6d1" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:04:00Z" title="2024-04-10 09:04:00 UTC">Wed Apr 10th, 2024 at 09:04</time> — system: Boothby followed USS Enterprise #captains-log into this channel</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:04:00Z" title="2024-04-10 09:04:00 UTC">Wed Apr 10th, 2024 at 09:04</time> — system: <a href="datalib:handle/discord/170100000000000016" title="Boothby (discord:170100000000000016)" class="chip" data-handle="discord:170100000000000016">Boothby</a> followed USS Enterprise #captains-log into this channel</small></em></p>
 </div>
 <div id="m-018ec740-da60-895c-92c1-21ea19c93346" data-section-uuid="018ec740-da60-895c-92c1-21ea19c93346" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:05:00Z" title="2024-04-10 09:05:00 UTC">Wed Apr 10th, 2024 at 09:05</time> — system: Boothby noted a change in the server's discovery listing</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:05:00Z" title="2024-04-10 09:05:00 UTC">Wed Apr 10th, 2024 at 09:05</time> — system: <a href="datalib:handle/discord/170100000000000016" title="Boothby (discord:170100000000000016)" class="chip" data-handle="discord:170100000000000016">Boothby</a> noted a change in the server's discovery listing</small></em></p>
 </div>
 <div id="m-018ec741-c4c0-8020-8e05-127b80815b40" data-section-uuid="018ec741-c4c0-8020-8e05-127b80815b40" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:06:00Z" title="2024-04-10 09:06:00 UTC">Wed Apr 10th, 2024 at 09:06</time> — system: Ship's Computer was reminded to invite people</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:06:00Z" title="2024-04-10 09:06:00 UTC">Wed Apr 10th, 2024 at 09:06</time> — system: <a href="datalib:handle/discord/170100000000000012" title="Ship's Computer (discord:170100000000000012)" class="chip" data-handle="discord:170100000000000012">Ship's Computer</a> was reminded to invite people</small></em></p>
 </div>
 <div id="m-018ec742-af20-8d2e-ae81-426606298620" data-section-uuid="018ec742-af20-8d2e-ae81-426606298620" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000013" title="Q *the* &lt;b&gt;Omnipotent&lt;/b&gt; (discord:170100000000000013)" class="chip" data-handle="discord:170100000000000013">Q *the* &lt;b&gt;Omnipotent&lt;/b&gt;</a> <time class="msg-ts" datetime="2024-04-10T09:07:00Z" title="2024-04-10 09:07:00 UTC">Wed Apr 10th, 2024 at 09:07</time> <a class="source-link" href="https://discord.com/channels/1224636943564801701/1224637195223041701/1227545357844481701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -3999,19 +3993,19 @@ Output:
 </blockquote>
 </div>
 <div id="m-018ec743-9980-827b-a18d-1d630c6f8ab2" data-section-uuid="018ec743-9980-827b-a18d-1d630c6f8ab2" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:08:00Z" title="2024-04-10 09:08:00 UTC">Wed Apr 10th, 2024 at 09:08</time> — system: AutoMod noted a change in the server's safety settings</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:08:00Z" title="2024-04-10 09:08:00 UTC">Wed Apr 10th, 2024 at 09:08</time> — system: <a href="datalib:handle/discord/170100000000000017" title="AutoMod (discord:170100000000000017)" class="chip" data-handle="discord:170100000000000017">AutoMod</a> noted a change in the server's safety settings</small></em></p>
 </div>
 <div id="m-018ec744-83e0-81b3-9e57-249e6fa5cf1d" data-section-uuid="018ec744-83e0-81b3-9e57-249e6fa5cf1d" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:09:00Z" title="2024-04-10 09:09:00 UTC">Wed Apr 10th, 2024 at 09:09</time> — system: AutoMod noted a change in the server's safety settings</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:09:00Z" title="2024-04-10 09:09:00 UTC">Wed Apr 10th, 2024 at 09:09</time> — system: <a href="datalib:handle/discord/170100000000000017" title="AutoMod (discord:170100000000000017)" class="chip" data-handle="discord:170100000000000017">AutoMod</a> noted a change in the server's safety settings</small></em></p>
 </div>
 <div id="m-018ec745-6e40-833e-a5ed-03b11e89cb85" data-section-uuid="018ec745-6e40-833e-a5ed-03b11e89cb85" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:10:00Z" title="2024-04-10 09:10:00 UTC">Wed Apr 10th, 2024 at 09:10</time> — system: Wesley Crusher noted a subscription</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:10:00Z" title="2024-04-10 09:10:00 UTC">Wed Apr 10th, 2024 at 09:10</time> — system: <a href="datalib:handle/discord/170100000000000009" title="Wesley Crusher (discord:170100000000000009)" class="chip" data-handle="discord:170100000000000009">Wesley Crusher</a> noted a subscription</small></em></p>
 </div>
 <div id="m-018ec746-58a0-88cc-8131-01ecf735e7ec" data-section-uuid="018ec746-58a0-88cc-8131-01ecf735e7ec" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:11:00Z" title="2024-04-10 09:11:00 UTC">Wed Apr 10th, 2024 at 09:11</time> — system: Wesley Crusher noted an app subscription</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:11:00Z" title="2024-04-10 09:11:00 UTC">Wed Apr 10th, 2024 at 09:11</time> — system: <a href="datalib:handle/discord/170100000000000009" title="Wesley Crusher (discord:170100000000000009)" class="chip" data-handle="discord:170100000000000009">Wesley Crusher</a> noted an app subscription</small></em></p>
 </div>
 <div id="m-018ec747-4300-880e-a9fc-76ea63f98cbf" data-section-uuid="018ec747-4300-880e-a9fc-76ea63f98cbf" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-10T09:12:00Z" title="2024-04-10 09:12:00 UTC">Wed Apr 10th, 2024 at 09:12</time> — system: Wesley Crusher noted a purchase</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-10T09:12:00Z" title="2024-04-10 09:12:00 UTC">Wed Apr 10th, 2024 at 09:12</time> — system: <a href="datalib:handle/discord/170100000000000009" title="Wesley Crusher (discord:170100000000000009)" class="chip" data-handle="discord:170100000000000009">Wesley Crusher</a> noted a purchase</small></em></p>
 </div>
 </div>
 </div>
@@ -4077,20 +4071,20 @@ Output:
 <h3 class="preview-name">discord/00000000-0000-8a10-8ec5-822eef1c98c2.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8a10-8ec5-822eef1c98c2">Theater <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224634930298881701" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-018f3fd3-db80-82d4-9a64-ff55e463ba3d" data-section-uuid="018f3fd3-db80-82d4-9a64-ff55e463ba3d" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-05-03T19:00:00Z" title="2024-05-03 19:00:00 UTC">Fri May 3rd, 2024 at 19:00</time> — system: Data started a stage: An Evening of Spot</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-05-03T19:00:00Z" title="2024-05-03 19:00:00 UTC">Fri May 3rd, 2024 at 19:00</time> — system: <a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> started a stage: An Evening of Spot</small></em></p>
 </div>
 <div id="m-018f3fd4-c5e0-8e25-88b1-c5274774e69c" data-section-uuid="018f3fd4-c5e0-8e25-88b1-c5274774e69c" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-05-03T19:01:00Z" title="2024-05-03 19:01:00 UTC">Fri May 3rd, 2024 at 19:01</time> — system: Wesley Crusher became a speaker</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-05-03T19:01:00Z" title="2024-05-03 19:01:00 UTC">Fri May 3rd, 2024 at 19:01</time> — system: <a href="datalib:handle/discord/170100000000000009" title="Wesley Crusher (discord:170100000000000009)" class="chip" data-handle="discord:170100000000000009">Wesley Crusher</a> became a speaker</small></em></p>
 </div>
 <div id="m-018f3fdd-0340-8453-bbf7-eed3a685bcc2" data-section-uuid="018f3fdd-0340-8453-bbf7-eed3a685bcc2" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-05-03T19:10:00Z" title="2024-05-03 19:10:00 UTC">Fri May 3rd, 2024 at 19:10</time> — system: Data changed the stage's topic to An Evening of Spot, abridged</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-05-03T19:10:00Z" title="2024-05-03 19:10:00 UTC">Fri May 3rd, 2024 at 19:10</time> — system: <a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> changed the stage's topic to An Evening of Spot, abridged</small></em></p>
 </div>
 <div id="m-018f3fde-d800-8eda-99ca-ce01db8831e7" data-section-uuid="018f3fde-d800-8eda-99ca-ce01db8831e7" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> <time class="msg-ts" datetime="2024-05-03T19:12:00Z" title="2024-05-03 19:12:00 UTC">Fri May 3rd, 2024 at 19:12</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1224634930298881701/1236032531988481701" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Bravo. <em>Is it over?</em></p>
 </div>
 <div id="m-018f3fef-52c0-8a02-a448-1b7e5013af8e" data-section-uuid="018f3fef-52c0-8a02-a448-1b7e5013af8e" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-05-03T19:30:00Z" title="2024-05-03 19:30:00 UTC">Fri May 3rd, 2024 at 19:30</time> — system: Data ended a stage: An Evening of Spot, abridged</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-05-03T19:30:00Z" title="2024-05-03 19:30:00 UTC">Fri May 3rd, 2024 at 19:30</time> — system: <a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> ended a stage: An Evening of Spot, abridged</small></em></p>
 </div>
 </div>
 </div>
@@ -4200,7 +4194,7 @@ Output:
 <ol>
 <li>No subspace traffic. <em>None.</em></li>
 <li>No <u>technology</u> leaves the ship.</li>
-<li><a href="datalib:handle/discord/170100000000000003" title="@Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">@Data</a> has the calendar; <a href="datalib:handle/discord/170100000000000004" title="@Deanna Troi (discord:170100000000000004)" class="chip" data-handle="discord:170100000000000004">@Deanna Troi</a> has the crew.</li>
+<li>@<a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> has the calendar; @<a href="datalib:handle/discord/170100000000000004" title="Deanna Troi (discord:170100000000000004)" class="chip" data-handle="discord:170100000000000004">Deanna Troi</a> has the crew.</li>
 </ol>
 <p><small>Temporal Prime Directive, section 7</small></p>
 </blockquote>
@@ -4258,7 +4252,7 @@ Output:
 <h3 class="preview-name">discord/00000000-0000-8db4-be4b-b499290baa11.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8db4-be4b-b499290baa11">Log: discussion <a class="source-link" href="https://discord.com/channels/1224629393817601701/1235334935347201702" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-018f35f9-9460-8d8e-b7b0-7522ae0cf6c0" data-section-uuid="018f35f9-9460-8d8e-b7b0-7522ae0cf6c0" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-05-01T21:05:00Z" title="2024-05-01 21:05:00 UTC">Wed May 1st, 2024 at 21:05</time> — system: Deanna Troi started this thread from a message</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-05-01T21:05:00Z" title="2024-05-01 21:05:00 UTC">Wed May 1st, 2024 at 21:05</time> — system: <a href="datalib:handle/discord/170100000000000004" title="Deanna Troi (discord:170100000000000004)" class="chip" data-handle="discord:170100000000000004">Deanna Troi</a> started this thread from a message</small></em></p>
 </div>
 <div id="m-018f35fa-7ec0-8d89-a063-3c146e06bf8b" data-section-uuid="018f35fa-7ec0-8d89-a063-3c146e06bf8b" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000004" title="Deanna Troi (discord:170100000000000004)" class="chip" data-handle="discord:170100000000000004">Deanna Troi</a> <time class="msg-ts" datetime="2024-05-01T21:06:00Z" title="2024-05-01 21:06:00 UTC">Wed May 1st, 2024 at 21:06</time> <a class="source-link" href="https://discord.com/channels/1224629393817601701/1235334935347201702/1235336445296641701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -4320,23 +4314,23 @@ Output:
 <h3 class="preview-name">discord/00000000-0000-8ee0-a1e7-353c20e683a0.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8ee0-a1e7-353c20e683a0">Poker Night <a class="source-link" href="https://discord.com/channels/@me/1234595060121601701" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-018f2b71-5a00-8886-adad-5f89a75b1fb6" data-section-uuid="018f2b71-5a00-8886-adad-5f89a75b1fb6" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-29T20:00:00Z" title="2024-04-29 20:00:00 UTC">Mon Apr 29th, 2024 at 20:00</time> — system: William T. Riker added Worf</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-29T20:00:00Z" title="2024-04-29 20:00:00 UTC">Mon Apr 29th, 2024 at 20:00</time> — system: <a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> added <a href="datalib:handle/discord/170100000000000005" title="Worf (discord:170100000000000005)" class="chip" data-handle="discord:170100000000000005">Worf</a></small></em></p>
 </div>
 <div id="m-018f2b72-4460-8685-b4b4-60bd79de6dab" data-section-uuid="018f2b72-4460-8685-b4b4-60bd79de6dab" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-29T20:01:00Z" title="2024-04-29 20:01:00 UTC">Mon Apr 29th, 2024 at 20:01</time> — system: William T. Riker renamed the conversation to Poker Night</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-29T20:01:00Z" title="2024-04-29 20:01:00 UTC">Mon Apr 29th, 2024 at 20:01</time> — system: <a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> renamed the conversation to Poker Night</small></em></p>
 </div>
 <div id="m-018f2b73-2ec0-8199-83ee-be24e4d2f6a7" data-section-uuid="018f2b73-2ec0-8199-83ee-be24e4d2f6a7" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-29T20:02:00Z" title="2024-04-29 20:02:00 UTC">Mon Apr 29th, 2024 at 20:02</time> — system: Data changed the conversation's icon</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-29T20:02:00Z" title="2024-04-29 20:02:00 UTC">Mon Apr 29th, 2024 at 20:02</time> — system: <a href="datalib:handle/discord/170100000000000003" title="Data (discord:170100000000000003)" class="chip" data-handle="discord:170100000000000003">Data</a> changed the conversation's icon</small></em></p>
 </div>
 <div id="m-018f2b75-ede0-8c29-8230-f37937c69fa3" data-section-uuid="018f2b75-ede0-8c29-8230-f37937c69fa3" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000006" title="Geordi La Forge (discord:170100000000000006)" class="chip" data-handle="discord:170100000000000006">Geordi La Forge</a> <time class="msg-ts" datetime="2024-04-29T20:05:00Z" title="2024-04-29 20:05:00 UTC">Mon Apr 29th, 2024 at 20:05</time> <a class="source-link" href="https://discord.com/channels/@me/1234595060121601701/1234596318412801701" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Deal me out, shift until 0300.</p>
 </div>
 <div id="m-018f2b76-d840-8835-9b5a-2abe687cec7f" data-section-uuid="018f2b76-d840-8835-9b5a-2abe687cec7f" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-29T20:06:00Z" title="2024-04-29 20:06:00 UTC">Mon Apr 29th, 2024 at 20:06</time> — system: Geordi La Forge left</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-29T20:06:00Z" title="2024-04-29 20:06:00 UTC">Mon Apr 29th, 2024 at 20:06</time> — system: <a href="datalib:handle/discord/170100000000000006" title="Geordi La Forge (discord:170100000000000006)" class="chip" data-handle="discord:170100000000000006">Geordi La Forge</a> left</small></em></p>
 </div>
 <div id="m-018f2b77-c2a0-8423-b407-2be11fea1681" data-section-uuid="018f2b77-c2a0-8423-b407-2be11fea1681" class="msg msg--discord msg--chat">
-<p><em><small><time class="msg-ts" datetime="2024-04-29T20:07:00Z" title="2024-04-29 20:07:00 UTC">Mon Apr 29th, 2024 at 20:07</time> — system: William T. Riker removed Q *the* &lt;b&gt;Omnipotent&lt;/b&gt;</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2024-04-29T20:07:00Z" title="2024-04-29 20:07:00 UTC">Mon Apr 29th, 2024 at 20:07</time> — system: <a href="datalib:handle/discord/170100000000000002" title="William T. Riker (discord:170100000000000002)" class="chip" data-handle="discord:170100000000000002">William T. Riker</a> removed <a href="datalib:handle/discord/170100000000000013" title="Q *the* &lt;b&gt;Omnipotent&lt;/b&gt; (discord:170100000000000013)" class="chip" data-handle="discord:170100000000000013">Q *the* &lt;b&gt;Omnipotent&lt;/b&gt;</a></small></em></p>
 </div>
 <div id="m-018f2b7a-81c0-8ea1-a3e9-69c1d8442644" data-section-uuid="018f2b7a-81c0-8ea1-a3e9-69c1d8442644" class="msg msg--discord msg--chat">
 <h2><a href="datalib:handle/discord/170100000000000005" title="Worf (discord:170100000000000005)" class="chip" data-handle="discord:170100000000000005">Worf</a> <time class="msg-ts" datetime="2024-04-29T20:10:00Z" title="2024-04-29 20:10:00 UTC">Mon Apr 29th, 2024 at 20:10</time> <a class="source-link" href="https://discord.com/channels/@me/1234595060121601701/1234597576704001701" target="_blank" rel="noopener noreferrer">↗</a></h2>
@@ -4390,7 +4384,7 @@ Output:
 </div>
 <dl class="contact-fields">
 <dt>Friends since</dt>
-<dd>2364-02-14T18:30:00+00:00</dd>
+<dd>2364-02-14</dd>
 </dl>
 </div>
 </div>
@@ -4403,7 +4397,7 @@ Output:
 </div>
 <dl class="contact-fields">
 <dt>Friends since</dt>
-<dd>2364-01-06T10:05:00+00:00</dd>
+<dd>2364-01-06</dd>
 </dl>
 </div>
 </div>
@@ -4570,7 +4564,7 @@ Output:
 </div>
 <dl class="contact-fields">
 <dt>Friends since</dt>
-<dd>2364-01-06T10:00:00+00:00</dd>
+<dd>2364-01-06</dd>
 </dl>
 </div>
 </div>
@@ -5335,7 +5329,7 @@ And take Data with you.</p>
 </div>
 <div class="preview-doc">
 <h3 class="preview-name">garmin/00000000-0000-8d0c-bb0a-d0b7f450753a.md</h3>
-<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8d0c-bb0a-d0b7f450753a">Garmin — Jean-Luc Picard</h1>
+<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8d0c-bb0a-d0b7f450753a">Weight and devices — Jean-Luc Picard</h1>
 <h2>Weight</h2>
 <p><strong>77.6 kg</strong> on <time datetime="2369-04-14T06:45:00Z" title="2369-04-14 06:45:00 UTC">Mon Apr 14th, 2369 at 06:45</time> · 4 weigh-ins since <time datetime="2369-04-02T06:45:00Z" title="2369-04-02 06:45:00 UTC">Wed Apr 2nd, 2369 at 06:45</time> · 14.6 % body fat.</p>
 <div class="time-series-chart" data-time-series="00000000-0000-8b80-97c8-dd453a6dd73f 00000000-0000-8521-b570-e640c955b449"></div>
@@ -5386,145 +5380,6 @@ And take Data with you.</p>
 <h3>Forerunner 265</h3>
 <p><em>device 3654926501 · last synced 2369-04-15T05:12:44.0</em></p>
 </div>
-<h2>Store</h2>
-<table>
-<thead>
-<tr>
-<th></th>
-<th></th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Weigh-ins</td>
-<td>4</td>
-</tr>
-<tr>
-<td>Activities</td>
-<td>2</td>
-</tr>
-<tr>
-<td>Activity FIT files</td>
-<td>2</td>
-</tr>
-<tr>
-<td>Account listings (records, gear, badges, workouts, goals)</td>
-<td>4</td>
-</tr>
-</tbody>
-</table>
-<h3>Per-day metrics</h3>
-<table>
-<thead>
-<tr>
-<th>Metric</th>
-<th style="text-align:right">Days walked</th>
-<th style="text-align:right">Days with data</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>body_battery</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>body_battery_events</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>daily_events</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>daily_summary</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">2</td>
-</tr>
-<tr>
-<td><code>endurance_score</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>fitness_age</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>floors</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>heart_rate</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">1</td>
-</tr>
-<tr>
-<td><code>hill_score</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>hrv</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">1</td>
-</tr>
-<tr>
-<td><code>hydration</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>intensity_minutes</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>max_metrics</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>respiration</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>sleep</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">1</td>
-</tr>
-<tr>
-<td><code>spo2</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>steps_chart</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>stress</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>training_readiness</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-<tr>
-<td><code>training_status</code></td>
-<td style="text-align:right">15</td>
-<td style="text-align:right">0</td>
-</tr>
-</tbody>
-</table>
 </div>
 </div>
 <div class="preview-doc">
@@ -5874,10 +5729,6 @@ And take Data with you.</p>
 <td>Added</td>
 <td><time datetime="2026-04-12T20:00:00Z" title="2026-04-12 20:00:00 UTC">Sun Apr 12th, 2026 at 20:00</time></td>
 </tr>
-<tr>
-<td>Last changed</td>
-<td><time datetime="2026-04-12T20:00:00Z" title="2026-04-12 20:00:00 UTC">Sun Apr 12th, 2026 at 20:00</time></td>
-</tr>
 </tbody>
 </table>
 </div>
@@ -5927,10 +5778,6 @@ And take Data with you.</p>
 <tr>
 <td>Added</td>
 <td><time datetime="2026-04-10T16:00:00Z" title="2026-04-10 16:00:00 UTC">Fri Apr 10th, 2026 at 16:00</time></td>
-</tr>
-<tr>
-<td>Last changed</td>
-<td><time datetime="2026-04-14T18:00:00Z" title="2026-04-14 18:00:00 UTC">Tue Apr 14th, 2026 at 18:00</time></td>
 </tr>
 </tbody>
 </table>
@@ -6047,12 +5894,12 @@ And take Data with you.</p>
 </div>
 <div id="m-0b75770b-2c5b-8f92-8d6a-9dc22b888190" data-section-uuid="0b75770b-2c5b-8f92-8d6a-9dc22b888190" class="msg msg--google_chat msg--chat">
 <h2><a href="mailto:riker@enterprise.starfleet" title="William Riker &lt;riker@enterprise.starfleet&gt;" class="chip" data-handle="email:riker@enterprise.starfleet">William Riker</a> <time class="msg-ts" datetime="2369-04-02T08:05:00Z" title="2369-04-02 08:05:00 UTC">Wed Apr 2nd, 2369 at 08:05</time></h2>
-<p>↪ <em>In the thread Jean-Luc Picard started</em></p>
+<p>↪ <em>In the thread <a href="mailto:picard@enterprise.starfleet" title="Jean-Luc Picard &lt;picard@enterprise.starfleet&gt;" class="chip" data-handle="email:picard@enterprise.starfleet">Jean-Luc Picard</a> started</em></p>
 <p>Away team rotations are posted.</p>
 </div>
 <div id="m-0b75770e-d5db-8381-83e8-09e2aa410340" data-section-uuid="0b75770e-d5db-8381-83e8-09e2aa410340" class="msg msg--google_chat msg--chat">
 <h2><a href="mailto:troi@enterprise.starfleet" title="Deanna Troi &lt;troi@enterprise.starfleet&gt;" class="chip" data-handle="email:troi@enterprise.starfleet">Deanna Troi</a> <time class="msg-ts" datetime="2369-04-02T08:09:00Z" title="2369-04-02 08:09:00 UTC">Wed Apr 2nd, 2369 at 08:09</time></h2>
-<p>↪ <em>In the thread Jean-Luc Picard started</em></p>
+<p>↪ <em>In the thread <a href="mailto:picard@enterprise.starfleet" title="Jean-Luc Picard &lt;picard@enterprise.starfleet&gt;" class="chip" data-handle="email:picard@enterprise.starfleet">Jean-Luc Picard</a> started</em></p>
 <p>Several of the crew are anxious about the patrol.</p>
 </div>
 <div id="m-0b757722-0fbb-88ff-962e-f6bbdbf9c8f1" data-section-uuid="0b757722-0fbb-88ff-962e-f6bbdbf9c8f1" class="msg msg--google_chat msg--chat">
@@ -6084,12 +5931,12 @@ And take Data with you.</p>
 </div>
 <div id="m-0b757c2f-b39b-873b-b04b-94763685629f" data-section-uuid="0b757c2f-b39b-873b-b04b-94763685629f" class="msg msg--google_chat msg--chat">
 <h2><a href="mailto:data@enterprise.starfleet" title="Data &lt;data@enterprise.starfleet&gt;" class="chip" data-handle="email:data@enterprise.starfleet">Data</a> <time class="msg-ts" datetime="2369-04-03T08:03:00Z" title="2369-04-03 08:03:00 UTC">Thu Apr 3rd, 2369 at 08:03</time></h2>
-<p>↪ <em>In the thread William Riker started</em></p>
+<p>↪ <em>In the thread <a href="mailto:riker@enterprise.starfleet" title="William Riker &lt;riker@enterprise.starfleet&gt;" class="chip" data-handle="email:riker@enterprise.starfleet">William Riker</a> started</em></p>
 <p>I shall bring the cards.</p>
 </div>
 <div id="m-0b757c30-9dfb-82b7-9cd5-e29720e4117a" data-section-uuid="0b757c30-9dfb-82b7-9cd5-e29720e4117a" class="msg msg--google_chat msg--chat">
 <h2><a href="mailto:laforge@enterprise.starfleet" title="Geordi La Forge &lt;laforge@enterprise.starfleet&gt;" class="chip" data-handle="email:laforge@enterprise.starfleet">Geordi La Forge</a> <time class="msg-ts" datetime="2369-04-03T08:04:00Z" title="2369-04-03 08:04:00 UTC">Thu Apr 3rd, 2369 at 08:04</time></h2>
-<p>↪ <em>In the thread William Riker started</em></p>
+<p>↪ <em>In the thread <a href="mailto:riker@enterprise.starfleet" title="William Riker &lt;riker@enterprise.starfleet&gt;" class="chip" data-handle="email:riker@enterprise.starfleet">William Riker</a> started</em></p>
 <p>Last time you counted every one of them.</p>
 </div>
 </div>
@@ -6677,7 +6524,7 @@ Riker out.</p>
 <h3 class="preview-name">google-takeout/00000000-0000-858d-8592-42d8db3d75d5.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-858d-8592-42d8db3d75d5">Lieutenant Commander Geordi La Forge, Chief Engineer</h1>
 <div id="m-0b502d42-29c0-8a93-9415-026aee9ec1bd" data-section-uuid="0b502d42-29c0-8a93-9415-026aee9ec1bd" class="msg msg--google_takeout msg--chat">
-<p><em><small><time class="msg-ts" datetime="2364-03-05T17:30:00Z" title="2364-03-05 17:30:00 UTC">Thu Mar 5th, 2364 at 17:30</time> — system: Placed call — Lieutenant Commander Geordi La Forge, Chief Engineer</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2364-03-05T17:30:00Z" title="2364-03-05 17:30:00 UTC">Thu Mar 5th, 2364 at 17:30</time> — system: Placed call — <a href="tel:+12025550153" title="Lieutenant Commander Geordi La Forge, Chief Engineer (+12025550153)" class="chip" data-handle="tel:+12025550153">Lieutenant Commander Geordi La Forge, Chief Engineer</a></small></em></p>
 </div>
 </div>
 </div>
@@ -6970,7 +6817,7 @@ Bring sunscreen.</p>
 <h3 class="preview-name">google-takeout/00000000-0000-8a29-a97a-3aa759a898ef.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8a29-a97a-3aa759a898ef">Wesley Crusher</h1>
 <div id="m-0b502347-d780-87b9-9615-14926b2ecdf0" data-section-uuid="0b502347-d780-87b9-9615-14926b2ecdf0" class="msg msg--google_takeout msg--chat">
-<p><em><small><time class="msg-ts" datetime="2364-03-03T19:00:00Z" title="2364-03-03 19:00:00 UTC">Tue Mar 3rd, 2364 at 19:00</time> — system: Missed call — Wesley Crusher</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2364-03-03T19:00:00Z" title="2364-03-03 19:00:00 UTC">Tue Mar 3rd, 2364 at 19:00</time> — system: Missed call — <a href="tel:+12025550142" title="Wesley Crusher (+12025550142)" class="chip" data-handle="tel:+12025550142">Wesley Crusher</a></small></em></p>
 </div>
 </div>
 </div>
@@ -6978,7 +6825,7 @@ Bring sunscreen.</p>
 <h3 class="preview-name">google-takeout/00000000-0000-8a5c-92c1-f761ed74e325.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8a5c-92c1-f761ed74e325">+12025550147</h1>
 <div id="m-0b502cef-c400-8eae-b531-4c683f6e6977" data-section-uuid="0b502cef-c400-8eae-b531-4c683f6e6977" class="msg msg--google_takeout msg--chat">
-<p><em><small><time class="msg-ts" datetime="2364-03-05T16:00:00Z" title="2364-03-05 16:00:00 UTC">Thu Mar 5th, 2364 at 16:00</time> — system: Placed call — +12025550147</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2364-03-05T16:00:00Z" title="2364-03-05 16:00:00 UTC">Thu Mar 5th, 2364 at 16:00</time> — system: Placed call — <a href="tel:+12025550147" title="+12025550147" class="chip" data-handle="tel:+12025550147">+12025550147</a></small></em></p>
 </div>
 </div>
 </div>
@@ -7650,7 +7497,7 @@ Bring tea, Earl Grey, hot.</p>
 </div>
 </section>
 <section class="preview-source" id="src-notion">
-<h2 class="preview-source-name">notion <span class="preview-count">9 documents</span></h2>
+<h2 class="preview-source-name">notion <span class="preview-count">12 documents</span></h2>
 <div class="preview-doc">
 <h3 class="preview-name">notion/00000000-0000-83c9-9b62-3a0c19713d6c.md</h3>
 <div class="chat-body markdown-body"><blockquote>
@@ -7664,6 +7511,36 @@ Bring tea, Earl Grey, hot.</p>
 <h2><a href="mailto:data@enterprise.starfleet.invalid" title="Data &lt;data@enterprise.starfleet.invalid&gt;" class="chip" data-handle="email:data@enterprise.starfleet.invalid">Data</a> <time class="msg-ts" datetime="2369-04-15T01:05:00Z" title="2369-04-15 01:05:00 UTC">Tue Apr 15th, 2369 at 01:05</time></h2>
 <p>Concur, Commander. Reducing gain by 30%.</p>
 </div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">notion/00000000-0000-84d0-923c-a734c8001237.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-84d0-923c-a734c8001237">
+<div class="contact-who">
+<h1><a href="mailto:beverly.crusher@enterprise.starfleet.invalid" title="Beverly Crusher &lt;beverly.crusher@enterprise.starfleet.invalid&gt;" class="chip" data-handle="email:beverly.crusher@enterprise.starfleet.invalid">Beverly Crusher</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Email</dt>
+<dd class="chip-identifiers">
+<p><a href="mailto:beverly.crusher@enterprise.starfleet.invalid" title="beverly.crusher@enterprise.starfleet.invalid" class="chip" data-handle="email:beverly.crusher@enterprise.starfleet.invalid">beverly.crusher@enterprise.starfleet.invalid</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">notion/00000000-0000-85a8-a3dd-b8c27dfc88dd.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-85a8-a3dd-b8c27dfc88dd">
+<div class="contact-who">
+<h1><a href="mailto:geordi.laforge@enterprise.starfleet.invalid" title="Geordi La Forge &lt;geordi.laforge@enterprise.starfleet.invalid&gt;" class="chip" data-handle="email:geordi.laforge@enterprise.starfleet.invalid">Geordi La Forge</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Email</dt>
+<dd class="chip-identifiers">
+<p><a href="mailto:geordi.laforge@enterprise.starfleet.invalid" title="geordi.laforge@enterprise.starfleet.invalid" class="chip" data-handle="email:geordi.laforge@enterprise.starfleet.invalid">geordi.laforge@enterprise.starfleet.invalid</a></p>
+</dd>
+</dl>
 </div>
 </div>
 <div class="preview-doc">
@@ -7685,6 +7562,21 @@ Bring tea, Earl Grey, hot.</p>
 <dt>Email</dt>
 <dd class="chip-identifiers">
 <p><a href="mailto:jean-luc.picard@enterprise.starfleet.invalid" title="jean-luc.picard@enterprise.starfleet.invalid" class="chip" data-handle="email:jean-luc.picard@enterprise.starfleet.invalid">jean-luc.picard@enterprise.starfleet.invalid</a></p>
+</dd>
+</dl>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">notion/00000000-0000-898e-b0d0-5a291d17c6d5.md</h3>
+<div class="chat-body markdown-body"><div class="contact-head" data-page-title-uuid="00000000-0000-898e-b0d0-5a291d17c6d5">
+<div class="contact-who">
+<h1><a href="mailto:data@enterprise.starfleet.invalid" title="Data &lt;data@enterprise.starfleet.invalid&gt;" class="chip" data-handle="email:data@enterprise.starfleet.invalid">Data</a></h1>
+</div>
+</div>
+<dl class="contact-fields">
+<dt>Email</dt>
+<dd class="chip-identifiers">
+<p><a href="mailto:data@enterprise.starfleet.invalid" title="data@enterprise.starfleet.invalid" class="chip" data-handle="email:data@enterprise.starfleet.invalid">data@enterprise.starfleet.invalid</a></p>
 </dd>
 </dl>
 </div>
@@ -7904,7 +7796,7 @@ Bring tea, Earl Grey, hot.</p>
 <div class="preview-doc">
 <h3 class="preview-name">ship-air/00000000-0000-88da-b36e-289718ab00fd.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-88da-b36e-289718ab00fd">AirVisual monitors — ship-air</h1>
-<p>2 devices · 81 samples across 20 series, <time datetime="2024-08-30T23:00:00Z" title="2024-08-30 23:00:00 UTC">Fri Aug 30th, 2024 at 23:00</time> — <time datetime="2024-11-03T11:45:09Z" title="2024-11-03 11:45:09 UTC">Sun Nov 3rd, 2024 at 11:45</time>.</p>
+<p>721 points in 20 series, <time datetime="2024-08-30T23:00:00Z" title="2024-08-30 23:00:00 UTC">Fri Aug 30th, 2024 at 23:00</time> — <time datetime="2024-11-03T11:45:09Z" title="2024-11-03 11:45:09 UTC">Sun Nov 3rd, 2024 at 11:45</time>.</p>
 <p>Every value is as the device logged it; the sampling interval follows the device's own sensor-mode schedule, so the markers are unevenly spaced by design.</p>
 <h2>Plots</h2>
 <h3>Particulate matter</h3>
@@ -7930,7 +7822,7 @@ Bring tea, Earl Grey, hot.</p>
 <h2>Devices</h2>
 <div id="m-00000000-0000-88c0-b6ee-3210db9c4ed5" data-section-uuid="00000000-0000-88c0-b6ee-3210db9c4ed5" class="msg msg--airvisual msg--page">
 <h3>Sickbay</h3>
-<p><em>serial <code>SICKBAY01</code> · model 30 · firmware 1.1937 / KBG66F85 · clock in America/Denver · last sample <time datetime="2024-09-01T11:25:00Z" title="2024-09-01 11:25:00 UTC">Sun Sep 1st, 2024 at 11:25</time></em></p>
+<p><em>serial <code>SICKBAY01</code> · model 30 · firmware 1.1937 / KBG66F85 · clock in America/Denver · latest <time datetime="2024-09-01T11:25:00Z" title="2024-09-01 11:25:00 UTC">Sun Sep 1st, 2024 at 11:25</time></em></p>
 <table>
 <thead>
 <tr>
@@ -8072,7 +7964,7 @@ Bring tea, Earl Grey, hot.</p>
 </div>
 <div id="m-00000000-0000-8e1d-8ce6-ca9fcdd15aaf" data-section-uuid="00000000-0000-8e1d-8ce6-ca9fcdd15aaf" class="msg msg--airvisual msg--page">
 <h3>Ten Forward</h3>
-<p><em>serial <code>TENFWD10X</code> · model 30 · firmware 1.1937 / KBG66F85 · clock in America/Los_Angeles · last sample <time datetime="2024-11-03T11:45:09Z" title="2024-11-03 11:45:09 UTC">Sun Nov 3rd, 2024 at 11:45</time></em></p>
+<p><em>serial <code>TENFWD10X</code> · model 30 · firmware 1.1937 / KBG66F85 · clock in America/Los_Angeles · latest <time datetime="2024-11-03T11:45:09Z" title="2024-11-03 11:45:09 UTC">Sun Nov 3rd, 2024 at 11:45</time></em></p>
 <table>
 <thead>
 <tr>
@@ -8212,75 +8104,6 @@ Bring tea, Earl Grey, hot.</p>
 </tbody>
 </table>
 </div>
-<h2>Store</h2>
-<table>
-<thead>
-<tr>
-<th></th>
-<th></th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Samples</td>
-<td>81</td>
-</tr>
-<tr>
-<td>History files read</td>
-<td>9</td>
-</tr>
-<tr>
-<td>History bytes read</td>
-<td>7,075</td>
-</tr>
-</tbody>
-</table>
-<table>
-<thead>
-<tr>
-<th>File</th>
-<th style="text-align:right">Bytes</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>202409_AirVisual_values.txt</code></td>
-<td style="text-align:right">610</td>
-</tr>
-<tr>
-<td><code>202411_AirVisual_values.txt</code></td>
-<td style="text-align:right">400</td>
-</tr>
-<tr>
-<td><code>archive1/197001_AirVisual_values.txt</code></td>
-<td style="text-align:right">261</td>
-</tr>
-<tr>
-<td><code>archive1/202408_AirVisual_values.txt</code></td>
-<td style="text-align:right">1,893</td>
-</tr>
-<tr>
-<td><code>archive1/202408_AirVisual_values.txt</code></td>
-<td style="text-align:right">1,613</td>
-</tr>
-<tr>
-<td><code>archive1/corrupt_202409_AirVisual_values.txt</code></td>
-<td style="text-align:right">647</td>
-</tr>
-<tr>
-<td><code>archive1/restored_202409_AirVisual_values.txt</code></td>
-<td style="text-align:right">285</td>
-</tr>
-<tr>
-<td><code>archive2/202409_AirVisual_values.txt</code></td>
-<td style="text-align:right">998</td>
-</tr>
-<tr>
-<td><code>archive2/202411_AirVisual_values.txt</code></td>
-<td style="text-align:right">368</td>
-</tr>
-</tbody>
-</table>
 </div>
 </div>
 </section>
@@ -8451,7 +8274,7 @@ Bring tea, Earl Grey, hot.</p>
 </div>
 <div id="m-0b50e816-3a20-8818-ae4c-7286a584c36d" data-section-uuid="0b50e816-3a20-8818-ae4c-7286a584c36d" class="msg msg--signal msg--chat">
 <h2><span class="msg-author">Guinan</span> <time class="msg-ts" datetime="2364-04-11T00:11:00Z" title="2364-04-11 00:11:00 UTC">Sat Apr 11th, 2364 at 00:11</time></h2>
-<p>@Will Riker, Ten Forward is open, if you need it.</p>
+<p>@<a href="tel:+17015550101" title="Will Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">Will Riker</a>, Ten Forward is open, if you need it.</p>
 </div>
 <div id="m-0b50ed26-4f00-88fd-9c49-7189285819ff" data-section-uuid="0b50ed26-4f00-88fd-9c49-7189285819ff" class="msg msg--signal msg--chat">
 <h2><a href="tel:+17015550101" title="Will Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">Will Riker</a> <time class="msg-ts" datetime="2364-04-11T23:46:40Z" title="2364-04-11 23:46:40 UTC">Sat Apr 11th, 2364 at 23:46</time></h2>
@@ -8495,23 +8318,14 @@ Bring tea, Earl Grey, hot.</p>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8209-b9a9-5e8e8a2f0239">Mr. Data, status report. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000100000100" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-0b7698f2-dea0-80a4-9df7-8e06bc0e78b6" data-section-uuid="0b7698f2-dea0-80a4-9df7-8e06bc0e78b6" class="msg msg--slack msg--chat">
 <div class="diff-modified">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a> <time class="msg-ts" datetime="2369-05-28T15:08:20Z" title="2369-05-28 15:08:20 UTC">Wed May 28th, 2369 at 15:08</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000100000100" target="_blank" rel="noopener noreferrer">↗</a></h2>
+<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="U_PICARD (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">U_PICARD</a> <time class="msg-ts" datetime="2369-05-28T15:08:20Z" title="2369-05-28 15:08:20 UTC">Wed May 28th, 2369 at 15:08</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000100000100" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Mr. Data, status report.</p>
 <p><span class="msg-replies"><del>2</del><ins>3</ins> replies</span></p>
 </div>
 </div>
-<div id="m-0b7698f4-6540-876f-bf97-b10f5b2e219b" data-section-uuid="0b7698f4-6540-876f-bf97-b10f5b2e219b" class="msg msg--slack msg--chat">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">Lt. Cmdr. Data</a> <time class="msg-ts" datetime="2369-05-28T15:10:00Z" title="2369-05-28 15:10:00 UTC">Wed May 28th, 2369 at 15:10</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000200000200?thread_ts=12604000100.000100&amp;cid=C_BRIDGE" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p>All systems nominal, Captain. Long-range sensors detect a Class M planet bearing 042 mark 7.</p>
-<p><span class="msg-reaction">👍 2<span class="msg-reactors"> <span id="m-0b7698f4-6540-8e01-8a06-1d3acbd13530" data-section-uuid="0b7698f4-6540-8e01-8a06-1d3acbd13530"><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a></span>, <span id="m-0b7698f4-6540-81cc-82d8-f2e8d9ecdbf1" data-section-uuid="0b7698f4-6540-81cc-82d8-f2e8d9ecdbf1"><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">William T. Riker</a></span></span></span> <span class="msg-reaction">🤖 1<span class="msg-reactors"> <span id="m-0b7698f4-6540-82e1-b8cb-ab9692be4027" data-section-uuid="0b7698f4-6540-82e1-b8cb-ab9692be4027"><a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">Lt. Cmdr. Data</a></span></span></span></p>
-</div>
-<div id="m-0b7698f5-ebe0-8854-9dea-f0305886ccd8" data-section-uuid="0b7698f5-ebe0-8854-9dea-f0305886ccd8" class="msg msg--slack msg--chat">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">William T. Riker</a> <time class="msg-ts" datetime="2369-05-28T15:11:40Z" title="2369-05-28 15:11:40 UTC">Wed May 28th, 2369 at 15:11</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000300000300?thread_ts=12604000100.000100&amp;cid=C_BRIDGE" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p>Set a course, Mr. Data. Warp factor five.</p>
-</div>
 <div id="m-0b769902-20e0-8688-8f6a-e4f4ec4bf796" data-section-uuid="0b769902-20e0-8688-8f6a-e4f4ec4bf796" class="msg msg--slack msg--chat">
 <div class="diff-added">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">Worf</a> <time class="msg-ts" datetime="2369-05-28T15:25:00Z" title="2369-05-28 15:25:00 UTC">Wed May 28th, 2369 at 15:25</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001100001100?thread_ts=12604000100.000100&amp;cid=C_BRIDGE" target="_blank" rel="noopener noreferrer">↗</a></h2>
+<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="U_WORF (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">U_WORF</a> <time class="msg-ts" datetime="2369-05-28T15:25:00Z" title="2369-05-28 15:25:00 UTC">Wed May 28th, 2369 at 15:25</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001100001100?thread_ts=12604000100.000100&amp;cid=C_BRIDGE" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Long-range sensors confirm it, Captain: a Warbird, decloaking.</p>
 </div>
 </div>
@@ -8522,9 +8336,9 @@ Bring tea, Earl Grey, hot.</p>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8827-877d-5fdc4dc4394b">I recommend raising shields now, Captain. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000400000400" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-0b7698f7-7280-8270-9f6a-d2006be91a93" data-section-uuid="0b7698f7-7280-8270-9f6a-d2006be91a93" class="msg msg--slack msg--chat">
 <div class="diff-modified">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">Worf</a> <time class="msg-ts" datetime="2369-05-28T15:13:20Z" title="2369-05-28 15:13:20 UTC">Wed May 28th, 2369 at 15:13</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000400000400" target="_blank" rel="noopener noreferrer">↗</a></h2>
+<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="U_WORF (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">U_WORF</a> <time class="msg-ts" datetime="2369-05-28T15:13:20Z" title="2369-05-28 15:13:20 UTC">Wed May 28th, 2369 at 15:13</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604000400000400" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>I recommend raising <del>shields,</del><ins>shields <strong>now</strong>,</ins> Captain.</p>
-<p><span class="msg-reaction"><ins>🛡️ 1</ins><span class="msg-reactors"> <span id="m-0b7698f7-7280-8aef-a980-fc3c5f4bf06a" data-section-uuid="0b7698f7-7280-8aef-a980-fc3c5f4bf06a"><ins><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a></ins></span></span></span></p>
+<p><span class="msg-reaction"><ins>🛡️ 1</ins><span class="msg-reactors"> <span id="m-0b7698f7-7280-8aef-a980-fc3c5f4bf06a" data-section-uuid="0b7698f7-7280-8aef-a980-fc3c5f4bf06a"><ins><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="U_PICARD (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">U_PICARD</a></ins></span></span></span></p>
 </div>
 </div>
 </div>
@@ -8532,9 +8346,9 @@ Bring tea, Earl Grey, hot.</p>
 <div class="preview-doc">
 <h3 class="preview-name">slack-diff/00000000-0000-8c02-a5c8-c13c049e1e6d.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8c02-a5c8-c13c049e1e6d">Shields up. Red alert. <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001200001200" target="_blank" rel="noopener noreferrer">↗</a></h1>
-<div id="m-0b769903-a780-8ace-afc7-445f6377a51b" data-section-uuid="0b769903-a780-8ace-afc7-445f6377a51b" class="msg msg--slack msg--chat unread">
+<div id="m-0b769903-a780-8ace-afc7-445f6377a51b" data-section-uuid="0b769903-a780-8ace-afc7-445f6377a51b" class="msg msg--slack msg--chat">
 <div class="diff-added">
-<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">William T. Riker</a> <time class="msg-ts" datetime="2369-05-28T15:26:40Z" title="2369-05-28 15:26:40 UTC">Wed May 28th, 2369 at 15:26</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001200001200" target="_blank" rel="noopener noreferrer">↗</a></h2>
+<h2><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="U_RIKER (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">U_RIKER</a> <time class="msg-ts" datetime="2369-05-28T15:26:40Z" title="2369-05-28 15:26:40 UTC">Wed May 28th, 2369 at 15:26</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_BRIDGE/p12604001200001200" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Shields up. Red alert.</p>
 </div>
 </div>
@@ -8607,7 +8421,7 @@ Bring tea, Earl Grey, hot.</p>
 <p>Warp core efficiency at 99.7%.</p>
 <ul>
 <li><strong>Antimatter flow</strong><br>0.97 cochranes</li>
-<li><strong>Checked by</strong><br><a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">@Lt. Cmdr. Data</a></li>
+<li><strong>Checked by</strong><br>@<a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">Lt. Cmdr. Data</a></li>
 </ul>
 <p>Main Engineering · Stardate 47988.1</p>
 </div>
@@ -8682,7 +8496,7 @@ Bring tea, Earl Grey, hot.</p>
 <div id="m-0b7698f8-35d0-8d5d-ba67-8fae742572ae" data-section-uuid="0b7698f8-35d0-8d5d-ba67-8fae742572ae" class="msg msg--slack msg--chat">
 <h2><span class="msg-author">Sensor Array</span> <time class="msg-ts" datetime="2369-05-28T15:14:10Z" title="2369-05-28 15:14:10 UTC">Wed May 28th, 2369 at 15:14</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/C_ENG/p12604000450000450" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p><strong>Long-range sensor sweep 🛰️ *complete*</strong></p>
-<p>Sweep requested by <a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="@Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">@Jean-Luc Picard</a>. Contact at <strong>bearing 271 mark 4</strong>.</p>
+<p>Sweep requested by @<a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a>. Contact at <strong>bearing 271 mark 4</strong>.</p>
 <ul>
 <li><strong>Range</strong><br>4.2 light-years</li>
 <li>Class: D'deridex [cloaked]</li>
@@ -8743,7 +8557,7 @@ Bring tea, Earl Grey, hot.</p>
 <h2><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a> <time class="msg-ts" datetime="2369-05-28T15:21:41Z" title="2369-05-28 15:21:41 UTC">Wed May 28th, 2369 at 15:21</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/D_RIKER/p12604000901000901" target="_blank" rel="noopener noreferrer">↗</a></h2>
 <p>Thank you, Number One. Make it so.</p>
 <blockquote>
-<p><strong>Away team 47988</strong><br><a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="@William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">@William T. Riker</a>, <a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="@Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">@Worf</a>, <a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="@Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">@Lt. Cmdr. Data</a></p>
+<p><strong>Away team 47988</strong><br>@<a href="slack://user?team=T_NCC1701D&amp;id=U_RIKER" title="William T. Riker (slack:T_NCC1701D/U_RIKER)" class="chip" data-handle="slack:T_NCC1701D/U_RIKER">William T. Riker</a>, @<a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">Worf</a>, @<a href="slack://user?team=T_NCC1701D&amp;id=U_DATA" title="Lt. Cmdr. Data (slack:T_NCC1701D/U_DATA)" class="chip" data-handle="slack:T_NCC1701D/U_DATA">Lt. Cmdr. Data</a></p>
 <p>Beam-down at 0900</p>
 </blockquote>
 <p><em>Not shown here: input block.</em></p>
@@ -8786,7 +8600,7 @@ Bring tea, Earl Grey, hot.</p>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8d9c-9316-43944fcd9e60">@Jean-Luc Picard, I must object to beaming down unarmed. <a class="source-link" href="https://enterprise-d.slack.com/archives/G_AWAYTEAM/p12604000903000903" target="_blank" rel="noopener noreferrer">↗</a></h1>
 <div id="m-0b7698ff-1f58-8154-ac8f-29f1f51d27f8" data-section-uuid="0b7698ff-1f58-8154-ac8f-29f1f51d27f8" class="msg msg--slack msg--chat">
 <h2><a href="slack://user?team=T_NCC1701D&amp;id=U_WORF" title="Worf (slack:T_NCC1701D/U_WORF)" class="chip" data-handle="slack:T_NCC1701D/U_WORF">Worf</a> <time class="msg-ts" datetime="2369-05-28T15:21:43Z" title="2369-05-28 15:21:43 UTC">Wed May 28th, 2369 at 15:21</time> <a class="source-link" href="https://enterprise-d.slack.com/archives/G_AWAYTEAM/p12604000903000903" target="_blank" rel="noopener noreferrer">↗</a></h2>
-<p><a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="@Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">@Jean-Luc Picard</a>, I must object to beaming down unarmed.</p>
+<p>@<a href="slack://user?team=T_NCC1701D&amp;id=U_PICARD" title="Jean-Luc Picard (slack:T_NCC1701D/U_PICARD)" class="chip" data-handle="slack:T_NCC1701D/U_PICARD">Jean-Luc Picard</a>, I must object to beaming down unarmed.</p>
 <blockquote>
 <p>Phaser inventory: 6 type-2 phasers checked out</p>
 </blockquote>
@@ -8807,7 +8621,7 @@ Bring tea, Earl Grey, hot.</p>
 </div>
 </section>
 <section class="preview-source" id="src-sms-backup-restore">
-<h2 class="preview-source-name">sms-backup-restore <span class="preview-count">4 documents</span></h2>
+<h2 class="preview-source-name">sms-backup-restore <span class="preview-count">5 documents</span></h2>
 <div class="preview-doc">
 <h3 class="preview-name">sms-backup-restore/00000000-0000-85d9-b5a3-420c27c71680.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-85d9-b5a3-420c27c71680">Geordi La Forge</h1>
@@ -8821,7 +8635,15 @@ Bring tea, Earl Grey, hot.</p>
 <h3 class="preview-name">sms-backup-restore/00000000-0000-8709-8732-c5f02579e8d6.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8709-8732-c5f02579e8d6">Deanna Troi</h1>
 <div id="m-0b75b781-8d40-89bb-8299-ebbc766db091" data-section-uuid="0b75b781-8d40-89bb-8299-ebbc766db091" class="msg msg--sms_backup_restore msg--chat">
-<p><em><small><time class="msg-ts" datetime="2369-04-14T20:30:00Z" title="2369-04-14 20:30:00 UTC">Mon Apr 14th, 2369 at 20:30</time> — system: Outgoing call — Deanna Troi (4:00)</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2369-04-14T20:30:00Z" title="2369-04-14 20:30:00 UTC">Mon Apr 14th, 2369 at 20:30</time> — system: Outgoing call — <a href="tel:+12025550103" title="Deanna Troi (+12025550103)" class="chip" data-handle="tel:+12025550103">Deanna Troi</a> (4:00)</small></em></p>
+</div>
+</div>
+</div>
+<div class="preview-doc">
+<h3 class="preview-name">sms-backup-restore/00000000-0000-884f-88ef-d40cce346890.md</h3>
+<div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-884f-88ef-d40cce346890">Deanna Troi</h1>
+<div id="m-0b75b79d-0480-8f38-a660-0998634a6f31" data-section-uuid="0b75b79d-0480-8f38-a660-0998634a6f31" class="msg msg--sms_backup_restore msg--chat">
+<p><em><small><time class="msg-ts" datetime="2369-04-14T21:00:00Z" title="2369-04-14 21:00:00 UTC">Mon Apr 14th, 2369 at 21:00</time> — system: Outgoing call — <a href="datalib:handle/tel_local/2025550103" title="Deanna Troi (2025550103)" class="chip" data-handle="tel_local:2025550103">Deanna Troi</a> (0:42)</small></em></p>
 </div>
 </div>
 </div>
@@ -8829,7 +8651,7 @@ Bring tea, Earl Grey, hot.</p>
 <h3 class="preview-name">sms-backup-restore/00000000-0000-8a32-861f-a85bca667a83.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8a32-861f-a85bca667a83">Worf</h1>
 <div id="m-0b75b74a-9ec0-83ec-af8b-969533e62bc5" data-section-uuid="0b75b74a-9ec0-83ec-af8b-969533e62bc5" class="msg msg--sms_backup_restore msg--chat">
-<p><em><small><time class="msg-ts" datetime="2369-04-14T19:30:00Z" title="2369-04-14 19:30:00 UTC">Mon Apr 14th, 2369 at 19:30</time> — system: Missed call — Worf</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2369-04-14T19:30:00Z" title="2369-04-14 19:30:00 UTC">Mon Apr 14th, 2369 at 19:30</time> — system: Missed call — <a href="tel:+12025550102" title="Worf (+12025550102)" class="chip" data-handle="tel:+12025550102">Worf</a></small></em></p>
 </div>
 <div id="m-0b75ba67-2100-8632-88c7-4a8d204f4951" data-section-uuid="0b75ba67-2100-8632-88c7-4a8d204f4951" class="msg msg--sms_backup_restore msg--chat">
 <h2><a href="tel:+12025550102" title="Worf (+12025550102)" class="chip" data-handle="tel:+12025550102">Worf</a> <time class="msg-ts" datetime="2369-04-15T10:00:00Z" title="2369-04-15 10:00:00 UTC">Tue Apr 15th, 2369 at 10:00</time></h2>
@@ -8846,7 +8668,7 @@ Bring tea, Earl Grey, hot.</p>
 <h3 class="preview-name">sms-backup-restore/00000000-0000-8c57-9571-2bd28212d376.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8c57-9571-2bd28212d376">Jean-Luc Picard</h1>
 <div id="m-0b75b713-b040-84e2-aa8e-c1c59f7a1ca4" data-section-uuid="0b75b713-b040-84e2-aa8e-c1c59f7a1ca4" class="msg msg--sms_backup_restore msg--chat">
-<p><em><small><time class="msg-ts" datetime="2369-04-14T18:30:00Z" title="2369-04-14 18:30:00 UTC">Mon Apr 14th, 2369 at 18:30</time> — system: Incoming call — Jean-Luc Picard (1:35)</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2369-04-14T18:30:00Z" title="2369-04-14 18:30:00 UTC">Mon Apr 14th, 2369 at 18:30</time> — system: Incoming call — <a href="tel:+12025550101" title="Jean-Luc Picard (+12025550101)" class="chip" data-handle="tel:+12025550101">Jean-Luc Picard</a> (1:35)</small></em></p>
 </div>
 <div id="m-0b75ba30-3280-86c7-ae9c-cdabbd9ac7b8" data-section-uuid="0b75ba30-3280-86c7-ae9c-cdabbd9ac7b8" class="msg msg--sms_backup_restore msg--chat">
 <h2><a href="tel:+12025550101" title="Jean-Luc Picard (+12025550101)" class="chip" data-handle="tel:+12025550101">Jean-Luc Picard</a> <time class="msg-ts" datetime="2369-04-15T09:00:00Z" title="2369-04-15 09:00:00 UTC">Tue Apr 15th, 2369 at 09:00</time></h2>
@@ -9501,7 +9323,6 @@ Bring tea, Earl Grey, hot.</p>
 <div class="contact-who">
 <h1><a href="mailto:jlpicard@enterprise.starfleet" title="Jean-Luc Picard &lt;jlpicard@enterprise.starfleet&gt;" class="chip" data-handle="email:jlpicard@enterprise.starfleet">Jean-Luc Picard</a></h1>
 <p class="contact-role">Captain · Starfleet — USS Enterprise <del>NCC-1701-D</del><ins>NCC-1701-E</ins></p>
-<p class="contact-groups"><span class="contact-group">Senior Staff</span></p>
 </div>
 </div>
 <dl class="contact-fields">
@@ -10262,7 +10083,7 @@ plasma flow:      nominal
 <h3 class="preview-name">whatsapp/00000000-0000-84f0-8faa-a404dacb63b6.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-84f0-8faa-a404dacb63b6">WhatsApp user …0108</h1>
 <div id="m-0b50e81a-ce00-8ae8-9ea3-15b7547cac96" data-section-uuid="0b50e81a-ce00-8ae8-9ea3-15b7547cac96" class="msg msg--whatsapp msg--chat">
-<h2><a href="datalib:handle/whatsapp/100000000000108" title="WhatsApp user …0108 (whatsapp:100000000000108)" class="chip" data-handle="whatsapp:100000000000108">WhatsApp user …0108</a> <time class="msg-ts" datetime="2364-04-11T00:16:00Z" title="2364-04-11 00:16:00 UTC">Sat Apr 11th, 2364 at 00:16</time></h2>
+<h2><a href="datalib:handle/whatsapp/100000000000108" title="100000000000108" class="chip" data-handle="whatsapp:100000000000108">100000000000108</a> <time class="msg-ts" datetime="2364-04-11T00:16:00Z" title="2364-04-11 00:16:00 UTC">Sat Apr 11th, 2364 at 00:16</time></h2>
 <p>Is this the Enterprise? Wrong number, sorry.</p>
 </div>
 </div>
@@ -10307,12 +10128,13 @@ plasma flow:      nominal
 </div>
 <div id="m-0b50e810-bbe0-817e-84fc-3b5903d9a10d" data-section-uuid="0b50e810-bbe0-817e-84fc-3b5903d9a10d" class="msg msg--whatsapp msg--chat">
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2364-04-11T00:05:00Z" title="2364-04-11 00:05:00 UTC">Sat Apr 11th, 2364 at 00:05</time></h2>
+<p>Viewscreen capture: unidentified vessel.</p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="bridge-viewscreen.jpg"></p>
 </div>
 <div id="m-0b50e811-a640-8b94-a752-fe955e6453e0" data-section-uuid="0b50e811-a640-8b94-a752-fe955e6453e0" class="msg msg--whatsapp msg--chat">
 <h2><a href="tel:+17015550102" title="Data (+17015550102)" class="chip" data-handle="tel:+17015550102">Data</a> <time class="msg-ts" datetime="2364-04-11T00:06:00Z" title="2364-04-11 00:06:00 UTC">Sat Apr 11th, 2364 at 00:06</time></h2>
 <p>Hailing frequencies open, sir.</p>
-<p><span class="msg-reaction">💐 1<span class="msg-reactors"> <span id="m-0b50e813-f030-864d-8fec-9c62c9aeb6fb" data-section-uuid="0b50e813-f030-864d-8fec-9c62c9aeb6fb"><a href="tel:+17015550105" title="+17015550105" class="chip" data-handle="tel:+17015550105">+17015550105</a></span></span></span></p>
+<p><span class="msg-reaction">💐 1<span class="msg-reactors"> <span id="m-0b50e813-f030-864d-8fec-9c62c9aeb6fb" data-section-uuid="0b50e813-f030-864d-8fec-9c62c9aeb6fb"><a href="tel:+17015550105" title="Deanna Troi (+17015550105)" class="chip" data-handle="tel:+17015550105">Deanna Troi</a></span></span></span></p>
 </div>
 <div id="m-0b50e812-90a0-8688-bbc1-5a80e14d22f9" data-section-uuid="0b50e812-90a0-8688-bbc1-5a80e14d22f9" class="msg msg--whatsapp msg--chat">
 <h2><a href="datalib:handle/me/self" title="Me" class="chip" data-handle="me:self">Me</a> <time class="msg-ts" datetime="2364-04-11T00:07:00Z" title="2364-04-11 00:07:00 UTC">Sat Apr 11th, 2364 at 00:07</time></h2>
@@ -10321,6 +10143,7 @@ plasma flow:      nominal
 </div>
 <div id="m-0b50e815-4fc0-80f2-af4f-05e409dee22b" data-section-uuid="0b50e815-4fc0-80f2-af4f-05e409dee22b" class="msg msg--whatsapp msg--chat">
 <h2><a href="tel:+17015550103" title="Geordi La Forge (+17015550103)" class="chip" data-handle="tel:+17015550103">Geordi La Forge</a> <time class="msg-ts" datetime="2364-04-11T00:10:00Z" title="2364-04-11 00:10:00 UTC">Sat Apr 11th, 2364 at 00:10</time></h2>
+<p>Warp core, thirty seconds before the shudder.</p>
 <p><video controls src="/data/whatsapp/ingest/ref/wa_media_files/Media%2FWhatsApp%20Video%2FPrivate%2Fwarp-core-diagnostic.mp4"></video></p>
 <p>🎞 <a href="/data/whatsapp/ingest/ref/wa_media_files/Media%2FWhatsApp%20Video%2FPrivate%2Fwarp-core-diagnostic.mp4">warp-core-diagnostic.mp4</a> — 512 B</p>
 </div>
@@ -10354,6 +10177,7 @@ plasma flow:      nominal
 </div>
 <div id="m-0b50e81a-58d0-88ef-81ea-f65ca9d5aac0" data-section-uuid="0b50e81a-58d0-88ef-81ea-f65ca9d5aac0" class="msg msg--whatsapp msg--chat msg--cont">
 <p><span class="msg-cont"><time class="msg-ts" datetime="2364-04-11T00:15:30Z" title="2364-04-11 00:15:30 UTC">Sat Apr 11th, 2364 at 00:15</time></span></p>
+<p>Forwarded: the vessel on the viewscreen. Your assessment, Data?</p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="bridge-viewscreen.jpg"></p>
 </div>
 <div id="m-0b50e81f-61e0-8e2b-b443-6c405684c16d" data-section-uuid="0b50e81f-61e0-8e2b-b443-6c405684c16d" class="msg msg--whatsapp msg--chat">
@@ -10361,7 +10185,7 @@ plasma flow:      nominal
 <p>Location: <a href="geo:37.8,-122.47" title="37.8, -122.47">Starfleet Academy, Presidio, San Francisco</a></p>
 </div>
 <div id="m-0b50e824-e020-8ecb-b5a9-35eefbf82bb8" data-section-uuid="0b50e824-e020-8ecb-b5a9-35eefbf82bb8" class="msg msg--whatsapp msg--chat">
-<p><em><small><time class="msg-ts" datetime="2364-04-11T00:27:00Z" title="2364-04-11 00:27:00 UTC">Sat Apr 11th, 2364 at 00:27</time> — system: Voice call to Data, not answered</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2364-04-11T00:27:00Z" title="2364-04-11 00:27:00 UTC">Sat Apr 11th, 2364 at 00:27</time> — system: Voice call to <a href="tel:+17015550102" title="Data (+17015550102)" class="chip" data-handle="tel:+17015550102">Data</a>, not answered</small></em></p>
 </div>
 <div id="m-0b50e825-ca80-8e35-ad72-cbe36618e2a0" data-section-uuid="0b50e825-ca80-8e35-ad72-cbe36618e2a0" class="msg msg--whatsapp msg--chat">
 <p><em><small><time class="msg-ts" datetime="2364-04-11T00:28:00Z" title="2364-04-11 00:28:00 UTC">Sat Apr 11th, 2364 at 00:28</time> — system: You deleted a message</small></em></p>
@@ -10422,19 +10246,20 @@ plasma flow:      nominal
 </div>
 <div id="m-0b50e817-2480-8dbf-8855-78fecef33dc9" data-section-uuid="0b50e817-2480-8dbf-8855-78fecef33dc9" class="msg msg--whatsapp msg--chat">
 <h2><a href="tel:+17015550101" title="William Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">William Riker</a> <time class="msg-ts" datetime="2364-04-11T00:12:00Z" title="2364-04-11 00:12:00 UTC">Sat Apr 11th, 2364 at 00:12</time></h2>
+<p>Deleted off the phone — the message row outlives the file.</p>
 <p><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4IDgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiM5NGEzYjgiLz48L3N2Zz4=" alt="holodeck-poker-night.jpg"></p>
 </div>
 <div id="m-0b50e81c-a2c0-8c72-98ea-aba5001f60aa" data-section-uuid="0b50e81c-a2c0-8c72-98ea-aba5001f60aa" class="msg msg--whatsapp msg--chat">
-<p><em><small><time class="msg-ts" datetime="2364-04-11T00:18:00Z" title="2364-04-11 00:18:00 UTC">Sat Apr 11th, 2364 at 00:18</time> — system: Missed voice call from William Riker</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2364-04-11T00:18:00Z" title="2364-04-11 00:18:00 UTC">Sat Apr 11th, 2364 at 00:18</time> — system: Missed voice call from <a href="tel:+17015550101" title="William Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">William Riker</a></small></em></p>
 </div>
 <div id="m-0b50e81d-8d20-8c91-b06a-7adfe82b9e19" data-section-uuid="0b50e81d-8d20-8c91-b06a-7adfe82b9e19" class="msg msg--whatsapp msg--chat">
-<p><em><small><time class="msg-ts" datetime="2364-04-11T00:19:00Z" title="2364-04-11 00:19:00 UTC">Sat Apr 11th, 2364 at 00:19</time> — system: Video call to William Riker, 4:12</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2364-04-11T00:19:00Z" title="2364-04-11 00:19:00 UTC">Sat Apr 11th, 2364 at 00:19</time> — system: Video call to <a href="tel:+17015550101" title="William Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">William Riker</a>, 4:12</small></em></p>
 </div>
 <div id="m-0b50e81e-7780-8720-992d-8c9f93c304fa" data-section-uuid="0b50e81e-7780-8720-992d-8c9f93c304fa" class="msg msg--whatsapp msg--chat">
-<p><em><small><time class="msg-ts" datetime="2364-04-11T00:20:00Z" title="2364-04-11 00:20:00 UTC">Sat Apr 11th, 2364 at 00:20</time> — system: William Riker deleted a message</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2364-04-11T00:20:00Z" title="2364-04-11 00:20:00 UTC">Sat Apr 11th, 2364 at 00:20</time> — system: <a href="tel:+17015550101" title="William Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">William Riker</a> deleted a message</small></em></p>
 </div>
 <div id="m-0b50e823-f5c0-8119-b3eb-67d479565d03" data-section-uuid="0b50e823-f5c0-8119-b3eb-67d479565d03" class="msg msg--whatsapp msg--chat">
-<p><em><small><time class="msg-ts" datetime="2364-04-11T00:26:00Z" title="2364-04-11 00:26:00 UTC">Sat Apr 11th, 2364 at 00:26</time> — system: William Riker sent an album</small></em></p>
+<p><em><small><time class="msg-ts" datetime="2364-04-11T00:26:00Z" title="2364-04-11 00:26:00 UTC">Sat Apr 11th, 2364 at 00:26</time> — system: <a href="tel:+17015550101" title="William Riker (+17015550101)" class="chip" data-handle="tel:+17015550101">William Riker</a> sent an album</small></em></p>
 </div>
 </div>
 </div>
@@ -10459,7 +10284,7 @@ plasma flow:      nominal
 <div class="preview-doc">
 <h3 class="preview-name">yolink/00000000-0000-8bfa-9046-e6e84f594bf2.md</h3>
 <div class="chat-body markdown-body"><h1 class="page-title" data-page-title-uuid="00000000-0000-8bfa-9046-e6e84f594bf2">YoLink sensors — yolink</h1>
-<p>4 devices · 2,304 readings across 8 series, <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> — <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time>.</p>
+<p>2,304 points in 8 series, <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> — <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time>.</p>
 <p>Values are converted to SI on the way into each plot, so devices reporting in different units share one axis.</p>
 <h2>Plots</h2>
 <h3>Temperature</h3>
@@ -10479,7 +10304,7 @@ plasma flow:      nominal
 <p>Per-device read credentials (family_device_id, device_udid) are deliberately omitted: the pair grants access to that device's entire history.</p>
 <div id="m-00000000-0000-8b59-84d5-1f5a9303f5f8" data-section-uuid="00000000-0000-8b59-84d5-1f5a9303f5f8" class="msg msg--yolink msg--page">
 <h3>deck_12_water_main</h3>
-<p><em>watermeter · configured from <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> · last reading <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time></em></p>
+<p><em>watermeter · configured from <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> · latest <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time></em></p>
 <table>
 <thead>
 <tr>
@@ -10525,7 +10350,7 @@ plasma flow:      nominal
 </div>
 <div id="m-00000000-0000-81b2-aa2e-04f4bb40e79c" data-section-uuid="00000000-0000-81b2-aa2e-04f4bb40e79c" class="msg msg--yolink msg--page">
 <h3>sickbay_plasma_fridge</h3>
-<p><em>temperature_humidity · configured from <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> · last reading <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time></em></p>
+<p><em>temperature_humidity · configured from <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> · latest <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time></em></p>
 <table>
 <thead>
 <tr>
@@ -10571,7 +10396,7 @@ plasma flow:      nominal
 </div>
 <div id="m-00000000-0000-8532-b55e-4c829ebad978" data-section-uuid="00000000-0000-8532-b55e-4c829ebad978" class="msg msg--yolink msg--page">
 <h3>stasis_unit_alpha</h3>
-<p><em>temperature_humidity · configured from <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> · last reading <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time></em></p>
+<p><em>temperature_humidity · configured from <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> · latest <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time></em></p>
 <table>
 <thead>
 <tr>
@@ -10617,7 +10442,7 @@ plasma flow:      nominal
 </div>
 <div id="m-00000000-0000-872a-a430-a3e02e00742e" data-section-uuid="00000000-0000-872a-a430-a3e02e00742e" class="msg msg--yolink msg--page">
 <h3>ten_forward_cooler</h3>
-<p><em>temperature_humidity · configured from <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> · last reading <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time></em></p>
+<p><em>temperature_humidity · configured from <time datetime="2369-04-14T00:00:00Z" title="2369-04-14 00:00:00 UTC">Mon Apr 14th, 2369 at 00:00</time> · latest <time datetime="2369-04-14T23:55:00Z" title="2369-04-14 23:55:00 UTC">Mon Apr 14th, 2369 at 23:55</time></em></p>
 <table>
 <thead>
 <tr>
@@ -10661,25 +10486,6 @@ plasma flow:      nominal
 </tbody>
 </table>
 </div>
-<h2>Store</h2>
-<table>
-<thead>
-<tr>
-<th></th>
-<th></th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Readings</td>
-<td>2,304</td>
-</tr>
-<tr>
-<td>Readings with a recorded fetch error</td>
-<td>0</td>
-</tr>
-</tbody>
-</table>
 </div>
 </div>
 </section>
@@ -10845,7 +10651,7 @@ plasma flow:      nominal
 <li><span id="m-s2-react-2" data-section-uuid="s2-react-2">👍 Deanna Troi</span></li>
 <li><span id="m-s2-react-1" data-section-uuid="s2-react-1">🫡 <a href="mailto:riker@enterprise.org" title="Will Riker &lt;riker@enterprise.org&gt;" class="chip" data-handle="email:riker@enterprise.org">Will Riker</a></span></li>
 </ul>
-<p><span class="msg-replies">4 replies · 3 not mirrored yet</span></p>
+<p><span class="msg-replies">4 replies · 1 not mirrored yet</span></p>
 </div>
 <div id="m-s2-riker" data-section-uuid="s2-riker" class="msg msg--claude">
 <h2><span class="msg-author">Will Riker</span> <time class="msg-ts" datetime="2369-05-14T16:40:00Z" title="2369-05-14 16:40:00 UTC">Wed May 14th, 2369 at 16:40</time></h2>

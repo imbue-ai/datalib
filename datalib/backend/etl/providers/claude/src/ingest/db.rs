@@ -5,12 +5,10 @@
 //! records what is held; nothing here stamps a record done on its own.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
-use sqlx::sqlite::SqlitePool;
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Sqlite, Transaction};
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
@@ -24,10 +22,10 @@ use jiff::SignedDuration;
 
 use super::schema_raw::{
     full_ddl, ClaudeRemoteMediaRow, ConversationAttachmentRow, ConversationRow, CoworkEventRow,
-    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, CONVERSATIONS_BY_ORG, COWORK_EVENTS,
+    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, CONVERSATIONS_BY_ORG,
     COWORK_SESSIONS, COWORK_SESSIONS_BY_ORG, LADDER, PROJECTS, REMOTE_MEDIA,
 };
-use datalib_sql::{sql, Sql};
+use datalib_sql::sql;
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
@@ -106,12 +104,6 @@ impl RawDb {
         Ok(out)
     }
 
-    pub async fn record_sweep(&self, key: &str, now: &IsoOffsetTimestamp) -> Result<()> {
-        let mut tx = self.pool().begin().await.context("begin sweep tx")?;
-        record_sweep_in_tx(&mut tx, key, now).await?;
-        tx.commit().await.context("commit sweep tx")
-    }
-
     /// The orgs listed, and the marker that says when to list them
     /// again, in one transaction: a marker never stands over a listing
     /// that did not land.
@@ -129,14 +121,6 @@ impl RawDb {
     /// [`Self::sweep_age`] hit serves instead of re-listing upstream.
     pub async fn load_orgs(&self) -> Result<Vec<Value>> {
         dr::load_payloads(self.pool(), "orgs").await
-    }
-
-    pub async fn load_users(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "users").await
-    }
-
-    pub async fn first_user_uuid(&self) -> Result<Option<String>> {
-        first_user_uuid_from(self.pool()).await
     }
 
     // ── projects ───────────────────────────────────────────────────
@@ -212,14 +196,6 @@ impl RawDb {
         .await
         .with_context(|| format!("list the docs of {project_uuid}"))?;
         Ok(rows.len())
-    }
-
-    pub async fn load_projects(&self) -> Result<Vec<LoadedProject>> {
-        load_projects_from(self.pool()).await
-    }
-
-    pub async fn load_project_docs(&self) -> Result<Vec<LoadedProjectDoc>> {
-        load_project_docs_from(self.pool()).await
     }
 
     // ── conversations ──────────────────────────────────────────────
@@ -512,10 +488,6 @@ impl RawDb {
         Ok(org.flatten())
     }
 
-    pub async fn load_conversations(&self) -> Result<Vec<LoadedConversation>> {
-        load_conversations_from(self.pool()).await
-    }
-
     // ── Cowork tasks ───────────────────────────────────────────────
 
     /// A Cowork task and its whole log: the log was read whole, so an
@@ -668,78 +640,6 @@ pub struct CoworkSession {
     pub events: Vec<Value>,
 }
 
-/// One Cowork task as it sits between download and render: the session
-/// and its log in order.
-#[derive(Debug, Clone)]
-pub struct LoadedCoworkSession {
-    pub id: String,
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
-    pub session: Value,
-    pub events: Vec<Value>,
-}
-
-/// Every stored Cowork task, without its log: [`load_cowork_events_into`]
-/// reads the log of the ones a render wants.
-pub async fn load_cowork_sessions_from(pool: &SqlitePool) -> Result<Vec<LoadedCoworkSession>> {
-    let rows = sql!(
-        "claude.load_cowork_sessions",
-        "SELECT id, org_uuid, org_name, json(payload) AS payload FROM cowork_sessions \
-          WHERE payload IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load cowork sessions")?;
-    let mut sessions = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let session = row_payload(r, COWORK_SESSIONS)?;
-        sessions.push(LoadedCoworkSession {
-            id: r.try_get("id")?,
-            org_uuid: r.try_get("org_uuid")?,
-            org_name: r.try_get("org_name")?,
-            session,
-            events: Vec::new(),
-        });
-    }
-    Ok(sessions)
-}
-
-/// The logs of `sessions`, in order. `session_id` leads the table's key,
-/// so each session's events are one range of the store.
-pub const LOAD_COWORK_EVENTS_SQL: Sql = sql!(
-    "claude.load_cowork_events_for_sessions",
-    "SELECT id, session_id, json(payload) AS payload FROM cowork_events \
-      WHERE session_id IN (SELECT value FROM json_each(?1)) AND payload IS NOT NULL \
-      ORDER BY session_id, sequence_num, id"
-);
-
-pub async fn load_cowork_events_into(
-    pool: &SqlitePool,
-    sessions: &mut [LoadedCoworkSession],
-) -> Result<()> {
-    let ids: Vec<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
-    let events = LOAD_COWORK_EVENTS_SQL
-        .query()
-        .bind(serde_json::to_string(&ids)?)
-        .fetch_all(pool)
-        .await
-        .context("load cowork events")?;
-    let at: HashMap<String, usize> = sessions
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.id.clone(), i))
-        .collect();
-    for r in &events {
-        let session_id: String = r.try_get("session_id")?;
-        let Some(&i) = at.get(&session_id) else {
-            continue;
-        };
-        sessions[i].events.push(row_payload(r, COWORK_EVENTS)?);
-    }
-    Ok(())
-}
-
 pub(crate) async fn record_sweep_in_tx(
     tx: &mut Transaction<'_, Sqlite>,
     key: &str,
@@ -774,159 +674,6 @@ pub fn files_of(conv: &Value) -> Vec<Value> {
         }
     }
     out
-}
-
-/// One project as it sits between download and render.
-#[derive(Debug, Clone)]
-pub struct LoadedProject {
-    pub id: String,
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
-    pub payload: Value,
-}
-
-/// One knowledge document, with its owning project surfaced out of the
-/// payload so render can group docs into render units without re-parsing every one.
-#[derive(Debug, Clone)]
-pub struct LoadedProjectDoc {
-    pub id: String,
-    pub project_uuid: String,
-    pub payload: Value,
-}
-
-pub async fn load_conversations_from(pool: &SqlitePool) -> Result<Vec<LoadedConversation>> {
-    let rows = sql!(
-        "claude.load_conversations",
-        "SELECT id, org_uuid, org_name, json(payload) AS payload FROM conversations \
-          WHERE payload IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load_conversations")?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let payload = row_payload(r, "conversations")?;
-        out.push(LoadedConversation {
-            id: r.try_get("id")?,
-            org_uuid: r.try_get("org_uuid")?,
-            org_name: r.try_get("org_name")?,
-            payload,
-        });
-    }
-    Ok(out)
-}
-
-pub async fn first_user_uuid_from(pool: &SqlitePool) -> Result<Option<String>> {
-    let row = sql!(
-        "claude.find_first_user_id",
-        "SELECT id FROM users ORDER BY id LIMIT 1"
-    )
-    .query()
-    .fetch_optional(pool)
-    .await
-    .context("first_user_uuid")?;
-    row.map(|r| r.try_get::<String, _>("id"))
-        .transpose()
-        .context("users id")
-}
-
-pub async fn load_projects_from(pool: &SqlitePool) -> Result<Vec<LoadedProject>> {
-    let rows = sql!(
-        "claude.load_projects",
-        "SELECT id, org_uuid, org_name, json(payload) AS payload FROM projects \
-          WHERE payload IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load_projects")?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let payload = row_payload(r, "projects")?;
-        out.push(LoadedProject {
-            id: r.try_get("id")?,
-            org_uuid: r.try_get("org_uuid")?,
-            org_name: r.try_get("org_name")?,
-            payload,
-        });
-    }
-    Ok(out)
-}
-
-pub async fn load_project_docs_from(pool: &SqlitePool) -> Result<Vec<LoadedProjectDoc>> {
-    let rows = sql!(
-        "claude.load_project_docs",
-        "SELECT id, project_uuid, json(payload) AS payload FROM project_docs \
-          WHERE payload IS NOT NULL AND project_uuid IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load_project_docs")?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let payload = row_payload(r, "project_docs")?;
-        let project_uuid: String = r.try_get("project_uuid")?;
-        out.push(LoadedProjectDoc {
-            id: r.try_get("id")?,
-            project_uuid,
-            payload,
-        });
-    }
-    Ok(out)
-}
-
-/// `None` only for a SQL `NULL`; a payload that does not parse is an
-/// error naming the row.
-fn row_payload(r: &sqlx::sqlite::SqliteRow, table: &str) -> Result<Value> {
-    let id: String = r.try_get("id").context("id column")?;
-    let s: Option<String> = r.try_get("payload").context("payload column")?;
-    let s = s.with_context(|| format!("{table} {id}: the payload is NULL"))?;
-    serde_json::from_str(&s).with_context(|| format!("{table} {id}: the payload does not parse"))
-}
-
-#[derive(Debug, Clone)]
-pub struct LoadedConversation {
-    pub id: String,
-    /// Owning Anthropic organization, or `None`.
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
-    pub payload: Value,
-}
-
-#[derive(Clone, Default)]
-pub struct LoadedRaw {
-    pub users: Vec<Value>,
-    pub first_user_uuid: Option<String>,
-    pub conversations: Vec<LoadedConversation>,
-}
-
-/// Synchronous helper for tests that want a snapshot of every entity
-/// table at a fixed point in time. Production render uses
-/// `datalib_etl_claude_render::render::parse::parse(..., last_render_hash)` instead;
-/// this one ignores the cursor and loads everything. Attachment bytes
-/// are NOT loaded here — tests that need them load a `BlobBundle`
-/// via `BlobBundle::load_many(...)` directly.
-pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
-    let path = db_path.to_path_buf();
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let db = RawDb::open(&path).await?;
-            let loaded = async {
-                Ok::<_, anyhow::Error>(LoadedRaw {
-                    users: db.load_users().await?,
-                    first_user_uuid: db.first_user_uuid().await?,
-                    conversations: db.load_conversations().await?,
-                })
-            }
-            .await;
-            // Closed, not dropped: the caller opens this store again next,
-            // and a connection still closing is a writer still holding it.
-            db.close().await;
-            loaded
-        })
-    })
 }
 
 /// Deletes every event of `sessions`. An event comes inside its
@@ -965,8 +712,7 @@ pub(super) async fn delete_edges_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::schema_raw::{OrgRow, UserRow};
-    use datalib_etl::bulk::bulk_upsert_in_tx;
+    use crate::ingest::schema_raw::OrgRow;
     use datalib_etl::doltlite_raw::WirePayload;
     use serde_json::json;
 
@@ -981,20 +727,6 @@ mod tests {
             .unwrap()
     }
 
-    fn make_user(id: &str, email: &str, name: &str) -> UserRow {
-        UserRow {
-            id_and_payload: WirePayload {
-                id: id.into(),
-                payload: serde_json::to_string(
-                    &json!({"uuid": id, "email_address": email, "full_name": name}),
-                )
-                .unwrap(),
-            },
-            email: Some(email.into()),
-            full_name: Some(name.into()),
-        }
-    }
-
     fn make_org(id: &str, name: &str) -> OrgRow {
         OrgRow {
             id_and_payload: WirePayload {
@@ -1005,51 +737,15 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn user_and_org_round_trip() {
-        let d = tempfile::tempdir().unwrap();
-        let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        {
-            let mut tx = db.pool().begin().await.unwrap();
-            bulk_upsert_in_tx(&mut tx, &[make_user("u1", "x@y", "X")], &now())
-                .await
-                .unwrap();
-            bulk_upsert_in_tx(&mut tx, &[make_org("org-a", "A Org")], &now())
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-        }
-        assert_eq!(db.first_user_uuid().await.unwrap(), Some("u1".into()));
+    async fn record_sweep(db: &RawDb) {
+        let mut tx = db.pool().begin().await.unwrap();
+        record_sweep_in_tx(&mut tx, "orgs", &now()).await.unwrap();
+        tx.commit().await.unwrap();
     }
 
     /// A cold store has no marker, so `fetch` still makes the live
     /// `/organizations` call — which is what keeps that call working as a
     /// credential preflight on the run where a bad credential is likely.
-    /// A stored payload that would not parse read as no row, so render
-    /// lost the conversation without a word. `1e999` passes SQLite's
-    /// `json()` and overflows serde_json's f64.
-    #[tokio::test]
-    async fn a_conversation_that_does_not_parse_is_an_error() {
-        let d = tempfile::tempdir().unwrap();
-        let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        test_sql!(r#"INSERT INTO conversations (id, payload) VALUES ('c0', '{"uuid": "c0"}')"#)
-            .query()
-            .execute(db.pool())
-            .await
-            .unwrap();
-        let loaded = load_conversations_from(db.pool()).await.unwrap();
-        let ids: Vec<&str> = loaded.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["c0"]);
-        assert_eq!(loaded[0].payload["uuid"], "c0");
-
-        test_sql!(r#"INSERT INTO conversations (id, payload) VALUES ('c1', '{"uuid": "c1", "warp": 1e999}')"#).query()
-        .execute(db.pool())
-        .await
-        .unwrap();
-        let err = load_conversations_from(db.pool()).await.unwrap_err();
-        assert!(format!("{err:#}").contains("conversations c1"), "{err:#}");
-    }
-
     #[tokio::test]
     async fn sweep_age_is_none_before_any_sweep() {
         let d = tempfile::tempdir().unwrap();
@@ -1098,8 +794,8 @@ mod tests {
     async fn record_sweep_is_idempotent() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        db.record_sweep("orgs", &now()).await.unwrap();
-        db.record_sweep("orgs", &now()).await.unwrap();
+        record_sweep(&db).await;
+        record_sweep(&db).await;
         let n: i64 =
             test_sql!("SELECT COUNT(*) FROM sync_scope_state WHERE scope = 'claude:sweep:orgs'")
                 .query_scalar()
@@ -1116,7 +812,7 @@ mod tests {
     async fn sweep_keys_are_namespaced() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        db.record_sweep("orgs", &now()).await.unwrap();
+        record_sweep(&db).await;
         assert!(db.sweep_age("orgs", &now()).await.unwrap().is_some());
         assert!(
             db.sweep_age("something-else", &now())
@@ -1164,7 +860,7 @@ mod tests {
     async fn sweep_age_is_measured_from_the_runs_now() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        db.record_sweep("orgs", &now()).await.unwrap();
+        record_sweep(&db).await;
         let age = db.sweep_age("orgs", &later(7 * 60)).await.unwrap().unwrap();
         assert!(age > super::super::ORGS_TTL, "{age}");
     }

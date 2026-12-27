@@ -467,7 +467,7 @@ def cases() -> list[Case]:
 
 
 def run(*args):
-    subprocess.run(args, check=True, capture_output=True)
+    subprocess.run(args, check=True, stdout=subprocess.PIPE)
 
 
 def make_media(c: Case, path: str):

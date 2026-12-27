@@ -49,6 +49,9 @@ pub enum StoreKind {
     Raw,
     /// A source's render store (`<group>/render_markdown`).
     Render,
+    /// A source's nodes, as its raw rows are sorted into them
+    /// (`etl/organize`).
+    Organized,
     /// A source's time series (`<group>/render_time_series`).
     TimeSeries,
     /// A calendar source's occurrences in a window of time
@@ -69,6 +72,9 @@ pub enum StoreKind {
     /// `system/remote_media.doltlite_db`: what remote media a person
     /// let a document load, and the URLs the retired proxy kept.
     RemoteMedia,
+    /// `system/open_street_map_cache.sqlite`: the OpenStreetMap tiles the
+    /// places map drew. Plain SQLite.
+    OpenStreetMapCache,
     /// `system/runs/runs.sqlite`: every run's step states, log and metrics.
     Runs,
     /// `system/supervisor.sqlite`: requests, steps turned off, and the loop's facts.

@@ -63,8 +63,7 @@ async fn every_embedded_document_has_one_unit_vector_and_a_datalib_node() {
 }
 
 /// The Library says of every node how much of what search holds under it
-/// is embedded: in the fixture, which embeds everything, all of it, and as
-/// many pieces as the documents under the node have.
+/// is embedded: in the fixture, which embeds everything, all of it.
 #[tokio::test]
 async fn each_node_counts_what_is_embedded_under_it() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -74,7 +73,8 @@ async fn each_node_counts_what_is_embedded_under_it() {
     let want: Vec<(String, i64)> = test_sql!(
         "SELECT a.ancestor_uuid, count(*) FROM node_descendants a \
            JOIN search_documents s ON s.document_uuid = a.node_uuid \
-           JOIN search_nodes n ON n.doc_id = s.doc_id GROUP BY a.ancestor_uuid"
+           JOIN (SELECT DISTINCT doc_id, uuid FROM search_nodes WHERE order_key IS NOT NULL) n \
+             ON n.doc_id = s.doc_id GROUP BY a.ancestor_uuid"
     )
     .query_as()
     .fetch_all(&pool)

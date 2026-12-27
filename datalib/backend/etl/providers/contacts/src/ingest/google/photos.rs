@@ -167,7 +167,7 @@ impl Fetcher<Photo> for Photos<'_> {
             }),
             _ => None,
         });
-        let cas = self.db.cas().expect("a download's handle has a blob store");
+        let cas = self.db.cas();
         for (key, blake3) in cas.put_many(got.collect()).await? {
             RawDb::set_google_photo(tx, key, &blake3).await?;
         }

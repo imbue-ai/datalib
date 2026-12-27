@@ -40,7 +40,7 @@ async fn a_pr_that_would_not_fetch_is_a_problem_until_it_does() {
     run(&out, &pb, |o| o)
         .await
         .expect("one PR failing is not the run failing");
-    assert_eq!(stored_prs(&out), [1]);
+    assert_eq!(stored_prs(&out).await, [1]);
     assert_eq!(
         problems(&out).await,
         [row(&format!("pull_requests:{REPO}#2"), "error")]
@@ -61,7 +61,7 @@ async fn a_pr_that_would_not_fetch_is_a_problem_until_it_does() {
         tape_of(&pb, &search_url(scope, &resumed()));
     }
     run(&out, &pb, |o| o).await.unwrap();
-    assert_eq!(stored_prs(&out), [1, 2]);
+    assert_eq!(stored_prs(&out).await, [1, 2]);
     assert_eq!(problems(&out).await, [], "the PR fetched this time");
 }
 
@@ -80,7 +80,7 @@ async fn a_search_that_fails_is_a_problem_until_it_lists() {
     .unwrap();
 
     run(&out, &pb, |o| o).await.unwrap();
-    assert_eq!(stored_prs(&out), [1], "the other scopes listed it");
+    assert_eq!(stored_prs(&out).await, [1], "the other scopes listed it");
     assert_eq!(
         problems(&out).await,
         [row("listing:search mentions:@me", "error")]
@@ -139,7 +139,11 @@ async fn a_stopped_run_keeps_what_it_listed_and_clears_nothing() {
     })
     .await
     .unwrap();
-    assert_eq!(stored_prs(&out), [1], "the stop came before any fetch");
+    assert_eq!(
+        stored_prs(&out).await,
+        [1],
+        "the stop came before any fetch"
+    );
     assert_eq!(
         listed(&out).await.len(),
         2,
@@ -158,7 +162,7 @@ async fn a_stopped_run_keeps_what_it_listed_and_clears_nothing() {
         tape_of(&pb, &search_url(scope, &resumed()));
     }
     run(&out, &pb, |o| o).await.unwrap();
-    assert_eq!(stored_prs(&out), [1, 2]);
+    assert_eq!(stored_prs(&out).await, [1, 2]);
     assert_eq!(problems(&out).await, []);
 }
 
@@ -177,13 +181,13 @@ async fn capped_runs_fetch_everything_in_turn() {
     };
 
     run(&out, &pb, capped).await.unwrap();
-    assert_eq!(stored_prs(&out), [1]);
+    assert_eq!(stored_prs(&out).await, [1]);
     assert_eq!(listed(&out).await.len(), 3);
     run(&out, &pb, capped).await.unwrap();
-    assert_eq!(stored_prs(&out), [1, 2]);
+    assert_eq!(stored_prs(&out).await, [1, 2]);
     assert_eq!(problems(&out).await, []);
     run(&out, &pb, capped).await.unwrap();
-    assert_eq!(stored_prs(&out), [1, 2, 3]);
+    assert_eq!(stored_prs(&out).await, [1, 2, 3]);
     assert_eq!(problems(&out).await, []);
 }
 
@@ -213,7 +217,7 @@ async fn a_pr_that_is_gone_stops_being_retried() {
     )
     .unwrap();
     run(&out, &pb, |o| o).await.unwrap();
-    assert_eq!(stored_prs(&out), [1]);
+    assert_eq!(stored_prs(&out).await, [1]);
     assert_eq!(problems(&out).await, []);
     assert_eq!(
         query(
@@ -283,7 +287,7 @@ async fn a_give_up_keeps_what_it_fetched() {
         .await
         .expect("a give-up keeps what the run fetched");
 
-    assert_eq!(stored_prs(&out), [1, 2]);
+    assert_eq!(stored_prs(&out).await, [1, 2]);
     assert_eq!(
         problems(&out).await,
         [
@@ -298,7 +302,7 @@ async fn a_give_up_keeps_what_it_fetched() {
         tape_of(&pb, &search_url(scope, &resumed()));
     }
     run(&out, &pb, |o| o).await.unwrap();
-    assert_eq!(stored_prs(&out), [1, 2, 3, 4]);
+    assert_eq!(stored_prs(&out).await, [1, 2, 3, 4]);
     assert_eq!(problems(&out).await, []);
 }
 
@@ -368,7 +372,7 @@ async fn a_pr_that_always_fails_does_not_starve_the_cap() {
     for _ in 0..3 {
         run(&out, &pb, capped).await.unwrap();
     }
-    assert_eq!(stored_prs(&out), [2, 3]);
+    assert_eq!(stored_prs(&out).await, [2, 3]);
     assert_eq!(
         problems(&out).await,
         [row(&format!("pull_requests:{REPO}#1"), "error")]

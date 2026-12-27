@@ -158,8 +158,8 @@ const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
 ///   of rows whose values the provider's own fixtures pin; here the
 ///   count says the step read the files, and the rendered plots say
 ///   what it made of them.
-/// - `render_inputs`, `sections` and the agent transcripts'
-///   `records` repeat, row by row, what the documents' `.md` snapshots, the
+/// - `sections` and the agent transcripts' `records`
+///   repeat, row by row, what the documents' `.md` snapshots, the
 ///   `index_text` snapshots and `datalib_nodes` beside them already show.
 ///
 /// Notion's `tree` and `listed_pages` are the first kind, and the one
@@ -204,7 +204,6 @@ const ROW_COUNT_ONLY_TABLES: &[(&str, &str)] = &[
     ("notion-api", "listed_pages"),
     ("claude_code", "records"),
     ("codex", "records"),
-    ("*", "render_inputs"),
     ("*", "sections"),
 ];
 
@@ -742,7 +741,7 @@ fn manual_e2e_live_sync_golden() {
          bytes, so a drifting field is per-fetch bookkeeping leaking into \
          a content payload — declare it in that entity's \
          *_VOLATILE_PATHS and route the upsert through \
-         bulk_upsert_with_tape_split (see datalib/backend/etl/README.md \
+         bulk_upsert_split (see datalib/backend/etl/README.md \
          §\"Volatile fields: split them out\").\n\n{}",
         drifts.join("\n")
     );

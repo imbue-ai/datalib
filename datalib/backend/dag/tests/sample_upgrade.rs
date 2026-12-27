@@ -301,7 +301,7 @@ const PROBLEM_STAMPS: &[&str] = &["first_seen_at_utc", "changed_at_utc", "tz_off
 fn drop_marks_of_embeds(view: &mut Value) {
     for (table, columns) in [
         ("search_nodes", &["embedded"][..]),
-        ("node_counts", &["own_embedded", "embedded"][..]),
+        ("node_counts", &["own_unembedded", "unembedded"][..]),
     ] {
         let rows = view[table].as_array_mut().expect("a table's rows");
         for row in rows.iter_mut() {

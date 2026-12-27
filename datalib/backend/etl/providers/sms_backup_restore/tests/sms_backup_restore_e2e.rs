@@ -6,10 +6,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_organize_replay::Rendered;
 use datalib_etl_sms_backup_restore::ingest::{self, db_path_for, FetchOptions, RawDb};
-use datalib_etl_sms_backup_restore_render::render;
+use datalib_etl_sms_backup_restore_render::organize::Sms;
 use datalib_sql::{test_sql, test_sql_id, Sql};
 
 fn fixture_root() -> PathBuf {
@@ -67,14 +66,14 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         assert_eq!(summary.files, 2, "2 xml files (sms + calls)");
         assert_eq!(summary.sms, 4, "4 plain SMS");
         assert_eq!(summary.mms, 3, "3 MMS");
-        assert_eq!(summary.calls, 3, "3 calls");
+        assert_eq!(summary.calls, 4, "4 calls");
         assert_eq!(summary.attachments, 3, "png + m4a + gif");
         assert_eq!(summary.blobs_stored, 3, "3 distinct blobs in CAS");
         assert_eq!(summary.parse_errors, 0);
 
         // 4 sms + 3 mms all land in one entity table.
         assert_eq!(db.load_payloads("sms_messages").await?.len(), 7);
-        assert_eq!(db.load_payloads("sms_calls").await?.len(), 3);
+        assert_eq!(db.load_payloads("sms_calls").await?.len(), 4);
 
         // CAS edge rows carry a blake3, and the bytes are in cas_objects.
         let edges: i64 = test_sql!("SELECT count(*) FROM sms_attachments WHERE blake3 IS NOT NULL")
@@ -111,58 +110,35 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         );
 
         // ── render ───────────────────────────────────────────────
-        // `render` opens the store itself, so hand the file over first:
+        // Rendering opens the store itself, so hand the file over first:
         // one doltlite file takes one connection at a time.
         db.close().await;
-        let mut docs: Vec<RenderedDocument> = Vec::new();
-        {
-            let mut on_doc = |d: RenderedDocument| {
-                docs.push(d);
-                Ok(())
-            };
-            render::render(
-                &raw_dir,
-                "sms_backup_restore",
-                &Progress::noop(),
-                &mut on_doc,
-                RawRange::cold(),
-                // One conversation's attachments a batch, so the MMS
-                // conversations load apart.
-                1,
-            )
-            .context("render")?;
-        }
+        let made = rendered(&raw_dir).await?;
 
-        // Four conversations: Picard (texts + mms + call merged), Worf
-        // (text + mms), Deanna Troi (call only), Geordi La Forge (one
+        // Five conversations: Picard (texts + mms + call merged), Worf
+        // (text + mms), Deanna Troi (a call to her full number, and one
+        // the phone logged without its country code), Geordi La Forge (one
         // text the account sent): one document each.
-        assert_eq!(docs.len(), 4, "four conversations, got {}", docs.len());
+        assert_eq!(made.pages.len(), 5, "five conversations");
 
-        // A call's row names the other side by number, and a thread only
+        // A call's node names the other side by number, and a thread only
         // the account wrote in names them as its participant, so `with:`
         // that person finds both.
-        let doc_of = |name: &str| {
-            docs.iter()
-                .find(|d| d.rows.iter().any(|r| r.name.as_deref() == Some(name)))
-                .unwrap_or_else(|| panic!("no document for {name}"))
-        };
-        let troi_handles: Vec<Option<&str>> = doc_of("Deanna Troi")
-            .rows
+        let mut troi_handles: Vec<Option<&str>> = made
+            .nodes
             .iter()
-            .filter(|r| r.uuid != doc_of("Deanna Troi").document_uuid)
-            .map(|r| r.author_handle.as_deref())
+            .filter(|n| n.author.as_deref() == Some("Deanna Troi"))
+            .map(|n| n.author_handle.as_deref())
             .collect();
+        troi_handles.sort();
         assert_eq!(
             troi_handles,
-            [Some("tel:+12025550103")],
-            "the call names Troi by number"
+            [Some("tel:+12025550103"), Some("tel_local:2025550103")],
+            "each call names Troi by the number the phone logged"
         );
-        let geordi = doc_of("Geordi La Forge");
+        let geordi = made.node("SMS Conversation", "sms:+12025550104");
+        assert_eq!(geordi.name.as_deref(), Some("Geordi La Forge"));
         let participants: Vec<String> = geordi
-            .rows
-            .iter()
-            .find(|r| r.uuid == geordi.document_uuid)
-            .unwrap()
             .supplied_terms()
             .unwrap()
             .into_iter()
@@ -175,11 +151,7 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
             "the thread only the account wrote in names Geordi by number"
         );
 
-        let all_md: String = docs
-            .iter()
-            .map(|d| d.markdown())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let all_md: String = made.pages.into_values().collect::<Vec<_>>().join("\n");
 
         // Texts + MMS captions render.
         assert!(all_md.contains("Make it so."), "inbound SMS body");
@@ -214,6 +186,10 @@ fn ingests_and_renders_the_tng_export() -> Result<()> {
         assert!(all_md.contains("Outgoing call"), "outgoing call note");
         // Picard's incoming call shows its duration (95s → 1:35).
         assert!(all_md.contains("1:35"), "call duration formatted");
+        assert!(
+            all_md.contains("Outgoing call — [Deanna Troi](datalib:handle/tel_local/2025550103"),
+            "a number with no country code is a chip"
+        );
 
         Ok::<_, anyhow::Error>(())
     })?;
@@ -272,7 +248,7 @@ fn a_deleted_backup_takes_only_what_no_other_file_holds() -> Result<()> {
         };
         fetch(&db).await?;
         assert_eq!(count(&db, "sms_messages").await?, 7);
-        assert_eq!(count(&db, "sms_calls").await?, 3);
+        assert_eq!(count(&db, "sms_calls").await?, 4);
 
         fs::remove_file(input.join("sms-2369040112000.xml"))?;
         let older_gone = fetch(&db).await?;
@@ -286,7 +262,7 @@ fn a_deleted_backup_takes_only_what_no_other_file_holds() -> Result<()> {
 
         fs::remove_file(input.join("calls-2369041512000.xml"))?;
         let calls_gone = fetch(&db).await?;
-        assert_eq!(calls_gone.removed, 3);
+        assert_eq!(calls_gone.removed, 4);
         assert_eq!(count(&db, "sms_calls").await?, 0);
         assert_eq!(count(&db, "sms_messages").await?, 7);
 
@@ -349,7 +325,7 @@ fn a_walk_error_deletes_nothing() -> Result<()> {
             .query_scalar()
             .fetch_one(db.pool())
             .await?;
-        assert_eq!(calls, 3);
+        assert_eq!(calls, 4);
         db.close().await;
         Ok::<_, anyhow::Error>(())
     })
@@ -388,7 +364,7 @@ fn a_link_in_the_export_is_not_read() -> Result<()> {
     rt.block_on(async {
         let db = RawDb::open(&db_path_for(&raw_dir)).await?;
         let s = fetch_dir(&db, &input, &tmp.path().join("fpcache.sqlite")).await?;
-        assert_eq!((s.sms, s.mms, s.calls), (0, 0, 3), "{s:?}");
+        assert_eq!((s.sms, s.mms, s.calls), (0, 0, 4), "{s:?}");
         let messages: i64 = test_sql!("SELECT count(*) FROM sms_messages")
             .query_scalar()
             .fetch_one(db.pool())
@@ -1019,53 +995,24 @@ async fn payloads(db: &RawDb) -> Result<Vec<(String, String)>> {
     )
 }
 
-/// Render the store, from `cursor` when given. The driver is taken to
-/// have found nothing stale through the declared inputs, so what renders
-/// is what the provider's own scan names.
-fn render_from(
-    rt: &tokio::runtime::Runtime,
-    raw_dir: &std::path::Path,
-    cursor: Option<&str>,
-) -> Result<(Vec<RenderedDocument>, Option<String>)> {
-    let nothing_stale = std::collections::HashSet::<String>::new();
-    let range = RawRange {
-        cursor,
-        pin: None,
-        stale: cursor.map(|_| &nothing_stale),
+async fn rendered(raw_dir: &std::path::Path) -> Result<Rendered> {
+    let sms = Sms {
+        source_id: "sms_backup_restore".into(),
+        files_in: "sms/ingest".into(),
     };
-    let mut docs = Vec::new();
-    // Render blocks in place, which takes a multi-threaded runtime.
-    let outcome = rt.block_on(async {
-        render::render(
-            raw_dir,
-            "sms_backup_restore",
-            &Progress::noop(),
-            &mut |d: RenderedDocument| {
-                docs.push(d);
-                Ok(())
-            },
-            range,
-            u64::MAX,
-        )
-    })?;
-    Ok((docs, outcome.new_head))
+    datalib_etl_organize_replay::rendered(&sms, raw_dir).await
 }
 
-/// The messages a document draws unread, by their wrappers.
-fn unread_in(doc: &RenderedDocument) -> Vec<String> {
-    let md = doc.markdown();
-    md.split(r#"<div id="m-"#)
-        .skip(1)
+/// The messages the pages draw unread, by their wrappers.
+async fn unread(raw_dir: &std::path::Path) -> Result<Vec<String>> {
+    let pages = rendered(raw_dir).await?.pages;
+    let messages = pages
+        .values()
+        .flat_map(|md| md.split(r#"<div id="m-"#).skip(1));
+    Ok(messages
         .filter(|s| s.split('>').next().unwrap().contains(" unread"))
         .map(str::to_string)
-        .collect()
-}
-
-fn conversation_of(doc: &RenderedDocument) -> &str {
-    doc.rows
-        .iter()
-        .find_map(|r| r.name.as_deref())
-        .unwrap_or_default()
+        .collect())
 }
 
 /// A message's read flag in its payload would make a read rewrite the
@@ -1108,8 +1055,7 @@ fn a_messages_read_flag_is_a_mark_of_its_own() -> Result<()> {
         anyhow::Ok(())
     })?;
 
-    let (docs, _) = render_from(&rt, &raw_dir, None)?;
-    let unread: Vec<String> = docs.iter().flat_map(unread_in).collect();
+    let unread = rt.block_on(unread(&raw_dir))?;
     assert_eq!(unread.len(), 1, "{unread:?}");
     assert!(unread[0].contains("Make it so."), "{}", unread[0]);
 
@@ -1142,9 +1088,9 @@ fn a_messages_read_flag_is_a_mark_of_its_own() -> Result<()> {
 
 /// A newer backup that says only that Picard's order was read changes
 /// no message. The mark alone still moves the store's version, so the
-/// next render redraws Picard's conversation, now read, and no other.
+/// next render runs, and the order reads as read.
 #[test]
-fn a_read_alone_moves_the_version_and_redraws_its_conversation() -> Result<()> {
+fn a_read_alone_moves_the_version_and_reaches_its_message() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let (input, raw_dir) = (tmp.path().join("in"), tmp.path().join("raw"));
     let cache = tmp.path().join("fp.sqlite");
@@ -1166,8 +1112,8 @@ fn a_read_alone_moves_the_version_and_redraws_its_conversation() -> Result<()> {
     };
     fetch()?;
     let before = version()?;
-    let (_, cursor) = render_from(&rt, &raw_dir, None)?;
-    let cursor = cursor.expect("a rendered commit");
+    let cursor = before.clone().expect("a commit");
+    assert_eq!(rt.block_on(unread(&raw_dir))?.len(), 1);
 
     write_backup(&input, "2369041612000", &backup_xml("1")?)?;
     fetch()?;
@@ -1186,13 +1132,8 @@ fn a_read_alone_moves_the_version_and_redraws_its_conversation() -> Result<()> {
         anyhow::Ok(())
     })?;
 
-    let (docs, _) = render_from(&rt, &raw_dir, Some(&cursor))?;
-    let redrawn: Vec<&str> = docs.iter().map(conversation_of).collect();
-    assert_eq!(redrawn, ["Jean-Luc Picard"]);
-    assert!(
-        unread_in(&docs[0]).is_empty(),
-        "the order now reads as read"
-    );
+    let still = rt.block_on(unread(&raw_dir))?;
+    assert!(still.is_empty(), "{still:?}");
     Ok(())
 }
 

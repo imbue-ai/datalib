@@ -30,7 +30,7 @@ def model_key(cache_vectors: str) -> str:
     return subprocess.run(
         [os.path.abspath(cache_vectors), "model-key"],
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     ).stdout.strip()
 

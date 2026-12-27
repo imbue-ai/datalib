@@ -28,9 +28,9 @@ use crate::search::{AboveNode, SearchRow};
 use crate::sort::{default_order, order_by, Sort, SortBy};
 use datalib_contact_schema::{ContactKind, NormalizedContact, Seen};
 use datalib_core::repo::RepoError;
-use datalib_handle::Handle;
-use datalib_pin::open_reader_on_main;
-use datalib_query::table::SearchTable;
+use datalib_handle::{Handle, HandleKind};
+use datalib_pin::open_plain_readers;
+use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 use datalib_schema::edges::EdgeRow;
 use datalib_schema::problem_nodes::ProblemNodeRow;
@@ -63,7 +63,12 @@ pub struct DoltRepo {
     db_path: PathBuf,
 }
 
-/// The pool of one read-only connection and the grid index file it
+/// How many requests read the index at once. A page asks for a dozen things
+/// together, and while one slow grouping held the only connection the rest
+/// waited for it; more than this only fight over the same cores and disk.
+const READS_AT_ONCE: u32 = 4;
+
+/// The pool of read-only connections and the grid index file they
 /// opened, by inode. A file rebuilt — a reset, an index in a new shape —
 /// is a new file under the old name, and a connection reads the old one
 /// until it is noticed.
@@ -72,8 +77,8 @@ struct Reader {
     grid: u64,
 }
 
-/// One request's read of the index: a transaction on the read-only
-/// connection, so every query in it sees the same commit. Dropping it
+/// One request's read of the index: a transaction on a read-only
+/// connection of its own, so every query in it sees the same commit. Dropping it
 /// ends the transaction.
 struct At {
     tx: sqlx::Transaction<'static, sqlx::Sqlite>,
@@ -103,6 +108,7 @@ async fn rows_in(at: &mut At, uuids: &[String]) -> Result<Vec<SearchRow>, RepoEr
         .iter()
         .map(|r| search_row_from(r).map(|row| (row.uuid.clone(), row)))
         .collect::<Result<_, _>>()?;
+    name_in_previews(at, by_uuid.values_mut()).await?;
     add_contact_handles(at, by_uuid.values_mut()).await?;
     add_subject_people(at, by_uuid.values_mut()).await?;
     add_what_problems_have(at, &mut by_uuid).await?;
@@ -325,6 +331,60 @@ fn json_array(values: &[String]) -> Result<String, RepoError> {
         .map_err(|e| RepoError::Internal(format!("encode a set of values: {e}")))
 }
 
+/// Each row's preview with the people its record names by handle alone
+/// (`Handle::in_text`) called what their cards call them.
+async fn name_in_previews<'r>(
+    at: &mut At,
+    rows: impl Iterator<Item = &'r mut SearchRow>,
+) -> Result<(), RepoError> {
+    let rows: Vec<&mut SearchRow> = rows
+        .filter(|r| r.snippet.contains(datalib_handle::IN_TEXT))
+        .collect();
+    let mut asked: Vec<(String, String)> = Vec::new();
+    for row in &rows {
+        datalib_handle::name_in_text(&row.snippet, |h| {
+            asked.push((h.as_str().to_string(), row.source_id.clone()));
+            String::new()
+        });
+    }
+    if asked.is_empty() {
+        return Ok(());
+    }
+    asked.sort();
+    asked.dedup();
+    let asked = serde_json::to_string(&asked)
+        .map_err(|e| RepoError::Internal(format!("encode the handles in previews: {e}")))?;
+    let named: Vec<(String, String, String)> = sql!(
+        "unified_grid_and_search_index.list_names_on_cards",
+        "SELECT handle, source_id, name FROM ( \
+           SELECT j.value ->> 0 AS handle, j.value ->> 1 AS source_id, \
+                  (SELECT r.name FROM contact_record_handles h \
+                     INDEXED BY contact_record_handles_by_handle \
+                     JOIN contact_records r ON r.record_id = h.record_id \
+                    WHERE h.handle = j.value ->> 0 AND r.name IS NOT NULL \
+                    ORDER BY r.source_id != j.value ->> 1, r.record_id LIMIT 1) AS name \
+             FROM json_each(?) j) \
+         WHERE name IS NOT NULL"
+    )
+    .query_as()
+    .bind(asked)
+    .fetch_all(&mut *at.tx)
+    .await
+    .map_err(|e| RepoError::Internal(format!("read the names on cards: {e}")))?;
+    let named: std::collections::HashMap<(&str, &str), &str> = named
+        .iter()
+        .map(|(handle, source, name)| ((handle.as_str(), source.as_str()), name.as_str()))
+        .collect();
+    for row in rows {
+        let source = row.source_id.as_str();
+        row.snippet = datalib_handle::name_in_text(&row.snippet, |h| {
+            let name = named.get(&(h.as_str(), source));
+            name.map_or(h.value(), |name| name).to_string()
+        });
+    }
+    Ok(())
+}
+
 /// A conversation's own row, where the conversation is named by its
 /// people, gets them ([`named_after`]).
 async fn add_subject_people<'r>(
@@ -485,8 +545,9 @@ const SEARCH_ROW_COLUMNS: &[DatalibNodeColumn] = {
 };
 
 fn search_row_select() -> String {
-    let names: Vec<&str> = SEARCH_ROW_COLUMNS.iter().map(|c| c.as_str()).collect();
-    names.join(", ")
+    let read = |c: &DatalibNodeColumn| format!("{} AS {}", c.value_sql(), c.as_str());
+    let columns: Vec<String> = SEARCH_ROW_COLUMNS.iter().map(read).collect();
+    columns.join(", ")
 }
 
 /// Whether the index a search walks holds `column`, so that an answer made
@@ -687,7 +748,8 @@ impl DoltRepo {
         self.begin(conn).await
     }
 
-    /// The reader's one connection; `None` while there is no index file.
+    /// A connection for one read, once one of [`READS_AT_ONCE`] is free;
+    /// `None` while there is no index file.
     async fn acquire(&self) -> Result<Option<sqlx::pool::PoolConnection<sqlx::Sqlite>>, RepoError> {
         let internal = |what: &str, e: sqlx::Error| RepoError::Internal(format!("{what}: {e}"));
         use std::os::unix::fs::MetadataExt;
@@ -699,9 +761,11 @@ impl DoltRepo {
             stale.pool.close().await;
         }
         if slot.is_none() {
-            let pool = open_reader_on_main(&self.db_path)
+            let pool = open_plain_readers(&self.db_path, READS_AT_ONCE)
                 .await
-                .map_err(|e| internal("open the grid index read-only", e))?;
+                .map_err(|e| {
+                    RepoError::Internal(format!("open the grid index read-only: {e:#}"))
+                })?;
             *slot = Some(Reader { pool, grid });
         }
         let reader = slot.as_ref().expect("opened above");
@@ -1984,6 +2048,23 @@ impl IndexRepo for DoltRepo {
             .filter_map(|h| h.last_digits().map(str::to_string))
             .collect();
         let same_digits = at.person_records(SAME_DIGITS_SQL, &ends).await?;
+        let mut same_digits = crate::people::for_each_number(&numbers, same_digits);
+        let local: Vec<Handle> = numbers
+            .into_iter()
+            .filter(|h| h.kind() == HandleKind::TelLocal)
+            .collect();
+        let ends: Vec<String> = local
+            .iter()
+            .filter_map(|h| h.last_digits().map(str::to_string))
+            .collect();
+        let may_be: Vec<String> = at
+            .full_numbers(&ends)
+            .await?
+            .iter()
+            .map(|h| h.as_str().to_string())
+            .collect();
+        let of_full = at.person_records(PEOPLE_SQL, &may_be).await?;
+        same_digits.extend(crate::people::for_each_local_number(&local, of_full));
         let pages = at.person_records(CONTACT_PAGES_SQL, pages).await?;
         let cards = || [&holding, &same_digits, &pages].into_iter().flatten();
         let ends: std::collections::BTreeSet<String> = cards()
@@ -2014,7 +2095,7 @@ impl IndexRepo for DoltRepo {
             holding,
             shown,
             accounts,
-            same_digits: crate::people::for_each_number(&numbers, same_digits),
+            same_digits,
             pages,
             full_numbers,
             authored,
@@ -2075,6 +2156,25 @@ impl IndexRepo for DoltRepo {
         Ok(out)
     }
 
+    async fn indexed_names(
+        &self,
+        sources: &std::collections::BTreeSet<&str>,
+    ) -> Result<std::collections::HashMap<String, datalib_search_index::Names>, RepoError> {
+        let mut out = std::collections::HashMap::new();
+        let Some(mut at) = self.pinned().await? else {
+            return Ok(out);
+        };
+        for source in sources {
+            let names = datalib_search_index::names_of(&mut *at.tx, source)
+                .await
+                .map_err(|e| RepoError::Internal(format!("{e:#}")))?;
+            if !names.is_empty() {
+                out.insert(source.to_string(), names);
+            }
+        }
+        Ok(out)
+    }
+
     async fn document_stores(
         &self,
         document_uuids: &[String],
@@ -2121,5 +2221,47 @@ impl IndexRepo for DoltRepo {
             );
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use datalib_sql::test_sql;
+
+    /// One slow search must not hold up the rest of the page: reads are
+    /// answered side by side, each of the index as it was when it began.
+    #[tokio::test]
+    async fn reads_run_side_by_side_each_of_its_own_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Arc::new(dir.path().to_path_buf());
+        let writer =
+            datalib_etl_render::grid_index::open_index(&datalib_core::layout::grid_index_db(&root))
+                .await
+                .unwrap();
+        let repo = DoltRepo::open(root).await.unwrap();
+
+        let mut held = Vec::new();
+        for n in 0..READS_AT_ONCE {
+            let read = tokio::time::timeout(std::time::Duration::from_secs(20), repo.pinned())
+                .await
+                .unwrap_or_else(|_| panic!("read {n} waited for the ones before it"))
+                .unwrap()
+                .expect("the index is made");
+            held.push(read);
+            test_sql!("UPDATE store_generation SET generation = generation + 1")
+                .query()
+                .execute(&writer)
+                .await
+                .unwrap();
+        }
+
+        let mut seen = BTreeSet::new();
+        for at in &mut held {
+            let now = datalib_pin::generation(&mut *at.tx).await.unwrap();
+            assert_eq!(now.as_ref(), Some(&at.commit), "a read's state moved");
+            seen.insert(at.commit.clone());
+        }
+        assert_eq!(seen.len(), held.len(), "each began after another write");
     }
 }

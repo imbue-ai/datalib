@@ -70,7 +70,7 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
     if env.function == Function::RenderMarkdown
         && readable
         && !emitter.reported_needs_rerun()
-        && another_version_rendered(env, &tree, crate::source::params_from_env()?).await?
+        && another_build_made(env, &tree, crate::source::params_from_env()?).await?
     {
         tracing::info!(
             step = %env.step,
@@ -377,12 +377,12 @@ fn prepare_embedding_map(
 struct Derived {
     path: PathBuf,
     want: datalib_store_meta::Shape,
-    /// The shape this build records at each rung of the store's ladder,
-    /// for a store that keeps one.
-    at_rung: Option<fn(u32) -> datalib_store_meta::Shape>,
-    /// A store that climbs from below this rung is run once more.
-    rerun_below: u32,
+    tables_at: TablesAt,
 }
+
+/// What a store at a rung of its ladder records as its tables, where the
+/// rungs above lead to this build's; `None` where they do not.
+type TablesAt = fn(u32) -> Option<String>;
 
 fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived> {
     use datalib_etl::doltlite_raw::StoreKind;
@@ -394,15 +394,8 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
             time_series::shape(kind),
         )
     };
-    if env.function == Function::RenderMarkdown {
-        return Some(Derived {
-            path: indexed_markdown::path_for(tree),
-            want: indexed_markdown::shape(),
-            at_rung: Some(indexed_markdown::shape_at),
-            rerun_below: indexed_markdown::RERUN_BELOW,
-        });
-    }
     let (path, want) = match env.function {
+        Function::RenderMarkdown => (indexed_markdown::path_for(tree), indexed_markdown::shape()),
         Function::UnifiedGridAndSearchIndex => (
             datalib_core::layout::grid_index_db(data_root),
             grid_index::shape(),
@@ -413,17 +406,18 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
             datalib_etl::layout::render_occurrences_db(data_root, &env.group),
             datalib_etl_calendar_render::occurrences::store::shape(),
         ),
-        Function::RenderMarkdown
-        | Function::Ingest
-        | Function::Embed
-        | Function::EmbedImages
-        | Function::EmbeddingMap => return None,
+        Function::Ingest | Function::Embed | Function::EmbedImages | Function::EmbeddingMap => {
+            return None
+        }
+    };
+    let tables_at: TablesAt = match env.function {
+        Function::RenderMarkdown => indexed_markdown::tables_at,
+        _ => |_| None,
     };
     Some(Derived {
         path,
         want,
-        at_rung: None,
-        rerun_below: 0,
+        tables_at,
     })
 }
 
@@ -472,13 +466,9 @@ async fn reopen(env: &StepEnv, tree: &Path, store: &Path) -> Result<()> {
     }
 }
 
-/// Whether another version of this render made what the store holds
-/// ([`crate::render::another_version_rendered`]).
-async fn another_version_rendered(
-    env: &StepEnv,
-    tree: &Path,
-    params: serde_json::Value,
-) -> Result<bool> {
+/// Whether another build made what the store holds
+/// ([`crate::organize::another_build_made`]).
+async fn another_build_made(env: &StepEnv, tree: &Path, params: serde_json::Value) -> Result<bool> {
     let (source_type, params) = if env.is_diff_group() {
         let (_, params) = crate::render_diff::split_params(params)?;
         (env.diff_source_type()?, params)
@@ -486,7 +476,7 @@ async fn another_version_rendered(
         (env.source_type()?, params)
     };
     let tree = tree.to_path_buf();
-    // Only what the processors declare is read, never the raw store.
+    // Only what the source declares is read, never the raw store.
     let planned = crate::dispatch::plan(
         source_type,
         crate::planned_source::Phase::Render,
@@ -494,10 +484,10 @@ async fn another_version_rendered(
         tree.clone(),
         params,
     )?;
-    let crate::planned_source::Processors::Render(processors) = planned.processors else {
+    let Some(declared) = planned.processors.declared_params() else {
         return Ok(false);
     };
-    tokio::task::spawn_blocking(move || crate::render::another_version_rendered(&tree, &processors))
+    tokio::task::spawn_blocking(move || crate::organize::another_build_made(&tree, &declared))
         .await
         .context("reading the render store's versions panicked")?
 }
@@ -825,9 +815,8 @@ enum Standing {
     /// Its tables are this build's and its indexes are not: its owner's
     /// open makes them, which costs creating them rather than a rebuild.
     IndexesOnly,
-    /// It records the shape this build writes at a lower rung of the
-    /// store's own ladder or of the shared one: its owner's open climbs the
-    /// rest, in place.
+    /// It is on a lower rung of its own ladder or of the shared one: its
+    /// owner's open climbs the rest, in place.
     Climbs,
     /// Its tables are another shape, or it records none: its step
     /// rebuilds it.
@@ -837,30 +826,28 @@ enum Standing {
 fn standing(
     have: Option<&datalib_store_meta::Shape>,
     want: &datalib_store_meta::Shape,
-    at_rung: Option<fn(u32) -> datalib_store_meta::Shape>,
+    tables_at: TablesAt,
 ) -> Standing {
     match have {
         Some(have) if have == want => Standing::Current,
         Some(have) if have.differs_only_in_indexes(want) => Standing::IndexesOnly,
-        Some(have) if climbs_to(have, want, at_rung) => Standing::Climbs,
+        Some(have) if climbs_to(have, want, tables_at) => Standing::Climbs,
         _ => Standing::Other,
     }
 }
 
-/// Whether the rungs above `have` lead to `want`: the open climbs both
-/// ladders from any store whose tables are what they start from.
 fn climbs_to(
     have: &datalib_store_meta::Shape,
     want: &datalib_store_meta::Shape,
-    at_rung: Option<fn(u32) -> datalib_store_meta::Shape>,
+    tables_at: TablesAt,
 ) -> bool {
     let (from, to) = (have.versions, want.versions);
-    let tables = if from.schema == to.schema {
+    let climbs_from = if from.schema == to.schema {
         Some(want.tables.clone())
     } else {
-        at_rung.map(|at| at(from.schema).tables)
+        tables_at(from.schema)
     };
-    from.schema <= to.schema && from.shared <= to.shared && tables.as_ref() == Some(&have.tables)
+    from.shared <= to.shared && climbs_from.as_ref() == Some(&have.tables)
 }
 
 /// How `store` stands against `want`, reporting `needs_rerun` when only
@@ -874,8 +861,7 @@ async fn bring_to_shape(env: &StepEnv, emitter: &Emitter, derived: &Derived) -> 
     }
     let meta = meta_of(store).await?;
     let have = meta.map(|m| m.shape());
-    let climbs_from = have.as_ref().map(|have| have.versions.schema);
-    let standing = standing(have.as_ref(), &derived.want, derived.at_rung);
+    let standing = standing(have.as_ref(), &derived.want, derived.tables_at);
     match standing {
         Standing::Other => {
             tracing::info!(step = %env.step, "prepare: the store is in another shape; it needs a rerun");
@@ -889,10 +875,6 @@ async fn bring_to_shape(env: &StepEnv, emitter: &Emitter, derived: &Derived) -> 
                 .progress()
                 .set_message("updating the store for this build; nothing is rendered again");
             tracing::info!(step = %env.step, "prepare: bringing the store up to date in place");
-            if climbs_from.is_some_and(|rung| rung < derived.rerun_below) {
-                tracing::info!(step = %env.step, "prepare: the store lacks what its step's next run writes; it needs a rerun");
-                emitter.needs_rerun();
-            }
         }
         Standing::Current | Standing::Absent => {
             tracing::debug!(step = %env.step, "prepare: the store is in this build's shape")
@@ -1406,9 +1388,13 @@ mod tests {
     }
 
     fn env_of(step: &str, function: Function) -> StepEnv {
+        env_of_type("email", step, function)
+    }
+
+    fn env_of_type(source_type: &str, step: &str, function: Function) -> StepEnv {
         let args = crate::source::RunArgs {
             function: function.as_str().into(),
-            group_type: Some("email".into()),
+            group_type: Some(source_type.into()),
             source_type: None,
         };
         StepEnv::new(step.into(), &args, Vec::new()).unwrap()
@@ -1703,49 +1689,39 @@ mod tests {
     /// what the new render says would wait for the source's next record.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn documents_another_render_version_made_report_needs_rerun() {
-        use datalib_etl_render::grid_index::RenderedDocument;
+        use datalib_schema::render_cursor::RenderCursorRow;
         let root = tempfile::tempdir().unwrap();
-        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
+        let env = env_of_type("notion", "notes/render_markdown", Function::RenderMarkdown);
         let tree = root.path().join(&env.step);
-        let this_build = datalib_etl_email_render::render::RENDER_VERSION;
-        for (version, owed) in [(this_build, false), (this_build - 1, true)] {
+        let planned = crate::dispatch::plan(
+            "notion",
+            crate::planned_source::Phase::Render,
+            "notes",
+            tree.clone(),
+            serde_json::json!({}),
+        );
+        let crate::planned_source::Processors::Render(source) = planned.unwrap().processors else {
+            panic!("a render step has a source");
+        };
+        let this_build = crate::organize::declared_params(&*source);
+        let mut before = this_build.clone();
+        before["_organize_version"] = serde_json::json!(source.version() - 1);
+        for (params, owed) in [(this_build, false), (before, true)] {
             let tree = tree.clone();
+            let cursor = RenderCursorRow {
+                source_id: "notes".into(),
+                raw_commit: "c1".into(),
+                params: params.to_string(),
+                rendered_at_utc: "2369-04-15T00:00:00Z".into(),
+                tz_offset: None,
+            };
             tokio::task::spawn_blocking(move || {
                 let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
                     &tree,
-                    datalib_schema::providers::Provider::Test,
+                    datalib_schema::providers::Provider::Notion,
                 )
                 .unwrap();
-                let row = datalib_schema::datalib_nodes::DatalibNode::builder()
-                    .uuid("d1")
-                    .provider(datalib_schema::providers::Provider::Test)
-                    .kind(datalib_schema::kinds::Kind::new("Test"))
-                    .source_label("Test")
-                    .words("Engage.")
-                    .document_uuid(Some("d1".to_string()))
-                    .is_document(true)
-                    .item_count(Some(1))
-                    .build()
-                    .unwrap();
-                store
-                    .put_document(&RenderedDocument {
-                        heading: None,
-                        text_hash_blake3: None,
-                        document_uuid: "d1".into(),
-                        source_id: "mail".into(),
-                        render_unit_key: None,
-                        render_version: version,
-                        rows: vec![row],
-                        sections: Vec::new(),
-                        front: Default::default(),
-                        edges: Vec::new(),
-                        contact: None,
-                        filings: Vec::new(),
-                        photos: Vec::new(),
-                        images: Vec::new(),
-                        problems: Vec::new(),
-                    })
-                    .unwrap();
+                store.write_cursor(&cursor).unwrap();
                 store.commit("test").unwrap();
                 store.close();
             })
@@ -1753,7 +1729,7 @@ mod tests {
             .unwrap();
             let emitter = Emitter::new(env.step.clone());
             run(&env, root.path(), &emitter).await.unwrap();
-            assert_eq!(emitter.reported_needs_rerun(), owed, "version {version}");
+            assert_eq!(emitter.reported_needs_rerun(), owed, "{params}");
         }
     }
 
@@ -1781,7 +1757,7 @@ mod tests {
         .unwrap();
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
-        test_sql!("DROP INDEX node_renders_by_render_unit")
+        test_sql!("DROP INDEX sections_by_node")
             .query()
             .execute(&pool)
             .await
@@ -1809,7 +1785,7 @@ mod tests {
         let pool = plain_pool(&db).await;
         let made: i64 = test_sql!(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index' \
-             AND name = 'node_renders_by_render_unit'"
+             AND name = 'sections_by_node'"
         )
         .query_scalar()
         .fetch_one(&pool)
@@ -1817,69 +1793,6 @@ mod tests {
         .unwrap();
         pool.close().await;
         assert_eq!(made, 1);
-    }
-
-    /// A render store below its ladder's top climbs in prepare, which
-    /// fills what it lacks from what the store holds, rather than
-    /// rendering every document of the source again. It asks for one
-    /// run all the same, which files the download's problems: a source
-    /// with nothing new to download would get no other.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_render_store_below_its_ladders_top_climbs_and_asks_for_a_run() {
-        use datalib_etl_render::indexed_markdown;
-        let root = tempfile::tempdir().unwrap();
-        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
-        let tree = root.path().join(&env.step);
-        tokio::task::spawn_blocking({
-            let tree = tree.clone();
-            move || {
-                indexed_markdown::IndexedMarkdownStore::open(
-                    &tree,
-                    datalib_schema::providers::Provider::Test,
-                )
-                .unwrap()
-                .close()
-            }
-        })
-        .await
-        .unwrap();
-        let db = indexed_markdown::path_for(&tree);
-        let pool = plain_pool(&db).await;
-        let below = indexed_markdown::shape_at(0);
-        for (key, value) in [
-            ("schema_hash", below.tables.clone()),
-            ("schema_version", "0".to_string()),
-        ] {
-            test_sql!("UPDATE _datalib_meta SET value = ? WHERE key = ?")
-                .query()
-                .bind(value)
-                .bind(key)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        test_sql!("SELECT dolt_commit('-Am', 'a build below the top')")
-            .query()
-            .execute(&pool)
-            .await
-            .unwrap();
-        pool.close().await;
-        let meta = datalib_store_meta::guard::read_at(&db).await.unwrap();
-        assert_eq!(
-            meta.map(|m| m.shape()),
-            Some(below),
-            "set up as that build left it"
-        );
-
-        let emitter = Emitter::new(env.step.clone());
-        run(&env, root.path(), &emitter).await.unwrap();
-        assert!(emitter.reported_needs_rerun());
-        let meta = datalib_store_meta::guard::read_at(&db).await.unwrap();
-        assert_eq!(meta.map(|m| m.shape()), Some(indexed_markdown::shape()));
-
-        let again = Emitter::new(env.step.clone());
-        run(&env, root.path(), &again).await.unwrap();
-        assert!(!again.reported_needs_rerun(), "once it has climbed");
     }
 
     /// The document viewer reads a document at the commit the index read.
@@ -1981,31 +1894,35 @@ mod tests {
             f(&mut s);
             s
         };
-        assert_eq!(standing(Some(&want), &want, None), Standing::Current);
+        assert_eq!(standing(Some(&want), &want, |_| None), Standing::Current);
         assert_eq!(
-            standing(Some(&with(&|s| s.indexes = None)), &want, None),
+            standing(Some(&with(&|s| s.indexes = None)), &want, |_| None),
             Standing::IndexesOnly
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.tables = "older".into())), &want, None),
+            standing(Some(&with(&|s| s.tables = "older".into())), &want, |_| None),
             Standing::Other
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.versions.shared = 0)), &want, None),
+            standing(Some(&with(&|s| s.versions.shared = 0)), &want, |_| None),
             Standing::Climbs
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.versions.shared = 9)), &want, None),
+            standing(Some(&with(&|s| s.versions.shared = 9)), &want, |_| None),
             Standing::Other
         );
-        assert_eq!(standing(None, &want, None), Standing::Other);
+        assert_eq!(
+            standing(Some(&with(&|s| s.versions.schema = 12)), &want, |_| None),
+            Standing::Other,
+            "a render store of a build that kept a ladder"
+        );
+        assert_eq!(standing(None, &want, |_| None), Standing::Other);
     }
 
-    /// A store at a lower rung of its ladder climbs in place when it
-    /// records exactly what this build wrote at that rung; otherwise its
-    /// step rebuilds it.
+    /// A store one rung down climbs in place only when it holds the very
+    /// tables that rung starts from; any other is rendered again.
     #[test]
-    fn a_store_on_a_lower_rung_of_this_builds_ladder_climbs() {
+    fn a_store_on_a_lower_rung_of_its_own_ladder_climbs() {
         fn at(rung: u32) -> datalib_store_meta::Shape {
             datalib_store_meta::Shape {
                 tables: format!("t{rung}"),
@@ -2016,40 +1933,24 @@ mod tests {
                 },
             }
         }
+        let tables_at: TablesAt = |rung| (rung <= 2).then(|| format!("t{rung}"));
         let want = at(2);
-        assert_eq!(standing(Some(&at(1)), &want, Some(at)), Standing::Climbs);
-        assert_eq!(standing(Some(&at(0)), &want, Some(at)), Standing::Climbs);
-        let other = datalib_store_meta::Shape {
-            tables: "older".into(),
-            ..at(1)
-        };
-        assert_eq!(standing(Some(&other), &want, Some(at)), Standing::Other);
-        assert_eq!(standing(Some(&at(1)), &want, None), Standing::Other);
-    }
-
-    /// What 0.62.0 and 0.63.0 recorded, copied from a library each wrote:
-    /// a build that changes only what a rung brings over must not have
-    /// every source of those libraries rendered again.
-    #[test]
-    fn a_render_store_of_the_last_releases_climbs() {
-        let released = datalib_store_meta::Shape {
-            tables: "f1324eab59272557d3f768592379becb1e56b2f1fa8be398c54308914ac8a816".into(),
-            indexes: Some(
-                "315496f88a4ca6f37e85d79404ddcf95c7975553b4394730c1d2210d8cfaadcb".into(),
+        for (have, wanted) in [
+            (at(0), Standing::Climbs),
+            (at(1), Standing::Climbs),
+            (at(2), Standing::Current),
+            (at(3), Standing::Other),
+            (
+                datalib_store_meta::Shape {
+                    tables: "older".into(),
+                    ..at(1)
+                },
+                Standing::Other,
             ),
-            versions: Versions {
-                schema: 3,
-                shared: 6,
-            },
-        };
-        assert_eq!(
-            standing(
-                Some(&released),
-                &datalib_etl_render::indexed_markdown::shape(),
-                Some(datalib_etl_render::indexed_markdown::shape_at)
-            ),
-            Standing::Climbs
-        );
+        ] {
+            assert_eq!(standing(Some(&have), &want, tables_at), wanted, "{have:?}");
+        }
+        assert_eq!(standing(Some(&at(1)), &want, |_| None), Standing::Other);
     }
 
     /// The same for the grid index, whose store sits at its own fixed path.

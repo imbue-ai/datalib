@@ -119,7 +119,7 @@ Its config entry, with a producer upstream of it:
 [[steps]]
 id = "report/build"
 command = "/path/to/minimal_step"
-network = "any"
+network = "none"
 inputs = ["a/make"]
 reads = "pinned"
 params = { greeting = "hello" }
@@ -149,7 +149,8 @@ verbs = ["reset"]
   `needs_file`), and
   each has a method of its own; `problem` and `covered` print the
   problem lines (`problems`); `outcome` prints the last line.
-- **`Outcome`**: the outputs with their versions and rows, the failure
+- **`Outcome`**: the outputs with their versions and rows, the files
+  read beside the inputs (`read_files`), the failure
   kind (`FailureKind`) beside a non-zero exit, and the verbs' answers:
   `needs_rerun` for `--prepare`, `store_bytes` for `--collect` and
   `--compact`, `warnings` for `--check`. `CANCELLED_EXIT_CODE` is the

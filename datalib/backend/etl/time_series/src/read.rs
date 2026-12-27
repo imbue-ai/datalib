@@ -183,15 +183,16 @@ pub fn answer(chunks: &[TimeSeriesChunkRow], from: i64, to: i64, budget: i64) ->
     })
 }
 
-/// [`answer`] for `ts_key` in the store `pool` reads.
+/// [`answer`] for `time_series_id` in the store `pool` reads.
 pub async fn points(
     pool: &SqlitePool,
-    ts_key: i64,
+    time_series_id: &str,
     from: i64,
     to: i64,
     budget: i64,
 ) -> Result<Answer> {
-    let chunks = store::chunks(pool, ts_key, from, to).await?;
+    let conn = &mut *pool.acquire().await?;
+    let chunks = store::chunks(conn, time_series_id, from, to).await?;
     answer(&chunks, from, to, budget)
 }
 
@@ -217,10 +218,10 @@ mod tests {
     #[test]
     fn buckets_are_the_same_however_the_points_were_chunked() {
         let p = Points::floats((0..1_000).map(|i| (i, ((i * 37) % 101) as f64)));
-        let whole = answer(&cut(1, &p, 5_000), 0, 999, 10).unwrap();
+        let whole = answer(&cut("s", &p, 5_000), 0, 999, 10).unwrap();
         for size in [1, 7, 100, 250] {
             assert_eq!(
-                answer(&cut(1, &p, size), 0, 999, 10).unwrap(),
+                answer(&cut("s", &p, size), 0, 999, 10).unwrap(),
                 whole,
                 "{size}"
             );
@@ -236,7 +237,7 @@ mod tests {
     #[test]
     fn a_range_within_the_budget_comes_back_whole_and_trimmed_to_the_range() {
         let p = Points::integers((0..100).map(|i| (i, i * 2)));
-        let Answer::Raw { points } = answer(&cut(1, &p, 30), 10, 19, 50).unwrap() else {
+        let Answer::Raw { points } = answer(&cut("s", &p, 30), 10, 19, 50).unwrap() else {
             panic!("ten points under a budget of fifty come back whole")
         };
         assert_eq!(points.len(), 10);
@@ -253,11 +254,11 @@ mod tests {
     #[test]
     fn text_comes_back_as_text_and_its_buckets_only_count() {
         let p = Points::texts((0..20).map(|i| (i, format!("s{}", i % 2))));
-        let Answer::Raw { points } = answer(&cut(1, &p, 8), 0, 1, 10).unwrap() else {
+        let Answer::Raw { points } = answer(&cut("s", &p, 8), 0, 1, 10).unwrap() else {
             panic!()
         };
         assert_eq!(points[1].text.as_deref(), Some("s1"));
-        let Answer::Buckets { buckets, .. } = answer(&cut(1, &p, 8), 0, 19, 2).unwrap() else {
+        let Answer::Buckets { buckets, .. } = answer(&cut("s", &p, 8), 0, 19, 2).unwrap() else {
             panic!()
         };
         assert_eq!(

@@ -58,9 +58,9 @@ default too.
 - **Comments, and the revision list, are read only when the file is fetched again.** They are not checked on their own: a new comment or reply reaches the copy at the next sync after the file's `version` moves. Cause: Datalib's implementation. Nothing changes it.
 - **A new `exports` format reaches only versions captured after it is set.** A wider choice of files (another kind, more `file_ids`, `owned_only` turned off) is fetched at the next sync, and a new `revision_exports` format is fetched for every stored revision; but an export is made only when a version is captured, and only of the current version. Cause: Datalib's implementation. `revision_exports` is the way to export the versions already stored.
 - **A file deleted, trashed or unshared in Drive stays in the copy, and keeps its rendered document.** Nothing in the store says that a file has left Drive. A comment or revision Google later drops also stays; a deleted comment is kept and marked `deleted`. Cause: Datalib's implementation, on purpose: it is a backup. `when_deleted_upstream` is not offered.
-- **Only Google Docs and Sheets are rendered and searchable.** Decks are kept in the raw store only, counted in one note on the source. A Sheet shows what each cell displays: not its formulas, formatting, notes, charts or images. Cause: Datalib's implementation.
+- **A Sheet shows less than Google does.** It shows what each cell displays: not its formulas, formatting, notes, charts or images. Cause: Datalib's implementation.
 - **In a rendered Doc some things are left out.** Headers, footers, page and section breaks, and a table of contents are dropped on purpose; fonts, sizes, colours and underline are lost; an equation shows as `(equation)` because the Docs API says where it is and not what it says. Cause: Datalib's implementation for the layout, the Docs API for equations.
-- **A comment's author is known by display name only, except the account's own.** Drive gives no address for a comment's author; the account's own comments get its address when the file names the account as an owner, last editor or sharer. Cause: the Drive API.
+- **A comment's author is known by display name only, except the account's own.** Drive gives no address for a comment's author; the account's own comments get its address, once some file names the account as its owner, last editor or sharer. Cause: the Drive API.
 - **A comment thread on text that was since rewritten or deleted is shown at the end of the Doc**, under "Comments not tied to the text", not where it was made. Drive's anchor can be resolved only by the Docs editor, so the thread is placed by the text it quoted (measured: 2,311 of 2,966 threads placed). Cause: the Drive API.
 - **A Doc the account may only view has no suggestions in it.** The Docs API refuses suggestions to a viewer, so the Doc is read without them. Cause: the Docs API.
 - **A file the account may only comment on has no revision list,** since Drive lists none to it. Cause: the Drive API.
@@ -292,7 +292,7 @@ One row per version of a file a sync stored. Rows are only ever added: a file's 
 
 One row per part of a capture, pointing at its bytes in `blobs.sqlite`.
 A part is also its key in `blobs.sqlite`, `…/ref/capture_parts/<part>`,
-which a page links an image by whether or not it is held. Each part
+which a page links an image by where its bytes were stored. Each part
 names its file, so no two files share a key. Two captures of one file
 do: a sync points the key at the newer capture's bytes, but the pass an
 upgrade makes over every key may point it at either.

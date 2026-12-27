@@ -114,7 +114,7 @@ impl<C: Column> RowValue<C> {
     /// The value, as one SQL expression over a row of the table.
     pub fn sql(self) -> &'static str {
         match self {
-            RowValue::Column(c) => c.as_str(),
+            RowValue::Column(c) => c.value_sql(),
             RowValue::OfKind(k) => k.value_sql,
         }
     }

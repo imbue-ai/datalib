@@ -2,21 +2,28 @@
 
 One document per row of `meetings`, keyed by the meeting's id, drawn by
 chat-common as a chat (`Layout::Chat`; `../../chat-common/README.md`).
-It reads that row, the meeting's `transcripts` row when there is one,
-and the `account` row, and is rendered again when any of the three
-changes (a changed account renders every meeting, since every document
-names it).
+Granola's MCP server names neither the account nor who else spoke, so
+both are worked out ("Who is who").
 
-The render reads the meetings a page at a time: one query for the
-page's meetings and one for their transcripts, both by a bound list of
-ids (`store.rs`). On a later run it reads only the meetings whose row or
-transcript changed since the last (`dolt_diff_meetings`,
-`dolt_diff_transcripts`).
+## Incrementality
+
+[`organize.rs`](src/organize.rs) is three functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `parts` | row of `meetings` | the invitation, the summary and the notes |
+| `turns` | row of `transcripts` | each turn |
+| `meeting` | row of `meetings` | the document's own node |
+
+A new transcript makes its turns, and the document's own node for what
+they add up to. A changed account builds every meeting's parts and node
+again, since each says who the account is.
 
 ## The document
 
 The chat is titled with the meeting's title and links to the note in
-Granola. Its items, in order:
+Granola. Its items, in order (a turn is after the notes whatever its clock says):
 
 1. **The invitation**, when the meeting has an organizer, attendees, an
    end or a recorded length: written by the organizer, addressed to

@@ -31,9 +31,9 @@ Three sources do:
 ```
 
 - **`render_time_series`** (`datalib/backend/datalib_step/src/time_series.rs`)
-  reads the source's raw store, builds every time series in memory and
-  hands them to `datalib_etl_time_series::apply`, which writes only what
-  differs. A file whose time series could not be read (a FIT file that
+  brings the store to what the source's raw store now holds. What it
+  makes again goes to `datalib_etl_time_series::apply`, which writes only
+  what differs (§"What a new reading costs"). A file whose time series could not be read (a FIT file that
   will not parse, or one the blob store no longer holds) costs only its
   own time series: it is a warning row in the store's `problems`
   (`datalib_etl_time_series::unreadable_problems`), which
@@ -48,15 +48,16 @@ Three sources do:
 
 ## A source's store
 
-Two tables (`datalib/backend/time_series_schema/src/`), and a
-`problems` table (§"The path").
+Two tables (`datalib/backend/time_series_schema/src/`), a `problems`
+table (§"The path"), and `organize_raw_cursor`: the raw store's commit
+the store was last brought to (§"What a new reading costs").
 
 **`time_series`**, one row per time series:
 
 | Column | Meaning |
 | --- | --- |
-| `source_id`, `ts_key` | The primary key. `ts_key` is local to the source's store and keys its chunks |
-| `time_series_id` | Stable across renders: minted by the provider from the source id and `name` (`docs/dev/entity_ids.md`) |
+| `time_series_id` | The primary key, stable across renders: minted by the provider from the source id and `name` (`docs/dev/entity_ids.md`) |
+| `source_id` | The source's id |
 | `about_uuid` | The node the time series belongs to (an activity, a device), or null for one about the source as a whole |
 | `about_name` | What a list calls that node, such as `Morning run · 2369-04-14` |
 | `name` | The provider's key for what is measured, such as `resting_hr`; unique within the source and `about_uuid` |
@@ -71,15 +72,47 @@ time series:
 
 | Column | Meaning |
 | --- | --- |
-| `ts_key`, `first_t` | The primary key, so one time series' chunks sit together, in time order |
+| `time_series_id`, `first_t` | The primary key, so one time series' chunks sit together, in time order |
 | `last_t`, `n` | The last `t` in the chunk and how many points it holds |
 | `min`, `max`, `sum` | Over the values as numbers; null for text. A bucketed read uses them in place of decoding a chunk that lies inside one bucket |
 | `encoding` | Which layout `points` is in; a reader refuses one it does not know |
 | `points` | The encoded points (§"The chunk encoding") |
 
-A time series is cut into chunks by position from its first point. An
-append therefore changes only the last chunk, and a rewrite of the
-series writes only the chunks whose bytes changed.
+A time series is cut into **months**, runs of thirty days counted from
+1970, and each month into chunks by position from its first point. So the
+chunks of a month depend on the points of that month and no others: an
+append changes only the last chunk, a point added late changes chunks of
+its own month, and one month can be made again without reading the rest.
+
+## What a new reading costs
+
+**A sensor source (AirVisual, YoLink)** makes again only the months a
+changed reading is in (`Sensors::follow`,
+`datalib/backend/etl/timeseries_render/src/sensors.rs`):
+
+1. It asks the raw store which rows changed between the commit in
+   `organize_raw_cursor` and the newest one.
+2. A changed reading makes its month stale, for its device. A changed
+   device, or a change to its clock, makes every month of that device
+   stale, since it can move every reading in time.
+3. It reads the readings of the stale months, by the raw table's index on
+   device and month (`yolink_readings_by_month`,
+   `airvisual_samples_by_month`), and replaces those months' chunks.
+
+An AirVisual sample is stored under the time its own clock said, so a
+sample can be in the raw store's month before or after the one it was
+taken in. The step reads far enough to either side to cover the most that
+clock was ever off by.
+
+Where there is no commit to go on from (a first run, a new version of the
+render, a raw store whose shape changed), it makes every month, one device
+at a time. The cursor is the one a rendered page's store keeps, and moves
+only when something was written
+([`etl/organize/README.md`](/datalib/backend/etl/organize/README.md)).
+
+**Garmin** reads its whole raw store on every run. An account has a few
+values a day and an activity's points come in one file, so there is little
+to save.
 
 ## The chunk encoding
 

@@ -5,7 +5,7 @@
 
 pub mod ids;
 pub mod kinds;
-pub mod meeting;
+mod meeting;
+pub mod organize;
 pub mod processor;
-pub mod render;
-pub mod store;
+mod render;

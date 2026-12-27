@@ -3,7 +3,25 @@
 One document per space: a named space, a group chat, a direct message.
 Its messages are in time order, one transcript, as Google Chat shows a
 space; a reply in a thread says so and points at the thread's first
-message. A message that changes renders its whole space again.
+message.
+
+## Incrementality
+
+[`organize.rs`](src/organize.rs) is five functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `person` | `user` in `members`, row of `users`, row of `account` | a row of `organize_people`: whose card is theirs |
+| `message` | row of `messages` | the message and its reactions |
+| `space` | `space` in `messages` | the document's own node |
+| `people` | one | the place every card is in |
+| `card` | `handle` in `organize_people` | a person's card |
+
+A message says who sent it by handle, so a new name is one card and the
+names of the spaces that have none. The exception is a message that
+mentions the person: Google writes a mention inside markdown, where a
+name cannot be filled in later, so that message is built again.
 
 ## Where it sits
 
@@ -14,7 +32,7 @@ message. A message that changes renders its whole space again.
 
 A space with no name is named after its members, or where it lists none
 (a direct message with a deleted account refuses to), after whoever
-wrote in it, leaving out the account itself: a direct message is named
+wrote or is mentioned in it, leaving out the account itself: a direct message is named
 after the other person. The account is known by the address it signed
 in with; with none stored, or with nobody else to name, everyone is
 named. A named space is a document of the kind `Google Chat Space`; a
@@ -73,14 +91,15 @@ A message with no `formattedText` shows its `text` as typed.
 
 ## Authors, times
 
-An author is their membership's name and address in this space, else
-in another space the store holds; else the name Google gave the sender,
-which for a deleted account is `Deleted User`, with no address. The
-handle is `email:<address>`; a person with no address (a guest, an app,
-a deleted account) is known by their account's id, the number in
-`users/<number>`, as `google:id/<number>`.
+A person is the name and address their memberships give, the first in
+key order that gives one; else the name Google gave the sender, which for
+a deleted account is `Deleted User`, with no address. The handle is
+`email:<address>`; a person with no address (a guest, an app, a deleted
+account) is known by their account's id, the number in `users/<number>`,
+as `google:id/<number>`.
 
-Every person has a card, a `Contact` under the source's one `People`:
+Every person has a card, a `Contact` under the source's one `People`,
+kept by the handle on their messages:
 
 - each member, with the names and the address their memberships give
   and their account's id, so the two handles are one person;
@@ -88,31 +107,13 @@ Every person has a card, a `Contact` under the source's one `People`:
   their messages: a deleted account, which no membership lists, and an
   app, whose membership gives no name.
 
-A card is keyed by the handle on the person's messages: the address
-where there is one, else the account's id. `People` and the cards are
-one render unit, `people`, which reads `members`, `users` and `account`
-whole (`contact_common::emit_directory`).
-
-The card keyed by the address in the `account` row, the name latchkey
-gives the account the download signs in as, is marked as the account.
-When no membership gives that
-address (the account's only space refuses its members), it gets a card
-of its own. With no `account` row, or one latchkey names by something
+The card of the address in the `account` row, the name latchkey gives the
+account the download signs in as, is marked as the account, and is there
+though no membership gives that address (the account's only space refuses
+its members). With no `account` row, or one latchkey names by something
 other than an address (a pasted credential stored under a name of its
-own), no card is marked. A message names no account, so a change of
-account renders `people` again and no space.
+own), no card is marked. Someone only mentioned, whom neither table
+names, has none and is shown as `users/<number>`.
 
 A message's time is its `createTime`, which Google writes in UTC
 naming no clock (`Z`).
-
-## Incrementality
-
-The forward scan is the spaces with a message, a membership, a space
-row or a file edge that changed. Everything else reaches a space
-through what it declared reading: its space row, its members, each
-sender's user row, the account for a space with no name, the membership found in another space (every
-membership, for a sender found in none, who may join one later), and
-its files' edges.
-
-Spaces are read 20 at a time, fewer than the shared page: a busy space
-is a great many messages.

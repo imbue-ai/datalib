@@ -16,6 +16,8 @@ import { isDesktopApp } from "@/desktop";
 import { compactionView, missingData, upgradeView } from "@/pass";
 import { useUpgradeRows } from "@/upgradeRows";
 import { heldErrors, holdErrors } from "@/toasts";
+import { hasIndex } from "@/indexApplet";
+import { LOG_CARD, showCard, showDataSources } from "@/surface";
 
 // The app window has no browser chrome, so it draws the two buttons a
 // tab would have; the browser keeps its own.
@@ -65,6 +67,8 @@ watch(
 const refresh = newestAnswer(
   () => fetchConfig().catch(() => null),
   (next) => {
+    // Before the cards mount, so the first of them already knows.
+    if (next?.app_ready) hasIndex.value = next.has_index;
     config.value = next;
     checked.value = true;
   },
@@ -170,13 +174,14 @@ onUnmounted(() => stop?.());
           />
           <SyncProgressChrome />
         </div>
-        <div class="datalib-toolbar-search"><CommandBox /></div>
+        <!-- Up before the config is read, so nothing typed early is lost. -->
+        <div v-if="hasIndex" class="datalib-toolbar-search"><CommandBox /></div>
       </template>
     </nav>
     <div
       v-if="updating"
-      class="datalib-upgrade-strip"
-      :class="{ 'datalib-upgrade-strip--errors': heldErrors.length > 0 }"
+      class="datalib-strip"
+      :class="{ 'datalib-strip--errors': heldErrors.length > 0 }"
       role="status"
       data-testid="upgrade-strip"
     >
@@ -186,7 +191,7 @@ onUnmounted(() => stop?.());
         <button
           v-if="heldErrors.length > 0"
           type="button"
-          class="datalib-upgrade-strip-toggle"
+          class="datalib-strip-button datalib-upgrade-strip-toggle"
           :aria-expanded="heldShown"
           data-testid="upgrade-strip-errors"
           @click="heldShown = !heldShown"
@@ -197,6 +202,21 @@ onUnmounted(() => stop?.());
       <ul v-if="heldShown && heldErrors.length > 0" class="datalib-upgrade-strip-list">
         <li v-for="m in heldErrors" :key="m">{{ m }}</li>
       </ul>
+    </div>
+
+    <div
+      v-if="!gate && !hasIndex"
+      class="datalib-strip datalib-strip--info"
+      role="status"
+      data-testid="no-index-strip"
+    >
+      <p>
+        This library has no search index (<code>config.toml</code> runs no
+        <code>unified_grid_and_search_index</code> applet), so only its syncs show here:
+        <button type="button" class="datalib-strip-button" @click="showDataSources">Sources</button
+        >,
+        <button type="button" class="datalib-strip-button" @click="showCard(LOG_CARD)">Log</button>.
+      </p>
     </div>
 
     <!-- The cards go edge to edge; the gates keep the shell's
@@ -241,7 +261,7 @@ onUnmounted(() => stop?.());
   min-height: 100vh;
   box-sizing: border-box;
 }
-.datalib-upgrade-strip {
+.datalib-strip {
   flex: 0 0 auto;
   margin: 0;
   padding: 3px 14px;
@@ -250,16 +270,23 @@ onUnmounted(() => stop?.());
   color: var(--datalib-warn-fg);
   font-size: var(--datalib-font-size-small);
 }
-.datalib-upgrade-strip p {
+.datalib-strip p {
   margin: 0;
 }
-.datalib-upgrade-strip--errors {
+.datalib-strip--info {
+  border-bottom-color: var(--datalib-border);
+  background: var(--datalib-sidebar);
+  color: var(--datalib-muted);
+}
+.datalib-strip--errors {
   border-bottom-color: var(--datalib-error-border);
   background: var(--datalib-error-bg);
   color: var(--datalib-error-fg);
 }
 .datalib-upgrade-strip-toggle {
   margin-left: 6px;
+}
+.datalib-strip-button {
   padding: 0;
   border: 0;
   background: none;

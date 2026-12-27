@@ -1,5 +1,5 @@
 //! A download cut off at any request, then run again, ends with the
-//! store an uninterrupted run leaves (`datalib_etl_web::interrupt`).
+//! store an uninterrupted run leaves (`datalib_etl_test_support::interrupt`).
 //! The tape is two meters reporting every six hours over three weeks,
 //! and then, for the run from an earlier store, ten more days plus one
 //! reading that arrived late, inside the overlap the next run re-asks.
@@ -11,8 +11,10 @@ use async_trait::async_trait;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
+use datalib_etl_test_support::interrupt::{
+    dump_tables, every_cut_resumes, read_back, run_whole, Rig,
+};
 use datalib_etl_web::http::HttpResponse;
-use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
 use datalib_etl_web::playback;
 use datalib_etl_web::retry::{self, RetryGuard};
 use datalib_etl_web::synthesize::write_fixture;
@@ -114,14 +116,8 @@ struct Yolink {
 impl Rig for Yolink {
     type Store = RawDb;
 
-    async fn seed(&self, dir: &Path) -> Result<()> {
-        if let Some(earlier) = &self.earlier {
-            for entry in std::fs::read_dir(earlier)? {
-                let entry = entry?;
-                std::fs::copy(entry.path(), dir.join(entry.file_name()))?;
-            }
-        }
-        Ok(())
+    fn earlier(&self) -> Option<&Path> {
+        self.earlier.as_deref()
     }
 
     async fn open(&self, dir: &Path) -> Result<RawDb> {
@@ -155,24 +151,9 @@ impl Rig for Yolink {
         playback::scope(&self.playback, download).await.map(|_| ())
     }
 
-    async fn seal(&self, db: RawDb) -> Result<()> {
-        datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await?;
-        db.close().await;
-        Ok(())
+    async fn contents(&self, db: &RawDb) -> Result<String> {
+        dump_tables(db.pool(), TABLES).await
     }
-
-    async fn contents(&self, dir: &Path) -> Result<String> {
-        let reader = RawDb::open_reader(&db_path_for(dir), None)
-            .await?
-            .expect("a sealed store has a commit to read");
-        let out = dump_tables(reader.pool(), TABLES).await;
-        reader.close().await;
-        out
-    }
-}
-
-fn every(n: u64) -> Vec<u64> {
-    (1..=n).collect()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -190,12 +171,7 @@ async fn a_first_download_cut_off_at_any_request_resumes_to_the_same_store() {
         now_ms: day(20),
         earlier: None,
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
 }
 
 /// A store an earlier run filled, and ten more days upstream since,
@@ -219,10 +195,7 @@ async fn a_later_download_cut_off_at_any_request_resumes_to_the_same_store() {
         earlier: None,
     };
     let earlier = d.path().join("earlier");
-    std::fs::create_dir_all(&earlier).unwrap();
-    let db = first.open(&earlier).await.unwrap();
-    first.download(&db, StopFlag::new()).await.unwrap();
-    first.seal(db).await.unwrap();
+    run_whole(&first, &earlier).await.unwrap();
 
     let after = d.path().join("playback-after");
     let late = day(20) - 2 * 60_000;
@@ -237,14 +210,9 @@ async fn a_later_download_cut_off_at_any_request_resumes_to_the_same_store() {
         now_ms: day(30),
         earlier: Some(earlier),
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
     let whole = d.path().join("cuts-Kill").join("whole");
-    let got = rig.contents(&whole).await.unwrap();
+    let got = read_back(&rig, &whole).await.unwrap();
     assert!(
         got.contains(&format!("\"ts_ms\":{late}")),
         "the late reading, inside the overlap, landed:\n{got}"

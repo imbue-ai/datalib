@@ -1,6 +1,6 @@
 //! Two-pass resume / skip-check round-trip.
 
-use std::fs;
+use datalib_etl_test_support::write_json;
 use std::time::Duration;
 
 use datalib_etl::store_handle::RawStoreHandle;
@@ -10,11 +10,6 @@ use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 use serde_json::{json, Value};
 use tempfile::tempdir;
-
-fn write_json(path: &std::path::Path, v: &Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec_pretty(v).unwrap()).unwrap();
-}
 
 fn iso_for_epoch(epoch: f64) -> String {
     let micros = (epoch * 1_000_000.0).round() as i64;

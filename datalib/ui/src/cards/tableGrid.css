@@ -310,6 +310,11 @@
      selected. One background, so a highlight is the only tint. */
   --slick-cell-odd-background-color: var(--slick-cell-even-background-color, #fff);
 }
+/* A header's menu ends its pinning commands with a rule, even where
+   nothing follows them. */
+.slick-header-menu .slick-menu-item-divider:last-child {
+  display: none;
+}
 /* An unchecked box is an empty square, not the same check drawn faint:
    at a glance faint and full are one mark. */
 .grid-pane :is(.slick-cell-checkboxsel, .slick-column-name, .slick-headerrow-column.checkbox-header)

@@ -24,7 +24,7 @@ no artifacts: it reads what steps already wrote.
 [[applets]]
 id = "slack_work"
 command = "datalib-applet slack"
-network = "any"
+network = "none"
 [applets.params]
 tree = "slack/render_markdown"
 ```
@@ -49,7 +49,10 @@ a step, but none of latchkey's `LATCHKEY_*` variables.
 `network` is what the applet may reach over the network, as for a step
 ([`config_model.md`](config_model.md#what-a-step-may-reach-network)): left
 out it is `"any"`. With `"none"` the gateway starts the applet so that it
-can open no socket but a unix one, which is all the gateway needs. Each
+can open no socket but a unix one, which is all the gateway needs. On a
+mac, whatever its `network`, it also writes only its library, the
+temp and cache folders and its socket's folder
+([`config_model.md`](config_model.md#what-a-step-may-write-on-a-mac)). Each
 attempt the sandbox refuses is an error line in the server's log naming
 the applet, the program and what it tried, as far as the platform reports
 it ([`config_model.md`](config_model.md#what-a-step-may-reach-network)).

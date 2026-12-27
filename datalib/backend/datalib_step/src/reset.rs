@@ -31,7 +31,8 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
             let store = datalib_etl_render::indexed_markdown::path_for(&tree);
             reset_store(&store).await?;
             crate::render::report_holdings(&emitter.progress(), Default::default());
-            // The documents are files beside the store, one directory each.
+            // A build before the documents moved into the store left a
+            // directory for each.
             for entry in std::fs::read_dir(&tree).into_iter().flatten() {
                 let entry = entry?;
                 if entry.file_type()?.is_dir() {

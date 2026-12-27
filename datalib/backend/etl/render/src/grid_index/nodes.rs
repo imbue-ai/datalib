@@ -9,7 +9,6 @@
 
 use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::diff_status::DiffStatus;
 use datalib_schema::providers::Provider;
 
 /// How the index derives a node's row. It is part of the grid index's
@@ -20,7 +19,7 @@ pub(super) const NODES_SHAPE: &str = "9";
 
 /// The row a node is shown as. A node has no author and no text of its
 /// own, so those stay empty; its name is its title.
-pub(super) fn node_row(
+pub(crate) fn node_row(
     node: &DataNodeRow,
     provider: Provider,
     source_label: String,
@@ -40,28 +39,19 @@ pub(super) fn node_row(
     })
 }
 
-/// `row` as `store` files it. A renderer knows nothing above its source,
+/// `row` as the grid index files it. A renderer knows nothing above its source,
 /// so a row at its source's top has no parent, and one with no place above
 /// it in its source none; the grid index puts both under the source's data
 /// node, a place, so a walk down from that node reaches every row of the
 /// source.
-pub(super) fn under_its_source(row: DatalibNode, store: super::Store) -> DatalibNode {
-    let (super::Store::Index, Some(source)) = (store, &row.source_id) else {
+pub(super) fn under_its_source(row: DatalibNode) -> DatalibNode {
+    let Some(source) = &row.source_id else {
         return row;
     };
     let data = || Some(datalib_uri::library::source_data_uuid(source));
     DatalibNode {
         parent_uuid: row.parent_uuid.clone().or_else(data),
         place_uuid: row.place_uuid.clone().or_else(data),
-        ..row
-    }
-}
-
-/// `row` as a diff group's container shows it: with how what lies under
-/// it differs.
-pub(super) fn differing(row: DatalibNode, status: Option<DiffStatus>) -> DatalibNode {
-    DatalibNode {
-        diff_status: status.map(|s| s.as_str().to_string()),
         ..row
     }
 }

@@ -1,0 +1,540 @@
+//! What a Slack message shows besides its `text` and `files`: its layout
+//! `blocks` (a bot's sections, headers and context lines) and its
+//! `attachments` (a forwarded message, a link preview, an integration's
+//! card). TRANSLATE.md §"Blocks and attachments" has the rules.
+
+use datalib_etl_render::blocks::{self, joined, labelled, strong, text, Block, Inline};
+use datalib_etl_render::html::safe_url;
+use datalib_handle::Handle;
+use datalib_html_entities::decode;
+use serde_json::Value;
+
+use crate::emoji::{self, emojize};
+use crate::mrkdwn::read;
+use crate::raw::{said as str_of, Names};
+
+/// A link preview's description longer than this is left out: Slack cuts
+/// it short too, and the page it describes is a click away.
+const PREVIEW_TEXT_MAX: usize = 300;
+
+/// What a message says: its text, unless its blocks replace it, then the
+/// blocks, then the attachments. With it, a line for each part nothing
+/// draws, such as `call block`.
+pub fn says(raw: &Value, message: &str, names: Names<'_>) -> (Vec<Block>, Vec<String>) {
+    let mut not_shown = Vec::new();
+    let layout = list(raw, "blocks");
+    // Rich text is left out: it repeats `text`.
+    let drawn = draw_blocks(layout, names, &mut not_shown);
+    let has_rich_text = layout.iter().any(|b| block_type(b) == Some("rich_text"));
+    // Slack shows the blocks and keeps `text` for the notification. Where
+    // a block cannot be drawn, `text` is the only account of it left.
+    let replaces_text = !drawn.is_empty() && !has_rich_text && not_shown.is_empty();
+    let mut out = match replaces_text {
+        true => Vec::new(),
+        false => read(message, names),
+    };
+    out.extend(drawn);
+    for a in list(raw, "attachments") {
+        out.extend(draw_attachment(a, names, &mut not_shown));
+    }
+    (out, not_shown)
+}
+
+fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+
+fn block_type(b: &Value) -> Option<&str> {
+    b.get("type").and_then(Value::as_str)
+}
+
+fn draw_blocks(layout: &[Value], names: Names<'_>, not_shown: &mut Vec<String>) -> Vec<Block> {
+    let mut out = Vec::new();
+    for b in layout {
+        match draw_block(b, names) {
+            Ok(drawn) => out.extend(drawn),
+            Err(kind) => not_shown.push(format!("{kind} block")),
+        }
+    }
+    out
+}
+
+/// Nothing for a block that says nothing to draw; `Err` with its type
+/// for one that says something this cannot draw.
+fn draw_block(b: &Value, names: Names<'_>) -> Result<Vec<Block>, String> {
+    let Some(kind) = block_type(b) else {
+        return Err("untyped".to_string());
+    };
+    let texts = |key| list(b, key).iter().map(|t| text_object(t, names));
+    let own_text = || b.get("text").map(|t| text_object(t, names));
+    Ok(match kind {
+        "rich_text" | "divider" | "actions" => Vec::new(),
+        "header" => para(Inline::Strong(one_line(own_text().unwrap_or_default()))),
+        "section" => {
+            let mut out = own_text().unwrap_or_default();
+            let items: Vec<Vec<Block>> = texts("fields").filter(|f| !f.is_empty()).collect();
+            out.extend(bulleted(items));
+            out
+        }
+        "context" => {
+            let texts = texts("elements").filter(|t| !t.is_empty()).map(one_line);
+            match joined(texts, text(" · ")) {
+                line if line.is_empty() => Vec::new(),
+                line => vec![Block::Para(line)],
+            }
+        }
+        "image" => {
+            let label = str_of(b, "title")
+                .or_else(|| b.get("title").and_then(|t| str_of(t, "text")))
+                .or_else(|| str_of(b, "alt_text"))
+                .unwrap_or("image");
+            let url = str_of(b, "image_url");
+            vec![Block::Para(vec![text("Image: "), linked(label, url)])]
+        }
+        "video" => {
+            let title = b.get("title").and_then(|t| str_of(t, "text"));
+            let url = str_of(b, "title_url").or_else(|| str_of(b, "video_url"));
+            let by = str_of(b, "provider_name").map(|p| text(format!(" ({})", decode(p))));
+            let mut line = vec![text("Video: "), linked(title.unwrap_or("video"), url)];
+            line.extend(by);
+            vec![Block::Para(line)]
+        }
+        other => return Err(other.to_string()),
+    })
+}
+
+fn para(run: Inline) -> Vec<Block> {
+    match &run {
+        Inline::Strong(inside) if inside.is_empty() => Vec::new(),
+        _ => vec![Block::Para(vec![run])],
+    }
+}
+
+fn bulleted(items: Vec<Vec<Block>>) -> Option<Block> {
+    (!items.is_empty()).then_some(Block::List { start: None, items })
+}
+
+/// A block's text object: `mrkdwn` read as a message's text is,
+/// `plain_text` as typed.
+fn text_object(t: &Value, names: Names<'_>) -> Vec<Block> {
+    match str_of(t, "text") {
+        None => Vec::new(),
+        Some(text) if t.get("type").and_then(Value::as_str) == Some("plain_text") => {
+            vec![Block::Para(plain(text, Some(names)))]
+        }
+        Some(text) => read(text, names),
+    }
+}
+
+/// Plain text Slack wrote, entities and all.
+fn plain(text: &str, names: Option<Names<'_>>) -> Vec<Inline> {
+    let lines = decode(text);
+    joined(
+        lines.lines().map(|line| emoji::shown(line, names)),
+        Inline::Break,
+    )
+}
+
+/// What `blocks` say where only one line fits.
+fn one_line(blocks: Vec<Block>) -> Vec<Inline> {
+    let lines = blocks.into_iter().map(|b| match b {
+        Block::Para(line) => line,
+        other => vec![text(blocks::words(&[other]).text)],
+    });
+    joined(lines, Inline::Break)
+}
+
+/// `label`, linked to `url` where that is an address a link may carry.
+fn linked(label: &str, url: Option<&str>) -> Inline {
+    let label = text(emojize(&decode(label)));
+    match url.and_then(safe_url) {
+        Some(url) => blocks::link(url, vec![label]),
+        None => label,
+    }
+}
+
+/// One attachment: its pretext, then the rest quoted, as Slack sets an
+/// attachment off with a bar. Nothing once it is noted in `not_shown`.
+fn draw_attachment(a: &Value, names: Names<'_>, not_shown: &mut Vec<String>) -> Vec<Block> {
+    let flag = |key| a.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let forwarded = flag("is_share") || flag("is_msg_unfurl");
+    let has = |key| a.get(key).is_some_and(|v| !v.is_null());
+    let preview = !forwarded
+        && !flag("is_app_unfurl")
+        && str_of(a, "from_url").is_some()
+        && !has("fields")
+        && !has("blocks");
+    let original = str_of(a, "from_url")
+        .or_else(|| str_of(a, "original_url"))
+        .and_then(safe_url);
+
+    let mut head: Vec<Vec<Inline>> = Vec::new();
+    head.extend(str_of(a, "service_name").map(|s| plain(s, None)));
+    head.extend(author(a, names));
+    let title = str_of(a, "title").map(|t| one_line(read(t, names)));
+    let title_url = str_of(a, "title_link").and_then(safe_url);
+    head.extend(
+        match (title, title_url, original) {
+            (Some(t), Some(url), _) => Some(Inline::Strong(vec![blocks::link(url, t)])),
+            (Some(t), None, _) => Some(Inline::Strong(t)),
+            (None, _, Some(url)) if forwarded => {
+                Some(blocks::link(url, vec![text("original message")]))
+            }
+            (None, _, url) => url.map(blocks::url),
+        }
+        .map(|run| vec![run]),
+    );
+
+    let mut parts: Vec<Block> = Vec::new();
+    if !head.is_empty() {
+        parts.push(Block::Para(joined(head, text(" · "))));
+    }
+    let said = str_of(a, "text").filter(|t| !preview || t.chars().count() <= PREVIEW_TEXT_MAX);
+    parts.extend(said.map(|t| read(t, names)).unwrap_or_default());
+    let fields = list(a, "fields").iter().map(|f| field(f, names));
+    parts.extend(bulleted(fields.filter(|f| !f.is_empty()).collect()));
+    parts.extend(draw_blocks(list(a, "blocks"), names, not_shown));
+    let files = list(a, "files")
+        .iter()
+        .filter_map(|f| str_of(f, "title").or_else(|| str_of(f, "name")))
+        .map(|name| vec![text("File: "), blocks::name(name)]);
+    let files = joined(files, Inline::Break);
+    if !files.is_empty() {
+        parts.push(Block::Para(files));
+    }
+
+    if parts.is_empty() {
+        parts.extend(
+            str_of(a, "fallback")
+                .map(|f| read(f, names))
+                .unwrap_or_default(),
+        );
+    }
+    if parts.is_empty() {
+        not_shown.push("attachment with nothing to show".to_string());
+        return Vec::new();
+    }
+    let pretext = str_of(a, "pretext").map(|p| read(p, names));
+    let mut out = pretext.unwrap_or_default();
+    out.push(Block::Quote(parts));
+    out
+}
+
+/// Who wrote what an attachment carries: a person the viewer can resolve
+/// when Slack names their user id, else the name Slack showed.
+fn author(a: &Value, names: Names<'_>) -> Option<Vec<Inline>> {
+    let name = str_of(a, "author_name").or_else(|| str_of(a, "author_subname"));
+    let user = str_of(a, "author_id").filter(|id| id.starts_with(['U', 'W']));
+    // A message forwarded from another workspace names its author there.
+    let team = str_of(a, "channel_team").unwrap_or(names.team_id);
+    match user.and_then(|u| Handle::slack(team, u).map(|h| (u, h))) {
+        Some((user, handle)) => {
+            let shown = name
+                .map(|n| decode(n).into_owned())
+                .or_else(|| names.user(user))
+                .unwrap_or_else(|| user.to_string());
+            Some(vec![blocks::chip(&emojize(&shown), &handle)])
+        }
+        None => name.map(|n| plain(n, None)),
+    }
+}
+
+/// A card's field, `title: value`.
+fn field(f: &Value, names: Names<'_>) -> Vec<Block> {
+    let value = str_of(f, "value")
+        .map(|v| read(v, names))
+        .unwrap_or_default();
+    match str_of(f, "title").map(decode) {
+        Some(title) if value.is_empty() => vec![Block::Para(vec![strong(title)])],
+        Some(title) => labelled(&format!("{title}:"), value),
+        None => value,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::LazyLock;
+
+    use datalib_etl_organize::Known;
+    use serde_json::json;
+
+    use super::*;
+    use crate::raw::USERS;
+
+    static KNOWN: LazyLock<Known> = LazyLock::new(|| {
+        let user = |id: &str, name: &str| {
+            let said = json!({ "real_name": name }).to_string();
+            USERS.row(id).set("payload", said)
+        };
+        Known::holding([user("U_DATA", "Lt. Cmdr. Data"), user("U_WORF", "Worf")])
+    });
+
+    fn labels() -> Names<'static> {
+        Names {
+            known: &KNOWN,
+            team_id: "T01",
+            files_in: "slack/ingest",
+            spelled: true,
+        }
+    }
+
+    /// What a message that also says `message` draws, and what of it is
+    /// not shown.
+    fn drawn(raw: &Value, message: &str) -> (String, Vec<String>) {
+        let (says, not_shown) = says(raw, message, labels());
+        (blocks::draw(&says).trim_end().to_string(), not_shown)
+    }
+
+    fn data_chip() -> &'static str {
+        "[@Lt. Cmdr. Data](slack://user?team=T01&id=U_DATA \"@Lt. Cmdr. Data (slack:T01/U_DATA)\")"
+    }
+
+    /// A forward once left its message blank: the quote names who wrote
+    /// it, as a person, says what they wrote and links the original.
+    #[test]
+    fn a_forward_quotes_its_author_text_and_original() {
+        let (drawn, not_shown) = drawn(
+            &json!({"attachments": [{
+                "is_share": true,
+                "author_id": "U_WORF",
+                "author_name": "Worf",
+                "author_subname": "worf",
+                "channel_team": "T01",
+                "text": "I recommend *raising shields*, <@U_DATA>.\n\nNow.",
+                "from_url": "https://enterprise-d.slack.example/archives/C_BRIDGE/p1",
+                "files": [{"name": "shields.png", "title": "Shield grid"}],
+            }]}),
+            "",
+        );
+        assert_eq!(
+            drawn,
+            format!(
+                "> [Worf](slack://user?team=T01&id=U_WORF \"Worf (slack:T01/U_WORF)\") · \
+                 [original message](https://enterprise-d.slack.example/archives/C_BRIDGE/p1)\n\
+                 >\n\
+                 > I recommend **raising shields**, {}.\n\
+                 >\n\
+                 > Now.\n\
+                 >\n\
+                 > File: Shield grid",
+                data_chip()
+            )
+        );
+        assert!(not_shown.is_empty());
+    }
+
+    /// A link preview is the service and its linked title, and its
+    /// description only while it is short; its image is not fetched.
+    #[test]
+    fn a_link_preview_is_its_service_and_linked_title() {
+        let preview = |text: &str| {
+            drawn(
+                &json!({"attachments": [{
+                    "from_url": "https://memory-alpha.example/wiki/Romulan",
+                    "service_name": "Memory Alpha",
+                    "title": "Romulan Star Empire",
+                    "title_link": "https://memory-alpha.example/wiki/Romulan",
+                    "image_url": "https://memory-alpha.example/romulan.png",
+                    "text": text,
+                }]}),
+                "",
+            )
+            .0
+        };
+        assert_eq!(
+            preview("An interstellar state."),
+            "> Memory Alpha · **[Romulan Star Empire](https://memory-alpha.example/wiki/Romulan)**\n\
+             >\n\
+             > An interstellar state."
+        );
+        assert_eq!(
+            preview(&"Long. ".repeat(60)),
+            "> Memory Alpha · **[Romulan Star Empire](https://memory-alpha.example/wiki/Romulan)**"
+        );
+        assert_eq!(
+            drawn(
+                &json!({"attachments": [{"from_url": "https://memory-alpha.example/a"}]}),
+                ""
+            )
+            .0,
+            "> [https://memory-alpha.example/a](https://memory-alpha.example/a)",
+            "a preview with no title is its address"
+        );
+    }
+
+    /// An integration's card: pretext above the quote, the linked title,
+    /// the text and each field as `title: value`.
+    #[test]
+    fn a_card_draws_pretext_title_text_and_fields() {
+        let (drawn, not_shown) = drawn(
+            &json!({"attachments": [{
+                "pretext": "Sensor sweep complete",
+                "title": "Romulan signature",
+                "title_link": "https://sensors.enterprise.example/sweeps/4",
+                "text": "Bearing confirmed by <@U_DATA>.",
+                "fields": [
+                    {"title": "Bearing", "value": "271 mark 4", "short": true},
+                    {"title": "Confidence", "value": "*87%*\nrising", "short": true},
+                ],
+                "fallback": "Sensor sweep: Romulan signature",
+                "actions": [{"type": "button", "text": "Hail"}],
+            }]}),
+            "",
+        );
+        assert_eq!(
+            drawn,
+            format!(
+                "Sensor sweep complete\n\
+                 \n\
+                 > **[Romulan signature](https://sensors.enterprise.example/sweeps/4)**\n\
+                 >\n\
+                 > Bearing confirmed by {}.\n\
+                 >\n\
+                 > - **Bearing:** 271 mark 4\n\
+                 > - **Confidence:** **87%**<br>rising",
+                data_chip()
+            )
+        );
+        assert!(not_shown.is_empty());
+    }
+
+    /// Only an attachment that draws nothing falls back to its
+    /// `fallback`, and one without that is still flagged.
+    #[test]
+    fn a_fallback_stands_in_only_for_an_empty_attachment() {
+        let (drawn, not_shown) = drawn(
+            &json!({"attachments": [
+                {"fallback": "Red alert", "actions": [{"type": "button"}]},
+                {"actions": [{"type": "button"}]},
+            ]}),
+            "",
+        );
+        assert_eq!(drawn, "> Red alert");
+        assert_eq!(not_shown, ["attachment with nothing to show"]);
+    }
+
+    /// A bot's blocks are what Slack shows; its `text` is only the
+    /// notification's summary, so the blocks take its place. Mentions in
+    /// them become people, and plain text stays as typed.
+    #[test]
+    fn a_bots_blocks_replace_its_text() {
+        let (drawn, _) = drawn(
+            &json!({"blocks": [
+                {"type": "header", "text": {"type": "plain_text", "text": "Warp core *report* :rocket:"}},
+                {"type": "section", "text": {"type": "mrkdwn", "text": "Checked by <@U_DATA>"},
+                 "accessory": {"type": "button"},
+                 "fields": [
+                    {"type": "mrkdwn", "text": "*Efficiency*\n99.7%"},
+                    {"type": "plain_text", "text": "Dilithium: aligned"},
+                 ]},
+                {"type": "divider"},
+                {"type": "context", "elements": [
+                    {"type": "image", "image_url": "https://x.example/i.png", "alt_text": "badge"},
+                    {"type": "mrkdwn", "text": "Main Engineering"},
+                    {"type": "plain_text", "text": "Stardate 47988"},
+                ]},
+                {"type": "actions", "elements": []},
+            ]}),
+            "Warp core report",
+        );
+        assert_eq!(
+            drawn,
+            format!(
+                "**Warp core \\*report\\* 🚀**\n\
+                 \n\
+                 Checked by {}\n\
+                 \n\
+                 - **Efficiency**<br>99.7%\n\
+                 - Dilithium: aligned\n\
+                 \n\
+                 Main Engineering · Stardate 47988",
+                data_chip()
+            )
+        );
+    }
+
+    /// Rich text is the message's `text` again, so where a message has it
+    /// the text stays and the other blocks follow. A block nothing draws
+    /// keeps the text too, as the one account of it, and is flagged by
+    /// its kind.
+    #[test]
+    fn text_stays_beside_rich_text_or_a_block_not_drawn() {
+        let (with_rich_text, _) = drawn(
+            &json!({"blocks": [
+                {"type": "rich_text", "elements": []},
+                {"type": "context", "elements": [{"type": "mrkdwn", "text": "edited"}]},
+            ]}),
+            "Engage.",
+        );
+        assert_eq!(with_rich_text, "Engage.\n\nedited");
+
+        let (with_call, not_shown) = drawn(
+            &json!({"blocks": [
+                {"type": "call", "call_id": "R1"},
+                {"type": "section", "text": {"type": "mrkdwn", "text": "Passcode: 1701"}},
+                {"type": "table", "rows": []},
+            ]}),
+            "Picard started a call",
+        );
+        assert_eq!(not_shown, ["call block", "table block"]);
+        assert_eq!(with_call, "Picard started a call\n\nPasscode: 1701");
+    }
+
+    /// An image or a video block is a link to it, never an image the
+    /// page loads; a link that is not a web address stays text.
+    #[test]
+    fn an_image_or_video_block_is_a_link() {
+        let (drawn, not_shown) = drawn(
+            &json!({"blocks": [
+                {"type": "image", "image_url": "https://x.example/warp.png", "alt_text": "Warp [core]"},
+                {"type": "video", "title": {"type": "plain_text", "text": "Holodeck"},
+                 "title_url": "https://video.example/1", "provider_name": "Holonet"},
+                {"type": "video", "title": {"type": "plain_text", "text": "Q"},
+                 "title_url": "javascript:alert(1)"},
+                {"type": "image", "image_url": "javascript:alert(1)", "alt_text": "Q again"},
+            ]}),
+            "",
+        );
+        assert_eq!(
+            drawn,
+            "Image: [Warp \\[core\\]](https://x.example/warp.png)\n\
+             \n\
+             Video: [Holodeck](https://video.example/1) (Holonet)\n\
+             \n\
+             Video: Q\n\
+             \n\
+             Image: Q again"
+        );
+        assert!(not_shown.is_empty());
+    }
+
+    /// An app's unfurl carries blocks of its own, drawn as a message's
+    /// would be, inside the quote.
+    #[test]
+    fn an_attachments_blocks_are_drawn_in_its_quote() {
+        let (drawn, not_shown) = drawn(
+            &json!({"attachments": [{
+                "is_app_unfurl": true,
+                "blocks": [
+                    {"type": "section", "text": {"type": "mrkdwn", "text": "*Ticket 1701*\nShield grid"}},
+                    {"type": "input", "label": {"type": "plain_text", "text": "Reply"}},
+                ],
+            }]}),
+            "",
+        );
+        assert_eq!(drawn, "> **Ticket 1701**<br>Shield grid");
+        assert_eq!(not_shown, ["input block"]);
+    }
+
+    #[test]
+    fn a_message_with_neither_is_its_text() {
+        let engage = json!({"text": "Engage."});
+        assert_eq!(
+            drawn(&engage, "Engage."),
+            ("Engage.".to_string(), Vec::new())
+        );
+    }
+}

@@ -12,7 +12,7 @@ One answer, for every test that asks:
 `content_drift` runs doltlite's own diff over a store's **content
 tables**: every table but the `*_bookkeeping` sidecars and
 `NON_CONTENT_TABLES`, which hold what a sync records about itself (its
-runs, cursors and scans, the raw commit each document was rendered
+runs, cursors and scans, the raw commit a render store was made
 from). Every column is compared, `payload` through `json()`, except:
 
 - `KNOWN_STAMP_LEAKS`, a stamp a store mints inside a content row, kept

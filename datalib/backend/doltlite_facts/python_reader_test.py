@@ -37,7 +37,7 @@ reader = importlib.import_module("datalib_reader")
 
 def cli(store: Path, statement: str) -> str:
     done = subprocess.run(
-        [str(CLI), str(store), statement], check=True, capture_output=True, text=True
+        [str(CLI), str(store), statement], check=True, stdout=subprocess.PIPE, text=True
     )
     return done.stdout.strip()
 

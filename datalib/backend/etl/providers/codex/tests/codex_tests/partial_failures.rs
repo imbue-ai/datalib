@@ -3,6 +3,7 @@
 //! source shares (`datalib_etl_agent_sessions`), so this covers
 //! `claude_code` too.
 
+use datalib_etl_test_support::copy_tree;
 use std::path::{Path, PathBuf};
 
 use datalib_etl::control::DownloadControl;
@@ -16,20 +17,6 @@ fn fixture_dir() -> PathBuf {
         return PathBuf::from(d);
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex_tng")
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dest = to.join(entry.file_name());
-        // Bazel's runfiles are symlinks; follow them.
-        if std::fs::metadata(entry.path()).unwrap().is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).unwrap();
-        }
-    }
 }
 
 struct Env {

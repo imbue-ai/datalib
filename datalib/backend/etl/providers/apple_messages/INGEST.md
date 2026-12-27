@@ -25,6 +25,9 @@ declared `UNIQUE` but not `PRIMARY KEY` on that index so that
 `dolt_diff` can name their rows (a keyless table diffs by position:
 [doltlite.md § Diffs](/docs/dev/doltlite.md#diffs)).
 
+The mirror adds the indexes by which a message finds its chats, the
+message it answers and its tapbacks (`schema_raw::INDEXES`).
+
 ## Nothing is deleted
 
 This source mirrors append-only (`MirrorOptions::append_only`,

@@ -10,6 +10,7 @@ use std::marker::PhantomData;
 
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, VolatilePath};
+use datalib_etl::raw_index::RawIndex;
 use sqlx::query::Query;
 use sqlx::sqlite::SqliteArguments;
 use sqlx::Sqlite;
@@ -181,6 +182,22 @@ tables! {
     CompletedItemsT => COMPLETED_ITEMS,
 }
 
+/// A project by the one it is in.
+pub const PROJECTS_BY_PARENT: RawIndex = RawIndex::new(
+    "projects_by_parent",
+    PROJECTS.table,
+    "{payload->$.parent_id}",
+);
+
+/// A comment on a project by the project, unless it was deleted.
+pub const PROJECT_NOTES_BY_PROJECT: RawIndex = RawIndex::new(
+    "project_notes_by_project",
+    PROJECT_NOTES.table,
+    "CASE WHEN {payload->$.is_deleted} IS NOT 1 THEN {payload->$.project_id} END",
+);
+
+const INDEXES: [RawIndex; 2] = [PROJECTS_BY_PARENT, PROJECT_NOTES_BY_PROJECT];
+
 pub const LADDER: &[Migration] = &[];
 
 pub fn full_ddl() -> Vec<String> {
@@ -188,6 +205,7 @@ pub fn full_ddl() -> Vec<String> {
         .iter()
         .map(|k| dr::wire_payload_table_ddl(k.table, &[]))
         .collect();
+    out.extend(INDEXES.iter().map(RawIndex::create_sql));
     out.push(sync_state_ddl());
     out.push(datalib_etl_web::coverage::DDL.to_string());
     out.extend(KINDS.iter().map(|k| dr::bookkeeping_ddl_for(k.table)));

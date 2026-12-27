@@ -39,7 +39,7 @@ other_files = true                 # every other file, kept whole, so the export
 [[steps]]
 id = "google_takeout/render_markdown"
 command = "datalib-step run render_markdown google_takeout"
-network = "any"
+network = "none"
 inputs = ["google_takeout/ingest"]
 reads = "pinned"
 

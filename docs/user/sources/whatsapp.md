@@ -87,18 +87,19 @@ The options that choose what is kept:
   Whatever history the phone holds is copied, however old. Cause:
   Datalib's implementation (the mirror has no date filter). Nothing
   changes it.
-- **Only the plain text of a message is shown.** The document shows
-  `message.text_data` alone. A media caption kept in
-  `message_media.media_caption`, and the link preview kept in
-  `message_text`, are copied into the store but not rendered. Where a
-  backup keeps a message's body only in those tables, the message
-  shows with no text. Cause: Datalib's implementation (an accidental
-  limitation of the render). Nothing changes it; the raw store holds
-  the full rows.
-- **A reply is not linked to the message it quotes, and @-mentions are
-  not recognised.** The quoted message is copied into the store but not
-  drawn. Cause: Datalib's implementation (the render sets no reply or
-  mention). Nothing changes it.
+- **A link's preview is not shown.** The document shows a message's own
+  text, or the caption of its photo, video or file. The preview kept in
+  `message_text` is copied into the store but not rendered. Cause:
+  Datalib's implementation (an accidental limitation of the render).
+  Nothing changes it; the raw store holds the full rows.
+- **A reply is not linked to the message it quotes.** The quoted message
+  is copied into the store but not drawn. Cause: Datalib's
+  implementation (the render sets no reply). Nothing changes it.
+- **An @-mention is drawn as the person only where the backup knows
+  them.** WhatsApp writes one as `@` and the digits of the person's
+  account; where the backup lists that account it is a chip with their
+  name, and `with:` finds the message. Digits it does not list stay as
+  written. This has been tested on made-up backups only.
 - **Some kinds of message are copied but not drawn as what they
   are.** Messages, their attachments and reactions, system notices,
   calls ("Missed voice call from …"), deleted messages ("… deleted a
@@ -106,7 +107,7 @@ The options that choose what is kept:
   polls and contact cards, and business templates (types 27 and 28),
   are not: such a message with text shows its text, and one without
   text shows as a system line naming its type, with an
-  `uncovered_type` problem on the chat's document. A media message
+  `uncovered_type` problem on the message. A media message
   whose file is not in the backup shows as, for example, "Photo, not in
   this backup". Cause: Datalib's implementation. Nothing changes it;
   the tables are in the raw store.

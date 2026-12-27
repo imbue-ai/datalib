@@ -13,14 +13,21 @@ Geordi, I need warp speed in three minutes.
 --- chunk 0
 title: Deanna Troi | text: Deanna Troi <+12025550103> — Mon 14 Apr 2369 20:30
 
-Outgoing call — Deanna Troi (4:00)
+Outgoing call — Deanna Troi <+12025550103> (4:00)
+
+
+=== sms-backup-restore 00000000-0000-884f-88ef-d40cce346890 Deanna Troi
+--- chunk 0
+title: Deanna Troi | text: Deanna Troi <2025550103> — Mon 14 Apr 2369 21:00
+
+Outgoing call — Deanna Troi <2025550103> (0:42)
 
 
 === sms-backup-restore 00000000-0000-8a32-861f-a85bca667a83 Worf
 --- chunk 0
 title: Worf | text: Worf <+12025550102> — Mon 14 Apr 2369 19:30
 
-Missed call — Worf
+Missed call — Worf <+12025550102>
 
 
 --- chunk 1
@@ -41,7 +48,7 @@ batleth.gif
 --- chunk 0
 title: Jean-Luc Picard | text: Jean-Luc Picard <+12025550101> — Mon 14 Apr 2369 18:30
 
-Incoming call — Jean-Luc Picard (1:35)
+Incoming call — Jean-Luc Picard <+12025550101> (1:35)
 
 
 --- chunk 1

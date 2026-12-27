@@ -1,6 +1,6 @@
 //! A Google Contacts download cut off at any request, then run again,
 //! ends with the store an uninterrupted run leaves
-//! (`datalib_etl_web::interrupt`). The listing takes two pages and two
+//! (`datalib_etl_test_support::interrupt`). The listing takes two pages and two
 //! photos follow; run from an empty store, and from the store that run
 //! left against contacts where one was edited with a new photo, one
 //! deleted and one added.
@@ -11,10 +11,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::stop::StopFlag;
-use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_contacts::ingest::google::connections_url;
 use datalib_etl_contacts::ingest::{db_path_for, RawDb};
-use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
+use datalib_etl_test_support::interrupt::{dump_tables, every_cut_resumes, run_whole, Rig};
 use serde_json::json;
 
 use crate::google_playback::{
@@ -120,14 +119,8 @@ struct Google {
 impl Rig for Google {
     type Store = RawDb;
 
-    async fn seed(&self, dir: &Path) -> Result<()> {
-        if let Some(earlier) = &self.earlier {
-            for entry in std::fs::read_dir(earlier)? {
-                let entry = entry?;
-                std::fs::copy(entry.path(), dir.join(entry.file_name()))?;
-            }
-        }
-        Ok(())
+    fn earlier(&self) -> Option<&Path> {
+        self.earlier.as_deref()
     }
 
     async fn open(&self, dir: &Path) -> Result<RawDb> {
@@ -144,41 +137,20 @@ impl Rig for Google {
             .map(|_| ())
     }
 
-    async fn seal(&self, db: RawDb) -> Result<()> {
-        db.commit_all("test").await?;
-        db.close().await;
-        Ok(())
+    async fn contents(&self, db: &RawDb) -> Result<String> {
+        dump_tables(db.pool(), TABLES).await
     }
-
-    async fn contents(&self, dir: &Path) -> Result<String> {
-        let db = self.open(dir).await?;
-        let out = dump_tables(db.pool(), TABLES).await;
-        db.close().await;
-        out
-    }
-}
-
-fn every(n: u64) -> Vec<u64> {
-    (1..=n).collect()
 }
 
 /// A store `rig` filled.
 async fn ran(rig: &Google, scratch: &Path) -> PathBuf {
     let store = scratch.join("earlier");
-    std::fs::create_dir_all(&store).unwrap();
-    let db = rig.open(&store).await.unwrap();
-    rig.download(&db, StopFlag::new()).await.unwrap();
-    rig.seal(db).await.unwrap();
+    run_whole(rig, &store).await.unwrap();
     store
 }
 
 async fn resumes_from_every_cut(rig: &Google, scratch: &Path) {
-    for how in [How::Kill, How::Stop] {
-        let scratch = scratch.join(format!("cuts-{how:?}"));
-        every_cut_resumes(rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(rig, scratch).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -327,7 +327,7 @@ async fn read_source(
             .unwrap_or(i64::MIN)
             .max(row.first_t.unwrap_or(i64::MIN));
         let to = to.unwrap_or(i64::MAX).min(row.last_t.unwrap_or(i64::MAX));
-        match read::points(reader.pool(), row.ts_key, from, to, budget).await {
+        match read::points(reader.pool(), &row.time_series_id, from, to, budget).await {
             Ok(points) => out.push(points),
             Err(e) => {
                 failed = Some(e);
@@ -348,7 +348,7 @@ mod tests {
     use axum::body::Body;
     use axum::http::{header, Request};
     use datalib_etl::doltlite_raw::{self, StoreKind};
-    use datalib_etl_time_series::index;
+    use datalib_etl_time_series::{apply, index, EVER};
     use datalib_time_series_schema::{Points, TimeKind, TimeSeries, ValueType};
     use tower::ServiceExt;
 
@@ -402,9 +402,12 @@ mod tests {
         let source = store::open(&root.join(rel), StoreKind::TimeSeries)
             .await
             .unwrap();
-        datalib_etl_time_series::apply(&source, std::slice::from_ref(&temp), "yolink")
+        let mut conn = source.acquire().await.unwrap();
+        let temp_only = std::slice::from_ref(&temp);
+        apply(&mut conn, "yolink", None, &[EVER], temp_only)
             .await
             .unwrap();
+        drop(conn);
         doltlite_raw::commit_run(&source, "test").await.unwrap();
         let first = doltlite_raw::head_commit(&source).await.unwrap().unwrap();
         let ix = store::open(
@@ -435,9 +438,11 @@ mod tests {
             points: Points::floats((0..100).map(|i| (i, -5.0))),
             ..temp
         };
-        datalib_etl_time_series::apply(&source, &[colder], "yolink")
+        let mut conn = source.acquire().await.unwrap();
+        apply(&mut conn, "yolink", None, &[EVER], &[colder])
             .await
             .unwrap();
+        drop(conn);
         doltlite_raw::commit_run(&source, "colder").await.unwrap();
         source.close().await;
 
@@ -498,7 +503,6 @@ mod tests {
     fn row(source: &str, human_name: &str) -> TimeSeriesRow {
         TimeSeriesRow {
             source_id: source.into(),
-            ts_key: 1,
             time_series_id: "id".into(),
             about_uuid: None,
             about_name: None,

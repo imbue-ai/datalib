@@ -1054,6 +1054,15 @@ impl RowCtx<'_> {
         })
     }
 
+    /// Why nothing can be browsed, on a config that does not run the
+    /// applet that serves the grid.
+    fn no_index(&self) -> Option<String> {
+        let id = crate::UNIFIED_GRID_AND_SEARCH_INDEX_APPLET;
+        let runs = self.snap.written.applets.iter().any(|a| a.id == id)
+            && self.dropped(id, EntryKind::Applet).is_none();
+        (!runs).then(|| format!("This config runs no {id} applet, which serves the grid."))
+    }
+
     fn declared_group(&self, written: Option<&str>) -> Option<String> {
         let g = written?;
         self.snap
@@ -1605,7 +1614,7 @@ impl RowCtx<'_> {
             browse_action(
                 "Browse every source",
                 "Open every source\u{2019}s rows in one grid.",
-                dropped_why.clone(),
+                dropped_why.clone().or_else(|| self.no_index()),
             )
         } else {
             let has_render = ordered
@@ -1614,13 +1623,16 @@ impl RowCtx<'_> {
             browse_action(
                 "Browse this data",
                 "Open this source\u{2019}s rows in the grid.",
-                dropped_why.clone().or_else(|| {
-                    (!has_render).then(|| {
-                        "This source has no render step, so none of what it downloads reaches \
-                         the grid. Its files are on disk \u{2014} open the folder instead."
-                            .to_string()
+                dropped_why
+                    .clone()
+                    .or_else(|| {
+                        (!has_render).then(|| {
+                            "This source has no render step, so none of what it downloads reaches \
+                             the grid. Its files are on disk \u{2014} open the folder instead."
+                                .to_string()
+                        })
                     })
-                }),
+                    .or_else(|| self.no_index()),
             )
         };
         // While a child reads Stop, the group's Stop stops every sync any

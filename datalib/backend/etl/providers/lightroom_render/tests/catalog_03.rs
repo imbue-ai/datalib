@@ -2,16 +2,18 @@
 //! mirrors it and read back as photos: what each photo's row, terms and
 //! `NormalizedPhoto` say, checked against what the catalog holds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::progress::Progress;
 use datalib_etl_lightroom::ingest::{self, FetchOptions, MirrorOptions};
-use datalib_etl_lightroom_render::photo::{self, Built, Context};
-use datalib_etl_lightroom_render::{read, tree};
-use datalib_etl_render::pages::RenderUnitPages;
-use datalib_photo_schema::{MediaKind, OffsetFrom, Pictures};
+use datalib_etl_lightroom_render::organize::Lightroom;
+use datalib_etl_organize::{Limits, NodeParts};
+use datalib_etl_organize_replay::organize;
+use datalib_etl_photo_common::problems::{ASSUMED_UTC_RULE, UNKNOWN_TIME_ZONE};
+use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
+use datalib_photo_schema::{MediaKind, NormalizedPhoto, OffsetFrom, Pictures};
 use datalib_schema::search_terms::SearchTermKind;
 
 fn catalog() -> PathBuf {
@@ -22,15 +24,13 @@ fn catalog() -> PathBuf {
     p
 }
 
-/// Catalog 03, mirrored the way the ingest step mirrors it and read back.
-async fn load() -> read::Catalog {
+/// The nodes of catalog 03, mirrored the way the ingest step mirrors it.
+async fn nodes(zone: Option<&str>) -> Vec<NodeParts> {
     let dir = tempfile::tempdir().unwrap();
-    let store = dir.path().join("entities.doltlite_db");
-    let pool = datalib_etl_lightroom::schema_raw::open(&store)
-        .await
-        .unwrap();
+    let raw = dir.path().join("entities.doltlite_db");
+    let pool = datalib_etl_lightroom::schema_raw::open(&raw).await.unwrap();
     ingest::fetch(FetchOptions {
-        mirror_path: store.clone(),
+        mirror_path: raw.clone(),
         pool: Some(pool.clone()),
         options: MirrorOptions {
             stable_key_columns: vec!["id_global".to_string()],
@@ -41,98 +41,70 @@ async fn load() -> read::Catalog {
     })
     .await
     .unwrap();
-    dr::commit_run(&pool, "lightroom: catalog 03")
+    let at = dr::commit_run(&pool, "lightroom: catalog 03")
         .await
         .unwrap();
+    let at = at.expect("a commit");
     pool.close().await;
 
-    let reader = dr::open_reader(&store, None)
-        .await
-        .unwrap()
-        .expect("a commit");
-    let pool = reader.pool();
-    let mut catalog = read::load_catalog(pool).await.unwrap();
-    let mut ids = Vec::new();
-    let mut pages = RenderUnitPages::walk(read::IMAGE_KEY, 1000);
-    while let Some(page) = pages.next(pool).await.unwrap() {
-        ids.extend(page);
-    }
-    read::load_page(pool, &mut catalog, &ids).await.unwrap();
-    reader.close().await;
-    assert!(catalog.xmp_mirrored);
-    assert!(
-        catalog
-            .catalog_path
-            .as_deref()
-            .is_some_and(|p| p.ends_with("test_catalog_more_face_tags_gps_edit.lrcat")),
-        "{:?}",
-        catalog.catalog_path
-    );
-    catalog
+    let source = Lightroom::of_store("lr".into(), zone.map(str::to_string), None, &raw).unwrap();
+    let out = dir.path().join("rendered");
+    let report = organize(&source, &raw, &at, &out, Limits::default());
+    assert_eq!(report.await.unwrap().failed, 0);
+    let store = IndexedMarkdownStore::open_for_reading(&out, None).unwrap();
+    let store = store.unwrap();
+    let nodes = store.nodes_after("").unwrap();
+    store.close();
+    nodes
 }
 
 /// Every photo, by file name.
-async fn photos(zone: Option<&str>) -> BTreeMap<String, Built> {
-    let catalog = load().await;
-    let zone = zone.map(|z| datalib_time::NamedZone::get(z).unwrap());
-    catalog
-        .images
-        .values()
-        .map(|image| {
-            let built = photo::build(
-                image,
-                &Context {
-                    source_id: "lr",
-                    catalog: catalog.catalog_path.as_deref(),
-                    zone: zone.as_ref(),
-                },
-            );
-            (built.photo.file_name.clone(), built)
-        })
-        .collect()
+fn photos(nodes: &[NodeParts]) -> BTreeMap<&str, &NodeParts> {
+    let photos = nodes.iter().filter(|n| n.document.is_some());
+    photos.map(|n| (photo(n).file_name.as_str(), n)).collect()
 }
 
-fn terms(b: &Built, kind: SearchTermKind) -> Vec<String> {
-    let row = b.row.as_ref().expect("a row");
-    let mut out: Vec<String> = row
-        .supplied_terms()
-        .unwrap()
-        .into_iter()
-        .filter(|t| t.kind == kind)
-        .map(|t| t.value)
-        .collect();
-    out.sort();
-    out
+/// What is wrong with `node`, as the problems under it are named.
+fn problems<'a>(nodes: &'a [NodeParts], node: &NodeParts) -> Vec<&'a str> {
+    let under = nodes
+        .iter()
+        .filter(|n| n.row.kind == "Problem" && n.row.parent_uuid.as_deref() == Some(node.uuid()));
+    under.filter_map(|n| n.row.name.as_deref()).collect()
+}
+
+fn photo(node: &NodeParts) -> &NormalizedPhoto {
+    &node.document.as_ref().expect("a document").photos[0]
+}
+
+fn terms(node: &NodeParts, kind: SearchTermKind) -> Vec<String> {
+    let terms = node.row.supplied_terms().unwrap().into_iter();
+    let of_kind: BTreeSet<String> = terms.filter(|t| t.kind == kind).map(|t| t.value).collect();
+    of_kind.into_iter().collect()
 }
 
 /// The terms the people on the row give it.
-fn pictured(b: &Built) -> Vec<String> {
-    let people = b.row.as_ref().expect("a row").people().unwrap();
-    let mut out: Vec<String> = people
-        .iter()
-        .filter_map(|p| p.term())
-        .filter(|t| t.kind == SearchTermKind::Pictured)
-        .map(|t| t.value)
-        .collect();
-    out.sort();
-    out
+fn pictured(node: &NodeParts) -> Vec<String> {
+    let people = node.row.people().unwrap();
+    let terms = people.iter().filter_map(|p| p.term());
+    let pictured = terms.filter(|t| t.kind == SearchTermKind::Pictured);
+    let mut handles: Vec<String> = pictured.map(|t| t.value).collect();
+    handles.sort();
+    handles
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_photo_becomes_a_document_row() {
-    let photos = photos(None).await;
+    let nodes = nodes(None).await;
+    let photos = photos(&nodes);
     assert_eq!(photos.len(), 7, "{:?}", photos.keys().collect::<Vec<_>>());
-    for (name, b) in &photos {
-        let row = b
-            .row
-            .as_ref()
-            .unwrap_or_else(|| panic!("{name}: {:?}", b.problems));
+    for b in photos.values() {
+        let row = &b.row;
         assert!(row.is_document);
         assert_eq!(row.kind, "Photo");
         assert_eq!(row.item_count, Some(1));
         assert_eq!(row.document_uuid.as_deref(), Some(row.uuid.as_str()));
         assert_eq!(row.image, Some(format!("datalib:photo/{}", row.uuid)));
-        assert_eq!(b.photo.kind, MediaKind::Photo);
+        assert_eq!(photo(b).kind, MediaKind::Photo);
     }
 }
 
@@ -142,9 +114,10 @@ async fn every_photo_becomes_a_document_row() {
 /// exposure out of APEX, its keyword and album.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_golden_gate_photo_says_what_the_catalog_holds() {
-    let photos = photos(None).await;
-    let b = &photos["GoldenGateBridge-001.jpg"];
-    let p = &b.photo;
+    let nodes = nodes(None).await;
+    let photos = photos(&nodes);
+    let b = photos["GoldenGateBridge-001.jpg"];
+    let p = photo(b);
     assert_eq!(p.captured_at.as_deref(), Some("2007-01-01T16:41:39-08:00"));
     assert_eq!(p.offset_from, Some(OffsetFrom::DateTimeOriginal));
     assert_eq!(p.title.as_deref(), Some("Golden Gate Bridge 001"));
@@ -165,9 +138,9 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
     let geo = p.geo.expect("a fix");
     assert!((geo.latitude - 37.8275).abs() < 1e-3);
     assert_eq!(p.h3.len(), 4);
-    assert!(b.problems.is_empty(), "{:?}", b.problems);
+    assert!(problems(&nodes, b).is_empty(), "{:?}", problems(&nodes, b));
 
-    let row = b.row.as_ref().unwrap();
+    let row = &b.row;
     assert_eq!(row.name.as_deref(), Some("Golden Gate Bridge 001"));
     assert_eq!(row.created_at, p.captured_at);
     assert_eq!(
@@ -221,8 +194,9 @@ async fn the_golden_gate_photo_says_what_the_catalog_holds() {
 /// is a collection; the rating is a term.
 #[tokio::test(flavor = "multi_thread")]
 async fn faces_keyword_trees_and_albums() {
-    let photos = photos(None).await;
-    let band = &photos["1_Live_Krone_2013_dth_1.jpg"].photo;
+    let nodes = nodes(None).await;
+    let photos = photos(&nodes);
+    let band = photo(photos["1_Live_Krone_2013_dth_1.jpg"]);
     let mut names: Vec<&str> = band.people.iter().map(|p| p.name.as_str()).collect();
     names.sort();
     assert_eq!(
@@ -239,7 +213,7 @@ async fn faces_keyword_trees_and_albums() {
     assert_eq!(band.creator.as_deref(), Some("Schlappal"));
     assert_eq!(band.offset_from, Some(OffsetFrom::CreateDate));
     assert_eq!(band.albums, ["Helden", "Quick Collection"]);
-    let band_row = &photos["1_Live_Krone_2013_dth_1.jpg"];
+    let band_row = photos["1_Live_Krone_2013_dth_1.jpg"];
     let found_by = pictured(band_row);
     assert_eq!(found_by.len(), names.len(), "each their own: {found_by:?}");
     assert!(
@@ -252,13 +226,13 @@ async fn faces_keyword_trees_and_albums() {
     );
     assert_eq!(terms(band_row, SearchTermKind::Rating), ["3"]);
     assert_eq!(
-        terms(&photos["GoldenGateBridge-001.jpg"], SearchTermKind::Rating),
+        terms(photos["GoldenGateBridge-001.jpg"], SearchTermKind::Rating),
         Vec::<String>::new(),
         "unrated"
     );
 
-    let king = &photos["Martin_Luther_King,_Jr..jpg"];
-    assert!(king.photo.keywords.contains(&vec![
+    let king = photos["Martin_Luther_King,_Jr..jpg"];
+    assert!(photo(king).keywords.contains(&vec![
         "Nobelpris".to_string(),
         "Nobelpristagare".to_string(),
         "Fred".to_string()
@@ -286,32 +260,23 @@ async fn faces_keyword_trees_and_albums() {
 /// the source names a zone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
-    let assumed = photos(None).await;
-    let hesse = &assumed["Hermann_Hesse_2.jpg"];
-    assert_eq!(hesse.photo.offset_from, Some(OffsetFrom::AssumedUtc));
-    let rules: Vec<_> = hesse.problems.iter().map(|p| p.rule.as_deref()).collect();
-    assert_eq!(
-        rules,
-        [Some(datalib_etl_photo_common::problems::ASSUMED_UTC_RULE)]
-    );
-    assert!(
-        hesse.problems[0].sample.contains("`capture_time_zone`"),
-        "{}",
-        hesse.problems[0].sample
-    );
-    assert_eq!(
-        terms(hesse, SearchTermKind::TimeZone),
-        [datalib_etl_photo_common::problems::UNKNOWN_TIME_ZONE]
-    );
+    let assumed = nodes(None).await;
+    let hesse = photos(&assumed)["Hermann_Hesse_2.jpg"];
+    assert_eq!(photo(hesse).offset_from, Some(OffsetFrom::AssumedUtc));
+    let said = problems(&assumed, hesse);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains(ASSUMED_UTC_RULE), "{said:?}");
+    assert!(said[0].contains("`capture_time_zone`"), "{said:?}");
+    assert_eq!(terms(hesse, SearchTermKind::TimeZone), [UNKNOWN_TIME_ZONE]);
 
-    let configured = photos(Some("Europe/Berlin")).await;
-    let hesse = &configured["Hermann_Hesse_2.jpg"];
-    assert_eq!(hesse.photo.offset_from, Some(OffsetFrom::ConfiguredZone));
+    let configured = nodes(Some("Europe/Berlin")).await;
+    let hesse = photos(&configured)["Hermann_Hesse_2.jpg"];
+    assert_eq!(photo(hesse).offset_from, Some(OffsetFrom::ConfiguredZone));
     assert_eq!(
-        hesse.photo.captured_at.as_deref(),
+        photo(hesse).captured_at.as_deref(),
         Some("2020-06-01T01:49:28+02:00")
     );
-    assert!(hesse.problems.is_empty());
+    assert!(problems(&configured, hesse).is_empty());
     assert!(terms(hesse, SearchTermKind::TimeZone).is_empty());
 }
 
@@ -322,26 +287,34 @@ async fn a_photo_with_no_recorded_offset_uses_the_configured_zone() {
 /// which Lightroom replaced between catalogs 01, 02 and 03.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_folder_is_keyed_by_its_catalog_id() {
-    let catalog = load().await;
-    let folders: Vec<_> = tree::containers("lr", &catalog.containers, None)
-        .into_iter()
-        .filter(|n| n.kind == "Lightroom Folder")
-        .collect();
+    let nodes = nodes(None).await;
+    let of_kind = |kind: &str| -> Vec<&NodeParts> {
+        let of_kind = nodes.iter().filter(|n| n.row.kind == kind);
+        of_kind.collect()
+    };
+    let folders = of_kind("Lightroom Folder");
     assert!(!folders.is_empty(), "the catalog lists folders");
     for f in &folders {
-        let table = f.upstream_entity_kind.as_deref();
-        assert!(
-            table == Some(tree::FOLDER_TABLE),
+        assert_eq!(
+            f.row.upstream_entity_kind.as_deref(),
+            Some("AgLibraryFolder"),
             "{:?} is not keyed by its AgLibraryFolder row",
-            f.name,
+            f.row.name,
         );
     }
-    for image in catalog.images.values() {
-        let at = tree::of("lr", image, None).own.parent_uuid;
+    let photos = of_kind("Photo");
+    assert_eq!(photos.len(), 7);
+    for photo in photos {
+        let at = photo.row.place_uuid.as_deref();
         assert!(
-            folders.iter().any(|f| Some(&f.uuid) == at.as_ref()),
-            "{} sits in no listed folder",
-            image.base_name
+            folders.iter().any(|f| Some(f.uuid()) == at),
+            "{:?} sits in no listed folder",
+            photo.row.name
         );
     }
+    let catalog = of_kind("Lightroom Catalog");
+    assert_eq!(
+        catalog[0].row.name.as_deref(),
+        Some("test_catalog_more_face_tags_gps_edit")
+    );
 }

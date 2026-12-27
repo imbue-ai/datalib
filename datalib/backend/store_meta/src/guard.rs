@@ -126,6 +126,7 @@ pub fn stores_under(root: &Path) -> Vec<PathBuf> {
     for plain in [
         datalib_runtime::layout::runs_db(root),
         datalib_runtime::layout::disk_stats_db(root),
+        datalib_runtime::layout::open_street_map_cache_db(root),
         datalib_runtime::layout::grid_index_db(root),
         datalib_runtime::layout::inference_cache_db(root),
     ] {

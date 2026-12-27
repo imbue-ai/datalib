@@ -3,7 +3,7 @@
 One document per conversation: a channel, a thread, a forum post, a
 direct message. Discord's messages are not rooted in threads the way
 Slack's are, so a channel reads as one transcript, like a WhatsApp
-group's. A message that changes renders its whole conversation again.
+group's.
 
 ## Where it sits
 
@@ -34,7 +34,7 @@ blocks by Discord's own rules:
 | `# x`, `## x`, `### x` | `**x**`: a `##` in a body would be styled as a message's header |
 | `-# x` | `<small>x</small>` |
 | `> x`, `>>> x` | a quote, the second to the end of the message; a list or a code block in it stays in it |
-| `<@id>` | a chip link naming the person |
+| `<@id>` | a chip for the person, by their handle |
 | `<#id>`, `<@&id>`, `</cmd:id>`, `<:name:id>` | `#name`, `@name`, `/cmd`, `:name:` |
 | `<t:…>` | a `<time>`, as every stamp is |
 | a bare link | a link, without the punctuation typed after it |
@@ -63,26 +63,42 @@ Only a web address becomes a link.
 
 ## Authors, reactions, times
 
-An author is their profile's display name, else their username, with the
-handle `discord:<id>`. A webhook's author is the name on the message and
-has no handle. The account's own messages are under its own name.
+An author is the handle `discord:<id>` and no name; so is anyone a message
+mentions, quotes or reports on. What to call them is on their card, which
+whoever shows the message reads. A message keeps a name only where
+Discord's record of it has one that is nobody's profile: a webhook's
+author is the name on the message, and has no handle.
 
 Every user the store holds has a card, a `Contact` under the source's
 one `People` (kind `People`, which Discord has no record of): their
 display name and username, their handle and their avatar's address; the
 account's card also has its email, which Discord tells an account and
-nobody else, and is marked as the account.
+nobody else, and is marked as the account. The card is keyed by the
+handle, so it is where a page finds the name.
 
 Discord counts reactions and names nobody. A reaction is the account's
-own, under its name, and one more for everyone else, whose `count` is
+own, by its handle, and one more for everyone else, whose `count` is
 how many (`3 others`).
 
 A message's time is the one in its id, an instant with no clock (`Z`).
 
 ## Incrementality
 
-The forward scan is the conversations with a message or a file edge that
-changed. Everything else reaches a conversation through what it declared
-reading: each user, channel, role and server it looked up, its files'
-edges, and the account. A change to the account renders every
-conversation again, since each names it.
+[`organize.rs`](src/organize.rs) is seven functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `placed` | channel a stored message is in | which channel and server the conversation sits in |
+| `message` | stored message | its node, what it says and its reactions |
+| `conversation` | channel a stored message is in | the document's own node: what it is called and what its messages add up to |
+| `channel` | channel something sits in | its place |
+| `server` | server something sits in | its place |
+| `people` | source | `People`, when there is anyone |
+| `user` | stored user | their card |
+
+A message that changes is built alone, with its conversation's own node.
+One that quotes another is built again when that one changes, and one that
+names a channel or a role, or holds a file, when that does. A user who
+changes their name builds their card, and the direct messages titled with
+their name; no message they wrote or are named in.

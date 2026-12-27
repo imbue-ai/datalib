@@ -6,12 +6,12 @@ use std::time::Duration;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_claude::ingest::{db_path_for, fetch, FetchOptions, FetchSummary, RawDb};
 use datalib_etl_claude::synthesize::ClaudeSynth;
-use datalib_etl_claude_render::render::parse::parse;
-use datalib_etl_render::inputs::RawRange;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
 use serde_json::{json, Value};
 use tempfile::tempdir;
+
+use super::claude_render::rendered;
 
 const ORG: &str = "org-a";
 const PROJECT: &str = "proj-1";
@@ -150,11 +150,11 @@ async fn conv_uuids_scopes_conversations_not_projects() {
     );
     assert_eq!(s.project_docs_fetched, 3, "and their knowledge docs");
 
-    let parsed = parse(&raw, RawRange::cold()).expect("parse the raw store");
+    let made = rendered(&raw).await;
     assert_eq!(
-        parsed.project_name_by_uuid.get(PROJECT).map(String::as_str),
+        made.node("Project", PROJECT).name.as_deref(),
         Some("Bridge Operations"),
-        "so the targeted conversation resolves a name, not a bare UUID"
+        "so the targeted conversation is in a project with a name"
     );
 
     // The two knobs are independent: `project_uuids` narrows the project
@@ -201,55 +201,29 @@ async fn round_trip_and_only_refetch_when_upstream_moves() {
     assert_eq!(s1.projects_skipped, 0);
     assert_eq!(s1.project_docs_skipped, 0);
 
-    // ── The doltlite → render read path ───────────────────────────
-    let parsed = parse(&raw, RawRange::cold()).expect("parse the raw store");
-    assert_eq!(parsed.projects.len(), 2, "both projects should render");
-    let p = parsed
-        .projects
-        .iter()
-        .find(|p| p.project_uuid == PROJECT)
-        .expect("the seeded project");
-    assert_eq!(p.name.as_deref(), Some("Bridge Operations"));
+    // Its page: what it says of itself, then its documents by date, which
+    // the fixture lists in another order.
+    let made = rendered(&raw).await;
+    let project = made.node("Project", PROJECT);
+    assert_eq!(project.name.as_deref(), Some("Bridge Operations"));
+    assert_eq!(project.author.as_deref(), Some("Jean-Luc Picard"));
     assert_eq!(
-        p.description.as_deref(),
-        Some("Standing bridge-watch context.")
+        project.parent_uuid.as_ref(),
+        Some(&made.node("Claude Organization", ORG).uuid)
     );
-    assert_eq!(
-        p.prompt_template.as_deref(),
-        Some("Answer as an operations officer."),
-        "custom instructions have to survive the round trip; they are \
-         the one project field with no other home"
-    );
-    assert_eq!(p.org_uuid.as_deref(), Some(ORG));
-    assert_eq!(p.creator_uuid, "acct-1");
-    assert_eq!(
-        p.creator_name.as_deref(),
-        Some("Jean-Luc Picard"),
-        "the creator's name rides in the project payload beside the uuid, \
-         and is the only place it is available -- an org colleague who \
-         created a shared project has no `users` row here"
-    );
-
-    // Docs come back sorted by (created_at, uuid), not upstream order —
-    // the fixture deliberately lists doc-2 first.
-    let names: Vec<&str> = p
-        .docs
-        .iter()
-        .filter_map(|d| d.file_name.as_deref())
-        .collect();
-    assert_eq!(names, vec!["hailing.md", "escalation.txt"]);
-    assert_eq!(
-        p.docs[0].content.as_deref(),
-        Some("# Hailing\n\nSubspace band 3."),
-        "knowledge-doc text rides inline and must reach render verbatim"
-    );
-
-    // The name index covers every stored project so a conversation can
-    // resolve its `project` grid column.
-    assert_eq!(
-        parsed.project_name_by_uuid.get(PROJECT).map(String::as_str),
-        Some("Bridge Operations")
-    );
+    let page = &made.pages[&project.uuid];
+    let mut rest = page.as_str();
+    for part in [
+        "Standing bridge-watch context.",
+        "Custom instructions",
+        "Answer as an operations officer.",
+        "hailing.md",
+        "# Hailing\n\nSubspace band 3.",
+        "escalation.txt",
+    ] {
+        let at = rest.find(part);
+        rest = &rest[at.unwrap_or_else(|| panic!("no {part:?} left in {page}"))..];
+    }
 
     // ── Run 2: nothing moved upstream ─────────────────────────────
     let s2 = run(&playback, &raw, &api, |_| {}).await;
@@ -300,12 +274,9 @@ async fn project_uuids_bounds_the_walk() {
     assert_eq!(s.projects_fetched, 1, "only the named project is stored");
     assert_eq!(s.project_docs_fetched, 2, "and only its docs");
 
-    let parsed = parse(&raw, RawRange::cold()).expect("parse the raw store");
-    let uuids: Vec<&str> = parsed
-        .projects
-        .iter()
-        .map(|p| p.project_uuid.as_str())
-        .collect();
+    let made = rendered(&raw).await;
+    let projects = made.nodes.iter().filter(|n| n.kind == "Project");
+    let uuids: Vec<&str> = projects.filter_map(|n| n.upstream_id.as_deref()).collect();
     assert_eq!(
         uuids,
         vec![PROJECT],
@@ -329,24 +300,17 @@ async fn projects_can_be_disabled() {
     assert_eq!(s.project_docs_fetched, 0);
     assert_eq!(s.errors, 0);
 
-    let parsed = parse(&raw, RawRange::cold()).expect("parse the raw store");
-    assert!(parsed.projects.is_empty(), "no projects should be stored");
-    assert!(
-        parsed.project_name_by_uuid.is_empty(),
-        "and nothing to resolve conversation project names against"
-    );
-    // The conversation still renders; its `project` column falls back
-    // to the bare UUID rather than going blank.
-    assert_eq!(parsed.conversations.len(), 1);
+    // The conversation is still in it: a place with no name and no page.
+    let made = rendered(&raw).await;
+    let project = made.node("Project", PROJECT);
+    assert_eq!((project.name.as_ref(), project.is_document), (None, false));
     assert_eq!(
-        parsed.conversations[0].conv.project_uuid.as_deref(),
-        Some(PROJECT)
+        made.node("Chat", "c1").parent_uuid.as_ref(),
+        Some(&project.uuid)
     );
 }
 
-/// An organization no stored project is in is named from its
-/// conversations. Its name was read from a `_source` no stored payload
-/// carries, so the Library tree called it by its uuid.
+/// An organization no stored project is in still has its name.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_org_with_no_stored_project_is_named() {
     let d = tempdir().unwrap();
@@ -358,10 +322,9 @@ async fn an_org_with_no_stored_project_is_named() {
 
     run(&playback, &raw, &api, |o| o.projects = false).await;
 
-    let parsed = parse(&raw, RawRange::cold()).expect("parse the raw store");
-    assert!(parsed.projects.is_empty(), "no project names the org");
+    let made = rendered(&raw).await;
     assert_eq!(
-        parsed.orgs.get(ORG),
-        Some(&Some("USS Enterprise".to_string()))
+        made.node("Claude Organization", ORG).name.as_deref(),
+        Some("USS Enterprise")
     );
 }

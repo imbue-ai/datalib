@@ -247,7 +247,7 @@ def snapshot(doltlite: str, workspace: Path) -> dict[str, object]:
 def query(doltlite: str, db: Path, sql: str) -> list[dict]:
     out = subprocess.run(
         [doltlite, "-readonly", "-json", str(db), sql],
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
         check=True,
     )

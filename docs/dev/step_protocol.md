@@ -47,7 +47,7 @@ README](../../datalib/backend/dag/README.md#a-step-is-an-id-and-a-command).
 | --- | --- | --- |
 | `id` | the directory `<data_root>/<id>/`; only this step writes there, and no two ids are equal or nested | yes |
 | `command` | required: the argv, below | yes |
-| `network` | `"any"` (the default) or `"none"`: with `"none"` the step's process, and every process it starts, cannot open an internet socket, even to `localhost`, and such a call fails with `EPERM` and is reported as an error problem in the step's `sandbox.sqlite` ([config model](config_model.md) § "What a step may reach: `network`") | no |
+| `network` | `"any"` (the default) or `"none"`: with `"none"` the step's process, and every process it starts, cannot open an internet socket, even to `localhost`, and such a call fails with `EPERM` and is reported as an error problem in the step's `sandbox.sqlite`. On a mac the holds are on by default, and also keep every step from writing outside its library and into `config.toml`, whatever its `network` ([config model](config_model.md) § "What a step may reach: `network`") | no |
 | `inputs` | the ids of the steps it reads: it waits for each one's first output and runs again when one's version moves | yes, as the ids a pattern stood for |
 | `params` | any TOML, handed to the step as JSON in `DATALIB_DAG_PARAMS`; at most 64 KiB | yes |
 | `env` | variables added to the step's environment | yes |
@@ -383,7 +383,7 @@ step id, from zero each process:
 The runner takes that many off your `queued{from=lightroom/render_markdown}`
 and counts them as come off, so the ETA has a pace while you run. Count
 in the producer's unit, the one its checkpoints' `rows` count (a
-render's is documents), since a figure is never taken off beyond what
+render's is nodes), since a figure is never taken off beyond what
 the queue holds.
 
 Everything above lands in `<data_root>/system/runs/runs.sqlite`, plain
@@ -482,6 +482,29 @@ since its own bookkeeping commits on every run.
 
 Reporting on any path but your own tree is a contract violation and
 fails the step. Exit `0` means success; the outcome line only informs.
+
+### Files you read that no step writes
+
+An `input` names a step. When you also read a file that something else
+writes, such as a store an app keeps, name it in the outcome by its path under
+the data root, with the BLAKE3 of the file in lowercase hex, or `null`
+where there is none. **Take the hash before you read the file**: an edit
+between the two then makes you due again.
+
+```json
+{"event":"outcome","read_files":{"datalib_curated/datalib_contacts/contacts.doltlite_db":"<64 hex digits>"},"outputs":[...]}
+```
+
+You are due again once the file holds something else, is made or goes;
+copying the library changes nothing. The runner hashes each file whenever
+it looks for steps to start, so this is for small ones. The list replaces
+the one from your last success, so name the files on every run. A file of
+your own tree is refused: you would never be up to date. Nor would you
+with any other hash than the file's own.
+
+Due is not started: a sync that reaches you runs you. For a store under
+`datalib_curated/`, the app's server also asks for that run itself when
+the store publishes a commit.
 
 ### Failure classification
 
@@ -648,8 +671,7 @@ do nothing else.
 
 `datalib-step` resets `ingest`, `render_markdown` and `embedding_map`
 and refuses the rest. For a download or a render it deletes every row of
-the step's store in one commit and keeps the tables, plus a render
-tree's documents, so the history still has the rows, the run log
+the step's store in one commit and keeps the tables, so the history still has the rows, the run log
 included, and a reader takes the emptiness in as ordinary deletions. A
 reset also reports the `problems` (and for a render, `documents`) counts
 of the emptied store, since a reset download does not run again until
@@ -751,16 +773,13 @@ read:
   nothing, because its name reads as a download.
 * **A render step and the grid index** report `needs_rerun` when their
   store's tables or ladders differ from this build's: a derived store is
-  rebuilt, never migrated. Two cases are brought up to date in place: a
-  store only whose indexes differ (`index_hash`), which the step makes
-  by opening the store as its owner, and a render store at a lower rung
-  of its ladder (`indexed_markdown::shape_at`), which climbs the rest.
+  rebuilt, never migrated. Two cases are brought up to date in place, by
+  the step opening the store as its owner: a store only whose indexes
+  differ (`index_hash`), and one on a lower rung of the shared ladder or,
+  for a render store, of its own (`indexed_markdown::tables_at`).
   A render store in this build's shape reports `needs_rerun` when another
-  `RENDER_VERSION`, or other shared rules, made its documents
-  (`render::another_version_rendered`).
-  A render store that climbs past a rung only a run can fill
-  (`indexed_markdown::RERUN_BELOW`) reports `needs_rerun` too: the run
-  renders nothing again.
+  `RENDER_VERSION`, other settings or other shared rules made its nodes
+  (`organize::another_build_made`).
 * **The grid index** whose parts moved (`grid_index::Part`) empties
   those parts' tables, copies what is left to a compacted file that takes
   the old one's place, and reports `needs_rerun`; the parts that did not
@@ -1023,7 +1042,7 @@ see a change. It reads three knobs a config sets in `[env]`:
 | variable | meaning |
 | --- | --- |
 | `DATALIB_STEP_CHECKPOINT_CADENCE` | how many seconds to let pass before a run's first checkpoint; it doubles the wait after each one (the next comes once the run is twice as old as at the last), since every commit keeps the pages it touched; `0` means every consistent point and never grows |
-| `DATALIB_STEP_RENDER_PAGES` | `<render_units>,<blob_mb>`, either side empty for its default: how many render units a render reads together and how many MB of their blobs it loads at once |
+| `DATALIB_STEP_RENDER_PAGES` | `<units>,<blob_mb>`, either side empty for its default (5000 and 64): how many units (messages, events, pages) a render builds together, and how many MB of files it holds at once |
 | `DATALIB_STEP_MODAL_MAX_SANDBOXES` | the most Modal Sandboxes an `embed` or `embed_images` step that sends its work to Modal runs at once (default 100; an `embed_images` never runs more than 8) |
 
 Use it as the reference implementation.

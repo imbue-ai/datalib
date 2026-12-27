@@ -515,12 +515,6 @@ X-Apple-Content-Length: 410\n\
 /// links the attached one, both at addresses the server answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn images_mail_kept_aside_are_stored_and_drawn() {
-    use datalib_etl_email::ingest::db::db_path_for;
-    use datalib_etl_email_render::render::parse::open;
-    use datalib_etl_render::inputs::RawRange;
-    use datalib_etl_render::pages::PageSize;
-    use datalib_etl_render::section::join;
-
     let folder = MailFolder::empty().await;
     write_emlx(
         &folder.all_mail().join("Messages/5.partial.emlx"),
@@ -542,22 +536,12 @@ async fn images_mail_kept_aside_are_stored_and_drawn() {
     assert_eq!(summary.emails_missing_attachments, 0, "{summary:?}");
 
     let db_path = work.path().join("e.doltlite_db");
-    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
-        .expect("open")
-        .expect("a committed store");
-    let (docs, _) = super::jmap_mbox::render_paged(
-        &store,
-        PageSize {
-            render_units: 10,
-            bytes: 1 << 30,
-        },
-    );
-    store.close();
-    assert_eq!(docs.len(), 1);
-    let md = join(&docs[0].sections);
+    let mail = super::jmap_mbox::render(&db_path).await;
+    assert_eq!(mail.pages.len(), 1);
+    let md = mail.pages.values().next().expect("one page");
 
     let cas = datalib_etl::blob_cas::cas_path_for(&db_path);
-    let linked = super::jmap_mbox::parts_linked(&md, &cas).await;
+    let linked = super::jmap_mbox::parts_linked(md, &cas).await;
     let png = linked
         .iter()
         .find(|p| p.content_type.as_deref() == Some("image/png"))

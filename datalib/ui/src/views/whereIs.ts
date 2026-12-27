@@ -3,6 +3,7 @@
 import { fetchLibraryChildren, fetchLibraryNode, fetchLibraryPath } from "@/api";
 import { areaName, knowTreeName, treeNameOf, withinOf } from "@/cards/library";
 import { viewedOf, wholeSource, type ViewedNode } from "@/cards/nodeViews";
+import { hasIndex } from "@/indexApplet";
 import type { Crumb } from "@/views/browser";
 
 export type Where = {
@@ -13,6 +14,10 @@ export type Where = {
   /// That node, when there are several ways to look at it.
   viewed: ViewedNode | null;
 };
+
+/// What is said of a card that is about no node, and of every card where
+/// there is no Library to ask.
+export const NOWHERE: Where = { name: null, crumbs: [], viewed: null };
 
 const crumbOf = new Map<string, Promise<Crumb>>();
 /// Drops what was read of every node, for when one may have been renamed
@@ -60,6 +65,7 @@ async function dataOf(source: string): Promise<string | null> {
 }
 
 export async function whereIs(source: string): Promise<Where> {
+  if (!hasIndex.value) return NOWHERE;
   await knowTreeName(source);
   const name = (await dataOf(source).catch(() => null)) ?? treeNameOf(source);
   // A search held to a place is under it, as a document is.

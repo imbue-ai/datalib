@@ -10,8 +10,9 @@ use datalib_etl::bulk::bulk_upsert_in_tx;
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl_calendar::ingest::schema_raw::{full_ddl, CalendarRow, IcsObjectRow};
 use datalib_etl_calendar::ingest::{db_path_for, RawDb};
+use datalib_etl_test_support::strings;
 use datalib_etl_web::dav::state;
-use datalib_sql::{test_sql, Sql};
+use datalib_sql::test_sql;
 
 const OLD_UNSTORED_DDL: &str = "CREATE TABLE IF NOT EXISTS dav_unstored (
     collection TEXT NOT NULL, href TEXT NOT NULL, detail TEXT NOT NULL,
@@ -19,10 +20,6 @@ const OLD_UNSTORED_DDL: &str = "CREATE TABLE IF NOT EXISTS dav_unstored (
 
 const ICS: &str =
     "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:tng-staff\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-
-async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
-    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_from_before_the_listing_opens_holding_what_it_had_and_owing_the_rest() {

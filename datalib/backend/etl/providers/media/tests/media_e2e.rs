@@ -1,5 +1,6 @@
 //! End-to-end over the fixture corpus: scan → store.
 
+use datalib_etl_test_support::copy_tree;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -54,7 +55,7 @@ impl Harness {
     async fn on_a_copy() -> Result<Self> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().join("corpus");
-        copy_tree(&fixture_dir(), &root)?;
+        copy_tree(&fixture_dir(), &root);
         Self::at(tmp, root).await
     }
 
@@ -1324,20 +1325,6 @@ fn id3v2_with_title(title: &str) -> Vec<u8> {
     tag.extend_from_slice(&syncsafe(frame.len() as u32));
     tag.extend_from_slice(&frame);
     tag
-}
-
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let dst = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_tree(&entry.path(), &dst)?;
-        } else {
-            std::fs::copy(entry.path(), &dst)?;
-        }
-    }
-    Ok(())
 }
 
 /// A path the scan did not read is not a path that is gone. A file now over `max_bytes`, a file evicted to the

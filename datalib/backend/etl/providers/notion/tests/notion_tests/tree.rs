@@ -2,7 +2,7 @@
 //! from search where it describes them and one request each otherwise,
 //! and ordinary pages are fetched before a database's rows.
 
-use datalib_etl_notion::ingest::db::RawDb;
+use datalib_etl_notion::ingest::db::{PageUpsert, RawDb};
 use datalib_etl_notion::ingest::official::BASE;
 use datalib_etl_notion::ingest::schema_raw::TreeKind;
 use datalib_etl_web::owed::Listed;
@@ -95,46 +95,13 @@ async fn search_places_a_row_under_its_database_and_the_pages_above() {
     // The page above, which this credential cannot list, is a document
     // that says its content is not here; the database is a node; and the
     // row's own document sits under both.
-    use datalib_etl_notion_render::render::render::{
-        render_notion, unmirrored_pages, NOT_MIRRORED,
-    };
-    use datalib_etl_notion_render::render::tree::containers;
-    let parsed = datalib_etl_notion_render::render::parse_api_dir(
-        &store,
-        datalib_etl_render::inputs::RawRange::cold(),
-    )
-    .unwrap();
-    let [bridge] = &unmirrored_pages("notion", &parsed.tree)[..] else {
-        panic!("one document, the page above")
-    };
-    let [database] = &containers("notion", &parsed.tree)[..] else {
-        panic!("one node, the database")
-    };
-    let text: String = bridge.sections.iter().map(|s| s.md()).collect();
-    assert!(
-        text.contains("Bridge") && text.contains(NOT_MIRRORED),
-        "{text}"
-    );
-    let own = bridge.own_node().expect("the page's own row");
-    assert_eq!(
-        bridge.rows[0].document_uuid.as_deref(),
-        Some(own.uuid.as_str())
-    );
-    assert_eq!(database.parent_uuid.as_deref(), Some(own.uuid.as_str()));
-    let mut docs = Vec::new();
-    render_notion(
-        &parsed,
-        "notion",
-        "notion/ingest",
-        &datalib_etl::progress::Progress::noop(),
-        &mut |d| {
-            docs.push(d);
-            Ok(())
-        },
-    )
-    .unwrap();
-    let sickbay = docs[0].own_node().expect("the row's own row");
-    assert_eq!(sickbay.parent_uuid.as_deref(), Some(database.uuid.as_str()));
+    let made = rendered(&store).await;
+    let bridge = &made.pages[&page_uuid(BRIDGE)];
+    assert!(bridge.contains("its content is not here"), "{bridge}");
+    let database = made.node("Notion Database", DB);
+    assert_eq!(database.parent_uuid, Some(page_uuid(BRIDGE)));
+    let sickbay = made.node("Notion Page", SICKBAY);
+    assert_eq!(sickbay.parent_uuid.as_ref(), Some(&database.uuid));
 }
 
 /// Outside search, a database is asked for by id; a parent Notion will
@@ -192,7 +159,7 @@ async fn pages_are_owed_bodies_before_database_rows() {
         page(TEN_FORWARD, "2026-08-01T00:00:00.000Z"),
     ]
     .iter()
-    .map(|p| datalib_etl_notion::ingest::db::PageUpsert::from_object(p).unwrap())
+    .map(|p| PageUpsert::from_object(p).unwrap())
     .collect();
     db.store_pages(
         &mut tx,
@@ -211,4 +178,62 @@ async fn pages_are_owed_bodies_before_database_rows() {
         .collect();
     db.close().await;
     assert_eq!(order, [BRIDGE, TEN_FORWARD, SICKBAY, HOLODECK]);
+}
+
+fn titled(id: &str, title: &str, edited: &str, parent: &Value) -> Value {
+    json!({
+        "id": id, "object": "page", "last_edited_time": edited, "parent": parent,
+        "properties": {"Name": {"type": "title", "title": [{"plain_text": title}]}},
+    })
+}
+
+/// Stores `pages`; the commit they are in.
+async fn store_and_commit(db: &RawDb, pages: &[Value]) -> String {
+    let rows: Vec<_> = pages
+        .iter()
+        .map(|p| PageUpsert::from_object(p).unwrap())
+        .collect();
+    let now = datalib_time::IsoOffsetTimestamp::now_local();
+    let mut tx = db.pool().begin().await.unwrap();
+    db.store_pages(&mut tx, &rows, &now).await.unwrap();
+    tx.commit().await.unwrap();
+    let committed = datalib_etl::doltlite_raw::commit_run(db.pool(), "test").await;
+    committed.unwrap().expect("something to commit")
+}
+
+async fn tree_changed(db: &RawDb, from: &str, to: &str) -> Vec<String> {
+    datalib_etl::doltlite_raw::changed_keys(db.pool(), "tree", from, to)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|k| k.key)
+        .collect()
+}
+
+/// The path above a page reads `tree`, never its parents' `pages` rows.
+/// A parent edited without being renamed must change no `tree` row, or
+/// every page under it would render again on each edit to it; renamed,
+/// its own row is the one change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parent_moves_its_tree_row_only_when_renamed() {
+    let d = tempdir().unwrap();
+    let store = d.path().join("s.doltlite_db");
+    let top = json!({"type": "workspace", "workspace": true});
+    let under = json!({"type": "page_id", "page_id": BRIDGE});
+
+    let db = RawDb::open(&store).await.unwrap();
+    let first = [
+        titled(BRIDGE, "Bridge", EDITED, &top),
+        titled(SICKBAY, "Ready room", EDITED, &under),
+    ];
+    let seeded = store_and_commit(&db, &first).await;
+    let later = "2026-09-08T00:00:00.000Z";
+    let edited = store_and_commit(&db, &[titled(BRIDGE, "Bridge", later, &top)]).await;
+    let latest = "2026-09-09T00:00:00.000Z";
+    let renamed = [titled(BRIDGE, "Main bridge", latest, &top)];
+    let renamed = store_and_commit(&db, &renamed).await;
+
+    assert!(tree_changed(&db, &seeded, &edited).await.is_empty());
+    assert_eq!(tree_changed(&db, &edited, &renamed).await, [BRIDGE]);
+    db.close().await;
 }

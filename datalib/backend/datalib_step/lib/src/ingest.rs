@@ -34,8 +34,8 @@ async fn run_unboxed(
     let processors = match &planned.processors {
         Processors::Ingest(processors) => processors,
         Processors::Kept => return keep(planned, tree_rel, emitter).await,
-        Processors::Render(_) => anyhow::bail!(
-            "the download driver was handed source {:?}'s render processors",
+        Processors::Render(_) | Processors::RenderAll(_) => anyhow::bail!(
+            "the download driver was handed source {:?}'s render",
             planned.name
         ),
     };

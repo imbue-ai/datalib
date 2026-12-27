@@ -47,3 +47,18 @@ entry sits in its day, sorted by its time.
 A child and an entry are keyed by Baby Connect's id. An entry's uuid
 carries its time. A day is keyed by the child's id and its date
 (`ids::part`).
+
+## What is built again when a row changes
+
+[`organize.rs`](src/organize.rs) lists the functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `entry` | row of `entries` | the entry, and its row of `organize_filed`: the child and the day it is in |
+| `day` | child and day in `organize_filed` | the day's heading |
+| `kid` | child in `organize_filed` | the document's own node |
+
+A person who changes
+their name builds the entries they logged again; a new entry builds
+itself, and its child's counts.

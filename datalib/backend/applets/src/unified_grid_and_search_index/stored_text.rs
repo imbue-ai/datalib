@@ -10,6 +10,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use datalib_etl_render::indexed_markdown::{DocumentPage, IndexedMarkdownStore, PageAsk};
 use datalib_etl_render::layout::Node;
+use datalib_search_index::Names;
 use datalib_unified_grid_and_search_index::hits::Quote;
 use datalib_unified_grid_and_search_index::repo::DocumentStore;
 
@@ -50,11 +51,13 @@ pub fn spell(
 }
 
 /// What each document's quote is of, as plain words, by document. Each
-/// source's store is opened once, at the commit the grid index read. Text
-/// its store does not hold is left out.
+/// source's store is opened once, at the commit the grid index read, and
+/// drawn with the `names` it was indexed with. Text its store does not
+/// hold is left out.
 pub fn quoted_texts(
     root: &Path,
     where_kept: &HashMap<String, DocumentStore>,
+    mut names: HashMap<String, Names>,
     wanted: &[(String, Quote)],
 ) -> Result<HashMap<String, String>> {
     let mut by_store: BTreeMap<&DocumentStore, Vec<&(String, Quote)>> = BTreeMap::new();
@@ -69,6 +72,7 @@ pub fn quoted_texts(
         let Some(store) = open_where_indexed(root, kept)? else {
             continue;
         };
+        let store = store.drawn_with(names.remove(source_id).unwrap_or_default());
         let read = quoted_in(&store, &quotes);
         store.close();
         out.extend(read.with_context(|| format!("read quotes from {source_id}'s render store"))?);

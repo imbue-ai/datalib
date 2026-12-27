@@ -31,7 +31,7 @@ def main() -> int:
         # What search holds under each node: nothing any more.
         conn.execute(
             "UPDATE node_counts SET own_searched = 0, searched = 0, "
-            "own_embedded = 0, embedded = 0"
+            "own_unembedded = 0, unembedded = 0"
         )
         # Out of the DELETEs' transaction, or the journal mode does not move.
         conn.commit()

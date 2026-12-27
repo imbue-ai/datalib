@@ -1,4 +1,4 @@
-//! Perseus TEI XML → datalib_nodes + rendered markdown.
+//! Perseus TEI XML → `datalib_nodes`, and what each says as blocks.
 
 pub mod align;
 pub mod parse;
@@ -13,4 +13,4 @@ mod tree;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 21;
+pub const RENDER_VERSION: u32 = 22;

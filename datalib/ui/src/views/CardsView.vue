@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // Routed view for the app: the browser, and the status bar along the
-// bottom — the data root and its size, the log, then the clock and the
-// density flush right.
+// bottom — the data root and its size, lockdown's switches in the
+// desktop app on macOS, the log, then the clock and the density flush
+// right.
 import BrowserView from "@/views/BrowserView.vue";
 import RootStorageBar from "@/components/RootStorageBar.vue";
+import LockdownSwitches from "@/components/LockdownSwitches.vue";
 import TimeViewClock from "@/components/TimeViewClock.vue";
 import { density, larger, smaller } from "@/density";
 import { MAX_STEP, MIN_STEP, STEP, STEPS, onScale, stepIndex } from "@/densityScale";
@@ -15,6 +17,8 @@ import { LOG_CARD, showCard } from "@/surface";
     <BrowserView />
     <div class="cards-statusbar">
       <RootStorageBar />
+      <!-- Lockdown: the desktop app's switches on macOS, nothing elsewhere. -->
+      <LockdownSwitches />
       <!-- What the system is doing belongs down here with the data
            root's size: the log over every run, revealed if a card
            already shows it. -->

@@ -1,38 +1,16 @@
-//! The photos and videos the account put on Google Maps, one feed in one
-//! document. The export says nothing of which place or review a photo is
-//! of.
+//! The photos and videos the account put on Google Maps. The export says
+//! nothing of which place or review a photo is of.
 
-use datalib_etl::bulk::BulkUpsertable;
+use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl_chat_common::findings::unread_keys;
-use datalib_etl_chat_common::types::{FileKey, NormalizedChat, NormalizedChatItem, SharedPlace};
-use datalib_etl_google_takeout::ingest::schema_raw::{MapsPhotoFileRow, MapsPhotoRow};
-use datalib_etl_render::inputs::Inputs;
+use datalib_etl_chat_common::types::{FileKey, NormalizedChatItem, SharedPlace};
+use datalib_etl_google_takeout::ingest::schema_raw::MapsPhotoFileRow;
 use serde_json::Value;
 
-use crate::feeds::{self, Row};
-use crate::ids;
 use crate::places::Spot;
-
-pub fn build(source_id: &str, photos: &[Row]) -> Vec<NormalizedChat> {
-    if photos.is_empty() {
-        return Vec::new();
-    }
-    let inputs = Inputs::default();
-    let items = photos
-        .iter()
-        .map(|row| {
-            inputs.read(MapsPhotoRow::TABLE, &row.id);
-            photo_item(source_id, row)
-        })
-        .collect();
-    vec![feeds::timeline(
-        source_id,
-        feeds::MAPS,
-        "Photos and videos",
-        items,
-        inputs,
-    )]
-}
+use crate::raw::Record;
+use crate::render::{attachment, own_item, stamp_ms, str_at, with_files, words};
+use crate::{ids, kinds};
 
 /// A photo's sidecar. When the camera took it, its view count and its
 /// upload time are the photo's metadata; the title and caption are what
@@ -52,32 +30,27 @@ const PHOTO_NESTED: &[(&str, &[&str])] = &[
     ("photoTakenTime", &["timestamp", "formatted"]),
 ];
 
-fn photo_item(source_id: &str, row: &Row) -> NormalizedChatItem {
-    let mut problems = unread_keys(&row.payload, PHOTO_KEYS, "");
+pub fn photo(source_id: &str, record: &Record) -> NormalizedChatItem {
+    let (id, sidecar) = (record.id(), &record.payload);
+    let mut problems = unread_keys(sidecar, PHOTO_KEYS, "");
     for (key, read) in PHOTO_NESTED {
-        if let Some(v) = row.payload.get(*key) {
+        if let Some(v) = sidecar.get(*key) {
             problems.extend(unread_keys(v, read, &format!("/{key}")));
         }
     }
-    let date_ms = feeds::stamp_ms(row, &mut problems);
-    let mut item = feeds::own_item(
-        ids::feed_item(source_id, ids::KIND_MAPS_PHOTO, &row.id, date_ms),
-        date_ms,
-        crate::kinds::GOOGLE_MAPS_PHOTO,
+    let date_ms = stamp_ms(record.when(), &mut problems);
+    let node = ids::feed_item(source_id, ids::KIND_MAPS_PHOTO, id, date_ms);
+    let item = NormalizedChatItem {
+        place: taken_at(sidecar),
+        text: words(str_at(sidecar, "/description")),
         problems,
-    );
-    item.place = taken_at(&row.payload);
-    let caption = feeds::words(feeds::str_at(&row.payload, "/description"));
-    let name = feeds::str_at(&row.payload, "/title").unwrap_or(&row.id);
-    feeds::with_attachments(
-        feeds::with_text(item, caption),
-        vec![feeds::attachment(
-            row.id.clone(),
-            name,
-            &row.id,
-            FileKey::of::<MapsPhotoFileRow>(row.id.clone()),
-        )],
-    )
+        ..own_item(node, date_ms, kinds::GOOGLE_MAPS_PHOTO)
+    };
+    // A photo's id is its file's name.
+    let edge = MapsPhotoFileRow::pk_recipe(id, id);
+    let name = str_at(sidecar, "/title").unwrap_or(id);
+    let file = attachment(edge, name, id, FileKey::of::<MapsPhotoFileRow>(id));
+    with_files(item, vec![file])
 }
 
 fn taken_at(sidecar: &Value) -> Option<SharedPlace> {
@@ -94,52 +67,26 @@ fn taken_at(sidecar: &Value) -> Option<SharedPlace> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::raw::PHOTOS;
+    use datalib_etl_render::blocks::draw;
     use serde_json::json;
 
     #[test]
-    fn photos_are_one_feed_each_where_it_was_taken() {
-        let photo = |id: &str, when: &str, payload: Value| Row {
-            id: id.to_string(),
-            payload,
-            when: Some(when.to_string()),
-        };
-        let photos = [
-            photo(
-                "2365-06-04-risa.jpg",
-                "2365-06-04T19:30:00Z",
-                json!({"title": "Risa", "geoData": {"latitude": 0.0, "longitude": 0.0}}),
-            ),
-            photo(
-                "2364-06-04-tenfwd.jpg",
-                "2364-06-04T19:30:00Z",
-                json!({"title": "Ten Forward bar", "description": "View from the bar",
-                       "geoData": {"latitude": 51.5, "longitude": -0.1}}),
-            ),
-        ];
-        let chats = build("gt", &photos);
-        let [chat] = chats.as_slice() else {
-            panic!("one feed")
-        };
-        let [doc] = chat.render_units.as_slice() else {
-            panic!("one document: {:?}", chat.render_units)
-        };
-        let [tenfwd, risa] = doc.items.as_slice() else {
-            panic!("{:?}", doc.items)
-        };
-        assert_eq!(
-            datalib_etl_render::blocks::draw(&tenfwd.text).trim_end(),
-            "View from the bar"
+    fn a_photo_is_where_it_was_taken() {
+        let photo =
+            |id: &str, payload: Value| photo("gt", &Record::holding(PHOTOS.row(id), payload));
+        let risa = json!({"title": "Risa", "geoData": {"latitude": 0.0, "longitude": 0.0}});
+        let risa = photo("2365-06-04-risa.jpg", risa);
+        assert_eq!(risa.place, None, "0, 0 is no location");
+        let tenfwd = photo(
+            "2364-06-04-tenfwd.jpg",
+            json!({"title": "Ten Forward bar", "description": "View from the bar",
+                   "geoData": {"latitude": 51.5, "longitude": -0.1}}),
         );
+        assert_eq!(draw(&tenfwd.text).trim_end(), "View from the bar");
         let place = tenfwd.place.as_ref().expect("taken somewhere");
         assert_eq!((place.lat, place.lon), (51.5, -0.1));
-        assert_eq!(risa.place, None, "0, 0 is no location");
-        let file = &tenfwd.attachments[0];
-        assert_eq!(file.ref_id.as_deref(), Some("2364-06-04-tenfwd.jpg"));
-        assert_eq!(
-            file.mime_type.as_deref(),
-            Some("image/jpeg"),
-            "typed by its file, not its title"
-        );
-        assert_eq!(chat.inputs.len(), 2);
+        let mime = tenfwd.attachments[0].mime_type.as_deref();
+        assert_eq!(mime, Some("image/jpeg"), "typed by its file, not its title");
     }
 }

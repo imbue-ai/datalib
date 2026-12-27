@@ -53,6 +53,11 @@ impl RepoError {
 /// Writes and reads of the application stores.
 #[async_trait]
 pub trait AppRepo: Send + Sync {
+    /// Let the write in progress finish, then close the stores. A process
+    /// that ends mid-write leaves a journal beside the file, and until
+    /// something opens it to write, nothing can read it.
+    async fn close(&self) {}
+
     // --- The disk-usage timeseries ------------------------------------
 
     /// Append disk-usage samples. The caller has already applied the

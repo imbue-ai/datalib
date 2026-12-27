@@ -2,7 +2,7 @@
 
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_macros::RawStoreHandle;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -29,73 +29,11 @@ use super::schema_raw::{full_ddl, ContactCategoryRow, ContactPhotoRow, GroupMemb
 pub struct RawDb {
     pool: SqlitePool,
     /// Where the download keeps each card's inline photo, so a page can
-    /// link it there (`photo`). `Some` on the download's handle; `None`
-    /// on a reader whose store has no blob store yet, since opening a
-    /// missing file read-only is an error and creating it would be a
-    /// write render does not own.
-    cas: Option<BlobCas>,
-    /// The commit a reader's connection reads, or `None` for the download
-    /// step reading back what it just wrote. Set once, at open.
-    pin: Option<datalib_etl::pin::Pin>,
-}
-
-/// One contact row served to the render pass. The vCard text is
-/// pulled out of the `{"vcard": …}` payload envelope on the SQL side
-/// so the render path doesn't have to know about the envelope.
-#[derive(Debug, Clone)]
-pub struct LoadedRawContact {
-    /// The `contacts` row, and the `addressbooks` row its label came
-    /// from — what every card in it declares it read.
-    pub id: String,
-    pub addressbook_id: Option<String>,
-    pub uid: String,
-    pub href: String,
-    pub addressbook_label: String,
-    pub vcard: String,
-    /// The blake3 of each card's inline photo, by the card's place in
-    /// the row (`contact_photos`).
-    pub photos: BTreeMap<usize, String>,
+    /// link it there (`photo`).
+    cas: BlobCas,
 }
 
 impl RawDb {
-    /// Open this store to *read* it, for the render pass.
-    ///
-    /// The download step owns this store; render only reads it. An ordinary
-    /// [`Self::open`] would discard a dirty working set, reconcile the schema
-    /// and commit on the way in — three writes to a file this caller does not
-    /// own, and with producers committing incrementally, a way to throw away
-    /// the downloader's batch in flight. See
-    /// `datalib_etl::doltlite_raw::open_reader`.
-    ///
-    /// **`None` means the store cannot be read**, not that it holds no
-    /// contacts — no commit to pin, or a build without the dolt
-    /// extensions. The caller sweeps every document this pass did not
-    /// name, so handing back an empty read here would delete every
-    /// contact the source has.
-    ///
-    /// Pinned at `commit` — the one the render driver diffed against —
-    /// or at HEAD when there is none.
-    pub async fn open_reader(db_path: &Path, commit: Option<&str>) -> Result<Option<Self>> {
-        // Pinned at open, views installed: a reader cannot read the
-        // working set by forgetting to.
-        let Some(reader) = datalib_etl::doltlite_raw::open_reader(db_path, commit).await? else {
-            return Ok(None);
-        };
-        let pin = reader.pin().clone();
-        let pool = reader.pool().clone();
-        let cas = BlobCas::open_for_render(db_path).await?;
-        Ok(Some(Self {
-            pool,
-            cas,
-            pin: Some(pin),
-        }))
-    }
-
-    /// The commit a reader is pinned at; `None` for the writer.
-    pub fn pin(&self) -> Option<&datalib_etl::pin::Pin> {
-        self.pin.as_ref()
-    }
-
     pub async fn open(db_path: &Path) -> Result<Self> {
         let owned = full_ddl();
         let slices: Vec<&str> = owned.iter().map(String::as_str).collect();
@@ -107,21 +45,15 @@ impl RawDb {
                 return Err(e);
             }
         };
-        Ok(Self {
-            pool,
-            cas: Some(cas),
-            pin: None,
-        })
+        Ok(Self { pool, cas })
     }
 
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
     }
 
-    /// `None` only on a reader whose store has no blob store — see the
-    /// field.
-    pub fn cas(&self) -> Option<&BlobCas> {
-        self.cas.as_ref()
+    pub fn cas(&self) -> &BlobCas {
+        &self.cas
     }
 
     /// Release every store this handle opened, and wait for the
@@ -253,23 +185,20 @@ impl RawDb {
         if photos.is_empty() {
             return Ok(());
         }
-        let cas = self
-            .cas
-            .as_ref()
-            .context("a reader's handle cannot keep photos")?;
-        cas.put_many(
-            photos
-                .iter()
-                .enumerate()
-                .map(|(id, p)| CasInsert {
-                    id,
-                    bytes: &p.bytes,
-                    content_type: Some(&p.content_type),
-                })
-                .collect(),
-        )
-        .await
-        .context("keep the cards' photos")?;
+        self.cas
+            .put_many(
+                photos
+                    .iter()
+                    .enumerate()
+                    .map(|(id, p)| CasInsert {
+                        id,
+                        bytes: &p.bytes,
+                        content_type: Some(&p.content_type),
+                    })
+                    .collect(),
+            )
+            .await
+            .context("keep the cards' photos")?;
         Ok(())
     }
 
@@ -569,74 +498,6 @@ impl RawDb {
                 .context("delete addressbook")?;
         }
         Ok(contacts as usize + people)
-    }
-
-    /// Snapshot every contact row for the render pass, joined
-    /// against `addressbooks` so the caller gets the display-name
-    /// label without a second query. Same shape regardless of
-    /// whether the row landed via CardDAV sync-collection or
-    /// [`super::vcf_dir::fetch`].
-    pub async fn load_all_for_render_and_index_md(&self) -> Result<Vec<LoadedRawContact>> {
-        let rows = sql!(
-            "contacts.load_contacts_with_addressbook_label",
-            "SELECT c.id AS id,
-                    c.addressbook_id AS addressbook_id,
-                    c.uid AS uid,
-                    c.href AS href,
-                    json_extract(c.payload, '$.vcard') AS vcard,
-                    COALESCE(a.display_name, a.href) AS addressbook_label
-             FROM contacts c
-             LEFT JOIN addressbooks a ON a.id = c.addressbook_id
-             ORDER BY c.addressbook_id, c.id"
-        )
-        .query()
-        .fetch_all(&self.pool)
-        .await
-        .context("select contacts for render")?;
-        let mut photos: HashMap<String, BTreeMap<usize, String>> = HashMap::new();
-        for (contact_id, card, blake3) in sql!(
-            "contacts.load_card_photos",
-            "SELECT owner_id, name, blake3 FROM contact_photos"
-        )
-        .query_as::<(String, i64, String)>()
-        .fetch_all(&self.pool)
-        .await
-        .context("select card photos for render")?
-        {
-            let card = usize::try_from(card).context("a card's place is never negative")?;
-            photos.entry(contact_id).or_default().insert(card, blake3);
-        }
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let vcard: Option<String> = r.try_get("vcard").context("contacts vcard")?;
-            let Some(vcard) = vcard else { continue };
-            let id: String = r.try_get("id")?;
-            out.push(LoadedRawContact {
-                photos: photos.remove(&id).unwrap_or_default(),
-                id,
-                addressbook_id: r.try_get::<Option<String>, _>("addressbook_id")?,
-                uid: r.try_get("uid")?,
-                href: r.try_get("href")?,
-                addressbook_label: r
-                    .try_get::<Option<String>, _>("addressbook_label")?
-                    .unwrap_or_else(|| "default".to_string()),
-                vcard,
-            });
-        }
-        Ok(out)
-    }
-
-    /// Every address book the store lists, by id, with the label a card in
-    /// it reads off it: empty ones too.
-    pub async fn load_addressbooks(&self) -> Result<Vec<(String, String)>> {
-        sql!(
-            "contacts.list_addressbooks_with_label",
-            "SELECT id, COALESCE(display_name, href) FROM addressbooks ORDER BY id"
-        )
-        .query_as()
-        .fetch_all(&self.pool)
-        .await
-        .context("select addressbooks for render")
     }
 
     /// Every `uid` the addressbook holds: how the `.vcf` path tells a
@@ -1018,7 +879,7 @@ mod tests {
             photos(&db).await,
             vec![("ab#tng-picard".to_string(), 0, png_blake3())]
         );
-        let described = db.cas().unwrap().describe(&png_blake3()).await.unwrap();
+        let described = db.cas().describe(&png_blake3()).await.unwrap();
         assert!(
             described.is_some(),
             "the row names a photo the blob store lacks"

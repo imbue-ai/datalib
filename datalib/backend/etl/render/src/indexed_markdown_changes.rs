@@ -25,11 +25,12 @@ pub enum Changes {
 /// Everything that is not what it was at the commit asked about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Changed {
-    /// Each node whose row, piece, outgoing edges, filings, images or
-    /// photo changed, or that came or went.
+    /// Each node whose row, piece, outgoing edges, filings or images
+    /// changed, or that came or went.
     pub nodes: BTreeMap<String, NodeChange>,
     /// The documents whose own facts changed: the render's row, which
-    /// holds its heading, front matter and key, or its contact record.
+    /// holds its heading, front matter and key, its contact record or its
+    /// photos.
     pub documents: BTreeSet<String>,
     /// The problems filed as nodes whose row changed, came or went.
     pub problems: Vec<String>,
@@ -169,10 +170,7 @@ impl IndexedMarkdownStore {
                    FROM dolt_diff_node_filings WHERE from_ref = ?1 AND to_ref = ?2 \
                  UNION ALL \
                  SELECT from_row_uuid, from_document_uuid, to_row_uuid, to_document_uuid \
-                   FROM dolt_diff_row_images WHERE from_ref = ?1 AND to_ref = ?2 \
-                 UNION ALL \
-                 SELECT from_photo_uuid, from_document_uuid, to_photo_uuid, to_document_uuid \
-                   FROM dolt_diff_source_photos WHERE from_ref = ?1 AND to_ref = ?2"
+                   FROM dolt_diff_row_images WHERE from_ref = ?1 AND to_ref = ?2"
             )
             .query_as::<PartRow>()
             .bind(&from)
@@ -193,7 +191,7 @@ impl IndexedMarkdownStore {
             }
             Ok::<_, sqlx::Error>(())
         })
-        .context("diff the pieces, edges, filings, images and photos")?;
+        .context("diff the pieces, edges, filings and images")?;
         let documents: Vec<String> = blocking(
             sql!(
                 "etl.render.changes.list_changed_document_facts",
@@ -201,7 +199,10 @@ impl IndexedMarkdownStore {
                    FROM dolt_diff_node_renders WHERE from_ref = ?1 AND to_ref = ?2 \
                  UNION \
                  SELECT coalesce(to_document_uuid, from_document_uuid) \
-                   FROM dolt_diff_contact_records WHERE from_ref = ?1 AND to_ref = ?2"
+                   FROM dolt_diff_contact_records WHERE from_ref = ?1 AND to_ref = ?2 \
+                 UNION \
+                 SELECT coalesce(to_document_uuid, from_document_uuid) \
+                   FROM dolt_diff_source_photos WHERE from_ref = ?1 AND to_ref = ?2"
             )
             .query_scalar()
             .bind(&from)

@@ -90,10 +90,10 @@ There is no `OR`: typed between two words it is searched as the word
 for each separately. A search without words to rank by lists what its
 filters keep, newest first.
 
-Words match as written, ignoring case and accents: "runs" does not find
-"running", and a quoted phrase is exact. Meaning finds the other forms of
-a word, irregular ones ("ran", "mice") and other languages' included, and
-its synonyms.
+Words match as written, ignoring case, accents, punctuation and emoji:
+"runs" does not find "running", and a quoted phrase is exact. Meaning finds
+the other forms of a word, irregular ones ("ran", "mice") and other
+languages' included, and its synonyms.
 
 Every document has some similarity to any words, so meaning needs a cutoff, or
 every search would find every document:
@@ -167,7 +167,15 @@ spelling, and `id:warp-core#1701` only the pull request itself.
 What the words and the meaning search over is each item drawn plainly:
 who wrote it (with their address, where it is an email or a phone
 number), to whom, when, its labels, then what it says, with links as
-their text. A page that is not a conversation (a file, a calendar's
+their text. A Beeper, Discord, Google Chat, Notion, Signal, Slack, Todoist
+or WhatsApp message holds only its people's ids. `from:riker` and
+`mention:riker` always find who wrote it and who it mentions. The words
+do too where the library looks names up for search, which a new one does:
+under the name you gave the person in the contacts app, else the one the
+source gives. It is **Names in search** in the form of any of those
+sources, under Advanced options, and `params.resolve_names` in the config
+([`config_model.md`](../dev/config_model.md#the-fan-ins-read-exactly-their-inputs)).
+A page that is not a conversation (a file, a calendar's
 event, a contact's card) opens with a line naming its source, then a
 line for where it sits and one for each place it is filed under
 (`In: Bridge › Senior Staff (Contact Group)`), so the name of a folder,
@@ -380,8 +388,9 @@ The value can be:
   one number however it is written: `from:+12025550101`,
   `from:"+1 (202) 555-0101"` and `from:"(202) 555-0101"` find the same
   rows, whichever way each source wrote it. Without its country code it
-  finds every number that ends in those digits, and either way `with:`
-  finds an address-book card that has the number with no country code.
+  finds every number that ends in those digits. Either way it finds a
+  text, a call or (with `with:`) an address-book card that has the number
+  with no country code.
 - **A quoted name** (`from:"Will Riker"`): any name holding those
   words in that order, each whole (`from:"Riker"` finds "Will Riker
   <riker@…>", `from:"Rik"` does not), and every handle a source showed

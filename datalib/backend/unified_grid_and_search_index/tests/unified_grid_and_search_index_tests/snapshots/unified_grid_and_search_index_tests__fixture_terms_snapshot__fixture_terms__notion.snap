@@ -19,42 +19,47 @@ expression: source.render()
   container: 0b75b842-ba60-8131-881b-f4b981d5c44a
   from: email:geordi.laforge@enterprise.starfleet.invalid
   title: Recommend we lower sensor gain to avoid tipping off the Romulans.
-  author: Geordi La Forge
   upstream_id: d0000001-1701-4d00-8000-000000000001
 0b75b878-be80-8789-947e-32dbd1d21be8  Notion Comment
   container: 0b75b842-ba60-8131-881b-f4b981d5c44a
   from: email:geordi.laforge@enterprise.starfleet.invalid
-  author: Geordi La Forge
   upstream_id: c0000001-1701-4d00-8000-000000000001
 0b75b87d-5260-8b4d-85ae-d86bbfcc6a45  Notion Comment
   container: 0b75b842-ba60-8131-881b-f4b981d5c44a
   from: email:data@enterprise.starfleet.invalid
-  author: Data
   upstream_id: c0000001-1701-4d00-8000-000000000002
+00000000-0000-84d0-923c-a734c8001237  Contact
+  title: Beverly Crusher
+  about: Beverly Crusher
+  about: email:beverly.crusher@enterprise.starfleet.invalid
+00000000-0000-85a8-a3dd-b8c27dfc88dd  Contact
+  title: Geordi La Forge
+  about: Geordi La Forge
+  about: email:geordi.laforge@enterprise.starfleet.invalid
 00000000-0000-86d5-851e-a6d36ec0864a  Notion Comment Thread
   container: 0b75b842-ba60-8131-881b-f4b981d5c44a
   from: email:beverly.crusher@enterprise.starfleet.invalid
   title: Make it so.
-  author: Beverly Crusher
   upstream_id: d0000001-1701-4d00-8000-000000000002
 0b75b881-e640-8c48-8004-7b48d5b94f90  Notion Comment
   container: 0b75b842-ba60-8131-881b-f4b981d5c44a
   from: email:beverly.crusher@enterprise.starfleet.invalid
-  author: Beverly Crusher
   upstream_id: c0000001-1701-4d00-8000-000000000003
 00000000-0000-875a-b2eb-6bcaed4c1ef2  Contact
   title: Jean-Luc Picard
   about: Jean-Luc Picard
   about: email:jean-luc.picard@enterprise.starfleet.invalid
+00000000-0000-898e-b0d0-5a291d17c6d5  Contact
+  title: Data
+  about: Data
+  about: email:data@enterprise.starfleet.invalid
 0b75b842-ba60-80be-84aa-6689a4283f0f  Notion Page
   from: email:jean-luc.picard@enterprise.starfleet.invalid
   title: Prime Directive Briefing
-  author: Jean-Luc Picard
   upstream_id: b1d6e000-1701-4d00-8000-000000000006
 0b75b842-ba60-80f0-ab79-7448df7f2124  Notion Page
   from: email:jean-luc.picard@enterprise.starfleet.invalid
   title: Incident Log: Stardate 47988.1
-  author: Jean-Luc Picard
   upstream_id: b1d6e000-1701-4d00-8000-000000000003
 00000000-0000-8860-8bec-d594da8bd919  Heading
 00000000-0000-8f34-a804-daa16cf21b9f  Heading
@@ -62,7 +67,6 @@ expression: source.render()
 0b75b842-ba60-8131-881b-f4b981d5c44a  Notion Page
   from: email:jean-luc.picard@enterprise.starfleet.invalid
   title: Bridge Operations Handbook
-  author: Jean-Luc Picard
   upstream_id: b1d6e000-1701-4d00-8000-000000000001
 00000000-0000-89b0-ac67-a26cf62846e7  Heading
 00000000-0000-8c1c-9518-3d0a39725be1  Heading
@@ -71,12 +75,10 @@ expression: source.render()
 0b75b842-ba60-8762-85f7-b824beed758c  Notion Page
   from: email:jean-luc.picard@enterprise.starfleet.invalid
   title: Data
-  author: Jean-Luc Picard
   upstream_id: b1d6e000-1701-4d00-8000-000000000004
 0b75b842-ba60-88dd-b090-baf44d88db59  Notion Page
   from: email:jean-luc.picard@enterprise.starfleet.invalid
   title: Shift Roster
-  author: Jean-Luc Picard
   upstream_id: b1d6e000-1701-4d00-8000-000000000002
 00000000-0000-884c-8be2-6497edee4665  Heading
 00000000-0000-8995-a6df-2d3c40bc6ad4  Heading

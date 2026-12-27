@@ -104,7 +104,7 @@ fn chat_row_at(uuid: &str, source: &str, created_at: &str) -> DatalibNode {
     }
 }
 
-fn order(spelled: &str) -> Vec<Sort> {
+pub(crate) fn order(spelled: &str) -> Vec<Sort> {
     view::order::<GridColumn>(spelled).unwrap()
 }
 

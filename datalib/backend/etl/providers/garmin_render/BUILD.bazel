@@ -15,20 +15,17 @@ rust_library(
     deps = [
         "//datalib/backend/etl/timeseries_render:datalib_etl_timeseries_render",
         "//datalib/backend/etl:datalib_etl",
-        "//datalib/backend/etl/providers/garmin:datalib_etl_garmin",
         "//datalib/backend/etl/providers/garmin_config:datalib_etl_garmin_config",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/schema:datalib_schema",
-        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/time_series_schema:datalib_time_series_schema",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:jiff",
+        "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sqlx",
-        "@datalib_crates//:tokio",
-        "@datalib_crates//:tracing",
     ],
 )
 
@@ -37,31 +34,29 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_garmin_render",
     edition = "2021",
-    deps = ["@datalib_crates//:tempfile"],
 )
 
-# Ingest the TNG fixture through playback, then render: the page, its
-# plot and its nodes, and the skip on a second render of an
-# unchanged HEAD.
+# The TNG account, downloaded through playback, and rows a test makes up.
 rust_test(
-    name = "garmin_render_e2e",
+    name = "render_store_test",
     size = "medium",
-    srcs = ["tests/render_e2e.rs"],
+    srcs = ["tests/render_store.rs"],
     data = ["//datalib/backend/etl/providers/garmin:tng_fixture"],
     edition = "2021",
     deps = [
         ":datalib_etl_garmin_render",
         "//datalib/backend/etl:datalib_etl",
-        "//datalib/backend/etl/web:datalib_etl_web",
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
         "//datalib/backend/etl/providers/garmin:datalib_etl_garmin",
         "//datalib/backend/etl/providers/garmin_config:datalib_etl_garmin_config",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl/time_series:datalib_etl_time_series",
         "//datalib/backend/etl/timeseries_render:datalib_etl_timeseries_render",
+        "//datalib/backend/etl/web:datalib_etl_web",
+        "//datalib/backend/time:datalib_time",
         "//datalib/backend/time_series_schema:datalib_time_series_schema",
         "@datalib_crates//:jiff",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
-        "//datalib/backend/time:datalib_time",
     ],
 )

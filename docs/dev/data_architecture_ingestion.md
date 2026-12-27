@@ -156,26 +156,6 @@ We use doltlite because:
 
 The risks we accept: it is young and changes quickly, and versioning costs some space and time.
 
-## Wire-event tape (JSONL)
-
-Slack's download can also write a **plain-text, append-only JSONL log of what came off the wire, for debugging**. It is the only provider that does, and only when its config writes the `common.event_tape` table. Deleting the `events/` directory breaks nothing: the pipeline never reads it.
-
-```
-<data_root>/<group>/ingest/events/
-  <table>.jsonl                       # one line per upserted row, in the order seen
-```
-
-```
-{
-  "_recorded_at": "2026-06-10T14:22:31.041203-07:00",
-  "table": "messages",
-  "id": "C0123:1717982351.000200",
-  "payload": { ... }     // the wire bytes
-}
-```
-
-A line is written after the commit of the upsert it copies, from the same payload. A tape write that fails is logged and does not fail the upsert. Only a table whose rows came off a wire has a tape: an edge table, a sidecar or an imported file has no upstream event to write down.
-
 # Operational principles
 
 ## Monitorable
@@ -424,8 +404,8 @@ one place a stamp with none may be read as UTC, `parse_day` for a day.
 `flush_cas_edges`), so one run's stamps are one instant and a library
 synced with a pinned now (the TNG one) has the same stamps every build.
 The wall clock stays only where an order inside one run matters
-(Signal's `ingested_backups`), in a migration rung, in `_datalib_meta`
-and in the event tape.
+(Signal's `ingested_backups`), in a migration rung and in
+`_datalib_meta`.
 
 ## Commit lifecycle
 **Providers do not call `dolt_commit` or `commit_run` themselves.** `RawStoreSession` ([`raw_store.rs`](/datalib/backend/etl/src/raw_store.rs)) commits for them: a `checkpoint <name>: entities` seal on the `Checkpointer`'s cadence, and `finish` at the end (`download <name>: <stats>`). The blob CAS is plain SQLite and has no seal: each `put_many` commits itself before the edge rows naming its bytes are written. A run that touches N upstream pages / windows / items produces one `download` entry in `dolt_log()`, plus its checkpoints, not N. A `finish` whose commit fails fails the step: the next `open` discards what was never committed, so "logged and returned Ok" would have been work done for nothing.
@@ -575,7 +555,7 @@ is also tested the other way round: cut the run off at every request,
 from an empty store and from one an earlier run wrote against a moved
 upstream, and require that running it again ends where an
 uninterrupted run does
-([`interrupt.rs`](/datalib/backend/etl/web/src/interrupt.rs); each
+([`interrupt.rs`](/datalib/backend/etl/test_support/src/interrupt.rs); each
 provider's `tests/*/interrupt.rs`). Nothing mechanical catches a claim
 written too early.
 
@@ -658,7 +638,7 @@ Two goals: the process makes progress within a certain amount of time or it stop
   | skipped | `skipped:<part>:<hash>` | the part (a feed, a file) called `.skipped(part, set)`: it read its input this run. A part that read nothing says nothing. |
   | silent | `silent:<name>` | the run called `.silent(set)`. |
 
-  Two reports on one key are one row. Anything the cursor moves past still needs a retry: read the failed ids back (`doltlite_raw::failed_ids`, the sidecar's `last_error`) and ask for them next run, or hold the cursor. What a stamped file held that could not be used (a record that would not parse, one with no key) goes on the file's stamp through `file_checkpoint::record_file_with_problem`: the file is not read again until it changes, so its row stands until the next stamp of it or `delete_file_stamp`. A pruned record takes its row with it (`prune.rs`).
+  Two reports on one key are one row. Anything the cursor moves past still needs a retry: read the failed ids back (the sidecar's `last_error`) and ask for them next run, or hold the cursor. What a stamped file held that could not be used (a record that would not parse, one with no key) goes on the file's stamp through `file_checkpoint::record_file_with_problem`: the file is not read again until it changes, so its row stands until the next stamp of it or `delete_file_stamp`. A pruned record takes its row with it (`prune.rs`).
 - **What a limit or a rule leaves out is a row too**, so a person can tell it is absent. What no setting or later sync would change, such as a product of an export that another source reads, is one log line for the run instead. A warning per record where there are few (a file over `max_bytes`); where a single folder could hold thousands, one row with the count and one example, through `.skipped(part, set)` with a set of one or none (the PDFs with no text, media's cloud placeholders). Name the example by a stable order, or an unchanged tree rewrites the row and commits.
 - **A checkpoint carries the problems found so far.** A download that seals as it goes uses `run_problems::collecting_sealed` with its `Sealer`: each seal first writes the collector as it stands, then publishes the store's `problems` metric, so a checkpoint says what could not be fetched for the rows it publishes. Only the clearing of listing and phase rows waits for the end of the run, because only then is it known that every one of them ran.
 - **Part of a walk that failed deletes nothing.** A walk or listing with errors cannot tell "gone" from "not seen": hold back the prune for what it could not read, and say so (`file_changes_scan::Scan::deletions_held_back`). How a local scan reports a file it could not open or would not read: [`files/README.md`](/datalib/backend/etl/files/README.md) §"Answering "did it change?" for a file-backed source".

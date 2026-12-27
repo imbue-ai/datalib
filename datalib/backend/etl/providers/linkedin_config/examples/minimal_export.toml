@@ -17,6 +17,6 @@ path = "~/Downloads/linkedin-export"
 [[steps]]
 id = "linkedin/render_markdown"
 command = "datalib-step run render_markdown linkedin"
-network = "any"
+network = "none"
 inputs = ["linkedin/ingest"]
 reads = "pinned"

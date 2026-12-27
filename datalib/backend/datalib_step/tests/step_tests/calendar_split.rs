@@ -53,8 +53,8 @@ fn sync(root: &Path, which: &str) {
     step(root, "render_markdown");
 }
 
-/// The event documents' titles, sorted, and the `no_document` problems.
-async fn rendered(root: &Path) -> (Vec<String>, i64) {
+/// The event documents' titles, sorted.
+async fn rendered(root: &Path) -> Vec<String> {
     let store = root.join("bridge/render_markdown/indexed_markdown.doltlite_db");
     let reader = datalib_etl::doltlite_raw::open_reader(&store, None)
         .await
@@ -66,26 +66,20 @@ async fn rendered(root: &Path) -> (Vec<String>, i64) {
             .fetch_all(reader.pool())
             .await
             .unwrap();
-    let kept: i64 = test_sql!("SELECT COUNT(*) FROM problem_nodes WHERE code = 'no_document'")
-        .query_scalar()
-        .fetch_one(reader.pool())
-        .await
-        .unwrap();
     reader.close().await;
-    (titles, kept)
+    titles
 }
 
 /// Google cuts the old series short and moves its later occurrences to
-/// a new `_R` UID. The old series' row stays, so the driver had no
-/// evidence the moved occurrences' documents were gone: it kept them
-/// beside the new ones, each drawn twice, with a `no_document` warning.
+/// a new `_R` UID. The old series' row stays, and render once kept the moved
+/// occurrences' documents beside the new ones, each drawn twice.
 #[tokio::test]
 async fn a_this_and_following_edit_leaves_each_occurrence_drawn_once() {
     let d = tempfile::tempdir().unwrap();
     let root = d.path();
 
     sync(root, "before");
-    let (before, _) = rendered(root).await;
+    let before = rendered(root).await;
     assert_eq!(
         before,
         [
@@ -97,7 +91,7 @@ async fn a_this_and_following_edit_leaves_each_occurrence_drawn_once() {
     );
 
     sync(root, "after");
-    let (after, kept) = rendered(root).await;
+    let after = rendered(root).await;
     assert_eq!(
         after,
         [
@@ -108,7 +102,6 @@ async fn a_this_and_following_edit_leaves_each_occurrence_drawn_once() {
             "Duty roster review — before the Pakled visit",
         ]
     );
-    assert_eq!(kept, 0, "no document is kept on the driver's doubt");
 }
 
 /// The same split, listed as occurrences by the real binary with the

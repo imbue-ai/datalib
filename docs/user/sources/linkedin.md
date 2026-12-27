@@ -36,7 +36,8 @@ an empty one in its place.
   rest) and your long-form articles are stored in the raw store but
   rendered by nothing, so they do not appear in the Library's tree or in search.
   A note on the source's Manage row names the first five of those
-  tables and counts their rows. Cause: Datalib's implementation; there
+  tables and counts their rows, but for a CSV LinkedIn added to its
+  exports after this build. Cause: Datalib's implementation; there
   is no option to turn more on. Read those tables from the raw store
   instead (see "The raw store").
 - **A file left out of a newer export keeps its old rows.** When the
@@ -97,7 +98,7 @@ an empty one in its place.
 - **Times are read as UTC.** A message's `DATE` ends in `UTC`; a share's
   or comment's `Date` sometimes has no zone and is read as UTC too. A
   row whose date is in any other shape gets no time at all, and a
-  problem is recorded on its document. Cause: the export format, read
+  problem is recorded on it. Cause: the export format, read
   by Datalib's implementation.
 - **A file that will not read keeps its old rows.** A CSV that is empty
   (0 bytes, or only LinkedIn's `Notes:` preamble with no header row),

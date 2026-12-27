@@ -13,9 +13,6 @@ pub struct ContactDoc {
     /// The document's id: its `document_uuid` and node `uuid`,
     /// minted by the provider through `datalib_id` from `contact.key`.
     pub doc_uuid: String,
-    /// The address book, or LinkedIn's single "Connections" list, the
-    /// card is filed in: the grid's `channel`, and nowhere else.
-    pub group_label: String,
     /// The address book as a container, a place, where upstream keeps
     /// one, or the source's `People` place ([`crate::render::people_node`]);
     /// `None` leaves the card at the top of its source. Its
@@ -33,8 +30,6 @@ pub struct ContactDoc {
     /// The account the id was minted under, for
     /// `datalib_nodes.upstream_account`; `None` when the record names none.
     pub upstream_account: Option<String>,
-    /// Every raw row the card was built from, for incrementality.
-    pub inputs: Vec<datalib_etl_render::inputs::Input>,
     /// The names of the address books whose copy of this card says
     /// something else of it, which this page does not show.
     pub differs_in: Vec<String>,

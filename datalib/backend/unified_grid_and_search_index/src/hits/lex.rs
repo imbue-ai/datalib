@@ -39,10 +39,7 @@ mod fts5_tests {
     fn several_words_make_one_phrase() {
         assert_eq!(
             fts5_phrase_query("warp core breach"),
-            Some(WordsQuery {
-                anywhere: r#"{title body} : ("warp core breach")"#.into(),
-                title: r#"{title} : ("warp core breach")"#.into(),
-            })
+            Some(WordsQuery(r#"{title body} : ("warp core breach")"#.into()))
         );
         assert_eq!(fts5_phrase_query("warp"), None);
     }
@@ -53,17 +50,11 @@ mod fts5_tests {
     fn every_word_is_required_and_one_is_the_pieces_own() {
         assert_eq!(
             fts5_query("warp core deck"),
-            Some(WordsQuery {
-                anywhere: r#"{title body context} : ("warp" AND "core" AND "deck") AND {title body} : ("warp" OR "core" OR "deck")"#.into(),
-                title: r#"{title context} : ("warp" AND "core" AND "deck") AND {title} : ("warp" OR "core" OR "deck")"#.into(),
-            })
+            Some(WordsQuery(r#"{title body context} : ("warp" AND "core" AND "deck") AND {title body} : ("warp" OR "core" OR "deck")"#.into()))
         );
         assert_eq!(
             fts5_query("warp"),
-            Some(WordsQuery {
-                anywhere: r#"{title body} : ("warp")"#.into(),
-                title: r#"{title} : ("warp")"#.into(),
-            })
+            Some(WordsQuery(r#"{title body} : ("warp")"#.into()))
         );
         assert_eq!(fts5_query(""), None);
     }
@@ -72,7 +63,7 @@ mod fts5_tests {
     #[test]
     fn a_reference_is_any_of_its_spellings() {
         assert_eq!(
-            fts5_query("warp-core#1701 breach").map(|q| q.anywhere),
+            fts5_query("warp-core#1701 breach").map(|q| q.0),
             Some(
                 "{title body context} : ((\"warp-core 1701\" OR \"warp-core pull 1701\" \
                  OR \"warp-core issues 1701\" OR \"warp-core merge_requests 1701\") \
@@ -88,8 +79,22 @@ mod fts5_tests {
     #[test]
     fn a_quote_inside_a_word_is_doubled() {
         assert_eq!(
-            fts5_query("o\"brien").map(|q| q.anywhere),
+            fts5_query("o\"brien").map(|q| q.0),
             Some(r#"{title body} : ("o""brien")"#.into())
+        );
+    }
+
+    /// The index holds no symbol, so a phrase pasted with one asks for the
+    /// words around it.
+    #[test]
+    fn a_symbol_in_a_phrase_is_not_asked_for() {
+        assert_eq!(
+            phrase("sweep\u{1f923} \u{1f6f0} complete"),
+            "\"sweep    complete\""
+        );
+        assert_eq!(
+            phrase("caf\u{e9} e\u{301}t\u{e9}"),
+            "\"caf\u{e9} e\u{301}t\u{e9}\""
         );
     }
 

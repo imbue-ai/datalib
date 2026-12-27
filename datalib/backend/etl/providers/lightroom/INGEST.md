@@ -95,7 +95,7 @@ Tables and their rows. Deliberately not mirrored:
 
 | Dropped | Why |
 | --- | --- |
-| The source's indexes | A secondary index costs space in every commit and buys a backup nothing. A provider whose tables are read by a column that is not the key names that one index itself (`MirrorOptions::indexes`), and the mirror makes it each time it fills the table: WhatsApp's `message.chat_row_id`, and Lightroom's and Apple Photos' tables by the column that names a photo (`schema_raw.rs`). |
+| The source's indexes | A secondary index costs space in every commit and buys a backup nothing. A provider whose tables are read by something other than the key names those indexes itself (`MirrorOptions::indexes`), and the mirror makes them each time it fills the table. Here they are the columns that name a photo (`schema_raw.rs`). |
 | Shadow tables | The backing storage of a virtual table (`<name>_node`, `_content`, …): an index's pages as blobs. The virtual table itself is mirrored, as rows, when the engine has its module (rtree does); one it lacks is skipped with a warning. `PRAGMA table_list` is what tells a shadow table from a real one — `sqlite_master` calls both `table`. A Lightroom catalog has none; a Photos library has an R-tree. |
 | Triggers, views | Behavior, not data. The mirror is never written to by an application. |
 | CHECK / FOREIGN KEY, collations | `PRAGMA table_info` doesn't surface them, and enforcing the source's integrity rules on a copy of already-valid data buys nothing. |
@@ -433,6 +433,36 @@ If the read-only open fails — the classic case being a WAL catalog whose
 `-shm` file we're not allowed to touch — it falls back to copying the
 catalog and its `-wal` / `-shm` / `-journal` sidecars, warns, and carries
 on.
+
+Either way the run writes a file the size of the catalog into the temp
+folder, so that folder needs the room. The mirror copies one table at a
+time; reading the live file directly would take each table at a
+different moment, and would hold a read on Lightroom's file, which keeps
+its `-wal` from being folded back in, for the whole run.
+
+On a mac, where a step may write only inside the library and the temp
+folder ([`config_model.md`](/docs/dev/config_model.md) §"What a step may
+write, on a mac"), which of the two happens depends on what is beside
+the catalog:
+
+| beside the catalog | what happens |
+|---|---|
+| `-wal` and `-shm`, as while Lightroom runs | `VACUUM INTO`, including the rows still in the `-wal` |
+| no `-shm`, if Lightroom removes it when it quits | the read-only open has to create `-shm`, the hold refuses that, and the run copies the catalog instead; `std::fs::copy` clones the file when the temp folder is on the same APFS volume |
+
+With `-shm` there but not writable, SQLite reads without recording its
+place in the `-wal`, and the snapshot still holds to one moment: on
+macOS 26.7, 7 `VACUUM INTO`s of a 250 MB and a 2.5 GB WAL database,
+each under up to 100,000 commits from a writer that folded its `-wal`
+back in every 50 pages, all kept an invariant that every commit kept.
+`doltlite_facts_test`'s `a_snapshot_of_a_busy_wal_file_is_one_moment_with_a_read_only_shm`
+checks the same on Linux, with `readonly_shm=1` in place of the hold.
+A copy of a closed catalog is as consistent as the snapshot: nothing is
+writing it. Each run logs which of the two it took and how long, beside
+the time of each table and of the commit
+([`logging.md`](/docs/dev/logging.md) §"After a large sync"). Opening with `immutable=1` would need no `-shm`, but it
+ignores the `-wal`, so it would miss what Lightroom has committed while
+running.
 
 ## Verified against four real catalogs
 

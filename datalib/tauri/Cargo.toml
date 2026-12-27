@@ -38,6 +38,9 @@ anyhow = "1.0"
 # lock as a transitive tauri dep; named directly here because the
 # launcher reads and writes that file itself.
 serde_json = "1.0"
+# Reads a library's config for the dialog that asks whether to trust it
+# (`src/trust.rs`). Already in the lock under tauri.
+toml = "1"
 # Reopens the main window at its last size.
 tauri-plugin-window-state = "2"
 # Where a window may go (`src/navigation.rs`), a module free of tauri so

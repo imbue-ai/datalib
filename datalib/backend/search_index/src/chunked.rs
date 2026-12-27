@@ -8,7 +8,7 @@
 //! time under the `embedder` lock, and the `unified_grid_and_search_index`
 //! step's sweep, which never runs beside one.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{Context, Result};
 use sqlx::sqlite::SqliteConnection;
@@ -69,40 +69,6 @@ const SEARCH_CHUNKED_DDL: &str = "CREATE TABLE IF NOT EXISTS search_chunked (
         text_version INTEGER NOT NULL,
         UNIQUE (document_uuid, model)
     )";
-
-/// The chunk tables as builds that filed a document's chunks by their
-/// place in the whole document made them: dropped and made again in
-/// [`DDL`]'s shape ([`crate::cache::cut_by_node`]).
-pub(crate) const DDL_BEFORE_NODES: [&str; 3] = [
-    SEARCH_CHUNKED_DDL,
-    "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (model, source_id)",
-    SEARCH_CHUNKS_DDL_BEFORE_NODES,
-];
-
-/// The chunk tables as builds that cut one model's chunks made them, with
-/// no model named ([`crate::cache::key_by_model`]).
-pub(crate) const DDL_BEFORE_KEYS: [&str; 3] = [
-    "CREATE TABLE IF NOT EXISTS search_chunked (
-        doc_id INTEGER PRIMARY KEY,
-        source_id TEXT NOT NULL,
-        document_uuid TEXT NOT NULL UNIQUE,
-        text_hash_blake3 TEXT NOT NULL,
-        text_version INTEGER NOT NULL
-    )",
-    "CREATE INDEX IF NOT EXISTS search_chunked_by_source ON search_chunked (source_id)",
-    SEARCH_CHUNKS_DDL_BEFORE_NODES,
-];
-
-const SEARCH_CHUNKS_DDL_BEFORE_NODES: &str = "CREATE TABLE IF NOT EXISTS search_chunks (
-        doc_id INTEGER NOT NULL,
-        seq INTEGER NOT NULL,
-        start_byte INTEGER NOT NULL,
-        end_byte INTEGER NOT NULL,
-        first_section INTEGER NOT NULL,
-        last_section INTEGER NOT NULL,
-        hash TEXT NOT NULL,
-        PRIMARY KEY (doc_id, seq)
-    ) WITHOUT ROWID";
 
 /// How many documents one bound JSON array names.
 const BATCH: usize = 5_000;
@@ -243,31 +209,38 @@ impl InferenceCache {
         Ok(out)
     }
 
-    /// Of these documents' nodes, each `(uuid, hash)` cut for `model` whose
-    /// every chunk has a vector.
-    pub async fn embedded_nodes(
+    /// Those of `documents` that were cut for `model` from the key given,
+    /// with a vector for every chunk.
+    pub async fn embedded_whole(
         &self,
         model: &str,
-        document_uuids: &[String],
-    ) -> Result<HashSet<(String, String)>> {
-        let mut out = HashSet::new();
-        for batch in document_uuids.chunks(BATCH) {
-            let rows: Vec<(String, String)> = sql!(
-                "search_index.chunks.list_embedded_nodes_of_documents",
-                "SELECT n.uuid, n.hash FROM json_each(?1) j \
+        documents: &BTreeMap<String, IndexKey>,
+    ) -> Result<Vec<String>> {
+        let uuids: Vec<&String> = documents.keys().collect();
+        let mut out = Vec::new();
+        for batch in uuids.chunks(BATCH) {
+            let rows: Vec<(String, String, u32)> = sql!(
+                "search_index.chunks.list_documents_embedded_whole",
+                "SELECT d.document_uuid, d.text_hash_blake3, d.text_version FROM json_each(?1) j \
                    JOIN search_chunked d INDEXED BY sqlite_autoindex_search_chunked_1 \
                      ON d.document_uuid = j.value AND d.model = ?2 \
-                   JOIN search_cut_nodes n ON n.doc_id = d.doc_id \
-                  WHERE NOT EXISTS (SELECT 1 FROM search_chunks c WHERE c.node_id = n.node_id \
-                    AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.model = ?2 AND v.hash = c.hash))"
+                  WHERE NOT EXISTS (SELECT 1 FROM search_cut_nodes n \
+                     CROSS JOIN search_chunks c ON c.node_id = n.node_id \
+                    WHERE n.doc_id = d.doc_id \
+                      AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.model = ?2 AND v.hash = c.hash))"
             )
             .query_as()
             .bind(serde_json::to_string(batch)?)
             .bind(model)
             .fetch_all(&self.pool)
             .await
-            .context("read the nodes embedded whole")?;
-            out.extend(rows);
+            .context("read the documents embedded whole")?;
+            out.extend(
+                rows.into_iter()
+                    .map(keyed)
+                    .filter(|(uuid, key)| documents.get(uuid) == Some(key))
+                    .map(|(uuid, _)| uuid),
+            );
         }
         Ok(out)
     }
@@ -867,7 +840,9 @@ mod tests {
             context: String::new(),
             sections: sections
                 .iter()
-                .map(|(uuid, text)| IndexSection {
+                .enumerate()
+                .map(|(i, (uuid, text))| IndexSection {
+                    order_key: format!("{i:06}"),
                     parts: Vec::new(),
                     uuid: uuid.map(str::to_string),
                     text: text.to_string(),

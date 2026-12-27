@@ -12,6 +12,7 @@
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl_macros::{CasEdgeRow, RawTable, WirePayloadRow};
 
 pub const FILES: &str = "files";
@@ -44,6 +45,22 @@ pub struct FileRow {
     pub id_and_payload: WirePayload,
 }
 
+/// A file by the account, where the file names it: its address, a space, and
+/// its name.
+pub const FILES_BY_ACCOUNT: RawIndex = RawIndex::new(
+    "files_by_account",
+    FILES,
+    "CASE WHEN {payload->$.owners[0].me} \
+          THEN {payload->$.owners[0].emailAddress} || ' ' \
+               || coalesce({payload->$.owners[0].displayName}, '') \
+          WHEN {payload->$.lastModifyingUser.me} \
+          THEN {payload->$.lastModifyingUser.emailAddress} || ' ' \
+               || coalesce({payload->$.lastModifyingUser.displayName}, '') \
+          WHEN {payload->$.sharingUser.me} \
+          THEN {payload->$.sharingUser.emailAddress} || ' ' \
+               || coalesce({payload->$.sharingUser.displayName}, '') END",
+);
+
 /// Fields of a listing entry that change between two reads of an
 /// unedited file: a freshly signed thumbnail URL every time, avatar URLs
 /// now and then, and `isAppAuthorized`, which says whether the app asking
@@ -75,7 +92,7 @@ pub const REVISION_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["lastModifyingUser"
 /// Listed with `includeDeleted`, so a deleted comment comes back marked
 /// `deleted` rather than missing; never deleted here.
 #[derive(Debug, Clone, RawTable)]
-#[raw_table(table = "comments")]
+#[raw_table(table = "comments", index = "comments_by_file:file_id")]
 pub struct CommentRow {
     pub id_and_payload: WirePayload,
     pub file_id: String,
@@ -470,7 +487,7 @@ async fn table_exists(conn: &mut sqlx::SqliteConnection, name: &str) -> anyhow::
 }
 
 pub fn full_ddl() -> Vec<String> {
-    let mut out: Vec<String> = vec![FileRow::ddl()];
+    let mut out: Vec<String> = vec![FileRow::ddl(), FILES_BY_ACCOUNT.create_sql()];
     out.extend(RevisionRow::all_ddl());
     out.extend(CommentRow::all_ddl());
     out.extend(CaptureRow::all_ddl());

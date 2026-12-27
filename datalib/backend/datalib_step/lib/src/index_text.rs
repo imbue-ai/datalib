@@ -10,9 +10,10 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
+use datalib_etl_render::indexed_markdown::{blocking, IndexedMarkdownStore};
 use datalib_obs::status_line;
 use datalib_search_index::chunk::TokenEnds;
+use datalib_search_index::Names;
 
 /// Documents drawn together, as the keyword pass batches them.
 const BATCH: usize = 200;
@@ -74,6 +75,7 @@ pub fn write(
         else {
             continue;
         };
+        let store = store.drawn_with(names_indexed(root, source)?);
         let written = write_source(&store, source, ask, ends, out);
         store.close();
         written?;
@@ -113,6 +115,19 @@ fn write_source(
         }
     }
     Ok(())
+}
+
+/// The names the index's step last drew `source` with.
+fn names_indexed(root: &Path, source: &str) -> Result<Names> {
+    blocking(async {
+        let index = datalib_unified_grid_and_search_index::search_index::open(root).await?;
+        let Some(index) = index else {
+            return Ok(Names::default());
+        };
+        let names = index.names(source).await;
+        index.close().await;
+        names
+    })
 }
 
 /// Every group under the root with a render store, in order.

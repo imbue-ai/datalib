@@ -47,6 +47,7 @@ import {
   fieldsFor,
   layoutOf,
   listSteps,
+  namesPeopleById,
   paramsObject,
   patchSource,
   picturesAllowed,
@@ -59,6 +60,7 @@ import {
   type ConfiguredGroup,
   type FieldValues,
   type Layout,
+  type ResolveNames,
   type SearchIndexing,
   type Row,
   type SourceSteps,
@@ -147,6 +149,9 @@ const props = defineProps<{
   /// The id of every `[[applets]]` entry in the config, so an app's tile
   /// and a source's offer of one say whether it is on.
   appletIds?: Set<string>;
+  /// What the config says of people's names in search; null where it says
+  /// nothing.
+  resolveNames?: ResolveNames | null;
 }>();
 
 const emit = defineEmits<{
@@ -181,6 +186,9 @@ const emit = defineEmits<{
       /// Whether its pictures are embedded for search by meaning: an
       /// `embed_images` step, for a type that has one (`picturesAllowed`).
       embedPictures: boolean;
+      /// The names search finds people by, to write for the whole library;
+      /// null leaves the config as it is.
+      resolveNames: ResolveNames | null;
       /// The built-in applet the source offers (`CatalogEntry.applet`),
       /// and whether it is to be on. Null when the entry offers none.
       applet: { id: string; on: boolean } | null;
@@ -257,6 +265,39 @@ const searchIndexing = computed<SearchIndexing>(() => {
   if (!renders.value || !providerRenders.value || !keywordWanted.value) return "none";
   return embedWanted.value && embeds.value ? "keyword_and_embed" : "keyword";
 });
+
+/// The names search finds people by, which is one setting for the library.
+/// Adding a source to a config that does not say writes the default. An
+/// edit shows what the config does today, so saving one that touched
+/// nothing writes nothing.
+const NAME_CHOICES: { value: ResolveNames; label: string; help: string }[] = [
+  {
+    value: "contact_or_source",
+    label: "The name you gave them, or else the source’s",
+    help: "The contact you linked them to in the contacts app, or what the source calls them where you have linked none.",
+  },
+  {
+    value: "source",
+    label: "What the source calls them",
+    help: "The name on their card in this source. Contacts are not read.",
+  },
+  {
+    value: "off",
+    label: "None",
+    help: "Words find only what was said; `from:riker` still finds what Riker said. A changed name indexes nothing again.",
+  },
+];
+const namesAtFirst: ResolveNames =
+  props.resolveNames ?? (props.editing ? "off" : "contact_or_source");
+const namesWanted = ref<ResolveNames>(namesAtFirst);
+const asksNames = computed(
+  () => namesPeopleById(chosen.value?.type) && searchIndexing.value !== "none",
+);
+const resolveNames = computed<ResolveNames | null>(() =>
+  asksNames.value && (!isEdit.value || namesWanted.value !== namesAtFirst)
+    ? namesWanted.value
+    : null,
+);
 
 /// The built-in applet this source's form offers, and whether the config
 /// has it. A new source offers it on; an edit starts from the config, so
@@ -1564,6 +1605,7 @@ function submit() {
     renderId: source.value.renderId,
     searchIndexing: searchIndexing.value,
     embedPictures: embedPictures.value,
+    resolveNames: resolveNames.value,
     applet: offeredApplet.value ? { id: offeredApplet.value.id, on: appletWanted.value } : null,
   });
 }
@@ -2611,6 +2653,44 @@ function submit() {
                         }}; nothing leaves this computer. About ten seconds a picture on four CPU
                         cores, so thousands of pictures take a day or more.
                       </small>
+                    </span>
+                  </label>
+                </div>
+              </section>
+
+              <section
+                v-if="asksNames"
+                class="wiz-field wiz-row"
+                role="radiogroup"
+                aria-label="Names in search"
+              >
+                <span class="wiz-label">Names in search</span>
+                <div class="wiz-controls">
+                  <small class="wiz-help">
+                    This source’s messages hold people’s ids, not their names. This is the name
+                    search finds them by, so that <code>riker warp</code> finds what Riker said of
+                    warp. <b>One setting for every source in the library</b> (<code
+                      >resolve_names</code
+                    >
+                    on <code>unified_grid_and_search_index</code>): changing it, or a name it uses,
+                    makes the next sync index such sources again, and embed again the messages that
+                    hold the name.
+                  </small>
+                  <label v-for="c in NAME_CHOICES" :key="c.value" class="wiz-choice">
+                    <input
+                      v-model="namesWanted"
+                      type="radio"
+                      name="wiz-resolve-names"
+                      :value="c.value"
+                    />
+                    <span>
+                      {{ c.label }}
+                      <small class="wiz-help"
+                        ><template v-for="(part, i) in codeParts(c.help)" :key="i"
+                          ><code v-if="part.code">{{ part.text }}</code
+                          ><template v-else>{{ part.text }}</template></template
+                        ></small
+                      >
                     </span>
                   </label>
                 </div>

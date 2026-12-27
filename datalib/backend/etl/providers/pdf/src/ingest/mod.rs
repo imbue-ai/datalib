@@ -20,7 +20,7 @@ use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_files::fswalk;
 
-pub use db::{db_path_for, RawDb, RenderTarget};
+pub use db::{db_path_for, RawDb};
 use schema_raw::{PdfDocumentRow, PdfKind, PdfPathRow, PdfScanMetaRow};
 
 /// Rows are flushed to the store in batches of this size so memory stays

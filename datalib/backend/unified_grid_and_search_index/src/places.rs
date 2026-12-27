@@ -174,7 +174,8 @@ pub const HOLDING_PLACES_SQL: Sql = sql!(
 /// `node_counts` ([`Below`]). A node the table does not name is left out.
 pub const BELOW_SQL: Sql = sql!(
     "unified_grid_and_search_index.read_counts_below",
-    "SELECT node_uuid, items - (own > 0) AS items, bytes, searched, embedded FROM node_counts \
+    "SELECT node_uuid, items - (own > 0) AS items, bytes, searched, \
+            searched - unembedded AS embedded FROM node_counts \
       WHERE node_uuid IN (SELECT value FROM json_each(?))"
 );
 
@@ -186,9 +187,8 @@ pub struct Below {
     pub items: i64,
     /// The bytes of its subtree's rows, its own included.
     pub bytes: i64,
-    /// The pieces of its subtree's documents that search holds, and how
-    /// many of them meaning finds: messages, and each document's text
-    /// before its first.
+    /// The nodes of its subtree whose text search holds, and how many of
+    /// them are embedded: messages, and each document with text of its own.
     pub searched: i64,
     pub embedded: i64,
 }

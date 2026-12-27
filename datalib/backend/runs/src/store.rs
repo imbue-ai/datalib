@@ -534,6 +534,7 @@ pub struct Snapshot {
     pub kind: Option<String>,
     pub reason: Option<String>,
     pub steps: Vec<SnapshotStep>,
+    /// Without an invocation's [`datalib_metrics::REPORTED_AT_END`].
     pub metrics: Vec<MetricValue>,
     /// `warn` and `error` log rows per step — the E of USE.
     pub errors: BTreeMap<String, i64>,
@@ -992,18 +993,22 @@ async fn read_snapshot(pool: &SqlitePool, id: Option<&str>) -> Result<Snapshot, 
         })
         .collect();
     // A value the runner keeps for a step it is not running is the live
-    // one only when nothing newer stands for it.
+    // one only when nothing newer stands for it. What the steps' SQL cost
+    // is left out: it is nearly every row there is, and Manage asks for a
+    // snapshot on each refresh to draw none of it.
     let metrics = sql!(
         "runs.list_metrics_of_invocations",
         "SELECT invocation_id, NULL AS run_id, step, name, labels, value, updated_at_utc, \
            tz_offset FROM invocation_metrics \
-         WHERE invocation_id IN (SELECT value FROM json_each(?1)) \
-            OR (?2 AND invocation_id = '') \
+         WHERE (invocation_id IN (SELECT value FROM json_each(?1)) \
+            OR (?2 AND invocation_id = '')) \
+           AND name NOT IN (SELECT value FROM json_each(?3)) \
          ORDER BY step, name, labels, updated_at_utc"
     )
     .query()
     .bind(&ids_json)
     .bind(id.is_none())
+    .bind(serde_json::json!(datalib_metrics::REPORTED_AT_END).to_string())
     .fetch_all(pool)
     .await?
     .iter()

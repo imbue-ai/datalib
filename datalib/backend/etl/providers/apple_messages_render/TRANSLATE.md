@@ -6,6 +6,18 @@ everything that reads meaning into it is here. Each `chat` row is one
 document (kind `Messages Chat`) through
 [chat-common](../../chat-common/README.md), its messages under it.
 
+## Incrementality
+
+`src/organize.rs` is a list of functions for the
+[organize engine](../../organize/README.md), which runs each again when a
+row it read changes.
+
+| function | one for each | makes |
+| --- | --- | --- |
+| `placed` | `chat` row | its `organize_chats` row: its guid, which its node is minted from |
+| `message` | `message` row | the message, with its attachments and the tapbacks on it |
+| `chat` | `chat` row | the chat, with its members and what its messages add up to |
+
 ## The body is not in `message.text`
 
 Since macOS Ventura the `text` column is usually NULL and the body is in
@@ -90,7 +102,9 @@ An inline reply carries `thread_originator_guid`, the guid of the
 message that started the thread it was sent in; it is a reply edge to
 that message when the chat holds it. A `chat.db` from before inline
 replies has no such column. `item_type != 0` marks a group event
-(participant added or removed, a rename, someone leaving), a system note.
+(participant added or removed, a rename, someone leaving), drawn as a
+system line that names who did it (`handle_id`, or "You") and, for one
+added or removed, who it was done to (`other_handle`), each a chip.
 
 ## Ids
 

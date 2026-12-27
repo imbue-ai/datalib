@@ -289,21 +289,6 @@ pub async fn clear_scope(pool: &SqlitePool, scope: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn clear_scope_prefix(pool: &SqlitePool, prefix: &str) -> Result<()> {
-    let under = format!("{}{prefix}", ProblemKey::records_of(INGESTED_FILES_TABLE));
-    delete_problems_under(pool, &under).await?;
-    sql!(
-        "etl.files.checkpoint.delete_files_under_scope_prefix",
-        "DELETE FROM ingested_files WHERE scope LIKE ?"
-    )
-    .query()
-    .bind(format!("{prefix}%"))
-    .execute(pool)
-    .await
-    .with_context(|| format!("clear ingested_files scope LIKE {prefix}%"))?;
-    Ok(())
-}
-
 async fn delete_problems_under(pool: &SqlitePool, key_prefix: &str) -> Result<()> {
     let end = datalib_etl::key_range::prefix_end(key_prefix)
         .with_context(|| format!("no key follows the prefix {key_prefix:?}"))?;
@@ -328,7 +313,6 @@ mod tests {
     use crate::file_changes_scan;
     use crate::fingerprint_cache::FingerprintCache;
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-    use std::path::Path;
     use std::str::FromStr;
     use tempfile::tempdir;
 
@@ -589,26 +573,5 @@ mod tests {
             "the cache vouched for the old bytes' hash",
         );
         assert_eq!(second.changes_since(&cursor).needs_reading().count(), 1);
-    }
-
-    #[tokio::test]
-    async fn clear_scope_prefix_drops_all_matching() {
-        let e = env().await;
-        e.write("a.txt", b"hi");
-        let scan = e.scan().await;
-        let f = scan.file("a.txt").unwrap();
-        for scope in ["google_takeout/maps", "google_takeout/youtube", "other/x"] {
-            record_file_pool(&e.pool, scope, f, &now()).await.unwrap();
-        }
-        clear_scope_prefix(&e.pool, "google_takeout/")
-            .await
-            .unwrap();
-        let remaining: i64 = test_sql!("SELECT count(*) FROM ingested_files")
-            .query_scalar()
-            .fetch_one(&e.pool)
-            .await
-            .unwrap();
-        assert_eq!(remaining, 1);
-        let _: &Path = &e.tree;
     }
 }

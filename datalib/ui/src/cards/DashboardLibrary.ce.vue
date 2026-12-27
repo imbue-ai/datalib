@@ -18,7 +18,7 @@ defineProps<{ d: Dashboard }>();
     </h2>
     <div class="library">
       <div class="stats">
-        <span
+        <span v-if="d.totalItems !== null"
           ><span class="stat">{{ d.totalItems.toLocaleString() }}</span> items</span
         >
         <span

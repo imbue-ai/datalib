@@ -1,7 +1,8 @@
 //! Slack synth → playback → download round-trip.
 
-use datalib_etl_slack::ingest::{block_on_load_all, db_path_for};
+use datalib_etl_slack::ingest::db_path_for;
 use datalib_etl_slack::recorded::History;
+use datalib_etl_slack_loaded::block_on_load_all;
 use serde_json::json;
 
 use crate::support::{fetch_into, msg, record_general, Tree};
@@ -25,8 +26,7 @@ async fn slack_synth_playback_extract_roundtrip() {
     let db_path = db_path_for(&t.out);
     assert!(db_path.exists(), "expected DB at {}", db_path.display());
     let raw = block_on_load_all(&db_path).expect("load db");
-    let ws = raw.workspace.expect("workspace");
-    assert_eq!(ws["team_id"], "T1");
+    assert_eq!(raw.workspaces[0]["team_id"], "T1");
     assert_eq!(raw.users.len(), 1);
     assert_eq!(raw.channels.len(), 1);
     assert_eq!(raw.messages.len(), 1);

@@ -255,6 +255,7 @@ async fn main() -> anyhow::Result<()> {
     // on the way out.
     let applets = state.applets.clone();
     let sync = state.sync.clone();
+    let app = state.app.clone();
     let shutting_down = state.shutting_down.clone();
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {
@@ -264,7 +265,9 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     tracing::info!("datalib-http: shutting down, stopping applets and syncs");
     applets.shutdown();
-    if !sync.shutdown(SYNC_STOP_WAIT).await {
+    let steps_stopped = sync.shutdown(SYNC_STOP_WAIT).await;
+    app.close().await;
+    if !steps_stopped {
         // A step still checkpointing on its SIGINT would be SIGKILLed by
         // the runtime's teardown, which drops its handle. Exiting instead
         // leaves it to finish stopping, and the next boot closes the run.

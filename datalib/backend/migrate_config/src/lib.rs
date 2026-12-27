@@ -65,6 +65,7 @@ pub mod config_entries;
 pub mod conversation_settings;
 pub mod convert;
 pub mod explicit_steps;
+pub mod held_network;
 pub mod index_name;
 pub mod index_step_name;
 pub mod input_patterns;

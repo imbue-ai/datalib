@@ -26,6 +26,9 @@ import {
   embedsPicturesOf,
   setTimeSeriesStep,
   setOccurrencesStep,
+  setResolveNames,
+  resolveNamesOf,
+  type ResolveNames,
   searchIndexingOf,
   type SearchIndexing,
   unwireFromFanIns,
@@ -280,6 +283,8 @@ export function useSourcesCard(ctx: CardCtx) {
       path: configPath.value,
     }),
   );
+
+  const resolveNames = computed(() => resolveNamesOf(sources.value));
 
   /// Ids already spoken for: every group, plus the written id of every
   /// step outside a group. A custom step's id is reserved whole, not by
@@ -810,6 +815,7 @@ export function useSourcesCard(ctx: CardCtx) {
     renderId: string | null;
     searchIndexing: SearchIndexing;
     embedPictures: boolean;
+    resolveNames: ResolveNames | null;
     applet: { id: string; on: boolean } | null;
   }) {
     const text = await configToEdit();
@@ -859,6 +865,7 @@ export function useSourcesCard(ctx: CardCtx) {
     } else {
       next = setSearchSteps(next, payload.id, "none");
     }
+    if (payload.resolveNames) next = setResolveNames(next, payload.resolveNames);
     next = setTimeSeriesStep(next, payload.id, payload.entry.type, payload.entry.package);
     next = setOccurrencesStep(next, payload.id, payload.entry.type);
     // A package source's applets come with it, and leave with its group.
@@ -1195,6 +1202,7 @@ export function useSourcesCard(ctx: CardCtx) {
     wizardKey,
     takenIds,
     appletIds,
+    resolveNames,
     editing,
     closeWizard,
     onWizardSubmit,

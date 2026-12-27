@@ -3,6 +3,7 @@
 use datalib_etl::account::{self, AccountRow};
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::{sql, sql_id, Sql};
@@ -51,11 +52,16 @@ pub struct ChatItemRow {
     pub date_sent: i64,
 }
 
-/// Index on `chat_items(chat_id, date_sent)` — supports the
-/// "all messages in a chat, ordered by time" query that render
-/// uses to materialize one document per chat.
+/// Which chats have messages, and a chat's in the order they were sent.
 pub const CHAT_ITEMS_BY_CHAT_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS chat_items_by_chat ON chat_items(chat_id, date_sent)";
+/// A message by its chat and when it was sent, which is all a quote says
+/// of the one it answers.
+pub const CHAT_ITEMS_BY_SENT: RawIndex = RawIndex::new(
+    "chat_items_by_sent",
+    "chat_items",
+    "{chat_id} || ' ' || {date_sent}",
+);
 
 /// `chat_item_attachments` — one attachment slot of a chat item:
 /// `owner_id` is the `chat_items.id`, `name` Signal's `media_name`.
@@ -292,6 +298,7 @@ pub fn full_ddl() -> Vec<String> {
         ChatRow::ddl(),
         ChatItemRow::ddl(),
         CHAT_ITEMS_BY_CHAT_INDEX_DDL.to_string(),
+        CHAT_ITEMS_BY_SENT.create_sql(),
         // Resume cursor — see INGESTED_BACKUPS_DDL. Not in
         // DATA_TABLES because it has no upstream-id / bookkeeping
         // shape.

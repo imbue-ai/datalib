@@ -2,10 +2,11 @@
 // node, and a search finds it (docs/dev/search.md). The count on a source
 // or a step is how many its search finds, and double-clicking the count
 // opens that same search, so the two cannot differ.
-import { shallowRef } from "vue";
+import { effectScope, shallowRef, watch } from "vue";
 import { fetchGroups, type Chip, type ManageRow } from "@/api";
 import { filterToken } from "@/grid/query";
 import { changed, oneAtATime, subscribeLive } from "@/live";
+import { hasIndex } from "@/indexApplet";
 import { countOf } from "./dashboard";
 
 /// A source, or a step of one, as a Manage row names it.
@@ -121,6 +122,7 @@ export function setCounts(next: Counts): void {
 }
 
 async function count(): Promise<void> {
+  if (!hasIndex.value) return setCounts(new Map());
   const ask = (muted: "yes" | "no") =>
     fetchGroups(`kind:Problem muted:${muted}`, "source_ref,step_id,severity", undefined, {
       quiet: true,
@@ -145,6 +147,8 @@ export function followProblems(): void {
   following = true;
   const recount = oneAtATime(count);
   recount();
+  // Detached: the card that asked first may close, and the counts go on.
+  effectScope(true).run(() => watch(hasIndex, recount));
   subscribeLive({
     root: (e) => {
       if (e.kind === "index_changed" || changed(e, "curated")) recount();

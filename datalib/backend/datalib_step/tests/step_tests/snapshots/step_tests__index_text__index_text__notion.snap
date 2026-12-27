@@ -8,21 +8,49 @@ title: Recommend we lower sensor gain to avoid tipping off the Romulans. | text:
 In: Bridge Operations Handbook (Notion Page)
 
 > The USS Enterprise-D is on a deep-space survey near the Romulan Neutral Zone. Coordinate any sensor sweeps with Data before adjusting sensor gain.
-## Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:00
+
+--- chunk 1
+title: Recommend we lower sensor gain to avoid tipping off the Romulans. | text: Source: Notion
+In: Bridge Operations Handbook (Notion Page)
+
+geordi.laforge@enterprise.starfleet.invalid — Tue 15 Apr 2369 01:00
 
 Recommend we **lower sensor gain** to avoid tipping off the Romulans.
-## Data <data@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:05
+
+
+--- chunk 2
+title: Recommend we lower sensor gain to avoid tipping off the Romulans. | text: Source: Notion
+In: Bridge Operations Handbook (Notion Page)
+
+data@enterprise.starfleet.invalid — Tue 15 Apr 2369 01:05
 
 Concur, Commander. Reducing gain by 30%.
 
+
+=== notion 00000000-0000-84d0-923c-a734c8001237 Beverly Crusher
+--- chunk 0
+title: Beverly Crusher | text: Source: Notion
+In: People
+
+# Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid>
+
+Email: beverly.crusher@enterprise.starfleet.invalid
+
+=== notion 00000000-0000-85a8-a3dd-b8c27dfc88dd Geordi La Forge
+--- chunk 0
+title: Geordi La Forge | text: Source: Notion
+In: People
+
+# Geordi La Forge <geordi.laforge@enterprise.starfleet.invalid>
+
+Email: geordi.laforge@enterprise.starfleet.invalid
+
 === notion 00000000-0000-86d5-851e-a6d36ec0864a Make it so.
 --- chunk 0
-title: Make it so. | text: Source: Notion
-In: Bridge Operations Handbook (Notion Page)
-
-## Beverly Crusher <beverly.crusher@enterprise.starfleet.invalid> Tue Apr 15th, 2369 at 01:10
+title: Make it so. | text: beverly.crusher@enterprise.starfleet.invalid — Tue 15 Apr 2369 01:10
 
 Make it so.
+
 
 === notion 00000000-0000-875a-b2eb-6bcaed4c1ef2 Jean-Luc Picard
 --- chunk 0
@@ -32,6 +60,15 @@ In: People
 # Jean-Luc Picard <jean-luc.picard@enterprise.starfleet.invalid>
 
 Email: jean-luc.picard@enterprise.starfleet.invalid
+
+=== notion 00000000-0000-898e-b0d0-5a291d17c6d5 Data
+--- chunk 0
+title: Data | text: Source: Notion
+In: People
+
+# Data <data@enterprise.starfleet.invalid>
+
+Email: data@enterprise.starfleet.invalid
 
 === notion 0b75b842-ba60-80be-84aa-6689a4283f0f Prime Directive Briefing
 --- chunk 0

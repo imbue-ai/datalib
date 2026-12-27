@@ -3,7 +3,7 @@
 // the newest documents, kept live, and the actions its buttons take.
 // Read from endpoints other cards already use (the manage rows and the
 // search), so it adds no backend of its own.
-import { computed, onBeforeUnmount, onMounted, reactive, ref, type Ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from "vue";
 import { type ManageResponse, type ManageRow, type SearchRow } from "@/api";
 import { useApi } from "@/cards/cardApi";
 import { changed, oneAtATime, subscribeLive } from "@/live";
@@ -13,6 +13,7 @@ import { syncAllButton } from "@/config/syncAll";
 import { isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { copyToClipboard } from "@/clipboard";
 import { pushToast } from "@/toasts";
+import { hasIndex } from "@/indexApplet";
 import { logSource } from "./libs/logView";
 import { followProblems, problemsSource, withProblems } from "./problems";
 import { statusTone, needsYou, type Tone } from "./dashboard";
@@ -46,7 +47,7 @@ export function useDashboard(
   const refreshRecent = oneAtATime(() => loadRecent());
 
   async function loadRecent() {
-    if (!opts.recent) return;
+    if (!opts.recent || !hasIndex.value) return;
     try {
       recent.value = (await api.fetchSearch("is:document", 12)).rows;
     } catch {
@@ -61,7 +62,12 @@ export function useDashboard(
   const sources = computed(() => groups.value.filter((r) => r.type !== null && !r.dropped));
   const attention = computed(() => needsYou(groups.value));
 
-  const totalItems = computed(() => sources.value.reduce((n, r) => n + (r.items.value ?? 0), 0));
+  /// Null when no source counts its items, as none does that only downloads.
+  const totalItems = computed(() => {
+    const counted = sources.value.flatMap((r) => (r.items.value === null ? [] : [r.items.value]));
+    if (counted.length === 0 && sources.value.length > 0) return null;
+    return counted.reduce((n, items) => n + items, 0);
+  });
   const rootBytes = computed(() => manage.value?.storage.root.bytes ?? 0);
 
   /// The storage bar: one segment per source, largest first, then what
@@ -80,7 +86,7 @@ export function useDashboard(
       out.push({
         id: "rest",
         node: null,
-        label: "Search index and app data",
+        label: hasIndex.value ? "Search index and app data" : "App data",
         bytes: rest,
         tone: "seg-rest",
       });
@@ -170,6 +176,8 @@ export function useDashboard(
     return `tone-${statusTone(row.status.key)}`;
   }
 
+  watch(hasIndex, refreshRecent);
+
   let stop: (() => void) | null = null;
   let tick: ReturnType<typeof setInterval> | null = null;
   onMounted(() => {
@@ -199,6 +207,7 @@ export function useDashboard(
 
   // Reactive, so a template reads `d.sources` rather than `d.sources.value`.
   return reactive({
+    hasIndex,
     recent,
     loadError,
     sources,

@@ -1,8 +1,42 @@
 # Facebook render
 
 What the tables of a mirrored export
-([`../facebook/INGEST.md`](../facebook/INGEST.md)) become: six feeds
-(`src/processor.rs`), and a page for every other file (`src/pages.rs`).
+([`../facebook/INGEST.md`](../facebook/INGEST.md)) become: six feeds,
+and a page for every other file (`src/pages.rs`).
+
+## Incrementality
+
+[`organize.rs`](src/organize.rs) is the list of functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `placed` | conversation, group post and file | the place it is in, a row of `organize_chats` |
+| `place` | place so named | the inbox, the group or the export folder |
+| `edited` | posts, and comments | which one each saved version is of, a row of `organize_facebook_versions` |
+| `version` | saved version | the version, folded above the text it became |
+| `post` | post | its text and its files |
+| `post_page`, `gone_post_page` | post, and saved version | the post's document; a version's only where it is the last of a post the export no longer has |
+| `comment` | comment | it |
+| `reacted` | reaction record | which reaction it is of, a row of `organize_facebook_reactions` |
+| `reaction` | reaction | it, from the one or two records of it |
+| `feed` | the comments, and the reactions | the document they are in |
+| `photos` | album | its description and its photos |
+| `album` | album | its document |
+| `message` | message | it, with its reactions |
+| `conversation` | conversation | its document |
+| `people` | the friends | the place they are in |
+| `friend` | friend | their card |
+| `file` | file no feed draws | its page and its records |
+| `unshown` | the store | the warning that names the files with no page |
+
+A new message makes itself and its conversation's own node, for what the
+messages add up to. An edit names neither the post nor the comment it is
+of, and a new one may be any one's, so `edited` reads every one of them
+where there are edits. A record of a file is told from those like it by
+how many come before it, so `file` makes all of a file's at once. Each
+post, comment and reaction is under the profile's full name, so a name
+change builds them all again.
 
 | feed | table | one document per |
 |---|---|---|
@@ -29,10 +63,6 @@ a `title` sentence). Both files describe the same events, so they are
 merged on `(timestamp, reaction)`, taking what each has: the sentence
 from one, the URL from the other. The node is keyed on that pair too, so
 an export with only one of the files keeps it.
-
-Every post, comment and reaction is written under the profile's full
-name, and every document declares the profile row beside its own, so a
-name change renders them all again.
 
 ## A page for every other file
 
@@ -94,9 +124,7 @@ way and the post the other. The earlier versions fold into one "✎
 Another version" just above the text they became; the version that is
 the text now is not shown twice. An edit no post or comment matches is
 of one the export no longer has: a post of its own, or a comment at its
-own time, with its last version shown and a note saying so. Every post
-(and the comments feed) reads every edit row, since a new edit may be
-any one's.
+own time, with its last version shown and a note saying so.
 
 A post's `update_timestamp` is not an edit: on a real export it is the
 post's own time on nearly every post. A post on another page carries a
@@ -110,7 +138,7 @@ post's shape, and sits under its group, a `Facebook Group` node. The
 record names its group only in Facebook's sentence about it ("X posted
 in Ten Forward Regulars."), so the group is the one
 `groups/your_group_membership_activity.json` lists that the sentence
-names, the longest first; a group post reads those rows. A group left
+names, the longest first. A group left
 since is not listed: the post sits under no group, and a warning says
 so. A comment in a group (`your_comments_in_groups.json`) is a comment's
 shape plus a `group`, and joins the comments feed.
@@ -121,7 +149,7 @@ Facebook adds fields without notice, and a field this crate does not read
 would otherwise vanish without a word. So every Messenger
 message and conversation, post (both shapes), comment, reaction, album
 and friend is checked against the keys read, and each other key is a warning
-on the document, under the item's own node, with the field, its JSON pointer and — never the value —
+on the document, under the item's own node where it is an item's, with the field, its JSON pointer and — never the value —
 its shape: `int`, `string(12 chars)`, `object{a,b}`. A `label_values`
 entry whose label is not used is `label_values:<label>`; a
 label-less `timestamp_value` that repeats the record's own `timestamp`
@@ -133,6 +161,9 @@ is read. Beside those:
 | `uri` / `reaction`, `UncoveredType` | warning | a media entry with no file, a reaction with no emoji |
 | `content`, `NotFound` | warning | the export withholds the message (`is_geoblocked_for_viewer`, `is_unsent_image_by_messenger_kid_parent`) |
 | `group`, `NotFound` | warning | a group post whose group the membership file does not name |
+
+A message of a conversation the export does not list is in no document,
+and is an error on its raw row (`thread_id`, `NotFound`).
 
 Every table neither a feed nor a page reads (the cookie files, and any
 file outside `schema_raw::EXPORT_FOLDERS`) is counted in one

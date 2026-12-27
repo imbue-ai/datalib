@@ -63,9 +63,6 @@ crate::closed_set! {
         /// gives takes its place, or an id a record gives itself that
         /// another record already has.
         Ignored = "ignored",
-        /// A unit a render looked at produced no document, though its rows
-        /// are still upstream; an earlier document is kept.
-        NoDocument = "no_document",
         /// A configured entry upstream has sent nothing new for a while,
         /// such as a sensor out of battery.
         Silent = "silent",
@@ -78,6 +75,12 @@ crate::closed_set! {
         /// A process of a step held to no network tried to reach it and
         /// was refused; the row names the program and what it tried.
         NetworkRefused = "network_refused",
+        /// A process of a step tried to write where its sandbox does not
+        /// let it, on a mac; the row names the program and the path.
+        WriteRefused = "write_refused",
+        /// A process of a step tried to read a file its sandbox keeps from
+        /// it, on a mac, such as the server's API token.
+        ReadRefused = "read_refused",
     }
 }
 

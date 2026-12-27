@@ -6,7 +6,6 @@
 //! datalib put them there; a copy without the stamp is the person's own
 //! and is never touched.
 
-use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -94,21 +93,6 @@ pub fn plan(found: &Found, version: &str) -> Plan {
     }
 }
 
-/// latchkey's own directory: `$LATCHKEY_DIRECTORY`, else `~/.latchkey`.
-pub fn latchkey_dir() -> Option<PathBuf> {
-    latchkey_dir_from(
-        std::env::var_os("LATCHKEY_DIRECTORY"),
-        std::env::var_os("HOME"),
-    )
-}
-
-fn latchkey_dir_from(dir: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    match dir.filter(|d| !d.is_empty()) {
-        Some(dir) => Some(PathBuf::from(dir)),
-        None => Some(PathBuf::from(home.filter(|h| !h.is_empty())?).join(".latchkey")),
-    }
-}
-
 pub fn plugin_dir(latchkey_dir: &Path, plugin: &Plugin) -> PathBuf {
     latchkey_dir.join("plugins").join(plugin.service)
 }
@@ -159,20 +143,6 @@ mod tests {
         assert_eq!(plan(&Found::Ours("old".into()), v), Plan::Write);
         assert_eq!(plan(&Found::Ours(PARTIAL.into()), v), Plan::Write);
         assert_eq!(plan(&Found::Theirs, v), Plan::LeaveAlone);
-    }
-
-    #[test]
-    fn latchkeys_directory_is_its_variable_else_under_home() {
-        let some = |s: &str| Some(OsString::from(s));
-        assert_eq!(
-            latchkey_dir_from(some("/lk"), some("/home/picard")),
-            Some(PathBuf::from("/lk"))
-        );
-        assert_eq!(
-            latchkey_dir_from(some(""), some("/home/picard")),
-            Some(PathBuf::from("/home/picard/.latchkey"))
-        );
-        assert_eq!(latchkey_dir_from(None, None), None);
     }
 
     #[test]

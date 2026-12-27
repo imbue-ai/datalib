@@ -53,10 +53,7 @@ pub struct DeviceRow {
 /// JSON `null`, so "asked and empty" is distinguishable from "never
 /// asked" and a re-walk rewrites nothing.
 #[derive(Debug, Clone, RawTable)]
-#[raw_table(
-    table = "garmin_daily",
-    index = "garmin_daily_by_metric_date:metric,calendar_date"
-)]
+#[raw_table(table = "garmin_daily")]
 pub struct DailyRow {
     pub id_and_payload: WirePayload,
     pub metric: String,
@@ -219,7 +216,18 @@ pub const LADDER: &[Migration] = &[
             })
         },
     },
+    Migration {
+        version: 5,
+        name: "the index of days by metric, which no statement reads, is dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &DAYS_BY_METRIC)),
+    },
 ];
+
+/// Rung 5.
+const DAYS_BY_METRIC: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping garmin_daily_by_metric_date",
+    sql: "DROP INDEX IF EXISTS garmin_daily_by_metric_date",
+}];
 
 /// Rung 2. The table is made here rather than left to the DDL: a table
 /// the DDL adds to a store that has others deletes every

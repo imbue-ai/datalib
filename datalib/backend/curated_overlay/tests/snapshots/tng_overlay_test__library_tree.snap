@@ -68,6 +68,9 @@ Data  [area]
       - Jean-Luc Picard  (Contact)
   notion  [data]
     People  [People]
+      - Beverly Crusher  (Contact)
+      - Data  (Contact)
+      - Geordi La Forge  (Contact)
       - Jean-Luc Picard  (Contact)
     Bridge Operations Handbook  [Notion Page] · document
       - Make it so.  (Notion Comment Thread)
@@ -234,6 +237,7 @@ Data  [area]
   sms-backup-restore  [data]
     Jean-Luc Picard  [SMS Conversation] · document
     Worf  [SMS Conversation] · document
+    Deanna Troi  [SMS Conversation] · document
     Deanna Troi  [SMS Conversation] · document
     Geordi La Forge  [SMS Conversation] · document
   yolink  [data]
@@ -663,4 +667,5 @@ Manage  [area]
       Real  [Label] · 1 filed
       Senior staff (Datalib)  [Label] · 7 filed
   Packages  [area]
+  Settings  [area]
   config.toml  [area]

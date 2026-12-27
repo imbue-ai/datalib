@@ -96,7 +96,7 @@ fn render_store(root: &Path, step: &str, rows: &[ProblemRow]) -> PathBuf {
     let store =
         IndexedMarkdownStore::open(&root.join(step), datalib_schema::providers::Provider::Test)
             .unwrap();
-    store.keep_documents(rows).unwrap();
+    store.put_problems_in(&[], rows).unwrap();
     store.commit("render").unwrap();
     let path = store_path(root, step);
     store.close();

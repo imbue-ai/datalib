@@ -325,14 +325,6 @@ pub fn split_read_mark(payload: &serde_json::Value) -> (serde_json::Value, Optio
     (rest, mark.and_then(|m| m.as_str().map(String::from)))
 }
 
-/// The `read_marks` id of a conversation's mark is its conversation id,
-/// as in `channels`; of a followed thread's, its [`slack_thread_key`].
-/// They cannot collide: a thread key has two `#`, and a Slack
-/// conversation id is letters and digits.
-pub fn is_thread_mark(id: &str) -> bool {
-    id.contains('#')
-}
-
 /// `bookmarks` — the links and pinned messages in a conversation's
 /// header bar, from `bookmarks.list`. A bookmark inside a folder names
 /// the folder in `parent_id`; the folder itself is not listed (its label
@@ -539,8 +531,8 @@ async fn replies_pages_into_threads(conn: &mut sqlx::SqliteConnection) -> anyhow
 /// Rung 2. A conversation's `last_read` sat in
 /// `channel_read_states_bookkeeping.volatile_payload`, and a followed
 /// thread's in its root's `messages_bookkeeping.volatile_payload`. Each
-/// becomes a `read_marks` row, keyed as [`is_thread_mark`] says, and
-/// leaves the sidecar. The table is made here rather than by the DDL,
+/// becomes a `read_marks` row, keyed by the conversation's id or the
+/// thread's [`slack_thread_key`], and leaves the sidecar. The table is made here rather than by the DDL,
 /// which would clear the store-wide cursors for a new table.
 async fn read_marks_out_of_sidecars(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
     for ddl in datalib_etl::read_marks::ReadMarkRow::all_ddl() {

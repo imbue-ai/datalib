@@ -41,8 +41,7 @@ use datalib_etl_web::owed::{self, BatchError, Fetched, Fetcher, Listed, Outcome}
 use datalib_etl_web::owed_files::{File, SizeLimit};
 use datalib_time::IsoOffsetTimestamp;
 pub use db::{
-    block_on_load_all, db_path_for, Enumerated, FetchTarget, LoadedMessage, LoadedRaw,
-    MessageInput, OwedFile, RawDb, Thread, UserDirectoryEntry,
+    db_path_for, Enumerated, FetchTarget, MessageInput, OwedFile, RawDb, Thread, UserDirectoryEntry,
 };
 use files::{FileFetcher, FILE_BATCH};
 use frontier::{Frontier, Next, Walk};
@@ -59,8 +58,9 @@ use shapes::{
 pub const DEFAULT_SINCE: &str = "1970-01-01";
 pub const DEFAULT_REFRESH_WINDOW_DAYS: i64 = 30;
 /// How long after a conversation's refresh window was last re-read
-/// whole before a run reads it again.
-pub const DEFAULT_REFRESH_EVERY_MINUTES: i64 = 60;
+/// whole before a run reads it again. Just short of a day, so that a
+/// source synced daily, a few seconds early one day, is still due.
+pub const DEFAULT_REFRESH_EVERY_MINUTES: i64 = 23 * 60;
 
 /// How long after the user listing and the bookmarks were last read
 /// whole before a run reads them again. A new poster does not wait for

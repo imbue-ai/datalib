@@ -70,6 +70,11 @@ pub fn check(
                 .map(|_| Vec::new())
                 .map_err(|e| format!("{e:#}"));
         }
+        Function::UnifiedGridAndSearchIndex => {
+            return crate::unified_grid_and_search_index::Params::from_json(params)
+                .map(|_| Vec::new())
+                .map_err(|e| format!("{e:#}"));
+        }
         Function::Embed => return modal_threshold(What::Chunks, params),
         Function::EmbedImages => return modal_threshold(What::Pictures, params),
         Function::Ingest => Phase::Ingest,
@@ -126,6 +131,32 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].step, "slack/ingest");
         assert!(found[0].message.contains("chanels"), "{found:?}");
+    }
+
+    /// The index step's params are planned too: a name for people that is
+    /// not one it takes is refused here, with the ones it does, and not at
+    /// the next sync.
+    #[test]
+    fn an_index_step_s_names_are_planned() {
+        let found_for = |params: &str| {
+            check(&format!(
+                "[[groups]]\nid = \"unified_grid_and_search_index\"\n\n[[steps]]\n\
+                 id = \"unified_grid_and_search_index/unified_grid_and_search_index\"\n\
+                 command = \"datalib-step run unified_grid_and_search_index\"\n\
+                 inputs = []\nreads = \"pinned\"\n\n[steps.params]\n{params}\n"
+            ))
+        };
+        for taken in ["contact_or_source", "source", "off"] {
+            let found = found_for(&format!("resolve_names = \"{taken}\""));
+            assert!(found.is_empty(), "{taken}: {found:?}");
+        }
+        let found = found_for("resolve_names = \"contact\"");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].message.contains("`contact_or_source`"),
+            "{found:?}"
+        );
+        assert_eq!(found_for("resolve_name = \"off\"").len(), 1);
     }
 
     /// The one parameter of an `embed` or an `embed_images` step is planned

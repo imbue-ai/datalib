@@ -13,9 +13,13 @@ What a link gets you:
 - **Search** follows it: `with:contact:<id>` finds everything from or
   about the person under every handle linked there
   ([Searching your mirror](searching.md)).
-- **It costs nothing to make or undo.** A link is read when a chip is
-  drawn or a search runs: no document changes, and nothing is indexed
-  again.
+- **It is cheap to make or undo.** A link is read when a chip is drawn or
+  a search runs, and no document changes. Where search finds people by
+  their contact's name (`resolve_names = "contact_or_source"`, as in a new
+  library; `datalib-step help config-model`), linking or renaming a contact also
+  indexes the sources that person is in again, and embeds again the
+  messages that hold the name. So send links as one batch, not one at a
+  time.
 
 The app also holds every handle a person took off a contact. Nothing can
 rebuild what it holds from the sources, so its history keeps every
@@ -72,14 +76,16 @@ why.
 |---|---|
 | `email:riker@enterprise.org` | an address, lowercased |
 | `tel:+12025550101` | a number with its country code, `+` and digits only |
+| `tel_local:2025550101` | a number a phone recorded without its country code, on a text or a call |
 | `slack:T01/U02` | a Slack user, by workspace and user id |
 | `discord:<id>` | a Discord account, by its user id |
 | `signal_aci:<uuid>` | a Signal account known by no number |
 | `github:<login>`, `linkedin:<slug>` | those accounts |
 
 The other kinds, and who writes which, are in [the
-reference](../dev/contacts.md#handles). A number written without its
-country code gets no handle, so it cannot be linked as it is: `POST
+reference](../dev/contacts.md#handles). A number an address-book card
+writes without its country code gets no handle, so it cannot be linked as
+it is: `POST
 /applet/unified_grid_and_search_index/people` answers which full numbers
 it may be, in `full_numbers`. Copy handles from the query below rather
 than building them.

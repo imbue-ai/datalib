@@ -219,8 +219,9 @@ pub enum NodeName {
     /// By `(upstream_entity_kind, upstream_id)`, where the uuid embeds a
     /// stamp the raw key does not carry.
     Upstream(&'static str, String),
-    /// The document of a render unit.
-    RenderUnit(String),
+    /// The node this function made for this unit, where the raw key has
+    /// neither: `organize_nodes` says.
+    MadeFor(&'static str, String),
 }
 
 impl From<datalib_id::Identity> for NodeName {
@@ -341,21 +342,6 @@ pub fn node_found_now(
     }
 }
 
-/// The rows of every problem the render found, of `found`, with the stamps
-/// they carry.
-pub fn file(
-    found: &[ProblemRow],
-    step_id: &str,
-    provider: Provider,
-    held: &HashMap<String, HeldNode>,
-) -> Result<Vec<ProblemRows>, DatalibNodeError> {
-    found
-        .iter()
-        .map(|row| node_of(row, step_id, filing_of_render(row, held)))
-        .map(|p| p.rows(provider, provider.label()))
-        .collect()
-}
-
 fn upstream(row: &ProblemRow) -> Option<UpstreamRecord> {
     Some(UpstreamRecord {
         entity_kind: row.upstream_entity_kind.clone()?,
@@ -406,11 +392,12 @@ fn message(row: &ProblemRow) -> String {
         Reason::NotFound => "is not there upstream",
         Reason::Forbidden => "cannot be read with this credential",
         Reason::Ignored => "is set, but another setting takes its place, so it does nothing",
-        Reason::NoDocument => "did not render again",
         Reason::Silent => "has sent nothing new for a while",
         Reason::NoPicture => "has no picture to read, so search by meaning cannot see it",
         Reason::NotDecoded => "is a picture in a format the search model does not read",
         Reason::NetworkRefused => "tried to reach the network, which the step may not",
+        Reason::WriteRefused => "tried to write where the step may not",
+        Reason::ReadRefused => "tried to read a file the step may not",
     };
     let rule = row
         .rule

@@ -172,6 +172,25 @@ impl ContactsReader {
         })
     }
 
+    /// Every handle on a contact, by the name of the contact it is on, the
+    /// first by name where it is on several. Suggestions are left out.
+    pub async fn names(&self) -> Result<BTreeMap<String, String>> {
+        let filing = self.filing().await?;
+        let mut names: BTreeMap<String, String> = BTreeMap::new();
+        for (id, handles) in filing.reach {
+            let Some(contact) = self.contact(&id).await? else {
+                continue;
+            };
+            for handle in handles {
+                let first = |a: &String| a.to_lowercase() <= contact.name.to_lowercase();
+                if !names.get(&handle).is_some_and(first) {
+                    names.insert(handle, contact.name.clone());
+                }
+            }
+        }
+        Ok(names)
+    }
+
     /// The contact `contact_id` is now: itself, or the one it was merged
     /// into, followed to the end; `None` for a contact the store does not
     /// have. A link that named a contact before a merge still reaches the
@@ -256,6 +275,35 @@ mod tests {
                 reach: BTreeMap::from([(riker, both.clone())]),
                 held: both,
             }
+        );
+    }
+
+    /// A handle goes by the name of the contact it is on now, through a
+    /// merge.
+    #[tokio::test]
+    async fn a_handle_is_named_by_its_contact() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::open(&store_path(tmp.path())).await.unwrap();
+        let riker = store
+            .create("Will Riker", &[email("riker@enterprise.org")])
+            .await
+            .unwrap();
+        let old = store
+            .create("W. Riker", &[email("wtr@old.org")])
+            .await
+            .unwrap();
+        store.merge(&old, &riker).await.unwrap();
+        store.rename(&riker, "Number One").await.unwrap();
+        store.close().await;
+
+        let reader = ContactsReader::open(tmp.path()).await.unwrap().unwrap();
+        let names = reader.names().await.unwrap();
+        reader.close().await;
+        assert_eq!(
+            names,
+            ["email:riker@enterprise.org", "email:wtr@old.org"]
+                .map(|h| (h.to_string(), "Number One".to_string()))
+                .into()
         );
     }
 

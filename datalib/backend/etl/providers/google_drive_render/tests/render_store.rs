@@ -1,800 +1,437 @@
-//! A Doc, a Sheet and a deck written into a real raw store the way the
-//! download writes them, then read back and rendered: the store reads (JSONB payloads, the
-//! gzipped native JSON in the CAS, the image parts) are what the unit
-//! tests cannot reach.
+//! Whatever order a Drive's rows come, change and go in, the nodes are the
+//! ones a run from nothing makes: `World` checks that after each change.
 
-use datalib_etl::doltlite_raw::{commit_run, WirePayload};
-use datalib_etl_google_drive::ingest::db::{
-    store_captures, store_places, Body, Capture, Part, Places, Split,
-};
-use datalib_etl_google_drive::ingest::schema_raw::{
-    image_part, native_part, CaptureRow, CommentRow, FileRow,
-};
+use std::collections::BTreeSet;
+
+use datalib_blob_store::ref_address;
+use datalib_etl_google_drive::ingest::schema_raw::{full_ddl, image_part, native_part};
 use datalib_etl_google_drive::ingest::shape::gzip;
-use datalib_etl_google_drive::ingest::RawDb;
-use datalib_etl_google_drive_render::render::{render_file, FileInput};
-use datalib_etl_google_drive_render::{ids, store, tree};
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::{Inputs, RawRange};
-use datalib_etl_render::section::join;
-use datalib_schema::problems::ProblemRow;
+use datalib_etl_google_drive_render::{ids, organize::GoogleDrive};
+use datalib_etl_organize_replay::World;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 
-const DOC: &str = "1PicardLogSupplemental";
-const SHEET: &str = "1LaForgeDutyRoster";
-const DECK: &str = "1RikerAwayTeamBriefing";
-const FORM: &str = "1CrusherSickbayForm";
-const DECK_IMAGE: &str = "/slides/0/pageElements/0/image/contentUrl";
-const IMAGE_POINTER: &str = "/tabs/0/documentTab/inlineObjects/kix.enterprise/\
-    inlineObjectProperties/embeddedObject/imageProperties/contentUri";
-/// The smallest PNG: its signature and an empty IHDR are enough for the
-/// blob store to name it `.png`.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+const LOG: &str = "1Log";
+const DECK: &str = "1Deck";
+const DOC: &str = "application/vnd.google-apps.document";
+const SHEET: &str = "application/vnd.google-apps.spreadsheet";
+const SLIDES: &str = "application/vnd.google-apps.presentation";
 
-fn wire(id: &str, payload: &Value) -> WirePayload {
-    WirePayload {
-        id: id.to_string(),
-        payload: payload.to_string(),
-    }
-}
-
-fn native() -> Value {
-    json!({
-        "documentId": DOC,
-        "title": "Captain's log, supplemental",
-        "tabs": [{"tabProperties": {"tabId": "t.0", "title": "Tab 1"},
-                  "documentTab": {
-                      "body": {"content": [
-                          {"paragraph": {"elements": [{"textRun": {"content": "Captain's log\n"}}],
-                                         "paragraphStyle": {"namedStyleType": "HEADING_1",
-                                                            "headingId": "h.log"}}},
-                          {"paragraph": {"elements": [
-                              {"textRun": {"content": "We have reached Farpoint. "}},
-                              {"inlineObjectElement": {"inlineObjectId": "kix.enterprise"}},
-                              {"textRun": {"content": "\n"}}],
-                                         "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"}}}]},
-                      "inlineObjects": {"kix.enterprise": {"inlineObjectProperties": {
-                          "embeddedObject": {"title": "NCC-1701-D", "imageProperties": {}}}}}}}]
-    })
-}
-
-fn capture(id: &str, mime: &str, parts: Vec<Part>, comments: Vec<(&str, Value)>) -> Capture {
-    let entry = json!({
-        "id": id, "name": "Captain's log, supplemental", "mimeType": mime, "version": "12",
-        "createdTime": "2364-03-01T08:00:00.000Z", "modifiedTime": "2364-03-02T09:00:00.000Z",
-        "webViewLink": format!("https://docs.google.com/document/d/{id}/edit"),
-        "owners": [{"displayName": "Jean-Luc Picard", "me": true,
-                    "emailAddress": "picard@enterprise.test"}],
-    });
-    Capture {
-        file: Split {
-            row: FileRow {
-                id_and_payload: wire(id, &entry),
-            },
-            volatile: None,
-        },
-        revisions: Vec::new(),
-        comments: comments
-            .into_iter()
-            .map(|(cid, c)| Split {
-                row: CommentRow {
-                    id_and_payload: wire(&format!("{id}#{cid}"), &c),
-                    file_id: id.to_string(),
-                },
-                volatile: None,
-            })
-            .collect(),
-        row: Split {
-            row: CaptureRow {
-                id: CaptureRow::id_for(id, "12"),
-                file_id: id.to_string(),
-                version: "12".to_string(),
-                modified_time: None,
-                head_revision_id: None,
-            },
-            volatile: None,
-        },
-        parts,
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_doc_in_the_store_renders_with_its_image_and_its_thread() {
-    let dir = tempfile::tempdir().unwrap();
-    let store_path = dir.path().join("ingest").join("entities.doltlite_db");
-    std::fs::create_dir_all(store_path.parent().unwrap()).unwrap();
-    let db = RawDb::open(&store_path).await.unwrap();
-    let put = |bytes: Vec<u8>, content_type: &'static str| {
-        let cas = db.cas().clone();
-        async move { Body::Held(cas.put(&bytes, Some(content_type)).await.unwrap()) }
+async fn world() -> World<GoogleDrive> {
+    let source = GoogleDrive {
+        source_id: "tng".into(),
+        files_in: "tng/ingest".into(),
     };
-    let doc = capture(
-        DOC,
-        store::DOC_MIME,
-        vec![
-            Part {
-                name: native_part(DOC),
-                body: put(
-                    gzip(native().to_string().as_bytes()).unwrap(),
-                    "application/gzip",
-                )
-                .await,
-            },
-            Part {
-                name: image_part(DOC, IMAGE_POINTER),
-                body: put(PNG.to_vec(), "image/png").await,
-            },
-        ],
-        vec![(
-            "AAA",
-            json!({"id": "AAA", "createdTime": "2364-03-02T10:00:00.000Z",
-                   "author": {"displayName": "Geordi La Forge", "me": false},
-                   "content": "Sensors confirm.",
-                   "quotedFileContent": {"mimeType": "text/html", "value": "reached Farpoint"}}),
-        )],
-    );
-    let sheet_native = json!({"spreadsheetId": SHEET, "sheets": [{"data": [{"rowData": [
-        {"values": [{"formattedValue": "Shift"}, {"formattedValue": "Officer"}]},
-        {"values": [{"formattedValue": "Alpha"}, {"formattedValue": "La Forge"}]},
-    ]}]}]});
-    let sheet = capture(
-        SHEET,
-        store::SHEET_MIME,
-        vec![Part {
-            name: native_part(SHEET),
-            body: put(
-                gzip(sheet_native.to_string().as_bytes()).unwrap(),
-                "application/gzip",
-            )
-            .await,
-        }],
-        Vec::new(),
-    );
-    let deck_native = json!({"presentationId": DECK, "title": "Away team", "slides": [
-        {"objectId": "p1", "pageElements": [{"objectId": "i", "title": "Farpoint Station", "image": {}}]}]});
-    let deck = capture(
-        DECK,
-        "application/vnd.google-apps.presentation",
-        vec![
-            Part {
-                name: native_part(DECK),
-                body: put(
-                    gzip(deck_native.to_string().as_bytes()).unwrap(),
-                    "application/gzip",
-                )
-                .await,
-            },
-            Part {
-                name: image_part(DECK, DECK_IMAGE),
-                body: put(PNG.to_vec(), "image/png").await,
-            },
-        ],
-        Vec::new(),
-    );
-    let form = capture(
-        FORM,
-        "application/vnd.google-apps.form",
-        Vec::new(),
-        Vec::new(),
-    );
-    let mut tx = db.pool().begin().await.unwrap();
-    store_captures(
-        &mut tx,
-        &[&doc, &sheet, &deck, &form],
-        &datalib_time::IsoOffsetTimestamp::now_local(),
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    // The Doc was captured in no folder and has since moved into one in a
-    // shared drive.
-    store_places(
-        db.pool(),
-        &Places {
-            folders: vec![json!({"id": "1Logs", "name": "Logs",
-                                 "parents": ["0Bridge"], "driveId": "0Bridge"})],
-            drives: vec![json!({"id": "0Bridge", "name": "Bridge"})],
-            file_parents: vec![json!({"id": DOC, "parents": ["1Logs"]})],
-            shortcuts: 0,
-        },
-        &datalib_time::IsoOffsetTimestamp::now_local(),
-    )
-    .await
-    .unwrap();
-    commit_run(db.pool(), "test fixture").await.unwrap();
-    db.close().await;
+    World::new(source, &full_ddl()).await
+}
 
-    let db = RawDb::open_reader(&store_path, None)
-        .await
-        .unwrap()
-        .expect("committed");
-    let listing = store::load(&db, RawRange::cold()).await.unwrap();
-    // The form renders nothing, and one problem row says so.
-    let row = listing.unrendered_row("drive").unwrap();
-    assert_eq!(row.scope_key, "unrendered_files:all");
-    assert_eq!(
-        row.sample,
-        "Not Google Docs, Sheets or Slides, so not searchable: 1 form"
-    );
-    assert_eq!(listing.documents, vec![SHEET, DOC, DECK]);
-    assert_eq!(listing.others, vec![FORM]);
-    let account = store::account(&db)
-        .await
-        .unwrap()
-        .expect("the owner marked me");
-    assert_eq!(account.handle.as_str(), "email:picard@enterprise.test");
-    assert_eq!(account.name.as_deref(), Some("Jean-Luc Picard"));
-    let page = store::load_page(&db, &listing.documents).await.unwrap();
-    let sheet_capture = &page.captures[SHEET];
-    let sheet_native = store::native(&db, SHEET, sheet_capture)
-        .await
-        .unwrap()
-        .unwrap();
-    let sheet_md = render_file(
-        "drive",
-        &FileInput {
-            file_id: SHEET,
-            entry: &page.entries[SHEET],
-            capture: sheet_capture,
-            native: Ok(&sheet_native),
-            blob_step: "drive/ingest",
-            comments: &[],
-            places: &listing.places,
-        },
-        &Inputs::default(),
-    )
-    .unwrap();
-    assert_eq!(sheet_md.rows[0].kind.as_str(), "Google Sheet");
-    let sheet_text = join(&sheet_md.sections);
+async fn after(world: &World<GoogleDrive>, change: &[String]) -> BTreeSet<String> {
+    let change: Vec<&str> = change.iter().map(String::as_str).collect();
+    world.after(&change).await
+}
+
+fn page(world: &World<GoogleDrive>, file: &str) -> String {
+    world.page(&ids::file("tng", file).uuid)
+}
+
+/// `page` says all of `said`, in that order.
+fn in_order(page: &str, said: &[&str]) {
+    let at: Vec<Option<usize>> = said.iter().map(|text| page.find(text)).collect();
     assert!(
-        sheet_text.contains("| Shift | Officer |\n| --- | --- |\n| Alpha | La Forge |\n"),
-        "{sheet_text}"
+        at.iter().all(Option::is_some) && at.is_sorted(),
+        "{said:?} at {at:?} in {page}"
     );
-    let deck_capture = &page.captures[DECK];
-    let deck_native = store::native(&db, DECK, deck_capture)
-        .await
-        .unwrap()
-        .unwrap();
-    let deck_md = render_file(
-        "drive",
-        &FileInput {
-            file_id: DECK,
-            entry: &page.entries[DECK],
-            capture: deck_capture,
-            native: Ok(&deck_native),
-            blob_step: "drive/ingest",
-            comments: &[],
-            places: &listing.places,
-        },
-        &Inputs::default(),
+}
+
+fn has(made: &BTreeSet<String>, node: &str) {
+    assert!(made.contains(node), "no {node:?} in {made:#?}");
+}
+
+fn payload(says: &Value) -> String {
+    format!("jsonb('{}')", says.to_string().replace('\'', "''"))
+}
+
+fn row(table: &str, says: Value) -> String {
+    let id = says["id"].as_str().unwrap();
+    let says = payload(&says);
+    format!("INSERT OR REPLACE INTO {table} (id, payload) VALUES ('{id}', {says})")
+}
+
+fn file(id: &str, name: &str, mime: &str, more: Value) -> String {
+    let mut says = json!({"id": id, "name": name, "mimeType": mime,
+                          "createdTime": "2364-03-01T08:00:00.000Z",
+                          "webViewLink": format!("https://docs.google.com/{id}/edit")});
+    let fields = more.as_object().unwrap().clone();
+    says.as_object_mut().unwrap().extend(fields);
+    row("files", says)
+}
+
+fn comment(file: &str, id: &str, at: &str, quote: &str, says: &str) -> String {
+    let says = json!({"id": id, "createdTime": at, "content": says,
+                      "author": {"displayName": "Geordi La Forge"},
+                      "quotedFileContent": {"value": quote}});
+    comment_row(file, id, &says)
+}
+
+fn comment_row(file: &str, id: &str, says: &Value) -> String {
+    let says = payload(says);
+    format!(
+        "INSERT OR REPLACE INTO comments (id, file_id, payload) \
+         VALUES ('{file}#{id}', '{file}', {says})"
     )
-    .unwrap();
-    assert_eq!(deck_md.rows[0].kind.as_str(), "Google Slides");
-    let deck_text = join(&deck_md.sections);
-    assert!(
-        deck_text
-            .contains("# Slide 1\n\n![Farpoint Station](/data/drive/ingest/ref/capture_parts/"),
-        "{deck_text}"
-    );
-    assert!(deck_md.problems.is_empty(), "{:?}", deck_md.problems);
-    let capture = &page.captures[DOC];
-    let native = store::native(&db, DOC, capture).await.unwrap().unwrap();
-    let inputs = Inputs::default();
-    let md = render_file(
-        "drive",
-        &FileInput {
-            file_id: DOC,
-            entry: &page.entries[DOC],
-            capture,
-            native: Ok(&native),
-            blob_step: "drive/ingest",
-            comments: &page.comments[DOC],
-            places: &listing.places,
-        },
-        &inputs,
+}
+
+fn part(capture: &str, name: &str, blake3: Option<&str>) -> String {
+    let blake3 = blake3.map_or("NULL".to_string(), |hash| format!("'{hash}'"));
+    format!(
+        "INSERT OR REPLACE INTO capture_parts (id, owner_id, name, blake3) \
+         VALUES ('{capture}#{name}', '{capture}', '{name}', {blake3})"
     )
-    .unwrap();
-    db.close().await;
-
-    for r in &md.rows {
-        let browsed = r.is_document || r.kind == "Heading";
-        assert_eq!(r.is_place, browsed, "the Doc and its headings: {r:?}");
-    }
-
-    // A heading is a row in the Doc, and a comment thread sits in the
-    // heading whose part it was made on.
-    let log = md
-        .rows
-        .iter()
-        .find(|r| r.kind == "Heading")
-        .unwrap_or_else(|| panic!("no heading: {:?}", md.rows));
-    assert_eq!(log.name.as_deref(), Some("Captain's log"));
-    assert_eq!(log.parent_uuid.as_deref(), Some(md.rows[0].uuid.as_str()));
-    assert_eq!(log.document_uuid, Some(md.document_uuid.clone()));
-    let thread = md
-        .rows
-        .iter()
-        .find(|r| r.kind == "Google Doc Comment")
-        .expect("the thread");
-    assert_eq!(thread.parent_uuid.as_deref(), Some(log.uuid.as_str()));
-    assert!(
-        join(&md.sections).contains(&format!("data-section-uuid=\"{}\"", log.uuid)),
-        "the heading's part is boxed under its row"
-    );
-    let listed = listing.places.containers("drive", &listing.all_documents);
-    let mut places: Vec<(&str, Option<&str>)> = listed
-        .iter()
-        .map(|n| (n.kind.as_str(), n.name.as_deref()))
-        .collect();
-    places.sort();
-    assert_eq!(
-        places,
-        vec![("Folder", Some("Logs")), ("Shared Drive", Some("Bridge"))]
-    );
-    assert_eq!(
-        md.rows[0].place_uuid,
-        Some(ids::folder("drive", "1Logs").uuid)
-    );
-
-    let text = join(&md.sections);
-    let image = text
-        .split("![NCC-1701-D](")
-        .nth(1)
-        .and_then(|rest| rest.split(')').next())
-        .unwrap_or_else(|| panic!("no image link in {text}"));
-    let part = image_part(DOC, IMAGE_POINTER);
-    assert_eq!(
-        image,
-        datalib_blob_store::ref_address("drive/ingest", "capture_parts", &part),
-        "the image is linked by its key"
-    );
-    // The key resolves to the image's bytes, with the blob store's keys
-    // filled as the next `--prepare` fills them: this fixture commits
-    // without a seal.
-    {
-        use datalib_etl::blob_cas::{cas_path_for, edges_of, sync_refs, BlobCas, Since};
-        let raw = datalib_etl::doltlite_raw::open_bare(&store_path)
-            .await
-            .unwrap();
-        let cas = BlobCas::open(&cas_path_for(&store_path)).await.unwrap();
-        let edges = edges_of(&raw).await.unwrap();
-        sync_refs(&raw, cas.pool(), &edges, Since::Everything)
-            .await
-            .unwrap();
-        cas.close().await;
-        raw.close().await;
-        let held =
-            datalib_blob_store::read_ref(&cas_path_for(&store_path), "capture_parts", &part, None)
-                .await
-                .unwrap()
-                .expect("the key resolves");
-        assert_eq!(held.bytes, PNG);
-    }
-    let heading = text.find("# Captain's log\n").expect(&text);
-    let thread = text
-        .find("<details class=\"comment-thread\">")
-        .expect(&text);
-    assert!(heading < thread, "{text}");
-    assert!(
-        text.contains("## [Geordi La Forge](datalib:handle/google/name/"),
-        "{text}"
-    );
-
-    assert_eq!(md.document_uuid, ids::file("drive", DOC).uuid);
-    let kinds: Vec<(&str, Option<&str>)> = md
-        .rows
-        .iter()
-        .map(|r| (r.kind.as_str(), r.author_handle.as_deref()))
-        .collect();
-    assert_eq!(
-        kinds,
-        vec![
-            ("Google Doc", Some("email:picard@enterprise.test")),
-            ("Heading", None),
-            ("Google Doc Comment", Some("google:name/Geordi La Forge")),
-        ]
-    );
-    assert!(md.problems.is_empty(), "{:?}", md.problems);
-    let read: Vec<String> = inputs
-        .declared()
-        .iter()
-        .map(|i| format!("{}:{}", i.table, i.id))
-        .collect();
-    for table in [
-        "files",
-        "captures",
-        "capture_parts",
-        "comments",
-        "file_parents",
-        "folders",
-        "drives",
-    ] {
-        assert!(
-            read.iter().any(|r| r.starts_with(&format!("{table}:"))),
-            "{table} not declared: {read:?}"
-        );
-    }
 }
 
-/// A Doc whose native JSON the store has lost still renders its title
-/// and comments, with the loss on it, so a cold render and an
-/// incremental one agree on what exists.
-#[test]
-fn a_doc_whose_text_is_lost_renders_with_the_loss_on_it() {
-    use datalib_schema::problems::{Problem, Reason};
-    let doc = capture(DOC, store::DOC_MIME, Vec::new(), Vec::new());
-    let entry: Value = serde_json::from_str(&doc.file.row.id_and_payload.payload).unwrap();
-    let lost = Problem::field("native", Reason::BlobMissing, "the blob store has lost it");
-    let md = render_file(
-        "drive",
-        &FileInput {
-            file_id: DOC,
-            entry: &entry,
-            capture: &store::Capture {
-                id: CaptureRow::id_for(DOC, "12"),
-                parts: Vec::new(),
-            },
-            native: Err(&lost),
-            blob_step: "drive/ingest",
-            comments: &[],
-            places: &Default::default(),
-        },
-        &Inputs::default(),
-    )
-    .unwrap();
-    let text = join(&md.sections);
-    assert!(
-        text.contains("Captain's log, supplemental") && text.contains("not in the mirror"),
-        "{text}"
-    );
-    let reasons: Vec<Reason> = md.problems.iter().map(|p| p.reason).collect();
-    assert_eq!(reasons, vec![Reason::BlobMissing]);
-}
-
-/// A Doc sits in its folder, a place, and is read together; a comment
-/// thread is read together inside it, its first comment where the thread
-/// sits and each reply inside the thread. The folder is named, under the
-/// folder above it.
-#[test]
-fn a_doc_sits_in_its_folder_and_its_threads_inside_it() {
-    let entry = json!({
-        "id": DOC, "name": "Captain's log, supplemental", "mimeType": store::DOC_MIME,
-        "createdTime": "2364-03-01T08:00:00.000Z", "parents": ["0BridgeLogs"],
-    });
-    let comment = json!({
-        "author": {"displayName": "Geordi La Forge"}, "content": "Warp core?",
-        "createdTime": "2364-03-01T09:00:00.000Z",
-        "replies": [{"id": "r1", "author": {"displayName": "Data"}, "content": "Stable.",
-                     "createdTime": "2364-03-01T10:00:00.000Z"}],
-    });
-    let md = render_file(
-        "drive",
-        &FileInput {
-            file_id: DOC,
-            entry: &entry,
-            capture: &store::Capture {
-                id: CaptureRow::id_for(DOC, "12"),
-                parts: Vec::new(),
-            },
-            native: Ok(&native()),
-            blob_step: "drive/ingest",
-            comments: &[(format!("{DOC}#c1"), comment)],
-            places: &tree::Places {
-                folders: HashMap::from([
-                    (
-                        "0BridgeLogs".to_string(),
-                        tree::Folder {
-                            name: Some("Bridge logs".into()),
-                            parent: Some("0Root".into()),
-                        },
-                    ),
-                    (
-                        "0Root".to_string(),
-                        tree::Folder {
-                            name: Some("My Drive".into()),
-                            parent: None,
-                        },
-                    ),
-                ]),
-                drives: HashMap::new(),
-                file_parents: HashMap::new(),
-            },
-        },
-        &Inputs::default(),
-    )
-    .unwrap();
-    // kind, name, is a place, parent
-    type Role<'a> = (&'a str, Option<&'a str>, bool, Option<&'a str>);
-    // The Doc's heading is a row of its own; this
-    // thread quotes nothing, so it sits in the group of threads tied to
-    // no text rather than in the heading.
-    let rows: Vec<_> = md
-        .rows
-        .iter()
-        .filter(|r| !["Heading", "Part"].contains(&r.kind.as_str()))
-        .collect();
-    let unplaced = md
-        .rows
-        .iter()
-        .find(|r| r.name.as_deref() == Some("Comments not tied to the text"))
-        .expect("the group of threads tied to no text");
-    assert_eq!(
-        unplaced.parent_uuid.as_deref(),
-        Some(md.document_uuid.as_str())
-    );
-    let unplaced = Some(unplaced.uuid.as_str());
-    let nodes: Vec<_> = rows.iter().take(2).collect();
-    let roles: Vec<Role> = nodes
-        .iter()
-        .map(|n| {
-            (
-                n.kind.as_str(),
-                n.name.as_deref(),
-                n.is_place,
-                n.parent_uuid.as_deref(),
-            )
-        })
-        .collect();
-    let folder = ids::folder("drive", "0BridgeLogs").uuid;
-    let file = md.document_uuid.as_str();
-    let thread = rows[1].uuid.as_str();
-    assert_eq!(
-        roles,
-        vec![
-            (
-                "Google Doc",
-                Some("Captain's log, supplemental"),
-                true,
-                Some(folder.as_str())
-            ),
-            ("Google Doc Comment", Some("Warp core?"), false, unplaced),
-        ]
-    );
-    assert_eq!(nodes[1].uuid, thread);
-    let at: Vec<(Option<&str>, Option<&str>, Option<&str>)> = rows
-        .iter()
-        .map(|r| {
-            (
-                r.parent_uuid.as_deref(),
-                r.document_uuid.as_deref(),
-                r.place_uuid.as_deref(),
-            )
-        })
-        .collect();
-    let folder = Some(folder.as_str());
-    assert_eq!(
-        at,
-        vec![
-            (folder, Some(file), folder),
-            (unplaced, Some(file), Some(file)),
-            (Some(thread), Some(file), Some(file)),
-        ]
-    );
-}
-
-fn a_comment(text: &str) -> Value {
-    json!({"id": "AAA", "createdTime": "2364-03-02T10:00:00.000Z",
-           "author": {"displayName": "Geordi La Forge", "me": false},
-           "content": text})
-}
-
-/// Docs `0Log0` … `0Log{n-1}`, each captured with a comment, committed;
-/// returns the store's path and the commit.
-async fn many_docs(dir: &std::path::Path, n: usize) -> (std::path::PathBuf, String) {
-    let store_path = dir.join("ingest").join("entities.doltlite_db");
-    std::fs::create_dir_all(store_path.parent().unwrap()).unwrap();
-    let db = RawDb::open(&store_path).await.unwrap();
-    let docs: Vec<Capture> = (0..n)
-        .map(|i| {
-            capture(
-                &format!("0Log{i}"),
-                store::DOC_MIME,
-                Vec::new(),
-                vec![("AAA", a_comment("Sensors confirm."))],
-            )
-        })
-        .collect();
-    let mut tx = db.pool().begin().await.unwrap();
-    store_captures(
-        &mut tx,
-        &docs.iter().collect::<Vec<_>>(),
-        &datalib_time::IsoOffsetTimestamp::now_local(),
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    let head = commit_run(db.pool(), "seed").await.unwrap().unwrap();
-    db.close().await;
-    (store_path, head)
-}
-
-/// A run narrowed to one Doc whose comment changed reads that Doc's
-/// listing entry and comment and no other's: the entries and comments
-/// were once read whole on every run, whatever the diff named.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_narrowed_run_reads_only_the_changed_docs_rows() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store_path, head) = many_docs(dir.path(), 10).await;
-    let db = RawDb::open(&store_path).await.unwrap();
-    let edited = capture(
-        "0Log3",
-        store::DOC_MIME,
-        Vec::new(),
-        vec![("AAA", a_comment("Sensors confirm. Shields up."))],
-    );
-    let mut tx = db.pool().begin().await.unwrap();
-    store_captures(
-        &mut tx,
-        &[&edited],
-        &datalib_time::IsoOffsetTimestamp::now_local(),
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    commit_run(db.pool(), "a comment edited").await.unwrap();
-    db.close().await;
-
-    let recording = datalib_sql_work::record_under(dir.path());
-    let db = RawDb::open_reader(&store_path, None)
-        .await
-        .unwrap()
-        .expect("committed");
-    let none = std::collections::HashSet::new();
-    let warm = RawRange {
-        cursor: Some(&head),
-        pin: None,
-        stale: Some(&none),
-    };
-    let listing = store::load(&db, warm).await.unwrap();
-    let page = store::load_page(&db, &listing.documents).await.unwrap();
-    let ran = recording.take();
-    db.close().await;
-    assert_eq!(listing.documents, vec!["0Log3"]);
-    assert_eq!(page.comments["0Log3"].len(), 1);
-    let payloads_read = |table: &str| -> u64 {
-        ran.iter()
-            .filter(|r| {
-                r.sql
-                    .contains(&format!("json(payload) AS payload FROM {table}"))
-                    || r.sql.contains(&format!("JOIN {table} t"))
-            })
-            .map(|r| r.work.rows)
-            .sum()
-    };
-    assert_eq!(payloads_read("files"), 1, "{ran:#?}");
-    assert_eq!(payloads_read("comments"), 1, "{ran:#?}");
-}
-
-/// A Doc read in a page of its own renders what it renders read in a
-/// page with others: nothing a page reads for one Doc reaches another.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_doc_a_page_renders_what_one_page_does() {
-    let dir = tempfile::tempdir().unwrap();
-    let (store_path, _) = many_docs(dir.path(), 3).await;
-    let db = RawDb::open_reader(&store_path, None)
-        .await
-        .unwrap()
-        .expect("committed");
-    let listing = store::load(&db, RawRange::cold()).await.unwrap();
-    assert_eq!(listing.documents, vec!["0Log0", "0Log1", "0Log2"]);
-    let render = |page: &store::FilePage, file: &str| {
-        let capture = &page.captures[file];
-        format!(
-            "{:?}",
-            render_file(
-                "drive",
-                &FileInput {
-                    file_id: file,
-                    entry: &page.entries[file],
-                    capture,
-                    native: Err(&datalib_schema::problems::Problem::field(
-                        "native",
-                        datalib_schema::problems::Reason::BlobMissing,
-                        "none in this test",
-                    )),
-                    blob_step: "drive/ingest",
-                    comments: &page.comments[file],
-                    places: &listing.places,
-                },
-                &Inputs::default(),
-            )
-            .unwrap()
-        )
-    };
-    let whole = store::load_page(&db, &listing.documents).await.unwrap();
-    for file in &listing.documents {
-        let alone = store::load_page(&db, std::slice::from_ref(file))
-            .await
-            .unwrap();
-        assert_eq!(alone.entries.len(), 1);
-        assert_eq!(render(&alone, file), render(&whole, file));
-    }
-    db.close().await;
-}
-
-/// A Doc stored before its headings carried a `headingId` renders: its
-/// headings are no rows, and one problem says so. Two problems, one per
-/// heading, shared an id and failed the render store's write.
-#[test]
-fn headings_with_no_heading_id_are_one_problem() {
-    let entry = json!({
-        "id": DOC, "name": "Captain's log, supplemental", "mimeType": store::DOC_MIME,
-    });
-    let heading = |text: &str| {
-        json!({"paragraph": {"elements": [{"textRun": {"content": text}}],
-                             "paragraphStyle": {"namedStyleType": "HEADING_1"}}})
-    };
-    let native = json!({
-        "tabs": [{"tabProperties": {"tabId": "t.0", "title": "Tab 1"},
-                  "documentTab": {"body": {"content": [heading("Bridge\n"), heading("Engineering\n")]}}}]
-    });
-    let md = render_file(
-        "drive",
-        &FileInput {
-            file_id: DOC,
-            entry: &entry,
-            capture: &store::Capture {
-                id: CaptureRow::id_for(DOC, "12"),
-                parts: Vec::new(),
-            },
-            native: Ok(&native),
-            blob_step: "drive/ingest",
-            comments: &[],
-            places: &tree::Places::default(),
-        },
-        &Inputs::default(),
-    )
-    .unwrap();
-    assert!(md.rows.iter().all(|r| r.kind != "Heading"), "{:?}", md.rows);
-    let unkeyed: Vec<_> = md
-        .problems
-        .iter()
-        .filter(|p| p.field.as_deref() == Some("headingId"))
-        .collect();
-    assert_eq!(unkeyed.len(), 1, "{:?}", md.problems);
-    assert!(
-        unkeyed[0].sample.starts_with("2 heading(s)"),
-        "{:?}",
-        unkeyed[0]
-    );
-}
-
-/// The deck `native` renders to, its images with or without bytes, and
-/// its comments.
-fn deck(
+/// The rows of a capture of `file` that has `native` as its content.
+async fn capture(
+    world: &World<GoogleDrive>,
+    file: &str,
+    version: i64,
     native: &Value,
-    images: &[(&str, Option<&str>)],
-    comments: &[(String, Value)],
-) -> RenderedDocument {
-    let entry = json!({
-        "id": DECK, "name": "Away team",
-        "mimeType": "application/vnd.google-apps.presentation",
-    });
-    let parts = images
-        .iter()
-        .map(|(pointer, blake3)| {
-            let part = image_part(DECK, pointer);
-            (format!("{DECK}#12#{part}"), part, blake3.map(String::from))
-        })
-        .collect();
-    render_file(
-        "drive",
-        &FileInput {
-            file_id: DECK,
-            entry: &entry,
-            capture: &store::Capture {
-                id: CaptureRow::id_for(DECK, "12"),
-                parts,
-            },
-            native: Ok(native),
-            blob_step: "drive/ingest",
-            comments,
-            places: &tree::Places::default(),
-        },
-        &Inputs::default(),
+) -> [String; 2] {
+    let native = gzip(native.to_string().as_bytes()).unwrap();
+    let native = world.keep(&native, "application/gzip").await;
+    [
+        format!(
+            "INSERT INTO captures (id, file_id, version) \
+             VALUES ('{file}#{version}', '{file}', '{version}')"
+        ),
+        part(
+            &format!("{file}#{version}"),
+            &native_part(file),
+            Some(&native),
+        ),
+    ]
+}
+
+fn heading(id: Option<&str>, text: &str) -> Value {
+    json!({"paragraph": {"elements": [{"textRun": {"content": format!("{text}\n")}}],
+                         "paragraphStyle": {"namedStyleType": "HEADING_1", "headingId": id}}})
+}
+
+fn para(text: &str) -> Value {
+    json!({"paragraph": {"elements": [{"textRun": {"content": format!("{text}\n")}}],
+                         "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"}}})
+}
+
+fn doc(content: &[Value]) -> Value {
+    json!({"tabs": [{"tabProperties": {"tabId": "t.0", "title": "Tab 1"},
+                     "documentTab": {"body": {"content": content}}}]})
+}
+
+/// The log: a line, then the away team's part.
+fn log() -> Value {
+    doc(&[
+        para("We have reached Farpoint."),
+        heading(Some("h.away"), "Away team"),
+        para("Phasers on stun."),
+        para("Beam down."),
+        heading(Some("h.bridge"), "Bridge"),
+        para("Engage."),
+    ])
+}
+
+/// The log, captured, and in no folder.
+async fn captured(world: &World<GoogleDrive>) -> Vec<String> {
+    let mut rows = vec![file(LOG, "Captain's log", DOC, json!({}))];
+    rows.extend(capture(world, LOG, 9, &log()).await);
+    rows
+}
+
+/// A thread follows the text it was made on, in the heading that has it,
+/// and one tied to no text is last, in a group of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_doc_is_cut_at_its_headings_and_after_the_text_of_each_thread() {
+    let world = world().await;
+    after(&world, &captured(&world).await).await;
+    let change = [
+        comment(
+            LOG,
+            "b",
+            "2364-03-02T10:00:00Z",
+            "Phasers on stun",
+            "Agreed.",
+        ),
+        comment(
+            LOG,
+            "a",
+            "2364-03-02T11:00:00Z",
+            "Phasers on stun",
+            "Too low.",
+        ),
+        comment(LOG, "c", "2364-03-02T09:00:00Z", "since deleted", "Why?"),
+    ];
+    let made = after(&world, &change).await;
+    for node in [
+        "Heading Away team < Captain's log",
+        "Google Doc Comment Phasers on stun < Away team",
+        "Part Beam down. < Away team",
+        "Part Comments not tied to the text < Captain's log",
+        "Google Doc Comment since deleted < Comments not tied to the text",
+    ] {
+        has(&made, node);
+    }
+    let order = [
+        "We have reached Farpoint.",
+        "# Away team",
+        "\nPhasers on stun.",
+        "Agreed.",
+        "Too low.",
+        "\nBeam down.",
+        "# Bridge",
+        "Engage.",
+        "## Comments not tied to the text",
+        "Why?",
+    ];
+    in_order(&page(&world, LOG), &order);
+
+    // A new capture has the text the last one was on, and its headings the
+    // other way round; the ninth version is before the tenth.
+    let edited = doc(&[
+        heading(Some("h.bridge"), "Bridge"),
+        para("Engage, since deleted."),
+        heading(Some("h.away"), "Away team, revised"),
+        para("Phasers on stun."),
+    ]);
+    let made = after(&world, &capture(&world, LOG, 10, &edited).await).await;
+    has(&made, "Google Doc Comment since deleted < Bridge");
+    let order = [
+        "Engage, since deleted.",
+        "Why?",
+        "# Away team, revised",
+        "Phasers on stun.",
+        "Agreed.",
+    ];
+    let said = page(&world, LOG);
+    in_order(&said, &order);
+    assert!(!said.contains("not tied to the text"), "{said}");
+
+    let gone = ["DELETE FROM comments".to_string()];
+    let made = after(&world, &gone).await;
+    assert!(
+        !made.iter().any(|node| node.contains("Comment")),
+        "{made:#?}"
+    );
+    assert!(!made.iter().any(|node| node.contains("Part")), "{made:#?}");
+}
+
+/// A reply is in the thread, and whoever is signed in is known by the
+/// address the files give them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thread_holds_its_replies_and_knows_the_account() {
+    let world = world().await;
+    let says = json!({"id": "a", "createdTime": "2364-03-02T10:00:00Z", "content": "Warp core?",
+        "author": {"displayName": "Jean-Luc Picard", "me": true},
+        "replies": [{"id": "r", "createdTime": "2364-03-02T11:00:00Z", "content": "Stable.",
+                     "author": {"displayName": "Data"}, "action": "resolve"}]});
+    let mut change = captured(&world).await;
+    change.push(comment_row(LOG, "a", &says));
+    let made = after(&world, &change).await;
+    has(
+        &made,
+        "Google Doc Comment Warp core? < Comments not tied to the text",
+    );
+    let order = [
+        "💬 2 comments",
+        "Warp core?",
+        "Stable.",
+        "resolved the thread",
+    ];
+    in_order(&page(&world, LOG), &order);
+    assert!(!page(&world, LOG).contains("picard@enterprise.test"));
+
+    // Another file names the account, as its last editor.
+    let me = json!({"lastModifyingUser": {"me": true, "displayName": "Jean-Luc Picard",
+                                          "emailAddress": "picard@enterprise.test"}});
+    let made = after(&world, &[file("1Other", "Orders", DOC, me)]).await;
+    has(&made, "Contact Jean-Luc Picard < People");
+    in_order(
+        &page(&world, LOG),
+        &["picard@enterprise.test", "Warp core?"],
+    );
+    let made = after(&world, &["DELETE FROM files WHERE id = '1Other'".into()]).await;
+    assert!(
+        !made.iter().any(|node| node.contains("People")),
+        "{made:#?}"
+    );
+}
+
+fn folder(id: &str, name: &str, parent: Option<&str>) -> String {
+    let parents: Vec<&str> = parent.into_iter().collect();
+    row(
+        "folders",
+        json!({"id": id, "name": name, "parents": parents}),
     )
-    .unwrap()
+}
+
+/// A file is in its first folder, under those above it, and filed under the
+/// others and those of the shortcuts to it. A folder no document is in is
+/// not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_is_in_its_folders_and_a_folder_in_those_above_it() {
+    let world = world().await;
+    let mut rows = captured(&world).await;
+    let shortcut = json!({"parents": ["ready"]});
+    rows.extend([
+        row(
+            "file_parents",
+            json!({"id": LOG, "parents": ["logs"], "shortcuts": [shortcut]}),
+        ),
+        folder("logs", "Logs", Some("bridge")),
+        folder("ready", "Ready room", Some("nowhere")),
+        folder("empty", "Holodeck", Some("bridge")),
+        row("drives", json!({"id": "bridge", "name": "Bridge"})),
+    ]);
+    let made = after(&world, &rows).await;
+    has(&made, "Google Doc Captain's log < Logs");
+    has(&made, "Folder Logs < Bridge");
+    has(&made, "Captain's log @ Ready room");
+    assert!(
+        !made.iter().any(|node| node.contains("Holodeck")),
+        "{made:#?}"
+    );
+
+    // One above it is renamed, and one moves.
+    let change = [
+        row("drives", json!({"id": "bridge", "name": "Enterprise"})),
+        folder("ready", "Ready room", Some("logs")),
+    ];
+    let made = after(&world, &change).await;
+    has(&made, "Folder Logs < Enterprise");
+    has(&made, "Folder Ready room < Logs");
+
+    // Two folders each in the other are both at the top.
+    after(&world, &[folder("logs", "Logs", Some("ready"))]).await;
+
+    // Moved to a folder that was there all along.
+    let change = [row(
+        "file_parents",
+        json!({"id": LOG, "parents": ["empty"]}),
+    )];
+    let made = after(&world, &change).await;
+    has(&made, "Google Doc Captain's log < Holodeck");
+    has(&made, "Folder Holodeck < Enterprise");
+    assert!(!made.iter().any(|node| node.contains("Logs")), "{made:#?}");
+
+    // In none, it is where its capture says.
+    let own = json!({"parents": ["logs"]});
+    let change = [
+        "DELETE FROM file_parents".to_string(),
+        file(LOG, "Captain's log", DOC, own),
+    ];
+    let made = after(&world, &change).await;
+    has(&made, "Google Doc Captain's log < Logs");
+}
+
+/// A Doc whose content the store has lost still has its title and its
+/// comments, and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_doc_whose_text_is_lost_says_so() {
+    let world = world().await;
+    let mut rows = captured(&world).await;
+    rows.push(comment(
+        LOG,
+        "a",
+        "2364-03-02T10:00:00Z",
+        "Engage",
+        "Agreed.",
+    ));
+    after(&world, &rows).await;
+    let lost = format!("1Log#9#{}", native_part(LOG));
+    let lost = format!("UPDATE capture_parts SET blake3 = NULL WHERE id = '{lost}'");
+    after(&world, &[lost]).await;
+    let order = [
+        "Captain's log",
+        "The text of this Doc is not in the mirror.",
+        "Agreed.",
+    ];
+    in_order(&page(&world, LOG), &order);
+    let problems = world.problems().await;
+    assert!(
+        problems.iter().any(|p| p.starts_with("blob_missing")),
+        "{problems:?}"
+    );
+
+    let junk = world.keep(b"not gzip", "application/gzip").await;
+    after(&world, &[part("1Log#9", &native_part(LOG), Some(&junk))]).await;
+    let problems = world.problems().await;
+    assert!(
+        problems.iter().any(|p| p.starts_with("undeserializable")),
+        "{problems:?}"
+    );
+}
+
+/// A file of a kind that is not read is no document, and is reported; one
+/// that was never captured is only waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_no_document() {
+    let world = world().await;
+    let form = "application/vnd.google-apps.form";
+    let change = [
+        file("1Form", "Sickbay form", form, json!({})),
+        file("1New", "Orders", DOC, json!({})),
+    ];
+    let made = after(&world, &change).await;
+    assert!(
+        !made.iter().any(|node| node.starts_with("Google")),
+        "{made:#?}"
+    );
+    let problems = world.problems().await;
+    let problems: Vec<&str> = problems.iter().map(String::as_str).collect();
+    assert_eq!(problems, ["deliberate_loss of files:1Form"]);
+}
+
+/// Headings with no id are no nodes, and one problem says how many.
+#[tokio::test(flavor = "multi_thread")]
+async fn headings_with_no_heading_id_are_one_problem() {
+    let world = world().await;
+    let mut rows = vec![file(LOG, "Captain's log", DOC, json!({}))];
+    let native = doc(&[heading(None, "Bridge"), heading(None, "Engineering")]);
+    rows.extend(capture(&world, LOG, 1, &native).await);
+    let made = after(&world, &rows).await;
+    assert!(
+        !made.iter().any(|node| node.starts_with("Heading")),
+        "{made:#?}"
+    );
+    in_order(&page(&world, LOG), &["# Bridge", "# Engineering"]);
+    let problems = world.problems().await;
+    assert_eq!(problems.len(), 1, "{problems:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sheets_comments_follow_the_table_they_are_on() {
+    let world = world().await;
+    let cell = |text: &str| json!({"formattedValue": text});
+    let tab = |name: &str, officer: &str| {
+        json!({"properties": {"title": name}, "data": [{"rowData": [
+            {"values": [cell("Shift"), cell("Officer")]},
+            {"values": [cell("Alpha"), cell(officer)]}]}]})
+    };
+    let native = json!({"sheets": [tab("Bridge", "Riker"), tab("Engineering", "La Forge")]});
+    let mut rows = vec![file("1Roster", "Duty roster", SHEET, json!({}))];
+    rows.extend(capture(&world, "1Roster", 1, &native).await);
+    rows.push(comment(
+        "1Roster",
+        "a",
+        "2364-03-02T10:00:00Z",
+        "Riker",
+        "On leave.",
+    ));
+    let made = after(&world, &rows).await;
+    has(&made, "Google Sheet Comment Riker < Duty roster");
+    let order = [
+        "| Shift | Officer |\n| --- | --- |\n| Alpha | Riker |\n",
+        "On leave.",
+        "# Engineering",
+        "| Alpha | La Forge |",
+    ];
+    in_order(&page(&world, "1Roster"), &order);
 }
 
 /// A box of text on a slide; `kind` is the placeholder it fills.
@@ -805,127 +442,69 @@ fn text_box(kind: Option<&str>, text: &str) -> Value {
             {"paragraphMarker": {}}, {"textRun": {"content": format!("{text}\n")}}]}}})
 }
 
-fn image_problems(md: &RenderedDocument) -> Vec<&ProblemRow> {
-    md.problems
-        .iter()
-        .filter(|p| p.field.as_deref() == Some("image"))
-        .collect()
-}
-
-/// An image the download left out on purpose (too large, or linked from a
-/// host that is not Google's) keeps its part, with no bytes. It was drawn
-/// as a link to nothing, and no problem said so.
-#[test]
-fn an_image_kept_with_no_bytes_says_it_was_not_downloaded() {
-    let native = json!({"slides": [{"objectId": "p1", "pageElements": [
-        {"objectId": "i", "title": "Farpoint Station", "image": {}}]}]});
-    let md = deck(&native, &[(DECK_IMAGE, None)], &[]);
-    let text = md.markdown();
-    assert!(
-        text.contains("*(image not downloaded: Farpoint Station)*"),
-        "{text}"
-    );
-    assert_eq!(image_problems(&md).len(), 1, "{:?}", md.problems);
-}
-
-/// Each slide is a row in the deck with its own text and its own part of
-/// the document, and a comment made on a slide sits under it. A slide is
-/// known by its `objectId`: one added above it changes "Slide 2" to
-/// "Slide 3" and nothing else.
-#[test]
-fn a_slide_is_a_row_that_keeps_its_id_when_one_is_added_above_it() {
+/// A slide is known by its `objectId`: one added above it changes "Slide 2"
+/// to "Slide 3" and nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slide_is_a_node_a_comment_made_on_it_is_in() {
+    let world = world().await;
     let titled = json!({"objectId": "p1", "pageElements": [
         text_box(Some("TITLE"), "Away team"), text_box(None, "Beam down at 0900.")]});
     let untitled = json!({"objectId": "p2", "pageElements": [text_box(None, "Phasers on stun.")]});
-    let punctuation = json!({"objectId": "p3", "pageElements": [text_box(Some("TITLE"), "?")]});
-    let comments = [(
-        format!("{DECK}#AAA"),
-        json!({"id": "AAA", "createdTime": "2364-03-02T10:00:00.000Z",
-               "author": {"displayName": "Geordi La Forge", "me": false},
-               "content": "Agreed.",
-               "quotedFileContent": {"value": "Phasers on stun."}}),
-    )];
-    let slides_of = |md: &RenderedDocument| -> Vec<(String, String)> {
-        md.rows
-            .iter()
-            .filter(|r| r.kind == "Slide")
-            .map(|r| {
-                assert_eq!(r.parent_uuid.as_deref(), Some(md.document_uuid.as_str()));
-                (r.uuid.clone(), r.name.clone().unwrap())
-            })
-            .collect()
-    };
-    let id = |object: &str| ids::slide("drive", DECK, object).uuid;
-
-    let md = deck(
-        &json!({"slides": [titled, untitled, punctuation]}),
-        &[],
-        &comments,
+    let odd = json!({"objectId": "p3", "pageElements": [text_box(Some("TITLE"), "?")]});
+    let mut rows = vec![file(DECK, "Briefing", SLIDES, json!({}))];
+    let native = json!({"slides": [titled, untitled, odd]});
+    rows.extend(capture(&world, DECK, 1, &native).await);
+    rows.push(comment(
+        DECK,
+        "a",
+        "2364-03-02T10:00:00Z",
+        "Phasers on stun.",
+        "Agreed.",
+    ));
+    let made = after(&world, &rows).await;
+    for slide in ["Away team", "Slide 2", "?"] {
+        has(&made, &format!("Slide {slide} < Briefing"));
+    }
+    let on = "Google Slides Comment Phasers on stun. <";
+    has(&made, &format!("{on} Slide 2"));
+    let of_second = format!(
+        "data-section-uuid=\"{}\"",
+        ids::slide("tng", DECK, "p2").uuid
     );
-    assert_eq!(
-        slides_of(&md),
-        [
-            (id("p1"), "Away team".to_string()),
-            (id("p2"), "Slide 2".to_string()),
-            (id("p3"), "?".to_string()),
-        ]
-    );
-    let text = md.markdown();
-    let (_, second) = text
-        .split_once(&format!("data-section-uuid=\"{}\"", id("p2")))
-        .unwrap_or_else(|| panic!("no box for the second slide: {text}"));
-    let (second, _) = second.split_once("data-section-uuid=").expect(&text);
-    assert!(second.contains("Phasers on stun."), "{second}");
-    let comment = md
-        .rows
-        .iter()
-        .find(|r| r.kind == "Google Slides Comment")
-        .expect("the thread");
-    assert_eq!(comment.parent_uuid, Some(id("p2")));
+    in_order(&page(&world, DECK), &["Away team", &of_second, "Agreed."]);
 
     let added = json!({"objectId": "p9", "pageElements": [text_box(None, "Red alert.")]});
-    let md = deck(
-        &json!({"slides": [added, titled, untitled, punctuation]}),
-        &[],
-        &[],
-    );
-    assert_eq!(
-        slides_of(&md),
-        [
-            (id("p9"), "Slide 1".to_string()),
-            (id("p1"), "Away team".to_string()),
-            (id("p2"), "Slide 3".to_string()),
-            (id("p3"), "?".to_string()),
-        ]
-    );
+    let native = json!({"slides": [added, titled, untitled, odd]});
+    let made = after(&world, &capture(&world, DECK, 2, &native).await).await;
+    has(&made, &format!("{on} Slide 3"));
+    in_order(&page(&world, DECK), &["Red alert.", &of_second, "Agreed."]);
 }
 
-/// Each image a deck lacks is a problem of its own, on its slide, even
-/// where two on one slide are called the same. It keeps its id when an
-/// element is added before it, which moves where it is in the JSON.
-#[test]
-fn each_missing_image_is_a_problem_of_its_own() {
+/// Each image is linked by its key in the blob store, and each the store
+/// does not hold is a problem of its own, on its slide.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_with_no_bytes_is_said_to_be_missing() {
+    let world = world().await;
     let image = |id: &str| json!({"objectId": id, "title": "Farpoint", "image": {}});
-    let ids_of = |elements: Vec<Value>| -> Vec<String> {
-        let md = deck(
-            &json!({"slides": [{"objectId": "p1", "pageElements": elements}]}),
-            &[],
-            &[],
-        );
-        let found = image_problems(&md);
-        for p in &found {
-            assert_eq!(
-                p.item_uuid,
-                Some(ids::slide("drive", DECK, "p1").uuid),
-                "{p:?}"
-            );
-            assert_eq!(p.sample, "Farpoint");
-        }
-        found.iter().map(|p| p.problem_uuid.clone()).collect()
-    };
-    let before = ids_of(vec![image("i1"), image("i2")]);
-    assert_eq!(before.len(), 2);
-    assert_ne!(before[0], before[1]);
-    let after = ids_of(vec![text_box(None, "Beam down."), image("i1"), image("i2")]);
-    assert_eq!(before, after);
+    let native = json!({"slides": [{"objectId": "p1", "pageElements":
+        [image("i0"), image("i1"), image("i2")]}]});
+    let pointer = |i: usize| format!("/slides/0/pageElements/{i}/image/contentUrl");
+    let mut rows = vec![file(DECK, "Briefing", SLIDES, json!({}))];
+    rows.extend(capture(&world, DECK, 1, &native).await);
+    let png = world
+        .keep(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR", "image/png")
+        .await;
+    let held = image_part(DECK, &pointer(0));
+    rows.push(part("1Deck#1", &held, Some(&png)));
+    rows.push(part("1Deck#1", &image_part(DECK, &pointer(1)), None));
+    after(&world, &rows).await;
+    let address = ref_address("tng/ingest", "capture_parts", &held);
+    let shown = format!("![Farpoint]({address})");
+    let order = [shown.as_str(), "*(image not downloaded: Farpoint)*"];
+    in_order(&page(&world, DECK), &order);
+    let problems = world.problems().await;
+    assert!(
+        problems.iter().any(|p| p.starts_with("blob_missing")),
+        "{problems:?}"
+    );
 }

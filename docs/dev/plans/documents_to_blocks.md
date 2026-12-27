@@ -531,7 +531,7 @@ against the eval before the next.
     what the text already is (a Claude or ChatGPT message, a Notion
     page), and for a PDF it is a good target. For email it is a lossy
     conversion: each HTML part goes through `htmd`
-    (`email_render/src/render/render.rs`), with handlers to repair what
+    (`email_render/src/body.rs`), with handlers to repair what
     it gets wrong. A mail reader like Thunderbird does no such thing: it
     draws the sender's HTML in a locked-down view (no scripts, no remote
     content) and offers simplified HTML or plain text as fallbacks.

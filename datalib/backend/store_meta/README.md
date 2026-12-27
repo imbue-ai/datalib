@@ -72,8 +72,8 @@ plain column, and nothing in the engine checks it:
   keeps a row upstream has since deleted. A message can arrive before
   its channel, or outlive it, and a key would refuse the very row the
   store exists to keep.
-- A render store and the grid index are rebuilt from the raw stores, one
-  document at a time. A reference there that points nowhere is a bug in
+- A render store and the grid index are rebuilt from the raw stores, a
+  batch of nodes at a time. A reference there that points nowhere is a bug in
   a renderer, and a query finds it (the TNG audits under
   `docs/dev/audits/` run one per implied key).
 
@@ -95,7 +95,7 @@ in, and one reader-open that checks it:
 | store | shape | reader |
 |---|---|---|
 | raw store | a new store made in scratch (`datalib_step::prepare::raw_shape`) | the render step, before any provider reads (`datalib_step::prepare::require_raw_shape`) |
-| render store | `indexed_markdown::shape`; at a lower rung of its ladder, `indexed_markdown::shape_at`, which its step's `--prepare` climbs in place | `IndexedMarkdownStore::open_for_reading` |
+| render store | `indexed_markdown::shape`; its step's `--prepare` climbs one that records `indexed_markdown::tables_at` a lower rung | `IndexedMarkdownStore::open_for_reading` |
 | grid index | `grid_index::shape` | `DoltRepo::pinned`, inside each read; `grid_index::open_for_reading` |
 | search index (in the grid index's file) | `grid_index::Part::Keywords`, its part of the grid index's | `search_index::open` in the grid's crate, through `grid_index::keywords_readable` |
 | inference cache | `search_index::cache::shape` | `search_index::Reader::open` |

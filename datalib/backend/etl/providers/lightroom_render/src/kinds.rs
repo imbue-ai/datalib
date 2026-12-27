@@ -1,10 +1,9 @@
 //! The kinds of data node this crate writes (`datalib_schema::kinds`).
-//! A photo's row is `photo-common`'s `Photo` or `Video`.
+//! A photo's is `photo-common`'s `Photo` or `Video`.
 
 use datalib_schema::kinds::Kind;
 
 pub const LIGHTROOM_CATALOG: Kind = Kind::new("Lightroom Catalog");
-pub const LIGHTROOM_PHOTO: Kind = Kind::new("Lightroom Photo");
 pub const LIGHTROOM_SECTION: Kind = Kind::new("Lightroom Section");
 
 pub const LIGHTROOM_PERSON: Kind = Kind::new("Lightroom Person");

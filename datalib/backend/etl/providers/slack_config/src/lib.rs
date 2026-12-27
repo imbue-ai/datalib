@@ -70,8 +70,9 @@ pub struct SlackApiSync {
     pub refresh_window_days: Option<i64>,
     /// How many minutes after a conversation's refresh window was last
     /// re-read before a run re-reads it again, so a source synced often
-    /// does not re-walk every channel each time. Unset is 60; `0`
-    /// re-reads it on every run.
+    /// does not re-walk every channel each time. Unset is 1380 (23
+    /// hours, so a daily sync always re-reads); `0` re-reads it on
+    /// every run.
     #[serde(default)]
     pub refresh_every_minutes: Option<i64>,
     /// How many hours after the user listing and the bookmarks were last

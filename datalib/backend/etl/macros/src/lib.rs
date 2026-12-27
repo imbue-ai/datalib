@@ -462,6 +462,8 @@ struct IndexSpec {
     columns: Vec<String>,
     /// Covers only the rows whose first column is not NULL (`filled_index`).
     only_filled: bool,
+    /// No two rows hold the same (`unique_index`).
+    unique: bool,
 }
 
 /// What `#[raw_table(...)]` says of a table.
@@ -547,6 +549,7 @@ fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
         name,
         columns,
         only_filled: false,
+        unique: false,
     })
 }
 
@@ -820,11 +823,6 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
     let lit = |s: &str| LitStr::new(s, proc_macro2::Span::call_site());
     let table_lit = lit(&table);
     let by_name = lit(&format!("{table}_by_name"));
-    let blob_projection = lit(&format!(
-        "SELECT name AS ref_id, blake3, NULL AS content_type, NULL AS upstream_name \
-         FROM {table} INDEXED BY {table}_by_name \
-         WHERE name IN (SELECT value FROM json_each(?)) AND blake3 IS NOT NULL"
-    ));
     let by_owner_id = if owner_index {
         let index = lit(&format!("{table}_by_owner_id"));
         quote! { ::std::option::Option::Some(#index) }
@@ -864,7 +862,6 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
         impl ::datalib_etl::blob_cas::CasEdgeRow for #struct_name {
             const BY_OWNER_ID: ::std::option::Option<&'static str> = #by_owner_id;
             const BY_NAME: &'static str = #by_name;
-            const BLOB_PROJECTION: &'static str = #blob_projection;
         }
     })
 }
@@ -983,6 +980,8 @@ impl syn::parse::Parse for EmbeddedCall {
 struct PortableColumn {
     name: String,
     decl: String,
+    /// What the column holds, for `SAYS`.
+    says: String,
     /// How this column's value is bound in the generated
     /// `BulkUpsertable::bind_into`. A struct field binds itself; a
     /// `#[derived]` column has no field to bind, so it calls a
@@ -1106,7 +1105,8 @@ fn expand_portable_table(
             quote! { <#inner as ::strum::VariantArray>::VARIANTS }
         });
         columns.push(PortableColumn {
-            name,
+            says: first_paragraph(&f.attrs),
+            name: name.clone(),
             decl,
             bind,
             span: ident.span(),
@@ -1128,6 +1128,7 @@ fn expand_portable_table(
             // silently write NULL.
             let hook = Ident::new(&format!("derived_{dname}"), proc_macro2::Span::call_site());
             columns.push(PortableColumn {
+                says: format!("`{name}` in UTC, worked out from it when the row is stored."),
                 decl: format!("{dname} {dsql}"),
                 name: dname,
                 bind: quote! { self.#hook() },
@@ -1156,6 +1157,7 @@ fn expand_portable_table(
                 ),
             ));
         }
+        let unique = if ix.unique { "UNIQUE " } else { "" };
         let only_filled = if ix.only_filled {
             format!(" WHERE {} IS NOT NULL", ix.columns[0])
         } else {
@@ -1163,7 +1165,7 @@ fn expand_portable_table(
         };
         index_ddl_lits.push(LitStr::new(
             &format!(
-                "CREATE INDEX IF NOT EXISTS {name} ON {table}({cols}){only_filled}",
+                "CREATE {unique}INDEX IF NOT EXISTS {name} ON {table}({cols}){only_filled}",
                 name = ix.name,
                 cols = ix.columns.join(", "),
             ),
@@ -1189,6 +1191,10 @@ fn expand_portable_table(
         .iter()
         .map(|c| LitStr::new(&c.name, proc_macro2::Span::call_site()))
         .collect();
+
+    let says = std::iter::once(("*", first_paragraph(&input.attrs)))
+        .chain(columns.iter().map(|c| (c.name.as_str(), c.says.clone())))
+        .map(|(column, says)| quote! { (#column, #says) });
 
     // The write path. TYPED_COLUMNS and the bind order below are built
     // from one list, so they cannot disagree — which is the failure the
@@ -1275,11 +1281,32 @@ fn expand_portable_table(
         /// load-time-derived columns).
         pub const COLUMNS: &[(&str, &[&str])] = &[(#table_lit, &[#(#col_lits),*])];
 
+        /// What the table (`*`) and each column holds: the first
+        /// paragraph of its doc comment, empty where it has none.
+        pub const SAYS: &[(&str, &[(&str, &str)])] = &[(#table_lit, &[#(#says),*])];
+
         /// `(table_name, CREATE INDEX IF NOT EXISTS …)` for each declared
         /// `index`. Separate from `DDL` so a store creates them only when
         /// it wants them.
         pub const INDEXES: &[(&str, &str)] = &[#((#index_table_lits, #index_ddl_lits)),*];
     })
+}
+
+/// The first paragraph of a doc comment, on one line, a link to a Rust
+/// item as the item's name.
+fn first_paragraph(attrs: &[Attribute]) -> String {
+    let lines = attrs.iter().filter_map(|a| match &a.meta {
+        syn::Meta::NameValue(doc) if doc.path.is_ident("doc") => match &doc.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(line),
+                ..
+            }) => Some(line.value().trim().to_string()),
+            _ => None,
+        },
+        _ => None,
+    });
+    let first: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+    first.join(" ").replace("[`", "`").replace("`]", "`")
 }
 
 /// `#[portable_table(...)]`, parsed. Each index keeps its literal so an
@@ -1323,13 +1350,21 @@ fn parse_portable_table_attr(
                 };
                 indexes.push((lit, spec));
                 Ok(())
+            } else if meta.path.is_ident("unique_index") {
+                let lit: LitStr = meta.value()?.parse()?;
+                let spec = IndexSpec {
+                    unique: true,
+                    ..parse_index_spec(&lit)?
+                };
+                indexes.push((lit, spec));
+                Ok(())
             } else if meta.path.is_ident("search") {
                 search = Some(portable_search::parse_table_search(&meta)?);
                 Ok(())
             } else {
                 Err(meta.error(
                     "unknown #[portable_table(...)] key; supported keys: `table`, `primary_key`, \
-                     `index`, `filled_index`, `search`",
+                     `index`, `filled_index`, `unique_index`, `search`",
                 ))
             }
         })?;

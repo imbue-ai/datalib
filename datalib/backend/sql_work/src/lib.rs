@@ -35,7 +35,7 @@ use stmt::{borrowed, Stmt};
 
 pub use budget::Budget;
 pub use judge::Work;
-pub use recording::{record_under, Ran, Recording};
+pub use recording::{grew, record_under, Ran, Recording};
 pub use rows_read::{
     counted, counted_blocking, header_value, with_count, Counted, ROWS_READ_HEADER, SQL_WORK_HEADER,
 };

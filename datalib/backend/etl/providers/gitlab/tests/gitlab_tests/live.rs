@@ -11,9 +11,10 @@
 //! for the whole binary, and the snapshot `.update` targets already
 //! use it.
 
+use datalib_etl_forge_render_common::organize::Forge;
 use datalib_etl_gitlab::ingest::{self as gitlab, parse_mr_ref, FetchOptions};
-use datalib_etl_gitlab_render::render::{parse_api_dir, render_gitlab};
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_gitlab_render::raw::GITLAB;
+use datalib_etl_organize_replay::rendered;
 use insta::assert_json_snapshot;
 use serde_json::json;
 
@@ -49,54 +50,40 @@ async fn gitlab_live_single_mr_snapshot() {
     r.expect("gitlab fetch failed");
     sealed.expect("seal the raw store");
 
-    let parsed = parse_api_dir(&tmp, "gitlab", RawRange::cold()).expect("parse_api_dir");
-    assert_eq!(parsed.change_requests.len(), 1, "expected exactly one MR");
-    let mr = &parsed.change_requests[0];
-
-    let stanza = "gitlab";
-    let mut docs: Vec<datalib_etl_render::grid_index::RenderedDocument> = Vec::new();
-    render_gitlab(
-        &parsed,
-        stanza,
-        "gitlab_live/ingest",
-        &datalib_etl::progress::Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-    )
-    .expect("render_gitlab failed");
-
-    let document_rendered = docs.iter().any(|d| d.document_uuid == mr.uuid);
+    let source = Forge {
+        profile: &GITLAB,
+        source_id: "gitlab_live".into(),
+        files_in: "gitlab_live/ingest".into(),
+    };
+    let made = rendered(&source, &tmp).await.expect("render failed");
+    let documents = made.nodes.iter().filter(|n| n.kind == "GitLab MR");
+    let documents: Vec<_> = documents.collect();
+    let [mr] = documents[..] else {
+        panic!("expected exactly one MR, not {}", documents.len());
+    };
+    let document_rendered = made.pages.contains_key(&mr.uuid);
     assert!(document_rendered, "no document rendered for {}", mr.uuid);
-    assert!(
-        docs.iter().any(|d| !d.rows.is_empty()),
-        "render emitted no rows"
-    );
-
-    let mut sections: Vec<&'static str> = Vec::new();
-    use datalib_etl_gitlab_render::render::Section;
-    if parsed
-        .comments
-        .iter()
-        .any(|n| n.section == Section::General)
-    {
-        sections.push("General");
-    }
-    if parsed.comments.iter().any(|n| n.section == Section::Inline) {
-        sections.push("Inline");
-    }
+    let part = |name: &str| {
+        let mut nodes = made.nodes.iter();
+        nodes.any(|n| n.kind == "Part" && n.name.as_deref() == Some(name))
+    };
+    let sections = [
+        ("Review", "Reviews"),
+        ("General", "General discussion"),
+        ("Inline", "Inline comments"),
+    ];
+    let sections = sections.into_iter().filter(|(_, name)| part(name));
 
     let view = json!({
-        "project": mr.container,
-        "mr_iid": mr.number,
-        "has_title": !mr.title.is_empty(),
-        "has_web_url": mr.url.is_some(),
-        "state_known": mr.state.is_some(),
-        "note_count": parsed.comments.len(),
-        "sections_present": sections,
+        "project": proj,
+        "mr_iid": iid,
+        "has_title": mr.name.is_some(),
+        "has_web_url": mr.source_url.is_some(),
+        "state_known": made.pages[&mr.uuid].contains("\nstate: \""),
+        "note_count": mr.item_count.unwrap_or_default() - 1,
+        "sections_present": sections.map(|(called, _)| called).collect::<Vec<_>>(),
         "document_rendered": document_rendered,
-        "rows_emitted": docs.iter().any(|d| !d.rows.is_empty()),
+        "rows_emitted": !made.nodes.is_empty(),
     });
 
     insta::with_settings!({ sort_maps => true }, {

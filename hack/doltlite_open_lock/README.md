@@ -10,10 +10,10 @@ writers", checked by
 `locks::a_read_only_open_replays_without_the_lock_and_a_commit_goes_through`;
 this directory measures how long the lock is held.
 
-A writer saves a checkpoint every 8 MB or 4,096 chunks of log (2,048
-before 0.51.19) by default, which keeps a replay, and so the old lock
-hold, to milliseconds on a synthetic store. `build.sh` raises that
-threshold, so the open has the writer's whole log to replay.
+By default a writer saves a checkpoint every 8 MB or 2,048 chunks of log
+(4,096 in 0.51.19 only), which keeps a replay, and so the old lock hold,
+to milliseconds on a synthetic store. `build.sh` raises that threshold,
+so the open has the writer's whole log to replay.
 `scripts/doltlite_open_lock.py` asks `fcntl` which process holds the
 lock, and assumes Linux x86_64.
 

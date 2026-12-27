@@ -757,7 +757,7 @@ mod tests {
     }
 
     /// A store a build before rung 3 mirrored msgstore into holds no index
-    /// on `message.chat_row_id`, and the render reads a chat's messages by
+    /// on `message.chat_row_id`, and the render finds the chats there are by
     /// it; the rung makes it, and the store's shape records the rung.
     #[tokio::test]
     async fn the_third_rung_makes_the_renders_indexes() {

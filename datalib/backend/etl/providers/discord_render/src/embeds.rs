@@ -9,7 +9,8 @@ use datalib_etl_render::blocks::{
 };
 use datalib_etl_render::html::safe_url;
 
-use crate::markdown::{read, Labels};
+use crate::markdown::read;
+use crate::raw::Names;
 
 /// A link preview's description longer than this is left out: the page it
 /// describes is a click away.
@@ -34,16 +35,16 @@ fn para(words: impl Into<String>) -> Block {
 }
 
 /// Each part, in order.
-pub fn draw(message: &Value, labels: Labels<'_>) -> Vec<Block> {
+pub fn draw(message: &Value, names: Names<'_>) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     for snapshot in list(message, "message_snapshots") {
         if let Some(forwarded) = snapshot.get("message") {
-            out.push(forward(forwarded, labels));
+            out.push(forward(forwarded, names));
         }
     }
-    out.extend(list(message, "components").flat_map(|c| laid_out_text(c, labels)));
+    out.extend(list(message, "components").flat_map(|c| laid_out_text(c, names)));
     let content = text(message, "content").unwrap_or("");
-    out.extend(list(message, "embeds").flat_map(|e| embed(e, content, labels)));
+    out.extend(list(message, "embeds").flat_map(|e| embed(e, content, names)));
     for sticker in list(message, "sticker_items") {
         let name = text(sticker, "name").unwrap_or("sticker");
         out.push(para(format!("Sticker: {name}")));
@@ -54,32 +55,32 @@ pub fn draw(message: &Value, labels: Labels<'_>) -> Vec<Block> {
     out
 }
 
-fn read_field(v: &Value, key: &str, labels: Labels<'_>) -> Vec<Block> {
-    text(v, key).map(|t| read(t, labels)).unwrap_or_default()
+fn read_field(v: &Value, key: &str, names: Names<'_>) -> Vec<Block> {
+    text(v, key).map(|t| read(t, names)).unwrap_or_default()
 }
 
 /// The text of a bot's laid-out message, wherever it sits in the layout.
-fn laid_out_text(component: &Value, labels: Labels<'_>) -> Vec<Block> {
+fn laid_out_text(component: &Value, names: Names<'_>) -> Vec<Block> {
     let mut out = Vec::new();
     if component.get("type").and_then(Value::as_i64) == Some(TEXT_DISPLAY) {
-        out.extend(read_field(component, "content", labels));
+        out.extend(read_field(component, "content", names));
     }
     for key in ["components", "accessory"] {
         match component.get(key) {
             Some(Value::Array(inner)) => {
-                out.extend(inner.iter().flat_map(|c| laid_out_text(c, labels)));
+                out.extend(inner.iter().flat_map(|c| laid_out_text(c, names)));
             }
-            Some(inner @ Value::Object(_)) => out.extend(laid_out_text(inner, labels)),
+            Some(inner @ Value::Object(_)) => out.extend(laid_out_text(inner, names)),
             _ => {}
         }
     }
     out
 }
 
-fn forward(message: &Value, labels: Labels<'_>) -> Block {
+fn forward(message: &Value, names: Names<'_>) -> Block {
     let mut parts = vec![para("Forwarded:")];
-    parts.extend(read_field(message, "content", labels));
-    parts.extend(draw(message, labels));
+    parts.extend(read_field(message, "content", names));
+    parts.extend(draw(message, names));
     Block::Quote(parts)
 }
 
@@ -104,7 +105,7 @@ fn poll_result(e: &Value) -> Vec<Block> {
     ]
 }
 
-fn stopped_message(e: &Value, labels: Labels<'_>) -> Block {
+fn stopped_message(e: &Value, names: Names<'_>) -> Block {
     let why: Vec<&str> = ["rule_name", "keyword_matched_content"]
         .iter()
         .filter_map(|name| field(e, name))
@@ -113,16 +114,16 @@ fn stopped_message(e: &Value, labels: Labels<'_>) -> Block {
         true => para("AutoMod stopped this message"),
         false => para(format!("AutoMod stopped this message ({})", why.join(": "))),
     }];
-    parts.extend(read_field(e, "description", labels));
+    parts.extend(read_field(e, "description", names));
     Block::Quote(parts)
 }
 
 /// One embed, set off as a quote. Nothing for one that says no more than
 /// the link in the message's text does.
-fn embed(e: &Value, content: &str, labels: Labels<'_>) -> Vec<Block> {
+fn embed(e: &Value, content: &str, names: Names<'_>) -> Vec<Block> {
     match text(e, "type") {
         Some("poll_result") => return poll_result(e),
-        Some("auto_moderation_message") => return vec![stopped_message(e, labels)],
+        Some("auto_moderation_message") => return vec![stopped_message(e, names)],
         _ => {}
     }
     let url = text(e, "url").and_then(safe_url);
@@ -141,15 +142,10 @@ fn embed(e: &Value, content: &str, labels: Labels<'_>) -> Vec<Block> {
     });
     let mut parts: Vec<Block> = Vec::new();
     if text(e, "description").is_some_and(|d| rich || d.chars().count() <= PREVIEW_TEXT_MAX) {
-        parts.extend(read_field(e, "description", labels));
+        parts.extend(read_field(e, "description", names));
     }
     let fields: Vec<Vec<Block>> = list(e, "fields")
-        .map(|f| {
-            blocks::labelled(
-                text(f, "name").unwrap_or(""),
-                read_field(f, "value", labels),
-            )
-        })
+        .map(|f| blocks::labelled(text(f, "name").unwrap_or(""), read_field(f, "value", names)))
         .collect();
     if !fields.is_empty() {
         parts.push(Block::List {
@@ -193,20 +189,12 @@ fn poll_of(poll: &Value) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_render::inputs::Inputs;
+    use datalib_etl_organize::Known;
     use serde_json::json;
-    use std::collections::BTreeMap;
 
     fn drawn(message: Value) -> String {
-        let inputs = Inputs::default();
-        let none = BTreeMap::new();
-        let lookup = inputs.lookup("users", &none);
-        let labels = Labels {
-            users: lookup,
-            channels: lookup,
-            roles: lookup,
-        };
-        datalib_etl_render::blocks::draw(&draw(&message, labels))
+        let known = Known::default();
+        datalib_etl_render::blocks::draw(&draw(&message, Names(&known)))
             .trim_end()
             .to_string()
     }

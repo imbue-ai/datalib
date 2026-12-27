@@ -61,6 +61,7 @@ rust_test(
     edition = "2021",
     env = {"MEDIA_FIXTURE_DIR": "datalib/backend/etl/providers/media/tests/fixtures/media_tng"},
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         ":datalib_etl_media",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",

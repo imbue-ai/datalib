@@ -14,6 +14,12 @@ pub trait Column: Copy + Eq + Hash + Debug + Send + Sync + 'static {
     /// which keys and order it reads by.
     type Table: SearchTable<Column = Self>;
     fn as_str(self) -> &'static str;
+    /// What the column says of a row, as one SQL expression: itself, or for
+    /// one a row may leave to another table, what is read there
+    /// (`#[col(read = "…")]`).
+    fn value_sql(self) -> &'static str {
+        self.as_str()
+    }
     /// `None` for a name the table does not have.
     fn parse(s: &str) -> Option<Self>;
 }

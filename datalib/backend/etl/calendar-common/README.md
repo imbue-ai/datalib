@@ -1,17 +1,18 @@
 # calendar-common — one layout for every calendar
 
-A calendar provider turns what its upstream sent into
-`NormalizedEvent`s; this crate turns each one into a markdown page, a
-`datalib_nodes` row and the `edges` that link it to its relatives. The one
-provider is `calendar`, which has five ways in — Google's API,
+A calendar provider reads what its upstream sent into an `Event`; this
+crate turns an event, with its calendars and its series or occurrences
+beside it, into one node (`EventDocument::node`): its row, its facts and the
+`edges` that link it to its relatives. `Event`, and the page drawn from
+those facts when someone reads it, are in `datalib_etl_render::event`. The one provider is `calendar`, which has five ways in — Google's API,
 Fastmail over CalDAV, any other CalDAV server, Calendly's API and
 `.ics` files — and three raw shapes (iCalendar text, Google's JSON and
-Calendly's JSON). All three normalize here, so an event reads the same
+Calendly's JSON). All three are read into the one `Event`, so it reads the same
 whichever way it arrived.
 
 An event booked through a form (Calendly) also carries what each guest
-answered on it, `GuestAnswers`: a "Booking answers" section on the
-page, one heading per guest, and the answers in the row's body.
+answered on it, `GuestAnswers`: a "Booking answers" section in the
+document, one heading per guest, and the answers in the event's own text.
 
 ## One document per what, exactly
 
@@ -57,6 +58,10 @@ beside its series: the links between the two are `Link` edges, not parents.
 the invite gives no address, whatever they answered. So `with:` finds a
 meeting by its guests, not only by its organizer. A room is no guest.
 
+**One event on several calendars is one document**, in the first of them
+by id and filed under the rest, saying what another calendar's copy has
+different. **An occurrence with no title of its own goes by its series'.**
+
 ## An event's dates
 
 `created_at` is **when the event happens**: the start's instant, for a
@@ -68,8 +73,10 @@ every changed occurrence of a series when the series is edited.
 `modified_at` is **null**. The index holds every document to
 `created_at_utc <= modified_at_utc` (`ingested_tng_test` checks it), and an
 event is nearly always last edited *before* it happens. When it was added
-(`CREATED`) and last changed are on the page and in its front matter
-instead.
+(`CREATED`) and last changed (`LAST-MODIFIED`) are in the document
+instead. Google's `updated` is not: Google moves it hundreds of events at
+a time with nothing else changed, so it is kept where no diff sees it, and
+a document that showed it would go stale.
 
 The id is deliberately **not** stamped with that start (`datalib_id`'s
 leading bits): rescheduling a meeting must not re-key it and orphan the
@@ -79,7 +86,7 @@ id too — both are the upstream kind `event`.
 ## Time zones
 
 `EventTime` keeps a time the way its source wrote it and resolves the
-instant only when asked (`when.rs`):
+instant only when asked (`etl/render/src/event/when.rs`):
 
 - A `TZID` is looked up through `datalib_time::NamedZone::get`, which
   reads the IANA time zone database bundled into the binary
@@ -93,17 +100,18 @@ instant only when asked (`when.rs`):
   offset (`GMT-0700`, whose `VTIMEZONE` is that offset all year). Any
   other name — Outlook's `Customized Time Zone`, a typo — is not
   guessed, and the `VTIMEZONE` beside it is not read: the start is
-  nulled on the node and a `problems` row says why; the page still
+  nulled on the node and a problem under it says why; the page still
   shows the wall-clock time and the name.
 - A floating time (no zone) is read in the calendar's own zone, else as
-  UTC with a `problems` row recording the guess.
+  UTC with a problem under the event recording the guess.
 - An all-day date is its midnight UTC. `after:2026-09-13` then finds an
   event on the 13th whatever zone the reader is in.
 - A time in a spring-forward gap moves past the gap (RFC 5545 §3.3.5).
 
 ## Repeat rules in words
 
-`rrule::describe` writes the sentence the page and the row's body carry: `FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=…` is "Weekly on Monday and
+`rrule::describe` (`etl/render/src/event/rrule.rs`) writes the sentence the
+page and the event's own text carry: `FREQ=WEEKLY;BYDAY=MO,TH;UNTIL=…` is "Weekly on Monday and
 Thursday, until Thu 31 Dec 2026", with `UNTIL` shown as the date it
 falls on in the series' own zone. The shapes it reads are the ones a
 real Fastmail account held (see the test); anything it cannot phrase is

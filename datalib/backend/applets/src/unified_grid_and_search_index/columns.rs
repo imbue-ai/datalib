@@ -110,7 +110,7 @@ pub fn contact_identity(
 pub(crate) fn handle_mark(kind: HandleKind) -> &'static str {
     match kind {
         HandleKind::Email => "email",
-        HandleKind::Tel => "sms",
+        HandleKind::Tel | HandleKind::TelLocal => "sms",
         HandleKind::Slack => "slack",
         HandleKind::Discord => "discord",
         HandleKind::SignalAci => "signal",

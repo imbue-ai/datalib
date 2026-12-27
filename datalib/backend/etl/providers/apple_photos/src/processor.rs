@@ -78,6 +78,7 @@ impl DataProcessor for ApplePhotosIngest {
                     let stats =
                         ingest::mirror::run_or_report(pool, &self.options, ctx.progress, &found)
                             .await?;
+                    crate::joins::index_albums_by_photo(&mut *pool.acquire().await?).await?;
                     Ok(stats.map_or_else(|| "nothing mirrored".to_string(), |s| s.summary()))
                 },
             )

@@ -4,6 +4,7 @@ import { test, expect, type Page } from "@playwright/test";
 import {
   EVERY_ROW,
   GRID,
+  SEARCH_ROWS,
   actOnRowByUuid,
   firstRowUuid,
   untilGridLoaded,
@@ -268,6 +269,53 @@ test("Tab leaves the table's rows, and comes back to the selected one", async ({
   expect(await isSelected(page, uuid), "on the row selected before").toBe(true);
   await page.keyboard.press("ArrowDown");
   await expect.poll(() => isSelected(page, uuid), { message: "↓ moved on" }).toBe(false);
+});
+
+/// Click the first row, then the second, whose uuid this returns.
+async function clickTwoRows(page: Page): Promise<string> {
+  await page.goto(EVERY_ROW);
+  await selectRowByUuid(page, await firstRowUuid(page));
+  const second = await page.evaluate(() =>
+    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.uuidAt(1),
+  );
+  await selectRowByUuid(page, second!);
+  return second!;
+}
+
+/// The regression: a click left the keyboard on a cell of the row clicked
+/// before it, and a scroll that dropped that row took the keyboard along.
+test("Enter opens the selected row after a scroll drops the one clicked before", async ({
+  page,
+}) => {
+  await clickTwoRows(page);
+  await page.evaluate(() =>
+    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.scrollToRow(150),
+  );
+  await expect(page.locator(`${SEARCH_ROWS}[data-row="0"]`)).toHaveCount(0);
+
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".chat-preview")).toBeVisible();
+});
+
+/// The same loss with nothing scrolled: a refresh, or a column shown,
+/// replaces every row's element.
+test("the arrows go on from the selected row after the rows are drawn again", async ({ page }) => {
+  const second = await clickTwoRows(page);
+  const drawn = await page.locator(`${SEARCH_ROWS}[data-row="0"]`).elementHandle();
+  await page.evaluate(() => {
+    const api = (window as unknown as { __fwGridApi: GridApi }).__fwGridApi;
+    api.showColumns(api.hiddenColumns().slice(0, 1));
+  });
+  await expect
+    .poll(() => drawn!.evaluate((row) => row.isConnected), { message: "the first row's element" })
+    .toBe(false);
+
+  const third = await page.evaluate(() =>
+    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.uuidAt(2),
+  );
+  expect(third).not.toBe(second);
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => isSelected(page, third!), { message: "the row below" }).toBe(true);
 });
 
 /// With several rows selected, ↓ and ↑ move among them alone and keep

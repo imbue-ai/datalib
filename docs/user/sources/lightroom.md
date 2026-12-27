@@ -74,12 +74,10 @@ then mirrors the catalog on top.
   capture offset). The render then reports one problem on the source
   saying so.
 - **A change to a table's columns renders every photo again.** Cause:
-  Datalib's implementation: a render redraws only the photos whose rows
-  changed since the last render, found by comparing the two commits,
-  and when a table it reads cannot be compared that way (its columns
-  changed, as a Lightroom upgrade can do) it redraws them all. A change
-  to any folder, keyword or collection redraws that whole tree. Nothing
-  changes it.
+  Datalib's implementation: a render builds again only what read a changed
+  row, found by comparing the two commits, and when a table it reads cannot
+  be compared that way (its columns changed, as a Lightroom upgrade can do)
+  it builds everything. Nothing changes it.
 - **A smart collection holds no photos.** It is in the Library tree among
   the collections, empty, and is not a collection on the photo. Cause:
   the file format: a smart collection is stored as rules, with no member

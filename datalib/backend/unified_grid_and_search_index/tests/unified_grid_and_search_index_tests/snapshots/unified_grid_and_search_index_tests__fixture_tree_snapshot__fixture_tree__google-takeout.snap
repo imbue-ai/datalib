@@ -31,12 +31,13 @@ Google Product "My Activity"  00000000-0000-854e-bc82-5e034c02a173 [place]
   Google Activity "Drive activity"  00000000-0000-8c65-a95e-c92f015b5e69 [document]
     Google Activity Entry  019e93f7-4788-86da-a168-22ef107230ba
   Google Activity "YouTube activity"  00000000-0000-8220-9b1e-6e2c5d64505b [document]
-    Google Activity Entry  019ea52c-3b80-8ef2-b958-7b66186ac38b
     Google Activity Entry  019e9b16-7200-843a-9790-4edea4ee6017
+    Google Activity Entry  019ea52c-3b80-8ef2-b958-7b66186ac38b
   Google Activity "Search activity"  00000000-0000-87d0-a97e-284867b52049 [document]
-    Google Activity Entry  01a239f3-aac0-895c-b479-f1ff85e859d9
-    Google Activity Entry  019e9db7-5ba0-8b51-aae9-83b1cc4682bb
     Google Activity Entry  019e9b16-7200-8142-b2fd-ae0aef8b04e5
+    Google Activity Entry  019e9db7-5ba0-8b51-aae9-83b1cc4682bb
+    Google Activity Entry  01a239f3-aac0-895c-b479-f1ff85e859d9
+Problem "starred_group_id of a record of chat_users was trimmed by the rule not_shown: 1 conversation(s) the account starred, which no page says (User 1234567890)"  00000000-0000-8600-aba8-2f406428ec0b
 Problem "date of an entry in maps_saved_places has no identity, so the record was dropped"  00000000-0000-879b-a499-aab3570c8420
 Google Product "YouTube"  00000000-0000-879f-be1b-506b3721eefe [place]
   YouTube Subscriptions "YouTube subscriptions"  00000000-0000-8cce-a52f-e56db2f9fc70 [document]
@@ -51,8 +52,8 @@ Google Product "YouTube"  00000000-0000-879f-be1b-506b3721eefe [place]
     YouTube Watch  01a234b1-d780-86ad-a0a7-8e8068247394
 Google Product "Google Meet"  00000000-0000-8888-a6b5-e9ef5110a1a7 [place]
   Google Meet History "Google Meet calls"  00000000-0000-88eb-8826-0628c49c0467 [document]
-    Google Meet Call "Meeting ten-forw-ard"  01a232c3-7500-853e-9f6d-300317b6e1ee
     Google Meet Call "Meeting ncc-1701-d"  019d7cd7-a300-868d-bd84-7e86ffc7ef95
+    Google Meet Call "Meeting ten-forw-ard"  01a232c3-7500-853e-9f6d-300317b6e1ee
 Google Product "Google Chat"  00000000-0000-88d5-a111-c25fbb2476b5 [place]
   Google Chat "Jean-Luc Picard, William Riker"  00000000-0000-8841-8b6d-116feade3563 [document]
     Google Chat Message  0194f4c9-3698-8368-9caa-de73830de593
@@ -64,8 +65,6 @@ Google Product "Google Chat"  00000000-0000-88d5-a111-c25fbb2476b5 [place]
       Problem "A record of chat_attachments is not there upstream: <name> could be any of 2 files in the export (TNG-BRIDGE/T3/T3#TNG-BRIDGE/T3/T3/File-tricorder-scan)"  00000000-0000-8a64-906c-7d988cc2606b
   Google Chat Space "Ten Forward regulars"  00000000-0000-8e5f-8eb1-967f63ffb4eb [document] [place]
     Google Chat Message  019573e8-ee00-8ccc-bca0-7b369a4046d2
-      Problem "starred_group_id was trimmed by the rule not_shown: 1 conversation(s) the account starred, which no page says"  00000000-0000-834e-9bf5-2eadd73182c9
-      Problem "membership_state was trimmed by the rule not_shown: 1 conversation(s) the account is not joined to, which no page says"  00000000-0000-8975-a3d0-ab81ff50c011
     Google Chat Message  019573ed-81e0-850e-823e-0bd667fb26ce
     Google Chat Message Version  019573ed-81e0-85f8-aa56-75303382a980
     Google Chat Message  01957946-3880-80c5-9801-8f9e41ad216c
@@ -103,14 +102,15 @@ Google Product "Google Play"  00000000-0000-8c8a-8b80-68283413d510 [place]
   Google Play List "Google Play library"  00000000-0000-8262-b413-aa052879c6be [document]
     Google Play Item "Tricorder"  019de7b2-ada0-84cd-b0d5-30b141a97925
   Google Play List "Apps installed"  00000000-0000-8abe-99f7-bc39172b45b2 [document]
-    Google Play Item "Hailing Frequencies"  019ded10-ea50-84d6-9c60-5ecc01665bd4
     Google Play Item "Tricorder"  019de7b3-9be8-8d26-b514-211bfbcde113
+    Google Play Item "Hailing Frequencies"  019ded10-ea50-84d6-9c60-5ecc01665bd4
   Google Play List "Google Play purchases"  00000000-0000-876d-b81f-5a6c8c368358 [document]
     Google Play Item "Dabo wheel"  019ded2c-59c0-8abe-8815-d886530f6369
 Google Product "Google Tasks"  00000000-0000-8d9e-9ac5-629de216efc9 [place]
   Google Task List "Bridge duties"  0b50169e-e000-8b5d-baeb-087a5496fcbb [document]
     Google Task "Calibrate the sensors"  00000000-0000-8bb4-b5cd-30568680fd96
     Google Task "Water the bonsai"  00000000-0000-83c4-86bb-bdac7fdc3686
+Problem "membership_state of a record of chat_users was trimmed by the rule not_shown: 1 conversation(s) the account is not joined to, which no page says (User 1234567890)"  00000000-0000-8e95-b55e-cf87d7322eb4
 Google Product "Gemini"  00000000-0000-8eb9-9585-5981e7bd8726 [place]
   Gemini Activity "Gemini"  00000000-0000-88ab-b54c-6183150810df [document]
     Gemini Prompt  019c5d7b-bf88-8a47-82a5-0a879367629b

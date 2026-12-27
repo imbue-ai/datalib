@@ -10,5 +10,6 @@ exports_files([
     "edges.md",
     "datalib_nodes.md",
     "logging.md",
+    "render_store_tables.md",
     "step_protocol.md",
 ])

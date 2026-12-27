@@ -773,12 +773,11 @@ async fn documents_holding(
         .await
         .unwrap();
     let held: Vec<String> = test_sql!(
-        "WITH hold AS (SELECT n.doc_id, count(*) AS n FROM search_fts f \
-                         JOIN search_sections s ON s.section_id = f.rowid \
-                         JOIN search_nodes n ON n.node_id = s.node_id \
+        "WITH hold AS (SELECT n.doc_id, count(n.order_key) AS n FROM search_fts f \
+                         JOIN search_nodes n ON n.node_id = f.rowid \
                         WHERE search_fts MATCH ?1 GROUP BY n.doc_id), \
-              pieces AS (SELECT n.doc_id, count(*) AS n FROM search_sections s \
-                           JOIN search_nodes n ON n.node_id = s.node_id GROUP BY n.doc_id) \
+              pieces AS (SELECT doc_id, count(order_key) AS n FROM search_nodes \
+                          GROUP BY doc_id) \
          SELECT d.document_uuid FROM hold JOIN pieces USING (doc_id) \
            JOIN search_documents d USING (doc_id) \
           WHERE NOT ?2 OR hold.n = pieces.n"

@@ -18,18 +18,7 @@ use datalib_sql::{sql, sql_id, Sql};
 
 datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
-/// The account row, for render.
-#[derive(Debug, Clone, Default)]
-pub struct LoadedAccount {
-    pub id: String,
-    pub method: String,
-    pub server_url: Option<String>,
-    /// The CalDAV principal; the Calendly user's URI.
-    pub principal_href: Option<String>,
-    pub login: Option<String>,
-}
-
-/// A calendar, for render.
+/// A calendar, for the `render_occurrences` step, as the rest of these.
 #[derive(Debug, Clone)]
 pub struct LoadedCalendar {
     pub id: String,
@@ -37,7 +26,7 @@ pub struct LoadedCalendar {
     pub time_zone: Option<String>,
 }
 
-/// One `ics_objects` row, for render.
+/// One `ics_objects` row.
 #[derive(Debug, Clone)]
 pub struct LoadedIcsObject {
     pub id: String,
@@ -46,7 +35,7 @@ pub struct LoadedIcsObject {
     pub ics: String,
 }
 
-/// One `google_events` row, for render.
+/// One `google_events` row.
 #[derive(Debug, Clone)]
 pub struct LoadedGoogleEvent {
     pub id: String,
@@ -54,7 +43,7 @@ pub struct LoadedGoogleEvent {
     pub event: serde_json::Value,
 }
 
-/// One `calendly_events` row and the invitees stored for it, for render.
+/// One `calendly_events` row and the invitees stored for it.
 /// `invitees` is `None` until a fetch of them has landed.
 #[derive(Debug, Clone)]
 pub struct LoadedCalendlyEvent {
@@ -454,31 +443,6 @@ impl RawDb {
         datalib_etl::prune::delete_ids_in_tx(tx, "calendly_invitees", keys).await?;
         datalib_etl::prune::delete_ids_in_tx(tx, "calendly_events", keys).await?;
         Ok(())
-    }
-
-    // ── render reads ────────────────────────────────────────────────
-
-    pub async fn load_account(&self) -> Result<Option<LoadedAccount>> {
-        let row = sql!(
-            "calendar.read_account",
-            "SELECT id, method, server_url, principal_href, login FROM accounts \
-             ORDER BY id LIMIT 1"
-        )
-        .query()
-        .fetch_optional(self.pool())
-        .await
-        .context("select account")?;
-        Ok(row
-            .map(|r| {
-                Ok::<_, sqlx::Error>(LoadedAccount {
-                    id: r.try_get("id")?,
-                    method: r.try_get("method")?,
-                    server_url: r.try_get::<Option<String>, _>("server_url")?,
-                    principal_href: r.try_get::<Option<String>, _>("principal_href")?,
-                    login: r.try_get::<Option<String>, _>("login")?,
-                })
-            })
-            .transpose()?)
     }
 
     pub async fn load_calendars(&self) -> Result<Vec<LoadedCalendar>> {

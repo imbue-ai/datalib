@@ -59,6 +59,7 @@ const {
   onWizardSubmit,
   onWizardApp,
   appletIds,
+  resolveNames,
   asking,
   addPackageEntry,
   retryPackage,
@@ -297,6 +298,7 @@ const rowHeight = computed(() => Math.round(28 + 8 * density.value));
         :key="wizardKey"
         :taken-ids="takenIds"
         :applet-ids="appletIds"
+        :resolve-names="resolveNames"
         :editing="editing"
         :add-package="addPackageEntry"
         @close="closeWizard"

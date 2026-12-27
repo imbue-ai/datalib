@@ -41,7 +41,6 @@ expression: source.render()
   subject: tel:+15551234002
 018ec961-9780-8f10-8e88-1c035a0571ac  Signal Message
   from: tel:+15551234002
-  author: Dr. Beverly Crusher
 018ec962-81e0-8a3d-8973-dda498fe68e0  Signal Message
   author: Jean-Luc Picard
 00000000-0000-86c6-9b0f-a87d76d8912c  Google Chat
@@ -54,12 +53,10 @@ expression: source.render()
   author: @googlechatbot:beeper.local
 018e5c29-6300-80ae-98a8-e082c6f248ef  Google Chat Message
   from: email:riker@enterprise.org
-  author: William T. Riker
 018e5c2d-f6e0-85c4-8154-5d888db98bf7  Google Chat Message
   author: Jean-Luc Picard
 018e5c32-8ac0-8697-8620-6e080b42992e  Google Chat File
   from: email:riker@enterprise.org
-  author: William T. Riker
 00000000-0000-8861-8b04-0029f3283504  Contact
   title: Jean-Luc Picard
   about: Jean-Luc Picard
@@ -84,27 +81,21 @@ expression: source.render()
   author: Jean-Luc Picard
 018e415b-8260-8b83-b444-b46320d4d948  Signal Message
   from: tel:+15551234001
-  author: Mr. Data
 018e4160-1640-8e42-9ba2-3d0926e6ec1a  Signal Image
   author: Jean-Luc Picard
 018e4164-aa20-8e01-b6fe-7b416d774266  Signal Reaction
   from: tel:+15551234001
-  author: Mr. Data
 018e9e92-bac0-8575-a654-7ea75f4efd30  Signal Message
   from: tel:+15551234001
-  author: Mr. Data
 018e9e97-4ea0-8a9f-9fbe-483c8a294f33  Signal Message
   author: Jean-Luc Picard
 018ea11c-c100-89e8-953f-22306f533a8b  Signal Reaction
   from: tel:+15551234001
-  author: Mr. Data
 00000000-0000-8db2-bb39-6c4732048194  Slack Chat
   title: bridge
   participant: slack:T1701D/U0PICARD
   participant: slack:T1701D/U0WORF
 018e61f4-8a80-824d-8c8d-16ea42498a93  Slack Message
   from: slack:T1701D/U0WORF
-  author: Worf
 018e61f5-74e0-831b-923a-ef97d75bb84e  Slack Message
   from: slack:T1701D/U0PICARD
-  author: Jean-Luc Picard

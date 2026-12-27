@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use datalib_etl::stop::StopFlag;
-use datalib_etl_web::interrupt::Rig;
+use datalib_etl_test_support::interrupt::{read_back, seal, Rig};
 use datalib_etl_web::playback::{self, Playback};
 
 use crate::every_cut::{workspace, Slack};
@@ -29,10 +29,10 @@ async fn mirror(dir: &Path, tape: Playback, alone: bool) -> String {
     } else {
         tokio::time::timeout(Duration::from_secs(60), playback::scope(tape, download)).await
     };
-    Slack.seal(db).await.unwrap();
+    seal(&db).await.unwrap();
     ran.expect("the history of #bridge and #engineering was never asked for together")
         .unwrap();
-    Slack.contents(dir).await.unwrap()
+    read_back(&Slack, dir).await.unwrap()
 }
 
 /// History was read one page at a time, one channel after another. The

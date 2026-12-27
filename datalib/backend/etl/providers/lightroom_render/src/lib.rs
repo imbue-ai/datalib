@@ -1,10 +1,11 @@
-//! Render half of the `lightroom` provider: a node and a short
-//! document per photo and video in a mirrored catalog, and the
-//! `NormalizedPhoto` the photos applet draws it from.
+//! `datalib-etl-lightroom-render` — a mirrored Lightroom catalog's photos
+//! and videos as the `NormalizedPhoto`s `photo-common` makes each a node
+//! from, and its folders, keywords, people and collections as places.
 
+mod folders;
 pub mod kinds;
-pub mod photo;
+pub mod organize;
+mod photo;
 pub mod processor;
-pub mod read;
-pub mod tree;
-pub mod xmp;
+mod trees;
+mod xmp;

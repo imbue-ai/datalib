@@ -215,3 +215,19 @@ async fn a_word_matches_as_written_with_case_and_accents_folded() {
     insert(&mut c, "stemmed", 1, "", "two meetings were moved").await;
     assert_eq!(matching(&mut c, "stemmed", "meeting").await, vec![1]);
 }
+
+/// FTS5 knows Unicode as of 2012, and reads a character added since as a
+/// letter: the older `😂` parts words, the newer `🤣` is joined to the one
+/// beside it. `without_symbols` is there for this; an engine that parts
+/// them both needs it no more.
+#[tokio::test]
+async fn a_symbol_newer_than_the_tokenizer_is_read_as_a_letter() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut c, _) = open(&dir).await;
+    ok(&mut c, CONTENTLESS).await;
+    insert(&mut c, "t", 1, "", "engage\u{1f602} now").await;
+    insert(&mut c, "t", 2, "", "engage\u{1f923} now").await;
+    insert(&mut c, "t", 3, "", "engage \u{1f923} now").await;
+    assert_eq!(matching(&mut c, "t", "engage").await, vec![1, 3]);
+    assert_eq!(matching(&mut c, "t", "\"engage now\"").await, vec![1]);
+}

@@ -1,22 +1,21 @@
 //! Doltlite-backed raw store for the GitHub provider.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_time::IsoOffsetTimestamp;
 use serde_json::Value;
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Sqlite, Transaction};
 
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
-use datalib_etl_forge_ingest_common::{numeric_id, prune_children, row_payload};
+use datalib_etl_forge_ingest_common::{numeric_id, prune_children};
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
 use super::schema_raw::{
     full_ddl, IssueCommentRow, PrReviewCommentRow, PrReviewRow, PullRequestRow, LADDER,
 };
-use datalib_sql::{sql, sql_id, Sql};
+use datalib_sql::sql;
 
 datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
 
@@ -96,48 +95,6 @@ impl RawDb {
         .await
     }
 
-    pub async fn load_pull_requests(&self) -> Result<Vec<LoadedPullRequest>> {
-        let rows = self.load_children("pull_requests").await?;
-        Ok(rows
-            .into_iter()
-            .map(|c| LoadedPullRequest {
-                id: c.id,
-                repo_full_name: c.repo_full_name,
-                pr_number: c.pr_number,
-                payload: c.payload,
-            })
-            .collect())
-    }
-
-    pub async fn load_children(&self, table: &str) -> Result<Vec<LoadedChild>> {
-        // Audited: `table` is a static identifier supplied by us, not user
-        // input; `payload` is read, nothing is interpolated from it.
-        let sql = Sql::dynamic(
-            sql_id!("github.load_pull_request_children"),
-            format!(
-                "SELECT id, repo_full_name, pr_number, json(payload) AS payload
-             FROM {} WHERE payload IS NOT NULL ORDER BY id",
-                table
-            ),
-        );
-        let rows = sql
-            .query()
-            .fetch_all(self.pool())
-            .await
-            .with_context(|| format!("select {table}"))?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let payload = row_payload(&r)?;
-            out.push(LoadedChild {
-                id: r.try_get("id")?,
-                repo_full_name: r.try_get("repo_full_name")?,
-                pr_number: r.try_get::<i64, _>("pr_number")? as u32,
-                payload,
-            });
-        }
-        Ok(out)
-    }
-
     /// `pull request → its document's uuid`, for each whose bodies load
     /// remote media the store does not hold.
     pub async fn remote_media_documents(&self, source_id: &str) -> Result<HashMap<String, String>> {
@@ -172,59 +129,6 @@ impl RawDb {
         .context("any_pull_requests")?;
         Ok(row.is_some())
     }
-}
-
-/// One PR row loaded back out of the DB. Carries the upstream-stable
-/// composite id (`<repo>#<num>`), the promoted scoping columns, and the
-/// raw payload that the render layer parses.
-#[derive(Debug, Clone)]
-pub struct LoadedPullRequest {
-    pub id: String,
-    pub repo_full_name: String,
-    pub pr_number: u32,
-    pub payload: Value,
-}
-
-/// One PR-child row (issue_comment / pr_review / pr_review_comment) loaded
-/// back out of the DB. Same shape across the three child tables.
-#[derive(Debug, Clone)]
-pub struct LoadedChild {
-    pub id: String,
-    pub repo_full_name: String,
-    pub pr_number: u32,
-    pub payload: Value,
-}
-
-/// Bag returned to the synchronous render path. A body's images are
-/// named by their keys, so the render reads no blob.
-#[derive(Clone, Default)]
-pub struct LoadedRaw {
-    pub account: Option<Value>,
-    pub pull_requests: Vec<LoadedPullRequest>,
-    pub issue_comments: Vec<LoadedChild>,
-    pub pr_reviews: Vec<LoadedChild>,
-    pub pr_review_comments: Vec<LoadedChild>,
-}
-
-/// Synchronous helper for non-async callers (render, synthesize) that
-/// already run under `#[tokio::main]`. Uses `block_in_place` + the
-/// current Handle, so it must be invoked on a multi-thread runtime.
-pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
-    let path = db_path.to_path_buf();
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let db = RawDb::open(&path).await?;
-            Ok::<_, anyhow::Error>(LoadedRaw {
-                account: datalib_etl::account::load(db.pool())
-                    .await?
-                    .map(|(_, me)| me),
-                pull_requests: db.load_pull_requests().await?,
-                issue_comments: db.load_children("issue_comments").await?,
-                pr_reviews: db.load_children("pr_reviews").await?,
-                pr_review_comments: db.load_children("pr_review_comments").await?,
-            })
-        })
-    })
 }
 
 #[cfg(test)]
@@ -282,12 +186,13 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let prs = db.load_pull_requests().await.unwrap();
-        assert_eq!(prs.len(), 1);
-        assert_eq!(prs[0].pr_number, 7);
-        let ics = db.load_children("issue_comments").await.unwrap();
-        assert_eq!(ics.len(), 1);
-        assert_eq!(ics[0].id, "101");
+        let held: Vec<String> =
+            test_sql!("SELECT id FROM pull_requests UNION ALL SELECT id FROM issue_comments")
+                .query_scalar()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(held, ["octocat/hello#7", "101"]);
     }
 
     #[tokio::test]
@@ -304,13 +209,12 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let row =
+        let t: String =
             test_sql!("SELECT typeof(payload) AS t FROM pull_requests WHERE id='octocat/hello#7'")
-                .query()
+                .query_scalar()
                 .fetch_one(db.pool())
                 .await
                 .unwrap();
-        let t: String = row.try_get("t").unwrap();
         assert_eq!(t, "blob", "payload should be JSONB-encoded BLOB");
     }
 }

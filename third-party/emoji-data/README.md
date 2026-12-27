@@ -7,7 +7,7 @@ names often differ from GitHub's. `slack_shortcodes.tsv` is that
 project's `emoji.json` at tag `v16.0.0` (commit
 `2771d0b1b3af25c069086e68e38f901c3dda8bdf`), cut down to shortcode →
 codepoints by `tools/slack_shortcodes.py`. The Slack render embeds it
-(`datalib/backend/etl/providers/slack_render/src/render/emoji.rs`).
+(`datalib/backend/etl/providers/slack_render/src/emoji.rs`).
 
 To move to a newer release, download its `emoji.json`, run
 

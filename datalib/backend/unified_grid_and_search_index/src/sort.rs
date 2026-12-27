@@ -76,7 +76,7 @@ pub fn order_by<C: Column>(order: &[Sort<C>]) -> Option<String> {
         .map(|s| {
             let value = match s.by {
                 SortBy::Rank => return None,
-                SortBy::Column(c) => <C::Table as SearchTable>::sorts_by(c).as_str(),
+                SortBy::Column(c) => <C::Table as SearchTable>::sorts_by(c).value_sql(),
                 SortBy::OfKind(k) => k.value_sql,
             };
             Some(format!(
@@ -157,11 +157,11 @@ mod tests {
     /// the last. A stamp sorts by its UTC twin.
     #[test]
     fn an_order_reads_most_significant_first() {
-        let order = grid_order("author:desc,created_at").unwrap();
+        let order = grid_order("kind:desc,created_at").unwrap();
         assert_eq!(
             order_by(&order).as_deref(),
             Some(
-                "NULLIF(author, '') IS NULL, author COLLATE NOCASE DESC, \
+                "NULLIF(kind, '') IS NULL, kind COLLATE NOCASE DESC, \
                  NULLIF(created_at_utc, '') IS NULL, created_at_utc COLLATE NOCASE ASC, \
                  uuid DESC"
             )

@@ -2,6 +2,7 @@
 //! [`datalib_step_protocol::Emitter`]: progress events, and the outcome
 //! line with the answers the verbs collect while the step runs.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use datalib_etl::progress::{Progress, ProgressSink};
@@ -23,6 +24,8 @@ pub struct Emitter {
     /// Set by a `--prepare` that cannot bring the step's store to this
     /// build's shape in place; the outcome then says `needs_rerun`.
     needs_rerun: Arc<std::sync::atomic::AtomicBool>,
+    /// The files beside its inputs that this run read, for the outcome.
+    read_files: Arc<Mutex<datalib_step_protocol::ReadFiles>>,
     /// Set by a `--collect` or `--compact` that shrank the step's store:
     /// its size before and after, in bytes.
     store_bytes: Arc<Mutex<Option<(u64, u64)>>>,
@@ -40,6 +43,7 @@ impl Emitter {
         Self {
             out: datalib_step_protocol::Emitter::to_writer(step, out),
             needs_rerun: Arc::default(),
+            read_files: Arc::default(),
             store_bytes: Arc::default(),
             warnings: Arc::default(),
         }
@@ -52,6 +56,16 @@ impl Emitter {
     pub fn needs_rerun(&self) {
         self.needs_rerun
             .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// `path`, under `root`, is a file no step writes that this run is about
+    /// to read, or would were it there: the step runs again once it holds
+    /// something else. Called after the read, it would miss an edit between.
+    pub fn will_read_file(&self, root: &Path, path: &Path) -> std::io::Result<()> {
+        let hash = datalib_step_protocol::file_hash(&root.join(path))?;
+        let path = path.to_string_lossy().into_owned();
+        self.read_files.lock().unwrap().insert(path, hash);
+        Ok(())
     }
 
     pub fn warnings(&self, warnings: Vec<String>) {
@@ -106,6 +120,7 @@ impl Emitter {
                     rows: o.rows,
                 })
                 .collect(),
+            read_files: self.read_files.lock().unwrap().clone(),
             needs_rerun: self.needs_rerun.load(std::sync::atomic::Ordering::SeqCst),
             store_bytes: self
                 .store_bytes

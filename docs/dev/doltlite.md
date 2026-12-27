@@ -336,6 +336,20 @@ The two refs can also go in as `WHERE from_ref = … AND to_ref = …`.
 Either way the result's `from_commit` / `to_commit` columns hold
 resolved hashes ([Diffs](#diffs)).
 
+**Every difference in the whole database** — `dolt_patch('<a>', '<b>')`
+answers with SQL: the statements that turn `a` into `b`, one row each,
+schema changes included. It needs no table named, so it is the one to
+reach for when you don't know what moved:
+
+```sh
+doltlite -readonly slack/ingest/entities.doltlite_db \
+  "SELECT table_name, diff_type, statement FROM dolt_patch('HEAD^1', 'HEAD');"
+```
+
+An `UPDATE` sets only the columns that changed. A third argument narrows
+it to one table. On a large difference, ask `dolt_diff_stat` for the
+counts first: the patch quotes every value in full.
+
 ### What the upstream deleted on you
 
 The reason to run the diff the other way around: a `removed` row is one
@@ -450,6 +464,7 @@ The common-use subset:
 | `dolt_diff_stat` | vtab + table-valued fn | per-table row/cell counts. As a vtab, filter with `from_ref` / `to_ref` and get every changed table; as a 3-arg call, one named table. |
 | `dolt_diff` | vtab | which tables each commit on the branch changed. |
 | `dolt_diff_summary` | vtab | which tables differ, data vs schema. Filter with `from_ref` / `to_ref`. |
+| `dolt_patch(a, b)` | table-valued fn | every difference between two commits as the SQL that turns `a` into `b`, all tables, rows and schema; a third argument names one table. See [What changed between two commits](#what-changed-between-two-commits). |
 | `dolt_diff_<table>` | vtab | row-level diff for one table. Pass two refs, or leave them off for every adjacent pair on the branch. |
 | `dolt_merge(branch)` | scalar fn | merge a branch into the active one; returns the commit, or `Already up to date`. `'--squash'` first makes it one commit with one parent. See [Merging a branch](#merging-a-branch). |
 | `dolt_merge_base(a, b)` | scalar fn | the commit two branches split at. |
@@ -655,6 +670,10 @@ name itself and then switches branches in SQL, so `doltlite -readonly
   a primary-key equality: a filter saves transfer, never the walk.
 - **`diff_type` is `added`, `modified` or `removed`**; there is no
   `unchanged`.
+- **`dolt_patch('<a>', '<b>')` is complete**: run in order on `a`, its
+  statements make a tree with `b`'s hash. The range `'<a>..<b>'` as one
+  argument is the same patch; there is no `from_ref` to filter on
+  (`a_patch_run_on_the_first_commit_makes_the_second`).
 - **`dolt_history_<table>` and `dolt_blame_<table>` seek a primary-key
   equality in each commit, text keys included** (0.50.12 and later): on
   a 200k-row table with 42 commits, under 10 ms against ~0.8 s for the
@@ -770,12 +789,26 @@ is the recipe in code.
   order's index.
 - **A `VIRTUAL` generated column with an index plans as an ordinary
   index search, not a covering one**; an expression index is covering.
+- **`(a, b) >= (SELECT a, b FROM …)` seeks by `a` alone**, and walks
+  every row of that `a` up to the one named. Give the subquery's columns
+  a `+`, `(SELECT +a, +b FROM …)`, or bind the values, and it seeks by
+  both: in a transcript of 5,000 records, 55 steps in place of 60,000.
+  Plain SQLite does the same; the plan says `(a>?)` or `((a,b)>(?,?))`.
 - **An expression index over a payload field lists that field's values
   by seeks, reading no payload.** `CREATE INDEX … ON t
   (json_extract(payload, '$.f'))`, made on a table that already holds
   rows, serves a recursive `min()` past the value before, `INDEXED BY`
   it, as one `SEARCH … USING COVERING INDEX` per value
   (`plans::an_expression_index_lists_a_payload_fields_values_by_seeks`).
+- **An expression index stays right through edits, commits and merges, and
+  refuses a row its expression fails on.** With one on `payload ->> '$.f'`,
+  a row whose payload is not JSON cannot be stored ("malformed JSON"). Ask
+  first, `CASE WHEN json_valid(payload, 10) THEN … END`: the row is stored
+  and left out of the index
+  (`plans::an_expression_index_follows_its_rows_and_can_refuse_one`). A
+  statement searches the index only by the very expression it was made
+  with, so a raw store's are declared once, as a `RawIndex`
+  (`datalib/backend/etl/src/raw_index.rs`).
 - **`rowid` on a table keyed by text is a hash of the key** and carries
   no order; a keyless table's rowids count up from 1. The rows
   themselves are stored in key order ([What a write costs](#what-a-write-costs)).
@@ -853,11 +886,12 @@ Creating and dropping a table in one open still appends chunks, though
 - **Doltlite does not compress chunks** (dolthub/doltlite#655, open).
 - **A store's file can be up to 1 MiB larger than what it holds, and
   shrink while it gains rows.** After two small commits in a row (each
-  under 128 KB) that grow the file, doltlite writes zeros out to 1 MiB
-  past the commit's start, so the commits after it overwrite blocks
-  instead of growing the file. A writer's close gives the zeros back:
-  four small commits read 1,050,662 bytes open and 8,671 closed, and a
-  later writer's close gives back what an earlier one left (0.51.13).
+  under 192 KB) that grow the file, doltlite writes zeros out to 1 MiB
+  past the commit's end, rounded down to 4 KiB, so the commits after it
+  overwrite blocks instead of growing the file. A writer's close gives
+  the zeros back: four small commits read 1,048,576 bytes open and 8,463
+  closed, and a later writer's close gives back what an earlier one left
+  (0.51.20).
   The close skips it, silently, when another process holds the file's
   lock or the handle has reloaded the file since its last commit
   (`csTrimZeroTail` in the amalgamation; read there, not measured). So
@@ -1045,6 +1079,11 @@ codes, and a query reads only the `nprobe` buckets nearest it (default
   file's copy is plain.
 - **`VACUUM INTO` of a live SQLite file in WAL mode includes the WAL's
   rows**, which is how the SQLite mirrors snapshot a source in use.
+- **It is one moment even when the reader may not write the `-shm`**
+  (`readonly_shm=1`, or the mac step hold refusing the write), while
+  another process commits and checkpoints. Such a reader cannot open a
+  WAL file that has no `-shm`, as in the moment the last writer closes
+  it and deletes the `-shm`.
 - **On a doltlite store `journal_mode` is inert**: any mode is accepted
   and reads back `wal`, and doltlite makes no `-wal` or `-shm` sidecar.
   **A plain SQLite file takes the mode it is asked for**, as stock
@@ -1126,6 +1165,12 @@ default opening a multi-GB store takes longer than sqlx's 30 s acquire
 timeout. Don't add `-DSQLITE_DEFAULT_FOREIGN_KEYS=1`: the upstream CLI
 builds without it, and a caller that wants foreign keys turns them on
 after connect (sqlx does).
+
+It is also built with `-DSQLITE_DEFAULT_MEMSTATUS=0`, so
+`sqlite3_memory_used` answers 0 and `sqlite3_soft_heap_limit64` does
+nothing. Keeping that count takes a lock for the whole process on every
+allocation, and a bulk read through sqlx, which frees a row on another
+thread than made it, spent more time waiting for the lock than reading.
 
 ### A writer's open discards the working set
 

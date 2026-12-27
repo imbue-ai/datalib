@@ -108,7 +108,7 @@ fn holds() -> Result<datalib_step_sandbox::Holds, String> {
     HOLDS
         .get_or_init(|| {
             let holds = datalib_step_sandbox::Holds::from_env();
-            if holds == Ok(datalib_step_sandbox::Holds::Off) {
+            if datalib_step_sandbox::Holds::turned_off_by_env() {
                 tracing::warn!("{}", datalib_step_sandbox::Holds::OFF_NOTE);
             }
             holds
@@ -117,10 +117,12 @@ fn holds() -> Result<datalib_step_sandbox::Holds, String> {
 }
 
 /// The applet's command, and the sandbox hold to watch once it runs.
+/// `socket_dir` is the folder its socket goes in, which it may write.
 fn base_command(
     entry: &AppletEntry,
     data_root: &Path,
     binary_dir: Option<&Path>,
+    socket_dir: &Path,
 ) -> anyhow::Result<(Command, datalib_step_sandbox::Hold)> {
     let argv = split_command(&entry.id, &entry.command)?;
     // A relative path with a `/` in it (a package's program) is relative
@@ -130,12 +132,18 @@ fn base_command(
         p => p.to_path_buf(),
     };
     let holds = holds().map_err(|e| anyhow::anyhow!("start its sandbox: {e}"))?;
-    let hold = datalib_step_sandbox::Hold::new(
-        entry.network,
-        datalib_step_sandbox::Outer::from_env(),
-        holds,
-    )
-    .map_err(|e| anyhow::anyhow!("start its sandbox: {e}"))?;
+    let limits = datalib_step_sandbox::Limits {
+        network: entry.network,
+        writes: datalib_step_sandbox::Writes::for_library(
+            data_root,
+            datalib_step_sandbox::Held::Applet,
+            entry.network,
+            &[socket_dir.to_path_buf()],
+        ),
+    };
+    let hold =
+        datalib_step_sandbox::Hold::new(&limits, datalib_step_sandbox::Outer::from_env(), holds)
+            .map_err(|e| anyhow::anyhow!("start its sandbox: {e}"))?;
     let (program, args) = hold.argv(program.into_os_string(), &argv[1..]);
     let mut cmd = Command::new(program);
     cmd.args(args);
@@ -798,12 +806,12 @@ impl Supervisor {
         binary_dir: Option<&Path>,
         frontend_dir: &Path,
     ) -> Result<PathBuf, String> {
-        let (mut cmd, hold) = base_command(entry, data_root, binary_dir)
-            .map_err(|e| format!("applet {:?}: {e:#}", entry.id))?;
         let socket_dir = tempfile::Builder::new()
             .prefix("datalib-")
             .tempdir_in(SOCKET_PARENT)
             .map_err(|e| format!("applet {:?}: make its socket's directory: {e}", entry.id))?;
+        let (mut cmd, hold) = base_command(entry, data_root, binary_dir, socket_dir.path())
+            .map_err(|e| format!("applet {:?}: {e:#}", entry.id))?;
         let socket = socket_dir.path().join("s");
         if self.read_only.is_on() {
             cmd.arg(format!("--{}", datalib_env::APPLET_READ_ONLY_FLAG));

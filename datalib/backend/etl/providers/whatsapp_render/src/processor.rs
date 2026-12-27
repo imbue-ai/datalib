@@ -1,96 +1,16 @@
-//! The render step for the whatsapp source: its planner and the
-//! [`RenderProcessor`] it plans.
+//! The render step for the whatsapp source, as its planner gives it.
 
-use anyhow::{Context, Result};
-use async_trait::async_trait;
+use anyhow::Result;
+use datalib_etl::blob_cas;
 use datalib_etl::processor::PlanContext;
-use datalib_etl_contact_common::{emit_directory, PEOPLE_RENDER_UNIT};
-use datalib_etl_render::processor::{
-    plan_source_render, Containers, ReadScope, RenderCtx, RenderProcessor, SourceRender,
-};
+use datalib_etl_organize::Source;
 use datalib_etl_whatsapp_config::WhatsappRenderConfig;
-use datalib_schema::problems::{ProblemRow, Scope, Stage};
-use datalib_schema::providers::Provider;
-use std::path::Path;
 
-use crate::render::people::{directory, people_profile, PEOPLE_READ};
+use crate::organize::Whatsapp;
 
-/// One render processor, always: it renders whatever is in the raw store.
-pub fn plan_render(
-    ctx: PlanContext,
-    config: WhatsappRenderConfig,
-) -> Result<Vec<Box<dyn RenderProcessor>>> {
-    Ok(plan_source_render(
-        ctx,
-        config.common.raw_path(),
-        WhatsappRender,
-    ))
-}
-
-/// WhatsApp's render processor — reads the raw store and emits each
-/// rendered document through `RenderCtx::emit_doc`.
-struct WhatsappRender;
-
-#[async_trait]
-impl SourceRender for WhatsappRender {
-    const PROVIDER: &'static str = "whatsapp";
-
-    fn render_version(&self) -> u32 {
-        crate::render::render::RENDER_VERSION
-    }
-
-    fn render_params(&self) -> serde_json::Value {
-        datalib_etl_chat_common::render::layout_params()
-    }
-
-    async fn run(&self, raw_path: &Path, ctx: &RenderCtx<'_>) -> Result<String> {
-        let rendered = crate::render::render(
-            raw_path,
-            ctx.name,
-            ctx.progress,
-            ctx.raw_range(),
-            ctx.page_size,
-            &mut |md| ctx.emit_doc(md),
-            &mut |units| ctx.declare_render_units(units),
-        )
-        .with_context(|| format!("whatsapp render {}", raw_path.display()))?;
-        let Some(rendered) = rendered else {
-            return Ok("no msgstore mirrored yet".into());
-        };
-        let dropped: Vec<ProblemRow> = rendered
-            .dropped
-            .iter()
-            .map(|d| {
-                ProblemRow::new(
-                    ctx.name,
-                    Stage::Parse,
-                    Scope::Entity(&d.entity_id()),
-                    None,
-                    d.severity,
-                    d.problem.clone(),
-                )
-            })
-            .collect();
-        ctx.report_entity_problems(
-            &ReadScope::Whole(crate::render::parse::READ_WHOLE.to_vec()),
-            &dropped,
-        )?;
-        emit_directory(
-            ctx,
-            &Containers {
-                render_unit_key: PEOPLE_RENDER_UNIT,
-                reads: PEOPLE_READ,
-                provider: Provider::Whatsapp,
-                source_label: crate::render::render::SOURCE_LABEL,
-                render_version: self.render_version(),
-            },
-            &people_profile(),
-            || Ok(directory(ctx.name, &rendered.people)),
-        )?;
-        ctx.consumed(&rendered.new_head);
-        Ok(format!(
-            "rendered={} skipped={}",
-            rendered.rendered, rendered.skipped
-        ))
-    }
+pub fn plan_render(ctx: PlanContext, config: WhatsappRenderConfig) -> Result<Box<dyn Source>> {
+    Ok(Box::new(Whatsapp {
+        files_in: blob_cas::step_of_tree(config.common.raw_path()),
+        source_id: ctx.name,
+    }))
 }

@@ -17,6 +17,7 @@ rust_library(
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/doc-common:datalib_etl_doc_common",
         "//datalib/backend/etl/files:datalib_etl_files",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/providers/markdown:datalib_etl_markdown",
         "//datalib/backend/etl/providers/markdown_config:datalib_etl_markdown_config",
         "//datalib/backend/etl/render:datalib_etl_render",
@@ -25,7 +26,6 @@ rust_library(
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:tracing",
         "@datalib_crates//:urlencoding",
     ],
 )
@@ -35,4 +35,18 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_markdown_render",
     edition = "2021",
+)
+
+rust_test(
+    name = "render_store_test",
+    size = "small",
+    srcs = ["tests/render_store.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_etl_markdown_render",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "//datalib/backend/etl/providers/markdown:datalib_etl_markdown",
+        "@datalib_crates//:tokio",
+    ],
 )

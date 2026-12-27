@@ -22,9 +22,9 @@ apt-get install -y --no-install-recommends \
     gdb libssl-dev lld perl pkg-config rsync sqlite3 unzip zip
 
 # Keep in step with `.devcontainer/Dockerfile`'s BAZELISK_* args.
-BAZELISK_VERSION=1.30.0
-BAZELISK_SHA256_AMD64=a248ae2b2b62b5baebb748f6fba7203bff1a27e5d01b55399a8406744cb539e8
-BAZELISK_SHA256_ARM64=b2bcc040c213b44586b121bda6d983c35df121b917c3a7a66fb16f2fa0df1a4f
+BAZELISK_VERSION=1.31.0
+BAZELISK_SHA256_AMD64=37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
+BAZELISK_SHA256_ARM64=202bd85dfd6b427187ffa0cf4892dbae7796ddd37a66f69c75519260492c4aaf
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in
     amd64) SHA="$BAZELISK_SHA256_AMD64" ;;

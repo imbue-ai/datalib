@@ -7,33 +7,14 @@
 use anyhow::{Context, Result};
 use datalib_sql::{sql, sql_id, Sql};
 use datalib_time::IsoOffsetTimestamp;
-use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 use std::time::Instant;
-
-/// One table's worth of `(id, payload)` pairs to record in a single
-/// bulk-write batch. Shared by the entity-side
-/// [`crate::doltlite_raw::bulk_upsert_events`] chokepoint (where the
-/// payload may be ignored — only the id drives bookkeeping) and the
-/// tape-side [`crate::event_tape::EventTape::append_batch`] mirror
-/// (where the payload becomes the JSONL line).
-pub struct EventBatch<'a> {
-    pub table: &'a str,
-    pub rows: &'a [(&'a str, &'a Value)],
-}
 
 /// Default rows per multi-row `INSERT` statement. Well under SQLite's
 /// 32k parameter ceiling for typical entity-row widths (e.g. 10 cols
 /// at this chunk size ⇒ 4000 binds per statement). Callers writing
 /// unusually wide rows should chunk smaller.
 pub const SQL_CHUNK: usize = 400;
-
-/// The most `?` one statement may bind: SQLite's compile-time default,
-/// which doltlite keeps. A `?` run sized from a whole load set passes
-/// every small test and fails on the user with the big mailbox (#1156);
-/// bind an IN list as one JSON array instead (`etl/README.md`
-/// §"Binding a set of values").
-pub const SQLITE_MAX_VARIABLES: usize = datalib_sql::values::MAX_VARIABLES;
 
 pub fn push_placeholders(sql: &mut String, count: usize, cols: usize) {
     for i in 0..count {
@@ -325,7 +306,7 @@ async fn upsert_entity_rows<T: BulkUpsertable>(
     }
     // Per-table upsert tally for the current source's download metrics
     // (no-op outside an download scope). Every generic entity write —
-    // `bulk_upsert_in_tx` and slack's `bulk_upsert_with_tape` alike —
+    // `bulk_upsert_in_tx` and `bulk_upsert_split` alike —
     // funnels through here, so this is the one place that needs to know.
     crate::download_metrics::record_upserts(table, rows.len());
     Ok(())

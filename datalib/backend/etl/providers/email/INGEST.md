@@ -372,9 +372,8 @@ labels into its bytes, as `X-Gmail-Labels:`, so a relabel in Gmail would
 make the next export of the same message a different file. The mbox
 download cuts that header out before it hashes and stores the bytes, and
 keeps it in the payload as `_source.xGmailLabels`: `header`, its lines
-exactly, and `at`, the byte offset it came from.
-`envelope::with_labels_header` puts the message back together as
-exported. The labels themselves are read from the header into
+exactly, and `at`, the byte offset it came from, which is where to put it
+back for the message as exported. The labels themselves are read from the header into
 `mailboxIds` and `keywords`. Where an older build stored the same
 message with the header in it, that copy is deleted from the blob store
 once the run is sealed, since the stored `.eml` and the kept header make
@@ -522,7 +521,7 @@ said, each with `from` and `to` (bare addresses, or with a `/resource`),
 a plain `<body>`, sometimes an XHTML copy of it, and
 `<time ms="…" xmlns="google:timestamp"/>`, Unix milliseconds.
 
-The render (`email_render/src/render/google_talk.rs`) draws each line as
+The render (`email_render/src/google_talk.rs`) draws each line as
 a `Google Talk Message` of the email's thread, after the email's own
 row. That row keeps the email's ids and labels and says how many lines
 follow, in place of the HTML copy. A line's uuid is

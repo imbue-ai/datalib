@@ -19,19 +19,16 @@ rust_library(
         "//datalib/backend/etl/providers/signal_config:datalib_etl_signal_config",
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
         "//datalib/backend/etl/contact-common:datalib_etl_contact_common",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/schema:datalib_schema",
-        "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "//datalib/backend/signal-backup:datalib_signal_backup",
         "//datalib/backend/uuid_text:datalib_uuid_text",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sqlx",
-        "@datalib_crates//:tokio",
-        "@datalib_crates//:tracing",
     ],
 )
 
@@ -40,5 +37,19 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_signal_render",
     edition = "2021",
-    deps = ["//datalib/backend/sql_work:datalib_sql_work"],
+)
+
+rust_test(
+    name = "render_store_test",
+    size = "small",
+    srcs = ["tests/render_store.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_etl_signal_render",
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "//datalib/backend/etl/providers/signal:datalib_etl_signal",
+        "//datalib/backend/signal-backup:datalib_signal_backup",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tokio",
+    ],
 )

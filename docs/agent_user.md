@@ -44,7 +44,8 @@ steps run by `datalib-pipeline`: per source (a `[[groups]]` entry) a
 in a per-source store), `unified_grid_and_search_index` under the
 `unified_grid_and_search_index` group (the SQL index, which also puts
 every source it reads in the keyword search but those its
-`params.not_searched` lists), and, for a source searched by meaning,
+`params.not_searched` lists; `params.resolve_names` says
+[whether a person's name finds a message that holds only their id](#finding-what-someone-said-by-their-name)), and, for a source searched by meaning,
 `<group>/embed`, which embeds that source's part of the search index;
 `unified_grid_and_search_index` keeps only the embeddings the index still
 names. A step's function is the directory it writes (each `embed` is the
@@ -196,7 +197,9 @@ and `--id` gives the group an id of its own, for a second account.
 `--ingest-only` adds the group and its `ingest` step alone: no render
 step, and no grid and search index when the config has none, so nothing
 renders or indexes the source and it is read from its raw store
-(`datalib-step help <type>` ends with its tables). It
+(`datalib-step help <type>` ends with its tables). The app opens on a
+config with no index and shows its sources, their syncs and the logs,
+without the Library tree, search or documents. It
 refuses an id the config already has, and a result `datalib-pipeline
 check` would refuse, writing nothing; the previous file is kept as
 `config.toml.<UTC time>.bak`, one per append. Its page says how to do the same by hand.
@@ -490,6 +493,10 @@ Pick the surface that fits the question:
   /applet/unified_grid_and_search_index/doc/{document_uuid}` serves it.
   The render store keeps every document; there are no `.md` files under
   `<group>/render_markdown/` to read.
+- **Render stores** — a source's documents and nodes as its render step
+  wrote them, before the grid index copied them, in
+  `<group>/render_markdown/indexed_markdown.doltlite_db`. [What its tables
+  hold](dev/render_store_tables.md) has every table and column.
 - **Raw stores** — the per-source doltlite stores under
   `<group>/ingest/` keep what the service sent, when the rendered form
   isn't enough: Slack's and Google Calendar's JSON, Gmail's original
@@ -606,6 +613,27 @@ user says Yes to it on the contacts card. **Don't reach for
 `POST /link`:** it is recorded as the user's own decision and never
 reviewed. [The contacts app](user/contacts_app.md) has the steps.
 
+### Finding what someone said by their name
+
+A Beeper, Discord, Google Chat, Notion, Signal, Slack, Todoist or
+WhatsApp message is stored with its people's ids and not their names.
+`from:riker` always finds what Riker wrote. Whether the bare words
+`riker warp` do is `params.resolve_names` on the
+`unified_grid_and_search_index` step, one setting for the whole library:
+
+| value | a message is indexed and embedded under |
+|---|---|
+| `"contact_or_source"` | the name of the contact the person is linked to, else what the source calls them |
+| `"source"` | what the source calls them |
+| `"off"`, or no key | no name |
+
+A new library says `"contact_or_source"`. An older one may have no key, so if a
+name typed as a word misses someone's messages, look there first. Setting
+it, or changing it, makes the next sync index those sources' documents
+again and embed again the chunks that hold a name, which can take hours
+in a library with years of chat: tell the user first. Nothing is
+downloaded or rendered again.
+
 ## What a person says about things: the Annotations app
 
 The Annotations app keeps what the user says about anything with a
@@ -654,9 +682,16 @@ document.
   it unable to open an internet socket. Each refused attempt is an
   error line in the step's log and a `network_refused` row in the
   `problems` table of `<data_root>/<step id>/sandbox.sqlite`, which the
-  app shows as a problem of the step. On macOS only some refused attempts are
-  reported. Set `network = "any"` on a step that has to reach the
-  internet.
+  app shows as a problem of the step. Set `network = "any"` on a step
+  that has to reach the internet. On a mac the holds are on by default,
+  and Linux holds only with `DATALIB_STEP_SANDBOX=on`.
+- **On a mac, a step fails with "Operation not permitted" on a file**:
+  every step and applet may write only its library, the temp folder and
+  Datalib's cache folders, and not `config.toml`, `system/bin` or
+  `system/packages`. A refused write is a `write_refused` row, as above,
+  naming the path, unless macOS dropped its report: it drops some after
+  the machine has refused nothing for a few minutes
+  ([`config_model.md`](dev/config_model.md#what-a-step-may-write-on-a-mac)).
 - **A sync stuck on `database is locked`**: something holds a write
   transaction on that store — usually a writable `doltlite` session;
   close it. Uncommitted leftovers need no repair, since the next

@@ -145,7 +145,7 @@ fn docs<C: schemars::JsonSchema>(examples: &'static [ConfigExample]) -> SourceDo
 /// One option the params take, as `help <type> <method>` lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
-    /// Dotted, from the params' root: `api.channels`, `common.event_tape.enabled`.
+    /// Dotted, from the params' root: `api.channels`, `common.download_params.maximum_sequential_failed_requests`.
     /// A table in a list of tables is written `devices[].name`.
     pub path: String,
     pub kind: String,
@@ -591,7 +591,8 @@ mod tests {
         let schema = source_docs(SourceType::Yolink).schema;
         let paths: Vec<String> = fields(&schema).into_iter().map(|f| f.path).collect();
         assert!(
-            paths.contains(&"common.event_tape.enabled".to_string()),
+            paths
+                .contains(&"common.download_params.maximum_sequential_failed_requests".to_string()),
             "{paths:?}"
         );
         assert!(

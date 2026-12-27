@@ -139,40 +139,6 @@ impl RawDb {
         Ok(())
     }
 
-    /// The scan's root, as the config names it, and the `pdf_scan_meta`
-    /// row it came from: every rendered document reads it, since its link
-    /// to the file on disk is built from that root.
-    pub async fn scan_root(&self) -> Result<Option<(String, PathBuf)>> {
-        let row = sql!(
-            "pdf.read_scan_root",
-            "SELECT id, root FROM pdf_scan_meta ORDER BY id LIMIT 1"
-        )
-        .query()
-        .fetch_optional(self.pool())
-        .await
-        .context("read pdf_scan_meta")?;
-        Ok(row.map(|r| {
-            (
-                r.get::<String, _>("id"),
-                PathBuf::from(r.get::<String, _>("root")),
-            )
-        }))
-    }
-
-    /// Every folder a PDF is in, at any depth: the folders on the way to
-    /// each `pdf_paths` row, root-relative, each once, in order. A folder
-    /// with no PDF anywhere under it is none of the source's.
-    pub async fn folders(&self) -> Result<Vec<String>> {
-        let paths: Vec<String> = sql!("pdf.list_path_ids", "SELECT id FROM pdf_paths")
-            .query_scalar()
-            .fetch_all(self.pool())
-            .await
-            .context("read pdf_paths")?;
-        Ok(datalib_etl_files::folders::above(
-            paths.iter().map(String::as_str),
-        ))
-    }
-
     pub async fn write_batch(
         &self,
         docs: &[PdfDocumentRow],
@@ -237,74 +203,6 @@ impl RawDb {
             ),
         }))
     }
-
-    pub async fn convertible_documents(&self, root: &Path) -> Result<Vec<RenderTarget>> {
-        let rows = sql!(
-            "pdf.list_convertible_documents",
-            "SELECT d.blake3      AS blake3,
-                    d.title       AS title,
-                    d.author      AS author,
-                    d.page_count  AS page_count,
-                    d.pdf_type    AS pdf_type,
-                    d.doc_created_at  AS doc_created_at,
-                    d.doc_modified_at AS doc_modified_at,
-                    MIN(p.id)     AS rel_path,
-                    COUNT(p.id)   AS copy_count,
-                    GROUP_CONCAT(p.id, char(30)) AS path_ids
-               FROM pdf_documents d
-               JOIN pdf_paths p INDEXED BY idx_pdf_paths_blake3 ON p.blake3 = d.blake3
-              WHERE d.has_encoding_issues = 0
-                AND d.page_count > d.ocr_page_count
-              GROUP BY d.blake3
-              ORDER BY d.blake3"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("select convertible documents")?;
-
-        Ok(rows
-            .into_iter()
-            .map(|r| {
-                let rel: String = r.get("rel_path");
-                let path_ids: String = r.get("path_ids");
-                RenderTarget {
-                    path_ids: path_ids.split('\x1e').map(str::to_string).collect(),
-                    blake3: r.get("blake3"),
-                    title: r.get("title"),
-                    author: r.get("author"),
-                    page_count: r.get("page_count"),
-                    pdf_type: r.get("pdf_type"),
-                    doc_created_at: r.get("doc_created_at"),
-                    doc_modified_at: r.get("doc_modified_at"),
-                    abs_path: root.join(&rel),
-                    rel_path: rel,
-                    copy_count: r.get("copy_count"),
-                }
-            })
-            .collect())
-    }
-}
-
-/// One document the render step should convert.
-#[derive(Debug, Clone)]
-pub struct RenderTarget {
-    pub blake3: String,
-    pub title: Option<String>,
-    pub author: Option<String>,
-    pub page_count: i64,
-    pub pdf_type: String,
-    pub doc_created_at: Option<String>,
-    pub doc_modified_at: Option<String>,
-    /// Absolute path of a representative copy, for reading bytes.
-    pub abs_path: PathBuf,
-    /// That copy's root-relative path, for display.
-    pub rel_path: String,
-    /// How many paths currently hold these bytes.
-    pub copy_count: i64,
-    /// Every `pdf_paths` row that holds these bytes — what the document
-    /// declares it read, beside its own `pdf_documents` row.
-    pub path_ids: Vec<String>,
 }
 
 #[cfg(test)]
@@ -343,54 +241,6 @@ mod tests {
             id: id.to_string(),
             blake3: blake3.to_string(),
         }
-    }
-
-    /// The render gate, exercised through the query that actually runs.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn renders_only_documents_with_readable_pages() -> Result<()> {
-        let tmp = tempfile::tempdir()?;
-        let db = RawDb::open(&tmp.path().join("entities.doltlite_db")).await?;
-
-        let docs = vec![
-            // A long report with three scanned inserts: the #173 case.
-            doc("aa", 200, 3, false),
-            // Fully text.
-            doc("bb", 2, 0, false),
-            // Fully scanned: nothing to convert.
-            doc("cc", 4, 4, false),
-            // Readable pages, but the text decodes to mojibake.
-            doc("dd", 10, 1, true),
-        ];
-        let paths: Vec<PdfPathRow> = docs
-            .iter()
-            .map(|d| path_row(&format!("{}.pdf", d.blake3), &d.blake3))
-            .collect();
-        db.write_batch(&docs, &paths, &NOW.parse().unwrap()).await?;
-
-        let got: Vec<String> = db
-            .convertible_documents(Path::new("/corpus"))
-            .await?
-            .into_iter()
-            .map(|t| t.blake3)
-            .collect();
-        assert_eq!(got, vec!["aa".to_string(), "bb".to_string()]);
-
-        // ...and the Rust-side statement of the same rule agrees, so the
-        // doc comment on `document_is_renderable` is not describing
-        // something other than what ships.
-        for d in &docs {
-            assert_eq!(
-                document_is_renderable(d.page_count, d.ocr_page_count, d.has_encoding_issues),
-                got.contains(&d.blake3),
-                "predicate and query disagree on {}",
-                d.blake3
-            );
-        }
-
-        let said = db.documents_without_text().await?.unwrap().problem.sample;
-        assert!(said.starts_with("2 PDFs are "), "{said}");
-        assert!(said.ends_with("One is cc.pdf"), "{said}");
-        Ok(())
     }
 
     /// A document that renders, or that no path names, is no part of the

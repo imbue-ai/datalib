@@ -103,13 +103,6 @@ pub fn known_file(table: &str) -> Option<&'static KnownFile> {
     KNOWN_FILES.iter().find(|f| f.table == table)
 }
 
-/// The raw `connections.id`: the member's profile URL, the export's
-/// one stable field for a connection, so the same connection keeps
-/// one row across re-exports.
-pub fn connection_key(url: &str) -> String {
-    url.to_string()
-}
-
 /// Canonical table names of the message-shaped feeds, in manifest order.
 /// Render walks these (any that exist + are non-empty) to produce chat
 /// markdown.

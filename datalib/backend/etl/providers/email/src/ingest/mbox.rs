@@ -2287,7 +2287,7 @@ mod tests {
         .await;
 
         let db = RawDb::open(&db_path).await.unwrap();
-        let accounts = db.load_accounts().await.unwrap();
+        let accounts = db.load_payloads("accounts").await.unwrap();
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0]["name"], "Work Gmail");
     }

@@ -43,10 +43,6 @@ pub fn product(source_id: &str, name: &str) -> Identity {
     IDS.mint(source_id, KIND_PRODUCT, name.to_string(), None)
 }
 
-pub fn space(source_id: &str, space: &str) -> Identity {
-    IDS.mint(source_id, KIND_SPACE, space.to_string(), None)
-}
-
 pub fn message(source_id: &str, message_id: &str, date_ms: Option<i64>) -> Identity {
     IDS.mint(source_id, KIND_MESSAGE, message_id.to_string(), date_ms)
 }
@@ -76,26 +72,12 @@ pub fn message_reaction(source_id: &str, message_id: &str, reactor: &str, emoji:
     )
 }
 
-/// `chat_id` carries its `voice:` prefix, as the render unit does.
-pub fn voice_conversation(source_id: &str, chat_id: &str) -> Identity {
-    IDS.mint(
-        source_id,
-        KIND_VOICE_CONVERSATION,
-        chat_id.to_string(),
-        None,
-    )
-}
-
 pub fn voice_message(source_id: &str, row_id: &str, date_ms: Option<i64>) -> Identity {
     IDS.mint(source_id, KIND_VOICE_MESSAGE, row_id.to_string(), date_ms)
 }
 
-/// An activity feed datalib composes — `gemini`, `maps`, …
-pub fn feed(source_id: &str, name: &str) -> Identity {
-    IDS.mint(source_id, KIND_FEED, name.to_string(), None)
-}
-
-/// One item of a feed: `kind` names the raw table `row_id` is from.
+/// What `kind` says `row_id` is: a raw row, by the kind its table has, or a
+/// page, by its key.
 pub fn feed_item(
     source_id: &str,
     kind: &'static str,
@@ -125,13 +107,11 @@ mod tests {
     #[test]
     fn natural_key_regenerates_the_uuid() {
         for got in [
-            space("src", "s"),
+            feed_item("src", KIND_SPACE, "s", None),
             message("src", "s/t/m", MS),
             message_version("src", "s/t/m", 0, MS),
             message_reaction("src", "s/t/m", "data@enterprise.starfleet", "🖖"),
-            voice_conversation("src", "voice:+1555"),
             voice_message("src", "r1", MS),
-            feed("src", "gemini"),
             feed_item("src", KIND_GEMINI_PROMPT, "r1", MS),
             export_record_part("src", "r1", "t1"),
         ] {
@@ -159,8 +139,10 @@ mod tests {
             stamp_of(&voice_message("src", "r", MS).uuid),
             Some(1_700_000_000_000)
         );
-        assert_eq!(stamp_of(&space("src", "s").uuid), None);
-        assert_eq!(stamp_of(&voice_conversation("src", "v").uuid), None);
+        assert_eq!(
+            stamp_of(&feed_item("src", KIND_SPACE, "s", None).uuid),
+            None
+        );
     }
 
     #[test]
@@ -168,15 +150,6 @@ mod tests {
         assert_ne!(
             feed_item("src", KIND_GEMINI_PROMPT, "r", MS).uuid,
             feed_item("src", KIND_GEMINI_RESPONSE, "r", MS).uuid
-        );
-    }
-
-    #[test]
-    fn the_two_feeds_do_not_alias() {
-        assert_ne!(space("src", "x").uuid, voice_conversation("src", "x").uuid);
-        assert_ne!(
-            message("src", "x", None).uuid,
-            voice_message("src", "x", None).uuid
         );
     }
 }

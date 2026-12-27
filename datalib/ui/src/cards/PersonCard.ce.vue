@@ -428,9 +428,15 @@ const addAlso = (h: AlsoTheirs) =>
   });
 
 /// `by` is the date the handle had stopped working by; `null`, it works.
+/// Busy until the card holds the new date: Remove keeps the one it holds
+/// for Undo.
 async function setStopped(handle: string, by: string | null) {
   const mine = model.value.mine;
-  if (mine) await act(() => setStoppedWorking(handle, mine.key, by));
+  if (!mine) return;
+  await act(async () => {
+    await setStoppedWorking(handle, mine.key, by);
+    await ask();
+  });
 }
 
 /// The handle just taken off this contact, for Undo.

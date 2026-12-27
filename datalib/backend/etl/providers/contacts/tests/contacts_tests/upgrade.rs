@@ -12,8 +12,9 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_contacts::ingest::db::{addressbook_pk, ContactRow};
 use datalib_etl_contacts::ingest::schema_raw::full_ddl;
 use datalib_etl_contacts::ingest::{db_path_for, RawDb};
+use datalib_etl_test_support::strings;
 use datalib_etl_web::dav::state;
-use datalib_sql::{test_sql, Sql};
+use datalib_sql::test_sql;
 
 const OLD_UNSTORED_DDL: &str = "CREATE TABLE IF NOT EXISTS dav_unstored (
     collection TEXT NOT NULL, href TEXT NOT NULL, detail TEXT NOT NULL,
@@ -21,10 +22,6 @@ const OLD_UNSTORED_DDL: &str = "CREATE TABLE IF NOT EXISTS dav_unstored (
 
 fn card(uid: &str) -> String {
     format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:{uid}\r\nFN:{uid}\r\nEND:VCARD\r\n")
-}
-
-async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
-    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

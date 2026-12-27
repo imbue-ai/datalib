@@ -15,11 +15,13 @@ use datalib_etl::doltlite_raw::content_commit_at_path;
 use datalib_etl::download_metrics::DownloadMetrics;
 use datalib_etl::processor::{PlanContext, RunCtx};
 use datalib_etl::progress::{Progress, ProgressSink};
+use datalib_etl_forge_render_common::organize::Forge;
 use datalib_etl_github::ingest::{db_path_for, RawDb};
 use datalib_etl_github::processor::plan_ingest;
 use datalib_etl_github_config::{GithubApiSync, GithubConfig};
-use datalib_etl_github_render::render::{parse_api_dir, render_github};
-use datalib_etl_render::inputs::RawRange;
+use datalib_etl_github_render::raw::GITHUB;
+use datalib_etl_organize::Limits;
+use datalib_etl_organize_replay::{contents, organize, rendered};
 use datalib_etl_web::playback;
 
 use crate::interrupt::{tape, Edition};
@@ -98,19 +100,23 @@ async fn read_at(raw: &Path, commit: &str) -> (BTreeMap<String, [usize; 3]>, Has
         .unwrap()
         .expect("every seal is readable");
     let mut prs: BTreeMap<String, [usize; 3]> = BTreeMap::new();
-    for pr in db.load_pull_requests().await.unwrap() {
-        prs.insert(pr.id, [0; 3]);
+    let ids = test_sql!("SELECT id FROM pull_requests");
+    for id in ids.query_scalar().fetch_all(db.pool()).await.unwrap() {
+        prs.insert(id, [0; 3]);
     }
-    for (i, table) in ["issue_comments", "pr_reviews", "pr_review_comments"]
-        .iter()
-        .enumerate()
-    {
-        for child in db.load_children(table).await.unwrap() {
-            let key = format!("{}#{}", child.repo_full_name, child.pr_number);
-            prs.get_mut(&key).unwrap_or_else(|| {
-                panic!("a {table} row of {key}, with no such PR, at {commit}")
-            })[i] += 1;
-        }
+    let children: Vec<(i64, String)> = test_sql!(
+        "SELECT 0, repo_full_name || '#' || pr_number FROM issue_comments \
+         UNION ALL SELECT 1, repo_full_name || '#' || pr_number FROM pr_reviews \
+         UNION ALL SELECT 2, repo_full_name || '#' || pr_number FROM pr_review_comments"
+    )
+    .query_as()
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    for (of_kind, key) in children {
+        let pr = prs.get_mut(&key);
+        let pr = pr.unwrap_or_else(|| panic!("a child of {key}, with no such PR, at {commit}"));
+        pr[of_kind as usize] += 1;
     }
     let held: Vec<(String,)> =
         test_sql!("SELECT id FROM pull_requests_bookkeeping WHERE held_version IS NOT NULL")
@@ -154,69 +160,51 @@ async fn every_seal_holds_each_pull_request_whole() {
     }
 }
 
-/// One render run after another, each from where the last stopped, as
-/// the runner starts them on each seal. Returns each document it wrote,
-/// in order, as `(render unit key, the markdown)`.
-fn render_each_seal(
-    raw: &Path,
-    cursor: &mut Option<String>,
-    seals: &[String],
-) -> Vec<(String, String)> {
-    let mut written = Vec::new();
-    let none = HashSet::new();
+/// One render after another, as the runner starts them on each seal, into
+/// the store in `out`. Returns how many documents they wrote.
+async fn render_each_seal(raw: &Path, out: &Path, seals: &[String]) -> usize {
+    let (source, raw) = (source(), db_path_for(raw));
+    let mut written = 0;
     for commit in seals {
-        let range = RawRange {
-            cursor: cursor.as_deref(),
-            pin: Some(commit),
-            stale: Some(&none),
-        };
-        let parsed = parse_api_dir(raw, "github", range).unwrap();
-        render_github(
-            &parsed,
-            "github",
-            "github/ingest",
-            &Progress::noop(),
-            &mut |doc| {
-                written.push((
-                    doc.render_unit_key.clone().unwrap_or_default(),
-                    doc.markdown(),
-                ));
-                Ok(())
-            },
-        )
-        .unwrap();
-        *cursor = Some(commit.clone());
+        let report = organize(&source, &raw, commit, out, Limits::default());
+        let report = report.await.unwrap();
+        assert_eq!(report.failed, 0, "at {commit}");
+        written += report.documents;
     }
     written
 }
 
-/// A download that takes hours leaves nearly everything queued, and
-/// render runs again on every seal. Only what a seal changed renders, so
+fn source() -> Forge {
+    Forge {
+        profile: &GITHUB,
+        source_id: "github".into(),
+        files_in: "github/ingest".into(),
+    }
+}
+
+/// Render runs again on every seal, and only what a seal changed renders:
 /// each document is written once however many render runs there are. A later
-/// seal that changes a PR renders that PR again, with what it now has,
+/// seal that changes one PR renders that PR again, with what it now has,
 /// and leaves the others alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_render_on_every_seal_writes_each_document_once() {
     let d = tempfile::tempdir().unwrap();
-    let raw = d.path().join("raw");
+    let (raw, out) = (d.path().join("raw"), d.path().join("rendered"));
     std::fs::create_dir_all(&raw).unwrap();
 
     let seals = ingest(&raw, &tape(d.path(), Edition::Before), NOW).await;
-    let mut cursor = None;
-    let first = render_each_seal(&raw, &mut cursor, &seals);
-    let keys: Vec<&str> = first.iter().map(|(key, _)| key.as_str()).collect();
-    assert_eq!(keys, [format!("{REPO}#1"), format!("{REPO}#2")]);
+    let written = render_each_seal(&raw, &out, &seals).await;
+    assert_eq!(written, 3, "two PRs and the account");
 
     let seals = ingest(&raw, &tape(d.path(), Edition::After), LATER).await;
-    let later = render_each_seal(&raw, &mut cursor, &seals);
-    let keys: Vec<&str> = later.iter().map(|(key, _)| key.as_str()).collect();
-    assert_eq!(
-        keys,
-        [format!("{REPO}#3"), format!("{REPO}#1")],
-        "PR 2 did not move"
-    );
-    let (_, pr1) = &later[1];
-    for said in ["Safety protocols, revised", "Looks good.", "Make it so."] {
-        assert!(pr1.contains(said), "{said} is missing from {pr1}");
+    let written = render_each_seal(&raw, &out, &seals).await;
+    assert_eq!(written, 2, "PR 3 is new, PR 1 has moved, PR 2 has not");
+
+    let made = rendered(&source(), &raw).await.unwrap();
+    let kept = contents(&out).await.unwrap();
+    assert_eq!(kept["datalib_nodes"].0, made.nodes.len());
+    let said = made.pages.into_values().collect::<String>();
+    for want in ["Safety protocols, revised", "Looks good.", "Make it so."] {
+        assert!(said.contains(want), "{want} is missing from {said}");
     }
 }

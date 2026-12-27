@@ -2,12 +2,15 @@
 //! calls a sync makes. Every PDF here is a few kilobytes or a few megabytes.
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
+use datalib_etl_organize_replay::Followed;
 use datalib_etl_pdf::ingest::{self, RawDb};
-use datalib_etl_pdf_render::render::{self, convert};
+use datalib_etl_pdf_render::{convert, ids, organize::Pdf};
 use datalib_sql::test_sql;
 use flate2::{Compress, Compression, FlushCompress};
 
@@ -320,7 +323,7 @@ async fn a_crafted_pdf_is_refused_before_it_costs_what_it_asks_for() {
 
 /// A document that read but lost part of itself looked whole: a person had no
 /// way to know its search results were short of what the file holds.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_document_missing_part_of_itself_says_so() {
     let dir = tempfile::tempdir().unwrap();
     let (root, raw) = (dir.path().join("logs"), dir.path().join("raw"));
@@ -330,43 +333,29 @@ async fn a_document_missing_part_of_itself_says_so() {
         "/Type /ObjStm /N 1 /First 6 /Filter /FlateDecode",
         &inflates_to_spaces(9),
     );
+    let left_out = pdf("", &[past_the_bound]);
+    let unparsed = pdf("", &[b"<< /Commander Riker >>".to_vec()]);
     for (name, bytes) in [
-        ("bridge.pdf", pdf("", &[])),
-        ("left_out.pdf", pdf("", &[past_the_bound])),
-        (
-            "unparsed.pdf",
-            pdf("", &[b"<< /Commander Riker >>".to_vec()]),
-        ),
+        ("bridge.pdf", &pdf("", &[])),
+        ("left_out.pdf", &left_out),
+        ("unparsed.pdf", &unparsed),
     ] {
         std::fs::write(root.join(name), bytes).unwrap();
     }
 
     assert!(scan(&root, &raw).await.is_empty(), "nothing was refused");
 
-    let mut emitted = Vec::new();
-    let summary = render::render(
-        &raw,
-        "tng_pdf",
-        &datalib_etl::progress::Progress::noop(),
-        &mut |doc| {
-            emitted.push(doc);
-            Ok(())
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!((summary.converted, summary.failed), (3, 0));
-    let mut problems: Vec<String> = emitted
-        .iter()
-        .flat_map(|doc| doc.problems.iter().map(|p| p.sample.clone()))
-        .collect();
-    problems.sort();
-    let said = "1 part(s) of this PDF could not be read, so what they hold is missing";
-    assert_eq!(
-        problems,
-        [
-            format!("left_out.pdf: {said}"),
-            format!("unparsed.pdf: {said}")
-        ]
-    );
+    let source = Pdf {
+        source_id: "tng_pdf".into(),
+    };
+    let made = Followed::new(source, &raw);
+    let nodes = made.catch_up().await;
+    let read = nodes.iter().filter(|n| n.starts_with("PDF Page ")).count();
+    assert_eq!(read, 3, "{nodes:?}");
+    let short = made.problems().await;
+    let wanted = [left_out, unparsed].map(|bytes| {
+        let own = ids::document("tng_pdf", &blake3_hex(&bytes), None);
+        format!("deliberate_loss of {}", own.uuid)
+    });
+    assert_eq!(short, BTreeSet::from(wanted));
 }

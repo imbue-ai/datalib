@@ -12,6 +12,7 @@ use datalib_etl_notion::ingest::schema_raw::{
     NotionAttachmentRow, COMMENTS_DDL, COMMENT_ANCHORS_DDL, PAGES_DDL, USERS_DDL,
 };
 use datalib_etl_notion::ingest::{db_path_for, RawDb};
+use datalib_etl_test_support::{old_bookkeeping_ddl, strings};
 use datalib_etl_web::owed;
 use serde_json::json;
 
@@ -22,24 +23,10 @@ const OLD_PAGE_MARKDOWN_DDL: &str = "CREATE TABLE IF NOT EXISTS page_markdown (
     id TEXT PRIMARY KEY, markdown TEXT NULL, truncated INTEGER NOT NULL DEFAULT 0,
     unresolved_block_ids TEXT NULL, source_last_edited_time TEXT NULL)";
 
-/// The sidecar as the build before `held_version` wrote it.
-fn old_bookkeeping_ddl(table: &str) -> String {
-    format!(
-        "CREATE TABLE IF NOT EXISTS {table}_bookkeeping (id TEXT PRIMARY KEY, \
-         fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, \
-         last_attempt_at_utc TEXT NULL, last_error TEXT NULL, \
-         volatile_payload TEXT NULL, tz_offset TEXT NULL)"
-    )
-}
-
 const PICARD: &str = "1701d000-0000-4000-8000-00000000aa01";
 const RIKER: &str = "1701d000-0000-4000-8000-00000000aa02";
 const SLOT_A: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/a.png";
 const SLOT_B: &str = "https://prod-files-secure.s3.us-west-2.amazonaws.com/ws/b.png";
-
-async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
-    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_from_before_the_sidecar_held_anything_opens_holding_what_it_had() {

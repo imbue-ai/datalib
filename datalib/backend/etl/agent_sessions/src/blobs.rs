@@ -2,8 +2,7 @@
 //! image a tool read — kept in the blob store beside the raw store
 //! rather than in the record that named them. The record keeps a ref to
 //! them, and `record_blobs` maps that ref to the bytes' hash, filed
-//! under the record's transcript so that a render's diff finds the
-//! document an edge belongs to the way it finds a record's
+//! under the record's transcript
 //! (`datalib/backend/etl/README.md` §"Blob CAS and per-provider edge
 //! tables").
 

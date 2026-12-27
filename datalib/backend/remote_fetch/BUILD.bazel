@@ -6,7 +6,7 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 # and by the app server, which reads a URL and names its host as an
 # allow row does (`target`, `host_key`), judges a served file's type
 # and charset (`mime_essence`, `is_token`), and fetches the places map's
-# OpenStreetMap tiles (`fetch`).
+# OpenStreetMap tiles (`fetch_revalidating`).
 rust_library(
     name = "datalib_remote_fetch",
     srcs = glob(["src/**/*.rs"]),

@@ -41,7 +41,7 @@ PRODUCER = textwrap.dedent(
     out.mkdir(parents=True, exist_ok=True)
     def sql(statement):
         done = subprocess.run([cli, str(out / "entities.doltlite_db"), statement],
-                              check=True, capture_output=True, text=True)
+                              check=True, stdout=subprocess.PIPE, text=True)
         return done.stdout.strip()
     sql("CREATE TABLE IF NOT EXISTS seen(version TEXT PRIMARY KEY)")
     if not sql(f"SELECT version FROM seen WHERE version = '{version}'"):

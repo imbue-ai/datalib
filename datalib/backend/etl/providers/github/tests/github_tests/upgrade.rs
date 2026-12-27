@@ -14,21 +14,12 @@ use datalib_etl_github::ingest::schema_raw::{
     PR_REVIEW_COMMENTS_BY_PR_INDEX_DDL, REMOTE_MEDIA,
 };
 use datalib_etl_github::ingest::{db_path_for, RawDb};
+use datalib_etl_test_support::{old_bookkeeping_ddl, strings};
 use datalib_etl_web::owed;
 use serde_json::json;
 
 use crate::support::*;
-use datalib_sql::{test_sql, Sql};
-
-/// The sidecar as the build before `held_version` wrote it.
-fn old_bookkeeping_ddl(table: &str) -> String {
-    format!(
-        "CREATE TABLE IF NOT EXISTS {table}_bookkeeping (id TEXT PRIMARY KEY, \
-         fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, \
-         last_attempt_at_utc TEXT NULL, last_error TEXT NULL, \
-         volatile_payload TEXT NULL, tz_offset TEXT NULL)"
-    )
-}
+use datalib_sql::test_sql;
 
 /// An index the build before it was dropped made.
 const PULL_REQUESTS_BY_REPO_INDEX_DDL: &str =
@@ -36,10 +27,6 @@ const PULL_REQUESTS_BY_REPO_INDEX_DDL: &str =
 
 const T1: &str = "2369-04-10T00:00:00Z";
 const T2: &str = "2369-04-12T00:00:00Z";
-
-async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
-    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_from_before_the_listing_opens_holding_what_it_had() {

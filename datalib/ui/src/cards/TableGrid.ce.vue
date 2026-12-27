@@ -26,7 +26,7 @@ import type {
   TreeToggleStateChange,
 } from "@slickgrid-universal/common";
 import type { ColumnSpec } from "@/api";
-import { carryLayout, KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
+import { carryLayout, KEEP_COLUMN_WIDTHS, PIN_FROM_HEADER } from "@/grid/columnLayout";
 import { followFrame, isDarkTheme } from "@/grid/gridFrame";
 import { clockFaces, movedCells, type ClockFaces } from "@/grid/clockFaces";
 import { keepActiveOnRecord } from "@/grid/activeCell";
@@ -34,6 +34,7 @@ import { menuOnCells, noMenu, type MenuCell, type MenuMake } from "@/grid/menu";
 import { dragSelectedRows } from "@/grid/dragRows";
 import type { Subject } from "./annotateMany";
 import ChipMenu from "./ChipMenu.ce.vue";
+import { keepKeyboard } from "@/grid/keepKeyboard";
 import { stampRowKeys } from "@/grid/rowKeys";
 import { treeColumnField, typedColumns, type SlickColumnOptions } from "./typedColumns";
 import type { TableGridApi } from "./tableGridApi";
@@ -72,7 +73,8 @@ const props = withDefaults(
     /// Per-field refinements a type cannot know — a width, a formatter
     /// — merged over the typed definition.
     columnOverrides?: Record<string, Partial<Column<T>>>;
-    /// How many leading columns stay put while the rest scroll sideways.
+    /// How many leading columns start pinned at the left edge; a person
+    /// pins or unpins any from its header menu.
     pinnedColumns?: number;
     /// An identity naming a person is drawn as a chip (docs/dev/chips.md
     /// § "In a grid"); the host redraws its column when an answer moves.
@@ -275,8 +277,8 @@ function buildColumns(): Column<T>[] {
   ];
 }
 
-/// Held at the left edge while the rest scrolls, and always shown: the
-/// columns a person finds a row by.
+/// Held at the left edge until unpinned, and always shown: the columns
+/// a person finds a row by.
 function pinned(c: Column<T>): Column<T> {
   return { ...c, pinned: "left", excludeFromColumnPicker: true, reorderable: false };
 }
@@ -297,6 +299,7 @@ function gripColumn(): Column<T> {
     sortable: false,
     reorderable: false,
     excludeFromColumnPicker: true,
+    excludeFromHeaderMenu: true,
     formatter: (_r, _c, _v, _col, row) => {
       if (!canMove(row as T)) return "";
       const grip = document.createElement("div");
@@ -440,6 +443,7 @@ function options(): GridOption {
     enableEmptyDataWarningMessage: false,
     darkMode: isDarkTheme(),
     ...KEEP_COLUMN_WIDTHS,
+    ...PIN_FROM_HEADER,
     ...followFrame(boxEl.value!, 120),
     rowHeight: props.rowHeight,
     enableTextSelectionOnCells: true,
@@ -456,7 +460,21 @@ function options(): GridOption {
     // Ascending, descending, then back to the host's order (`onSort`).
     tristateMultiColumnSort: true,
     enableColumnReorder: true,
-    enableHeaderMenu: false,
+    // The menu pins a column and nothing else: a click on the header
+    // sorts, and a right-click shows or hides columns. Pinning a whole
+    // run at once is left out, as it would unpin the grip.
+    headerMenu: {
+      hideCommands: [
+        "sort-commands",
+        "column-resize-by-content",
+        "clear-filter",
+        "clear-sort",
+        "hide-column",
+        "pin-columns-left",
+        "pin-columns-right",
+        "unpin-columns",
+      ],
+    },
     enableGridMenu: false,
     // Right-click a header to show or hide a column; a producer may
     // declare some hidden until asked for.
@@ -636,6 +654,7 @@ function createGrid() {
   }
   for (const r of props.rows) painted.set(keyOf(r), JSON.stringify(r));
   handed = props.rows.map(keyOf);
+  keepKeyboard(b.slickGrid);
   stampRowKeys(b.slickGrid, b.dataView, (item) => keyOf(item as T));
   b.slickGrid.onBeforeEditCell.subscribe(onBeforeEditCell);
   b.slickGrid.onCellChange.subscribe(onCellChange);

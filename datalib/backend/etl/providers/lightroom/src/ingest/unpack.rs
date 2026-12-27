@@ -53,8 +53,15 @@ pub async fn unpack(path: &Path) -> Result<Unpacked> {
     }
     let zip = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
+        let started = std::time::Instant::now();
         let dir = tempfile::tempdir().context("create a directory to unpack the backup into")?;
         let path = extract_catalog(&zip, dir.path())?;
+        tracing::info!(
+            zip = %zip.display(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            bytes = ?std::fs::metadata(&path).ok().map(|m| m.len()),
+            "lightroom: unpacked the backup's catalog"
+        );
         Ok(Unpacked {
             dir: Some(dir),
             path,

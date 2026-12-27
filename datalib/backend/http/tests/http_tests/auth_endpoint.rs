@@ -34,6 +34,7 @@ async fn app() -> (axum::Router, ApiToken) {
         // tree reports as absent — the state a root nobody has walked
         // is in.
         usage: Default::default(),
+        map_tiles: Default::default(),
         newer_root: Vec::new(),
         shutting_down: Default::default(),
         applets: Arc::new(datalib_http::applets::AppletRegistry::build(

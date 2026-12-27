@@ -1,28 +1,28 @@
-//! Google Chat: a space or a DM is a conversation, one document. A
-//! message draws what its `messages.json` entry carries — text, the
-//! message it quotes, its thread, link and Drive previews, a call, its
-//! attachments, reactions and labels — with its earlier versions folded
-//! in above it. Every key this render does not read is a problem row on
-//! the message, by shape; so are the keys of `group_info.json` and
-//! `user_info.json`, on the conversation's first message.
+//! Google Chat: a space or a direct message is a conversation. A message
+//! draws what its `messages.json` entry carries (text, the message it
+//! quotes, its thread, link and Drive previews, a call, its attachments,
+//! reactions and labels), with its earlier versions folded in above it.
+//! Every key this does not read is a problem, by shape: a message's on the
+//! message, `group_info.json`'s on the conversation, `user_info.json`'s on
+//! its row.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeSet;
 
-use crate::feeds::marked_link;
 use datalib_etl_chat_common::findings::{shape_of, unread_keys};
 use datalib_etl_chat_common::types::{
     own_stamp_ms, AuthorKind, FileKey, ItemKind, NamedPerson, NormalizedAttachment, NormalizedChat,
-    NormalizedChatItem, NormalizedDoc, NormalizedReaction, UpstreamRef,
+    NormalizedChatItem, NormalizedReaction, UpstreamRef,
 };
 use datalib_etl_google_takeout::ingest::schema_raw::ChatAttachmentRow;
 use datalib_etl_render::blocks::{em, strong, text as plain, typed, Block, Inline};
-use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::order_key::OrderKey;
 use datalib_handle::Handle;
+use datalib_id::Identity;
 use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
-use crate::ids;
-use crate::render::mime_of;
+use crate::render::{attachment, list, marked_link, with_files};
+use crate::{ids, kinds};
 
 const MESSAGE_KEYS: &[&str] = &[
     "message_id",
@@ -83,87 +83,48 @@ const USER_KEYS: &[&str] = &[
 ];
 const MEMBERSHIP_KEYS: &[&str] = &["group_id", "group_name", "membership_state"];
 
-/// The account's own `user_info.json`: who it is, the messages it starred.
-struct Account<'a> {
-    rows: &'a [(String, Value)],
-    starred: HashSet<&'a str>,
-    /// How many conversations it has left or not yet joined, and how many
-    /// it starred.
-    spaces_left: usize,
-    spaces_starred: usize,
-    /// The account's own address, which its messages are written under.
-    handle: Option<Handle>,
+/// The messages the account of `user_info.json` starred.
+pub fn starred(user: &Value) -> impl Iterator<Item = &str> {
+    list(user, "starred_message_ids").filter_map(Value::as_str)
 }
 
-impl<'a> Account<'a> {
-    fn new(rows: &'a [(String, Value)]) -> Self {
-        let mut starred = HashSet::new();
-        let mut left: HashSet<&str> = HashSet::new();
-        let mut starred_spaces: HashSet<&str> = HashSet::new();
-        for (_, u) in rows {
-            let ids = u.get("starred_message_ids").and_then(Value::as_array);
-            starred.extend(ids.into_iter().flatten().filter_map(Value::as_str));
-            let groups = u.get("membership_info").and_then(Value::as_array);
-            for g in groups.into_iter().flatten() {
-                let state = g.get("membership_state").and_then(Value::as_str);
-                if state.is_some_and(|s| s != "MEMBER_JOINED") {
-                    left.extend(g.get("group_id").and_then(Value::as_str));
-                }
-            }
-            let stars = u.get("starred_group_id").and_then(Value::as_array);
-            starred_spaces.extend(stars.into_iter().flatten().filter_map(Value::as_str));
-        }
-        let handle = rows
-            .iter()
-            .find_map(|(_, u)| u.pointer("/user/email").and_then(Value::as_str))
-            .and_then(Handle::email);
-        Self {
-            rows,
-            starred,
-            spaces_left: left.len(),
-            spaces_starred: starred_spaces.len(),
-            handle,
-        }
-    }
+pub fn address(user: &Value) -> Option<Handle> {
+    let email = user.pointer("/user/email").and_then(Value::as_str)?;
+    Handle::email(email)
+}
 
-    /// What `user_info.json` holds that nothing shows, filed once.
-    fn findings(&self) -> Vec<Problem> {
-        let mut out = Vec::new();
-        for (_, u) in self.rows {
-            out.extend(unread_keys(u, USER_KEYS, "/user_info"));
-            if let Some(user) = u.get("user") {
-                out.extend(unread_keys(user, PERSON_KEYS, "/user_info/user"));
-            }
-            let groups = u.get("membership_info").and_then(Value::as_array);
-            for (i, g) in groups.into_iter().flatten().enumerate() {
-                out.extend(unread_keys(
-                    g,
-                    MEMBERSHIP_KEYS,
-                    &format!("/user_info/membership_info/{i}"),
-                ));
-            }
-        }
-        let not_shown = |field: &str, n: usize, what: &str| {
-            (n > 0).then(|| {
-                Problem::lossy_explained(
-                    "not_shown",
-                    Some(field.to_string()),
-                    &format!("{n} conversation(s) {what}, which no page says"),
-                )
-            })
-        };
-        out.extend(not_shown(
-            "membership_state",
-            self.spaces_left,
-            "the account is not joined to",
-        ));
-        out.extend(not_shown(
-            "starred_group_id",
-            self.spaces_starred,
-            "the account starred",
-        ));
-        out
+/// What `user_info.json` holds that nothing shows.
+pub fn user_findings(user: &Value) -> Vec<Problem> {
+    let mut out = unread_keys(user, USER_KEYS, "/user_info");
+    if let Some(user) = user.get("user") {
+        out.extend(unread_keys(user, PERSON_KEYS, "/user_info/user"));
     }
+    let mut left = BTreeSet::new();
+    for (i, g) in list(user, "membership_info").enumerate() {
+        let path = format!("/user_info/membership_info/{i}");
+        out.extend(unread_keys(g, MEMBERSHIP_KEYS, &path));
+        let state = g.get("membership_state").and_then(Value::as_str);
+        if state.is_some_and(|s| s != "MEMBER_JOINED") {
+            left.extend(g.get("group_id").and_then(Value::as_str));
+        }
+    }
+    let starred: BTreeSet<&str> = list(user, "starred_group_id")
+        .filter_map(Value::as_str)
+        .collect();
+    let not_shown = |field: &str, n: usize, what: &str| {
+        (n > 0).then(|| {
+            Problem::lossy_explained(
+                "not_shown",
+                Some(field.to_string()),
+                &format!("{n} conversation(s) {what}, which no page says"),
+            )
+        })
+    };
+    let joined = "the account is not joined to";
+    out.extend(not_shown("membership_state", left.len(), joined));
+    let stars = "the account starred";
+    out.extend(not_shown("starred_group_id", starred.len(), stars));
+    out
 }
 
 /// `MEMBER_JOINED`, `CALL_ENDED`: Google's own word for a state, safe to
@@ -182,226 +143,101 @@ fn enum_words(s: &str) -> String {
     }
 }
 
-/// Who a space's members are, by email, as `group_info.json` names them.
-type Members = HashMap<String, String>;
-
-struct Space<'a> {
-    dir: Option<&'a str>,
-    group: Option<&'a Value>,
-    messages: Vec<(&'a str, &'a Value)>,
+/// What a message needs that its own row does not say.
+#[derive(Default)]
+pub struct Around<'a> {
+    pub starred: bool,
+    /// The message that started the thread it is in, where that is another
+    /// and held: its id and what it says.
+    pub starter: Option<(&'a str, &'a Value)>,
+    /// The conversation's `group_info.json`, which names who reacted.
+    pub group: Option<&'a Value>,
 }
 
-/// Messages as `(row id, payload)`, groups as `(dir name, payload)`,
-/// users as `(dir name, payload)`; the ids are what each space declares
-/// it read. Every space reads every user row, since a star there lands
-/// on one of its messages.
-pub fn build(
-    source_id: &str,
-    messages: &[(String, Value)],
-    groups: &[(String, Value)],
-    users: &[(String, Value)],
-) -> Vec<NormalizedChat> {
-    let account = Account::new(users);
-    let mut spaces: BTreeMap<String, Space> = BTreeMap::new();
-    for (dir, g) in groups {
-        spaces
-            .entry(space_of_dir(dir))
-            .or_insert_with(|| Space {
-                dir: None,
-                group: None,
-                messages: Vec::new(),
-            })
-            .dir = Some(dir);
-        if let Some(s) = spaces.get_mut(&space_of_dir(dir)) {
-            s.group = Some(g);
-        }
-    }
-    for (row_id, m) in messages {
-        let space = space_of(m.get("message_id").and_then(Value::as_str).unwrap_or(""));
-        spaces
-            .entry(space)
-            .or_insert_with(|| Space {
-                dir: None,
-                group: None,
-                messages: Vec::new(),
-            })
-            .messages
-            .push((row_id, m));
-    }
-
-    let mut user_findings = Some(account.findings());
-    let mut chats = Vec::new();
-    for (space, s) in spaces {
-        if s.messages.is_empty() {
-            continue;
-        }
-        let mut chat = conversation(source_id, &space, &s, &account);
-        // What `user_info.json` leaves unread goes on the first
-        // conversation, once.
-        if let Some(found) = user_findings.take() {
-            if let Some(first) = chat
-                .render_units
-                .first_mut()
-                .and_then(|b| b.items.first_mut())
-            {
-                first.problems.extend(found);
-            }
-        }
-        chats.push(chat);
-    }
-    chats
+/// The message that started the thread `id` is in, whose own id is its
+/// thread's; none for that message.
+pub fn starter(id: &str, m: &Value) -> Option<String> {
+    let topic = m.get("topic_id").and_then(Value::as_str)?;
+    let starter = format!("{}/{topic}/{topic}", space_of(id));
+    (starter != id).then_some(starter)
 }
 
-fn conversation(source_id: &str, space: &str, s: &Space, account: &Account) -> NormalizedChat {
-    let mut inputs = Inputs::default();
-    for (user_dir, _) in account.rows {
-        inputs.read("chat_users", user_dir);
-    }
-    let members: Vec<NamedPerson> = s
-        .group
-        .and_then(|g| g.get("members"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|m| {
-            Some(NamedPerson {
-                shown: m.get("name").and_then(Value::as_str)?.to_string(),
-                handle: m
-                    .get("email")
-                    .and_then(Value::as_str)
-                    .and_then(Handle::email),
-            })
-        })
-        .fold(Vec::new(), |mut acc, p| {
-            if !acc.contains(&p) {
-                acc.push(p);
-            }
-            acc
-        });
-    let by_email: Members = s
-        .group
-        .and_then(|g| g.get("members"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|m| {
-            Some((
-                m.get("email")?.as_str()?.to_lowercase(),
-                m.get("name")?.as_str()?.to_string(),
-            ))
-        })
-        .collect();
-
-    // The first message of each thread, by time, to say whom a reply in
-    // it answers.
-    let mut ordered: Vec<(Option<i64>, &str, &Value)> = s
-        .messages
-        .iter()
-        .map(|(row_id, m)| (created_ms(m), *row_id, *m))
-        .collect();
-    ordered.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
-    let mut thread_starter: HashMap<&str, &Value> = HashMap::new();
-    for (_, _, m) in &ordered {
-        if let Some(topic) = m.get("topic_id").and_then(Value::as_str) {
-            thread_starter.entry(topic).or_insert(m);
-        }
-    }
-
-    let mut items: Vec<NormalizedChatItem> = Vec::new();
-    for (_, row_id, m) in &ordered {
-        inputs.read("chat_messages", row_id);
-        let starter = m
-            .get("topic_id")
-            .and_then(Value::as_str)
-            .and_then(|t| thread_starter.get(t))
-            .filter(|first| !std::ptr::eq(**first, *m));
-        let ctx = Ctx {
-            source_id,
-            message_id: m
-                .get("message_id")
-                .and_then(Value::as_str)
-                .unwrap_or(row_id),
-            members: &by_email,
-            account,
-        };
-        items.extend(message_items(&ctx, m, starter.copied(), &mut inputs));
-    }
-
-    let mut findings = Vec::new();
-    if let Some(dir) = s.dir {
-        inputs.read("chat_groups", dir);
-    }
-    if let Some(g) = s.group {
-        findings.extend(unread_keys(g, GROUP_KEYS, "/group_info"));
-        let listed = g.get("members").and_then(Value::as_array);
-        for (i, m) in listed.into_iter().flatten().enumerate() {
-            findings.extend(unread_keys(
-                m,
-                PERSON_KEYS,
-                &format!("/group_info/members/{i}"),
-            ));
-        }
-    }
-    if let Some(first) = items.first_mut() {
-        first.problems.extend(findings);
-    }
-
-    // A named space is titled; a DM is named after its people.
-    let name = s
-        .group
-        .and_then(|g| g.get("name"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|n| !n.is_empty());
-    let (display, named_after) = match name {
-        Some(n) => (n.to_string(), Vec::new()),
-        None if !members.is_empty() => {
-            let names: Vec<&str> = members.iter().map(|m| m.shown.as_str()).collect();
-            (names.join(", "), members)
-        }
-        None => (space.to_string(), Vec::new()),
-    };
-
-    let chat_id = ids::space(source_id, space);
-    NormalizedChat {
-        named_after,
-        account_handles: account.handle.clone().into_iter().collect(),
-        inputs: inputs.declared(),
-        id: space.to_string(),
-        containers: vec![crate::render::product_node(source_id, "Google Chat")],
-        filed_under: Vec::new(),
-        kind: name.map(|_| crate::kinds::GOOGLE_CHAT_SPACE),
-        chat_uuid: chat_id.uuid.clone(),
-        display,
-        author: None,
-        external_id: Some(chat_id.natural_key),
-        source_url: None,
-        upstream_account: None,
-        title: name.map(str::to_string),
-        render_units: vec![NormalizedDoc {
-            orphan_reactions: Vec::new(),
-            document_uuid: chat_id.uuid,
-            source_ref: None,
-            items,
-        }],
-    }
+/// Whether the conversation `group` is a named space, which is a place;
+/// a direct message has no name.
+pub fn is_space(group: &Value) -> bool {
+    crate::render::str_at(group, "/name").is_some()
 }
 
 struct Ctx<'a> {
     source_id: &'a str,
     message_id: &'a str,
-    members: &'a Members,
-    account: &'a Account<'a>,
+    around: &'a Around<'a>,
 }
 
 impl Ctx<'_> {
     /// A member's name for an email the group lists, else the email.
     fn name_of(&self, email: &str) -> String {
-        self.members
-            .get(&email.to_lowercase())
-            .cloned()
-            .unwrap_or_else(|| email.to_string())
+        let is_theirs = |m: &&Value| {
+            let own = m.get("email").and_then(Value::as_str);
+            own.is_some_and(|own| own.to_lowercase() == email.to_lowercase())
+        };
+        let members = self
+            .around
+            .group
+            .into_iter()
+            .flat_map(|g| list(g, "members"));
+        let named = members.filter(is_theirs).filter_map(|m| m["name"].as_str());
+        named.last().unwrap_or(email).to_string()
     }
+}
+
+/// The conversation `space`, whose `group_info.json` is `group`, and what
+/// of that nothing shows.
+pub fn space(
+    id: Identity,
+    group: Option<&Value>,
+    account: Vec<Handle>,
+) -> (NormalizedChat, Vec<Problem>) {
+    let none = Value::Null;
+    let group = group.unwrap_or(&none);
+    let mut findings = unread_keys(group, GROUP_KEYS, "/group_info");
+    let mut members: Vec<NamedPerson> = Vec::new();
+    for (i, m) in list(group, "members").enumerate() {
+        let path = format!("/group_info/members/{i}");
+        findings.extend(unread_keys(m, PERSON_KEYS, &path));
+        let Some(name) = m.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let email = m.get("email").and_then(Value::as_str);
+        let member = NamedPerson {
+            shown: name.to_string(),
+            handle: email.and_then(Handle::email),
+        };
+        if !members.contains(&member) {
+            members.push(member);
+        }
+    }
+    let name = crate::render::str_at(group, "/name");
+    // A named space is titled; a direct message is named after its people.
+    let called = match name {
+        Some(name) => name.to_string(),
+        None if members.is_empty() => id.natural_key.clone(),
+        None => {
+            let names: Vec<&str> = members.iter().map(|m| m.shown.as_str()).collect();
+            names.join(", ")
+        }
+    };
+    let chat = NormalizedChat {
+        kind: name.map(|_| kinds::GOOGLE_CHAT_SPACE),
+        title: name.map(str::to_string),
+        named_after: match name {
+            Some(_) => Vec::new(),
+            None => members,
+        },
+        account_handles: account,
+        ..NormalizedChat::new(id, called)
+    };
+    (chat, findings)
 }
 
 fn created_ms(m: &Value) -> Option<i64> {
@@ -410,13 +246,20 @@ fn created_ms(m: &Value) -> Option<i64> {
         .and_then(parse_date_ms)
 }
 
-/// The message's earlier versions, oldest first, then the message.
-fn message_items(
-    ctx: &Ctx,
+/// The message's earlier versions, oldest first, then the message, each
+/// with where it comes in its conversation: by when the message was sent,
+/// those with no date first.
+pub fn message(
+    source_id: &str,
+    message_id: &str,
     m: &Value,
-    thread_starter: Option<&Value>,
-    inputs: &mut Inputs,
-) -> Vec<NormalizedChatItem> {
+    around: &Around<'_>,
+) -> Vec<(OrderKey, NormalizedChatItem)> {
+    let ctx = &Ctx {
+        source_id,
+        message_id,
+        around,
+    };
     let mut problems = unread_keys(m, MESSAGE_KEYS, "/message");
     let creator = m.get("creator");
     if let Some(c) = creator {
@@ -442,7 +285,7 @@ fn message_items(
     );
 
     let mut parts: Vec<Block> = Vec::new();
-    if let Some(first) = thread_starter {
+    if let Some((_, first)) = around.starter {
         let who = first
             .get("creator")
             .and_then(|c| c.get("name"))
@@ -470,11 +313,6 @@ fn message_items(
         "/message/attached_files",
         &mut problems,
     );
-    for a in &files {
-        if let Some(edge) = &a.ref_id {
-            inputs.read("chat_attachments", edge);
-        }
-    }
 
     let edited = m
         .get("updated_date")
@@ -510,44 +348,32 @@ fn message_items(
                 .push(Problem::field("label_type", Reason::UncoveredType, &shape_of(l)).at(path)),
         }
     }
-    if ctx.account.starred.contains(ctx.message_id) {
+    if around.starred {
         labels.push("Starred".to_string());
     }
 
-    let id = ids::message(ctx.source_id, ctx.message_id, date_ms);
-    let mut item = NormalizedChatItem {
-        place: None,
-        reply_to: None,
-        message_uuid: id.uuid.clone(),
-        author_handle: handle,
-        author_kind: match name {
-            Some(_) => AuthorKind::Named,
-            None => AuthorKind::Unknown,
+    let id = ids::message(source_id, message_id, date_ms);
+    let mut item = with_files(
+        NormalizedChatItem {
+            reply_to: around
+                .starter
+                .map(|(id, first)| ids::message(source_id, id, created_ms(first)).uuid),
+            author_handle: handle,
+            author_kind: match name {
+                Some(_) => AuthorKind::Named,
+                None => AuthorKind::Unknown,
+            },
+            author_display: name.unwrap_or("Unknown").to_string(),
+            date_offset_secs: m
+                .get("created_date")
+                .and_then(Value::as_str)
+                .and_then(parse_date_offset_secs),
+            text: parts,
+            labels,
+            ..NormalizedChatItem::new(id, date_ms)
         },
-        author_display: name.unwrap_or("Unknown").to_string(),
-        date_ms,
-        date_offset_secs: m
-            .get("created_date")
-            .and_then(Value::as_str)
-            .and_then(parse_date_offset_secs),
-        text: parts,
-        kind: ItemKind::Text,
-        attachments: files,
-        reactions: Vec::new(),
-        labels,
-        system_note: None,
-        source_url: None,
-        kind_label: None,
-        source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
-        is_aside: false,
-        message_id_header: None,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
-    };
+        files,
+    );
     if let Some(call) = shown.call {
         // A call with nothing else to show is a system note; one with a
         // text, a link or a file says so under them.
@@ -557,9 +383,6 @@ fn message_items(
         } else {
             item.text.push(Block::Para(vec![em(call)]));
         }
-    }
-    if !item.attachments.is_empty() {
-        item.kind = ItemKind::Attachment;
     }
     if item.text.is_empty() && item.attachments.is_empty() && item.system_note.is_none() {
         item.kind = ItemKind::System;
@@ -596,25 +419,22 @@ fn message_items(
     }
     item.problems = problems;
 
-    let mut out = versions(ctx, m, &item, inputs);
-    out.push(item);
-    out
+    let mut items = versions(ctx, m, &item);
+    items.push(item);
+    let at = OrderKey::default().number(date_ms.unwrap_or(i64::MIN));
+    let at = at.text(message_id);
+    let items = items.into_iter().enumerate();
+    items
+        .map(|(n, item)| (at.clone().number(n as i64), item))
+        .collect()
 }
 
 /// Earlier versions as items of their own, oldest first, folded together
 /// just above the message they became.
-fn versions(
-    ctx: &Ctx,
-    m: &Value,
-    now: &NormalizedChatItem,
-    inputs: &mut Inputs,
-) -> Vec<NormalizedChatItem> {
-    let Some(listed) = m.get("previous_message_versions").and_then(Value::as_array) else {
-        return Vec::new();
-    };
+fn versions(ctx: &Ctx, m: &Value, now: &NormalizedChatItem) -> Vec<NormalizedChatItem> {
     let branch = format!("versions:{}", ctx.message_id);
     let mut out = Vec::new();
-    for (n, v) in listed.iter().enumerate() {
+    for (n, v) in list(m, "previous_message_versions").enumerate() {
         let path = format!("/message/previous_message_versions/{n}");
         let mut problems = unread_keys(v, VERSION_KEYS, &path);
         // A version is dated by when it was saved; the first, never
@@ -639,33 +459,19 @@ fn versions(
             &format!("{path}/attached_files"),
             &mut problems,
         );
-        for a in &files {
-            if let Some(edge) = &a.ref_id {
-                inputs.read("chat_attachments", edge);
-            }
-        }
         let id = ids::message_version(ctx.source_id, ctx.message_id, n, date_ms);
-        out.push(NormalizedChatItem {
-            reply_to: None,
-            message_uuid: id.uuid,
-            date_ms,
+        let version = NormalizedChatItem {
             date_offset_secs: stamp.and_then(parse_date_offset_secs),
+            author_handle: now.author_handle.clone(),
+            author_kind: now.author_kind,
+            author_display: now.author_display.clone(),
             text: parts,
-            kind: if files.is_empty() {
-                ItemKind::Text
-            } else {
-                ItemKind::Attachment
-            },
-            attachments: files,
-            reactions: Vec::new(),
-            labels: Vec::new(),
-            system_note: None,
-            kind_label: Some(crate::kinds::GOOGLE_CHAT_MESSAGE_VERSION),
-            source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
+            kind_label: Some(kinds::GOOGLE_CHAT_MESSAGE_VERSION),
             branch: vec![branch.clone()],
             problems,
-            ..now.clone()
-        });
+            ..NormalizedChatItem::new(id, date_ms)
+        };
+        out.push(with_files(version, files));
     }
     out
 }
@@ -867,68 +673,32 @@ fn files(
             .and_then(Value::as_str)
             .filter(|n| !n.is_empty())
             .unwrap_or(export);
-        out.push(NormalizedAttachment {
-            href: None,
-            file_name: Some(shown.to_string()),
-            mime_type: mime_of(export),
-            byte_len: None,
-            source_url: None,
-            ref_id: Some(ChatAttachmentRow::edge_id(ctx.message_id, export)),
-            key: Some(FileKey::of::<ChatAttachmentRow>(
-                ChatAttachmentRow::attachment(ctx.message_id, export),
-            )),
-        });
+        out.push(attachment(
+            ChatAttachmentRow::edge_id(ctx.message_id, export),
+            shown,
+            export,
+            FileKey::of::<ChatAttachmentRow>(ChatAttachmentRow::attachment(ctx.message_id, export)),
+        ));
     }
     out
-}
-
-/// The attachment edges a message's files are stored under, for loading
-/// their bytes: its own, its earlier versions' and the quoted message's.
-pub fn attachment_ids(m: &Value) -> Vec<String> {
-    let Some(message_id) = m.get("message_id").and_then(Value::as_str) else {
-        return Vec::new();
-    };
-    let versions = m
-        .get("previous_message_versions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten();
-    std::iter::once(m)
-        .chain(versions)
-        .filter_map(|v| v.get("attached_files").and_then(Value::as_array))
-        .flatten()
-        .filter_map(|f| f.get("export_name").and_then(Value::as_str))
-        .filter(|n| !n.is_empty())
-        .map(|n| ChatAttachmentRow::edge_id(message_id, n))
-        .collect()
 }
 
 /// The owning space id for a message. Takeout `message_id`s are
 /// `"<space>/<topic>/<message>"`, so the first path segment is the
 /// space. Falls back to the whole id when there's no `/`.
-pub fn space_of(message_id: &str) -> String {
-    message_id
-        .split('/')
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(message_id)
-        .to_string()
+pub fn space_of(message_id: &str) -> &str {
+    let first = message_id.split('/').next();
+    first.filter(|s| !s.is_empty()).unwrap_or(message_id)
 }
 
 /// The space id in a `chat_groups` directory name (`"DM <id>"`, `"Space
 /// <id>"`) or a `membership_info` group id (`"Space <id>"`): its last
 /// word, the value [`space_of`] parses out of a `message_id`.
-pub fn space_of_dir(dir: &str) -> String {
-    dir.rsplit(' ')
-        .next()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(dir)
-        .to_string()
+pub fn space_of_dir(dir: &str) -> &str {
+    let last = dir.rsplit(' ').next();
+    last.filter(|s| !s.is_empty()).unwrap_or(dir)
 }
 
-/// Google Chat's `Tuesday, February 11, 2025 at 11:33:35 AM UTC`, read
-/// the way the ingest reads it, so a zone it knows is one the render
-/// knows.
 /// The offset a chat date was written in (`CET` is `+01:00`), in
 /// seconds east of UTC.
 pub fn parse_date_offset_secs(s: &str) -> Option<i32> {
@@ -937,235 +707,218 @@ pub fn parse_date_offset_secs(s: &str) -> Option<i32> {
     )
 }
 
+/// Google Chat's `Tuesday, February 11, 2025 at 11:33:35 AM UTC`, read as
+/// the ingest reads it, so a zone it knows is one this knows.
 pub fn parse_date_ms(s: &str) -> Option<i64> {
-    let rfc3339 = datalib_etl_google_takeout::ingest::time::parse_chat_long_form(s)?;
-    datalib_time::parse_strict(&rfc3339)
-        .ok()
-        .map(|t| t.to_unix_millis())
+    let read = datalib_etl_google_takeout::ingest::time::parse_chat_long_form(s)?;
+    crate::render::rfc_3339_ms(&read)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_render::blocks::draw;
     use serde_json::json;
 
     const SENT: &str = "Tuesday, February 11, 2364 at 11:33:35 AM UTC";
     const EDITED: &str = "Tuesday, February 11, 2364 at 11:40:00 AM UTC";
+    const ID: &str = "AAAA-BRIDGE/t1/t1";
 
-    fn group() -> (String, Value) {
-        (
-            "Space AAAA-BRIDGE".to_string(),
-            json!({"name": "Bridge crew", "members": [
-                {"name": "Jean-Luc Picard", "email": "picard@enterprise.starfleet", "user_type": "Human"},
-                {"name": "Data", "email": "data@enterprise.starfleet", "user_type": "Human"},
-            ]}),
-        )
+    fn group() -> Value {
+        json!({"name": "Bridge crew", "members": [
+            {"name": "Jean-Luc Picard", "email": "picard@enterprise.starfleet", "user_type": "Human"},
+            {"name": "Data", "email": "data@enterprise.starfleet", "user_type": "Human"},
+        ]})
     }
 
-    fn msg(id: &str, topic: &str, extra: Value) -> (String, Value) {
+    fn msg(extra: Value) -> Value {
         let mut m = json!({
             "creator": {"name": "Data", "email": "data@enterprise.starfleet", "user_type": "Human"},
             "created_date": SENT,
             "text": "Spot is well.",
-            "topic_id": topic,
-            "message_id": format!("AAAA-BRIDGE/{topic}/{id}"),
+            "topic_id": "t1",
+            "message_id": ID,
         });
-        m.as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
-        (format!("AAAA-BRIDGE/{topic}/{id}"), m)
+        let extra = extra.as_object().unwrap().clone();
+        m.as_object_mut().unwrap().extend(extra);
+        m
     }
 
-    fn items(chats: &[NormalizedChat]) -> Vec<&NormalizedChatItem> {
-        chats
-            .iter()
-            .flat_map(|c| &c.render_units)
-            .flat_map(|b| &b.items)
-            .collect()
+    fn items(m: &Value, around: &Around<'_>) -> Vec<NormalizedChatItem> {
+        let said = message("src", ID, m, around);
+        assert!(said.is_sorted_by_key(|(order, _)| order.clone()));
+        said.into_iter().map(|(_, item)| item).collect()
+    }
+
+    fn only(extra: Value) -> NormalizedChatItem {
+        let mut all = items(&msg(extra), &Around::default());
+        assert_eq!(all.len(), 1);
+        all.remove(0)
     }
 
     #[test]
-    fn a_named_space_is_titled_by_its_name() {
-        let chats = build("src", &[msg("m1", "t1", json!({}))], &[group()], &[]);
-        assert_eq!(chats[0].display, "Bridge crew");
-        assert_eq!(chats[0].title.as_deref(), Some("Bridge crew"));
-        assert!(chats[0].named_after.is_empty());
+    fn a_space_is_titled_and_a_direct_message_is_named_after_its_people() {
+        let id = || ids::feed_item("src", ids::KIND_SPACE, "AAAA", None);
+        let (chat, findings) = space(id(), Some(&group()), Vec::new());
+        assert_eq!(chat.title.as_deref(), Some("Bridge crew"));
+        assert!(chat.named_after.is_empty());
+        assert!(findings.is_empty());
+
+        let mut unnamed = group();
+        unnamed["name"].take();
+        unnamed["motto"] = json!("Boldly");
+        let (chat, findings) = space(id(), Some(&unnamed), Vec::new());
+        assert_eq!(chat.title, None);
+        assert_eq!(chat.display, "Jean-Luc Picard, Data");
+        assert_eq!(chat.named_after.len(), 2);
+        assert_eq!(findings.len(), 1);
+
+        let (chat, _) = space(id(), None, Vec::new());
+        assert_eq!(chat.display, "AAAA");
     }
 
     /// Earlier versions fold in above the message, oldest first, and the
     /// message says it was edited.
     #[test]
     fn earlier_versions_fold_in_above_the_message() {
-        let m = msg(
-            "m1",
-            "t1",
-            json!({
-                "text": "Spot is well fed.",
-                "updated_date": EDITED,
-                "previous_message_versions": [
-                    {"text": "Spot is well.", "created_date": SENT},
-                ],
-            }),
-        );
-        let chats = build("src", &[m], &[group()], &[]);
-        let got = items(&chats);
+        let m = msg(json!({
+            "text": "Spot is well fed.",
+            "updated_date": EDITED,
+            "previous_message_versions": [
+                {"text": "Spot is well.", "created_date": SENT},
+            ],
+        }));
+        let got = items(&m, &Around::default());
         assert_eq!(got.len(), 2);
-        assert_eq!(got[0].branch, ["versions:AAAA-BRIDGE/t1/m1"]);
-        assert_eq!(
-            datalib_etl_render::blocks::draw(&got[0].text).trim_end(),
-            "Spot is well."
-        );
+        assert_eq!(got[0].branch, [format!("versions:{ID}")]);
+        assert_eq!(draw(&got[0].text).trim_end(), "Spot is well.");
         assert!(got[1].branch.is_empty());
-        assert!(datalib_etl_render::blocks::draw(&got[1].text)
-            .contains("*Edited <time datetime=\"2364-02-11T"));
+        assert!(draw(&got[1].text).contains("*Edited <time datetime=\"2364-02-11T"));
         assert!(got.iter().all(|i| i.problems.is_empty()), "{got:?}");
     }
 
     #[test]
     fn a_reply_quotes_and_a_thread_reply_says_whose_thread() {
-        let first = msg("m1", "t1", json!({}));
-        let reply = msg(
-            "m2",
-            "t1",
-            json!({
-                "created_date": EDITED,
-                "creator": {"name": "Jean-Luc Picard", "email": "picard@enterprise.starfleet", "user_type": "Human"},
-                "text": "Make it so.",
-                "quoted_message_metadata": {
-                    "creator": {"name": "Data", "email": "data@enterprise.starfleet", "user_type": "Human"},
-                    "text": "Shall I feed Spot?",
-                },
-            }),
-        );
-        let chats = build("src", &[first, reply], &[group()], &[]);
-        let text = datalib_etl_render::blocks::draw(&items(&chats)[1].text);
+        let first = msg(json!({}));
+        assert_eq!(starter(ID, &first), None, "it started the thread");
+        let reply = msg(json!({
+            "text": "Make it so.",
+            "quoted_message_metadata": {
+                "creator": {"name": "Data", "email": "data@enterprise.starfleet", "user_type": "Human"},
+                "text": "Shall I feed Spot?",
+            },
+        }));
+        assert_eq!(starter("AAAA-BRIDGE/t1/m2", &reply).as_deref(), Some(ID));
+        let around = Around {
+            starter: Some((ID, &first)),
+            ..Around::default()
+        };
+        let item = items(&reply, &around).remove(0);
+        let started = ids::message("src", ID, parse_date_ms(SENT)).uuid;
+        assert_eq!(item.reply_to, Some(started));
+        let text = draw(&item.text);
         assert!(text.starts_with("↪ *In the thread Data started*"), "{text}");
-        assert!(
-            text.contains("> **Data**:\n>\n> Shall I feed Spot?"),
-            "{text}"
-        );
+        let quoted = "> **Data**:\n>\n> Shall I feed Spot?";
+        assert!(text.contains(quoted), "{text}");
         assert!(text.ends_with("Make it so.\n\n"));
     }
 
     #[test]
     fn reactions_are_one_per_reactor_named_from_the_members() {
         let m = msg(
-            "m1",
-            "t1",
             json!({"reactions": [{"emoji": {"unicode": "🖖"}, "reactor_emails": ["picard@enterprise.starfleet", "q@continuum.example"]}]}),
         );
-        let chats = build("src", &[m], &[group()], &[]);
-        let r = &items(&chats)[0].reactions;
+        let group = group();
+        let around = Around {
+            group: Some(&group),
+            ..Around::default()
+        };
+        let r = items(&m, &around).remove(0).reactions;
         let who: Vec<&str> = r.iter().map(|r| r.reactor_display.as_str()).collect();
         assert_eq!(who, ["Jean-Luc Picard", "q@continuum.example"]);
     }
 
     #[test]
     fn a_link_the_text_does_not_show_is_drawn_and_a_call_is_a_system_item() {
-        let link = msg(
-            "m1",
-            "t1",
-            json!({"text": "Briefing notes", "annotations": [
-                {"start_index": 0, "length": 8, "url_metadata": {
-                    "url": {"private_do_not_access_or_else_safe_url_do_not_use": "https://memory-alpha.example/wiki/Spot"},
-                    "title": "Spot", "snippet": "A cat.", "image_url": ""}},
-                {"start_index": 9, "length": 5, "drive_metadata": {"id": "1DRIVEID", "title": "Duty roster", "thumbnail_url": ""}},
-                {"start_index": 0, "length": 8, "format_metadata": {"format_type": "BOLD"}},
-            ]}),
-        );
-        let call = msg(
-            "m2",
-            "t2",
-            json!({"text": "", "annotations": [{"start_index": 0, "length": 1,
-                "gsuite_integration_metadata": {"call_data": {"call_status": "CALL_ENDED"}}}]}),
-        );
-        let chats = build("src", &[link, call], &[group()], &[]);
-        let got = items(&chats);
-        let text = datalib_etl_render::blocks::draw(&got[0].text);
+        let link = only(json!({"text": "Briefing notes", "annotations": [
+            {"start_index": 0, "length": 8, "url_metadata": {
+                "url": {"private_do_not_access_or_else_safe_url_do_not_use": "https://memory-alpha.example/wiki/Spot"},
+                "title": "Spot", "snippet": "A cat.", "image_url": ""}},
+            {"start_index": 9, "length": 5, "drive_metadata": {"id": "1DRIVEID", "title": "Duty roster", "thumbnail_url": ""}},
+            {"start_index": 0, "length": 8, "format_metadata": {"format_type": "BOLD"}},
+        ]}));
+        let text = draw(&link.text);
         assert!(
             text.contains("🔗 [Spot](https://memory-alpha.example/wiki/Spot)"),
             "{text}"
         );
         assert!(text.contains("📄 [Duty roster](https://drive.google.com/open?id=1DRIVEID)"));
-        assert!(got[0].problems.is_empty(), "{:?}", got[0].problems);
-        assert_eq!(got[1].kind, ItemKind::System);
-        assert_eq!(got[1].system_note.as_deref(), Some("Call ended"));
+        assert!(link.problems.is_empty(), "{:?}", link.problems);
+
+        let call = only(
+            json!({"text": "", "annotations": [{"start_index": 0, "length": 1,
+                "gsuite_integration_metadata": {"call_data": {"call_status": "CALL_ENDED"}}}]}),
+        );
+        assert_eq!(call.kind, ItemKind::System);
+        assert_eq!(call.system_note.as_deref(), Some("Call ended"));
     }
 
     /// A call that names its Meet link is a message, so the link shows.
     #[test]
     fn a_call_with_a_meet_link_keeps_the_link() {
-        let call = msg(
-            "m1",
-            "t1",
-            json!({"text": "", "annotations": [
-                {"start_index": 0, "length": 1, "gsuite_integration_metadata": {"call_data": {"call_status": "CALL_ENDED"}}},
-                {"start_index": 0, "length": 1, "video_call_metadata": {"meeting_space": {"meeting_url": "https://meet.google.com/tng-tenf-wrd"}}},
-            ]}),
-        );
-        let chats = build("src", &[call], &[group()], &[]);
-        let item = items(&chats)[0];
+        let item = only(json!({"text": "", "annotations": [
+            {"start_index": 0, "length": 1, "gsuite_integration_metadata": {"call_data": {"call_status": "CALL_ENDED"}}},
+            {"start_index": 0, "length": 1, "video_call_metadata": {"meeting_space": {"meeting_url": "https://meet.google.com/tng-tenf-wrd"}}},
+        ]}));
         assert_eq!(item.kind, ItemKind::Text);
         assert_eq!(
-            datalib_etl_render::blocks::draw(&item.text).trim_end(), "📹 [https://meet.google.com/tng-tenf-wrd](https://meet.google.com/tng-tenf-wrd)\n\n*Call ended*"
+            draw(&item.text).trim_end(), "📹 [https://meet.google.com/tng-tenf-wrd](https://meet.google.com/tng-tenf-wrd)\n\n*Call ended*"
         );
     }
 
     #[test]
     fn a_starred_message_is_labelled_and_an_unread_key_is_reported_by_shape() {
-        let m = msg("m1", "t1", json!({"future_field": {"a": 1}}));
-        let user = (
-            "User 1".to_string(),
-            json!({"user": {"name": "Data", "email": "data@enterprise.starfleet", "user_type": "Human"},
-                   "starred_message_ids": ["AAAA-BRIDGE/t1/m1"],
-                   "unsent_drafts": [1, 2]}),
-        );
-        let chats = build("src", &[m], &[group()], &[user]);
-        let item = items(&chats)[0];
+        let user = json!({"user": {"name": "Data", "email": "data@enterprise.starfleet", "user_type": "Human"},
+                          "starred_message_ids": [ID], "unsent_drafts": [1, 2]});
+        assert_eq!(starred(&user).collect::<Vec<_>>(), [ID]);
+        let around = Around {
+            starred: true,
+            ..Around::default()
+        };
+        let item = items(&msg(json!({"future_field": {"a": 1}})), &around).remove(0);
         assert_eq!(item.labels, ["Starred"]);
-        let fields: Vec<(String, String)> = item
-            .problems
-            .iter()
-            .map(|p| (p.field.clone().unwrap(), p.sample.clone()))
-            .collect();
-        assert!(fields.contains(&("future_field".into(), "object{a}".into())));
-        assert!(fields.contains(&("unsent_drafts".into(), "array(2)".into())));
+        let shapes = |found: &[Problem]| -> Vec<(String, String)> {
+            let of = |p: &Problem| (p.field.clone().unwrap(), p.sample.clone());
+            found.iter().map(of).collect()
+        };
+        let unread = [("future_field".into(), "object{a}".into())];
+        assert_eq!(shapes(&item.problems), unread);
+        let unread = [("unsent_drafts".into(), "array(2)".into())];
+        assert_eq!(shapes(&user_findings(&user)), unread);
     }
 
     /// A message a bot sent carries `secondary_message_key`, a second id
     /// for it; it was reported as a key the render left unread.
     #[test]
     fn a_bots_second_message_id_is_no_problem() {
-        let m = msg(
-            "m1",
-            "t1",
-            json!({
-                "creator": {"name": "Ship's Computer", "email": "computer@enterprise.starfleet", "user_type": "Bot"},
-                "secondary_message_key": "INT:PN-170100000000000000001:0123456789abcdef",
-            }),
-        );
-        let chats = build("src", &[m], &[group()], &[]);
-        let problems: Vec<Option<&str>> = items(&chats)[0]
-            .problems
-            .iter()
-            .map(|p| p.field.as_deref())
-            .collect();
-        assert_eq!(problems, Vec::<Option<&str>>::new());
+        let item = only(json!({
+            "creator": {"name": "Ship's Computer", "email": "computer@enterprise.starfleet", "user_type": "Bot"},
+            "secondary_message_key": "INT:PN-170100000000000000001:0123456789abcdef",
+        }));
+        assert!(item.problems.is_empty(), "{:?}", item.problems);
     }
 
     #[test]
     fn attachments_name_their_edge() {
-        let m = msg(
-            "m1",
-            "t1",
+        let item = only(
             json!({"attached_files": [{"original_name": "spot.png", "export_name": "spot.png"}]}),
         );
-        let chats = build("src", std::slice::from_ref(&m), &[group()], &[]);
-        assert_eq!(items(&chats)[0].kind, ItemKind::Attachment);
-        let a = &items(&chats)[0].attachments[0];
+        assert_eq!(item.kind, ItemKind::Attachment);
+        let a = &item.attachments[0];
         assert_eq!(a.file_name.as_deref(), Some("spot.png"));
         assert_eq!(a.mime_type.as_deref(), Some("image/png"));
-        assert_eq!(attachment_ids(&m.1), [a.ref_id.clone().unwrap()]);
+        let edge = ChatAttachmentRow::edge_id(ID, "spot.png");
+        assert_eq!(a.ref_id, Some(edge));
     }
 
     #[test]
@@ -1174,5 +927,38 @@ mod tests {
         assert_eq!(space_of("no-slash"), "no-slash");
         assert_eq!(space_of_dir("DM AAAA"), "AAAA");
         assert_eq!(space_of_dir("Space BBBB"), "BBBB");
+    }
+
+    #[test]
+    fn a_date_with_a_narrow_no_break_space_parses() {
+        let feb = parse_date_ms("Tuesday, February 11, 2025 at 11:33:35\u{202f}AM UTC");
+        assert_eq!(feb, Some(1_739_273_615_000));
+    }
+
+    /// A Chat message dated in a zone outside North America got its time
+    /// from the ingest and none from the render, which read only `UTC`.
+    #[test]
+    fn a_date_in_any_zone_the_ingest_reads_parses() {
+        assert_eq!(
+            parse_date_ms("Tuesday, February 11, 2025 at 11:33:35 AM CET"),
+            parse_date_ms("Tuesday, February 11, 2025 at 10:33:35 AM UTC"),
+        );
+        assert!(parse_date_ms("Tuesday, February 11, 2025 at 11:33:35 AM GMT+5:30").is_some());
+    }
+
+    /// A shape we don't recognize must produce no timestamp, never the
+    /// epoch: a row dated `0` sorts into the grid as a real 1970 record.
+    #[test]
+    fn unparseable_dates_yield_none_not_the_epoch() {
+        for bad in [
+            "",
+            "not a date",
+            // Right words, wrong shape (no weekday, no "at").
+            "February 11, 2025 11:33:35 AM UTC",
+            // A zone name two zones share: refusing is the point.
+            "Tuesday, February 11, 2025 at 11:33:35 AM IST",
+        ] {
+            assert_eq!(parse_date_ms(bad), None, "{bad:?} got a stamp");
+        }
     }
 }

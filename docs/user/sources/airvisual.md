@@ -93,8 +93,7 @@ The render writes one page for the whole source: a chart per quantity
 (particulates, AQI, CO₂, temperature, humidity, VOC) and a section per
 monitor. Grid `kind` values: `Sensor Timeseries` (the page),
 `Sensor Device` (one row per monitor, its text starting with its name),
-and the page's `Part`s "Devices", which holds the monitors, and
-"Store".
+and the page's `Part` "Devices", which holds the monitors.
 
 The `render_time_series` step writes one time series per monitor and
 column, named `<serial>/<column>` (for example `<serial>/co2_ppm`),

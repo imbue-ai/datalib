@@ -17,20 +17,11 @@ What the rows become is in
 [`TRANSLATE.md`](../claude_render/TRANSLATE.md). The schema is
 `src/ingest/schema_raw.rs`.
 
-## Why "export shape" if we hit the live API?
+## What of a conversation is stored
 
-The parser is written against the bulk-export shape, so an API-fetched
-conversation is coerced into it on its way out of the store, by
-[`normalize::normalize_to_export_shape`](src/ingest/normalize.rs):
-
-  * Inserts a synthetic `account: { uuid }` (live API omits this).
-  * Backfills `message.text` from `content[].text` /
-    `content[].thinking` via `synthesize_message_text`.
-  * Restores `flags: null` on every content block.
-  * Adds `_source: { via: "claude.ai/api", org_uuid }` provenance.
-
-What goes *in* is the API response with every null-valued object key
-dropped (`canonicalize_conversation_payload`). claude.ai's replicas do
+The API's response, which has the shape a bulk export gives a
+conversation but for its `account` (the API names none), and with every
+null-valued object key dropped (`canonicalize_conversation_payload`). claude.ai's replicas do
 not agree on whether a field with no value is sent as `null` or left out
 — the same untouched conversation came back both ways five minutes
 apart, on `chat_messages[].content[]` down to `display_content.link.*` —
@@ -250,10 +241,7 @@ table's file is present.
 
 `conversations.org_uuid` / `org_name` stay **NULL** for an
 export-ingested row. An export carries no organization anywhere; only
-the API walk learns one, from `/organizations`. That NULL is also what
-says a payload is already export-shaped: anything that reads the store
-has to skip `normalize_to_export_shape` for such a row, or it stamps the
-row with a source and an empty organization it never had. An export
+the API walk learns one, from `/organizations`. An export
 produced from our own API mirror carries `_source.org_uuid` in its
 payloads; a conversation keeps it there, and a project's is lifted into
 the columns.

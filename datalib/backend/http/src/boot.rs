@@ -108,6 +108,7 @@ pub async fn build_state(
             allowed_hosts: allowed_hosts.clone(),
             read_only,
             usage: Arc::new(usage::UsageMonitor::new()),
+            map_tiles: Default::default(),
             newer_root,
             shutting_down: Default::default(),
         });
@@ -123,6 +124,12 @@ pub async fn build_state(
             .map_err(|e| anyhow::anyhow!("open the app stores under {}: {e}", root.display()))?,
     );
 
+    let map_tiles = crate::map_tiles::MapTiles::open(&root).await;
+    {
+        let (map_tiles, root) = (map_tiles.clone(), root.clone());
+        tokio::spawn(async move { map_tiles.bring_forward(&root).await });
+    }
+
     // Before the loop, so its first read is of the current shape, and
     // before the watcher, whose first act opens the loop's store,
     // `system/supervisor.sqlite`: the moves carry its rows over only when
@@ -131,7 +138,7 @@ pub async fn build_state(
     let bin_override = binary_dir.clone();
     tokio::task::spawn_blocking(move || {
         crate::frontend::rekey_by_blake3(&data_root);
-        crate::config_upgrade::upgrade(&data_root);
+        crate::config_upgrade::upgrade_at_boot(&data_root);
         if let Ok(checked) = datalib_step_graph::config_check::load_config(&data_root) {
             crate::library_bin::bring_forward(&data_root, &checked, bin_override.as_deref());
         }
@@ -176,6 +183,8 @@ pub async fn build_state(
         stream: Some(root_tx.clone()),
         nudge: Some(nudge.clone()),
     }));
+
+    crate::edited_files::watch((*root).clone(), sync.clone(), root_tx.subscribe());
 
     // Bytes on disk, over time: a walk of the root folded into a
     // snapshot the storage endpoint reads and appended to
@@ -229,6 +238,7 @@ pub async fn build_state(
         allowed_hosts,
         read_only,
         usage: monitor,
+        map_tiles,
         newer_root: Vec::new(),
         shutting_down: Default::default(),
     })

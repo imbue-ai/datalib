@@ -173,7 +173,7 @@ async fn mirror_inputs(
         // No `progress.checkpoint` call: nothing reads this store while
         // the step runs, so the runner has no use for the version.
         let date = backups::commit_date(backup.taken_at);
-        dr::commit_run_dated(pool, &msg, date.as_deref()).await?;
+        timed_commit(dr::commit_run_dated(pool, &msg, date.as_deref())).await?;
         run.mirrored.push(backup.name.clone());
         run.last = Some(stats);
     }
@@ -196,7 +196,7 @@ async fn mirror_inputs(
             catalog.display(),
             stats.summary()
         );
-        dr::commit_run(pool, &msg).await?;
+        timed_commit(dr::commit_run(pool, &msg)).await?;
         run.live = Some(stats);
         return Ok(run);
     }
@@ -214,7 +214,7 @@ async fn mirror_inputs(
                 backup.file.rel,
                 stats.summary()
             );
-            dr::commit_run(pool, &msg).await?;
+            timed_commit(dr::commit_run(pool, &msg)).await?;
             run.last = Some(stats);
         }
         // Mirroring an older backup on top would take the newest state
@@ -295,6 +295,18 @@ async fn mirror_backup(
     }
     run.could_not_mirror(found, &backup.name, format!("{err:#}"));
     Ok(None)
+}
+
+/// A commit of a whole catalog writes every chunk the mirror changed, so
+/// its time is logged beside the mirror's own.
+async fn timed_commit<T>(commit: impl std::future::Future<Output = Result<T>>) -> Result<T> {
+    let started = std::time::Instant::now();
+    let done = commit.await?;
+    tracing::info!(
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "lightroom: committed the mirror"
+    );
+    Ok(done)
 }
 
 /// What is uncommitted, table by table.

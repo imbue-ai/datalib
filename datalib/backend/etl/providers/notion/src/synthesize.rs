@@ -401,17 +401,11 @@ impl Synthesizer for NotionSynth {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl::event_store::{diff_and_save, make_record};
+    use datalib_etl_test_support::write_event;
     use datalib_etl_web::http::{fixture_key, HttpResponse};
     use serde_json::Map;
-    use std::collections::HashMap;
     use std::fs;
     use tempfile::tempdir;
-
-    fn write_event(api: &Path, entity: &str, key: Map<String, Value>, raw: Value) {
-        let rec = make_record(key, raw);
-        diff_and_save(api, entity, &[rec], &HashMap::new(), |r| r.to_string()).unwrap();
-    }
 
     #[test]
     fn emits_page_markdown_and_comment_fixtures() {

@@ -1,46 +1,30 @@
-//! One document per thread, through the shared chat renderer. A thread
-//! reads as what was said, with each run of tool calls and outputs
-//! folded into one collapsed block; a sub-agent's thread is its own
-//! document. Only the `response_item` lines carry content the page
-//! shows — the `event_msg` lines repeat them for the UI — but the
-//! `user_message` events are the one record of what the person
-//! actually typed, as against what Codex injected under the user role.
+//! A rollout's lines as what the page shows of them. Only the
+//! `response_item` lines carry content the page shows — the `event_msg`
+//! lines repeat them for the UI — but the `user_message` events are the
+//! one record of what the person actually typed, as against what Codex
+//! injected under the user role.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
 
-use anyhow::{Context, Result};
-use datalib_etl::progress::Progress;
-use datalib_etl_chat_common::normalize::iso_to_ms;
-use datalib_etl_chat_common::render::RenderProfile;
-use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-};
-use datalib_etl_chat_common::RenderTarget;
-use datalib_etl_render::blocks::{self, Block};
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::{Inputs, RawRange, RenderUnit};
-use datalib_etl_render::pages::PageSize;
-use datalib_handle::Handle;
-use serde_json::Value;
-use sqlx::SqlitePool;
-
-use datalib_etl_codex::ingest::parse::is_typed_message;
-use datalib_etl_codex::ingest::{db_path_for, REF_KEY};
-use datalib_schema::data_nodes::DataNodeRow;
-use datalib_schema::providers::Provider;
-
+use datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE;
 use datalib_etl_agent_sessions_render::{
-    clamp, details, harness_details, item, json_block, parent_session_node, project_node,
-    render_paged, str_of, thinking, with_images, PagedOutcome, ReadClock, SessionRender,
+    clamp, details, harness_details, item, json_block, str_of, thinking, with_images,
 };
-
+use datalib_etl_chat_common::kinds;
+use datalib_etl_chat_common::normalize::iso_to_ms;
+use datalib_etl_chat_common::render::{Layout, RenderProfile};
+use datalib_etl_chat_common::types::{AuthorKind, ItemKind, NormalizedChatItem};
 use datalib_etl_codex::ids;
-use datalib_sql::sql;
+use datalib_etl_codex::ingest::parse::is_typed_message;
+use datalib_etl_codex::ingest::REF_KEY;
+use datalib_etl_render::blocks::{self, Block};
+use datalib_handle::Handle;
+use datalib_schema::providers::Provider;
+use serde_json::Value;
 
-/// Bump when what this crate writes for a document changes, so that the
-/// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 15;
+/// Bump when what this crate writes for a line changes, so that everything
+/// is built again.
+pub const RENDER_VERSION: u32 = 16;
 
 /// Who the harness's own rows are by: its notes, a tool's result. A tool's
 /// name is not a person, and `from:` must not find it as one.
@@ -53,532 +37,251 @@ pub fn profile() -> RenderProfile {
         source_label: "Codex".to_string(),
         chat_kind: crate::kinds::CODEX_THREAD,
         // Per-item kind is always set via `kind_label`; nominal fallback.
-        message_kind: datalib_etl_chat_common::kinds::LLM_RESPONSE,
+        message_kind: kinds::LLM_RESPONSE,
         reaction_kind: crate::kinds::CODEX_REACTION,
         chat_entity_kind: ids::KIND_THREAD,
         render_version: RENDER_VERSION,
-        layout: datalib_etl_chat_common::Layout::Transcript,
+        layout: Layout::Transcript,
         remote_media: Some(datalib_etl_codex::ingest::REMOTE_MEDIA),
     }
 }
 
-/// Renders the threads this run has to, a page at a time; `on_render_units`
-/// hears each page's render units before the next is read.
-#[allow(clippy::too_many_arguments)]
-pub fn render(
-    raw_dir: &Path,
-    source_id: &str,
-    progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
-    on_render_units: &mut dyn FnMut(&[RenderUnit]) -> Result<()>,
-    range: RawRange<'_>,
-    size: PageSize,
-    max_tool_result_bytes: usize,
-) -> Result<PagedOutcome> {
-    render_paged(
-        &Codex {
-            source_id,
-            max_tool_result_bytes,
-        },
-        &db_path_for(raw_dir),
-        range,
-        size,
-        RenderTarget {
-            source_id,
-            blob_step: &datalib_etl::blob_cas::step_of_tree(raw_dir),
-            progress,
-            on_doc_complete,
-        },
-        on_render_units,
-    )
+/// What a line takes from the lines around it; [`crate::raw::LINES`] says
+/// what each is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Around {
+    pub at_ms: Option<i64>,
+    pub model: Option<String>,
+    pub typed: bool,
+    pub tool: Option<String>,
 }
 
-struct Codex<'a> {
-    source_id: &'a str,
-    max_tool_result_bytes: usize,
-}
-
-impl SessionRender for Codex<'_> {
-    type Record = RecordRow;
-
-    fn profile(&self) -> RenderProfile {
-        profile()
-    }
-
-    fn chat_uuid(&self, transcript_id: &str) -> String {
-        ids::thread(self.source_id, transcript_id).uuid
-    }
-
-    fn records_by_transcript(&self) -> &'static str {
-        "records_transcript"
-    }
-
-    async fn load_records(
-        &self,
-        pool: &SqlitePool,
-        ids: &str,
-        clock: &ReadClock,
-    ) -> Result<Vec<RecordRow>> {
-        let rows: Vec<(String, String, i64, String)> = clock
-            .load(
-                sql!(
-                    "codex_render.list_records_of_transcripts",
-                    "SELECT id, transcript_id, line_no, json(payload) FROM records \
-                     INDEXED BY records_transcript \
-                     WHERE transcript_id IN (SELECT value FROM json_each(?1)) \
-                     ORDER BY transcript_id, line_no"
-                )
-                .query_as()
-                .bind(ids)
-                .fetch_all(pool),
-            )
-            .await
-            .context("select a page of records")?;
-        clock.parse(|| {
-            rows.into_iter()
-                .map(|(id, tid, n, p)| Ok((id, tid, n, serde_json::from_str(&p)?)))
-                .collect::<Result<_>>()
-                .context("read a page of records")
-        })
-    }
-
-    fn containers_of(
-        &self,
-        _id: &str,
-        meta: &Value,
-        titles: &HashMap<String, String>,
-    ) -> Vec<DataNodeRow> {
-        containers_of(self.source_id, meta, parent_title(meta, titles))
-    }
-
-    fn build_chats(
-        &self,
-        page: &[(String, Value)],
-        records: &[RecordRow],
-        titles: &HashMap<String, String>,
-    ) -> Vec<NormalizedChat> {
-        build_chats(
-            self.source_id,
-            page,
-            records,
-            titles,
-            self.max_tool_result_bytes,
-        )
-    }
-}
-
-/// One raw line: its row id, the thread, its number, the line.
-pub type RecordRow = (String, String, i64, Value);
-
-fn build_chats(
-    source_id: &str,
-    transcripts: &[(String, Value)],
-    records: &[RecordRow],
-    titles: &HashMap<String, String>,
-    max_tool_result_bytes: usize,
-) -> Vec<NormalizedChat> {
-    let mut by_thread: BTreeMap<&str, Vec<&RecordRow>> = BTreeMap::new();
-    for r in records {
-        by_thread.entry(r.1.as_str()).or_default().push(r);
-    }
-
-    let mut chats = Vec::with_capacity(transcripts.len());
-    for (tid, meta) in transcripts {
-        let mut rows = by_thread.remove(tid.as_str()).unwrap_or_default();
-        rows.sort_by_key(|r| r.2);
-        let parent_title = parent_title(meta, titles);
-        chats.push(build_chat(
-            source_id,
-            tid,
-            meta,
-            &rows,
-            parent_title,
-            max_tool_result_bytes,
-        ));
-    }
-    chats
-}
-
-/// The project a thread ran in, then for a sub-agent's the thread it was
-/// spawned from, top first.
-fn containers_of(source_id: &str, meta: &Value, parent_title: Option<&str>) -> Vec<DataNodeRow> {
-    let project = str_of(meta, "cwd").map(|cwd| {
-        project_node(
-            source_id,
-            crate::kinds::CODEX_PROJECT,
-            ids::project(source_id, cwd),
-        )
-    });
-    let parent = str_of(meta, "parent_thread_id").map(|parent| {
-        parent_session_node(
-            source_id,
-            profile().chat_kind,
-            ids::thread(source_id, parent),
-            parent_title,
-        )
-    });
-    project.into_iter().chain(parent).collect()
-}
-
-/// The title of the thread a sub-agent's was spawned from.
-fn parent_title<'t>(meta: &Value, titles: &'t HashMap<String, String>) -> Option<&'t str> {
-    str_of(meta, "parent_thread_id").and_then(|p| titles.get(p).map(String::as_str))
-}
-
-fn build_chat(
-    source_id: &str,
-    tid: &str,
-    meta: &Value,
-    rows: &[&RecordRow],
-    parent_title: Option<&str>,
-    max_tool_result_bytes: usize,
-) -> NormalizedChat {
-    let inputs = Inputs::default();
-    inputs.read("transcripts", tid);
-
-    // A tool output names only the call it answers; the tool's name is
-    // on the call. And what the person typed is only told apart from
-    // what Codex injected under the user role by the UI's own events.
+/// [`Around`] for each of a thread's `lines`, which are all of them and in
+/// order: none for one of a type the page shows nothing of.
+pub fn around<'a>(lines: impl Iterator<Item = &'a Value> + Clone) -> Vec<Option<Around>> {
+    let of_type = |line: &'a Value, wanted: &str| {
+        (str_of(line, "type") == Some(wanted)).then(|| &line["payload"])
+    };
     let mut tool_names: HashMap<&str, &str> = HashMap::new();
     let mut typed: HashSet<&str> = HashSet::new();
-    for r in rows {
-        let p = &r.3["payload"];
-        match str_of(&r.3, "type") {
-            Some("response_item") => {
-                let name = match str_of(p, "type") {
-                    Some("function_call") | Some("custom_tool_call") => str_of(p, "name"),
-                    Some("local_shell_call") => Some("shell"),
-                    _ => None,
-                };
-                if let (Some(id), Some(name)) = (str_of(p, "call_id"), name) {
-                    tool_names.insert(id, name);
-                }
-            }
-            Some("event_msg") if str_of(p, "type") == Some("user_message") => {
-                if let Some(m) = str_of(p, "message") {
-                    typed.insert(m.trim());
-                }
-            }
-            _ => {}
+    for line in lines.clone() {
+        if let Some(p) = of_type(line, "response_item") {
+            let name = match str_of(p, "type") {
+                Some("function_call") | Some("custom_tool_call") => str_of(p, "name"),
+                Some("local_shell_call") => Some("shell"),
+                _ => None,
+            };
+            tool_names.extend(str_of(p, "call_id").zip(name));
+        } else if let Some(p) = of_type(line, "event_msg") {
+            let said = str_of(p, "message").filter(|_| str_of(p, "type") == Some("user_message"));
+            typed.extend(said.map(str::trim));
         }
     }
 
-    let mut items: Vec<NormalizedChatItem> = Vec::new();
-    let mut model: Option<String> = None;
+    let mut model: Option<&str> = None;
     let mut last_ms: Option<i64> = None;
-    for r in rows {
-        let (row_id, _, line_no, v) = r;
-        inputs.read("records", row_id);
-        // Never earlier than the line before it: a rollout is written
-        // in order, and several lines can share one millisecond.
-        let ms = match (str_of(v, "timestamp").and_then(iso_to_ms), last_ms) {
-            (Some(t), Some(p)) => Some(t.max(p + 1)),
-            (Some(t), None) => Some(t),
-            (None, Some(p)) => Some(p + 1),
-            (None, None) => None,
-        };
-        last_ms = ms.or(last_ms);
-        let p = &v["payload"];
-        match str_of(v, "type") {
-            Some("turn_context") => {
-                if let Some(m) = str_of(p, "model") {
-                    model = Some(m.to_string());
-                }
-            }
-            Some("response_item") => {
-                if let Some(it) = response_item(
-                    source_id,
-                    tid,
-                    *line_no,
-                    p,
-                    ms,
-                    model.as_deref(),
-                    &tool_names,
-                    &typed,
-                    max_tool_result_bytes,
-                ) {
-                    items.push(it);
-                }
-            }
-            Some("compacted") => {
-                if let Some(it) =
-                    compacted_item(source_id, tid, *line_no, p, ms, max_tool_result_bytes)
-                {
-                    items.push(it);
-                }
-            }
-            _ => {}
+    let around = lines.map(|line| {
+        let own_ms = str_of(line, "timestamp").and_then(iso_to_ms);
+        let after_last = last_ms.map(|last| last + 1);
+        last_ms = own_ms.max(after_last);
+        if let Some(p) = of_type(line, "turn_context") {
+            model = str_of(p, "model").or(model);
         }
-    }
-
-    let own_title = str_of(meta, "title").unwrap_or("(untitled)").to_string();
-    let is_subagent = str_of(meta, "parent_thread_id").is_some();
-    let display = match (is_subagent, parent_title) {
-        (true, Some(parent)) => format!("{own_title} — sub-agent of {parent}"),
-        (true, None) => format!("{own_title} — sub-agent"),
-        (false, _) => own_title.clone(),
-    };
-    let id = ids::thread(source_id, tid);
-    NormalizedChat {
-        named_after: Vec::new(),
-        id: tid.to_string(),
-        containers: containers_of(source_id, meta, parent_title),
-        filed_under: Vec::new(),
-        kind: None,
-        chat_uuid: id.uuid.clone(),
-        display,
-        title: Some(own_title),
-        author: None,
-        external_id: Some(id.natural_key.clone()),
-        source_url: None,
-        upstream_account: None,
-        render_units: vec![NormalizedDoc {
-            orphan_reactions: Vec::new(),
-            document_uuid: id.uuid,
-            // One document per thread, keyed on the thread's own id and
-            // kind, so the row's backpointer is the chat's.
-            source_ref: None,
-            items,
-        }],
-        account_handles: Vec::new(),
-        inputs: inputs.declared(),
-    }
+        let item = of_type(line, "response_item");
+        let p = item.or_else(|| of_type(line, "compacted"))?;
+        let answers = match str_of(p, "type") {
+            Some("function_call_output") | Some("custom_tool_call_output") => str_of(p, "call_id"),
+            _ => None,
+        };
+        let by_user = str_of(p, "role") == Some("user");
+        Some(Around {
+            at_ms: last_ms,
+            model: model.map(String::from),
+            typed: by_user && typed.contains(message_text(p.get("content")).0.trim()),
+            tool: answers.and_then(|id| tool_names.get(id).map(|n| n.to_string())),
+        })
+    });
+    around.collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn response_item(
-    source_id: &str,
-    tid: &str,
-    line_no: i64,
-    p: &Value,
-    ms: Option<i64>,
-    model: Option<&str>,
-    tool_names: &HashMap<&str, &str>,
-    typed: &HashSet<&str>,
-    max_bytes: usize,
-) -> Option<NormalizedChatItem> {
-    let model_handle = model.and_then(Handle::ai_model);
-    let model = model.unwrap_or("Codex");
-    match str_of(p, "type")? {
-        "message" => {
-            let (text, not_shown) = message_text(p.get("content"));
-            let not_shown = (not_shown > 0).then(|| {
-                let note = format!("[{not_shown} image(s) not shown]");
-                Block::Para(vec![blocks::em(note)])
-            });
-            let images = images_of(p.get("content"));
-            if text.trim().is_empty() && not_shown.is_none() && images.is_empty() {
-                return None;
+/// One line of a thread, and all that its node is made from.
+pub struct Line<'a> {
+    pub source_id: &'a str,
+    pub thread: &'a str,
+    pub line_no: i64,
+    pub around: Around,
+    /// How much is shown of what a tool took or gave.
+    pub max_bytes: usize,
+}
+
+impl Line<'_> {
+    /// What `raw`, the line as written, shows.
+    pub fn item(&self, raw: &Value) -> Option<NormalizedChatItem> {
+        let p = &raw["payload"];
+        match str_of(raw, "type")? {
+            "response_item" => self.response_item(p),
+            "compacted" => self.compacted(p),
+            _ => None,
+        }
+    }
+
+    fn id(&self) -> datalib_id::Identity {
+        ids::record(self.source_id, self.thread, self.line_no, self.around.at_ms)
+    }
+
+    fn response_item(&self, p: &Value) -> Option<NormalizedChatItem> {
+        let max_bytes = self.max_bytes;
+        match str_of(p, "type")? {
+            "message" => self.message(p),
+            "reasoning" => {
+                let thought = reasoning_text(p);
+                (!thought.trim().is_empty())
+                    .then(|| self.by_model(self.id(), thinking(&thought), kinds::LLM_THINKING))
             }
-            // What the person typed, as against what Codex injected
-            // under the same role: the record's own tags where it has
-            // them, else the UI events an older Codex wrote, else the
-            // shape of the text.
-            let typed_here = || {
-                is_typed_message(p)
-                    .unwrap_or_else(|| typed.contains(text.trim()) || !looks_injected(&text))
-            };
-            let (author, author_kind, label, aside) = match str_of(p, "role") {
-                Some("assistant") => (
-                    model,
-                    AuthorKind::Named,
-                    datalib_etl_chat_common::kinds::LLM_RESPONSE,
+            "function_call" => {
+                let body = str_of(p, "arguments").map(|a| json_or_text(a, max_bytes));
+                Some(self.tool_call(p, str_of(p, "name"), body))
+            }
+            "local_shell_call" => {
+                let command = p.pointer("/action/command").and_then(Value::as_array);
+                let words = command.into_iter().flatten().filter_map(Value::as_str);
+                let command = words.collect::<Vec<_>>().join(" ");
+                let body = blocks::code("", &clamp(&command, max_bytes));
+                Some(self.tool_call(p, Some("shell"), Some(body)))
+            }
+            "custom_tool_call" => {
+                let body = str_of(p, "input").map(|i| blocks::code("", &clamp(i, max_bytes)));
+                Some(self.tool_call(p, str_of(p, "name"), body))
+            }
+            "web_search_call" => {
+                let action = p.get("action").filter(|a| !a.is_null());
+                let body = action.map(|a| json_or_text(&a.to_string(), max_bytes));
+                Some(self.tool_call(p, Some("web_search"), body))
+            }
+            "function_call_output" | "custom_tool_call_output" => Some(self.tool_result(p)),
+            _ => None,
+        }
+    }
+
+    /// An item the model said or did.
+    fn by_model(
+        &self,
+        id: datalib_id::Identity,
+        text: Vec<Block>,
+        kind: datalib_schema::kinds::Kind,
+    ) -> NormalizedChatItem {
+        let model = self.around.model.as_deref();
+        let aside = kind != kinds::LLM_RESPONSE;
+        let by = model.unwrap_or("Codex").to_string();
+        NormalizedChatItem {
+            author_handle: model.and_then(Handle::ai_model),
+            ..item(id, by, self.around.at_ms, text, kind, aside)
+        }
+    }
+
+    fn message(&self, p: &Value) -> Option<NormalizedChatItem> {
+        let (text, not_shown) = message_text(p.get("content"));
+        let not_shown = (not_shown > 0).then(|| {
+            let note = format!("[{not_shown} image(s) not shown]");
+            Block::Para(vec![blocks::em(note)])
+        });
+        let images = images_of(p.get("content"));
+        if text.trim().is_empty() && not_shown.is_none() && images.is_empty() {
+            return None;
+        }
+        // What the person typed, as against what Codex injected under the
+        // same role: the record's own tags where it has them, else the UI
+        // events an older Codex wrote, else the shape of the text.
+        let typed = || is_typed_message(p).unwrap_or(self.around.typed || !looks_injected(&text));
+        let at_ms = self.around.at_ms;
+        let mut it = match str_of(p, "role") {
+            Some("assistant") => {
+                self.by_model(self.id(), blocks::markdown(&text), kinds::LLM_RESPONSE)
+            }
+            Some("user") if typed() => NormalizedChatItem {
+                author_kind: AuthorKind::Account,
+                ..item(
+                    self.id(),
+                    "Me".to_string(),
+                    at_ms,
+                    blocks::markdown(&text),
+                    kinds::USER_INPUT,
                     false,
-                ),
-                Some("user") if typed_here() => (
-                    "Me",
-                    AuthorKind::Account,
-                    datalib_etl_chat_common::kinds::USER_INPUT,
-                    false,
-                ),
-                _ => (
-                    HARNESS,
-                    AuthorKind::Named,
-                    datalib_etl_agent_sessions_render::kinds::HARNESS_MESSAGE,
-                    true,
-                ),
-            };
+                )
+            },
             // An injected blob — a permissions primer, a whole AGENTS.md —
             // is cut like a tool output: the store keeps it, the page
             // keeps this much.
-            let mut said = match aside {
-                true => harness_details(&clamp(&text, max_bytes)),
-                false => blocks::markdown(&text),
-            };
-            said.extend(not_shown);
-            Some(with_images(
-                NormalizedChatItem {
-                    author_kind,
-                    author_handle: (label == datalib_etl_chat_common::kinds::LLM_RESPONSE)
-                        .then_some(model_handle)
-                        .flatten(),
-                    ..item(
-                        ids::record(source_id, tid, line_no, ms),
-                        author.to_string(),
-                        ms,
-                        said,
-                        label,
-                        aside,
-                    )
-                },
-                images,
-            ))
-        }
-        "reasoning" => {
-            let thought = reasoning_text(p);
-            if thought.trim().is_empty() {
-                return None;
-            }
-            Some(NormalizedChatItem {
-                author_handle: model_handle,
-                ..item(
-                    ids::record(source_id, tid, line_no, ms),
-                    model.to_string(),
-                    ms,
-                    thinking(&thought),
-                    datalib_etl_chat_common::kinds::LLM_THINKING,
-                    true,
-                )
-            })
-        }
-        "function_call" => {
-            let name = str_of(p, "name").unwrap_or("tool");
-            let body = str_of(p, "arguments")
-                .map(|a| json_or_text(a, max_bytes))
-                .unwrap_or_default();
-            Some(tool_call(source_id, tid, line_no, p, ms, model, name, body))
-        }
-        "local_shell_call" => {
-            let command = p
-                .get("action")
-                .and_then(|a| a.get("command"))
-                .and_then(Value::as_array)
-                .map(|c| {
-                    c.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                })
-                .unwrap_or_default();
-            Some(tool_call(
-                source_id,
-                tid,
-                line_no,
-                p,
-                ms,
-                model,
-                "shell",
-                blocks::code("", &clamp(&command, max_bytes)),
-            ))
-        }
-        "custom_tool_call" => {
-            let name = str_of(p, "name").unwrap_or("tool");
-            let body = str_of(p, "input")
-                .map(|i| blocks::code("", &clamp(i, max_bytes)))
-                .unwrap_or_default();
-            Some(tool_call(source_id, tid, line_no, p, ms, model, name, body))
-        }
-        "web_search_call" => {
-            let body = p
-                .get("action")
-                .filter(|a| !a.is_null())
-                .map(|a| json_or_text(&a.to_string(), max_bytes))
-                .unwrap_or_default();
-            Some(tool_call(
-                source_id,
-                tid,
-                line_no,
-                p,
-                ms,
-                model,
-                "web_search",
-                body,
-            ))
-        }
-        "function_call_output" | "custom_tool_call_output" => {
-            let call_id = str_of(p, "call_id").unwrap_or("");
-            let name = tool_names
-                .get(call_id)
-                .copied()
-                .or_else(|| str_of(p, "name"))
-                .unwrap_or("tool");
-            let (text, failed) = output_text(p.get("output"));
-            let summary = if failed {
-                format!("Tool result: {name} (error)")
-            } else {
-                format!("Tool result: {name}")
-            };
-            let id = if call_id.is_empty() {
-                ids::record(source_id, tid, line_no, ms)
-            } else {
-                ids::tool_result(source_id, tid, call_id, ms)
-            };
-            Some(with_images(
-                item(
-                    id,
-                    HARNESS.to_string(),
-                    ms,
-                    details(&summary, blocks::code("", &clamp(&text, max_bytes))),
-                    datalib_etl_chat_common::kinds::TOOL_RESULT,
-                    true,
-                ),
-                images_of(p.get("output")),
-            ))
-        }
-        _ => None,
+            _ => item(
+                self.id(),
+                HARNESS.to_string(),
+                at_ms,
+                harness_details(&clamp(&text, self.max_bytes)),
+                HARNESS_MESSAGE,
+                true,
+            ),
+        };
+        it.text.extend(not_shown);
+        Some(with_images(it, images))
     }
-}
 
-#[allow(clippy::too_many_arguments)]
-fn tool_call(
-    source_id: &str,
-    tid: &str,
-    line_no: i64,
-    p: &Value,
-    ms: Option<i64>,
-    model: &str,
-    name: &str,
-    body: Vec<Block>,
-) -> NormalizedChatItem {
-    let id = match str_of(p, "call_id") {
-        Some(c) => ids::tool_use(source_id, tid, c, ms),
-        None => ids::record(source_id, tid, line_no, ms),
-    };
-    item(
-        id,
-        model.to_string(),
-        ms,
-        details(&format!("Tool call: {name}"), body),
-        datalib_etl_chat_common::kinds::TOOL_CALL,
-        true,
-    )
-}
+    fn tool_call(
+        &self,
+        p: &Value,
+        name: Option<&str>,
+        body: Option<Vec<Block>>,
+    ) -> NormalizedChatItem {
+        let id = match str_of(p, "call_id") {
+            Some(c) => ids::tool_use(self.source_id, self.thread, c, self.around.at_ms),
+            None => self.id(),
+        };
+        let summary = format!("Tool call: {}", name.unwrap_or("tool"));
+        let text = details(&summary, body.unwrap_or_default());
+        NormalizedChatItem {
+            author_handle: None,
+            ..self.by_model(id, text, kinds::TOOL_CALL)
+        }
+    }
 
-/// Codex folded the history into a summary; the summary is what the
-/// model saw from then on.
-fn compacted_item(
-    source_id: &str,
-    tid: &str,
-    line_no: i64,
-    p: &Value,
-    ms: Option<i64>,
-    max_bytes: usize,
-) -> Option<NormalizedChatItem> {
-    let message = str_of(p, "message").filter(|m| !m.trim().is_empty())?;
-    let mut it = item(
-        ids::record(source_id, tid, line_no, ms),
-        HARNESS.to_string(),
-        ms,
-        Vec::new(),
-        datalib_etl_chat_common::kinds::SYSTEM,
-        true,
-    );
-    it.kind = ItemKind::System;
-    it.system_note = Some(format!(
-        "context compacted\n\n{}",
-        clamp(message.trim_end(), max_bytes)
-    ));
-    Some(it)
+    fn tool_result(&self, p: &Value) -> NormalizedChatItem {
+        let at_ms = self.around.at_ms;
+        let name = self.around.tool.as_deref().or_else(|| str_of(p, "name"));
+        let (text, failed) = output_text(p.get("output"));
+        let error = if failed { " (error)" } else { "" };
+        let summary = format!("Tool result: {}{error}", name.unwrap_or("tool"));
+        let id = match str_of(p, "call_id") {
+            Some(c) => ids::tool_result(self.source_id, self.thread, c, at_ms),
+            None => self.id(),
+        };
+        let it = item(
+            id,
+            HARNESS.to_string(),
+            at_ms,
+            details(&summary, blocks::code("", &clamp(&text, self.max_bytes))),
+            kinds::TOOL_RESULT,
+            true,
+        );
+        with_images(it, images_of(p.get("output")))
+    }
+
+    /// Codex folded the history into a summary; the summary is what the
+    /// model saw from then on.
+    fn compacted(&self, p: &Value) -> Option<NormalizedChatItem> {
+        let message = str_of(p, "message").filter(|m| !m.trim().is_empty())?;
+        let summary = clamp(message.trim_end(), self.max_bytes);
+        Some(NormalizedChatItem {
+            kind: ItemKind::System,
+            system_note: Some(format!("context compacted\n\n{summary}")),
+            ..item(
+                self.id(),
+                HARNESS.to_string(),
+                self.around.at_ms,
+                Vec::new(),
+                kinds::SYSTEM,
+                true,
+            )
+        })
+    }
 }
 
 /// The text of a message's content items, and how many of its images
@@ -690,72 +393,89 @@ fn json_or_text(s: &str, max_bytes: usize) -> Vec<Block> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_etl_agent_sessions_render::titles;
+    use datalib_schema::kinds::Kind;
     use serde_json::json;
 
-    fn meta(tid: &str, title: &str, parent: Option<&str>) -> (String, Value) {
-        (
-            tid.to_string(),
-            json!({
-                "thread_id": tid, "parent_thread_id": parent, "title": title,
-                "cwd": "/Users/picard/src/enterprise", "started_at": "2364-04-11T10:00:00.000Z",
-            }),
-        )
+    const T: &str = "2364-04-11T10:00:00.000Z";
+
+    fn line(ts: &str, kind: &str, payload: Value) -> Value {
+        json!({"timestamp": ts, "type": kind, "payload": payload})
     }
 
-    fn rec(tid: &str, n: i64, ts: &str, kind: &str, payload: Value) -> RecordRow {
-        (
-            format!("{tid}#{n}"),
-            tid.to_string(),
-            n,
-            json!({"timestamp": ts, "type": kind, "payload": payload}),
-        )
+    fn response(ts: &str, payload: Value) -> Value {
+        line(ts, "response_item", payload)
     }
 
     fn user(text: &str) -> Value {
         json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})
     }
 
+    fn items(lines: &[Value]) -> Vec<NormalizedChatItem> {
+        let around = around(lines.iter());
+        let items = lines.iter().zip(around).enumerate();
+        let items = items.filter_map(|(i, (raw, around))| {
+            let line = Line {
+                source_id: "codex",
+                thread: "t1",
+                line_no: i as i64 + 1,
+                around: around?,
+                max_bytes: 1024,
+            };
+            line.item(raw)
+        });
+        items.collect()
+    }
+
+    fn labels(items: &[NormalizedChatItem]) -> Vec<&'static str> {
+        items
+            .iter()
+            .map(|i| i.kind_label.map(Kind::label).unwrap())
+            .collect()
+    }
+
     #[test]
     fn a_turn_reads_prompt_then_tool_traffic_then_answer() {
-        let transcripts = vec![meta("t1", "Realign the deflector dish", None)];
-        let t = "2364-04-11T10:00:00.000Z";
-        let records = vec![
-            rec("t1", 1, t, "session_meta", json!({"id": "t1"})),
-            rec("t1", 2, t, "response_item", json!({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "<permissions instructions>\nsandboxed"}]})),
-            rec("t1", 3, t, "response_item", user("# AGENTS.md instructions for /Users/picard/src/enterprise\n\nRun the diagnostics first.")),
-            rec("t1", 4, t, "turn_context", json!({"turn_id": "u1", "model": "gpt-5.3-codex"})),
-            rec("t1", 5, t, "response_item", user("Realign the deflector dish")),
-            rec("t1", 6, t, "event_msg", json!({"type": "user_message", "message": "Realign the deflector dish"})),
-            rec("t1", 7, "2364-04-11T10:00:02.000Z", "response_item", json!({"type": "reasoning", "summary": [{"type": "summary_text", "text": "**Checking the emitter first**"}], "encrypted_content": "xxx"})),
-            rec("t1", 8, "2364-04-11T10:00:03.000Z", "response_item", json!({"type": "function_call", "name": "shell", "arguments": "{\"command\":[\"bash\",\"-lc\",\"diag emitter\"]}", "call_id": "call_1"})),
-            rec("t1", 9, "2364-04-11T10:00:04.000Z", "response_item", json!({"type": "function_call_output", "call_id": "call_1", "output": "{\"output\":\"emitter nominal\",\"metadata\":{\"exit_code\":0,\"duration_seconds\":0.2}}"})),
-            rec("t1", 10, "2364-04-11T10:00:05.000Z", "response_item", json!({"type": "custom_tool_call", "name": "apply_patch", "call_id": "call_2", "input": "*** Begin Patch\n*** Update File: dish.conf\n@@\n-threshold=0.5\n+threshold=0.3\n*** End Patch"})),
-            rec("t1", 11, "2364-04-11T10:00:06.000Z", "response_item", json!({"type": "custom_tool_call_output", "call_id": "call_2", "output": "Success. Updated the following files:\nM dish.conf"})),
-            rec("t1", 12, "2364-04-11T10:00:07.000Z", "response_item", json!({"type": "message", "role": "assistant", "phase": "final_answer", "content": [{"type": "output_text", "text": "Dish realigned."}]})),
-            rec("t1", 13, "2364-04-11T10:00:07.000Z", "event_msg", json!({"type": "agent_message", "message": "Dish realigned."})),
-            rec("t1", 14, "2364-04-11T10:00:07.000Z", "event_msg", json!({"type": "task_complete", "turn_id": "u1"})),
-        ];
-        let chats = build_chats("codex", &transcripts, &records, &titles(&transcripts), 1024);
-        assert_eq!(chats.len(), 1);
-        let c = &chats[0];
-        assert_eq!(c.display, "Realign the deflector dish");
-        assert!(c
-            .containers
-            .iter()
-            .any(|n| n.name.as_deref() == Some("enterprise")));
-        assert_eq!(c.external_id.as_deref(), Some("t1"));
-        let items = &c.render_units[0].items;
-        let labels: Vec<&str> = items
-            .iter()
-            .map(|i| {
-                i.kind_label
-                    .map(datalib_schema::kinds::Kind::label)
-                    .unwrap()
-            })
-            .collect();
+        let items = items(&[
+            line(T, "session_meta", json!({"id": "t1"})),
+            response(
+                T,
+                json!({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": "<permissions instructions>\nsandboxed"}]}),
+            ),
+            response(
+                T,
+                user("# AGENTS.md instructions for /Users/picard/src/enterprise\n\nRun the diagnostics first."),
+            ),
+            line(T, "turn_context", json!({"turn_id": "u1", "model": "gpt-5.3-codex"})),
+            response(T, user("Realign the deflector dish")),
+            line(T, "event_msg", json!({"type": "user_message", "message": "Realign the deflector dish"})),
+            response(
+                "2364-04-11T10:00:02.000Z",
+                json!({"type": "reasoning", "summary": [{"type": "summary_text", "text": "**Checking the emitter first**"}], "encrypted_content": "xxx"}),
+            ),
+            response(
+                "2364-04-11T10:00:03.000Z",
+                json!({"type": "function_call", "name": "shell", "arguments": "{\"command\":[\"bash\",\"-lc\",\"diag emitter\"]}", "call_id": "call_1"}),
+            ),
+            response(
+                "2364-04-11T10:00:04.000Z",
+                json!({"type": "function_call_output", "call_id": "call_1", "output": "{\"output\":\"emitter nominal\",\"metadata\":{\"exit_code\":0,\"duration_seconds\":0.2}}"}),
+            ),
+            response(
+                "2364-04-11T10:00:05.000Z",
+                json!({"type": "custom_tool_call", "name": "apply_patch", "call_id": "call_2", "input": "*** Begin Patch\n*** Update File: dish.conf\n@@\n-threshold=0.5\n+threshold=0.3\n*** End Patch"}),
+            ),
+            response(
+                "2364-04-11T10:00:06.000Z",
+                json!({"type": "custom_tool_call_output", "call_id": "call_2", "output": "Success. Updated the following files:\nM dish.conf"}),
+            ),
+            response(
+                "2364-04-11T10:00:07.000Z",
+                json!({"type": "message", "role": "assistant", "phase": "final_answer", "content": [{"type": "output_text", "text": "Dish realigned."}]}),
+            ),
+            line("2364-04-11T10:00:07.000Z", "event_msg", json!({"type": "agent_message", "message": "Dish realigned."})),
+        ]);
         assert_eq!(
-            labels,
+            labels(&items),
             [
                 "Harness Message",
                 "Harness Message",
@@ -773,113 +493,55 @@ mod tests {
             asides,
             [true, true, false, true, true, true, true, true, false]
         );
-        assert!(datalib_etl_render::blocks::draw(&items[4].text).contains("Tool call: shell"));
-        assert!(datalib_etl_render::blocks::draw(&items[4].text).contains("diag emitter"));
+        let drawn = |i: usize| blocks::draw(&items[i].text);
+        assert!(drawn(4).contains("Tool call: shell"));
+        assert!(drawn(4).contains("diag emitter"));
         assert_eq!(
             items[5].author_display, "Codex",
             "a tool's result is the harness's, never the tool's name"
         );
-        let result = datalib_etl_render::blocks::draw(&items[5].text);
+        let result = drawn(5);
         assert!(result.contains("Tool result: shell"), "{result}");
         assert!(result.contains("emitter nominal"));
         assert!(
             !result.contains("exit_code"),
             "the wrapped output is unwrapped: {result}"
         );
-        assert!(
-            datalib_etl_render::blocks::draw(&items[7].text).contains("Tool result: apply_patch")
-        );
+        assert!(drawn(7).contains("Tool result: apply_patch"));
         assert_eq!(items[8].author_display, "gpt-5.3-codex");
         // Stamps never run backwards, though most lines share a second.
         let stamps: Vec<i64> = items.iter().map(|i| i.date_ms.unwrap()).collect();
         assert!(stamps.windows(2).all(|w| w[0] < w[1]), "{stamps:?}");
-        // Inputs name the transcript row and every record row.
-        assert!(c
-            .inputs
-            .iter()
-            .any(|i| i.table == "transcripts" && i.id == "t1"));
-        assert_eq!(c.inputs.iter().filter(|i| i.table == "records").count(), 14);
     }
 
     /// A prompt the person typed is a prompt even when it starts with
     /// a tag, because the UI's event says they typed it.
     #[test]
     fn what_the_person_typed_is_never_a_harness_message() {
-        let transcripts = vec![meta("t1", "t", None)];
-        let t = "2364-04-11T10:00:00.000Z";
-        let records = vec![
-            rec("t1", 1, t, "response_item", user("<html> is what I want")),
-            rec(
-                "t1",
-                2,
-                t,
+        let items = items(&[
+            response(T, user("<html> is what I want")),
+            line(
+                T,
                 "event_msg",
                 json!({"type": "user_message", "message": "<html> is what I want"}),
             ),
-            rec(
-                "t1",
-                3,
-                t,
-                "response_item",
+            response(
+                T,
                 user("<environment_context>\n<cwd>/x</cwd>\n</environment_context>"),
             ),
-        ];
-        let items = build_chats("codex", &transcripts, &records, &titles(&transcripts), 1024)
-            .remove(0)
-            .render_units
-            .remove(0)
-            .items;
-        assert_eq!(
-            items[0].kind_label.map(datalib_schema::kinds::Kind::label),
-            Some("User Input")
-        );
-        assert_eq!(
-            items[1].kind_label.map(datalib_schema::kinds::Kind::label),
-            Some("Harness Message")
-        );
-    }
-
-    #[test]
-    fn a_subagent_is_its_own_document_named_after_its_parent() {
-        let transcripts = vec![
-            meta("t1", "Realign the deflector dish", None),
-            meta("t2", "Data", Some("t1")),
-        ];
-        let t = "2364-04-11T10:00:00.000Z";
-        let records = vec![
-            rec("t1", 1, t, "response_item", user("Realign")),
-            rec("t2", 1, t, "response_item", user("Scan the logs")),
-        ];
-        let chats = build_chats("codex", &transcripts, &records, &titles(&transcripts), 1024);
-        assert_eq!(chats.len(), 2);
-        let agent = chats.iter().find(|c| c.id == "t2").unwrap();
-        assert_eq!(
-            agent.display,
-            "Data — sub-agent of Realign the deflector dish"
-        );
-        assert_eq!(agent.render_units[0].items.len(), 1);
-        assert_ne!(agent.chat_uuid, chats[0].chat_uuid);
-        assert_eq!(chats[0].render_units[0].items.len(), 1);
+        ]);
+        assert_eq!(labels(&items), ["User Input", "Harness Message"]);
     }
 
     /// A tool's name comes from whoever wrote the tool; in a summary it
     /// is text.
     #[test]
     fn a_tool_named_in_markup_renders_escaped() {
-        let transcripts = vec![meta("t1", "t", None)];
-        let records = vec![rec(
-            "t1",
-            1,
-            "2364-04-11T10:00:00.000Z",
-            "response_item",
+        let items = items(&[response(
+            T,
             json!({"type": "function_call", "call_id": "c1", "name": "<script>x</script> & co", "arguments": "{}"}),
-        )];
-        let items = build_chats("codex", &transcripts, &records, &titles(&transcripts), 1024)
-            .remove(0)
-            .render_units
-            .remove(0)
-            .items;
-        let text = datalib_etl_render::blocks::draw(&items[0].text);
+        )]);
+        let text = blocks::draw(&items[0].text);
         assert!(
             text.starts_with(
                 "<details>\n\n<summary>Tool call: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>"
@@ -890,195 +552,42 @@ mod tests {
 
     #[test]
     fn a_failed_shell_call_and_a_compaction_say_so() {
-        let transcripts = vec![meta("t1", "t", None)];
-        let t = "2364-04-11T10:00:00.000Z";
-        let records = vec![
-            rec(
-                "t1",
-                1,
-                t,
-                "response_item",
+        let items = items(&[
+            response(
+                T,
                 json!({"type": "local_shell_call", "call_id": "c1", "status": "completed", "action": {"type": "exec", "command": ["bash", "-lc", "false"]}}),
             ),
-            rec(
-                "t1",
-                2,
-                t,
-                "response_item",
+            response(
+                T,
                 json!({"type": "function_call_output", "call_id": "c1", "output": "{\"output\":\"\",\"metadata\":{\"exit_code\":1,\"duration_seconds\":0.1}}"}),
             ),
-            rec(
-                "t1",
-                3,
-                t,
+            line(
+                T,
                 "compacted",
                 json!({"message": "Earlier: the dish was realigned."}),
             ),
-            rec(
-                "t1",
-                4,
-                t,
-                "response_item",
+            response(
+                T,
                 json!({"type": "reasoning", "summary": [], "encrypted_content": "xxx"}),
             ),
-        ];
-        let items = build_chats("codex", &transcripts, &records, &titles(&transcripts), 1024)
-            .remove(0)
-            .render_units
-            .remove(0)
-            .items;
+        ]);
         assert_eq!(items.len(), 3, "redacted reasoning adds no item");
-        assert!(datalib_etl_render::blocks::draw(&items[0].text).contains("Tool call: shell"));
-        assert!(datalib_etl_render::blocks::draw(&items[0].text).contains("bash -lc false"));
-        assert!(
-            datalib_etl_render::blocks::draw(&items[1].text).contains("Tool result: shell (error)")
-        );
+        let drawn = |i: usize| blocks::draw(&items[i].text);
+        assert!(drawn(0).contains("Tool call: shell"));
+        assert!(drawn(0).contains("bash -lc false"));
+        assert!(drawn(1).contains("Tool result: shell (error)"));
         assert_eq!(items[2].kind, ItemKind::System);
-        assert!(items[2]
-            .system_note
-            .as_deref()
-            .unwrap()
-            .contains("context compacted"));
+        let note = items[2].system_note.as_deref().unwrap();
+        assert!(note.contains("context compacted"));
     }
 
     #[test]
     fn arguments_that_are_not_json_are_shown_verbatim() {
         assert_eq!(
             json_or_text("{\"a\":1}", 1024),
-            blocks::code(
-                "json",
-                "{
-  \"a\": 1
-}"
-            )
+            blocks::code("json", "{\n  \"a\": 1\n}")
         );
         assert_eq!(json_or_text("not json", 1024), blocks::code("", "not json"));
         assert_eq!(json_or_text("{}", 1024), Vec::new());
-    }
-}
-
-#[cfg(test)]
-mod tree_tests {
-    use super::*;
-    use datalib_etl_agent_sessions_render::titles;
-    use serde_json::json;
-
-    const SRC: &str = "codex";
-
-    /// What chat-common makes of `chats`: each document's rows.
-    fn rendered(chats: &[NormalizedChat]) -> Vec<RenderedDocument> {
-        let mut docs = Vec::new();
-        datalib_etl_chat_common::render::render_all(
-            &profile(),
-            chats,
-            SRC,
-            "src/ingest",
-            &HashMap::new(),
-            &Progress::noop(),
-            &mut |d| {
-                docs.push(d);
-                Ok(())
-            },
-        )
-        .unwrap();
-        docs
-    }
-
-    /// The document's own node: (uuid, parent, place).
-    fn tree(doc: &RenderedDocument) -> Vec<(String, Option<String>, bool)> {
-        doc.own_node()
-            .into_iter()
-            .map(|n| (n.uuid.clone(), n.parent_uuid.clone(), n.is_place))
-            .collect()
-    }
-
-    /// The project, a place keyed on the working directory; the session
-    /// inside it; a sub-agent's transcript
-    /// inside the session, its messages in it. The session's document and
-    /// the sub-agent's agree on the session.
-    fn assert_project_session_subagent(
-        docs: &[RenderedDocument],
-        project: &str,
-        session: &str,
-        subagent: &str,
-    ) {
-        let doc = |uuid: &str| docs.iter().find(|d| d.document_uuid == uuid).unwrap();
-        let s = |x: &str| x.to_string();
-        // The project is emitted once, and the session is its own document.
-        assert_eq!(tree(doc(session)), [(s(session), Some(s(project)), false)]);
-        assert_eq!(
-            tree(doc(subagent)),
-            [(s(subagent), Some(s(session)), false)]
-        );
-        let sub = doc(subagent);
-        let messages: Vec<_> = sub.rows.iter().filter(|r| r.uuid != subagent).collect();
-        assert!(!messages.is_empty());
-        for row in messages {
-            assert_eq!(row.parent_uuid.as_deref(), Some(subagent));
-            assert_eq!(row.document_uuid.as_deref(), Some(subagent));
-            assert_eq!(row.place_uuid.as_deref(), Some(project));
-        }
-    }
-
-    #[test]
-    fn a_subagent_sits_in_its_thread_in_its_project() {
-        let meta = |tid: &str, parent: Option<&str>| {
-            (
-                tid.to_string(),
-                json!({
-                    "thread_id": tid, "parent_thread_id": parent, "title": "Deflector",
-                    "cwd": "/Users/picard/src/enterprise",
-                    "started_at": "2364-04-11T10:00:00.000Z",
-                }),
-            )
-        };
-        let answer = |tid: &str| -> RecordRow {
-            (
-                format!("{tid}#1"),
-                tid.to_string(),
-                1,
-                json!({
-                    "timestamp": "2364-04-11T10:00:05.000Z", "type": "response_item",
-                    "payload": {"type": "message", "role": "assistant",
-                                "content": [{"type": "output_text", "text": "Done."}]},
-                }),
-            )
-        };
-        let transcripts = vec![meta("t1", None), meta("t2", Some("t1"))];
-        let records = vec![answer("t1"), answer("t2")];
-        let chats = build_chats(SRC, &transcripts, &records, &titles(&transcripts), 1024);
-        assert_project_session_subagent(
-            &rendered(&chats),
-            &ids::project(SRC, "/Users/picard/src/enterprise").uuid,
-            &ids::thread(SRC, "t1").uuid,
-            &ids::thread(SRC, "t2").uuid,
-        );
-        // The project is emitted once; the session too, but only while it
-        // has no transcript of its own to be its document.
-        let titles = titles(&transcripts);
-        let emitted = |documents: &[String]| -> Vec<(String, Option<String>, Option<String>)> {
-            let documents = documents.iter().cloned().collect();
-            let chains = transcripts
-                .iter()
-                .map(|(_, meta)| containers_of(SRC, meta, parent_title(meta, &titles)));
-            datalib_etl_agent_sessions_render::containers(chains, &documents)
-                .into_iter()
-                .map(|n| (n.uuid, n.parent_uuid, n.name))
-                .collect()
-        };
-        let project = ids::project(SRC, "/Users/picard/src/enterprise").uuid;
-        let (session, sub) = (ids::thread(SRC, "t1").uuid, ids::thread(SRC, "t2").uuid);
-        assert_eq!(
-            emitted(&[session.clone(), sub.clone()]),
-            [(project.clone(), None, Some("enterprise".to_string()))]
-        );
-        let mut without_session = emitted(&[sub]);
-        without_session.sort();
-        let mut want = vec![
-            (project.clone(), None, Some("enterprise".to_string())),
-            (session, Some(project), Some("Deflector".to_string())),
-        ];
-        want.sort();
-        assert_eq!(without_session, want);
     }
 }

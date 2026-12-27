@@ -28,9 +28,7 @@ use serde_json::Value;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 pub use datalib_etl_forge_ingest_common::PER_PAGE;
-pub use db::{
-    block_on_load_all, db_path_for, LoadedDiscussion, LoadedMergeRequest, LoadedRaw, RawDb,
-};
+pub use db::{db_path_for, RawDb};
 
 use schema_raw::{mr_pk_recipe, GitlabAttachmentRow, GitlabRemoteMediaRow, MergeRequestRow};
 

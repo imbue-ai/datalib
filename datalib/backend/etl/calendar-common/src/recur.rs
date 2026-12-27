@@ -14,6 +14,12 @@ use jiff::SignedDuration;
 /// (`BYMONTH=2;BYMONTHDAY=30`), and is followed no further.
 const CALENDAR_CYCLE_YEARS: i64 = 400;
 
+/// The most starts one rule is run through, from its first: a daily
+/// meeting for 2,700 years, or one every 15 minutes of a working day for
+/// 75. A rule may name every second of every day, and anyone can send
+/// one in an invite.
+pub const MAX_STARTS: usize = 1_000_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Freq {
     Daily,
@@ -128,6 +134,7 @@ impl Rule {
             emitted: 0,
             first_done: false,
             exhausted: false,
+            too_many: false,
             last_year: first.year(),
         }
     }
@@ -230,8 +237,10 @@ impl Rule {
                 }))
     }
 
-    /// The year period `k` begins in, and the starts in it.
-    fn period(&self, first: Date, k: i64) -> Option<(i16, Vec<DateTime>)> {
+    /// The year period `k` begins in, and the starts in it. Past
+    /// `budget` starts it stops, and says so: a period may be a whole
+    /// year of every second.
+    fn period(&self, first: Date, k: i64, budget: usize) -> Option<Period> {
         let mut out = Vec::new();
         let days = self.period_days(first, k)?;
         let year = days.first()?.year();
@@ -246,9 +255,20 @@ impl Rule {
                     }
                 }
             }
+            if out.len() > budget {
+                return Some(Period {
+                    year,
+                    starts: out,
+                    cut_short: true,
+                });
+            }
         }
         if self.by_set_pos.is_empty() {
-            return Some((year, out));
+            return Some(Period {
+                year,
+                starts: out,
+                cut_short: false,
+            });
         }
         let len = out.len() as i64;
         let mut picked: Vec<DateTime> = self
@@ -265,11 +285,21 @@ impl Rule {
             .collect();
         picked.sort_unstable();
         picked.dedup();
-        Some((year, picked))
+        Some(Period {
+            year,
+            starts: picked,
+            cut_short: false,
+        })
     }
 }
 
 /// [`Rule::starts`].
+struct Period {
+    year: i16,
+    starts: Vec<DateTime>,
+    cut_short: bool,
+}
+
 pub struct Starts {
     rule: Rule,
     first: DateTime,
@@ -279,8 +309,22 @@ pub struct Starts {
     emitted: u32,
     first_done: bool,
     exhausted: bool,
+    /// Stopped at [`MAX_STARTS`] with starts still to give.
+    too_many: bool,
     /// The year of the last start given.
     last_year: i16,
+}
+
+impl Starts {
+    /// Whether the rule gives more than [`MAX_STARTS`] starts, of which
+    /// this gave the first `MAX_STARTS` and no more.
+    pub fn too_many(&self) -> bool {
+        self.too_many
+    }
+
+    fn given(&self) -> usize {
+        self.emitted as usize
+    }
 }
 
 impl Iterator for Starts {
@@ -288,6 +332,10 @@ impl Iterator for Starts {
 
     fn next(&mut self) -> Option<DateTime> {
         if self.rule.count.is_some_and(|c| self.emitted >= c) {
+            return None;
+        }
+        if self.given() >= MAX_STARTS {
+            self.too_many = true;
             return None;
         }
         if !self.first_done {
@@ -303,8 +351,17 @@ impl Iterator for Starts {
             if self.exhausted {
                 return None;
             }
-            match self.rule.period(self.first.date(), self.period) {
-                Some((year, mut starts)) => {
+            let budget = MAX_STARTS - self.given();
+            match self.rule.period(self.first.date(), self.period, budget) {
+                Some(Period {
+                    year,
+                    mut starts,
+                    cut_short,
+                }) => {
+                    if cut_short {
+                        self.too_many = true;
+                        return None;
+                    }
                     starts.retain(|t| *t > self.first);
                     if let Some(last) = starts.last() {
                         self.last_year = last.year();

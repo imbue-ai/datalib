@@ -61,10 +61,6 @@ pub mod render_cursor {
     include!("render_cursor.rs");
 }
 
-pub mod render_inputs {
-    include!("render_inputs.rs");
-}
-
 pub mod diff_status {
     include!("diff_status.rs");
 }
@@ -81,13 +77,11 @@ pub mod problem_nodes {
     include!("problem_nodes.rs");
 }
 
-pub mod kept_documents {
-    include!("kept_documents.rs");
-}
-
 pub mod row_images {
     include!("row_images.rs");
 }
+
+pub mod organize_tables;
 
 #[cfg(test)]
 mod tests {
@@ -136,10 +130,10 @@ mod tests {
         const EXPECTED: &str = r#"CREATE TABLE IF NOT EXISTS node_renders (
     uuid TEXT NOT NULL,
     renderer_version TEXT,
-    render_unit_key TEXT,
     text_hash_blake3 TEXT,
     front TEXT,
     heading TEXT,
+    read_through TEXT,
     PRIMARY KEY (uuid)
 )"#;
         let derived = super::node_renders::DDL[0].1;

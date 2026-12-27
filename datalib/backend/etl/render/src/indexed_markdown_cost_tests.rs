@@ -16,7 +16,7 @@ use datalib_schema::row_images::RowImage;
 use datalib_schema::sections::ItemForm;
 use datalib_sql_work::ByTag;
 
-use super::{Changed, Changes, IndexedMarkdownStore, Input};
+use super::{Changed, Changes, IndexedMarkdownStore};
 use crate::blocks::Block;
 use crate::grid_index::RenderedDocument;
 use crate::item::Item;
@@ -82,11 +82,8 @@ fn chat(n: usize) -> RenderedDocument {
     RenderedDocument {
         document_uuid: CHAT.into(),
         source_id: "src".into(),
-        render_unit_key: Some(CHAT.into()),
-        render_version: 1,
         rows,
         sections,
-        text_hash_blake3: None,
         front: Default::default(),
         heading: Some("Ten Forward".into()),
         edges,
@@ -98,27 +95,15 @@ fn chat(n: usize) -> RenderedDocument {
     }
 }
 
-/// The raw rows a chat of `n` messages was rendered from: one a message.
-fn inputs(n: usize) -> Vec<Input> {
-    (0..n)
-        .map(|i| Input {
-            table: "messages".into(),
-            id: i.to_string(),
-        })
-        .collect()
-}
-
 /// What the statements did to store one message appended to a chat of
 /// `n`, by name.
 fn appending_one_to(n: usize) -> ByTag {
     datalib_sql_work::budget::start_counting();
     let dir = tempfile::tempdir().unwrap();
     let store = IndexedMarkdownStore::open(dir.path(), Provider::Test).unwrap();
-    store.put_inputs(CHAT, &inputs(n)).unwrap();
     store.put_document(&chat(n)).unwrap();
     store.commit("the chat").unwrap();
     let ((), counted) = datalib_sql_work::counted_blocking(|| {
-        store.put_inputs(CHAT, &inputs(n + 1)).unwrap();
         store.put_document(&chat(n + 1)).unwrap();
     });
     store.commit("one more message").unwrap();
@@ -126,11 +111,13 @@ fn appending_one_to(n: usize) -> ByTag {
     counted.expect("this test counts").statements
 }
 
-/// The rows each statement changed or answered. The renderer still hands
-/// over the whole chat, so the statements that find what it no longer has
-/// walk one row per message; that read is not what this counts.
-fn rows(by: &ByTag) -> Vec<(String, u64)> {
-    by.iter().map(|(name, w)| (name.clone(), w.rows)).collect()
+/// The rows each statement that writes changed. The renderer still hands
+/// over the whole chat, so what the store holds of all of it is read.
+fn written(by: &ByTag) -> Vec<(String, u64)> {
+    by.iter()
+        .filter(|(name, _)| !name.contains(".read_") && !name.contains(".list_"))
+        .map(|(name, w)| (name.clone(), w.rows))
+        .collect()
 }
 
 #[test]
@@ -139,15 +126,14 @@ fn an_appended_message_writes_the_same_in_a_long_chat() {
     let long = appending_one_to(1_000);
     assert!(!short.is_empty(), "nothing was counted");
     assert_eq!(
-        rows(&long),
-        rows(&short),
+        written(&long),
+        written(&short),
         "\n10 messages:\n{}\n1,000 messages:\n{}",
         datalib_sql_work::budget::table(&short),
         datalib_sql_work::budget::table(&long)
     );
     for (name, written) in [
         ("etl.render.store.upsert_sections", 1),
-        ("etl.render.store.insert_render_inputs", 1),
         ("etl.render.grid.upsert_edges", 1),
         ("etl.render.grid.upsert_datalib_nodes", 2),
     ] {
@@ -217,7 +203,7 @@ fn a_message_put_mid_chat_writes_one_piece_where_pieces_are_keyed() {
 /// 15 and the edges that answered them, filed the chat under a label in place of
 /// another, and brought in a message sent between 9 and 10, which moves
 /// every piece after it.
-fn edited() -> (RenderedDocument, Vec<Input>) {
+fn edited() -> RenderedDocument {
     let mut md = chat(20);
     let gone = [message_uuid(7), message_uuid(15)];
     let kept = |uuid: Option<&String>| uuid.is_none_or(|u| !gone.contains(u));
@@ -246,13 +232,7 @@ fn edited() -> (RenderedDocument, Vec<Input>) {
     );
     md.rows.push(node(late, false, 20));
     md.filings = vec![FilingRow::new(CHAT, CHAT, "label-b")];
-    let mut inputs = inputs(20);
-    inputs.retain(|i| i.id != "7" && i.id != "15");
-    inputs.push(Input {
-        table: "messages".into(),
-        id: "9b".into(),
-    });
-    (md, inputs)
+    md
 }
 
 fn dump(dir: &std::path::Path) -> serde_json::Value {
@@ -265,27 +245,24 @@ fn dump(dir: &std::path::Path) -> serde_json::Value {
     ))
 }
 
-/// Guards the writes that keep what did not change: a piece, an edge, a
-/// filing or an input the chat no longer has must still go, and one that
+/// Guards the writes that keep what did not change: a piece, an edge
+/// or a filing the chat no longer has must still go, and one that
 /// moved must be rewritten.
 #[test]
 fn a_chat_written_in_place_holds_what_one_written_from_nothing_does() {
     let dirs = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (md, after) = edited();
+    let md = edited();
 
     let in_place = IndexedMarkdownStore::open(dirs.0.path(), Provider::Test).unwrap();
     let mut first = chat(20);
     first.filings = vec![FilingRow::new(CHAT, CHAT, "label-a")];
-    in_place.put_inputs(CHAT, &inputs(20)).unwrap();
     in_place.put_document(&first).unwrap();
     in_place.commit("the chat").unwrap();
-    in_place.put_inputs(CHAT, &after).unwrap();
     in_place.put_document(&md).unwrap();
     in_place.commit("the sync").unwrap();
     in_place.close();
 
     let fresh = IndexedMarkdownStore::open(dirs.1.path(), Provider::Test).unwrap();
-    fresh.put_inputs(CHAT, &after).unwrap();
     fresh.put_document(&md).unwrap();
     fresh.commit("the chat").unwrap();
     fresh.close();
@@ -385,11 +362,10 @@ fn the_change_list_names_a_deleted_message_gone_and_what_to_look_under() {
     assert_eq!(changes.look_under(), Vec::<String>::new());
 }
 
-/// The grid copy takes a document's images and photos with it, so one
-/// that changed alone, on a node whose row and piece did not, is a
-/// change to that node.
+/// A document's photos are its own node's, so one that changed alone is a
+/// change to the document.
 #[test]
-fn the_change_list_names_a_node_whose_photo_alone_changed() {
+fn the_change_list_names_a_document_whose_photo_alone_changed() {
     let photographed = |pick| {
         let mut md = chat(5);
         md.photos = vec![NormalizedPhoto {
@@ -401,11 +377,10 @@ fn the_change_list_names_a_node_whose_photo_alone_changed() {
     };
     let (changes, _) = listing(&photographed(None), &photographed(Some(1)));
     let changes = since(changes);
-    let named: Vec<&str> = changes.nodes.keys().map(String::as_str).collect();
-    assert_eq!(named, [message_uuid(2).as_str()]);
-    assert_eq!(changes.documents_touched(), [CHAT.to_string()].into());
+    assert_eq!(changes.documents, [CHAT.to_string()].into());
 }
 
+/// The grid copy takes a node's images with it.
 #[test]
 fn the_change_list_names_the_message_whose_image_alone_changed() {
     let mut pictured = chat(5);
@@ -427,4 +402,21 @@ fn the_change_list_names_the_message_whose_image_alone_changed() {
         [CHAT.to_string()].into(),
         "an image taken away is a change too"
     );
+}
+
+/// Every seal of a render says what its store holds. It read each node's row
+/// for that, not only the documents'.
+#[test]
+fn counting_what_a_store_holds_reads_one_index_entry_a_document() {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let store = IndexedMarkdownStore::open(dir.path(), Provider::Test).unwrap();
+    store.put_document(&chat(100)).unwrap();
+    store.commit("the chat").unwrap();
+    let (held, counted) = datalib_sql_work::counted_blocking(|| store.holdings().unwrap());
+    store.close();
+    assert_eq!((held.documents, held.items), (1, 100));
+    let counted = counted.expect("this test counts").statements;
+    let walked = counted["etl.render.store.count_documents_and_items"].rows_scanned;
+    assert_eq!(walked, 1);
 }

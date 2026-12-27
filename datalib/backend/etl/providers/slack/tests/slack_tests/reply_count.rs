@@ -2,19 +2,17 @@
 //! mirror does not hold yet, and the render after the replies arrive
 //! says so no longer.
 
-use std::collections::HashSet;
 use std::path::Path;
 
-use datalib_etl::doltlite_raw as dr;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_slack::ingest::{db_path_for, RawDb, MESSAGES_PER_PAGE};
+use datalib_etl_slack::ingest::{db_path_for, MESSAGES_PER_PAGE};
 use datalib_etl_slack::recorded::{
     record_auth, record_call, record_conversations, record_users, History, CHANNEL_TYPES,
 };
+use datalib_etl_slack_render::ids;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
-use crate::support::{checked_at, fetch_into, msg, serve, stored_ts};
+use crate::support::{checked_at, fetch_into, msg, serve, stored_ts, Organized};
 use datalib_sql::{test_sql, Sql};
 
 const A: &str = "1735689600.000100";
@@ -64,43 +62,9 @@ fn record_run(api: &Path, history: History<'_>, messages: Value, replies: Value)
     .unwrap();
 }
 
-async fn sync(out: &Path, api: &Path, playback: &Path) -> String {
+async fn sync(out: &Path, api: &Path, playback: &Path) {
     serve(api, playback);
     fetch_into(playback, out, |o| o).await.unwrap();
-    let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let head = dr::head_commit(db.pool()).await.unwrap().expect("a commit");
-    db.close().await;
-    head
-}
-
-/// The threads the render was narrowed to, and the markdown of the
-/// "status report" thread if it rendered.
-fn render(raw: &Path, range: RawRange<'_>) -> (Option<HashSet<String>>, Option<String>) {
-    let store = datalib_etl_slack_render::render::open(raw, range)
-        .unwrap()
-        .expect("a committed store");
-    let mut thread = None;
-    datalib_etl_slack_render::render::render::render_store(
-        &store,
-        "src",
-        datalib_etl_render::pages::PageSize {
-            render_units: 1,
-            bytes: 1,
-        },
-        &datalib_etl::progress::Progress::noop(),
-        &mut |doc| {
-            let md: String = doc.markdown();
-            if md.contains("name: \"status report") {
-                thread = Some(md);
-            }
-            Ok(())
-        },
-        &mut |_| Ok(()),
-    )
-    .unwrap();
-    let narrowed = store.scan.render.clone();
-    store.close();
-    (narrowed, thread)
 }
 
 fn replies_line(md: &str) -> Option<&str> {
@@ -109,8 +73,8 @@ fn replies_line(md: &str) -> Option<&str> {
 
 /// A first sync whose thread read failed holds the root and none of its
 /// replies: the root says both are still to come. The next sync reads
-/// the thread, and the incremental render names the thread, whose root
-/// now says only how many replies it has.
+/// the thread, and its root, which is not built again, now says only how
+/// many replies it has.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_root_says_its_replies_are_not_mirrored_until_they_are() {
     let d = tempdir().unwrap();
@@ -123,10 +87,11 @@ async fn a_root_says_its_replies_are_not_mirrored_until_they_are() {
         json!([msg(B, "second"), root()]),
         json!({"ok": false, "error": "fatal_error"}),
     );
-    let first = sync(&out, &api1, &d.path().join("playback1")).await;
-
-    let (_, cold) = render(&out, RawRange::cold());
-    let cold = cold.expect("the thread rendered");
+    sync(&out, &api1, &d.path().join("playback1")).await;
+    let slack = Organized::of(&out, "slack");
+    slack.bring_up_to_date().await;
+    let thread = ids::thread("slack", "T1", "C1", A).uuid;
+    let cold = slack.page(&thread);
     assert_eq!(
         replies_line(&cold),
         Some("<span class=\"msg-replies\">2 replies · 2 not mirrored yet</span>"),
@@ -147,20 +112,14 @@ async fn a_root_says_its_replies_are_not_mirrored_until_they_are() {
             {"ts": REPLY_2, "user": "U1", "text": "warp five", "thread_ts": A},
         ]}),
     );
-    let second = sync(&out, &api2, &d.path().join("playback2")).await;
-
-    let nothing_stale = HashSet::new();
-    let (narrowed, incremental) = render(
-        &out,
-        RawRange {
-            cursor: Some(&first),
-            pin: Some(&second),
-            stale: Some(&nothing_stale),
-        },
+    sync(&out, &api2, &d.path().join("playback2")).await;
+    let built = slack.bring_up_to_date().await.built;
+    let replies_and_thread = [("message", 2), ("thread", 1)];
+    assert!(
+        replies_and_thread.iter().all(|b| built.contains(b)),
+        "{built:?}"
     );
-    let named = narrowed.expect("a narrowed render");
-    assert!(named.contains(&format!("T1#C1#{A}")), "{named:?}");
-    let incremental = incremental.expect("the thread rendered again");
+    let incremental = slack.page(&thread);
     assert_eq!(
         replies_line(&incremental),
         Some("<span class=\"msg-replies\">2 replies</span>"),

@@ -8,6 +8,7 @@ rust_library(
         "src/kinds.rs",
         "src/datalib_nodes_builder.rs",
         "src/edges.rs",
+        "src/organize_tables.rs",
         "src/data_nodes.rs",
         "src/node_filings.rs",
         "src/node_renders.rs",
@@ -18,13 +19,11 @@ rust_library(
         "src/providers.rs",
         "src/source_cursors.rs",
         "src/render_cursor.rs",
-        "src/render_inputs.rs",
         "src/diff_status.rs",
         "src/contact_records.rs",
         "src/source_photos.rs",
         "src/row_images.rs",
         "src/problem_nodes.rs",
-        "src/kept_documents.rs",
     ],
     crate_name = "datalib_schema",
     edition = "2021",
@@ -34,6 +33,7 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/h3:datalib_h3",
+        "//datalib/backend/handle:datalib_handle",
         # `PortableTable` emits `impl ::datalib_table::BulkUpsertable`.
         "//datalib/backend/problems:datalib_problems",
         # `search(...)` on a table emits `impl ::datalib_query::table::SearchTable`.

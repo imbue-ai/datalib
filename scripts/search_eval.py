@@ -784,9 +784,8 @@ def landing(
 # The list a search opens on asks for this many rows (`PAGE` in
 # ui/src/cards/SearchList.ce.vue).
 APP_PAGE = 50
-# ui/src/grid/query.ts's `WORD` and `FILTER`, ui/src/cards/search.ts's `SOURCE`.
+# ui/src/grid/query.ts's `WORD`, ui/src/cards/search.ts's `SOURCE`.
 QUERY_WORD = re.compile(r'-?[A-Za-z_][\w.]*:"(?:[^"\\]|\\.)*"?|"(?:[^"\\]|\\.)*"?|\S+')
-FILTER_WORD = re.compile(r"^-?[A-Za-z_][\w.]*:")
 SOURCE_WORD = re.compile(r"^(source|source_id):")
 
 
@@ -1111,7 +1110,7 @@ def provenance(args: argparse.Namespace, tz: str | None) -> dict[str, Any]:
 
     def git(*a: str) -> str:
         return subprocess.run(
-            ["git", *a], cwd=REPO, capture_output=True, text=True, check=True
+            ["git", *a], cwd=REPO, stdout=subprocess.PIPE, text=True, check=True
         ).stdout.strip()
 
     return {

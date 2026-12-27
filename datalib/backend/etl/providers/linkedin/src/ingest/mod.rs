@@ -4,8 +4,6 @@
 pub mod messages;
 pub mod schema_raw;
 
-use datalib_etl::store_handle::RawStoreHandle;
-use datalib_etl_macros::RawStoreHandle;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -16,7 +14,6 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::export_files::ExportFiles;
 use serde::Serialize;
 use serde_json::{Map, Value};
-use sqlx::sqlite::SqlitePool;
 use std::collections::HashSet;
 use tracing::warn;
 use uuid::Uuid;
@@ -30,60 +27,9 @@ pub use datalib_etl::doltlite_raw::db_path_for;
 /// under SQLite's 32k-param ceiling.
 const INSERT_CHUNK: usize = 400;
 
-#[derive(Clone, Debug, RawStoreHandle)]
-pub struct RawDb {
-    pool: SqlitePool,
-    /// The commit a reader is pinned at; `None` for the writer.
-    pin: Option<datalib_etl::pin::Pin>,
-}
-
-impl RawDb {
-    /// Open this store to *read* it, for the render step.
-    ///
-    /// The download step owns this store; render only reads it. An ordinary
-    /// [`Self::open`] would discard the downloader's in-flight rows,
-    /// reconcile the schema and commit on the way in — three writes to a
-    /// file this caller does not own. See
-    /// `datalib_etl::doltlite_raw::open_reader`.
-    ///
-    /// Pinned at `commit`, else HEAD; `None` when nothing is committed.
-    pub async fn open_reader(db_path: &Path, commit: Option<&str>) -> Result<Option<Self>> {
-        let Some(reader) = datalib_etl::doltlite_raw::open_reader(db_path, commit).await? else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            pool: reader.pool().clone(),
-            pin: Some(reader.pin().clone()),
-        }))
-    }
-
-    /// Open the raw store. CSV tables are created lazily during
-    /// [`fetch`] (their names aren't known until we walk the export), so
-    /// we open with just the shared bookkeeping DDL.
-    pub async fn open(db_path: &Path) -> Result<Self> {
-        let pool = dr::open_migrating(db_path, &[], schema_raw::LADDER).await?;
-        Ok(Self { pool, pin: None })
-    }
-
-    pub fn pool(&self) -> &SqlitePool {
-        &self.pool
-    }
-
-    /// The commit this reader reads at. `None` on the writer's handle.
-    pub fn pin(&self) -> Option<&datalib_etl::pin::Pin> {
-        self.pin.as_ref()
-    }
-
-    /// Release every store this handle opened, and wait for the
-    /// connections to go away. Dropping only schedules that.
-    pub async fn close(self) {
-        self.close_all().await;
-    }
-
-    pub async fn load_payloads(&self, table: &str) -> Result<Vec<Value>> {
-        dr::load_payloads(&self.pool, table).await
-    }
-}
+// The tables' names are not known until the export is walked, so `fetch`
+// creates them.
+datalib_etl::raw_db!(pub RawDb: EntityStore, &[] as &[&str], schema_raw::LADDER);
 
 #[derive(Debug, Clone)]
 pub struct FetchOptions {
@@ -332,7 +278,7 @@ async fn write_table(
 /// PK for a row of a table that is not message-shaped
 /// ([`messages::message_ids`]):
 ///   * the joined natural-key columns when hinted and present (a
-///     connection's is its profile URL alone — [`schema_raw::connection_key`]);
+///     connection's is its profile URL alone);
 ///   * otherwise a uuidv5 over `table` + the row's canonical JSON.
 fn row_id(table: &str, payload: &Value, id_cols: Option<&[&str]>) -> String {
     if let Some(cols) = id_cols {
@@ -504,7 +450,6 @@ mod tests {
         );
         // `connections` is keyed by the URL itself.
         let conn_id = row_id("connections", &v, Some(&["URL"]));
-        assert_eq!(conn_id, schema_raw::connection_key("https://x/in/abc"));
         assert_eq!(conn_id, "https://x/in/abc");
         // Empty hinted column → hash fallback (stable, 36-char uuid).
         let empty: Value = serde_json::json!({"URL": ""});

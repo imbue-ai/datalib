@@ -6,10 +6,10 @@ use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable)]
-#[portable_table(table = "time_series_chunks", primary_key = "ts_key, first_t")]
+#[portable_table(table = "time_series_chunks", primary_key = "time_series_id, first_t")]
 pub struct TimeSeriesChunkRow {
-    #[col(sql = "INTEGER")]
-    pub ts_key: i64,
+    #[col(sql = "TEXT")]
+    pub time_series_id: String,
     #[col(sql = "INTEGER")]
     pub first_t: i64,
     #[col(sql = "INTEGER")]

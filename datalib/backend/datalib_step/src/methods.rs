@@ -111,6 +111,7 @@ pub fn refuse_retired_params(source_type: SourceType, params: &serde_json::Value
 const INERT_PARAM_PATHS: &[&str] = &[
     "backup.period",
     "common.always_clear_before_ingest",
+    "common.event_tape",
     "export.fetch_photos",
     "gmail.request_concurrency",
     "period",

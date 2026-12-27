@@ -89,8 +89,8 @@ pub fn synthesize(raw: &[u8], msg: &Message<'_>, facts: &TransportFacts) -> Valu
 /// The `X-Gmail-Labels:` header a Takeout writes into each message, kept
 /// out of the stored `.eml` so a relabel in Gmail leaves its bytes alone.
 /// `at` is the byte offset it was cut from and `header` its lines exactly,
-/// folds and line endings included, so [`with_labels_header`] gives back
-/// the message as exported.
+/// folds and line endings included: put back there, it is the message as
+/// exported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelsHeader {
     pub at: usize,
@@ -130,15 +130,6 @@ pub fn without_labels_header(raw: &[u8]) -> (std::borrow::Cow<'_, [u8]>, Option<
         at = end;
     }
     (std::borrow::Cow::Borrowed(raw), None)
-}
-
-/// The message as exported: `stripped` with `header` put back where it was.
-pub fn with_labels_header(stripped: &[u8], header: &LabelsHeader) -> Vec<u8> {
-    let mut out = Vec::with_capacity(stripped.len() + header.header.len());
-    out.extend_from_slice(&stripped[..header.at]);
-    out.extend_from_slice(header.header.as_bytes());
-    out.extend_from_slice(&stripped[header.at..]);
-    out
 }
 
 /// One past the `\n` ending the line that starts at `at`.
@@ -724,7 +715,9 @@ Message-ID: <labels@enterprise.ufp>\r\n\r\nX-Gmail-Labels: in the body\r\n"
                     .into(),
             }
         );
-        assert_eq!(with_labels_header(&stored, &header), raw);
+        let mut exported = stored.to_vec();
+        exported.splice(header.at..header.at, header.header.bytes());
+        assert_eq!(exported, raw);
     }
 
     /// Only a header is taken: a message without one, its line in the

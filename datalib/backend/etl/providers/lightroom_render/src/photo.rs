@@ -1,152 +1,253 @@
 //! One catalog image as a photo: the `PhotoDoc` `photo-common` makes its
-//! document from, and when it was taken. Pure; the processor reads the
-//! rows and emits what this returns.
+//! node from, and when it was taken.
 
-use datalib_etl_photo_common::{PhotoDoc, PhotoSource};
-use datalib_id::{IdNamespace, Identity};
+use std::collections::BTreeSet;
+
+use datalib_etl_organize::{Known, Row, Table};
+use datalib_etl_photo_common::rows::{id, is_set, number, said};
+use datalib_etl_photo_common::{geo, time, PhotoDoc, PhotoSource};
 use datalib_photo_schema::{
-    shown::face_as_shown, Exposure, MediaKind, NormalizedPhoto, OffsetFrom, Original, Person,
-    Pictures, Shown,
+    shown::face_as_shown, Crop, Exposure, MediaKind, NormalizedPhoto, OffsetFrom, Original, Person,
+    Pictures, Place, Rect, Shown,
 };
-use datalib_schema::providers::Provider;
 use datalib_time::{parse_strict, NamedZone};
 use jiff::civil::DateTime;
 use jiff::tz::{AmbiguousOffset, Offset};
 
-use crate::read::ImageRow;
-use crate::xmp::{self, XmpFields};
+use crate::kinds;
+use crate::organize::{CAMERAS, CITIES, COUNTRIES, CREATORS, KEYWORDS, LENSES, LOCATIONS, STATES};
+use crate::trees::{Listed, Tree, KEYWORD_TREE};
+use crate::xmp::XmpFields;
 
-pub use datalib_etl_photo_common::Built;
-
-/// Bump when what this crate writes for a document changes, so that the
-/// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 21;
-
-pub const ENTITY_KIND: &str = "image";
-
-pub const SOURCE: PhotoSource = PhotoSource {
-    provider: Provider::Lightroom,
-    label: "Lightroom",
-    entity_kind: ENTITY_KIND,
-    render_version: RENDER_VERSION,
-    no_time_zone: " and the source names none (`capture_time_zone`)",
-};
-
-pub struct Context<'a> {
-    pub source_id: &'a str,
-    pub catalog: Option<&'a str>,
-    pub zone: Option<&'a NamedZone>,
+/// The rows that are one photo's alone, where its file is, and what it is
+/// filed under.
+pub struct Facts {
+    pub image: Row,
+    pub file: Row,
+    pub folder: Option<Folder>,
+    pub iptc: Option<Row>,
+    pub exif: Option<Row>,
+    pub place: Option<Row>,
+    pub video: Option<Row>,
+    pub develop: Option<Row>,
+    pub xmp: XmpFields,
+    /// Each face, and whom it is or might be.
+    pub faces: Vec<(Row, Vec<Row>)>,
+    pub filed: Vec<(&'static Tree, BTreeSet<i64>)>,
+    /// Where the catalog is.
+    pub catalog: Option<String>,
 }
 
-pub fn uuid(source_id: &str, id_global: &str) -> String {
-    Identity::mint(
-        IdNamespace::Lightroom,
-        source_id,
-        None,
-        ENTITY_KIND,
-        id_global.to_string(),
-        None,
-    )
-    .uuid
+pub struct Folder {
+    pub path: String,
+    pub root: Option<Root>,
 }
 
-pub fn build(image: &ImageRow, ctx: &Context<'_>) -> Built {
-    datalib_etl_photo_common::build(&SOURCE, doc(image, ctx))
+pub struct Root {
+    /// The node of the photo's folder in it.
+    pub folder: String,
+    pub absolute: String,
+    pub relative: Option<String>,
 }
 
-pub fn doc(image: &ImageRow, ctx: &Context<'_>) -> PhotoDoc {
-    let uuid = uuid(ctx.source_id, &image.id_global);
-    let xmp = image
-        .xmp
-        .as_deref()
-        .and_then(xmp::decompress)
-        .map(|p| xmp::fields(&p))
-        .unwrap_or_default();
-    let capture = image
-        .capture_time
-        .as_deref()
-        .and_then(|t| capture_time(t, &xmp, ctx.zone));
-    let geo = image
-        .gps
-        .and_then(|(lat, lng)| datalib_etl_photo_common::geo::geo(lat, lng));
-    let file_name = match &image.extension {
-        Some(ext) => format!("{}.{ext}", image.base_name),
-        None => image.base_name.clone(),
+pub fn doc(
+    source: &PhotoSource,
+    zone: Option<&NamedZone>,
+    facts: &Facts,
+    known: &Known,
+) -> PhotoDoc {
+    let Facts {
+        image, file, xmp, ..
+    } = facts;
+    let exif = |column| number(facts.exif.as_ref()?, column);
+    let iptc = |column| said(facts.iptc.as_ref()?, column);
+    // A value the row names, which Lightroom keeps once.
+    let kept = |row: &Option<Row>, column, values: &'static Table| {
+        let id = id(row.as_ref()?, column)?;
+        said(known.get(values, &id.to_string())?, "value")
     };
-    let in_folder =
-        |root: &str| format!("{root}{}{file_name}", image.folder.as_deref().unwrap_or(""));
+
+    let capture = said(image, "captureTime").and_then(|t| capture_time(&t, xmp, zone));
+    let geo = exif("hasGPS").filter(|n| *n == 1.0).and_then(|_| {
+        let (latitude, longitude) = (exif("gpsLatitude")?, exif("gpsLongitude")?);
+        geo::geo(latitude, longitude)
+    });
+    let size = Option::zip(number(image, "fileWidth"), number(image, "fileHeight"));
+    let shown = shown(image, facts.develop.as_ref());
+
+    let base = file.get("baseName").unwrap_or_default();
+    let file_name = match said(file, "extension") {
+        Some(extension) => format!("{base}.{extension}"),
+        None => base.to_string(),
+    };
+    let folder = facts.folder.as_ref();
+    let root = folder.and_then(|f| f.root.as_ref());
+    let path = folder.map(|f| f.path.as_str()).unwrap_or_default();
+    let in_folder = |root: &String| format!("{root}{path}{file_name}");
+
+    let mut filed = Filed::default();
+    for (face, named) in &facts.faces {
+        let confirmed =
+            |row: &&Row| number(row, "userPick") == Some(1.0) && !is_set(row, "userReject");
+        for tag in named
+            .iter()
+            .filter(confirmed)
+            .filter_map(|row| id(row, "tag"))
+        {
+            if let Some(person) = KEYWORD_TREE
+                .path(known, tag)
+                .and_then(|mut path| path.pop())
+            {
+                filed.people.push((person, corners(face)));
+            }
+        }
+    }
+    for (tree, entries) in &facts.filed {
+        for path in entries.iter().filter_map(|id| tree.path(known, *id)) {
+            filed.under(source, tree, path);
+        }
+    }
+    let Filed {
+        people,
+        mut keywords,
+        mut albums,
+        mut places,
+    } = filed;
+    keywords.sort();
+    keywords.dedup();
+    albums.sort();
+    albums.dedup();
+    let person = |p: &Listed| source.uuid(KEYWORDS.name, p.id.to_string());
+    places.extend(people.iter().map(|(p, _)| person(p)));
+    // Someone with two faces in it is filed once.
+    places.sort();
+    places.dedup();
+
     let photo = NormalizedPhoto {
-        uuid,
-        source_id: ctx.source_id.to_string(),
-        kind: if image.file_format.as_deref() == Some("VIDEO") {
-            MediaKind::Video
-        } else {
-            MediaKind::Photo
+        uuid: source.uuid(source.photo, image.key()),
+        source_id: source.source_id.clone(),
+        kind: match image.get("fileFormat") {
+            Some("VIDEO") => MediaKind::Video,
+            _ => MediaKind::Photo,
         },
         title: xmp.title.clone(),
         headline: xmp.headline.clone(),
-        caption: image.caption.clone(),
-        copyright: image.copyright.clone(),
-        creator: image.creator.clone(),
+        caption: iptc("caption"),
+        copyright: iptc("copyright"),
+        creator: kept(&facts.place, "creatorRef", &CREATORS),
         captured_at: capture.as_ref().map(|c| c.at.clone()),
         offset_from: capture.as_ref().map(|c| c.from),
-        edited_at_utc: image
-            .touch_time
-            .and_then(datalib_etl_photo_common::time::apple_seconds_utc),
-        camera: image.camera.clone(),
-        lens: image.lens.clone(),
+        edited_at_utc: number(image, "touchTime").and_then(time::apple_seconds_utc),
+        camera: kept(&facts.exif, "cameraModelRef", &CAMERAS),
+        lens: kept(&facts.exif, "lensRef", &LENSES),
         exposure: Exposure {
-            iso: image.iso,
-            shutter_seconds: image.shutter_apex.map(|a| round(2f64.powf(-a), 6)),
-            aperture: image.aperture_apex.map(|a| round(2f64.powf(a / 2.0), 1)),
-            focal_length_mm: image.focal_length,
+            iso: exif("isoSpeedRating"),
+            // Lightroom keeps these two as APEX values.
+            shutter_seconds: exif("shutterSpeed").map(|a| round(2f64.powf(-a), 6)),
+            aperture: exif("aperture").map(|a| round(2f64.powf(a / 2.0), 1)),
+            focal_length_mm: exif("focalLength"),
         },
-        rating: image.rating.filter(|r| *r > 0.0).map(|r| r as u8),
-        pick: image.pick.map(|p| p as i8),
+        rating: number(image, "rating")
+            .filter(|r| *r > 0.0)
+            .map(|r| r as u8),
+        pick: number(image, "pick").map(|p| p as i8),
         favorite: false,
-        color_label: image.color_label.clone(),
-        keywords: image.keywords.clone(),
-        people: people_as_shown(image),
+        color_label: said(image, "colorLabels"),
+        keywords,
+        people: as_shown(people, shown.as_ref(), size),
         albums: Vec::new(),
-        place: image.place.clone(),
+        place: Place {
+            location: kept(&facts.place, "locationRef", &LOCATIONS),
+            city: kept(&facts.place, "cityRef", &CITIES),
+            state: kept(&facts.place, "stateRef", &STATES),
+            country: kept(&facts.place, "countryRef", &COUNTRIES),
+        },
         geo,
         h3: geo
-            .map(|g| datalib_etl_photo_common::geo::h3_cells(g.latitude, g.longitude))
+            .map(|g| geo::h3_cells(g.latitude, g.longitude))
             .unwrap_or_default(),
-        width: image.width.map(|w| w as u32),
-        height: image.height.map(|h| h as u32),
-        duration_seconds: image.duration.as_deref().and_then(|d| d.parse().ok()),
-        file_name: match &image.copy_name {
+        width: number(image, "fileWidth").map(|w| w as u32),
+        height: number(image, "fileHeight").map(|h| h as u32),
+        duration_seconds: facts.video.as_ref().and_then(|v| number(v, "duration")),
+        file_name: match said(image, "copyName") {
             Some(copy) => format!("{file_name} ({copy})"),
             None => file_name.clone(),
         },
-        folder: image.folder.clone(),
+        folder: Some(path.to_string()).filter(|path| !path.is_empty()),
         original: Original {
-            absolute: image.root_absolute.as_deref().map(in_folder),
-            relative_to_catalog: image.root_relative.as_deref().map(in_folder),
-            shown: shown(image),
+            absolute: root.map(|r| in_folder(&r.absolute)),
+            relative_to_catalog: root.and_then(|r| r.relative.as_ref()).map(in_folder),
+            shown,
         },
         pictures: Pictures::Lightroom {
-            catalog: ctx.catalog.map(str::to_string),
-            image_id_local: image.id_local,
-            file_uuid: image.file_uuid.clone(),
+            catalog: facts.catalog.clone(),
+            image_id_local: id(image, "id_local").unwrap_or_default(),
+            file_uuid: file.get("id_global").unwrap_or_default().to_string(),
         },
     };
     PhotoDoc {
         photo,
-        albums: image.albums.clone(),
-        upstream_id: image.id_global.clone(),
+        albums,
+        upstream_id: image.key().to_string(),
+        within: root.map_or_else(|| source.library_uuid(), |r| r.folder.clone()),
+        filed: places,
     }
+}
+
+/// What a photo is filed under, as its page and its node say it.
+#[derive(Default)]
+struct Filed {
+    people: Vec<(Listed, Option<Rect>)>,
+    keywords: Vec<Vec<String>>,
+    albums: Vec<Vec<String>>,
+    /// Each keyword and collection, by uuid.
+    places: Vec<String>,
+}
+
+impl Filed {
+    /// The last of `path`, an entry of `tree`: a person once, though they
+    /// have a face in it too, and never a smart collection, which holds
+    /// nothing.
+    fn under(&mut self, source: &PhotoSource, tree: &Tree, mut path: Vec<Listed>) {
+        let Some(it) = path.pop() else { return };
+        if it.kind == kinds::LIGHTROOM_PERSON {
+            if !self.people.iter().any(|(p, _)| p.id == it.id) {
+                self.people.push((it, None));
+            }
+            return;
+        }
+        if it.kind == kinds::LIGHTROOM_SMART_COLLECTION {
+            return;
+        }
+        self.places
+            .push(source.uuid(tree.table.name, it.id.to_string()));
+        let is_keyword = it.kind == kinds::LIGHTROOM_KEYWORD;
+        let names = path.into_iter().chain([it]).map(|at| at.name).collect();
+        match is_keyword {
+            true => self.keywords.push(names),
+            false => self.albums.push(names),
+        }
+    }
+}
+
+fn corners(face: &Row) -> Option<Rect> {
+    Some(Rect {
+        left: number(face, "tl_x")?,
+        top: number(face, "tl_y")?,
+        right: number(face, "br_x")?,
+        bottom: number(face, "br_y")?,
+    })
 }
 
 /// How Lightroom shows the original: its turn, as its previews are
 /// turned, where none is upright, and its crop. `None` for a turn this
 /// does not know, so the file's own EXIF turns it.
-fn shown(image: &ImageRow) -> Option<Shown> {
-    let code = image.orientation.as_deref().unwrap_or("AB");
+fn shown(image: &Row, develop: Option<&Row>) -> Option<Shown> {
+    let code = said(image, "orientation");
+    let code = code.as_deref().unwrap_or("AB");
     Some(Shown {
         turn: datalib_lightroom_previews::exif_orientation(code)?,
-        crop: image.crop,
+        crop: develop.and_then(|row| crop_of(row.get("text")?)),
     })
 }
 
@@ -155,39 +256,38 @@ fn shown(image: &ImageRow) -> Option<Shown> {
 /// crop, so a cropped photo's faces move with the crop; a face the crop
 /// drops is kept as the person alone. An angled crop needs the stored
 /// size, and a face is left unplaced without one.
-fn people_as_shown(image: &ImageRow) -> Vec<Person> {
-    let Some(shown) = shown(image).filter(|s| s.crop.is_some()) else {
-        return image.people.clone();
+fn as_shown(
+    people: Vec<(Listed, Option<Rect>)>,
+    shown: Option<&Shown>,
+    size: Option<(f64, f64)>,
+) -> Vec<Person> {
+    let cropped = shown.and_then(|shown| Some((shown, shown.crop?)));
+    let placed = |face: Rect| {
+        let Some((shown, crop)) = cropped else {
+            return Some(face);
+        };
+        let any = (crop.angle_degrees == 0.0).then_some((1.0, 1.0));
+        face_as_shown(size.or(any)?, shown, face).ok().flatten()
     };
-    let angled = shown.crop.is_some_and(|c| c.angle_degrees != 0.0);
-    let stored = match (image.width, image.height) {
-        (Some(w), Some(h)) => Some((w, h)),
-        _ if !angled => Some((1.0, 1.0)),
-        _ => None,
-    };
-    image
-        .people
-        .iter()
-        .map(|person| Person {
-            name: person.name.clone(),
-            handle: person.handle.clone(),
-            face: person
-                .face
-                .and_then(|face| face_as_shown(stored?, &shown, face).ok().flatten()),
-        })
-        .collect()
+    let people = people.into_iter();
+    let people = people.map(|(person, face)| Person {
+        name: person.name,
+        handle: person.handle,
+        face: face.and_then(placed),
+    });
+    people.collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Capture {
-    pub at: String,
-    pub from: OffsetFrom,
+struct Capture {
+    at: String,
+    from: OffsetFrom,
 }
 
 /// When a photo was taken, with an offset: Lightroom's wall clock, which
 /// the person may have edited, and the offset `captureTime` carries, else
 /// the one the photo's XMP recorded, else the configured zone's, else UTC.
-pub fn capture_time(capture: &str, xmp: &XmpFields, zone: Option<&NamedZone>) -> Option<Capture> {
+fn capture_time(capture: &str, xmp: &XmpFields, zone: Option<&NamedZone>) -> Option<Capture> {
     if parse_strict(capture).is_ok() {
         return Some(Capture {
             at: capture.to_string(),
@@ -258,10 +358,41 @@ fn round(v: f64, places: i32) -> f64 {
     (v * scale).round() / scale
 }
 
+/// The crop in a photo's develop settings, the Lua table Lightroom keeps
+/// them in (`s = { … CropLeft = 0.19, … }`, one setting a line); `None`
+/// when it keeps every pixel unturned. Lightroom leaves out an edge at
+/// its default (`CropTop` at 0, `CropRight` at 1), so a missing one is
+/// that.
+fn crop_of(settings: &str) -> Option<Crop> {
+    let value = |name: &str, default: f64| -> f64 {
+        settings
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.trim().split_once(" = ")?;
+                (key == name).then(|| value.trim_end_matches(',').parse().ok())?
+            })
+            .unwrap_or(default)
+    };
+    let crop = Crop {
+        left: value("CropLeft", 0.0),
+        top: value("CropTop", 0.0),
+        right: value("CropRight", 1.0),
+        bottom: value("CropBottom", 1.0),
+        angle_degrees: value("CropAngle", 0.0),
+    };
+    let whole = Crop {
+        left: 0.0,
+        top: 0.0,
+        right: 1.0,
+        bottom: 1.0,
+        angle_degrees: 0.0,
+    };
+    (crop != whole).then_some(crop)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_schema::search_terms::SearchTermKind;
 
     fn xmp(original: Option<&str>, create: Option<&str>) -> XmpFields {
         XmpFields {
@@ -372,106 +503,72 @@ mod tests {
     /// person alone; and an angled crop with no stored size places none.
     #[test]
     fn faces_are_placed_on_the_cropped_picture() {
-        let person = |left, right| Person {
-            name: "Deanna Troi".into(),
-            handle: None,
-            face: Some(datalib_photo_schema::Rect {
+        let troi = |left, right| {
+            let person = Listed {
+                id: 209,
+                kind: kinds::LIGHTROOM_PERSON,
+                name: "Deanna Troi".into(),
+                handle: None,
+            };
+            let face = Rect {
                 left,
                 top: 0.2,
                 right,
                 bottom: 0.4,
-            }),
+            };
+            (person, Some(face))
         };
-        let crop = |angle_degrees| {
-            Some(datalib_photo_schema::Crop {
+        let shown = |angle_degrees| Shown {
+            turn: datalib_lightroom_previews::exif_orientation("AB").unwrap(),
+            crop: Some(Crop {
                 left: 0.5,
                 top: 0.0,
                 right: 1.0,
                 bottom: 1.0,
                 angle_degrees,
-            })
+            }),
         };
-        let image = ImageRow {
-            people: vec![person(0.6, 0.8), person(0.1, 0.3)],
-            crop: crop(0.0),
-            ..ImageRow::default()
-        };
-        let placed = people_as_shown(&image);
+        let placed = as_shown(
+            vec![troi(0.6, 0.8), troi(0.1, 0.3)],
+            Some(&shown(0.0)),
+            None,
+        );
         let face = placed[0].face.expect("a face the crop keeps");
         assert!((face.left - 0.2).abs() < 1e-9 && (face.right - 0.6).abs() < 1e-9);
         assert_eq!(placed[1].face, None, "a face the crop drops");
         assert_eq!(placed[1].name, "Deanna Troi");
-
-        let angled = ImageRow {
-            crop: crop(2.0),
-            ..image
-        };
-        assert_eq!(people_as_shown(&angled)[0].face, None, "no stored size");
+        let angled = as_shown(vec![troi(0.6, 0.8)], Some(&shown(2.0)), None);
+        assert_eq!(angled[0].face, None, "no stored size");
     }
 
-    /// An image's keywords, people, rating and collections reach the
-    /// terms `photo-common` makes: `keyword:`,
-    /// `rating:` and `collection:` each read a kind of their own, and
-    /// `label:` still finds all but the rating.
+    /// A real catalog's settings leave out an edge at its default: this
+    /// crop's top is 0 and its bottom 1. Settings with no crop, or the
+    /// whole picture, keep every pixel.
     #[test]
-    fn a_photo_answers_to_its_keywords_people_rating_and_collections() {
-        let image = ImageRow {
-            id_global: "G1".into(),
-            base_name: "away-team.jpg".into(),
-            rating: Some(4.0),
-            keywords: vec![vec!["Places".into(), "Risa".into()]],
-            people: vec![datalib_photo_schema::Person {
-                name: "Deanna Troi".into(),
-                handle: None,
-                face: None,
-            }],
-            albums: vec![
-                vec!["Shore leave".into(), "Risa".into()],
-                vec!["Quick Collection".into()],
-            ],
-            ..ImageRow::default()
-        };
-        let ctx = Context {
-            source_id: "lr",
-            catalog: None,
-            zone: None,
-        };
-        let built = build(&image, &ctx);
+    fn a_crop_is_read_with_its_missing_edges_at_their_defaults() {
+        let settings = "s = { AILook = {  },\n\tCropLeft = 0.191265,\n\tCropRight = 0.804775,\n\tExposure2012 = 0.35,\n}\n";
         assert_eq!(
-            built.photo.albums,
-            ["Shore leave › Risa", "Quick Collection"]
-        );
-        let terms = datalib_etl_photo_common::terms(&doc(&image, &ctx));
-        let of = |kind: SearchTermKind| -> Vec<&str> {
-            let mut v: Vec<&str> = terms
-                .iter()
-                .filter(|t| t.kind == kind)
-                .map(|t| t.value.as_str())
-                .collect();
-            v.sort();
-            v.dedup();
-            v
-        };
-        assert_eq!(of(SearchTermKind::Keyword), ["Places", "Risa"]);
-        assert_eq!(of(SearchTermKind::Rating), ["4"]);
-        assert_eq!(
-            of(SearchTermKind::Collection),
-            [
-                "Quick Collection",
-                "Risa",
-                "Shore leave",
-                "Shore leave › Risa"
-            ]
+            crop_of(settings),
+            Some(Crop {
+                left: 0.191265,
+                top: 0.0,
+                right: 0.804775,
+                bottom: 1.0,
+                angle_degrees: 0.0,
+            })
         );
         assert_eq!(
-            of(SearchTermKind::Label),
-            [
-                "Deanna Troi",
-                "Places",
-                "Quick Collection",
-                "Risa",
-                "Shore leave › Risa"
-            ]
+            crop_of("s = { AILook = {  },\n\tExposure2012 = 0.35,\n}\n"),
+            None
+        );
+        assert_eq!(
+            crop_of("s = {\n\tCropAngle = 0,\n\tCropBottom = 1,\n\tCropLeft = 0,\n}\n"),
+            None
+        );
+        assert_eq!(
+            crop_of("s = {\n\tCropAngle = -2.5,\n}\n").map(|c| c.angle_degrees),
+            Some(-2.5),
+            "a straightened picture with no crop is a crop"
         );
     }
 
@@ -529,41 +626,6 @@ mod tests {
         assert_eq!(
             capture_time("not a time", &XmpFields::default(), None),
             None
-        );
-    }
-
-    /// A photo read as UTC answers to `time_zone:unknown` and carries a
-    /// warning saying so; one whose offset came from anywhere else does
-    /// neither.
-    #[test]
-    fn a_photo_read_as_utc_answers_to_an_unknown_time_zone() {
-        let zone_terms = |captured: &str| {
-            let image = ImageRow {
-                id_global: "G1".into(),
-                capture_time: Some(captured.into()),
-                ..ImageRow::default()
-            };
-            let ctx = Context {
-                source_id: "lr",
-                catalog: None,
-                zone: None,
-            };
-            let warned = !build(&image, &ctx).problems.is_empty();
-            let terms = datalib_etl_photo_common::terms(&doc(&image, &ctx))
-                .into_iter()
-                .filter(|t| t.kind == SearchTermKind::TimeZone)
-                .map(|t| t.value)
-                .collect::<Vec<_>>();
-            assert_eq!(warned, !terms.is_empty(), "{captured}");
-            terms
-        };
-        assert_eq!(
-            zone_terms("2364-03-14T06:00:00"),
-            [datalib_etl_photo_common::problems::UNKNOWN_TIME_ZONE]
-        );
-        assert_eq!(
-            zone_terms("2364-03-14T06:00:00-07:00"),
-            Vec::<String>::new()
         );
     }
 }

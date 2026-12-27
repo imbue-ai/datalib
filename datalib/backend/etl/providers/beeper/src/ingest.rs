@@ -10,10 +10,11 @@ use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{CasEdgeRow, CasInsert};
 use datalib_etl::doltlite_raw::Migration;
 use datalib_etl::progress::Progress;
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::fswalk;
 use datalib_etl_macros::CasEdgeRow;
-use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
+use datalib_etl_sqlite_mirror::{create_indexes, mirror, MirrorOptions, MirrorStats};
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
@@ -88,7 +89,41 @@ pub const LADDER: &[Migration] = &[
         name: "beeper_media_files becomes an edge table keyed by path",
         apply: |conn| Box::pin(media_files_become_edges(conn)),
     },
+    Migration {
+        version: 3,
+        name: "the indexes render reads index.db's tables by are made",
+        apply: |conn| Box::pin(create_indexes(conn, INDEXES)),
+    },
+    Migration {
+        version: 4,
+        name: "the index render finds the reactions sent as messages by is made",
+        apply: |conn| Box::pin(create_indexes(conn, INDEXES)),
+    },
 ];
+
+/// The indexes render reads the mirrored tables by, beyond their keys: an
+/// event by its own id, the reactions on one, and what is known of a person.
+pub const INDEXES: &[RawIndex] = &[
+    RawIndex::new("message_by_event", "mx_room_messages", "{eventID}"),
+    RawIndex::new("reaction_by_event", "mx_reactions", "{eventID}"),
+    RawIndex::new("participant_by_id", "participants", "{id}"),
+    RawIndex::new(
+        "identifier_by_participant",
+        "participant_identifiers",
+        "{participant_id}",
+    ),
+    EVENTS_BY_REACTED_TO,
+];
+
+/// The reactions some bridges send as messages, by the event each is on,
+/// which only its JSON says. One that does not say is on itself, so that it
+/// is on no message there is.
+pub const EVENTS_BY_REACTED_TO: RawIndex = RawIndex::new(
+    "message_by_reacted_to",
+    "mx_room_messages",
+    "CASE WHEN {type} = 'REACTION' \
+            THEN coalesce({message->$.extra.partialReactionContent.relatedEventID}, {eventID}) END",
+);
 
 /// `beeper_media_files` was `(rel_path, blake3, size_bytes)`; it becomes
 /// the edge shape every blob store's keys are filled from, keyed by the
@@ -211,6 +246,7 @@ fn index_options(index_db: &Path) -> MirrorOptions {
             vec!["roomID".to_string(), "eventID".to_string()],
         )]),
         sidecar_tables: sidecar_tables(),
+        indexes: INDEXES,
         append_only: true,
         ..MirrorOptions::new(index_db)
     }

@@ -32,7 +32,7 @@ can, so nothing new should depend on that copy.
 Everything has an address, a `datalib:` link
 ([`uri/README.md`](datalib/backend/uri/README.md)), and everything sits
 in one tree, the Library, where a person makes folders and keeps links
-([`home/README.md`](datalib/backend/home/README.md)). Give a new thing a
+([`annotations/README.md`](datalib/backend/annotations/README.md)). Give a new thing a
 `datalib:` name and a place in that tree. Don't build a second way (a
 bookmark list, a tag store, another hierarchy).
 
@@ -173,6 +173,24 @@ Columns, and how to add one:
 - **Describe a feature by the tree first**: where the node sits, what is
   under it. Then how search finds it.
 - **"Grid" is the table a search draws**, or the widget.
+
+### Build each node on its own
+
+**A message, an email or an event is built alone. Never load the rest of
+its chat, thread or calendar to build it.** A new message in a chat of
+10,000 should cost what it costs in a chat of ten. Work is still batched:
+a batch is nodes from many documents, not one document's nodes.
+
+- **What a document adds up to** (its first and last date, how many
+  messages, who took part, how it starts) is one query the store answers,
+  `Reader::adds_up`.
+- **What one message needs of another** (the one a reply quotes) is a
+  lookup of that one row.
+
+[`etl/organize`](datalib/backend/etl/organize/README.md) takes only nodes,
+and every source but one is on it, so a source can't do otherwise. The one
+is Perseus, a demo of a source built outside it: it reads files, keeps no raw
+store, and makes the whole work every run. Don't copy it for data that grows.
 
 ## Rendered markdown is never parsed back
 

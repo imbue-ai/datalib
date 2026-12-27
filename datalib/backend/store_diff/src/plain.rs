@@ -40,6 +40,20 @@ pub async fn view(path: &Path) -> Value {
     dump
 }
 
+/// Of two rows about one node, only the columns that differ.
+fn how_they_differ(p: &Value, q: &Value) -> String {
+    match (p.as_object(), q.as_object()) {
+        (Some(a), Some(b)) if a.contains_key("uuid") && a.get("uuid") == b.get("uuid") => {
+            let of = |row: &serde_json::Map<String, Value>, other: &serde_json::Map<_, _>| {
+                let differ = row.iter().filter(|(k, v)| other.get(*k) != Some(*v));
+                Value::Object(differ.map(|(k, v)| (k.clone(), v.clone())).collect())
+            };
+            format!("{}: {} → {}", a["uuid"], of(a, b), of(b, a))
+        }
+        _ => format!("{p} → {q}"),
+    }
+}
+
 /// Each table of two views that differs: how many rows each has, and the
 /// first row that differs.
 pub fn differences(name: &str, a: &Value, b: &Value) -> Vec<String> {
@@ -60,7 +74,7 @@ pub fn differences(name: &str, a: &Value, b: &Value) -> Vec<String> {
             .iter()
             .zip(&ys)
             .find(|(p, q)| p != q)
-            .map(|(p, q)| format!("{p} → {q}"))
+            .map(|(p, q)| how_they_differ(p, q))
             .unwrap_or_else(|| "one has rows the other has not".to_string());
         let cut: String = first.chars().take(400).collect();
         out.push(format!(

@@ -8,11 +8,8 @@ use std::path::{Path, PathBuf};
 
 use datalib_etl::store_handle::RawStoreHandle as _;
 use datalib_etl_email::ingest::apple_mail::{self, AppleMailAccountConfig, FetchSummary};
-use datalib_etl_email::ingest::db::{db_path_for, RawDb};
-use datalib_etl_email_render::render::parse::open;
+use datalib_etl_email::ingest::db::RawDb;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::pages::PageSize;
 use datalib_sql::{test_sql, Sql};
 
 const GMAIL: &str = "apple_mail_1f0b8a52";
@@ -202,28 +199,17 @@ async fn the_tng_mail_folder_is_copied_and_rendered() {
     // file linked at addresses the server answers, and the inline image
     // drawn where its `cid:` was.
     let db_path = work.path().join("e.doltlite_db");
-    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
-        .expect("open")
-        .expect("a committed store");
-    let (docs, _) = super::jmap_mbox::render_paged(
-        &store,
-        PageSize {
-            render_units: 3,
-            bytes: 1 << 30,
-        },
-    );
-    store.close();
-    assert_eq!(docs.len(), 8, "one page per thread");
-    let page_with = |needle: &str| -> String {
-        docs.iter()
-            .map(|d| d.markdown())
-            .find(|md| md.contains(needle))
-            .unwrap_or_else(|| panic!("no page mentions {needle}"))
+    let pages = super::jmap_mbox::render(&db_path).await.pages;
+    assert_eq!(pages.len(), 8, "one page per thread");
+    let page_with = |needle: &str| -> &String {
+        let mut all = pages.values();
+        let found = all.find(|md| md.contains(needle));
+        found.unwrap_or_else(|| panic!("no page mentions {needle}"))
     };
     let cas = datalib_etl::blob_cas::cas_path_for(&db_path);
 
     let schematic = page_with("Warp core schematic");
-    let linked = super::jmap_mbox::parts_linked(&schematic, &cas).await;
+    let linked = super::jmap_mbox::parts_linked(schematic, &cas).await;
     let bytes_of = |content_type: &str| -> Vec<u8> {
         linked
             .iter()
@@ -243,7 +229,7 @@ async fn the_tng_mail_folder_is_copied_and_rendered() {
     assert!(!schematic.contains("cid:"), "a cid: is left:\n{schematic}");
 
     let report = page_with("Away team report");
-    let pdf = super::jmap_mbox::parts_linked(&report, &cas)
+    let pdf = super::jmap_mbox::parts_linked(report, &cas)
         .await
         .into_iter()
         .find(|p| p.content_type.as_deref() == Some("application/pdf"))

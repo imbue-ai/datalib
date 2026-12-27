@@ -192,6 +192,33 @@ const LADDER: &[datalib_store_meta::Migration] = &[
         name: "a request records how each step it reached ended for it",
         apply: |_| Box::pin(async { Ok(()) }),
     },
+    datalib_store_meta::Migration {
+        version: 10,
+        name: "a step records the files it read beside its inputs",
+        apply: |conn| {
+            Box::pin(async move {
+                let lacking: i64 = sql!(
+                    "dag.supervisor.migrate_v10_steps_lacks_read_files",
+                    "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'steps' \
+                     AND NOT EXISTS (SELECT 1 FROM pragma_table_info('steps') \
+                                     WHERE name = 'read_files')"
+                )
+                .query_scalar()
+                .fetch_one(&mut *conn)
+                .await?;
+                if lacking > 0 {
+                    sql!(
+                        "dag.supervisor.migrate_v10_add_read_files",
+                        "ALTER TABLE steps ADD COLUMN read_files TEXT NOT NULL DEFAULT '{}'"
+                    )
+                    .query()
+                    .execute(&mut *conn)
+                    .await?;
+                }
+                Ok(())
+            })
+        },
+    },
 ];
 
 /// `steps` as rung 6 makes it, the shape rung 9 starts from.

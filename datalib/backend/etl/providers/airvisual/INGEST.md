@@ -24,10 +24,12 @@ costs](/docs/dev/doltlite.md#what-a-write-costs)).
 encoding `render_time_series` uses
 ([`time_series.md`](/docs/dev/time_series.md)) would shrink the store to
 a few MB, but at this size that is not worth what it costs: the encoding
-would become a format kept at rest, which must stay readable for good;
-chunks would have to be cut by month rather than by position, or
-re-reading an older file would rewrite every chunk after it; and the
-shell could no longer query or diff a sample by its value.
+would become a format kept at rest, which must stay readable for good,
+and the shell could no longer query or diff a sample by its value.
+
+**One index, by device and month** (`airvisual_samples_by_month`), beside
+the primary key. The render reads a month again when a sample in it
+changes, and finds it by that index. It adds about a sixth to the store.
 
 ## Why the device's own files, and not IQAir's cloud
 

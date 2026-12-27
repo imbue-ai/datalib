@@ -370,12 +370,6 @@ export const CATALOG: CatalogEntry[] = [
         help: "Choosing an earlier date later brings in the older messages on the next sync.",
       },
       {
-        kind: "date",
-        target: "api.until",
-        label: "Copy until",
-        help: "Last day to copy. Empty keeps up with today; a past day fixes the window.",
-      },
-      {
         kind: "bool",
         target: "api.media",
         label: "Download them",
@@ -450,8 +444,10 @@ export const CATALOG: CatalogEntry[] = [
         target: "api.refresh_every_minutes",
         label: "Re-query that window every (minutes)",
         help:
-          "How long after the last re-query a sync re-queries a conversation's window again. " +
-          "New messages are fetched on every sync either way. Empty is 60; 0 re-queries every sync.",
+          "How long after the last re-query a sync re-queries a conversation's window again. Lower " +
+          "shows edits, reactions and deletions sooner, and makes more requests, which Slack limits. " +
+          "New messages are fetched on every sync either way. Empty is 1380 (23 hours); 0 " +
+          "re-queries every sync.",
       },
       {
         kind: "int",

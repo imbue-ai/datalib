@@ -20,7 +20,9 @@ fn doc(source: &str, uuid: &str, sections: &[(Option<&str>, &str)]) -> IndexDoc 
         context: String::new(),
         sections: sections
             .iter()
-            .map(|(uuid, text)| IndexSection {
+            .enumerate()
+            .map(|(i, (uuid, text))| IndexSection {
+                order_key: format!("{i:06}"),
                 parts: Vec::new(),
                 uuid: uuid.map(str::to_string),
                 text: text.to_string(),
@@ -213,10 +215,7 @@ async fn a_document_answers_once_at_its_best_message() {
     let not_breach = f
         .reader
         .words(
-            &WordsQuery {
-                anywhere: "{title body} : (\"breach\" NOT \"warp\")".into(),
-                title: "{title} : (\"breach\" NOT \"warp\")".into(),
-            },
+            &WordsQuery("{title body} : (\"breach\" NOT \"warp\")".into()),
             None,
             None,
         )
@@ -551,6 +550,7 @@ async fn only_chunks_cut_from_the_indexed_rendering_count() {
 /// own.
 fn message(uuid: &str, text: &str) -> IndexSection {
     IndexSection {
+        order_key: uuid.into(),
         parts: Vec::new(),
         uuid: Some(uuid.into()),
         text: format!("{text}\n"),
@@ -993,10 +993,10 @@ async fn held_images_are_each_picture_at_its_document() {
     f.reader.close().await;
 }
 
-/// A title is filed with its document's first message and says its words
-/// for every row of the document: a filter that drops that message still
-/// finds the document by its title, on no message, and on the one that says
-/// the words itself where one does.
+/// A title is its document's own and says its words for every row of the
+/// document: whatever message a filter drops, the document is found by its
+/// title, on no message, and on the one that says the words itself where
+/// one does.
 #[tokio::test]
 async fn a_title_is_its_documents_whatever_message_is_dropped() {
     let mut chat = doc(
@@ -1018,7 +1018,7 @@ async fn a_title_is_its_documents_whatever_message_is_dropped() {
     let f = fixture(&[chat], &[]).await;
     for (rows, found) in [
         (vec!["chat", "last"], vec![None]),
-        (vec!["chat", "first", "last"], vec![Some("first")]),
+        (vec!["chat", "first", "last"], vec![None]),
         (vec!["last"], vec![None]),
         (vec!["last", "says"], vec![Some("says")]),
     ] {
@@ -1111,10 +1111,9 @@ async fn a_folder_word_and_a_section_word_find_the_section() {
     f.reader.close().await;
 }
 
-/// The title's words alone find the thread by its first message, which
-/// holds the title, or by the title itself where that message is left
-/// out, never a later message by its context; and words only the names
-/// above a document say find none of it: the place is what they name.
+/// The title's words alone find the thread by its title, never a message
+/// by its context; and words only the names above a document say find none
+/// of it: the place is what they name.
 #[tokio::test]
 async fn words_only_above_a_piece_do_not_find_it() {
     let f = fixture(&[holodeck_thread(), engineering_report()], &[]).await;
@@ -1124,7 +1123,7 @@ async fn words_only_above_a_piece_do_not_find_it() {
         .await
         .unwrap();
     assert_eq!(ids(&title), ["holodeck"]);
-    assert_eq!(title[0].uuid.as_deref(), Some("h1"));
+    assert_eq!(title[0].uuid, None);
     for words in [&["holodeck"][..], &["holodeck", "three"]] {
         let later = f
             .reader

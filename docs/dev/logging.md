@@ -135,7 +135,7 @@ has none. A page has the server's.
 | Rust in an applet (`datalib-applet`) | the same `tracing` call | a JSON envelope on the applet's stderr, which the gateway logs again as the server's line at the envelope's level: `target:datalib_http::applets`, with `applet` naming it and the applet's own target and fields in `applet_target` and `applet_fields`. The row's `filename` / `line_number` are the gateway's; the applet's are inside `applet_fields` ([`applets.md`](applets.md)) |
 | a custom step, any language | print a line on stderr (or a non-event line on stdout) | an `info` row with `stream` set; the last lines before a non-zero exit also become the step's error |
 | the server, per request | nothing — the server logs every request | `target:http.request`: method, path, query, status, `ms`, `rows_read` and `bytes` (below), the `page` that asked, and the `card` and `card_type` when a card asked (`ui.card_open` says what source that card ran). These are pages asking this server, not traffic off the machine. `debug` when it succeeded and only read (below), `info` for what changes something or was refused, a 503 among them (an applet's "not now" while an upgrade rebuilds the store it reads), `warn` for any other 5xx |
-| Rust that reaches a web service | nothing: every request goes through `datalib_etl_web::http`, which says so | `target:http.outbound`, whose lines start `outbound:`. One `debug` line per request, with its `url` (no query), `status` and `duration_ms`; and at `info`, per host, a line at the first request, one a minute while it goes on, and the whole at the step's end. A remote image a download fetches through `datalib_remote_fetch`, and a map tile the server fetches through it (`http/src/map_tiles.rs`), is an `info` line naming its host alone. A request played back from a test's tape is not outbound |
+| Rust that reaches a web service | nothing: every request goes through `datalib_etl_web::http`, which says so | `target:http.outbound`, whose lines start `outbound:`. One `debug` line per request, with its `url` (no query), `status` and `duration_ms`; and at `info`, per host, a line at the first request, one a minute while it goes on, and the whole at the step's end. A remote image a download fetches through `datalib_remote_fetch`, and a map tile the server fetches through it (`http/src/map_tiles/`), is an `info` line naming its host alone. A request played back from a test's tape is not outbound |
 | the UI | `track("name", { …fields }, { level, msg })` from `ui/src/telemetry.ts` | `target:ui.name` under the page's own process, with the page's clock; batched, `keepalive`, never throws |
 
 **A request line says what it read and what it answered with.**
@@ -206,7 +206,7 @@ time between its parts.
 
 **A slow statement is `debug`, and the attempt's end sums them.** sqlx
 warns of every statement over a second, and a render over a big store
-is one such read per page. The runner keeps each at `debug`, out of the
+is one such read per batch. The runner keeps each at `debug`, out of the
 step's count of warnings, and writes one `info` line as the attempt
 ends: how many, how long in all, and the statement most of the time
 went to, in `top_statement`. Under five seconds in all, that line is
@@ -310,11 +310,10 @@ several statements says `migrating: statement 3 of 4: <what it does>`
 before each. Every one of these is the step's status too, so the
 Manage row says which rung and statement is running.
 
-**A render says where its time went.** Every render ends with one line
-of its `total_ms` and `write_ms`. A Claude Code or Codex render also
-says `where the render's time went`, in `load_ms` (the store's answer),
-`parse_ms` (that answer into values), `render_ms` (all the rest) and
-`write_ms`, with a `debug` line for each page.
+**A render says where its time went.** Every render ends with one line,
+`organized in 4.2s`: what it built, why everything if it was everything,
+and its `owing_ms`, `building_ms` and `writing_ms`. The next batch is read
+while one is written, so these add up to more than the whole.
 
 **The index step says which pass it is in.** After each source's
 keywords, `unified_grid_and_search_index` makes two passes over the
@@ -405,6 +404,10 @@ GET /api/log?q=&limit=&after_seq=|before_seq=  lines, oldest first
 GET /api/log/{seq}                            one line, with its process row
 ```
 
+A step's numbers in `/api/runs/{run}/steps` and `/api/dag` leave out what
+its SQL cost, which is most of the rows the store holds; read that with
+the `sqlite3` command above, or from `GET /metrics`.
+
 On `/api/runs`, a run an older build recorded has `"old": true`. On
 `/api/log`, `q` is the whole of what is asked, in the search bar's
 grammar (`process:http` is what the server itself said: its sync loop,
@@ -437,13 +440,14 @@ Where each question shows, one row per line to look for:
 |---|---|
 | how long each step really took | `invocations`, one row per process, `started_at_utc` to `finished_at_utc` |
 | why an invocation started | its first line, `started for <request ids>`, and those requests' rows in `supervisor.sqlite` (`opened_by`, `roots`) |
-| did a step redo everything, and why | `msg = 'rendering every document'`: `why`, and `changed`, which names the params that moved |
+| did a render redo everything, and why | `everything_because` of its `msg LIKE 'organized in %'` line, which names the settings that changed; absent when it built only what changed |
 | did the index re-key more than the sync changed | `"the source's keywords are done"`, one line per source the index step re-keyed: a `put` far above what the sync changed means its documents' content churned |
-| did an incremental render stay small | `reverse lookup from the changed rows to the render units`: `stale_render_units` far above `changed_rows` is a fan-out |
+| did an incremental render stay small | the same line: `units` (how many of each function's were built) far above `raw_changes` is a fan-out |
 | did a download stay small | its `the download is done` summary, compared run to run |
-| where a render's time went | `msg LIKE 'the render took%'` for any source, and `msg LIKE 'where the render%'` for Claude Code and Codex (above, "A render says where its time went") |
+| where a render's time went | the same line: `owing_ms` (finding what to build), `building_ms` (reading and building) and `writing_ms` |
 | who a step reached | `target = 'http.outbound'` at `info`: per host, at the first request, each minute and in all |
 | where a download's time went | `event = 'http_request'` (`debug`), one line per request with its `url` (without the query), `status` and `duration_ms`. Summed per ten minutes, a sum close to the wall time means one request at a time. A Slack download also logs each batch of threads and of files with its `elapsed_ms` |
+| where a SQLite file's mirror spent its time (Lightroom, Apple Photos, Apple Messages, Beeper, WhatsApp) | `msg = "sqlite_mirror: where the mirror's time went"`, one per file mirrored: `snapshot_by` (`vacuum_into`, `file_copy`, `none`), `gc_ms`, `snapshot_ms`, `tables_ms` and the three `slowest_tables`; `msg = 'sqlite_mirror: copied a table'` (`debug`) for each table's `rows` and `elapsed_ms`. Lightroom adds `lightroom: unpacked the backup's catalog` and `lightroom: committed the mirror`, each with `elapsed_ms`; the backups folder's hashing is `file_changes_scan`'s lines |
 | how fast an embed ran | its last line, `the search index's embeddings are done`: its chunks and KB per second |
 | what rate limits cost | `msg LIKE 'HTTP 429%'`, with its `retry_after_ms` |
 | would the ETA have been right | `event = 'eta_shown'` (`debug`): what a running step's Manage row showed, once a minute. `invocation_metric_samples` for `queued` and `done_total` say why: a flat `queued` while `done_total` climbs never converges, and a jump in `done_total` is free work inflating the pace |

@@ -1,6 +1,7 @@
-//! The render half of the `github` provider: raw store -> markdown
-//! and `datalib_nodes`. The download half is [`datalib_etl_github`].
+//! What a GitHub source's raw rows become: TRANSLATE.md has what becomes
+//! what. The source itself is what every forge shares
+//! ([`datalib_etl_forge_render_common`]).
 
 pub mod kinds;
 pub mod processor;
-pub mod render;
+pub mod raw;

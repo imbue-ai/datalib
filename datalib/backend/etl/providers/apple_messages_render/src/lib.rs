@@ -3,6 +3,8 @@
 //! half is `datalib_etl_apple_messages`.
 
 pub mod kinds;
+pub mod organize;
 pub mod processor;
+pub mod raw;
 pub mod render;
 pub mod typedstream;

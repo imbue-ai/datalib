@@ -60,6 +60,7 @@ rust_test(
         "@datalib_crates//:async-trait",
     ],
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:anyhow",
         "//datalib/backend/etl/providers/garmin_config:datalib_etl_garmin_config",

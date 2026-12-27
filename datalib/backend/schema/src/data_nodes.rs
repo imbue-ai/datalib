@@ -3,9 +3,8 @@
 // of `datalib_nodes` is a node; this is the part of one that says where it
 // sits and what finds it. A node that is a row of a document (a thread, a
 // chat) is that row, built with `DatalibNodeBuilder::node`. A node in no
-// document (a channel, a folder) is emitted on its own
-// (`RenderCtx::emit_node`) and gets its row when it is written
-// (`etl/render/src/grid_index/nodes.rs`).
+// document (a channel, a folder) is one of its own
+// (`NodeParts::place`, `etl/render/src/node_parts.rs`).
 
 use serde::{Deserialize, Serialize};
 
@@ -63,14 +62,15 @@ pub const DESCENDANTS_BY_NODE: &str = "CREATE INDEX IF NOT EXISTS node_descendan
 /// document filed apart from its document, which no source writes. The
 /// Library's tree shows `items` less the node's own row. `own_bytes` and
 /// `bytes` are the same sums of the rows' `size_bytes`; `own_searched` and
-/// `searched`, of the pieces of a document that search holds
-/// (`search_nodes`); `own_embedded` and `embedded`, of those that meaning
-/// finds too.
+/// `searched`, of the nodes of a document whose text search holds
+/// (`search_nodes`): its messages, and itself where it has text of its
+/// own; `own_unembedded` and `unembedded`, of those with a piece not
+/// marked embedded.
 pub const COUNTS_DDL: &str = "CREATE TABLE IF NOT EXISTS node_counts (\
      node_uuid TEXT NOT NULL PRIMARY KEY, own INTEGER NOT NULL, items INTEGER NOT NULL, \
      own_bytes INTEGER NOT NULL, bytes INTEGER NOT NULL, \
      own_searched INTEGER NOT NULL, searched INTEGER NOT NULL, \
-     own_embedded INTEGER NOT NULL, embedded INTEGER NOT NULL) \
+     own_unembedded INTEGER NOT NULL, unembedded INTEGER NOT NULL) \
      WITHOUT ROWID";
 
 /// What `at:<node>` reads a place's rows off, newest first and from the

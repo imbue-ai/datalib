@@ -1,7 +1,8 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("//tools:insta.bzl", "insta_update")
 
 # The render half of the framework: the per-source render store, the
-# document-index load, and the render run context.
+# document-index load, and a node as a source hands it over.
 #
 # This is the crate that knows `datalib_schema`. Keeping it out of
 # `//datalib/backend/etl` is the point — a downloader links that and
@@ -15,9 +16,6 @@ rust_library(
     crate_name = "datalib_etl_render",
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
-    proc_macro_deps = [
-        "@datalib_crates//:async-trait",
-    ],
     deps = [
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/contact_schema:datalib_contact_schema",
@@ -38,7 +36,9 @@ rust_library(
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",
         "@datalib_crates//:futures",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:pulldown-cmark",
+        "@datalib_crates//:rayon",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:similar",
@@ -51,7 +51,9 @@ rust_library(
 
 rust_test(
     name = "etl_render_unittests",
-    size = "small",
+    # Ten seconds on a Mac, but 25 to 40 on CI, and now and then the whole
+    # minute a small test may take.
+    size = "medium",
     crate = ":datalib_etl_render",
     edition = "2021",
     deps = [
@@ -59,4 +61,28 @@ rust_test(
         "//datalib/backend/store_dump:datalib_store_dump",
         "@datalib_crates//:tempfile",
     ],
+)
+
+# `docs/dev/render_store_tables.md`, held to the structs it is generated from.
+rust_test(
+    name = "render_store_tables_test",
+    size = "small",
+    srcs = ["tests/render_store_tables.rs"],
+    data = ["//docs/dev:render_store_tables.md"],
+    edition = "2021",
+    deps = [
+        ":datalib_etl_render",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:runfiles",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+insta_update(
+    name = "render_store_tables.update",
+    test = ":render_store_tables_test",
+    test_args = ["the_page_is_generated_from_the_structs"],
 )

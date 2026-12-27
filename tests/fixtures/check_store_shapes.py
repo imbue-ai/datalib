@@ -75,7 +75,7 @@ def query(doltlite: Path, store: Path, sql: str) -> list[dict]:
     out = subprocess.run(
         [str(doltlite), "-readonly", "-json", str(store), sql],
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     ).stdout.strip()
     return json.loads(out) if out else []

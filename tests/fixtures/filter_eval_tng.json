@@ -520,6 +520,15 @@
    ]
   },
   {
+   "id": "W8f",
+   "family": "words",
+   "note": "a phrase with an emoji between its words, which a reader sees past",
+   "steps": [
+    "source:slack",
+    "\"sweep complete\""
+   ]
+  },
+  {
    "id": "W9",
    "family": "words",
    "note": "an address typed bare names rows, and is no word",

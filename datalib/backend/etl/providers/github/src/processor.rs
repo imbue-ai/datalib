@@ -1,5 +1,5 @@
 //! The download `DataProcessor` for the `github` source, planned when
-//! `api` is present; the render one is in `github_render`. The source
+//! `api` is present; the render is `github_render`. The source
 //! owns its raw store (open/commit/checkpoint); the step's ingest driver
 //! (`datalib_step/lib/src/ingest.rs`) only calls `run`.
 

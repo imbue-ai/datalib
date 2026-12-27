@@ -70,8 +70,8 @@ From a checkout:
    `COLUMN_REASONS` (§"Why each column is on the row"), and add a setter on
    `DatalibNodeBuilder` (`schema/src/datalib_nodes_builder.rs`).
 2. Fill it where rows are built: the shared layers, and the render crates
-   that build rows themselves (`git grep -l 'DatalibNode::builder'
-   datalib/backend/etl`; pdf writes the struct literally).
+   that build rows themselves (`git grep -lE 'DatalibNode(::builder| \{)'
+   datalib/backend/etl`).
 3. If it is a string, say whether a person reads it as a name or a label:
    add it to `clean_row` (`etl/render/src/names.rs`), which strips its bidi
    controls, or to that file's `KEPT` list as an id, a path, a stamp or a
@@ -104,7 +104,11 @@ From a checkout:
    `<p>_render`, `<p>_config`; `AGENTS.md` §"Ingest and render are separate
    crates" in the repo), a `Provider` variant (`schema/src/providers.rs`)
    and an `IdNamespace` variant (`datalib/backend/id/src/lib.rs`). The
-   render crate emits its nodes through a shared layer where one fits.
+   render crate is a `Source`
+   ([`etl/organize`](../../datalib/backend/etl/organize/README.md)), and
+   emits its nodes through a shared layer where one fits. The whole recipe:
+   [`data_architecture_ingestion_practices.md`](data_architecture_ingestion_practices.md)
+   §"The recipe".
 2. Add it to the deps of `datalib/backend/datalib_step` and to the table in
    `datalib/backend/datalib_step/src/dispatch.rs`. A source's steps then
    reach the grid index by its `*/render_markdown` input, with no edit
@@ -200,8 +204,8 @@ Chat", and Beeper's say `Beeper:<network>` ("Beeper:Signal"), so
 True on exactly one row per document, the row whose `uuid` is the
 document's `document_uuid`, and false on every other. "Has a
 `document_uuid`" is not the same: a row inside a document has one too. Each
-renderer says so through `DatalibNodeBuilder::is_document`, and a document
-with any number of them other than one fails the render. `is:document`
+renderer says so through `DatalibNodeBuilder::is_document`, and a node that
+says it wrongly fails the unit that built it. `is:document`
 keeps these rows.
 
 A source may have more than one kind of document: Claude's `Chat` and
@@ -225,8 +229,8 @@ is kept apart from the stamp: split out, a `Z` stamp's would read `+00:00`,
 a clock that really was UTC, and lose that the clock is unknown.
 
 - **On a document's row** `created_at` is the earliest moment in the
-  document and `modified_at` the latest. Through `chat-common` that is the
-  min and max over the items' stamps, reactions counting towards the max.
+  document and `modified_at` the latest: one query over the document's
+  nodes (`Reader::adds_up`), a reaction counting towards the latest.
 - **On a row inside a document** `created_at` is its own stamp (for a chat
   item with none, bumped a microsecond off its parent), and `modified_at` is
   the edit stamp where the source keeps one, else **null**, never a copy of
@@ -245,8 +249,16 @@ a clock that really was UTC, and lose that the clock is unknown.
 
 The name of whoever wrote the row, as the source showed it (the model's
 slug on an assistant's reply), and their identifier (`email:…`, `tel:…`,
-`slack:T/U`; [`contacts.md`](contacts.md)) where the source has one. Null
-where nobody wrote it: a heading, a device, a contact's card.
+`slack:T/U`; [`contacts.md`](contacts.md)) where the source has one. Both
+null where nobody wrote it: a heading, a device, a contact's card.
+
+**A name goes in `author` only where the record itself carries one**: an
+email's `From`, the name a webhook posted under. A Discord message has only
+its writer's id, so its `author` is null and the name is on the person's
+card, which a rename changes and no message. The grid reads it there, for
+showing, sorting and grouping alike (`read` on the column in
+`datalib_nodes.rs`): the row's own source's card first, then any other. So it
+is for Beeper, Google Chat, Signal, Slack and WhatsApp.
 
 ### `email` and `phone`
 
@@ -310,22 +322,16 @@ A document's items have two orders, which need not agree:
   on, and a GitHub pull request shows its reviews before its comments. No
   node holds a position: one arriving late would move every node after it.
 
-**How a render hands a node over.** One of two ways, and a node goes one way
-only:
+**How a render hands a node over.** By itself
+([`NodeParts`](../../datalib/backend/etl/render/src/node_parts.rs)): its row,
+and all that is stored of it alone. A document's own node is one like any
+other, and a node in no document has its `kind`, its `name`, its place in
+the tree and its upstream id, and no author, time or text.
 
-1. **As a row of a document** (`RenderedDocument::rows`), the document's own
-   row among them. Every row must name that document; the store refuses one
-   that names another (`misfiled` in `grid_index.rs`).
-2. **On its own** (`RenderCtx::emit_containers`, `emit_node`), for a node in
-   no document. It has its `kind`, its `name`, its place in the tree and its
-   upstream id, and no author, time or text.
-
-A render unit removes a node by not emitting it again. A node is keyed by
-its uuid alone: emitting a node replaces a document of its uuid, and the
-other way round, so one that turns from one into the other is never held
-twice. A uuid that is both at once is refused, naming it
-(`grid_index/page.rs`); across two sources in the index, that means a
-uuid recipe that left the source out.
+A node is keyed by its uuid alone, so one that turns from a document into a
+place is never held twice. Where two units of a source make one uuid the
+first keeps it and the other is a problem; across two sources in the index,
+two of one uuid are refused (`grid_index/page.rs`), and mean a uuid recipe that left the source out.
 
 A document carries no copy of what is above it: its row points at its
 parent, which is emitted on its own or is a document of its own (a Notion
@@ -372,14 +378,14 @@ document by its children (`unified_grid_and_search_index/src/under_node.rs`).
 Beside it, `node_counts` holds how many rows are below each node, documents'
 inner rows included, and the sum of their `size_bytes`, which the Library's
 `/library/children` answers as `bytes`. It holds two more sums over the
-documents below, answered under the same names: `searched`, the pieces
-search holds (each message, and each document's text before its first),
-and `embedded`, how many of those meaning finds, which the Library's tree
-says when a count is pointed at. Pictures are in neither. The writer keeps
-the two tables as it writes rows, walking up again from each row a write
-touched (`grid_index/descendants.rs`). What search holds is written later,
-by the keyword passes and each source's `embed`; each notes the documents
-it wrote in `search_uncounted`, and then those are counted again
+documents below: `searched`, the nodes whose text search holds (each
+message, and each document with text of its own), and `unembedded`, those
+of them not embedded yet. The Library's tree says the two when a count is
+pointed at. Titles and pictures are in neither. The writer keeps the two
+tables as it writes rows, walking up again from each row a write touched
+(`grid_index/descendants.rs`). What search holds is written later, by the
+keyword passes and each source's `embed`; each notes the documents it
+wrote in `search_uncounted`, and then those are counted again
 (`grid_index::count_searched`). The two tables are a part of the file of
 their own, so a build that changes them refills them alone, from the rows
 the index holds.
@@ -392,7 +398,9 @@ one (`at_node.rs`).
 
 A producer hands the builder the node's whole text as plain words
 (`.words(…)`), and the builder keeps the first 240 characters of it on
-one line (`PREVIEW_CHARS`). The text itself is in its document's
+one line (`PREVIEW_CHARS`). Someone the record names by handle alone is
+`<datalib:handle/discord/1702>` there (`Handle::in_text`), which the grid
+shows as the name on their card. The text itself is in its document's
 `sections`, which is what free text searches. A diff names `text` among
 a node's changed columns when its piece of the document changed, so an
 edit past the preview is still a change.
@@ -412,9 +420,8 @@ already rendered.
 ### `source_id`
 
 The id of the source a row is filed under: its group's id, never the name a
-person gave it. A renderer names it on the document
-(`RenderedDocument::source_id`), and a document that names none is refused;
-the writer then files each row under the group whose store holds it.
+person gave it. A renderer names it on the node, and one that names none
+is refused; the writer then files each row under the group whose store holds it.
 `source:` compares it.
 
 ### `size_bytes`, `item_count`

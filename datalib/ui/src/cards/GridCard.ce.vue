@@ -85,7 +85,7 @@ import { copyToClipboard } from "@/clipboard";
 import { filePathFromUrl, isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { openExternal } from "@/externalLinks";
 import { changed, oneAtATime, subscribeLive } from "@/live";
-import { KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
+import { KEEP_COLUMN_WIDTHS, PIN_FROM_HEADER } from "@/grid/columnLayout";
 import { followFrame, isDarkTheme } from "@/grid/gridFrame";
 import { pictureRowHeight } from "@/grid/pictureRows";
 import { keepExcludeEntries, sameSearch, withToken, filterToken } from "@/grid/query";
@@ -105,7 +105,7 @@ import {
   stepThroughSelection,
   tabLeavesRows,
 } from "@/grid/rowIdioms";
-import { markdownsToAsk, widen } from "@/grid/indexStateAsk";
+import { ASK_MARGIN, markdownsToAsk, widen } from "@/grid/indexStateAsk";
 import { searchNotices, type SearchEcho } from "@/grid/searchCoverage";
 import { registerSearchCard } from "@/search/searchCards";
 import { holdsPlace, placeTerm, type Place } from "./library";
@@ -117,6 +117,7 @@ import {
   startsDescending,
 } from "@/grid/searchSort";
 import { keepActiveOnRecord } from "@/grid/activeCell";
+import { keepKeyboard } from "@/grid/keepKeyboard";
 import { redrawChanged } from "@/grid/redrawChanged";
 import { handedOf, isEmpty, patchRows, type Handed, type RowPatch } from "@/grid/rowPatch";
 import {
@@ -132,9 +133,11 @@ import {
   type PagedWindow,
 } from "@/grid/pagedWindow";
 import {
+  arriving,
   countsByKey,
   groupItems,
   groupKey,
+  groupsWithinReach,
   MORE,
   unread,
   type Getter,
@@ -1139,16 +1142,23 @@ async function loadGroupPage(key: string) {
   }
 }
 
-/// Read a page of every group whose placeholder is on screen, or nearly:
-/// an open group shows one until its rows are all read.
+/// Read a page of every group whose rows will be on screen, or nearly: an
+/// open group shows a placeholder until its rows are all read.
 function loadGroupsInView() {
-  if (!vueGrid) return;
+  if (!vueGrid || !grouped) return;
   const { dataView, slickGrid: grid } = vueGrid;
-  const { top, bottom } = widen(grid.getRenderedRange(), grid.getDataLength());
-  for (let row = top; row <= bottom; row++) {
+  const { windows } = grouped;
+  const moreAt = (row: number) => {
     const key = (dataView.getItem(row) as Record<string, unknown> | undefined)?.[MORE];
-    if (typeof key === "string") void loadGroupPage(key);
-  }
+    return typeof key === "string" ? { key, rows: arriving(windows.get(key)!) } : null;
+  };
+  const wanted = groupsWithinReach(
+    grid.getRenderedRange(),
+    grid.getDataLength(),
+    ASK_MARGIN,
+    moreAt,
+  );
+  for (const key of wanted) void loadGroupPage(key);
 }
 
 /// The groups on screen: a new grouping replaces the grid's rows; more
@@ -1820,8 +1830,7 @@ function gridOptions(): GridOption {
     datasetIdPropertyName: "uuid",
     // Cells are text, never markup: a row's snippet is the source's own.
     ...TEXT_ONLY_GRID,
-    // A pin the header menu asks for that the box is too narrow to hold.
-    errorCallback: (message: string) => pushToast(message.replace(/^\[SlickGrid\]\s*/, ""), "warn"),
+    ...PIN_FROM_HEADER,
     enableEmptyDataWarningMessage: false,
     darkMode: isDarkTheme(),
     ...KEEP_COLUMN_WIDTHS,
@@ -1844,7 +1853,6 @@ function gridOptions(): GridOption {
     enableSorting: true,
     multiColumnSort: true,
     enableColumnReorder: true,
-    enableHeaderMenu: true,
     enableGridMenu: true,
     enableColumnPicker: true,
     // Grouping this grid by source is the single most useful thing to do
@@ -1952,6 +1960,7 @@ function createGrid() {
   vueGrid = bundle;
   installRowMetadata(bundle.dataView);
   const grid = bundle.slickGrid;
+  keepKeyboard(grid);
   grid.onSelectedRowsChanged.subscribe(onSelectedRowsChanged);
   grid.onClick.subscribe(onClick);
   // Ahead of `openRowsOn`: a chip or a document link takes its own
@@ -1960,6 +1969,11 @@ function createGrid() {
   openRowsOn(grid, rowData, openOne);
   selectAllRowsOnKey(grid, rowData);
   grid.onViewportChanged.subscribe(onViewportChanged);
+  // Folding or opening a group brings others into view without a scroll.
+  // Later, as folding them all says so before it has changed the rows.
+  for (const folded of [bundle.dataView.onGroupCollapsed, bundle.dataView.onGroupExpanded]) {
+    folded.subscribe(() => queueMicrotask(loadGroupsInView));
+  }
   copySelectedRowsOnKey(grid, rowData, copyCell);
   menuOnCells(grid, menuOpen, tableMenu);
   removeRowDrag = dragSelectedRows(boxEl.value, () => selectedRows().map(subjectOf));

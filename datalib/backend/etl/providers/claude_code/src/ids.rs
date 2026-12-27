@@ -41,12 +41,12 @@ pub fn transcript(source_id: &str, session_id: &str, agent_id: Option<&str>) -> 
 
 /// The document of a raw store's transcript id, `<session_id>` or
 /// `<session_id>#<agent_id>`.
-pub fn transcript_document(source_id: &str, transcript_id: &str) -> String {
+pub fn transcript_document(source_id: &str, transcript_id: &str) -> Identity {
     let (session_id, agent_id) = match transcript_id.split_once('#') {
         Some((s, a)) => (s, Some(a)),
         None => (transcript_id, None),
     };
-    transcript(source_id, session_id, agent_id).uuid
+    transcript(source_id, session_id, agent_id)
 }
 
 /// A project, keyed by the working directory its sessions ran in.

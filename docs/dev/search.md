@@ -44,7 +44,7 @@ The tables search reads that are described nowhere else:
 - `terms`, `vals`, `names` and their full-text tables: who and what each
   row names, for `from:`, `label:` and an address or an upstream id
   typed as it is. `names` is filled from `row_people` and each row's own
-  author (`nodes_by_author`).
+  author (`nodes_by_author_name`).
 - `term_kinds`: the word for each number in `terms.kind`
   (`SearchTermKind`). A number missing from it is retired, and is never
   given again.
@@ -58,7 +58,9 @@ read-only ([`search_index/README.md`](../../datalib/backend/search_index/README.
 A reader requires the shape this build writes, checked inside each read
 ([`store_meta/README.md`](../../datalib/backend/store_meta/README.md)),
 and reads inside one transaction, so one answer is of one state of the
-index.
+index. The applet reads the grid index up to four requests at once
+(`READS_AT_ONCE`), so a slow grouping does not hold up the rest of the
+page.
 
 ## The keys
 

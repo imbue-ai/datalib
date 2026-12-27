@@ -25,6 +25,16 @@ describe("carryLayout", () => {
     expect(a.name).toBe("Renamed");
   });
 
+  it("keeps a pin a person made, and leaves off one they removed", () => {
+    const pinned = (id: string, side: "left" | "right" | null) => ({ ...col(id), pinned: side });
+    const fresh = [pinned("a", "left"), pinned("b", null)];
+    const current = [pinned("a", null), pinned("b", "right")];
+    expect(carryLayout(fresh, current).map((c) => [c.id, c.pinned])).toEqual([
+      ["a", null],
+      ["b", "right"],
+    ]);
+  });
+
   it("puts a new column after the carried ones, at its declared width", () => {
     const fresh = [col("new", 90), col("a"), col("b")];
     const current = [

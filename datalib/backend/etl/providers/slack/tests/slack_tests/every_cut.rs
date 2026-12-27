@@ -1,4 +1,4 @@
-//! The interruption test (`datalib_etl_web::interrupt`): a download cut off
+//! The interruption test (`datalib_etl_test_support::interrupt`): a download cut off
 //! at any request and run again ends with the store an uninterrupted run
 //! leaves. The tape is a small workspace that makes the download do every
 //! kind of work it has: listings of more than one page, a channel whose
@@ -13,11 +13,10 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::stop::StopFlag;
-use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_slack::ingest::{db_path_for, fetch, FetchOptions, RawDb, MESSAGES_PER_PAGE};
 use datalib_etl_slack::recorded::{record_auth, record_call, DEFAULT_SINCE_TS};
+use datalib_etl_test_support::interrupt::{dump_tables, every_cut_resumes, Rig};
 use datalib_etl_web::http::{HttpRequest, HttpResponse, HttpService};
-use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::write_fixture;
 use serde_json::{json, Value};
@@ -349,49 +348,28 @@ impl Rig for Slack {
         .map(|_| ())
     }
 
-    async fn seal(&self, db: RawDb) -> Result<()> {
-        db.commit_all("test").await?;
-        db.close().await;
-        Ok(())
-    }
-
-    async fn contents(&self, dir: &Path) -> Result<String> {
-        let db = self.open(dir).await?;
-        let out = async {
-            let mut out = dump_tables(db.pool(), MIRRORED).await?;
-            let held: Vec<String> = test_sql!(
-                "SELECT id || ' ' || held_version FROM threads_bookkeeping \
-                 WHERE held_version IS NOT NULL ORDER BY id"
-            )
-            .query_scalar()
-            .fetch_all(db.pool())
-            .await?;
-            out.push_str("== held threads\n");
-            for h in held {
-                out.push_str(&h);
-                out.push('\n');
-            }
-            Ok::<_, anyhow::Error>(out)
+    async fn contents(&self, db: &RawDb) -> Result<String> {
+        let mut out = dump_tables(db.pool(), MIRRORED).await?;
+        let held: Vec<String> = test_sql!(
+            "SELECT id || ' ' || held_version FROM threads_bookkeeping \
+             WHERE held_version IS NOT NULL ORDER BY id"
+        )
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await?;
+        out.push_str("== held threads\n");
+        for h in held {
+            out.push_str(&h);
+            out.push('\n');
         }
-        .await;
-        db.close().await;
-        out
+        Ok(out)
     }
 }
 
-async fn every_cut(how: How) {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_cut_off_at_any_request_is_finished_by_the_next() {
     let tape = workspace();
     let scratch = tempfile::tempdir().unwrap();
-    let cuts = every_cut_resumes(&Slack, how, scratch.path(), |n| (1..=n).collect());
+    let cuts = every_cut_resumes(&Slack, scratch.path());
     playback::scope(&tape.playback, cuts).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_run_killed_at_any_request_is_finished_by_the_next() {
-    every_cut(How::Kill).await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_run_stopped_at_any_request_is_finished_by_the_next() {
-    every_cut(How::Stop).await;
 }

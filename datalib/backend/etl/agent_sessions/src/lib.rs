@@ -28,14 +28,11 @@ pub use remote_media::{RecordRemoteMediaRow, TranscriptMedia, REMOTE_MEDIA};
 
 /// The two tables every agent-session raw store keeps: `transcripts`,
 /// one row per session file, and `records`, one per line it keeps from
-/// that file, which a render's diff groups into render units by
-/// `records.transcript_id`.
+/// that file, whose session is `records.transcript_id`.
 pub const DATA_TABLES: &[&str] = &["transcripts", "records"];
 
 /// The index a store whose record ids do not start with their
 /// transcript's id reads a transcript's records by.
-pub const RECORDS_TRANSCRIPT: &str = "records_transcript";
-
 pub const RECORDS_BY_TRANSCRIPT: &str =
     "CREATE INDEX IF NOT EXISTS records_transcript ON records(transcript_id)";
 

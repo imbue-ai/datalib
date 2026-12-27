@@ -74,10 +74,6 @@ impl DownloadMetrics {
     pub fn rows_upserted_total(&self) -> u64 {
         self.rows_upserted.lock().unwrap().values().sum()
     }
-
-    pub fn rows_upserted_snapshot(&self) -> BTreeMap<String, u64> {
-        self.rows_upserted.lock().unwrap().clone()
-    }
 }
 
 impl std::fmt::Debug for DownloadMetrics {
@@ -153,7 +149,7 @@ mod tests {
         })
         .await;
         assert_eq!(m2.api_requests(), 2);
-        let snap = m2.rows_upserted_snapshot();
+        let snap = m2.rows_upserted.lock().unwrap().clone();
         assert_eq!(snap.get("messages").copied(), Some(15));
         assert_eq!(snap.get("cas_objects").copied(), Some(2));
         assert_eq!(m2.rows_upserted_total(), 17);

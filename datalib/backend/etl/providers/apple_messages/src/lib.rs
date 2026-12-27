@@ -3,3 +3,4 @@
 //! `datalib_etl_apple_messages_render`.
 
 pub mod processor;
+pub mod schema_raw;

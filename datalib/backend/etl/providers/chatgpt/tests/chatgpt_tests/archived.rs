@@ -3,8 +3,9 @@
 //! chat would delete it from the mirror. The walk lists the archived
 //! ones too.
 
+use datalib_etl_test_support::write_json;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use datalib_etl::store_handle::RawStoreHandle;
@@ -102,11 +103,6 @@ fn archived_page(offset: usize) -> HttpRequest {
         format!("{BASE}/backend-api/conversations?offset={offset}&limit=100&order=updated&is_archived=true"),
     )
     .header("Accept", "application/json")
-}
-
-fn write_json(path: &Path, v: &Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec_pretty(v).unwrap()).unwrap();
 }
 
 /// One account's input snapshot, its playback tape, and the store a run

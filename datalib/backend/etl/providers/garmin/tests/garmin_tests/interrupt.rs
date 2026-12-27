@@ -1,5 +1,5 @@
 //! A download cut off at any request, then run again, ends with the
-//! store an uninterrupted run leaves (`datalib_etl_web::interrupt`).
+//! store an uninterrupted run leaves (`datalib_etl_test_support::interrupt`).
 //! The tape is the TNG account widened until every kind of work has
 //! something to do: several days of three metrics, an activity listing
 //! of more than one page, details and FIT files, an activity with no
@@ -12,16 +12,16 @@ use async_trait::async_trait;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
-use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_garmin::ingest::{db_path_for, fetch, FetchOptions, RawDb, ACTIVITY_PAGE};
 use datalib_etl_garmin_config::GarminApi;
-use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
+use datalib_etl_test_support::interrupt::{
+    cuts_resume, dump_held, dump_tables, every_cut_resumes, run_whole, Rig,
+};
 use datalib_etl_web::playback;
 use datalib_etl_web::retry::{self, RetryGuard};
 use serde_json::json;
 
 use crate::prune_gate::{Account, TODAY};
-use datalib_sql::{test_sql_id, Sql};
 
 /// Every table the download fills. The `_bookkeeping` sidecars and
 /// `problems` are left out: a run that was cut off has more attempts
@@ -48,28 +48,6 @@ const HELD: &[&str] = &[
     "garmin_wellness_files",
 ];
 
-async fn dump_held(pool: &sqlx::SqlitePool) -> Result<String> {
-    let mut out = String::new();
-    for table in HELD {
-        out.push_str(&format!("== {table} held\n"));
-        // Audited: `table` is a literal of HELD.
-        let rows: Vec<(String, bool, Option<String>)> = Sql::dynamic(
-            test_sql_id!(),
-            format!(
-                "SELECT id, fetched_at_utc IS NOT NULL, held_version \
-                 FROM {table}_bookkeeping ORDER BY id"
-            ),
-        )
-        .query_as()
-        .fetch_all(pool)
-        .await?;
-        for (id, fetched, held) in rows {
-            out.push_str(&format!("{id} fetched={fetched} @ {held:?}\n"));
-        }
-    }
-    Ok(out)
-}
-
 struct Garmin {
     playback: PathBuf,
     api: GarminApi,
@@ -82,14 +60,8 @@ struct Garmin {
 impl Rig for Garmin {
     type Store = RawDb;
 
-    async fn seed(&self, dir: &Path) -> Result<()> {
-        if let Some(earlier) = &self.earlier {
-            for entry in std::fs::read_dir(earlier)? {
-                let entry = entry?;
-                std::fs::copy(entry.path(), dir.join(entry.file_name()))?;
-            }
-        }
-        Ok(())
+    fn earlier(&self) -> Option<&Path> {
+        self.earlier.as_deref()
     }
 
     async fn open(&self, dir: &Path) -> Result<RawDb> {
@@ -124,18 +96,9 @@ impl Rig for Garmin {
         playback::scope(&self.playback, download).await.map(|_| ())
     }
 
-    async fn seal(&self, db: RawDb) -> Result<()> {
-        db.commit_all("test").await?;
-        db.close().await;
-        Ok(())
-    }
-
-    async fn contents(&self, dir: &Path) -> Result<String> {
-        let pool = datalib_pin::open_reader_on_main(&db_path_for(dir)).await?;
-        let tables = dump_tables(&pool, TABLES).await;
-        let held = dump_held(&pool).await;
-        pool.close().await;
-        Ok(tables? + &held?)
+    async fn contents(&self, db: &RawDb) -> Result<String> {
+        let tables = dump_tables(db.pool(), TABLES).await?;
+        Ok(tables + &dump_held(db.pool(), HELD).await?)
     }
 }
 
@@ -179,10 +142,6 @@ fn some(n: u64) -> Vec<u64> {
         .collect()
 }
 
-fn every(n: u64) -> Vec<u64> {
-    (1..=n).collect()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_first_download_cut_off_at_any_request_resumes_to_the_same_store() {
     let a = busy_account();
@@ -191,12 +150,7 @@ async fn a_first_download_cut_off_at_any_request_resumes_to_the_same_store() {
         api: a.api.clone(),
         earlier: None,
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = a.dir.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, some)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    cuts_resume(&rig, a.dir.path(), some).await.unwrap();
 }
 
 /// A store an earlier run filled, and an upstream that has moved since:
@@ -213,10 +167,7 @@ async fn a_later_download_cut_off_at_any_request_resumes_to_the_same_store() {
         earlier: None,
     };
     let earlier = before.dir.path().join("earlier");
-    std::fs::create_dir_all(&earlier).unwrap();
-    let db = first.open(&earlier).await.unwrap();
-    first.download(&db, StopFlag::new()).await.unwrap();
-    first.seal(db).await.unwrap();
+    run_whole(&first, &earlier).await.unwrap();
 
     let mut after = busy_account();
     after.spec["activities"][0]["listing"]["activityName"] =
@@ -230,10 +181,5 @@ async fn a_later_download_cut_off_at_any_request_resumes_to_the_same_store() {
         api: after.api.clone(),
         earlier: Some(earlier),
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = after.dir.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, after.dir.path()).await.unwrap();
 }

@@ -1,8 +1,9 @@
 //! Where a document sits: the work is a place, and each edition a place
 //! inside it; a chapter of an edition is a document inside its
 //! edition, and its sections inside it. A book's index page is a
-//! document inside the work, since no edition holds it. A sentence is an
-//! anchor inside a section, with no row: the alignment edges point at it.
+//! document inside the work, since no edition holds it. A sentence of an
+//! aligned edition is a node of its section, which the alignment edges
+//! start at and point at.
 
 use datalib_etl_perseus::WORK_TITLE;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};

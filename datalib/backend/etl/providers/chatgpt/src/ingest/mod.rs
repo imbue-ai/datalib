@@ -37,7 +37,7 @@ use tokio::time::sleep;
 use tracing::{info, info_span, instrument, Instrument};
 
 pub use api::{ChatGPTClient, ChatGPTError};
-pub use db::{db_path_for, Conversation, FileRef, LoadedConversation, LoadedRaw, RawDb};
+pub use db::{db_path_for, Conversation, FileRef, RawDb};
 use export::ExportFiles;
 use fetchers::{Attachments, Conversations};
 use schema_raw::{ACCOUNT_VOLATILE_PATHS, ATTACHMENTS, CONVERSATIONS, CONVERSATION_VOLATILE_PATHS};

@@ -3,24 +3,25 @@
 //! names, with what search would hold of it. The page judges it, in
 //! `datalib/ui/tests/text_edges.test.ts`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use anyhow::{bail, Context, Result};
-use datalib_etl::progress::Progress;
+use datalib_etl::blob_cas::BlobBundle;
 use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::AuthorKind;
+use datalib_etl_chat_common::whole::{made_up, WholeChat};
 use datalib_etl_chat_common::{
-    ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc, RecordStampPrecision,
-    RenderProfile,
+    NormalizedChat, NormalizedChatItem, RecordStampPrecision, RenderProfile,
 };
-use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
-use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_forge_render_common::page::whole_page;
+use datalib_etl_forge_render_common::{Author, ChangeRequest, Comment, List};
+use datalib_etl_organize::Known;
 use datalib_etl_render::blocks::{self, Block};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::indexed_markdown::DocumentSum;
 use datalib_etl_render::layout::{joined, Node};
 use datalib_etl_render::section;
-use datalib_etl_slack_render::render::mrkdwn::{self, Labels};
+use datalib_etl_slack_render::{mrkdwn, raw::Names};
 use datalib_schema::providers::Provider;
 use serde::{Deserialize, Serialize};
 
@@ -161,21 +162,17 @@ fn render(enters: Enters, text: &str) -> Result<Rendered> {
     let (file, sections, grid_text, document_uuid) = match enters {
         Enters::Markdown => chat(Provider::Claude, blocks::markdown(text))?,
         Enters::Slack => {
-            let inputs = Inputs::default();
-            let none = BTreeMap::new();
-            let labels = Labels {
-                users: inputs.lookup("users", &none),
-                channels: inputs.lookup("channels", &none),
+            let names = Names {
+                known: &Known::default(),
                 team_id: "T1701",
-                emoji: None,
+                files_in: "slack/ingest",
+                spelled: false,
             };
-            chat(Provider::Slack, mrkdwn::read(text, labels))?
+            chat(Provider::Slack, mrkdwn::read(text, names))?
         }
         Enters::EmailHtml => chat(
             Provider::Email,
-            blocks::markdown(&datalib_etl_email_render::render::render::html_markdown(
-                text,
-            )?),
+            blocks::markdown(&datalib_etl_email_render::body::html_markdown(text)?),
         )?,
         Enters::Plain => chat(Provider::Signal, blocks::typed(text))?,
         Enters::Forge => forge(text)?,
@@ -217,101 +214,33 @@ fn chat(provider: Provider, text: Vec<Block>) -> Result<Read> {
         remote_media: None,
     };
     let item = |uuid: &str, author: &str, text: Vec<Block>| NormalizedChatItem {
-        place: None,
-        reply_to: None,
-        message_uuid: uuid.to_string(),
-        author_handle: None,
         author_kind: AuthorKind::Named,
         author_display: author.to_string(),
-        date_ms: Some(12_602_794_200_000),
-        date_offset_secs: None,
         text,
-        kind: ItemKind::Text,
-        attachments: vec![],
-        reactions: vec![],
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
-        kind_label: None,
-        source_ref: None,
-        is_aside: false,
-        message_id_header: None,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
+        ..NormalizedChatItem::new(made_up(uuid), Some(12_602_794_200_000))
     };
-    let chat = NormalizedChat {
-        named_after: Vec::new(),
-        account_handles: Vec::new(),
-        inputs: Vec::new(),
-        id: "text-edge".into(),
-        containers: Vec::new(),
-        filed_under: Vec::new(),
-        kind: None,
-        chat_uuid: "00000000-0000-8000-8000-0000000e00c1".into(),
-        display: "Ten Forward".into(),
-        title: Some("Ten Forward".into()),
-        author: None,
-        external_id: None,
-        upstream_account: None,
-        source_url: None,
-        render_units: vec![NormalizedDoc {
-            document_uuid: "00000000-0000-8000-8000-0000000e00d1".into(),
-            source_ref: None,
-            items: vec![
-                item(FIRST, "Quark", text),
-                item(NEXT, "Picard", blocks::typed(NEXT_TEXT)),
-            ],
-            orphan_reactions: Vec::new(),
-        }],
-    };
-    let mut docs = Vec::new();
-    datalib_etl_chat_common::render_all(
-        &profile,
-        &[chat],
-        "text-edges",
-        "text-edges/ingest",
-        &HashMap::new(),
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
+    let id = made_up("00000000-0000-8000-8000-0000000e00d1");
+    let chat = WholeChat {
+        chat: NormalizedChat {
+            title: Some("Ten Forward".into()),
+            ..NormalizedChat::new(id, "Ten Forward".into())
         },
-    )?;
-    one_doc(docs)
+        items: vec![
+            item(FIRST, "Quark", text),
+            item(NEXT, "Picard", blocks::typed(NEXT_TEXT)),
+        ],
+        absent: Vec::new(),
+    };
+    let none = BlobBundle::default();
+    let said = chat.said(&profile, "text-edges", "text-edges/ingest", &none)?;
+    let sum = DocumentSum::default();
+    one_doc(vec![chat.document(&profile, "text-edges", said, sum)?])
 }
 
 fn forge(text: &str) -> Result<Read> {
-    let profile = ForgeProfile {
-        provider: Provider::Github,
-        tag: "github",
-        source_label: "GitHub",
-        doc_kind: crate::kinds::GITHUB_PR,
-        doc_entity_kind: "pull_request",
-        user_entity_kind: "user",
-        table: "pull_requests",
-        container_key: "repo",
-        number_key: "pr_number",
-        from_ref_key: "head_ref",
-        to_ref_key: "base_ref",
-        number_sigil: '#',
-        reviews: true,
-        hosts: GITHUB.hosts,
-        attachments: GITHUB.attachments,
-        part_id: GITHUB.part_id,
-        remote_media: GITHUB.remote_media,
-        render_version: 1,
-    };
     let cr = ChangeRequest {
-        uuid: FIRST.into(),
-        id: 1,
-        row_id: "r".into(),
-        container: "starfleet/enterprise".into(),
-        container_node: None,
-        number: 1701,
+        id: made_up(FIRST),
+        container: None,
         title: "Recalibrate the deflector".into(),
         body: text.to_string(),
         state: Some("open".into()),
@@ -320,24 +249,23 @@ fn forge(text: &str) -> Result<Read> {
         base_sha: None,
         from_ref: None,
         to_ref: None,
-        author: Some("Geordi La Forge".into()),
-        author_handle: datalib_handle::Handle::github("glaforge"),
+        author: Author {
+            shown: Some("Geordi La Forge".into()),
+            handle: datalib_handle::Handle::github("glaforge"),
+        },
         created_at: Some("2369-04-15T08:30:00+00:00".into()),
         updated_at: None,
         merged_at: None,
     };
     let comment = Comment {
-        uuid: NEXT.into(),
-        table: "issue_comments",
-        row_id: "c1".into(),
-        parent_row_id: "r".into(),
+        id: made_up(NEXT),
         kind: crate::kinds::COMMENT,
-        entity_kind: "issue_comment",
-        section: datalib_etl_forge_render_common::Section::General,
-        external_id: 1,
-        in_reply_to_id: None,
-        author: Some("Picard".into()),
-        author_handle: None,
+        list: List::General,
+        in_reply_to: None,
+        author: Author {
+            shown: Some("Picard".into()),
+            handle: None,
+        },
         body: NEXT_TEXT.into(),
         url: None,
         path: None,
@@ -346,24 +274,9 @@ fn forge(text: &str) -> Result<Read> {
         updated_at: None,
         state: None,
     };
-    let parsed = Parsed {
-        change_requests: vec![cr],
-        comments: vec![comment],
-        ..Default::default()
-    };
-    let mut docs = Vec::new();
-    datalib_etl_forge_render_common::render_all(
-        &profile,
-        &parsed,
-        "text-edges",
-        "github/ingest",
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-    )?;
-    one_doc(docs)
+    let forge = crate::github("text-edges");
+    let on = ("starfleet/enterprise", 1701);
+    one_doc(vec![whole_page(&forge, on, &cr, &[comment])?])
 }
 
 fn one_doc(docs: Vec<RenderedDocument>) -> Result<Read> {
@@ -373,7 +286,7 @@ fn one_doc(docs: Vec<RenderedDocument>) -> Result<Read> {
     let mut words = Vec::new();
     let keys = section::order_keys(&doc.document_uuid, &doc.sections)?;
     for piece in section::stored(&doc.document_uuid, &doc.sections, &keys) {
-        let says = blocks::read(&piece.text_form, &piece.text)?;
+        let says = blocks::read(&piece.text_form, &piece.text, None)?;
         words.push(blocks::words(&says).text);
     }
     let whole = joined(&nodes);

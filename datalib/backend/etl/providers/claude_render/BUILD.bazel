@@ -14,6 +14,7 @@ rust_library(
     ],
     deps = [
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/providers/claude:datalib_etl_claude",
         "//datalib/backend/etl/providers/claude_config:datalib_etl_claude_config",
         "//datalib/backend/etl/render:datalib_etl_render",
@@ -21,12 +22,8 @@ rust_library(
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/schema:datalib_schema",
-        "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sqlx",
-        "@datalib_crates//:tokio",
-        "@datalib_crates//:tracing",
     ],
 )
 
@@ -35,4 +32,18 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_claude_render",
     edition = "2021",
+)
+
+rust_test(
+    name = "render_store_test",
+    size = "small",
+    srcs = ["tests/render_store.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_etl_claude_render",
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "//datalib/backend/etl/providers/claude:datalib_etl_claude",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tokio",
+    ],
 )

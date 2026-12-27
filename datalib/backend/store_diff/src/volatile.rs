@@ -112,6 +112,9 @@ pub const COMMIT_COLUMNS: &[&str] = &[
     // The raw-store commit a render store's `render_cursor` row was
     // rendered from.
     "raw_commit",
+    // `organize_raw_cursor`'s hash of all that commit holds, the record of
+    // each sync in it included.
+    "raw_tree",
 ];
 
 /// Live counters on an embedded GitHub *repo* object (a PR payload carries the
