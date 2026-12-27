@@ -133,7 +133,7 @@ fn a_chat_is_laid_out_from_its_messages() {
             "<h1 class=\"page-title\" data-page-title-uuid=\"doc\">Bridge</h1>",
             "a [msg msg--chat]",
             "b [msg msg--chat msg--cont]",
-            "<tool-group: 🛠 2 tool steps>",
+            "<tool-group: 🛠 2 steps>",
             "t1 [msg msg--chat]",
             "t2 [msg msg--chat]",
             "</>",

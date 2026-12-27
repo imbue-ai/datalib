@@ -110,12 +110,12 @@ of items on another branch in a collapsed `<details class="branch">`
 aside, such an item keeps its anchor and its node, and its
 document's row leaves it out. ChatGPT and Claude use it.
 
-## Asides: runs of tool steps fold into one `<details>`
+## Asides: a run of steps folds into one `<details>`
 
 An item with `is_aside` set is machinery rather than conversation — an
 assistant's tool call or its result, or what it thought in between. The renderer wraps each *run* of
 adjacent asides in one `<details class="tool-group">`, collapsed by
-default, so a turn with five tool steps costs the reader one line.
+default, so a turn with five steps costs the reader one line ("🛠 5 steps").
 
 The `<details>` goes *outside* the per-message `<div>`s, so each message
 inside it keeps its anchor.

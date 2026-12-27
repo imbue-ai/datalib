@@ -157,26 +157,29 @@ async fn a_conversation_reads_down_the_branch_last_seen() {
     in_order(&page(), &["How fast, exactly?", "How fast?", "Quite fast."]);
 }
 
-/// claude.ai sends some thoughts with no words, between two tool calls as
-/// anywhere: one was a bare header that split the run of them in two.
+/// claude.ai sends some thoughts with no words, and a lone space before
+/// some thoughts: each was a bare header that split the run of steps in two.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_thought_with_no_words_is_left_out() {
+async fn a_block_with_no_words_is_left_out() {
     let world = world().await;
     let call = |id: &str| json!({"type": "tool_use", "id": id, "name": "Read", "input": {}});
     let thought = |words: &str| json!({"type": "thinking", "thinking": words});
     let steps = json!([
+        {"type": "text", "text": " "},
         thought("Read it twice."),
         call("t-1"),
         thought(""),
+        {"type": "text", "text": " "},
         call("t-2"),
         {"type": "text", "text": "Warp nine."},
     ]);
     let messages = vec![said("m-1", "assistant", 0, None, steps)];
     let tree = world.after(&[&chat("m-1", None, messages)]).await;
-    let thoughts = tree.iter().filter(|n| n.starts_with("LLM Thinking"));
-    assert_eq!(thoughts.count(), 1, "{tree:?}");
+    let of = |kind: &str| tree.iter().filter(|n| n.starts_with(kind)).count();
+    let made = (of("LLM Thinking"), of("Tool Call"), of("LLM Response"));
+    assert_eq!(made, (1, 2, 1), "{tree:?}");
     let page = world.page(&ids::conversation("tng", "c-1").uuid);
-    assert!(page.contains("3 tool steps"), "{page}");
+    assert!(page.contains("🛠 3 steps"), "{page}");
 }
 
 /// A task's log is read in its own order, not its events' ids'; and an

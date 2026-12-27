@@ -3,7 +3,7 @@
 //! (`sections.aside`, `branch`, `unread`, `read_with`, `author_named`) and the heading
 //! drawn over it (`node_renders.heading`). What is drawn between a chat's
 //! messages is worked out here each time it is read: its heading, a fold
-//! around each run of tool steps and around each version of the
+//! around each run of asides and around each version of the
 //! conversation the account left, and a message drawn under its author's
 //! header before it. So a new message changes no other message's piece. A
 //! page's folds are kept beside the pieces in them (`folds`). Either way the
@@ -417,7 +417,7 @@ fn page_nodes(pieces: &[Placed]) -> Vec<Laid> {
     top
 }
 
-/// A chat's nodes: each message, a run of tool steps and each run on a
+/// A chat's nodes: each message, a run of asides and each run on a
 /// version the account left folded.
 fn chat_nodes(pieces: &[Placed]) -> Vec<Laid> {
     let first_unread = pieces.iter().position(|p| p.unread);
@@ -467,7 +467,7 @@ fn chat_nodes(pieces: &[Placed]) -> Vec<Laid> {
             let n = run_end - i;
             let fold = Laid::Fold {
                 class: "tool-group".into(),
-                summary: format!("🛠 {n} tool step{}", plural(n)),
+                summary: format!("🛠 {n} step{}", plural(n)),
                 inside: (i..run_end).map(|j| piece(&pieces[j], j, None)).collect(),
             };
             place(&mut open, &mut top, fold);

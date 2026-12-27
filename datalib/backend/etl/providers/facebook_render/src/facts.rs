@@ -340,7 +340,8 @@ fn is_cookie(name: &str) -> bool {
 }
 
 fn is_time(key: &str) -> bool {
-    key == "timestamp_value" || key.ends_with("timestamp") || key.ends_with("_time")
+    let ends = ["timestamp", "_time", "_since"];
+    key == "timestamp_value" || ends.iter().any(|end| key.ends_with(end))
 }
 
 /// The export counts seconds, and milliseconds in a `…_ms` field; a time
@@ -532,5 +533,14 @@ mod tests {
             in_words("apps_and_websites_off_of_facebook"),
             "Apps and websites off of Facebook"
         );
+    }
+
+    /// `online_since`, of a device in a secret conversation, was a number.
+    #[test]
+    fn a_field_named_for_a_time_is_drawn_as_one() {
+        for key in ["creation_timestamp", "last_seen_time", "online_since"] {
+            let page = md(&json!({ key: 12_598_000_000_i64 }));
+            assert!(page.contains("2369-03-20"), "{key}: {page}");
+        }
     }
 }

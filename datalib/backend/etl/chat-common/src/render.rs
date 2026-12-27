@@ -1951,8 +1951,8 @@ mod tests {
             2,
             "two runs, two wrappers: {md}"
         );
-        assert!(md.contains("<summary>🛠 2 tool steps</summary>"), "{md}");
-        assert!(md.contains("<summary>🛠 1 tool step</summary>"), "{md}");
+        assert!(md.contains("<summary>🛠 2 steps</summary>"), "{md}");
+        assert!(md.contains("<summary>🛠 1 step</summary>"), "{md}");
         // Every aside keeps its own anchor inside the wrapper, so a
         // node still has something to scroll to.
         for uuid in ["aside-1", "aside-2", "aside-3"] {
