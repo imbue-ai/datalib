@@ -177,6 +177,7 @@ from pathlib import Path
 # script's own directory off `sys.path`.
 sys.path.insert(0, str(Path(__file__).parent))
 import make_beeper_texts
+import make_gpx_fixtures
 from library_builder import (
     ExtraGroup,
     Source,
@@ -417,6 +418,11 @@ def prepare(argv: list[str]) -> Prepared:
     beeper_data_dir = workspace / "beeper_data"
     make_beeper_texts.lay_out(beeper_fx, beeper_data_dir)
 
+    tracks = staged("tng_tracks", gpx_fx)
+    daily = workspace / tracks / "daily"
+    if not daily.exists():
+        make_gpx_fixtures.write_days(daily)
+
     # Signal: expand the JSON spec into an encrypted snapshot dir. The
     # extractor will scan this dir for `signal-backup-*` subdirs and
     # pick the newest one — same code path as a real user's
@@ -514,7 +520,7 @@ def prepare(argv: list[str]) -> Prepared:
         "tng_pdfs": ("pdf", pdf_fx, staged("tng_pdfs", pdf_fx)),
         # File-backed and rendering: GPX files, their waypoints, and where
         # each track went.
-        "tng_tracks": ("gpx", gpx_fx, staged("tng_tracks", gpx_fx)),
+        "tng_tracks": ("gpx", gpx_fx, tracks),
         # The synth input is the spec file; the ingest walk replays the
         # fixtures it wrote. The path is unused (the method is `api`).
         "garmin": ("garmin", garmin_spec, garmin_spec),

@@ -60,6 +60,7 @@ exports_files([
         ("run_sync_pipeline", [
             "library_builder.py",
             "make_beeper_texts.py",
+            "make_gpx_fixtures.py",
             "sync_drivers.py",
         ]),
         ("sql_scans", []),
@@ -607,6 +608,7 @@ py_test(
     data = [
         "library_builder.py",
         "make_beeper_texts.py",
+        "make_gpx_fixtures.py",
         "run_sync_pipeline.py",
         "sync_drivers.py",
         ":source_json",
@@ -648,6 +650,7 @@ py_test(
     data = [
         "library_builder.py",
         "make_beeper_texts.py",
+        "make_gpx_fixtures.py",
         "run_sync_pipeline.py",
         "sync_drivers.py",
         ":source_json",
@@ -990,6 +993,7 @@ py_test(
     data = [
         "library_builder.py",
         "make_beeper_texts.py",
+        "make_gpx_fixtures.py",
         "run_sync_pipeline.py",
         "sync_drivers.py",
         ":source_json",

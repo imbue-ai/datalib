@@ -172,7 +172,7 @@ table is in `:ingested_tng`.
 | `linkedin` | `P/linkedin/tests/fixtures/linkedin_tng/` | files |
 | `sms_backup_restore` | `P/sms_backup_restore/tests/fixtures/sms_backup_restore_tng/` | files |
 | `facebook` | `P/facebook/tests/fixtures/facebook_tng/` | files |
-| `gpx` | `P/gpx/tests/fixtures/gpx_tng/` | files: five recordings, each as a different app writes GPX, and ten all-day ones, written by [`make_gpx_fixtures.py`](make_gpx_fixtures.py) |
+| `gpx` | `P/gpx/tests/fixtures/gpx_tng/` | files: five recordings, each as a different app writes GPX, and ten all-day ones the build writes with [`make_gpx_fixtures.py`](make_gpx_fixtures.py) |
 | `pdf` | `P/pdf/tests/fixtures/pdf_tng/` | files, written by [`make_pdf_fixtures.py`](make_pdf_fixtures.py) |
 | `markdown` | `P/markdown/tests/fixtures/markdown_tng/`, and the symbolic links `markdown_tng_links.json` lists beside it | files: notes, images and links; every file last modified at 1980-01-01T00:00:00 UTC (`VAULT_MTIME` in [`run_sync_pipeline.py`](run_sync_pipeline.py)) |
 | `claude_code` | `P/claude_code/tests/fixtures/claude_code_tng/` | files, written by [`make_claude_code_fixtures.py`](make_claude_code_fixtures.py) |

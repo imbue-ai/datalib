@@ -8,12 +8,13 @@ hexagons, and days out that reach further) and what a search for a place and
 a time has to tell apart. Everything is invented but the towns and roads'
 rough positions.
 
-Output is checked in; this script exists to regenerate it:
+Written by the build, not checked in: `run_sync_pipeline.py` puts them in a
+`daily/` folder beside the checked-in recordings. To read them:
 
-    uv run python tests/fixtures/make_gpx_fixtures.py
+    python3 tests/fixtures/make_gpx_fixtures.py <folder>
 
-It lives here rather than beside the provider so that it is linted, as
-`make_pdf_fixtures.py` says.
+Every number is rounded and drawn from a seed of the day's own, so each run
+writes the same bytes.
 """
 
 from __future__ import annotations
@@ -22,11 +23,7 @@ import datetime
 import math
 import pathlib
 import random
-
-OUT = (
-    pathlib.Path(__file__).resolve().parents[2]
-    / "datalib/backend/etl/providers/gpx/tests/fixtures/gpx_tng/daily"
-)
+import sys
 
 Point = tuple[float, float]
 
@@ -200,11 +197,11 @@ def gpx(day: Day) -> str:
     return "\n".join(lines)
 
 
-def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
+def write_days(folder: pathlib.Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
     for day in DAYS:
-        (OUT / f"{day[0]}.gpx").write_text(gpx(day), encoding="utf-8")
+        (folder / f"{day[0]}.gpx").write_text(gpx(day), encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main()
+    write_days(pathlib.Path(sys.argv[1]))
