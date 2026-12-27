@@ -527,7 +527,7 @@ failure this is, which decides whether it retries:
 | `data` | bad input; retrying won't help | fail fast (the default when absent) |
 | `cancelled` | you were interrupted | fail fast; exit code 130 by convention |
 | `incomplete` | you gave up with work still owed, or part of the work failed, after committing what you got | fail fast: your own retries are what ran out, and the next run resumes |
-| `incompatible` | your `--prepare` refused: what you wrote is in a shape you cannot use | the step is turned off until a later start's `--prepare` does not refuse (§ "Prepare") |
+| `incompatible` | your `--prepare` refused: what you wrote is in a shape you cannot use | at the runner's start, the step is turned off until a later start's `--prepare` does not refuse; before a run, that run fails (§ "Prepare") |
 
 `outputs` on a failure reports what you *did* commit. The scheduler
 records it, your dependents read it now, and the next run resumes from
@@ -654,7 +654,7 @@ it:
 | verb | sent when | if the program does not declare it |
 | --- | --- | --- |
 | `--reset` | someone resets the step | the runner deletes `<data_root>/<id>/` itself |
-| `--prepare` | each time the runner starts, before the step's first run | nothing |
+| `--prepare` | each time the runner starts, and before the first run of a step added or changed while it runs | nothing |
 | `--compact`, `--collect` | someone asks to compact the library; `--compact` also once an upgrade has run the step again | nothing |
 | `--check` | someone saves a config, or runs `datalib-pipeline check` | the step's params are not checked before it runs |
 
@@ -693,6 +693,10 @@ Your step's `--prepare` starts only after that of every step upstream of
 it has exited, so the stores your step reads are already in this
 build's shape. Steps with no path between them may run `--prepare` at
 the same time.
+A step added to the config while the runner is going, or changed in it,
+gets its `--prepare` just before its next run instead, and so does one
+whose last `--prepare` failed. If that one fails or refuses, the run
+fails with its error without starting, and the next run asks again.
 The runner does not know whether your program changed since the last
 start, so it runs `--prepare` every time: exit quickly when there is
 nothing to do. The runner knows nothing of what a step wrote; the
@@ -708,8 +712,8 @@ step decides, and says which of these it did in its outcome line:
   the step again before the upgrade is over.
 * **refused** — what it wrote is in a shape this program cannot use,
   such as a newer build's: exit non-zero with `"failure":"incompatible"`
-  and say why on stderr. The runner turns the step off until a later
-  start's `--prepare` does not refuse.
+  and say why on stderr. At the runner's start, that turns the step off
+  until a later start's `--prepare` does not refuse.
 
 What the runner does with each is in [the runner's
 README](../../datalib/backend/dag/README.md#upgrading-a-root) §
@@ -758,7 +762,8 @@ or the download fails; the next run tries again. With
 missing file fails the run.
 
 The runner reads `needs_file` from `--prepare` only, and keeps what each
-step named until it exits. In Rust, `Emitter::needs_file` prints the
+step named until it exits or the step's config entry changes, when it
+asks again before the step's next run. In Rust, `Emitter::needs_file` prints the
 line. `datalib-step`'s `embed`, `embed_images`, and a Perseus
 `render_markdown` with `alignment_pairs` print these lines, and their
 runs only read the files.

@@ -453,7 +453,7 @@ impl Reader {
     pub async fn drawn_by_another_version(&self, source_id: &str) -> Result<bool> {
         let other: Option<i64> = sql!(
             "search_index.read.find_doc_of_other_version",
-            "SELECT 1 FROM search_documents \
+            "SELECT 1 FROM search_documents INDEXED BY search_documents_by_source \
               WHERE source_id = ?1 AND text_version != ?2 LIMIT 1"
         )
         .query_scalar()

@@ -21,10 +21,11 @@ use crate::ArtifactPath;
 use datalib_config::disk_floor::DiskFloor;
 
 use crate::events::{Event, PlannedStep, StepProgress};
+use crate::needed_files::Needs;
 use crate::scheduler::{
     apply_verb_outcome, fresh_version, invocation_env, invoke, mark_running, new_invocation_id,
-    now_stamp, record_end, record_unrun, reported_version, ConsumerQueues, Ended, InvokeError,
-    PrepareError, Runner, Serves, REFUSED_PREPARE,
+    now_stamp, record_end, record_unrun, reported_version, Before, ConsumerQueues, Ended,
+    InvokeError, PrepareError, Runner, Serves, REFUSED_PREPARE,
 };
 use crate::step::{FailureKind, StepCtx, StepError, StepOutcome, StopSignal};
 use crate::subprocess::Shrink;
@@ -145,10 +146,24 @@ pub const LOOP_OPENER: &str = "the loop";
 
 /// What a task the loop spawned ended with.
 enum Done {
-    /// A step's invocation: its id, its attempts, and how it ended.
-    Step(String, u32, Result<StepOutcome, StepError>),
-    /// A step's `--prepare`.
-    PrepareExited(String, Result<StepOutcome, InvokeError>),
+    /// A step's invocation: its id, its attempts, what `--prepare` reported
+    /// if it ran that first, and how it ended.
+    Step(
+        String,
+        u32,
+        Option<StepOutcome>,
+        Result<StepOutcome, StepError>,
+    ),
+    /// The prepare pass's `--prepare` of a step, and the fingerprint the
+    /// step had as it started.
+    PrepareExited(String, String, Result<StepOutcome, InvokeError>),
+}
+
+/// A `--prepare` that succeeded, so a run of the step as it was then needs
+/// no other.
+struct Prepared {
+    fingerprint: String,
+    needs: Option<Needs>,
 }
 
 /// How many `--prepare` processes the pass runs at once. Most exit at once
@@ -590,9 +605,8 @@ impl Runner {
         let mut taking = true;
         let mut stop_rx = self.stop.clone();
         let mut disk = DiskWatch::default();
-        // Step id → the files its `--prepare` named this launch, which
-        // each of its runs finds in place.
-        let mut needs: BTreeMap<String, crate::needed_files::Needs> = BTreeMap::new();
+        // Step id → its last `--prepare` this loop, if it succeeded.
+        let mut prepared: BTreeMap<String, Prepared> = BTreeMap::new();
         let mut prepare = match host {
             Some(_) => self.plan_prepare(graph, store).await?,
             None => None,
@@ -985,11 +999,22 @@ impl Runner {
                 let sink = self.sink.clone();
                 let id = graph.steps[i].id.clone();
                 let attempt = start.attempt;
-                let needed = needs.get(&id).cloned().map(|n| (self.models.clone(), n));
+                let models = self.models.clone();
+                let last = prepared
+                    .get(&id)
+                    .filter(|p| p.fingerprint == graph.fingerprints[i]);
+                // Only a host's loop runs `--prepare`, here as in its pass.
+                let asks = host.is_some() && graph.steps[i].takes(datalib_config::Verb::Prepare);
+                let before = match last {
+                    None if asks => Before::Prepare,
+                    _ => Before::Place(last.and_then(|p| p.needs.clone())),
+                };
                 set.spawn(async move {
-                    let needed = needed.as_ref().map(|(models, n)| (&**models, n));
-                    let res = invoke(&run, ctx, attempt, &retry, &sink, &child_env, needed).await;
-                    Done::Step(id, attempt, res)
+                    let (reported, res) = invoke(
+                        &run, ctx, attempt, &retry, &sink, &child_env, &models, before,
+                    )
+                    .await;
+                    Done::Step(id, attempt, reported, res)
                 });
             }
             for &i in &t.stops {
@@ -1162,9 +1187,9 @@ impl Runner {
                     let joined = joined
                         .expect("a live task implies a joinable one")
                         .context("step task panicked")?;
-                    let (id, attempts, res) = match joined {
-                        Done::Step(id, attempts, res) => (id, attempts, res),
-                        Done::PrepareExited(step, result) => {
+                    let (id, attempts, reported, res) = match joined {
+                        Done::Step(id, attempts, reported, res) => (id, attempts, reported, res),
+                        Done::PrepareExited(step, fingerprint, result) => {
                             // A stop drops the pass, not the outcome of a
                             // `--prepare` that has already exited.
                             let at = prepare.as_mut().map(|pass| {
@@ -1172,19 +1197,12 @@ impl Runner {
                                 (pass.job.clone(), pass.ord(&step),
                                     pass.turned_off_before.get(&step).cloned())
                             });
-                            let named = result.as_ref().ok().and_then(|o| {
-                                crate::needed_files::Needs::of(&o.needs_files)
-                            });
-                            match named {
-                                Some(named) => {
-                                    if let Some(why) = named.refusal() {
-                                        tracing::error!(step, "supervisor: {why}");
-                                    }
-                                    needs.insert(step.clone(), named);
+                            if let Ok(outcome) = &result {
+                                let needs = Needs::of(&outcome.needs_files);
+                                if let Some(why) = needs.as_ref().and_then(|n| n.refusal()) {
+                                    tracing::error!(step, "supervisor: {why}");
                                 }
-                                None => {
-                                    needs.remove(&step);
-                                }
+                                prepared.insert(step.clone(), Prepared { fingerprint, needs });
                             }
                             self.apply_prepare_exit(graph, store, &mut state, &step, at, result).await?;
                             intent_reader.seen = None;
@@ -1197,6 +1215,18 @@ impl Runner {
                     let s = slots.get_mut(&id).expect("a joined step was started");
                     let live = s.live.take().expect("a joined step was started");
                     let started = s.running.take().map(|r| r.started).unwrap_or(Seq(0));
+                    if let Some(outcome) = reported {
+                        // Recorded before how the run ended: a run that
+                        // succeeded clears `needs_rerun`, and one that
+                        // failed leaves it owed.
+                        if let Err(e) = apply_verb_outcome(graph, i, &outcome, &mut state) {
+                            tracing::error!(step = id, "supervisor: could not prepare: {e:#}");
+                        }
+                        prepared.insert(id.clone(), Prepared {
+                            fingerprint: live.consumed.fingerprint.clone(),
+                            needs: Needs::of(&outcome.needs_files),
+                        });
+                    }
                     let e = self.on_ended(graph, i, attempts, res, &live, &slots,
                         &mut state, &mut queue);
                     let moved = state.steps.get(&id).and_then(|s| s.version.clone()) != live.version_at_start;
@@ -1330,7 +1360,8 @@ impl Runner {
                 serves,
             );
             pass.running.insert(step.clone());
-            tasks.push(async move { Done::PrepareExited(step, task.await) });
+            let fingerprint = graph.fingerprints[i].clone();
+            tasks.push(async move { Done::PrepareExited(step, fingerprint, task.await) });
         }
         Ok(tasks)
     }

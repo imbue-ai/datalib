@@ -234,6 +234,8 @@ mod tests {
                 r#"
                 mkdir -p need/run
                 if [ "$0" = --prepare ]; then
+                    echo prepare >> need/prepares.txt
+                    [ ! -f need/refuse ] || {{ echo 'told to refuse' >&2; exit 1; }}
                     echo '{{"event":"needs_file","step":"x","from":"huggingface","repo":"o/m","revision":"{revision}","file":"m.bin","sha256":"{HELLO_SHA}"}}'
                     echo '{{"event":"outcome","outputs":[]}}'
                 else
@@ -273,11 +275,19 @@ mod tests {
             state.steps["need/run"].last_invocation.clone().unwrap()
         }
 
-        fn runs(root: &Path) -> usize {
-            std::fs::read_to_string(root.join("need/log.txt"))
+        fn lines(root: &Path, file: &str) -> usize {
+            std::fs::read_to_string(root.join("need").join(file))
                 .unwrap_or_default()
                 .lines()
                 .count()
+        }
+
+        fn runs(root: &Path) -> usize {
+            lines(root, "log.txt")
+        }
+
+        fn prepares(root: &Path) -> usize {
+            lines(root, "prepares.txt")
         }
 
         /// The file a step held to no network names from `--prepare` is
@@ -358,6 +368,178 @@ mod tests {
             assert!(error.contains("404"), "{error}");
             assert_eq!(answered.load(Ordering::SeqCst), 1);
             assert_eq!(runs(root.path()), 0, "the run never started");
+        }
+
+        /// The config file, as a loop already running reads it again.
+        struct Config(std::sync::Mutex<Graph>);
+        impl crate::supervisor::reload::GraphSource for Config {
+            fn load(&self) -> anyhow::Result<Graph> {
+                Ok(self.0.lock().unwrap().clone())
+            }
+        }
+
+        /// A host's loop started on `graph`, whose config may then change.
+        struct Loop {
+            store: Store,
+            config: Arc<Config>,
+            stop: tokio::sync::watch::Sender<bool>,
+            task: tokio::task::JoinHandle<anyhow::Result<()>>,
+        }
+
+        impl Loop {
+            async fn start(root: &Path, graph: Graph, models: Models) -> Loop {
+                let config = Arc::new(Config(std::sync::Mutex::new(graph.clone())));
+                let (stop, rx) = tokio::sync::watch::channel(false);
+                let runner = Runner::new(root)
+                    .models(models)
+                    .reload_from(config.clone())
+                    .stop_on(rx);
+                let root = root.to_path_buf();
+                let store = Store::open(&root).await.unwrap();
+                let task = tokio::spawn(async move {
+                    let store = Store::open(&root).await?;
+                    let ran = runner.run_forever(&graph, &store, &QuietHost).await;
+                    store.close().await;
+                    ran
+                });
+                Loop {
+                    store,
+                    config,
+                    stop,
+                    task,
+                }
+            }
+
+            fn save_config(&self, steps: Vec<StepSpec>) {
+                *self.config.0.lock().unwrap() = Graph::build(steps).unwrap();
+            }
+
+            /// `step`'s last invocation once a request for it has closed.
+            async fn sync(&self, step: &str) -> LastInvocation {
+                let id = self.store.open_request(&[step.into()], "ui").await.unwrap();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while self
+                    .store
+                    .request(&id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .closed
+                    .is_none()
+                {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "timed out waiting for the request for {step} to close"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                let state = self.store.load_state().await.unwrap();
+                state.steps[step].last_invocation.clone().unwrap()
+            }
+
+            async fn end(self) {
+                self.stop.send(true).unwrap();
+                self.task.await.unwrap().unwrap();
+                self.store.close().await;
+            }
+        }
+
+        /// A step with no `--prepare`, there so a loop has had something
+        /// to run before the config changes.
+        fn plain(id: &str) -> StepSpec {
+            let script = format!(
+                r#"mkdir -p {id}; echo '{{"event":"outcome","outputs":[{{"path":"{id}","version":"v1"}}]}}'"#
+            );
+            StepSpec::new(
+                id,
+                StepRun::Subprocess(datalib_step_graph::Command {
+                    argv: vec!["/bin/sh".into(), "-c".into(), script],
+                    env: BTreeMap::new(),
+                    params: None,
+                    network: datalib_config::Network::None,
+                }),
+            )
+        }
+
+        /// A fresh install on 2026-12-21: the starter config has no
+        /// source, so each was added to a loop already going, no
+        /// `--prepare` ran for its `embed`, and the model was never
+        /// downloaded until the app was started again.
+        #[tokio::test]
+        async fn a_step_added_while_the_loop_runs_finds_the_file_it_names() {
+            let root = tempfile::tempdir().unwrap();
+            let models = tempfile::tempdir().unwrap();
+            let (host, answered) = serve(Some(b"hello"));
+            let graph = Graph::build(vec![plain("other/run")]).unwrap();
+            let dir = Models {
+                dir: Ok(models.path().to_path_buf()),
+                huggingface: host,
+            };
+            let running = Loop::start(root.path(), graph, dir).await;
+            assert_eq!(running.sync("other/run").await.status, "succeeded");
+
+            running.save_config(vec![plain("other/run"), step(models.path(), COMMIT)]);
+            for sync in 1..=2 {
+                let last = running.sync("need/run").await;
+                assert_eq!((last.status.as_str(), &last.error), ("succeeded", &None));
+                assert_eq!(runs(root.path()), sync);
+                assert_eq!(prepares(root.path()), 1, "asked once, before its first run");
+                assert_eq!(answered.load(Ordering::SeqCst), 1, "downloaded once");
+            }
+            running.end().await;
+        }
+
+        /// An edit can change what a step reads, so it is asked again.
+        #[tokio::test]
+        async fn a_step_changed_while_the_loop_runs_finds_the_file_it_now_names() {
+            let root = tempfile::tempdir().unwrap();
+            let models = tempfile::tempdir().unwrap();
+            let (host, answered) = serve(Some(b"hello"));
+            let dir = Models {
+                dir: Ok(models.path().to_path_buf()),
+                huggingface: host,
+            };
+            let graph = Graph::build(vec![step(models.path(), COMMIT)]).unwrap();
+            let running = Loop::start(root.path(), graph, dir).await;
+            assert_eq!(running.sync("need/run").await.status, "succeeded");
+
+            let another = "0123456789abcdef0123456789abcdef01234567";
+            running.save_config(vec![step(models.path(), another)]);
+            let last = running.sync("need/run").await;
+            assert_eq!((last.status.as_str(), &last.error), ("succeeded", &None));
+            assert_eq!(prepares(root.path()), 2, "once for each definition");
+            assert_eq!(answered.load(Ordering::SeqCst), 2, "one file each");
+            running.end().await;
+        }
+
+        /// A step whose `--prepare` failed has not said what it needs, so
+        /// it does not run, its row says why, and the next sync asks again.
+        #[tokio::test]
+        async fn a_step_whose_prepare_fails_does_not_run_and_is_asked_again() {
+            let root = tempfile::tempdir().unwrap();
+            let models = tempfile::tempdir().unwrap();
+            let (host, _) = serve(Some(b"hello"));
+            let dir = Models {
+                dir: Ok(models.path().to_path_buf()),
+                huggingface: host,
+            };
+            std::fs::create_dir_all(root.path().join("need")).unwrap();
+            std::fs::write(root.path().join("need/refuse"), "").unwrap();
+            let graph = Graph::build(vec![step(models.path(), COMMIT)]).unwrap();
+            let running = Loop::start(root.path(), graph, dir).await;
+            let last = running.sync("need/run").await;
+            assert_eq!(last.status, "failed");
+            let error = last.error.unwrap();
+            assert!(
+                error.contains("--prepare") && error.contains("told to refuse"),
+                "{error}"
+            );
+            assert_eq!(runs(root.path()), 0, "the run never started");
+
+            std::fs::remove_file(root.path().join("need/refuse")).unwrap();
+            let last = running.sync("need/run").await;
+            assert_eq!((last.status.as_str(), &last.error), ("succeeded", &None));
+            running.end().await;
         }
     }
 }
