@@ -1,7 +1,9 @@
-//! A GPX file read into what Datalib uses of it: its track points, its
-//! waypoints, and the first and last point that name it. Pure: no I/O.
+//! A GPX file read into what Datalib uses of it: its tracks and routes with
+//! their points, its waypoints, and the key that names each.
+//! Pure: no I/O.
 
 use anyhow::{bail, Context, Result};
+use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl::xml::{attr_value, text_of};
 use datalib_time::IsoOffsetTimestamp;
 use quick_xml::events::{BytesStart, Event};
@@ -16,27 +18,33 @@ pub struct Fix {
 }
 
 impl Fix {
-    /// The place to five decimals, about a metre, and the time to the
-    /// second in UTC, so that one written with more digits or on another
-    /// clock names the same point. INGEST.md §"What names a file".
+    /// The time to the second in UTC, and the place no finer than telling
+    /// points apart needs: the finer it is, the more of them another
+    /// program's rounding moves. INGEST.md §"What names a file".
     pub fn normalized(&self) -> String {
+        let (lat, lon) = (self.lat, self.lon);
         let at = self.at.as_ref().map(|at| {
             let secs = at.to_unix_millis().div_euclid(1000);
             let at = IsoOffsetTimestamp::from_unix_millis(secs * 1000);
             at.expect("a time that parsed").to_rfc3339_secs()
         });
-        let at = at.unwrap_or_else(|| "undated".to_string());
-        let (lat, lon) = self.to_a_metre();
-        format!("{lat:.5},{lon:.5},{at}")
+        match at {
+            Some(at) => format!("{:.3},{:.3},{at}", rounded(lat, 3), rounded(lon, 3)),
+            None => format!("{:.4},{:.4},undated", rounded(lat, 4), rounded(lon, 4)),
+        }
     }
 
     /// Its latitude and longitude to five decimals, which is as well as a
     /// recorder knows them.
     pub fn to_a_metre(&self) -> (f64, f64) {
-        // Adding zero turns a rounded -0 into 0.
-        let round = |degrees: f64| (degrees * 1e5).round() / 1e5 + 0.0;
-        (round(self.lat), round(self.lon))
+        (rounded(self.lat, 5), rounded(self.lon, 5))
     }
+}
+
+fn rounded(degrees: f64, decimals: i32) -> f64 {
+    let unit = 10f64.powi(decimals);
+    // Adding zero turns a rounded -0 into 0.
+    (degrees * unit).round() / unit + 0.0
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,15 +57,59 @@ pub struct Waypoint {
     pub kind: Option<String>,
 }
 
+/// A `<trk>`, or a `<rte>`, whose points are its one segment.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Line {
+    pub name: Option<String>,
+    pub comment: Option<String>,
+    pub description: Option<String>,
+    /// What was being done: `hiking`.
+    pub kind: Option<String>,
+    /// Each unbroken stretch of points; one may have none.
+    pub segments: Vec<Vec<Fix>>,
+}
+
+impl Line {
+    pub fn points(&self) -> impl Iterator<Item = &Fix> {
+        self.segments.iter().flatten()
+    }
+}
+
+/// The first and last of `points`: by time where any has one, so that the
+/// order a program writes its tracks in does not matter.
+pub fn ends<'a>(points: impl IntoIterator<Item = &'a Fix>) -> Option<(&'a Fix, &'a Fix)> {
+    let points: Vec<&Fix> = points.into_iter().collect();
+    let dated = || points.iter().filter(|f| f.at.is_some());
+    let ms = |f: &&&Fix| f.at.as_ref().map(|at| at.to_unix_millis());
+    let first = dated().min_by_key(ms).or(points.first())?;
+    let last = dated().max_by_key(ms).or(points.last())?;
+    Some((first, last))
+}
+
+/// What names a run of points, wherever it is written; `None` where there
+/// is no point. Its first point does, so that more recorded after it change
+/// nothing. Without times that set the points apart, two plans that leave
+/// from one place would then be one, so every point does.
+pub fn key<'a>(points: impl IntoIterator<Item = &'a Fix>) -> Option<String> {
+    let points: Vec<&Fix> = points.into_iter().collect();
+    let (first, last) = ends(points.iter().copied())?;
+    if points.len() == 1 || first.at != last.at {
+        return Some(first.normalized());
+    }
+    let place = |f: &&Fix| format!("{:.3},{:.3}", rounded(f.lat, 3), rounded(f.lon, 3));
+    let places: Vec<String> = points.iter().map(place).collect();
+    let all = blake3_hex(places.join(" ").as_bytes());
+    Some(format!("{} points {all}", points.len()))
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Gpx {
     /// What the file calls itself, else its first named track or route.
     pub name: Option<String>,
     pub creator: Option<String>,
-    /// Every track's points, in the file's order.
-    pub track: Vec<Fix>,
-    /// Every route's points: where someone planned to go.
-    pub route: Vec<Fix>,
+    pub tracks: Vec<Line>,
+    /// Where someone planned to go.
+    pub routes: Vec<Line>,
     pub waypoints: Vec<Waypoint>,
     /// Points with no place on the globe, which are left out.
     pub unplaced: usize,
@@ -66,29 +118,32 @@ pub struct Gpx {
 }
 
 impl Gpx {
-    /// The first and last point: of the tracks, else of the routes, else
-    /// of the waypoints. By time where any has one, so that the order a
-    /// program writes its tracks in does not matter.
+    pub fn track_points(&self) -> impl Iterator<Item = &Fix> {
+        self.tracks.iter().flat_map(Line::points)
+    }
+
+    pub fn route_points(&self) -> impl Iterator<Item = &Fix> {
+        self.routes.iter().flat_map(Line::points)
+    }
+
+    /// The points that name the file: of the tracks, else of the routes,
+    /// else of the waypoints.
+    fn naming(&self) -> Vec<&Fix> {
+        let of_waypoints = || self.waypoints.iter().map(|w| &w.fix).collect();
+        [self.track_points().collect(), self.route_points().collect()]
+            .into_iter()
+            .find(|points: &Vec<&Fix>| !points.is_empty())
+            .unwrap_or_else(of_waypoints)
+    }
+
     pub fn ends(&self) -> Option<(&Fix, &Fix)> {
-        let fixes: Vec<&Fix> = if !self.track.is_empty() {
-            self.track.iter().collect()
-        } else if !self.route.is_empty() {
-            self.route.iter().collect()
-        } else {
-            self.waypoints.iter().map(|w| &w.fix).collect()
-        };
-        let dated = || fixes.iter().filter(|f| f.at.is_some());
-        let ms = |f: &&&Fix| f.at.as_ref().map(|at| at.to_unix_millis());
-        let first = dated().min_by_key(ms).or(fixes.first())?;
-        let last = dated().max_by_key(ms).or(fixes.last())?;
-        Some((first, last))
+        ends(self.naming())
     }
 
     /// What names the recording, whatever its file is called; `None` where
     /// it holds no point.
     pub fn key(&self) -> Option<String> {
-        let (first, last) = self.ends()?;
-        Some(format!("{} {}", first.normalized(), last.normalized()))
+        key(self.naming())
     }
 }
 
@@ -120,7 +175,6 @@ pub fn parse(bytes: &[u8]) -> Result<Gpx> {
     let mut reader = Reader::from_str(text.trim_start_matches('\u{feff}'));
     reader.config_mut().expand_empty_elements = true;
     let mut gpx = Gpx::default();
-    let mut names: [Option<String>; 3] = [None, None, None];
     let mut open: Vec<String> = Vec::new();
     let mut said = String::new();
     let mut point: Option<Reading> = None;
@@ -146,6 +200,12 @@ pub fn parse(bytes: &[u8]) -> Result<Gpx> {
                     ("wpt", Some("gpx")) => Some(In::Waypoints),
                     _ => None,
                 };
+                match tag {
+                    "trk" => gpx.tracks.push(Line::default()),
+                    "rte" => gpx.routes.push(Line::default()),
+                    "trkseg" => last(&mut gpx.tracks).segments.push(Vec::new()),
+                    _ => {}
+                }
                 open.push(tag.to_string());
                 if let Some(list) = list {
                     point = Some(Reading {
@@ -181,19 +241,17 @@ pub fn parse(bytes: &[u8]) -> Result<Gpx> {
                         gpx.take(read);
                     }
                     Some(_) => {}
-                    None if tag == "name" => {
-                        // The file's own, a track's, then a route's.
-                        let which = match open.last().map(String::as_str) {
-                            Some("metadata" | "gpx") => Some(0),
-                            Some("trk") => Some(1),
-                            Some("rte") => Some(2),
+                    None => {
+                        let said_of = match open.last().map(String::as_str) {
+                            Some("metadata" | "gpx") if tag == "name" => Some(&mut gpx.name),
+                            Some("trk") => last(&mut gpx.tracks).says(&tag),
+                            Some("rte") => last(&mut gpx.routes).says(&tag),
                             _ => None,
                         };
-                        if let Some(name) = which.map(|i| &mut names[i]) {
-                            *name = name.take().or_else(value);
+                        if let Some(said_of) = said_of {
+                            *said_of = said_of.take().or_else(value);
                         }
                     }
-                    None => {}
                 }
                 said.clear();
             }
@@ -206,8 +264,32 @@ pub fn parse(bytes: &[u8]) -> Result<Gpx> {
     if !is_gpx {
         bail!("it is empty");
     }
-    gpx.name = names.into_iter().flatten().next();
+    let named = gpx.tracks.iter().chain(&gpx.routes);
+    gpx.name = gpx
+        .name
+        .or_else(|| named.filter_map(|l| l.name.clone()).next());
     Ok(gpx)
+}
+
+/// The one being read, or a new one where its element is missing.
+fn last<T: Default>(of: &mut Vec<T>) -> &mut T {
+    if of.is_empty() {
+        of.push(T::default());
+    }
+    of.last_mut().expect("just filled")
+}
+
+impl Line {
+    /// Where the text of its child `tag` goes.
+    fn says(&mut self, tag: &str) -> Option<&mut Option<String>> {
+        match tag {
+            "name" => Some(&mut self.name),
+            "cmt" => Some(&mut self.comment),
+            "desc" => Some(&mut self.description),
+            "type" => Some(&mut self.kind),
+            _ => None,
+        }
+    }
 }
 
 impl Gpx {
@@ -225,8 +307,8 @@ impl Gpx {
             at: at.and_then(Result::ok),
         };
         match p.list {
-            In::Track => self.track.push(fix),
-            In::Route => self.route.push(fix),
+            In::Track => last(&mut last(&mut self.tracks).segments).push(fix),
+            In::Route => last(&mut last(&mut self.routes).segments).push(fix),
             In::Waypoints => self.waypoints.push(Waypoint {
                 fix,
                 elevation: p.elevation,
@@ -281,17 +363,17 @@ mod tests {
             read(&point).unwrap().waypoints[0].fix.normalized()
         };
         let written = key("37.8000200", "2364-04-13T08:00:00.000Z");
-        assert_eq!(written, "37.80002,0.00000,2364-04-13T08:00:00+00:00");
+        assert_eq!(written, "37.800,0.000,2364-04-13T08:00:00+00:00");
         assert_eq!(key("37.80002", "2364-04-13T09:00:00+01:00"), written);
-        assert_eq!(key("37.800021", "2364-04-13T08:00:00"), written);
-        assert_ne!(key("37.80003", "2364-04-13T08:00:00Z"), written);
+        assert_eq!(key("37.80041", "2364-04-13T08:00:00"), written);
+        assert_ne!(key("37.80100", "2364-04-13T08:00:00Z"), written);
         assert_ne!(key("37.80002", "2364-04-13T08:00:01Z"), written);
         assert_ne!(key("37.80002", "stardate"), written);
     }
 
     /// Some programs write the newest track first.
     #[test]
-    fn a_file_is_named_by_when_it_starts_and_ends_not_by_its_order() {
+    fn a_file_is_named_by_where_and_when_it_starts_not_by_its_order() {
         let day = |d: u8, lat: f64| point("trkpt", lat, &format!("2364-04-{d:02}T08:00:00Z"));
         let (a, b, c) = (day(13, 1.0), day(14, 2.0), day(15, 3.0));
         let forward = read(
@@ -301,21 +383,12 @@ mod tests {
             ]
             .concat(),
         );
-        let backward = read(
-            &[
-                track(std::slice::from_ref(&c)),
-                track(&[a.clone(), b.clone()]),
-            ]
-            .concat(),
-        );
+        let backward = read(&[track(&[c]), track(&[a.clone(), b.clone()])].concat());
         let key = forward.unwrap().key().unwrap();
-        assert_eq!(
-            key,
-            "1.00000,-122.40000,2364-04-13T08:00:00+00:00 3.00000,-122.40000,2364-04-15T08:00:00+00:00"
-        );
+        assert_eq!(key, "1.000,-122.400,2364-04-13T08:00:00+00:00");
         assert_eq!(backward.unwrap().key().unwrap(), key);
-        // Neither a waypoint, a name nor a point in the middle is in it.
-        let edited = [point("wpt", 9.0, "2399-01-01T00:00:00Z"), track(&[a, c])].concat();
+        // Neither a waypoint, a name nor any later point is in it.
+        let edited = [point("wpt", 9.0, "2399-01-01T00:00:00Z"), track(&[a, b])].concat();
         assert_eq!(read(&edited).unwrap().key().unwrap(), key);
     }
 
@@ -323,14 +396,33 @@ mod tests {
     fn a_file_with_no_track_is_named_by_its_route_then_its_waypoints() {
         let route = "<rte><rtept lat='1' lon='2'/><rtept lat='3' lon='4'/></rte>";
         let waypoint = "<wpt lat='5' lon='6'/>";
-        let both = read(&[waypoint, route].concat()).unwrap().key();
-        assert_eq!(
-            both.unwrap(),
-            "1.00000,2.00000,undated 3.00000,4.00000,undated"
-        );
-        let one = read(waypoint).unwrap().key().unwrap();
-        assert_eq!(one, "5.00000,6.00000,undated 5.00000,6.00000,undated");
+        let key = |points: &str| read(points).unwrap().key().unwrap();
+        assert_eq!(key(&[waypoint, route].concat()), key(route));
+        assert!(key(route).starts_with("2 points "), "{}", key(route));
+        assert_eq!(key(waypoint), "5.0000,6.0000,undated");
         assert_eq!(read("").unwrap().key(), None);
+    }
+
+    /// Points that share one time were stamped when the file was made, which
+    /// says as little of them as no time.
+    #[test]
+    fn two_plans_between_the_same_places_are_two() {
+        let plan = |middle: &str, at: &str| {
+            let stop = |lat: &str| format!("<rtept lat='{lat}' lon='2'>{at}</rtept>");
+            read(&format!(
+                "<rte>{}{}{}</rte>",
+                stop("1"),
+                stop(middle),
+                stop("3")
+            ))
+            .unwrap()
+            .key()
+            .unwrap()
+        };
+        for at in ["", "<time>1970-01-01T00:00:00Z</time>"] {
+            assert_ne!(plan("2", at), plan("2.5", at));
+            assert_eq!(plan("2", at), plan("2.00001", at));
+        }
     }
 
     #[test]
@@ -353,6 +445,30 @@ mod tests {
     }
 
     #[test]
+    fn a_track_has_its_own_words_and_segments() {
+        let gpx = read(
+            "<trk><name>Ridge</name><cmt>windy</cmt><desc>Up &amp; over</desc>\
+             <type>hiking</type><extensions><name>no</name></extensions>\
+             <trkseg><trkpt lat='1' lon='2'><name>nor this</name></trkpt></trkseg><trkseg/>\
+             <trkseg><trkpt lat='3' lon='4'/><trkpt lat='5' lon='6'/></trkseg></trk>\
+             <trk/><rte><name>Way home</name><rtept lat='7' lon='8'/></rte>",
+        )
+        .unwrap();
+        let sizes = |line: &Line| line.segments.iter().map(Vec::len).collect::<Vec<_>>();
+        let [ridge, unnamed] = &gpx.tracks[..] else {
+            panic!("{:?}", gpx.tracks)
+        };
+        assert_eq!(sizes(ridge), [1, 0, 2]);
+        let said = [&ridge.name, &ridge.comment, &ridge.description, &ridge.kind];
+        let said = said.map(|s| s.as_deref().unwrap());
+        assert_eq!(said, ["Ridge", "windy", "Up & over", "hiking"]);
+        assert_eq!(*unnamed, Line::default());
+        assert_eq!(gpx.routes[0].name.as_deref(), Some("Way home"));
+        assert_eq!(sizes(&gpx.routes[0]), [1]);
+        assert_eq!(gpx.name.as_deref(), Some("Ridge"));
+    }
+
+    #[test]
     fn a_point_with_no_place_is_counted_and_one_with_no_time_is_kept() {
         let points = [
             "<trkpt lat='91' lon='0'/>".to_string(),
@@ -361,7 +477,8 @@ mod tests {
             point("trkpt", 1.0, "yesterday"),
         ];
         let gpx = read(&track(&points)).unwrap();
-        assert_eq!((gpx.track.len(), gpx.unplaced, gpx.misdated), (1, 3, 1));
+        let kept = gpx.track_points().count();
+        assert_eq!((kept, gpx.unplaced, gpx.misdated), (1, 3, 1));
     }
 
     /// A recorder that lost power leaves half a file, which names itself by

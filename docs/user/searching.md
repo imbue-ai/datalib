@@ -429,11 +429,11 @@ Two boxes keep what is in both, so a second one narrows the first, and
 it. A box's edge is not exact, in or out.
 
 **A recorded track is found by everywhere it went.** `h3:`, `near:` and
-`bbox:` find a [GPX recording](sources/gpx.md) that passed through, and with
+`bbox:` find a [GPX track](sources/gpx.md) that passed through, and with
 `after:` or `before:` beside them, one that was there at that time:
 `near:44.43,-110.59,2km after:2024-06-01 before:2024-07-01` leaves out a
-recording that passed in May, even if it ran on into June somewhere else. A
-time alone finds every recording that was going on during it. Tracks are kept
+track that passed in May, even if it ran on into June somewhere else. A
+time alone finds every track that was being recorded during it. Tracks are kept
 by H3 cell, about 350 m across unless the source is set otherwise, so one that
 passed a cell's width outside the place can be found too. The places map
 shades the cells they went through, under what has a place of its own.

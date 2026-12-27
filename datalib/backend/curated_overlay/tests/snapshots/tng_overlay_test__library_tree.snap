@@ -254,25 +254,25 @@ Data  [area]
       - A record of pdf_paths could not be fetched from the source: classify: Invalid PDF structure (holodeck/corrupt.pdf)  (Problem)
   tng_tracks  [data]
     daily  [Folder]
-      - 2367-06-20  (GPX Track)
-      - 2367-06-21  (GPX Track)
-      - 2367-06-22  (GPX Track)
-      - 2367-06-23  (GPX Track)
-      - 2368-03-02  (GPX Track)
-      - 2368-03-03  (GPX Track)
-      - 2368-03-04  (GPX Track)
-      - 2368-03-05  (GPX Track)
-      - 2368-03-06  (GPX Track)
-      - 2368-03-07  (GPX Track)
+      - 2367-06-20  (GPX File)
+      - 2367-06-21  (GPX File)
+      - 2367-06-22  (GPX File)
+      - 2367-06-23  (GPX File)
+      - 2368-03-02  (GPX File)
+      - 2368-03-03  (GPX File)
+      - 2368-03-04  (GPX File)
+      - 2368-03-05  (GPX File)
+      - 2368-03-06  (GPX File)
+      - 2368-03-07  (GPX File)
     enterprise  [Folder]
-      - Away team, Presidio  (GPX Track)
+      - Away team, Presidio  (GPX File)
     holodeck  [Folder]
-      - Holodeck 3 hike  (GPX Track)
+      - Holodeck 3 hike  (GPX File)
     routes  [Folder]
-      - Course to Starbase 74  (GPX Track)
+      - Course to Starbase 74  (GPX File)
     shuttlecraft  [Folder]
-      - Driving @ Bozeman  (GPX Track)
-      - Shuttle Galileo survey  (GPX Track)
+      - Driving @ Bozeman  (GPX File)
+      - Shuttle Galileo survey  (GPX File)
   garmin  [data]
   ship-air  [data]
   facebook  [data]

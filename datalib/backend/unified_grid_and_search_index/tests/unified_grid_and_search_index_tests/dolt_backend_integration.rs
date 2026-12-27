@@ -1466,6 +1466,11 @@ async fn a_place_and_a_time_find_the_tracks_that_were_there_then() {
             .await
             .unwrap();
     }
+    test_sql!("UPDATE datalib_nodes SET document_uuid = 'voyage' WHERE uuid = 'ferry'")
+        .query()
+        .execute(&writer)
+        .await
+        .unwrap();
     commit(&writer, "tracks").await;
 
     let near_bay = "near:37.8199,-122.4783,1km";
@@ -1566,10 +1571,11 @@ async fn a_place_and_a_time_find_the_tracks_that_were_there_then() {
     assert_eq!(counts("", None).await, both);
     // Where it was on the 13th, not everywhere it ever went.
     assert_eq!(counts(&on(13), None).await, [(in_bay, 1)]);
-    let ferry = ["ferry".to_string()];
-    let mut ferrys = vec![(in_bay, 1), (in_sydney, 1)];
-    ferrys.sort();
-    assert_eq!(counts("", Some(&ferry)).await, ferrys);
+    // Free text names a document: every track in it is counted.
+    let voyage = ["voyage".to_string()];
+    let mut in_it = vec![(in_bay, 1), (in_sydney, 1)];
+    in_it.sort();
+    assert_eq!(counts("", Some(&voyage)).await, in_it);
 }
 
 /// `h3:<cell>` finds the rows located in a cell by H3's parent links, so

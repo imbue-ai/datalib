@@ -9,21 +9,33 @@ fn identity(source_id: &str, entity_kind: &'static str, natural_key: String) -> 
     Identity::mint(gpx, source_id, None, entity_kind, natural_key, None)
 }
 
-/// A recording is its first and last point (`Gpx::key`), so the file may be
-/// renamed, moved or edited in between and stay the same one.
-pub fn track(source_id: &str, recording: &str) -> Identity {
-    identity(source_id, "track", recording.to_string())
+/// A file is the first point in it (`Gpx::key`), so it may be renamed,
+/// moved, edited or recorded on, and stay the same one.
+pub fn file(source_id: &str, recording: &str) -> Identity {
+    identity(source_id, "file", recording.to_string())
 }
 
-/// A waypoint is its recording and its own point. `nth` counts from 0 those
-/// of one recording at one place and time.
-pub fn waypoint(source_id: &str, recording: &str, point: &str, nth: usize) -> Identity {
+/// Something in a file: `is` one of [`TRACK`] and those beside it, `key` its
+/// own first point. `nth` counts from 0 those of
+/// one file that have the same.
+pub fn within(
+    source_id: &str,
+    recording: &str,
+    is: &'static str,
+    key: &str,
+    nth: usize,
+) -> Identity {
     let key = match nth {
-        0 => composite_key(&[recording, point]),
-        nth => composite_key(&[recording, point, &nth.to_string()]),
+        0 => composite_key(&[recording, key]),
+        nth => composite_key(&[recording, key, &nth.to_string()]),
     };
-    identity(source_id, "waypoint", key)
+    identity(source_id, is, key)
 }
+
+pub const WAYPOINT: &str = "waypoint";
+pub const ROUTE: &str = "route";
+pub const TRACK: &str = "track";
+pub const SEGMENT: &str = "segment";
 
 /// A folder under the source's root, by its path there (`Missions/Borg`).
 pub fn folder(source_id: &str, path: &str) -> Identity {

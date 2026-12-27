@@ -1,13 +1,14 @@
-//! One recording as nodes: the document, whose own body says when and
-//! where it began and ended, and each waypoint.
+//! One recording as nodes: the file, which is the document, and in it each
+//! waypoint, route and track, and in a track its segments.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use anyhow::Result;
 use datalib_etl_doc_common::in_place::Found;
-use datalib_etl_gpx::gpx::{Fix, Gpx, Waypoint};
+use datalib_etl_gpx::gpx::{self, Fix, Gpx, Line, Waypoint};
 use datalib_etl_organize::NodeParts;
-use datalib_etl_render::blocks::{em, facts, name, para, place, text, Block, Inline};
+use datalib_etl_render::blocks::{em, facts, name, para, place, strong, text, Block, Inline};
 use datalib_etl_render::folders;
 use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::node_parts::DocumentFacts;
@@ -15,6 +16,7 @@ use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeBuilder};
+use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
@@ -34,7 +36,7 @@ pub struct Copy {
     pub gpx: Option<Gpx>,
 }
 
-/// The files with one first and last point: one recording, and its edits.
+/// The files that begin at one place and time: one recording, and its edits.
 pub struct Recording<'a> {
     pub source_id: &'a str,
     pub key: &'a str,
@@ -52,9 +54,20 @@ impl Recording<'_> {
         paths.map(String::as_str)
     }
 
-    /// The first of its files that can be read.
+    /// Those of its files that can be read, the one with the most points
+    /// first: another may be an earlier export of it, or a part.
+    fn fullest_first(&self) -> Vec<(&Copy, &Gpx)> {
+        let mut copies = Vec::new();
+        for copy in &self.copies {
+            copies.extend(copy.gpx.as_ref().map(|gpx| (copy, gpx)));
+        }
+        let points = |gpx: &Gpx| gpx.track_points().chain(gpx.route_points()).count();
+        copies.sort_by_key(|(_, gpx)| Reverse(points(gpx)));
+        copies
+    }
+
     fn read(&self) -> Option<&Gpx> {
-        self.copies.iter().find_map(|c| c.gpx.as_ref())
+        self.fullest_first().first().map(|(_, gpx)| *gpx)
     }
 
     fn deleted_at(&self) -> Option<String> {
@@ -72,23 +85,21 @@ impl Recording<'_> {
     }
 
     pub fn nodes(&self, grain: Grain) -> Result<Vec<NodeParts>> {
-        let own = ids::track(self.source_id, self.key);
+        let own = ids::file(self.source_id, self.key);
         let uuid = own.uuid.clone();
         let title = self.title();
         let at = self.folder(&self.first().found.paths[0]);
-        let node = DataNodeRow::new(&uuid, self.source_id, kinds::GPX_TRACK)
+        let node = DataNodeRow::new(&uuid, self.source_id, kinds::GPX_FILE)
             .named(title.clone())
             .upstream(own.entity_kind, own.natural_key, None)
             .under(&at);
-        let waypoints = self.waypoints();
+        let holds = self.holds();
         let ends = self.read().and_then(Gpx::ends);
-        let stamp = |fix: Option<&Fix>| Some(fix?.at.as_ref()?.to_rfc3339());
         let mut document = self.part(&node, &uuid, self.first(), |row| {
-            row.created_at(stamp(ends.map(|(first, _)| first)))
-                .modified_at(stamp(ends.map(|(_, last)| last)))
+            dated(row, ends)
                 .words(self.words(&title))
                 .is_document(true)
-                .item_count(waypoints.len() as i64)
+                .item_count((holds.waypoints.len() + holds.lines.len()) as i64)
         })?;
         document.section =
             Some(Section::says(Some(&uuid), self.says(&title, ends)).at(OrderKey::position(0)));
@@ -96,45 +107,168 @@ impl Recording<'_> {
         document.filings = self.filings(&uuid, &at);
         document.document = Some(DocumentFacts {
             front: self.front(&title),
-            track: self.track(grain),
             ..DocumentFacts::default()
         });
-        let waypoints = waypoints.iter().enumerate();
-        let waypoints = waypoints.map(|(i, w)| self.waypoint(w, i + 1, &node));
-        std::iter::once(Ok(document)).chain(waypoints).collect()
+        let mut nodes = vec![document];
+        for waypoint in &holds.waypoints {
+            nodes.push(self.waypoint(waypoint, nodes.len(), &node)?);
+        }
+        let alone = holds.lines.len() == 1;
+        let mut nth = BTreeMap::new();
+        for line in &holds.lines {
+            let nth: &mut usize = nth.entry(line.is).or_default();
+            *nth += 1;
+            let called = match (&line.line.name, alone) {
+                (Some(name), _) => name.clone(),
+                (None, true) => title.clone(),
+                (None, false) => format!("{title}, {} {nth}", line.is),
+            };
+            self.line(line, &called, grain, &node, &mut nodes)?;
+        }
+        Ok(nodes)
     }
 
-    /// Every waypoint any of its files has, once each.
-    fn waypoints(&self) -> Vec<Placed<'_>> {
-        let mut placed: BTreeMap<(String, usize), Placed> = BTreeMap::new();
-        let mut order = Vec::new();
-        for copy in &self.copies {
-            let mut here: BTreeMap<String, usize> = BTreeMap::new();
-            for waypoint in copy.gpx.iter().flat_map(|gpx| &gpx.waypoints) {
-                let point = waypoint.fix.normalized();
-                let nth = here.entry(point.clone()).or_default();
-                let key = (point.clone(), *nth);
-                *nth += 1;
-                if placed.contains_key(&key) {
+    /// What any of its files has, once each.
+    fn holds(&self) -> Holds<'_> {
+        let mut holds = Holds::default();
+        let mut waypoints = BTreeMap::new();
+        let mut lines = BTreeMap::new();
+        let mut segments = BTreeMap::new();
+        for (copy, gpx) in self.fullest_first() {
+            let mut here = Counted::default();
+            for waypoint in &gpx.waypoints {
+                let own = here.next(ids::WAYPOINT, waypoint.fix.normalized());
+                waypoints.entry(own.clone()).or_insert_with(|| {
+                    holds.waypoints.push(Placed {
+                        waypoint,
+                        copy,
+                        own,
+                    })
+                });
+            }
+            let routes = gpx.routes.iter().map(|line| (ids::ROUTE, line));
+            let tracks = gpx.tracks.iter().map(|line| (ids::TRACK, line));
+            for (is, line) in routes.chain(tracks) {
+                let own = here.next(is, key_of(line.points()));
+                let at = *lines.entry((is, own.clone())).or_insert_with(|| {
+                    holds.lines.push(Drawn {
+                        is,
+                        line,
+                        copy,
+                        own,
+                        copies: Vec::new(),
+                        segments: Vec::new(),
+                    });
+                    holds.lines.len() - 1
+                });
+                let drawn = &mut holds.lines[at];
+                drawn.copies.push(line);
+                if is == ids::ROUTE {
                     continue;
                 }
-                order.push(key.clone());
-                let (point, nth) = key.clone();
-                let own = Placed {
-                    waypoint,
-                    copy,
-                    point,
-                    nth,
-                };
-                placed.insert(key, own);
+                for points in line.segments.iter().filter(|points| !points.is_empty()) {
+                    let own = here.next(ids::SEGMENT, key_of(points));
+                    segments.entry(own.clone()).or_insert_with(|| {
+                        drawn.segments.push(Segment { points, copy, own });
+                    });
+                }
             }
         }
-        let placed = order.iter().filter_map(|key| placed.remove(key));
-        placed.collect()
+        holds
+    }
+
+    /// A track or a route, and the segments of a track.
+    fn line(
+        &self,
+        drawn: &Drawn<'_>,
+        called: &str,
+        grain: Grain,
+        document: &DataNodeRow,
+        nodes: &mut Vec<NodeParts>,
+    ) -> Result<()> {
+        let kind = match drawn.is {
+            ids::ROUTE => kinds::GPX_ROUTE,
+            _ => kinds::GPX_TRACK,
+        };
+        let line = drawn.line;
+        let ends = gpx::ends(line.points());
+        let under = (document.uuid.as_str(), document);
+        let node = self.inside(drawn.is, kind, &drawn.own, called, nodes.len(), under);
+        let mut part = self.part(&node, &document.uuid, drawn.copy, |row| {
+            dated(row, ends).words(called.to_string())
+        })?;
+        let mut cells = Cells::default();
+        for copy in &drawn.copies {
+            cells.add(copy.points(), grain);
+        }
+        part.track = cells.into_rows();
+        let mut title = vec![strong(called)];
+        title.extend(line.kind.as_ref().map(|kind| text(format!(" · {kind}"))));
+        let mut says = vec![Block::Para(title)];
+        says.extend(ends.map(|ends| went(ends, line.points().count())));
+        let more = [&line.comment, &line.description].into_iter().flatten();
+        says.extend(more.map(|said| Block::Plain(said.clone())));
+        self.say(&mut part, nodes.len(), says);
+        nodes.push(part);
+
+        for (i, segment) in drawn.segments.iter().enumerate() {
+            let name = format!("Segment {}", i + 1);
+            let under = (node.uuid.as_str(), document);
+            let own = &segment.own;
+            let row = self.inside(
+                ids::SEGMENT,
+                kinds::GPX_SEGMENT,
+                own,
+                &name,
+                nodes.len(),
+                under,
+            );
+            let ends = gpx::ends(segment.points);
+            let mut part = self.part(&row, &document.uuid, segment.copy, |row| {
+                dated(row, ends).words(format!("{called}, segment {}", i + 1))
+            })?;
+            // Alone, it says nothing its track does not.
+            if drawn.segments.len() > 1 {
+                let mut says = vec![Block::Para(vec![text(name)])];
+                says.extend(ends.map(|ends| went(ends, segment.points.len())));
+                self.say(&mut part, nodes.len(), says);
+            }
+            nodes.push(part);
+        }
+        Ok(())
+    }
+
+    /// The node of something in the file, `at` in its order, under the node
+    /// and in the document `under` says.
+    fn inside(
+        &self,
+        is: &'static str,
+        kind: Kind,
+        (key, nth): &(String, usize),
+        called: &str,
+        at: usize,
+        (parent, document): (&str, &DataNodeRow),
+    ) -> DataNodeRow {
+        let own = ids::within(self.source_id, self.key, is, key, *nth);
+        DataNodeRow::new(&own.uuid, self.source_id, kind)
+            .named(called.to_string())
+            .upstream(own.entity_kind, own.natural_key, None)
+            .sort_key(format!("{at:010}"))
+            .under(&Lineage {
+                parent_uuid: Some(parent.to_string()),
+                place_uuid: document.place_uuid.clone(),
+            })
+    }
+
+    fn say(&self, part: &mut NodeParts, at: usize, says: Vec<Block>) {
+        let class = msg_class(Provider::Gpx, &[PAGE_PART]);
+        let section = Section::in_box(part.uuid(), class, says);
+        part.section = Some(section.at(OrderKey::position(at)));
     }
 
     fn waypoint(&self, w: &Placed<'_>, at: usize, document: &DataNodeRow) -> Result<NodeParts> {
-        let own = ids::waypoint(self.source_id, self.key, &w.point, w.nth);
+        let (point, nth) = &w.own;
+        let own = ids::within(self.source_id, self.key, ids::WAYPOINT, point, *nth);
         let uuid = own.uuid.clone();
         let Fix { lat, lon, at: when } = &w.waypoint.fix;
         let said = &w.waypoint;
@@ -161,8 +295,7 @@ impl Recording<'_> {
         let mut says = vec![Block::Para(line)];
         let more = [&said.comment, &said.description].into_iter().flatten();
         says.extend(more.map(|said| Block::Plain(said.clone())));
-        let class = msg_class(Provider::Gpx, &[PAGE_PART]);
-        part.section = Some(Section::in_box(&uuid, class, says).at(OrderKey::position(at)));
+        self.say(&mut part, at, says);
         Ok(part)
     }
 
@@ -205,30 +338,18 @@ impl Recording<'_> {
             says.push(para("This file has no points in it."));
             return says;
         };
-        let end = |fix: &Fix| {
-            let mut said = vec![place_of(None, fix)];
-            if let Some(at) = &fix.at {
-                said.extend([text(" "), Inline::Time(at.to_rfc3339())]);
-            }
-            said
-        };
-        let mut rows = vec![("Began", end(first)), ("Ended", end(last))];
-        let counts = [("Track points", &gpx.track), ("Route points", &gpx.route)];
-        for (label, points) in counts {
-            if !points.is_empty() {
-                rows.push((label, vec![text(points.len().to_string())]));
-            }
-        }
+        let mut rows = vec![
+            ("Began", place_and_time(first)),
+            ("Ended", place_and_time(last)),
+        ];
+        let counts = [
+            ("Track points", gpx.track_points().count()),
+            ("Route points", gpx.route_points().count()),
+        ];
+        let counts = counts.into_iter().filter(|(_, points)| *points > 0);
+        rows.extend(counts.map(|(label, points)| (label, vec![text(points.to_string())])));
         says.push(facts(rows));
         says
-    }
-
-    fn track(&self, grain: Grain) -> Vec<datalib_schema::track_cells::TrackCell> {
-        let mut cells = Cells::default();
-        for gpx in self.copies.iter().filter_map(|c| c.gpx.as_ref()) {
-            cells.add(gpx.track.iter().chain(&gpx.route), grain);
-        }
-        cells.into_rows()
     }
 
     fn problems(&self, uuid: &str) -> Vec<ProblemRow> {
@@ -312,12 +433,80 @@ fn place_of(name: Option<&str>, fix: &Fix) -> Inline {
     place(name, lat, lon)
 }
 
-/// A waypoint, what names it, and a file that has it.
+fn place_and_time(fix: &Fix) -> Vec<Inline> {
+    let mut said = vec![place_of(None, fix)];
+    if let Some(at) = &fix.at {
+        said.extend([text(" "), Inline::Time(at.to_rfc3339())]);
+    }
+    said
+}
+
+/// From where and when to where and when, over how many points.
+fn went((first, last): (&Fix, &Fix), points: usize) -> Block {
+    let mut said = place_and_time(first);
+    said.push(text(" to "));
+    said.extend(place_and_time(last));
+    let s = if points == 1 { "" } else { "s" };
+    said.push(text(format!(" · {points} point{s}")));
+    Block::Para(said)
+}
+
+fn dated(row: DatalibNodeBuilder, ends: Option<(&Fix, &Fix)>) -> DatalibNodeBuilder {
+    let stamp = |fix: &Fix| fix.at.as_ref().map(|at| at.to_rfc3339());
+    row.created_at(ends.and_then(|(first, _)| stamp(first)))
+        .modified_at(ends.and_then(|(_, last)| stamp(last)))
+}
+
+/// What a file holds, in the order a page lists it.
+#[derive(Default)]
+struct Holds<'a> {
+    waypoints: Vec<Placed<'a>>,
+    /// Routes, then tracks.
+    lines: Vec<Drawn<'a>>,
+}
+
+/// What names a thing among those of its file: its points, and which it is
+/// of those with the same.
+type Own = (String, usize);
+
+/// How many things of each sort and key one file has had so far.
+#[derive(Default)]
+struct Counted(BTreeMap<(&'static str, String), usize>);
+
+impl Counted {
+    fn next(&mut self, is: &'static str, key: String) -> Own {
+        let had = self.0.entry((is, key.clone())).or_default();
+        *had += 1;
+        (key, *had - 1)
+    }
+}
+
+/// A waypoint, and a file that has it.
 struct Placed<'a> {
     waypoint: &'a Waypoint,
     copy: &'a Copy,
-    point: String,
-    nth: usize,
+    own: Own,
+}
+
+/// A track or a route, and the fullest file that has it.
+struct Drawn<'a> {
+    is: &'static str,
+    line: &'a Line,
+    copy: &'a Copy,
+    own: Own,
+    /// It as each file has it, which may have points the others lack.
+    copies: Vec<&'a Line>,
+    segments: Vec<Segment<'a>>,
+}
+
+struct Segment<'a> {
+    points: &'a [Fix],
+    copy: &'a Copy,
+    own: Own,
+}
+
+fn key_of<'a>(points: impl IntoIterator<Item = &'a Fix>) -> String {
+    gpx::key(points).unwrap_or_else(|| "no points".to_string())
 }
 
 /// What a person called it, which is what search finds it by. Many apps

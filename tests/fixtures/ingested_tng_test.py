@@ -2299,21 +2299,29 @@ class IngestedTngPipelineTest(unittest.TestCase):
             "pdf datalib_nodes shape",
         )
         # Where the GPX tracks went is rows of `track_cells`, not nodes. The
-        # planned route has no times and still has places.
+        # planned route has no times and still has places. The Bozeman drive
+        # is the one track of two segments.
         self.assertEqual(
             self._shape_of("gpx"),
-            {"Folder": 5, "GPX Track": 15, "GPX Waypoint": 5},
+            {
+                "Folder": 5,
+                "GPX File": 15,
+                "GPX Route": 1,
+                "GPX Segment": 15,
+                "GPX Track": 14,
+                "GPX Waypoint": 5,
+            },
             "gpx datalib_nodes shape",
         )
         self.assertEqual(
             self._scalar(
                 self._index_db,
-                "SELECT COUNT(DISTINCT t.document_uuid) FROM track_cells t "
-                "JOIN datalib_nodes n ON n.uuid = t.document_uuid "
-                "WHERE n.kind = 'GPX Track';",
+                "SELECT COUNT(DISTINCT t.node_uuid) FROM track_cells t "
+                "JOIN datalib_nodes n ON n.uuid = t.node_uuid "
+                "WHERE n.kind IN ('GPX Track', 'GPX Route');",
             ),
             "15",
-            "every GPX track has the cells it went through",
+            "every GPX track and route has the cells it went through",
         )
         # Cross-provider: every row is filed under its document's source.
         # Asserted over the whole

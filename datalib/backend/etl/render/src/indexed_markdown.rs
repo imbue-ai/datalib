@@ -586,32 +586,61 @@ struct Rung {
 /// ladder"). A change that has every source rendered again anyway empties
 /// it, and the next rung is version 1 again: a store climbs only from the
 /// very tables a rung starts from.
-const LADDER: &[Rung] = &[Rung {
-    from: "f20224027e749116f5d9a1a46ce4a0d8a4aab7ed04732edee39e6484d6ffe754",
-    climb: datalib_store_meta::Migration {
-        version: 1,
-        name: "a node says when it was deleted at its source, and a document where it went",
-        apply: |conn| {
-            Box::pin(async move {
-                // No source rendered before this had either to say.
-                sql!(
-                    "etl.render.store.add_deleted_upstream",
-                    "ALTER TABLE datalib_nodes ADD COLUMN deleted_upstream_at_utc TEXT"
-                )
-                .query()
-                .execute(&mut *conn)
-                .await?;
-                for (_, ddl) in datalib_schema::track_cells::DDL {
-                    Sql::ddl(sql_id!("etl.render.store.create_track_cells"), ddl)
-                        .query()
-                        .execute(&mut *conn)
-                        .await?;
-                }
-                Ok(())
-            })
+const LADDER: &[Rung] = &[
+    Rung {
+        from: "f20224027e749116f5d9a1a46ce4a0d8a4aab7ed04732edee39e6484d6ffe754",
+        climb: datalib_store_meta::Migration {
+            version: 1,
+            name: "a node says when it was deleted at its source, and a document where it went",
+            apply: |conn| {
+                Box::pin(async move {
+                    // No source rendered before this had either to say.
+                    sql!(
+                        "etl.render.store.add_deleted_upstream",
+                        "ALTER TABLE datalib_nodes ADD COLUMN deleted_upstream_at_utc TEXT"
+                    )
+                    .query()
+                    .execute(&mut *conn)
+                    .await?;
+                    for (_, ddl) in datalib_schema::track_cells::DDL {
+                        Sql::ddl(sql_id!("etl.render.store.create_track_cells"), ddl)
+                            .query()
+                            .execute(&mut *conn)
+                            .await?;
+                    }
+                    Ok(())
+                })
+            },
         },
     },
-}];
+    Rung {
+        from: "841a0de3949ad213c768522e1c7051a5a0021ba5da4577427390289fc0fe4c93",
+        climb: datalib_store_meta::Migration {
+            version: 2,
+            name: "where a track went is said of the track, not of its document",
+            apply: |conn| {
+                Box::pin(async move {
+                    // Only a GPX source has any, and its new version writes
+                    // them all again.
+                    sql!(
+                        "etl.render.store.drop_track_cells",
+                        "DROP TABLE track_cells"
+                    )
+                    .query()
+                    .execute(&mut *conn)
+                    .await?;
+                    for (_, ddl) in datalib_schema::track_cells::DDL {
+                        Sql::ddl(sql_id!("etl.render.store.create_track_cells_by_node"), ddl)
+                            .query()
+                            .execute(&mut *conn)
+                            .await?;
+                    }
+                    Ok(())
+                })
+            },
+        },
+    },
+];
 
 /// The tables of a render store, and the ladder that leads to them.
 struct Tables {
@@ -2805,7 +2834,7 @@ mod tests {
     fn a_change_to_the_tables_is_a_rung_or_a_decision_to_render_again() {
         assert_eq!(
             shape().tables,
-            "841a0de3949ad213c768522e1c7051a5a0021ba5da4577427390289fc0fe4c93",
+            "185d2ad5666aadd1a7a08c8ea14f30d30cac487e7d891299028358549220b535",
             "the render store's tables changed. Add a rung to `LADDER` whose `from` is the \
              hash this test had, or, if every source must be rendered again, empty `LADDER`. \
              Then put the new hash here."

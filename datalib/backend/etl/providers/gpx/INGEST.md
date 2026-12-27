@@ -17,25 +17,32 @@ indexed in place"). What is this source's own is
 
 ## What names a file
 
-A recording is its first and last point (`Gpx::key`), so its file may be
-renamed, moved or edited in between and stay the same node. The points are
-those of its tracks; of its routes where it has no track; of its waypoints
-where it has neither.
+A recording is its first point (`Gpx::key`), so its file may be renamed,
+moved, edited later on, or written again with more recorded, and stay the
+same node. The points are those of its tracks; of its routes where it has no
+track; of its waypoints where it has neither.
 
-- **First and last by time**, where any point has one. Some programs write
-  the newest track first, and a file is the same recording whichever way it
-  was written.
-- **A place is rounded to five decimals**, about a meter, and **a time to
-  the second, in UTC**. Another program saving the same file writes more
-  digits or fewer, or the same moment on another clock.
-- **A point with no time is `undated`**, and so is one whose time does not
-  read as one.
+- **First by time**, where any point has one. Some programs write the
+  newest track first, and a file is the same recording whichever way it was
+  written.
+- **A time is taken to the second, in UTC, and the place beside it to three
+  decimals**, about 110 m. The time does nearly all of the telling apart. The
+  finer a place is kept, the more often another program's rounding moves it
+  to the next one: at five decimals, saving a file again with six changed one
+  point in seventeen.
+- **A lone point with no time keeps four decimals**, about 11 m, since its
+  place is all there is to tell it by: a waypoint with no time, most often.
+- **Several points with no times are named by all of them**, as places to
+  three decimals, hashed. Two plans that leave from one place, or run between
+  the same two, would otherwise be one. So editing such a route makes another.
+  Points that all have the same time count as having none: a program stamped
+  them when it wrote the file.
 
 Two files with one key are one recording, so an exported copy beside a
-cleaned-up one makes one node with what either has. Two different
-recordings that begin and end at the same second and the same meter would
-be taken for one; undated routes between the same two places are the
-likeliest, and are one node that lists both files.
+cleaned-up one makes one node with what either has, and so does an earlier
+export beside a later one. Two recorders started in the same second within
+about 110 m would be taken for one. A trim of the beginning makes another
+recording.
 
 A file with no point in it is named by the hash of its bytes.
 
@@ -43,7 +50,8 @@ A file with no point in it is named by the hash of its bytes.
 
 `trkpt`, `rtept` and `wpt`, wherever GPX 1.0 or 1.1 puts them, in any
 namespace. `extensions` are passed over, so a name inside one is not the
-waypoint's. A point with no latitude and longitude on the globe is left out
+waypoint's. Of a track or a route, its `name`, `cmt`, `desc` and `type` too.
+A point with no latitude and longitude on the globe is left out
 and counted (`unplaced`); one with a time that does not read as one is kept
 without it and counted (`misdated`). The render turns both counts into
 problems on the recording, since it is what reads the file for its points.

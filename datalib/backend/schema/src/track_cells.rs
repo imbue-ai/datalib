@@ -1,6 +1,5 @@
 // Where a track went and when, as cells of the globe and stretches of
-// time, carried by the document that is the track, the way it carries its
-// photos. In every render store and in the index, where a search by place
+// time, carried by the track's own node. In every render store and in the index, where a search by place
 // or time reads it (docs/dev/datalib_nodes.md §"Where a track went").
 
 use datalib_etl_macros::PortableTable;
@@ -28,11 +27,11 @@ pub struct TrackCell {
 /// Where a track was during one stretch of time: its points in one H3 cell,
 /// as one row.
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
-#[portable_table(table = "track_cells", primary_key = "document_uuid, cell, bucket_ms")]
+#[portable_table(table = "track_cells", primary_key = "node_uuid, cell, bucket_ms")]
 pub struct TrackCellRow {
-    /// The track's document, a `datalib_nodes.uuid`.
+    /// The track, a `datalib_nodes.uuid`.
     #[col(sql = "TEXT")]
-    pub document_uuid: String,
+    pub node_uuid: String,
     /// The H3 cell, at the resolution the source's config names.
     /// `printf('%x', cell)` is the cell as H3 tools write it.
     #[col(sql = "INTEGER")]

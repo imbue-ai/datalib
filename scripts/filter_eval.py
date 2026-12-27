@@ -418,7 +418,7 @@ class Facts:
         # Where a recorded track went, and when, is only in that table too.
         self.tracks: Ids = {
             self.id[d]
-            for (d,) in db.execute("SELECT DISTINCT document_uuid FROM track_cells")
+            for (d,) in db.execute("SELECT DISTINCT node_uuid FROM track_cells")
             if d in self.id
         }
         db.close()

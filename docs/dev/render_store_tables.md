@@ -159,7 +159,7 @@ Where a track was during one stretch of time: its points in one H3 cell, as one 
 
 | column | what it holds |
 |---|---|
-| `document_uuid` | The track's document, a `datalib_nodes.uuid`. |
+| `node_uuid` | The track, a `datalib_nodes.uuid`. |
 | `cell` | The H3 cell, at the resolution the source's config names. `printf('%x', cell)` is the cell as H3 tools write it. |
 | `bucket_ms` | When the stretch of time starts, in milliseconds since 1970 in UTC. -1 for points that say no time. |
 | `first_ms` | The time of the first point there in that stretch, in milliseconds since 1970 in UTC: `datetime(first_ms / 1000, 'unixepoch')`. NULL for points that say no time. |

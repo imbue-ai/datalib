@@ -34,7 +34,7 @@ const RESOLUTIONS_HELD: Sql = sql!(
 /// of which may be NULL.
 const THERE: Sql = sql!(
     "unified_grid_and_search_index.list_tracks_there",
-    "SELECT DISTINCT t.document_uuid \
+    "SELECT DISTINCT t.node_uuid \
        FROM json_each(?1) span CROSS JOIN track_cells t INDEXED BY track_cells_by_place \
       WHERE t.cell BETWEEN json_extract(span.value, '$[0]') AND json_extract(span.value, '$[1]') \
         AND (?2 IS NULL OR t.last_ms >= ?2) AND (?3 IS NULL OR t.first_ms < ?3)"
@@ -47,9 +47,9 @@ const THERE: Sql = sql!(
 const STILL_GOING: Sql = sql!(
     "unified_grid_and_search_index.list_tracks_still_going",
     "WITH during AS MATERIALIZED ( \
-         SELECT DISTINCT document_uuid FROM track_cells INDEXED BY track_cells_by_time \
+         SELECT DISTINCT node_uuid FROM track_cells INDEXED BY track_cells_by_time \
           WHERE first_ms >= ?1 AND first_ms < ?3 AND last_ms >= ?2) \
-     SELECT n.uuid FROM during CROSS JOIN datalib_nodes n ON n.uuid = during.document_uuid \
+     SELECT n.uuid FROM during CROSS JOIN datalib_nodes n ON n.uuid = during.node_uuid \
       WHERE n.touched_at_utc >= ?4"
 );
 
@@ -193,7 +193,8 @@ pub async fn counts(
         .into_iter()
         .collect();
     if let Some(uuids) = among {
-        asked.push(crate::db::among_rows(datalib_nodes));
+        // Free text finds a document, and a track is a node in one.
+        asked.push("document_uuid IN (SELECT value FROM json_each(?))".to_string());
         params.push(serde_json::to_string(uuids).expect("strings encode"));
     }
     let asked_time = window(q);
@@ -237,17 +238,17 @@ fn counts_sql(
     if !asked.is_empty() {
         found = format!(
             "WITH RECURSIVE track(track_uuid) AS ( \
-                 SELECT min(document_uuid) FROM track_cells \
+                 SELECT min(node_uuid) FROM track_cells \
                  UNION ALL \
-                 SELECT (SELECT min(document_uuid) FROM track_cells \
-                          WHERE document_uuid > track_uuid) \
+                 SELECT (SELECT min(node_uuid) FROM track_cells \
+                          WHERE node_uuid > track_uuid) \
                    FROM track WHERE track_uuid IS NOT NULL), \
              found AS MATERIALIZED ( \
                  SELECT uuid FROM {datalib_nodes} \
                   WHERE uuid IN (SELECT track_uuid FROM track) AND {}) ",
             asked.join(" AND ")
         );
-        only.push_str(" AND t.document_uuid IN (SELECT uuid FROM found)");
+        only.push_str(" AND t.node_uuid IN (SELECT uuid FROM found)");
     }
     if from {
         only.push_str(" AND t.last_ms >= ?");
@@ -257,7 +258,7 @@ fn counts_sql(
     }
     let ParentBits { keep, set } = datalib_h3::parent_bits(drawn);
     format!(
-        "{found}SELECT (t.cell & {keep}) | {set} AS drawn, COUNT(DISTINCT t.document_uuid) \
+        "{found}SELECT (t.cell & {keep}) | {set} AS drawn, COUNT(DISTINCT t.node_uuid) \
            FROM json_each(?) span CROSS JOIN track_cells t INDEXED BY track_cells_by_place \
           WHERE t.cell BETWEEN json_extract(span.value, '$[0]') \
                            AND json_extract(span.value, '$[1]'){only} \
