@@ -313,6 +313,65 @@ async fn set_up(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
+/// Give every row of the file at `path` the id a problem of `step_id` has
+/// ([`ProblemRow::of_step`]): an older build's `sandbox.sqlite` left the
+/// step out, so two steps of a group refused one thing shared an id.
+/// Returns how many rows moved. A file in another shape is left for its
+/// next writer, which empties it.
+pub async fn name_the_step(path: &Path, step_id: &str) -> Result<usize> {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(
+            SqliteConnectOptions::new().filename(datalib_runtime::plain_sqlite::uri(path)),
+        )
+        .await
+        .with_context(|| format!("open {}", path.display()))?;
+    let moved = async {
+        let shape = datalib_store_meta::read(&pool).await?.map(|m| m.shape());
+        if shape != Some(StepFile::shape()) {
+            return anyhow::Ok(0);
+        }
+        let mut tx = pool.begin().await?;
+        let held: Vec<ProblemRow> = sql!(
+            "step_problems.list_problems_to_name",
+            "SELECT * FROM problems"
+        )
+        .query()
+        .fetch_all(&mut *tx)
+        .await?
+        .iter()
+        .map(ProblemRow::from_row)
+        .collect::<Result<_>>()?;
+        let mut moved = 0;
+        for row in held {
+            let was = row.problem_uuid.clone();
+            let now = row.of_step(step_id).problem_uuid;
+            if now == was {
+                continue;
+            }
+            // Of two rows for one problem, the older id's was seen first.
+            sql!(
+                "step_problems.rename_problem",
+                "UPDATE OR REPLACE problems SET problem_uuid = ? WHERE problem_uuid = ?"
+            )
+            .query()
+            .bind(now)
+            .bind(was)
+            .execute(&mut *tx)
+            .await?;
+            moved += 1;
+        }
+        tx.commit().await?;
+        Ok(moved)
+    }
+    .await
+    .with_context(|| format!("name the step in the problems of {}", path.display()));
+    pool.close().await;
+    moved
+}
+
 /// Every row of the file at `path`, read-only; none when there is no file.
 pub async fn read(path: &Path) -> Result<Vec<ProblemRow>> {
     if !path.exists() {
