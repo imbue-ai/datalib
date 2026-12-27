@@ -61,6 +61,57 @@ fn every_sources_index_text_is_this() {
     }
 }
 
+/// `--json` says what the plain form says, each piece in a string of its
+/// own: put back together, it is the plain form.
+#[test]
+fn json_holds_what_the_plain_form_prints() {
+    let td = tempfile::tempdir().unwrap();
+    let tarball = std::env::var_os("INGESTED_RENDERED_TAR").expect("INGESTED_RENDERED_TAR");
+    tar::Archive::new(std::fs::File::open(tarball).unwrap())
+        .unpack(td.path())
+        .unwrap();
+    let printed = |json: &[&str]| {
+        let out = Command::new(std::env::var_os("DATALIB_STEP_BIN").expect("DATALIB_STEP_BIN"))
+            .arg("index-text")
+            .arg(td.path().join("root"))
+            .args(json)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let mut documents = 0;
+    let mut rebuilt = String::new();
+    for line in printed(&["--json"]).lines() {
+        let doc: serde_json::Value = serde_json::from_str(line).unwrap();
+        let said = |v: &serde_json::Value| v.as_str().unwrap().to_string();
+        rebuilt += &format!(
+            "=== {} {} {}\n--- context\n{}\n",
+            said(&doc["source_id"]),
+            said(&doc["document_uuid"]),
+            said(&doc["title"]),
+            said(&doc["context"])
+        );
+        for s in doc["sections"].as_array().unwrap() {
+            rebuilt += &format!(
+                "--- {}\n{}",
+                s["uuid"].as_str().unwrap_or("-"),
+                said(&s["text"])
+            );
+        }
+        documents += 1;
+    }
+    assert!(documents > 100, "{documents} documents printed");
+    assert!(
+        rebuilt == printed(&[]),
+        "the two forms say different things"
+    );
+}
+
 /// Each `--- chunk` block's prompt, BOS and EOS added, is within the
 /// model's context: the chunker counts its budget in the model's tokens,
 /// so no chunk is cut short when it is embedded.

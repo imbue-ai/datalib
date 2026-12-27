@@ -51,7 +51,11 @@ names a source itself; `--scope source` asks each one again narrowed to its
 target's source. `--leave-out-source <id>`, repeatable, asks every query
 whose target is in another source with `-source:<id>`: for a source that
 quotes the eval set itself, such as the coding sessions that wrote it, whose
-copy of a query would otherwise outrank its target. A run records how many
+copy of a query would otherwise outrank its target. Either way `run` then
+looks for the documents, in any source, that hold 20 or more of the set's
+queries word for word, and the report gives the scores a second time with
+them taken out of each answer. The document a target is in is never taken
+out of that target's. A run records how many
 rows the library held, since a larger library is a bigger haystack: compare
 scores only between runs on the same clone.
 
@@ -68,6 +72,12 @@ first row's document into the preview, and a run asks one query straight
 after another, which came out about 20% faster than the same requests three
 seconds apart, the gap a person leaves.
 
+Times move with whatever else the machine is doing. The report, `compare`
+and `history` therefore also give each query's SQL work, which does not: the
+steps SQLite's virtual machine took, and the rows its loops visited. Compare
+those between two builds on the same clone. Neither is a time: the full-text
+index scores a match, or skips along a word's list, inside one step.
+
 A run also keeps what every SQL statement the applet ran for each query did
 (by the name it carries: how often it ran, the rows it answered and walked,
 the index each of its loops read, its time), and the applet's lines about a
@@ -78,6 +88,16 @@ did the most work, so a query that ranks well but is slow points to a plan.
 The applet `run` starts hands the lines over through its log; with `--http`
 they are read from the root's run store afterwards. Lines written outside
 any query, chiefly the warm-up's, are kept apart.
+
+Every run records how much memory the search applet held: as it started, once
+warm, at the end, the most at any time, and the most during each query. It
+is read ten times a second from the applet `run` starts, as macOS's physical
+footprint (what Activity Monitor shows: its own memory, compressed or not)
+and as resident memory, which also counts the pages of files it has mapped,
+memory the system can take back, and falls when the system is short. With
+`--http` it is the resident memory `datalib-http` reads every five seconds
+(`/metrics`), so a spike between two readings is missed. `history` shows
+each run's peak.
 
 `--rankings N` keeps, for each query, every ranking the search merged
 (`/search`'s `rankings=`, docs/user/applets.md), so another way of merging
@@ -92,7 +112,9 @@ that sorts many rows with no index to help (by size, author or title, say).
 It asks each of the eval set's `orderings` from a freshly started applet,
 times its first page, its next page and the first page again, checks the
 rows come in that order with blanks last and no row repeated, and exits 1
-when one is wrong or takes over `--budget-ms` (a second). Like `run`, it
+when one is wrong or takes over `--budget-ms` (a second). One whose sort or
+keys the search does not know is a failure too, "not tested" and given no
+time, since the search answers such a one in its default order. Like `run`, it
 keeps what each request's statements did, and the report names each
 search's costliest statement on its first page and the loop that walked the
 most rows, which says whether it read the table or an index. It uses no
@@ -146,7 +168,9 @@ nothing:
 from __future__ import annotations
 
 import argparse
+import collections
 import concurrent.futures
+import ctypes
 import datetime
 import hashlib
 import html
@@ -160,6 +184,7 @@ import shutil
 import socket
 import sqlite3
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -168,7 +193,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -177,6 +202,117 @@ APP = "app"
 BUDGET_MS = 1000
 DEFAULT_APPLET = "bazel-bin/datalib/backend/bin/datalib-applet"
 REPO = Path(__file__).resolve().parent.parent
+
+
+# macOS's `proc_pid_rusage`, asked for its version 0 (`<sys/resource.h>`):
+# where in the answer the resident size and the physical footprint are.
+RUSAGE_BYTES, RUSAGE_RESIDENT, RUSAGE_FOOTPRINT = 96, 64, 72
+
+
+def memory_of(pid: int) -> dict[str, int]:
+    """What a process holds in memory now, in bytes. `rss` is what it has in
+    RAM, pages of files it has mapped included, less what a system short of
+    RAM has compressed or swapped out. `footprint`, on a Mac, is the other
+    way about, its own memory wherever it is and no file's pages, and is what
+    Activity Monitor shows. Empty once the process is gone."""
+    if sys.platform == "darwin":
+        answer = ctypes.create_string_buffer(RUSAGE_BYTES)
+        if ctypes.CDLL(None).proc_pid_rusage(pid, 0, answer) != 0:
+            return {}
+        rss, footprint = (
+            struct.unpack_from("=Q", answer, at)[0]
+            for at in (RUSAGE_RESIDENT, RUSAGE_FOOTPRINT)
+        )
+        return {"rss": rss, "footprint": footprint}
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return {}
+    held = re.search(r"^VmRSS:\s+(\d+) kB$", status, re.MULTILINE)
+    return {"rss": int(held[1]) * 1024} if held else {}
+
+
+class MemoryWatch:
+    """Reads what the applet holds in memory on an interval, from when it is
+    made until `stop`."""
+
+    def __init__(self, read: Callable[[], dict[str, int]], every: float):
+        self.read = read
+        self.samples: list[tuple[float, dict[str, int]]] = []
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.watch, args=(every,), daemon=True)
+        self.sample()
+        self.thread.start()
+
+    def sample(self) -> None:
+        held = self.read()
+        if held:
+            self.samples.append((time.time(), held))
+
+    def watch(self, every: float) -> None:
+        while not self.done.wait(every):
+            self.sample()
+
+    def stop(self) -> None:
+        self.done.set()
+        self.thread.join(timeout=30)
+        self.sample()
+
+    def peak(self, start: float = 0, end: float = float("inf")) -> dict[str, int]:
+        """The most of each measure between two instants."""
+        out: dict[str, int] = {}
+        for at, held in self.samples:
+            if start <= at <= end:
+                for name, n in held.items():
+                    out[name] = max(out.get(name, 0), n)
+        return out
+
+    def summary(self, warm_at: float) -> dict[str, dict[str, int]]:
+        """What it held as it started, as the first timed query was asked
+        and at the end, and the most it held."""
+        before = [held for at, held in self.samples if at <= warm_at]
+        return {
+            "started": self.samples[0][1] if self.samples else {},
+            "warm": before[-1] if before else {},
+            "ended": self.samples[-1][1] if self.samples else {},
+            "peak": self.peak(),
+        }
+
+
+def memory_size(held: dict[str, int] | None) -> str:
+    """The footprint where there is one, else what is in RAM."""
+    if not held:
+        return "?"
+    return f"{held.get('footprint', held.get('rss', 0)) / 1e6:.0f} MB"
+
+
+def memory_lines(record: dict[str, Any]) -> list[str]:
+    """How much memory the applet took; none for a run that did not say."""
+    held = record.get("memory")
+    if not held or not held["peak"]:
+        return []
+    peak = held["peak"]
+    measure = "footprint" if "footprint" in peak else "resident"
+    lines = [
+        "",
+        (
+            f"the applet's memory ({measure}): {memory_size(peak)} at most, "
+            f"{memory_size(held['started'])} started, {memory_size(held['warm'])} warm, "
+            f"{memory_size(held['ended'])} at the end"
+            + (
+                f"; resident, with the files it has mapped, {peak['rss'] / 1e6:.0f} MB "
+                "at most"
+                if measure == "footprint"
+                else ""
+            )
+        ),
+    ]
+    asked = [r for r in record.get("results") or [] if r.get("memory")]
+    if asked:
+        size = lambda r: r["memory"].get("footprint", r["memory"].get("rss", 0))
+        most = max(asked, key=size)
+        lines.append(f"most during {most['id']}: {most['q']}")
+    return lines
 
 
 class NotInLibrary(Exception):
@@ -252,6 +388,9 @@ class Applet:
 
     def sql_work(self, start: float, end: float) -> list[dict[str, Any]]:
         return [w for w in self.worked if start <= w["at"] <= end]
+
+    def watch_memory(self) -> MemoryWatch:
+        return MemoryWatch(lambda: memory_of(self.proc.pid), 0.1)
 
     def close(self) -> None:
         self.proc.terminate()
@@ -337,8 +476,29 @@ class Gateway:
                 out.append({"at": stamp_seconds(ts), "statements": worked})
         return out
 
+    def watch_memory(self) -> MemoryWatch:
+        """As often as the server reads its applets' memory."""
+        return MemoryWatch(self.memory, 5)
+
+    def memory(self) -> dict[str, int]:
+        req = urllib.request.Request(
+            f"{self.base}/metrics", headers={"Authorization": f"Bearer {self.token}"}
+        )
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return applet_memory(r.read().decode())
+
     def close(self) -> None:
         pass
+
+
+def applet_memory(metrics: str) -> dict[str, int]:
+    """What the search applet holds, from the server's `/metrics`."""
+    for line in metrics.splitlines():
+        if line.startswith(
+            'datalib_applet_rss_bytes{applet="unified_grid_and_search_index"} '
+        ):
+            return {"rss": int(float(line.split()[-1]))}
+    return {}
 
 
 # What an applet logs about a statement, by its target: one that did much
@@ -386,6 +546,77 @@ def add_work(
         t["max_micros"] = max(t["max_micros"], int(w.get("max_micros", 0)))
         for loop, n in (w.get("loops") or {}).items():
             t["loops"][loop] = t["loops"].get(loop, 0) + int(n)
+
+
+# What a query's statements did that a busy machine does not change, where
+# its time does.
+WORK_COUNTS = {"vm_steps": "SQL steps", "rows_scanned": "rows scanned"}
+
+
+def work_of(result: dict[str, Any]) -> dict[str, int] | None:
+    """What all of one query's statements did, in counts; None when the run
+    did not measure it."""
+    if "work" in result:
+        return result["work"]
+    worked = result.get("sql_work")
+    if not worked:
+        return None
+    return {k: sum(int(w.get(k, 0)) for w in worked.values()) for k in WORK_COUNTS}
+
+
+def millions(n: float) -> str:
+    return f"{n / 1e6:.2f}M"
+
+
+def work_table(results: list[dict[str, Any]]) -> list[str]:
+    """The counts a query took, all of its answers together."""
+    counted = [w for r in results if (w := work_of(r)) is not None]
+    if not counted:
+        return []
+    lines = [
+        "",
+        "the SQL work a query took, which a busy machine does not change:",
+        "",
+        "| work | n | p50 | p90 | max | all of them |",
+        "|---|---|---|---|---|---|",
+    ]
+    for k, name in WORK_COUNTS.items():
+        ns = sorted(w[k] for w in counted)
+        lines.append(
+            f"| {name} | {len(ns)} | {millions(statistics.median(ns))} | "
+            f"{millions(ns[min(len(ns) - 1, int(len(ns) * 0.9))])} | "
+            f"{millions(ns[-1])} | {millions(sum(ns))} |"
+        )
+    return lines
+
+
+def work_moved(
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]], top: int = 10
+) -> list[str]:
+    """The work of the queries two runs both measured, and the ones whose
+    steps moved most."""
+    both = [
+        (r, b, a)
+        for was, r in pairs
+        if (b := work_of(was)) is not None and (a := work_of(r)) is not None
+    ]
+    if not both:
+        return []
+    cell = lambda s: str(s).replace("|", "\\|")
+    lines = ["", f"the SQL work of the {len(both)} queries both runs measured:", ""]
+    lines += ["| target | query | " + " | ".join(WORK_COUNTS.values()) + " |"]
+    lines += ["|---" * (len(WORK_COUNTS) + 2) + "|"]
+
+    def row(name: str, q: str, before: dict[str, int], after: dict[str, int]) -> str:
+        moved = [f"{millions(before[k])} → {millions(after[k])}" for k in WORK_COUNTS]
+        return f"| {name} | {cell(q)} | " + " | ".join(moved) + " |"
+
+    total = [{k: sum(x[i][k] for x in both) for k in WORK_COUNTS} for i in (1, 2)]
+    lines.append(row("all", "", *total))
+    moved = [x for x in both if x[1]["vm_steps"] != x[2]["vm_steps"]]
+    moved.sort(key=lambda x: -abs(x[2]["vm_steps"] - x[1]["vm_steps"]))
+    lines += [row(r["id"], r["q"][:40], b, a) for r, b, a in moved[:top]]
+    return lines
 
 
 def statement_of(
@@ -833,8 +1064,10 @@ def run(args: argparse.Namespace) -> None:
     # its half hour, and the applet was built from what it was at the start.
     made = provenance(args, evals.get("tz"))
     server = connect(args, root, evals.get("tz"))
+    memory = server.watch_memory()
     pages = Pages(server.get)
     results: list[dict[str, Any]] = []
+    asked_of: list[dict[str, Any]] = []
     windows: list[tuple[float, float]] = []
     started = time.time()
     try:
@@ -876,6 +1109,7 @@ def run(args: argparse.Namespace) -> None:
                         else search(server.get, q, m, args.depth, args.rankings)
                     )
                     by_mode[m] = {**a, **place(t, a.get("rows", []), pages)}
+                asked_of.append(t)
                 results.append(
                     {
                         "id": t["id"],
@@ -893,13 +1127,26 @@ def run(args: argparse.Namespace) -> None:
                     for m in by_mode
                 )
                 print(f"{t['id']} {query['q'][:60]:<60} {line}", file=sys.stderr)
+        ended = time.time()
+        # After the last timed answer: these searches read what the queries do.
+        quoted = quoting(
+            server.get, (q["q"] for t in evals["targets"] for q in t["queries"])
+        )
+        aside = {d["document_uuid"] for d in quoted["documents"]}
+        for t, r in zip(asked_of, results, strict=True):
+            for a in r["modes"].values():
+                a["aside"] = set_aside(t, a, aside, pages)
     finally:
+        memory.stop()
         server.close()
-    logged = server.statements(started, time.time())
+    logged = server.statements(started, ended)
     by_query, outside = attribute(logged, windows)
-    for r, found in zip(results, by_query, strict=True):
+    for r, found, (asked_at, answered_at) in zip(
+        results, by_query, windows, strict=True
+    ):
         r["statements"] = found
-    worked, _ = attribute(server.sql_work(started, time.time()), windows)
+        r["memory"] = memory.peak(asked_at, answered_at)
+    worked, _ = attribute(server.sql_work(started, ended), windows)
     for r, answers in zip(results, worked, strict=True):
         r["sql_work"] = {}
         for a in answers:
@@ -912,6 +1159,8 @@ def run(args: argparse.Namespace) -> None:
         "scope": args.scope,
         "leave_out_source": args.leave_out_source,
         "corpus": held,
+        "quoting": quoted,
+        "memory": memory.summary(started),
         "first_ms": first_ms,
         "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "provenance": {**made, "load": [*made["load"], round(os.getloadavg()[0], 1)]},
@@ -920,6 +1169,110 @@ def run(args: argparse.Namespace) -> None:
     }
     Path(args.out).write_text(json.dumps(record, indent=1, ensure_ascii=False) + "\n")
     print(report(record))
+
+
+# A document holding this many of the set's queries word for word is about the
+# eval set, such as a coding session that ran it. A few it could hold by chance.
+QUOTES_MANY = 20
+# A shorter query is words any document could say together.
+QUOTE_WORDS = 3
+QUOTERS_LISTED = 200
+
+
+def quoting(
+    get: Callable[[str], Any], queries: Iterable[str], many: int = QUOTES_MANY
+) -> dict[str, Any]:
+    """The documents that hold at least `many` of `queries` word for word,
+    the most first, and the queries whose search for them failed."""
+    unanswered: list[str] = []
+    held: dict[str, dict[str, Any]] = {}
+    for q in sorted({" ".join(words_in(q)) for q in queries}):
+        if len(q.split()) < QUOTE_WORDS:
+            continue
+        found = search(get, f'"{q}"', "off", QUOTERS_LISTED)
+        if found.get("error"):
+            unanswered.append(q)
+            continue
+        for document, row in {r["document_uuid"]: r for r in found["rows"]}.items():
+            entry = held.setdefault(
+                document,
+                {
+                    "document_uuid": document,
+                    "source_id": row["source_id"],
+                    "queries": 0,
+                },
+            )
+            entry["queries"] += 1
+    found_many = [d for d in held.values() if d["queries"] >= many]
+    return {
+        "documents": sorted(
+            found_many, key=lambda d: (-d["queries"], d["document_uuid"])
+        ),
+        "unanswered": unanswered,
+    }
+
+
+def words_in(q: str) -> list[str]:
+    return re.findall(r"[^\W_]+", q.lower())
+
+
+def set_aside(
+    target: dict[str, Any], answer: dict[str, Any], quoters: set[str], pages: Pages
+) -> dict[str, Any]:
+    """Where the target ranks among the rows read once those in `quoters` are
+    taken out, and the highest place one of them had. A target's own
+    document, or a copy's, stays."""
+    aside = quoters - {copy["document_uuid"] for copy in copies_of(target)}
+    rows = answer.get("rows", [])
+    left = [row for row in rows if row["document_uuid"] not in aside]
+    placed = place(target, left, pages)
+    quoted_at = next(
+        (i for i, row in enumerate(rows, 1) if row["document_uuid"] in aside), None
+    )
+    return {
+        "rank": placed["rank"],
+        "page_rank": placed["page_rank"],
+        "quoted_at": quoted_at,
+    }
+
+
+def quoting_table(record: dict[str, Any], modes: list[str]) -> list[str]:
+    """The scores again without the documents that quote the eval set. A run
+    from before they were looked for has none."""
+    if not record.get("quoting"):
+        return []
+    quoters, unanswered = (record["quoting"][k] for k in ("documents", "unanswered"))
+    missed = f"{len(unanswered)} searches for documents that quote the set failed"
+    failed = ["", missed] if unanswered else []
+    if not quoters:
+        return [*failed, "", f"no document quotes {QUOTES_MANY} of the set's queries"]
+    by_source = collections.Counter(d["source_id"] for d in quoters)
+    lines = [
+        *failed,
+        "",
+        (
+            f"with the {len(quoters)} documents set aside that hold {QUOTES_MANY} or "
+            "more of the set's queries word for word ("
+            + ", ".join(f"{n} in {s}" for s, n in by_source.most_common())
+            + "), among the rows read:"
+        ),
+        "",
+        "| answer | n | @1 | @3 | @10 | MRR | queries with one in the top 10 |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for m in modes:
+        answers = [r["modes"][m] for r in record["results"] if m in r["modes"]]
+        if not all("aside" in a for a in answers):
+            continue
+        cleared = [{"modes": {m: {**a, **a["aside"]}}} for a in answers]
+        s = scores(cleared, m)
+        if s:
+            crowded = sum((a["aside"]["quoted_at"] or 11) <= 10 for a in answers)
+            lines.append(
+                f"| {m} | {s['n']} | {s['@1']:.0%} | {s['@3']:.0%} | {s['@10']:.0%} | "
+                f"{s['mrr']:.2f} | {crowded} |"
+            )
+    return lines
 
 
 # The field of a row each sortable column shows, and how to read it.
@@ -935,6 +1288,7 @@ SORT_FIELDS: dict[str, tuple[str, Callable[[Any], Any]]] = {
     "size_bytes": ("size_bytes", int),
     "item_count": ("item_count", int),
     "author_ref": ("author", lambda v: str(v).lower()),
+    "name_ref": ("name", lambda v: str(v).lower()),
     "kind": ("kind", lambda v: str(v).lower()),
 }
 
@@ -986,6 +1340,7 @@ def first_pages(args: argparse.Namespace) -> None:
     root = Path(args.root).expanduser()
     made = provenance(args, evals.get("tz"))
     server = connect(args, root, evals.get("tz"))
+    memory = server.watch_memory()
     results: list[dict[str, Any]] = []
     # One window per request, (entry, which page, start, end), so each
     # page's statements can be filed under it once the server has said.
@@ -994,12 +1349,18 @@ def first_pages(args: argparse.Namespace) -> None:
     try:
         # Kept apart: the first request of all pays for opening the index.
         _, opening_ms = ordered_page(server.get, "is:document", "touched_at:desc")
+        opened = time.time()
         for o in orderings:
             q, sort = o["q"], o["sort"]
             asked_at = time.time()
             first, first_ms = ordered_page(server.get, q, sort)
+            unasked = refusals(first)
+            if unasked:
+                results.append({"q": q, "sort": sort, "unasked": unasked})
+                print(f"{q or '(everything)'} by {sort}: {unasked}", file=sys.stderr)
+                continue
             windows.append((len(results), "first", asked_at, time.time()))
-            problems = [*first.get("refused", []), *first.get("errors", [])]
+            problems: list[str] = []
             rows = first.get("rows", [])
             entry: dict[str, Any] = {
                 "q": q,
@@ -1013,6 +1374,7 @@ def first_pages(args: argparse.Namespace) -> None:
                     server.get, q, sort, first["next_offset"]
                 )
                 windows.append((len(results), "next", asked_at, time.time()))
+                problems += refusals(following)
                 more = following.get("rows", [])
                 held = {r["uuid"] for r in rows}
                 if any(r["uuid"] in held for r in more):
@@ -1032,6 +1394,7 @@ def first_pages(args: argparse.Namespace) -> None:
                 file=sys.stderr,
             )
     finally:
+        memory.stop()
         server.close()
     worked, _ = attribute(
         server.sql_work(started, time.time()), [(a, b) for _, _, a, b in windows]
@@ -1046,6 +1409,7 @@ def first_pages(args: argparse.Namespace) -> None:
         "via": args.http or "applet",
         "budget_ms": args.budget_ms,
         "opening_ms": opening_ms,
+        "memory": memory.summary(opened),
         "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "provenance": {**made, "load": [*made["load"], round(os.getloadavg()[0], 1)]},
         "first_pages": results,
@@ -1055,17 +1419,36 @@ def first_pages(args: argparse.Namespace) -> None:
             json.dumps(record, indent=1, ensure_ascii=False) + "\n"
         )
     print(first_pages_report(record))
-    slow = [r for r in results if r["first_ms"] > args.budget_ms]
-    if slow or any(r["problems"] for r in results):
+    if any(failings(r, args.budget_ms) for r in results):
         raise SystemExit(1)
+
+
+def refusals(answer: dict[str, Any]) -> list[str]:
+    """Why an answer is not to the search asked: a term it refused, or a sort
+    it does not know and answered in the default order instead."""
+    return [*answer.get("refused", []), *answer.get("errors", [])]
+
+
+def failings(r: dict[str, Any], budget_ms: int) -> list[str]:
+    """What an ordered search did wrong, one that was never asked for first."""
+    if r.get("unasked"):
+        return [f"**not tested**: {why}" for why in r["unasked"]]
+    slow = [f"over {budget_ms} ms"] if r["first_ms"] > budget_ms else []
+    return [*r["problems"], *slow]
 
 
 def first_pages_report(record: dict[str, Any]) -> str:
     budget = record["budget_ms"]
+    unasked = sum(1 for r in record["first_pages"] if r.get("unasked"))
     lines = [
         (
             f"{len(record['first_pages'])} ordered searches via {record['via']}; "
             f"the first request of all, opening the index, took {record['opening_ms']} ms"
+        ),
+        *(
+            [f"**{unasked} of them were not tested: mend the eval set**"]
+            if unasked
+            else []
         ),
         "",
         (
@@ -1075,6 +1458,10 @@ def first_pages_report(record: dict[str, Any]) -> str:
         "|---|---|---|---|---|---|---|---|",
     ]
     for r in record["first_pages"]:
+        if r.get("unasked"):
+            said = "; ".join(failings(r, budget)).replace("|", "\\|")
+            lines.append(f"| `{r['q']}` | `{r['sort']}` | - | - | - | - | {said} | |")
+            continue
         over = " **over**" if r["first_ms"] > budget else ""
         lines.append(
             f"| `{r['q']}` | `{r['sort']}` | {r['total']} | {r['first_ms']}{over} | "
@@ -1084,7 +1471,10 @@ def first_pages_report(record: dict[str, Any]) -> str:
     first_pages = [
         {"sql_work": (r.get("sql_work") or {}).get("first") or {}}
         for r in record["first_pages"]
+        if not r.get("unasked")
     ]
+    lines += memory_lines(record)
+    lines += work_table(first_pages)
     lines += sql_work_table(first_pages)
     return "\n".join(lines)
 
@@ -1303,7 +1693,10 @@ def report(record: dict[str, Any]) -> str:
                 f"{s['any']:.0%} | {s['mrr']:.2f} | {s['page@10']:.0%} | {s['errors']} | {s['p50_ms']:.0f} | "
                 f"{s['p90_ms']:.0f} | {s['max_ms']:.0f} | {s['over_budget']} |"
             )
+    lines += quoting_table(record, modes)
+    lines += memory_lines(record)
     lines += requests_table(results)
+    lines += work_table(results)
     lines += statements_table(results)
     lines += sql_work_table(results)
     if record.get("first_ms"):
@@ -1504,6 +1897,7 @@ KEPT_ANSWER_KEYS = (
     "total",
     "settled_ms",
     "requests",
+    "aside",
 )
 
 
@@ -1524,14 +1918,21 @@ def keep(args: argparse.Namespace) -> None:
         "provenance": {**made, "commit": commit},
         **{
             k: record.get(k)
-            for k in ("depth", "via", "scope", "leave_out_source", "corpus", "first_ms")
+            for k in (
+                *("depth", "via", "scope", "leave_out_source", "corpus"),
+                *("quoting", "memory", "first_ms"),
+            )
         },
         "results": [
             {
                 **{
                     k: r.get(k)
-                    for k in ("id", "source_id", "q", "asked", "style", "at")
+                    for k in (
+                        *("id", "source_id", "q", "asked", "style", "at"),
+                        "memory",
+                    )
                 },
+                "work": work_of(r),
                 "modes": {
                     m: {k: a[k] for k in KEPT_ANSWER_KEYS if k in a}
                     for m, a in r["modes"].items()
@@ -1557,8 +1958,12 @@ def history(args: argparse.Namespace) -> None:
     rank and median time per answer. Scores compare only between runs on
     the same eval set; a change of set is marked where it happens."""
     answers = [*MODES, APP]
-    print("| at | commit | note | rows | load | " + " | ".join(answers) + " |")
-    print("|---" * (len(answers) + 5) + "|")
+    print(
+        "| at | commit | note | rows | load | peak memory | SQL steps p50 | "
+        + " | ".join(answers)
+        + " |"
+    )
+    print("|---" * (len(answers) + 7) + "|")
     evals = None
     kept = [load(str(path)) for path in Path(args.history).glob("*.json")]
     for record in sorted(kept, key=lambda r: ran_at(r["at"])):
@@ -1578,8 +1983,11 @@ def history(args: argparse.Namespace) -> None:
             )
         rows = sum((record.get("corpus") or {}).values())
         busy = " to ".join(str(x) for x in made.get("load", [])) or "?"
+        held = memory_size((record.get("memory") or {}).get("peak"))
+        steps = [w["vm_steps"] for r in record["results"] if (w := work_of(r))]
+        worked = millions(statistics.median(steps)) if steps else ""
         print(
-            f"| {record['at'][:16]} | {commit} | {note} | {rows} | {busy} | "
+            f"| {record['at'][:16]} | {commit} | {note} | {rows} | {busy} | {held} | {worked} | "
             + " | ".join(cells)
             + " |"
         )
@@ -1590,6 +1998,8 @@ def compare(args: argparse.Namespace) -> None:
     after = load(args.after)
     old = {(r["id"], r["q"]): r for r in before["results"]}
     print("before:\n" + report(before) + "\n\nafter:\n" + report(after) + "\n")
+    pairs = [(old[k], r) for r in after["results"] if (k := (r["id"], r["q"])) in old]
+    print("\n".join(work_moved(pairs)) + "\n")
     print("| target | query | answer | before | after |")
     print("|---|---|---|---|---|")
     for r in after["results"]:

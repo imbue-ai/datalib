@@ -800,43 +800,32 @@ class Oracle:
 
     def index_text(self, source: str, document: str | None = None) -> None:
         asked = [str(self.bin / "datalib-step"), "index-text", str(self.root)]
-        asked += ["--source", source] + (["--document", document] if document else [])
-        out = subprocess.run(
-            asked, check=True, stdout=subprocess.PIPE, text=True
-        ).stdout
+        asked += ["--json", "--source", source]
+        asked += ["--document", document] if document else []
+        # A line at a time: a whole source's text can be most of a gigabyte.
+        with subprocess.Popen(asked, stdout=subprocess.PIPE, text=True) as printed:
+            assert printed.stdout is not None
+            for line in printed.stdout:
+                self.take_index_text(json.loads(line))
+        if printed.returncode:
+            raise subprocess.CalledProcessError(printed.returncode, asked)
+
+    def take_index_text(self, doc: dict[str, Any]) -> None:
+        """One document as `index-text --json` prints it: its title, then
+        each piece under the row it is found on, the document's own for a
+        piece that is no row's."""
         f = self.facts
-        opens = re.compile(rf"^=== {re.escape(source)} ([0-9a-f-]{{36}}) ?(.*)$")
-        here: int | None = None
-        row, lines, in_context = 0, [], False
-
-        def done() -> None:
-            if here is None:
-                return
-            if in_context:
-                self.context[here] = words_of("\n".join(lines))
-            else:
-                self.drawn[here].append((row, words_of("\n".join(lines))))
-
-        # A session that ran `index-text` quotes these very lines, so one
-        # opens a piece only when it names a document, or a row of this one.
-        for line in out.split("\n"):
-            if (m := opens.match(line)) and f.id.get(m[1]) in f.documents:
-                done()
-                here = row = f.id[m[1]]
-                lines, in_context = [m[2]], False
-                self.drawn[here] = []
-            elif line == "--- context" and here is not None and not self.drawn[here]:
-                done()
-                lines, in_context = [], True
-            elif line == "---" or not line.startswith("--- "):
-                lines.append(line)
-            elif line == "--- -" or f.document.get(f.id.get(line[4:], 0)) == here:
-                done()
-                row, lines = (here or 0) if line == "--- -" else f.id[line[4:]], []
-                in_context = False
-            else:
-                lines.append(line)
-        done()
+        here = f.id.get(doc["document_uuid"])
+        if here not in f.documents:
+            return
+        self.context[here] = words_of(doc["context"])
+        self.drawn[here] = [
+            (here, words_of(doc["title"])),
+            *(
+                (f.id[s["uuid"]] if s["uuid"] else here, words_of(s["text"]))
+                for s in doc["sections"]
+            ),
+        ]
 
 
 def doltlite(bin_dir: Path, store: Path, query: str) -> list[list[Any]]:
