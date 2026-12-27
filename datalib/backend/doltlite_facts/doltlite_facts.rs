@@ -3,8 +3,8 @@
 //! that moves a fact fails here by name: fix the fact in doltlite.md, then
 //! the test, then whatever in the tree leaned on it. Facts about a writer
 //! and a reader in two processes live in
-//! `//datalib/backend/etl:doltlite_two_process_test` instead, but for
-//! the one about a reader's open, whose reader is the pinned CLI.
+//! `//datalib/backend/etl:doltlite_two_process_test` instead, but for the
+//! two about a reader's hold on the read lock, whose reader is the pinned CLI.
 //!
 //! Every store is a fresh tempdir file, and every connection is a single
 //! sqlx connection, so the library under test is the one the pipeline
@@ -447,6 +447,146 @@ mod locks {
             std::thread::sleep(Duration::from_millis(5));
         }
         reader
+    }
+
+    /// Once a transaction has 64 MB of new chunks in memory, doltlite writes
+    /// them to the store under EXCLUSIVE. Upstream tries for that lock for
+    /// about 0.1 s whatever the busy timeout, so a reader catching up with a
+    /// grown store fails the transaction (dolthub/doltlite#6638); ours waits
+    /// (`drain_waits_for_readers.patch`).
+    #[tokio::test]
+    async fn a_transaction_past_64_mb_waits_out_the_busy_timeout_for_a_reader() {
+        const BUSY: Duration = Duration::from_secs(3);
+        let s = Store::new();
+        let mut writer = connect(&s.path.display().to_string(), false, BUSY).await;
+        ok(
+            &mut writer,
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, v BLOB)",
+        )
+        .await;
+        commit(&mut writer, "table").await;
+
+        let probe = std::fs::File::open(&s.path).expect("open the store to probe its locks");
+        let mut reader = CatchingUp::new(&s);
+        reader.stop_holding_the_lock(&mut writer, &probe).await;
+
+        // The rows are chunks only once they are flushed, here by `COMMIT`.
+        let over_the_limit = random_rows(40_000);
+        ok(&mut writer, &over_the_limit).await;
+        let started = std::time::Instant::now();
+        err_contains(exec(&mut writer, "COMMIT").await, "database is locked");
+        let waited = started.elapsed();
+        assert!(waited >= BUSY, "it gave up after {waited:?} of {BUSY:?}");
+        assert_eq!(shared_lock_holder(&probe), Some(reader.pid()));
+
+        reader.go_on();
+        let _ = exec(&mut writer, "ROLLBACK").await;
+        ok(&mut writer, "BEGIN").await;
+        ok(&mut writer, &over_the_limit).await;
+        ok(&mut writer, "COMMIT").await;
+        writer.close().await.unwrap();
+        drop(probe);
+    }
+
+    /// Inserts this many rows of 2,000 random bytes.
+    fn random_rows(count: u32) -> String {
+        format!(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {count}) \
+             INSERT INTO t (v) SELECT randomblob(2000) FROM n"
+        )
+    }
+
+    /// A `doltlite -readonly` process with the store open, which takes SHARED
+    /// when it is asked to read a store that has grown.
+    struct CatchingUp {
+        child: std::process::Child,
+    }
+
+    impl CatchingUp {
+        fn new(s: &Store) -> CatchingUp {
+            let child = Command::new(cli())
+                .args(["-readonly", &s.path.display().to_string()])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("start a doltlite reader");
+            let mut reader = CatchingUp { child };
+            reader.ask();
+            reader.answer();
+            reader
+        }
+
+        fn pid(&self) -> i32 {
+            self.child.id() as i32
+        }
+
+        fn ask(&mut self) {
+            use std::io::Write;
+            let stdin = self.child.stdin.as_mut().unwrap();
+            writeln!(stdin, "SELECT COUNT(*) FROM t;").expect("ask the reader");
+        }
+
+        fn answer(&mut self) {
+            use std::io::Read;
+            let stdout = self.child.stdout.as_mut().unwrap();
+            let mut byte = [0];
+            while byte != *b"\n" {
+                stdout.read_exact(&mut byte).expect("the reader's answer");
+            }
+        }
+
+        fn signal(&self, signal: rustix::process::Signal) {
+            let pid = rustix::process::Pid::from_child(&self.child);
+            rustix::process::kill_process(pid, signal).expect("signal the reader");
+        }
+
+        fn go_on(&self) {
+            self.signal(rustix::process::Signal::CONT);
+        }
+
+        /// Stop the reader where it holds SHARED, with a transaction open on
+        /// `writer`. It lets go once it has read what the store grew by, so
+        /// one stopped too late goes on and is asked again after more growth.
+        async fn stop_holding_the_lock(
+            &mut self,
+            writer: &mut SqliteConnection,
+            probe: &std::fs::File,
+        ) {
+            use rustix::process::{waitpid, Pid, Signal, WaitOptions};
+            for _ in 0..10 {
+                ok(writer, &random_rows(10_000)).await;
+                commit(writer, "more to catch up with").await;
+                ok(writer, "BEGIN").await;
+                self.ask();
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while shared_lock_holder(probe) != Some(self.pid())
+                    && std::time::Instant::now() < deadline
+                {
+                    std::hint::spin_loop();
+                }
+                self.signal(Signal::STOP);
+                waitpid(Some(Pid::from_child(&self.child)), WaitOptions::UNTRACED)
+                    .expect("wait for the reader to stop");
+                if shared_lock_holder(probe) == Some(self.pid()) {
+                    return;
+                }
+                self.go_on();
+                self.answer();
+                ok(writer, "ROLLBACK").await;
+            }
+            panic!(
+                "the reader never stopped holding SHARED: it no longer takes the lock to catch \
+                 up, so restate this fact (docs/dev/doltlite.md § Locks and writers)"
+            );
+        }
+    }
+
+    impl Drop for CatchingUp {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 
