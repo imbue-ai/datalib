@@ -624,7 +624,13 @@ step is held on its own), every step and applet may write:
    `$DATALIB_CACHE_DIR`;
 4. latchkey's folder, `~/.latchkey` or `$LATCHKEY_DIRECTORY`, for an
    entry with `"any"`;
-5. for an applet, the folder its socket is in.
+5. for an applet, the folder its socket is in;
+6. Metal's cache of compiled shaders, `com.apple.metal` in the user's
+   cache folder (`getconf DARWIN_USER_CACHE_DIR`). A program that embeds
+   on the GPU compiles its shaders again at each start without it: 5.6 s
+   to open the text model and embed one line, against 0.33 s. macOS keeps
+   one such cache for every program that is not in an app bundle, so a
+   step can also write what it holds for the others.
 
 Not each step's own folder alone: reading a store writes beside it
 (doltlite's lock file, SQLite's `-shm` and `-wal`), so a render writes in
