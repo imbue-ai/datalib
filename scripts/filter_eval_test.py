@@ -232,6 +232,43 @@ class WithALibrary(unittest.TestCase):
 
 
 class TheOracle(WithALibrary):
+    def test_a_message_quoting_index_text_keeps_all_its_words(self):
+        """A session that ran `index-text` holds its output, headers and
+        all: what follows a quoted header is still that message's."""
+        said = (
+            "Riker ran it:\n=== slack poker Poker\n--- -\nphaser\n--- log-2\ntribble\n"
+        )
+        doc = {
+            "source_id": "slack",
+            "document_uuid": "log",
+            "title": "Log",
+            "context": "Starfleet",
+            "sections": [
+                {"uuid": None, "text": "bridge crew"},
+                {"uuid": "log-1", "text": said},
+                {"uuid": "log-2", "text": "Make it so."},
+            ],
+        }
+        step = self.root / "datalib-step"
+        step.write_text(f"#!/bin/sh\ncat <<'END'\n{json.dumps(doc)}\nEND\n")
+        step.chmod(0o755)
+        self.oracle.index_text("slack", "log")
+        i = self.facts.id
+        rows = {i[u] for u in ("log", "log-1", "log-2", "log-3")}
+        for word, on in (
+            ("phaser", "log-1"),
+            ("tribble", "log-1"),
+            ("poker", "log-1"),
+            ("make", "log-2"),
+        ):
+            self.assertEqual(self.oracle.holding(word, rows), {i["log"], i[on]}, word)
+            pieces = [
+                r for r, said in self.oracle.drawn[i["log"]] if f" {word} " in said
+            ]
+            self.assertEqual(pieces, [i[on]], word)
+        self.assertEqual(self.oracle.context[i["log"]], words_of("Starfleet"))
+        self.assertNotIn(i["poker"], self.oracle.drawn)
+
     def test_under_goes_down_the_tree_and_into_what_is_filed_there(self):
         self.assertEqual(self.kept("under:borg"), {"borg", "poker", "poker-1"})
         self.assertEqual(

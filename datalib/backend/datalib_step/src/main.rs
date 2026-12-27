@@ -380,6 +380,11 @@ enum Cmd {
         /// <hash>` and its prompt, instead of the pieces.
         #[arg(long)]
         chunks: bool,
+        /// Print each document as one line of JSON (`source_id`,
+        /// `document_uuid`, `title`, `context`, `sections`), for a program:
+        /// a document may hold lines that read like the headers above.
+        #[arg(long, conflicts_with = "chunks")]
+        json: bool,
     },
     /// Dev utility (not a pipeline step): build HTTP playback fixtures
     /// for one source from a raw fixture tree (`--params-file` naming a
@@ -473,6 +478,7 @@ async fn main() {
             document,
             at,
             chunks,
+            json,
         } => std::process::exit(index_text::run_cli(
             data_root,
             &index_text::Ask {
@@ -480,6 +486,7 @@ async fn main() {
                 document: document.as_deref(),
                 at: at.as_deref(),
                 chunks: *chunks,
+                json: *json,
             },
         )),
         Cmd::Examples {

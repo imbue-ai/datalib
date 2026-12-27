@@ -678,8 +678,9 @@ are embedded, so search by meaning reaches those two alone.
 
 No test scores the search on a real library; `scripts/search_eval.py`
 does, by hand, on a clone of one. It asks queries whose answers are
-known and reports where each target ranked and how long each answer
-took, times the first page of a search no index helps (`first-pages`),
+known and reports where each target ranked, how long each answer took,
+the SQL work and the memory it took (the work is what to compare when the
+machine is busy), times the first page of a search no index helps (`first-pages`),
 and keeps runs to compare a change against. Run it after a change to
 how search ranks, matches or reads. Its eval set is the library's data
 and never goes in this repo. How to run it and read it: its docstring
