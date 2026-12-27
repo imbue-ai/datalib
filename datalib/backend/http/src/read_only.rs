@@ -53,6 +53,7 @@ const READS: &[(Verb, &str)] = &[
     (Verb::Get, "/api/sync/stream"),
     (Verb::Get, "/api/pipeline/storage"),
     (Verb::Get, "/api/pipeline/disk"),
+    (Verb::Get, "/api/pipeline/model_starts"),
     (Verb::Get, "/api/pipeline/history"),
     (Verb::Get, "/api/requests"),
     (Verb::Get, "/api/requests/{id}"),

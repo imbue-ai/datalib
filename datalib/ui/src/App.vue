@@ -14,6 +14,7 @@ import CommandBox from "@/components/CommandBox.vue";
 import LibraryCrumb from "@/components/LibraryCrumb.vue";
 import { isDesktopApp } from "@/desktop";
 import { compactionView, missingData, upgradeView } from "@/pass";
+import { watchModelStarts } from "@/modelStarts";
 import { useUpgradeRows } from "@/upgradeRows";
 import { heldErrors, holdErrors } from "@/toasts";
 import { hasIndex } from "@/indexApplet";
@@ -132,8 +133,10 @@ const heldLabel = computed(() => {
 });
 
 let stop: (() => void) | null = null;
+let stopModelStarts: (() => void) | null = null;
 onMounted(() => {
   refresh();
+  stopModelStarts = watchModelStarts();
   stop = subscribeLive({
     root: (e) => {
       if (e.kind === "config_changed" || e.kind === "pass_changed") refresh();
@@ -141,7 +144,10 @@ onMounted(() => {
     resync: refresh,
   });
 });
-onUnmounted(() => stop?.());
+onUnmounted(() => {
+  stop?.();
+  stopModelStarts?.();
+});
 </script>
 
 <template>

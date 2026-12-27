@@ -118,6 +118,10 @@
                                                   request (`applets.md`)
 <data_root>/system/tmp/                           a protected library's temp files; the
                                                   server empties it at start
+<data_root>/system/model-start-ms                 how long the search model took to start
+                                                  on a mac's GPU, the last three times, in
+                                                  ms; three slow ones raise a toast
+                                                  (`runtime/src/model_starts.rs`)
 <data_root>/system/server-output.log               what the desktop app's server wrote to stdout
                                                   and stderr; .previous.log is the run before.
                                                   Only the desktop shell writes these

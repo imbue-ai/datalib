@@ -38,8 +38,7 @@ import { keepActiveOnRecord } from "@/grid/activeCell";
 import { redrawChanged } from "@/grid/redrawChanged";
 import { keepKeyboard } from "@/grid/keepKeyboard";
 import { openRowsOn, selectAllRowsOnKey } from "@/grid/rowIdioms";
-import { copySelectedRowsOnKey } from "@/grid/copyRows";
-import { copyToClipboard } from "@/clipboard";
+import { copyRows, copySelectedRowsOnKey, recordsUnderMenu } from "@/grid/copyRows";
 import {
   asking,
   firstWindow,
@@ -1003,11 +1002,15 @@ const QUERY_KEYS: Partial<Record<keyof RunLogLine, string>> = {
   msg: "msg",
 };
 
+/// The line at a row; null for a group row, which is no line.
+function lineAt(row: number): RunLogLine | null {
+  const item = bundle?.dataView.getItem(row) as RunLogLine | undefined;
+  return item && typeof item.seq === "number" ? item : null;
+}
+
 /// The column and the line under the right-click; no line on a group row.
 function underMenu(cell: MenuCell) {
-  const item = bundle?.dataView.getItem(cell.row) as RunLogLine | undefined;
-  const line = item && typeof item.seq === "number" ? item : undefined;
-  return { column: cell.column as Column<RunLogLine> | undefined, line };
+  return { column: cell.column as Column<RunLogLine> | undefined, line: lineAt(cell.row) };
 }
 
 /// The cell under the right-click, as the menu needs it: the query key
@@ -1042,17 +1045,25 @@ function chipEntries(chip: Chip): MenuEntry[] {
   return asMenuEntries(chipMenuOf(chip), (id) => void runChipAction(id, chip, host));
 }
 
-/// The menu for the cell under the right-click: its chip's entries, then
-/// the cell's.
+/// The menu for the cell under the right-click: its chip's entries, the
+/// line's, then the cell's.
 function menuEntries(at: MenuCell): MenuEntry[] {
   const cell = cellUnderMenu(at);
   const chip = chipUnderMenu(at);
   const entries: MenuEntry[] = chip ? chipEntries(chip) : [];
-  const { column, line } = underMenu(at);
+  const { line } = underMenu(at);
   if (line) {
     if (entries.length) entries.push({ name: "", separator: true });
     const seq = line.seq;
-    entries.push({ name: "Open this line", action: () => emit("line-opened", seq) });
+    const grid = bundle!.slickGrid;
+    const lines = recordsUnderMenu(grid, lineAt, at.row);
+    entries.push(
+      { name: "Open this line", action: () => emit("line-opened", seq) },
+      {
+        name: lines.length > 1 ? `Copy ${lines.length} rows to clipboard` : "Copy row to clipboard",
+        action: () => copyRows(grid, lines, copyCell),
+      },
+    );
   }
   if (cell) {
     if (entries.length) entries.push({ name: "", separator: true });
@@ -1066,14 +1077,6 @@ function menuEntries(at: MenuCell): MenuEntry[] {
         action: () => setQuery(withToken(query.value, filterToken(cell.key, cell.value, true))),
       },
     );
-  }
-  const text = column && line ? copyCell(column, line) : "";
-  if (text) {
-    if (entries.length) entries.push({ name: "", separator: true });
-    entries.push({
-      name: `Copy ${String(column!.name ?? column!.id)}`,
-      action: () => void copyToClipboard(text),
-    });
   }
   if (query.value.trim()) {
     if (entries.length) entries.push({ name: "", separator: true });
@@ -1099,7 +1102,7 @@ function gridOptions(): GridOption {
     // Cells and group rows are text (see `plain`), never markup.
     ...TEXT_ONLY_GRID,
     // A click only selects (grid/rowIdioms.ts): several with ⌘ or
-    // Shift, for ⌘C to copy as TSV. A line opens in full beside the
+    // Shift, for ⌘C or the menu to copy as TSV. A line opens in full beside the
     // card on a double-click, Enter or its menu.
     enableCellNavigation: true,
     enableSelection: true,
@@ -1193,11 +1196,6 @@ function createGrid(first: RunLogLine[]) {
     if (!chip || !openChip(chip, null, (source) => emit("open-card", source))) return;
     e.stopImmediatePropagation();
   });
-  const lineAt = (row: number): RunLogLine | null => {
-    const line = b.dataView.getItem(row) as RunLogLine | undefined;
-    // A group row is no line.
-    return line && typeof line.seq === "number" ? line : null;
-  };
   openRowsOn(b.slickGrid, lineAt, (line) => emit("line-opened", line.seq));
   selectAllRowsOnKey(b.slickGrid, lineAt);
   copySelectedRowsOnKey(b.slickGrid, lineAt, copyCell);

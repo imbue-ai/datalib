@@ -403,9 +403,10 @@ test("the copy key puts the selected lines on the clipboard as TSV", async ({ pa
   expect(lines.slice(1).map((l) => l.split("\t")[5])).toEqual(msgs);
 });
 
-/// Source is drawn from `fields`, so the grid's own Copy, which copies
-/// the raw field, put the whole JSON on the clipboard.
-test("a cell's right-click copies the cell as it reads", async ({ page }) => {
+/// The menu's copy is the copy key's: whole lines as TSV, not the one cell.
+/// Source is drawn from `fields`, so it must copy as it reads and not as
+/// the raw JSON.
+test("the right-click menu copies lines as the copy key does", async ({ page }) => {
   const dialog = await openServerLog(page);
   await scrollLogToStart(dialog);
   const cell = dialog.locator(`${ROWS}[data-row="0"] .slick-cell[col-id="source"]`);
@@ -413,11 +414,33 @@ test("a cell's right-click copies the cell as it reads", async ({ page }) => {
   expect(shown, "the first line should have a source").not.toBe("");
   const readClipboard = await stubClipboard(page);
 
-  const copy = menuEntry(page, /^Copy Source$/);
-  await rightClick(cell, copy);
-  await expect(menuEntry(page, /^Copy$/)).toHaveCount(0);
-  await copy.click();
-  await expect.poll(readClipboard, { message: "clipboard after Copy Source" }).toBe(shown);
+  // Nothing selected: the line under the click.
+  const copyOne = menuEntry(page, /^Copy row to clipboard$/);
+  await rightClick(cell, copyOne);
+  await expect(menuEntry(page, /^Copy/)).toHaveCount(1);
+  await copyOne.click();
+  await expect.poll(readClipboard, { message: "nothing was copied" }).not.toBeNull();
+  const one = (await readClipboard())!.split("\n");
+  expect(one).toHaveLength(2);
+  expect(one[1].split("\t")[4]).toBe(shown);
+
+  // On one of several selected lines: all of them, as the key copies them.
+  await cell.click();
+  await dialog
+    .locator(`${ROWS}[data-row="2"] .slick-cell[col-id="source"]`)
+    .click({ modifiers: ["Shift"] });
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect
+    .poll(async () => (await readClipboard())!.split("\n").length, {
+      message: "lines the copy key copied",
+    })
+    .toBe(4);
+  const byKey = (await readClipboard())!;
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  const copyThree = menuEntry(page, /^Copy 3 rows to clipboard$/);
+  await rightClick(cell, copyThree);
+  await copyThree.click();
+  await expect.poll(readClipboard, { message: "clipboard after Copy 3 rows" }).toBe(byKey);
 });
 
 /// The Level header dragged onto the row-group bar, with the browser's

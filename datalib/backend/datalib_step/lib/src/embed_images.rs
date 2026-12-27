@@ -198,9 +198,11 @@ async fn run_unboxed(
     let progress = emitter.progress();
     progress.set_message("embedding pictures");
     let dir = datalib_embedding_models::models_dir()?;
+    let library = data_root.to_path_buf();
     let open = move || -> Result<Embedder> {
         let paths = datalib_embedding_models::find(&dir, &IMAGE_MODELS)?;
-        open_embedder(&paths[0], &paths[1], Device::Best)
+        let embedder = crate::search_index::open_timed(&library, &paths[0])?;
+        with_projector(embedder, &paths[1])
     };
     let done = embed_or_send(data_root, &env.group, open, on_modal, &progress, stop).await?;
     if !stop.requested() {
@@ -232,7 +234,10 @@ async fn run_unboxed(
 
 /// The text model with its image projector, as the step embeds with them.
 pub fn open_embedder(model: &Path, projector: &Path, device: Device) -> Result<Embedder> {
-    let mut embedder = Embedder::open(model, device, 0)?;
+    with_projector(Embedder::open(model, device, 0)?, projector)
+}
+
+fn with_projector(mut embedder: Embedder, projector: &Path) -> Result<Embedder> {
     embedder.open_images(projector, datalib_runtime::models::IMAGE_TOKENS)?;
     tracing::info!(device = %embedder.device(), "loaded the search model and its image projector");
     Ok(embedder)

@@ -1375,6 +1375,18 @@ export function fetchPipelineDisk(signal?: AbortSignal): Promise<DiskFree> {
   return getJson<DiskFree>("/api/pipeline/disk", signal);
 }
 
+/// `GET /api/pipeline/model_starts`. A `model_starts` live frame says when
+/// to ask again.
+export type ModelStarts = {
+  /// How long the search model took to start the last time, when its last
+  /// few starts were all slow; null when they were not.
+  always_slow_ms: number | null;
+};
+
+export function fetchModelStarts(signal?: AbortSignal): Promise<ModelStarts> {
+  return getJson<ModelStarts>("/api/pipeline/model_starts", signal, { toast: false });
+}
+
 // `system` and `section` are the rows the config never named: `system/`,
 // the run log and the app's own stores; and the Applets heading over the
 // applets filed under no group.
