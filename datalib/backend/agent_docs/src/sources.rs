@@ -47,6 +47,7 @@ pub const SOURCES: &[Doc] = sources![
     "google_chat",
     "google_drive",
     "google_takeout",
+    "gpx",
     "granola",
     "lightroom",
     "linear",

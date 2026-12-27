@@ -209,6 +209,13 @@ pub const DOCS: &[Doc] = &[
         text: include_str!("../../../../docs/dev/config_model.md"),
     },
     Doc {
+        topic: "deleted-upstream",
+        path: "docs/dev/deleted_upstream.md",
+        kind: Kind::Reference,
+        about: "keeping what you delete at a source: which sources can, and how it is marked",
+        text: include_str!("../../../../docs/dev/deleted_upstream.md"),
+    },
+    Doc {
         topic: "logging",
         path: "docs/dev/logging.md",
         kind: Kind::Reference,

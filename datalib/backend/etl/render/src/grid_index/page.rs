@@ -16,6 +16,7 @@ use datalib_schema::node_filings::FilingRow;
 use datalib_schema::node_renders::RenderedNodeRow;
 use datalib_schema::problem_nodes::ProblemNodeRow;
 use datalib_schema::row_images::RowImage;
+use datalib_schema::track_cells::TrackCell;
 use datalib_sql::values::fetch as values;
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::{Row, SqliteConnection};
@@ -104,6 +105,11 @@ const DELETE_PHOTOS: Sql = sql!(
     "etl.render.nodes.delete_photos",
     "DELETE FROM source_photos WHERE document_uuid IN (SELECT value FROM json_each(?))"
 );
+const DELETE_TRACK_CELLS: Sql = sql!(
+    "etl.render.nodes.delete_track_cells",
+    "DELETE FROM track_cells INDEXED BY sqlite_autoindex_track_cells_1 \
+      WHERE document_uuid IN (SELECT value FROM json_each(?))"
+);
 const HELD: Sql = sql!(
     "etl.render.nodes.read_held",
     "SELECT uuid, document_uuid, source_id, provider, is_document FROM datalib_nodes \
@@ -120,6 +126,7 @@ pub(crate) const BY_NODE: &[Sql] = &[
     DELETE_FILINGS,
     DELETE_IMAGES,
     DELETE_PHOTOS,
+    DELETE_TRACK_CELLS,
 ];
 
 /// A write to one store: `rows` are the rows of `parts` as the store files
@@ -279,16 +286,21 @@ pub(crate) async fn write_nodes(
         .filter_map(|(uuid, f)| Some((uuid, f.contact.as_deref()?)))
         .collect();
     replace_contacts(conn, lock.store(), &documents, &cards).await?;
-    DELETE_PHOTOS
-        .query()
-        .bind(&documents)
-        .execute(&mut *conn)
-        .await
-        .context("delete the photos these documents had")?;
+    for sql in [DELETE_PHOTOS, DELETE_TRACK_CELLS] {
+        sql.query()
+            .bind(&documents)
+            .execute(&mut *conn)
+            .await
+            .with_context(|| format!("delete what these documents had: {sql}"))?;
+    }
     let photos: Vec<_> = facts()
         .flat_map(|(uuid, f)| f.photos.iter().map(move |p| (uuid, p)))
         .collect();
-    insert_photos(conn, &photos).await
+    insert_photos(conn, &photos).await?;
+    let track: Vec<_> = facts()
+        .flat_map(|(uuid, f)| f.track.iter().map(move |t| (uuid, t)))
+        .collect();
+    insert_track_cells(conn, &track).await
 }
 
 /// Write `parts` in the index, over what it holds of those nodes, and take
@@ -580,6 +592,33 @@ pub(crate) async fn insert_photos(
     )
     .await
     .context("insert source photos")?;
+    Ok(())
+}
+
+/// `track`, each with the document it is of.
+async fn insert_track_cells(
+    conn: &mut SqliteConnection,
+    track: &[(&str, &TrackCell)],
+) -> Result<()> {
+    values(
+        conn,
+        sql_id!("etl.render.grid.insert_track_cells"),
+        "INSERT INTO track_cells \
+            (document_uuid, cell, bucket_ms, first_ms, last_ms, point_count)",
+        6,
+        "",
+        track,
+        |q, (document, t)| {
+            q.bind(*document)
+                .bind(t.cell)
+                .bind(t.bucket_ms)
+                .bind(t.first_ms)
+                .bind(t.last_ms)
+                .bind(t.point_count)
+        },
+    )
+    .await
+    .context("write where the documents that are tracks went")?;
     Ok(())
 }
 

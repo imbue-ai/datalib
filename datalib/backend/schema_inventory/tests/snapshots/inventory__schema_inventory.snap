@@ -1235,6 +1235,11 @@ media_audio
     sample_rate_hz
     channels
     bit_depth
+media_deleted_files
+    id
+    blake3
+    deleted_at_utc
+    tz_offset
 media_files
     id
     blake3
@@ -1476,7 +1481,73 @@ users_bookkeeping
     tz_offset
     held_version
 
+== gpx/raw ==
+gpx_copies
+    id
+    owner_id
+    name
+    blake3
+gpx_deleted_files
+    id
+    blake3
+    deleted_at_utc
+    tz_offset
+gpx_files
+    blake3
+    recording
+    size_bytes
+    name
+    creator
+    started_at
+    ended_at
+    track_point_count
+    route_point_count
+    waypoint_count
+gpx_files_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+gpx_paths
+    id
+    blake3
+gpx_paths_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+gpx_scan_meta
+    id
+    root
+gpx_scan_meta_bookkeeping
+    id
+    fetched_at_utc
+    attempt_count
+    last_attempt_at_utc
+    last_error
+    volatile_payload
+    tz_offset
+    held_version
+
 == pdf/raw ==
+pdf_copies
+    id
+    owner_id
+    name
+    blake3
+pdf_deleted_files
+    id
+    blake3
+    deleted_at_utc
+    tz_offset
 pdf_documents
     blake3
     size_bytes
@@ -2240,6 +2311,7 @@ datalib_nodes
     document_uuid
     size_bytes
     item_count
+    deleted_upstream_at_utc
     diff_status
     diff_changed_columns
     supplied_terms
@@ -2313,6 +2385,13 @@ source_photos
     photo_uuid
     source_id
     photo_json
+track_cells
+    document_uuid
+    cell
+    bucket_ms
+    first_ms
+    last_ms
+    point_count
 
 == system ==
 disk_free

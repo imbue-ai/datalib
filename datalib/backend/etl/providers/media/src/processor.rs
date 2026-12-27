@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
 use datalib_etl::raw_layout;
 use datalib_etl_files::fingerprint_cache::{self, FingerprintCache};
-use datalib_etl_media_config::MediaConfig;
+use datalib_etl_media_config::{MediaConfig, WhenDeletedUpstream};
 
 use crate::ingest;
 
@@ -35,6 +35,7 @@ pub fn plan_ingest(ctx: PlanContext, config: MediaConfig) -> Result<Vec<Box<dyn 
         payload_max_bytes: config.payload_max_bytes,
         playlists: config.playlists,
         skip_dataless: config.skip_dataless,
+        when_deleted: config.when_deleted_upstream,
     })])
 }
 
@@ -47,6 +48,7 @@ struct MediaIngest {
     payload_max_bytes: Option<u64>,
     playlists: bool,
     skip_dataless: bool,
+    when_deleted: WhenDeletedUpstream,
 }
 
 #[async_trait]
@@ -69,6 +71,7 @@ impl DataProcessor for MediaIngest {
                 payload_max_bytes: self.payload_max_bytes,
                 playlists: self.playlists,
                 skip_dataless: self.skip_dataless,
+                when_deleted: self.when_deleted,
                 now: ctx.now.to_string(),
                 progress: ctx.progress.clone(),
             })
@@ -80,7 +83,8 @@ impl DataProcessor for MediaIngest {
             Ok(format!(
                 "files={} items={} audio={} images={} videos={} hashed={} reused={} \
                  payload_hashed={} payload_skipped={} playlists={} entries={} entries_in_tree={} \
-                 hls_skipped={} dataless_skipped={} too_large={} removed={} items_removed={} errors={}",
+                 hls_skipped={} dataless_skipped={} too_large={} removed={} items_removed={} \
+                 kept_deleted_upstream={} errors={}",
                 s.files_seen,
                 s.items,
                 s.audio,
@@ -98,6 +102,7 @@ impl DataProcessor for MediaIngest {
                 s.too_large,
                 s.removed,
                 s.items_removed,
+                s.kept_deleted,
                 s.errors,
             ))
         })

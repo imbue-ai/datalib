@@ -1,0 +1,71 @@
+---
+source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
+expression: text
+---
+=== tng_tracks 00000000-0000-81bf-ac76-3d1d73763c56 Holodeck 3 hike
+--- chunk 0
+title: Holodeck 3 hike | text: Source: GPX
+In: holodeck (Folder)
+Path: holodeck/2369-05-17 Sherwood.gpx
+
+# Holodeck 3 hike
+
+| Began | 53.20416, -1.07273 Sat May 17th, 2369 at 10:04 |
+| Ended | 53.20424, -1.07229 Sat May 17th, 2369 at 10:06 |
+| Track points | 5 |
+
+=== tng_tracks 00000000-0000-81d5-881f-f876d258a89c Driving @ Bozeman
+--- chunk 0
+title: Driving @ Bozeman | text: Source: GPX
+In: shuttlecraft (Folder)
+Path: shuttlecraft/2367-06-01 Bozeman.gpx
+
+# Driving @ Bozeman
+
+| Began | 45.67, -111.04 Thu Jun 1st, 2367 at 17:40 |
+| Ended | 45.6802, -111.0502 Thu Jun 1st, 2367 at 17:50 |
+| Track points | 7 |
+
+=== tng_tracks 00000000-0000-88ac-b2a4-d3815e484249 Away team, Presidio
+--- chunk 0
+title: Away team, Presidio | text: Source: GPX
+In: enterprise (Folder)
+Path: enterprise/2364-04-13 away team.gpx
+
+# Away team, Presidio
+
+| Began | 37.80021, -122.47031 Mon Apr 13th, 2364 at 08:00 |
+| Ended | 37.8014, -122.46905 Mon Apr 13th, 2364 at 08:00 |
+| Track points | 6 |
+Tricorder reading Mon Apr 13th, 2364 at 08:00 · 13.9 m up
+
+Geschwindigkeit: 0 km/h
+Höhenmeter: 14 m
+Zeit: 08:00
+Beam-up point Mon Apr 13th, 2364 at 08:00 · 16.8 m up
+
+Riker & Worf waiting
+
+=== tng_tracks 00000000-0000-892a-92cf-ca59518a4df9 Course to Starbase 74
+--- chunk 0
+title: Course to Starbase 74 | text: Source: GPX
+In: routes (Folder)
+Path: routes/Course to Starbase 74.gpx
+
+# Course to Starbase 74
+
+| Began | 37.79, -122.39 |
+| Ended | 37.83, -122.48 |
+| Route points | 3 |
+
+=== tng_tracks 00000000-0000-89c0-9ad9-6d39fa4b69c3 Shuttle Galileo survey
+--- chunk 0
+title: Shuttle Galileo survey | text: Source: GPX
+In: shuttlecraft (Folder)
+Path: shuttlecraft/2366-09-02 Galileo survey.gpx
+
+# Shuttle Galileo survey
+
+| Began | 40.75001, -73.98502 Fri Sep 2nd, 2366 at 14:30 |
+| Ended | 40.75086, -73.98434 Fri Sep 2nd, 2366 at 14:30 |
+| Track points | 5 |

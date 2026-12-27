@@ -217,3 +217,36 @@ async fn a_picture_that_moves_changes_the_notes_that_showed_it() {
     world.after(&[moves]).await;
     assert_ne!(page(&world, LOG), shown);
 }
+
+/// A note kept after its file was deleted is what a link goes to only where
+/// no other has its name, and gives up an id another gives.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_note_gives_way_to_one_that_is_there() {
+    let world = world().await;
+    let (old, new) = ("Bridge/Core.md", "Engineering/Core.md");
+    let text = "---\nid: core\n---\nHolding.";
+    let mark = format!(
+        "INSERT INTO markdown_deleted_files (id, blake3, deleted_at_utc, tz_offset) \
+         VALUES ('{old}', 'ab', '2364-04-13T15:45:00.000000+00:00', '-07:00')"
+    );
+    world
+        .after(&[&note(old, text), &note("Bridge/Log.md", "[[Core]]")])
+        .await;
+    let by_id = to_note("Core", NoteKey::Id("core"));
+    assert!(page(&world, "Bridge/Log.md").contains(&by_id));
+
+    world.after(&[&mark]).await;
+    assert!(page(&world, "Bridge/Log.md").contains(&by_id));
+    let kept = world.page(&note_id("notes", NoteKey::Id("core")).uuid);
+    assert!(kept.contains("was deleted from its folder"), "{kept}");
+
+    world.after(&[&note(new, "Moved, and rewritten.")]).await;
+    let to_new = to_note("Core", NoteKey::Path(new));
+    let log = page(&world, "Bridge/Log.md");
+    assert!(log.contains(&to_new), "{log}");
+
+    world.after(&[&note(new, text)]).await;
+    let holds = world.page(&note_id("notes", NoteKey::Id("core")).uuid);
+    assert!(!holds.contains("was deleted from its folder"), "{holds}");
+    assert!(page(&world, old).contains("was deleted from its folder"));
+}

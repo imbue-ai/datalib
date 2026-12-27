@@ -22,5 +22,6 @@ pub mod search_index;
 pub mod sort;
 pub mod source_said;
 pub mod terms_keys;
+pub mod tracks;
 pub mod under_node;
 pub mod view;

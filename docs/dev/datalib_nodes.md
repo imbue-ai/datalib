@@ -343,7 +343,7 @@ What a source emits is its own to say, and follows what a person sees
 upstream. Email lists every account and mailbox, an empty one too, as a mail
 client does, and Lightroom every folder, keyword, person and collection, a
 smart collection among them holding nothing, since its catalog keeps its
-rules and not its members. PDF, Google Drive and Notion list only the
+rules and not its members. PDF, GPX, Google Drive and Notion list only the
 folders, databases and pages their documents are in, at any depth: a PDF
 source mirrors the PDFs under a root, not every directory beside them.
 
@@ -455,6 +455,15 @@ decide what its documents count:
 | one it does not: a tool call, its result, a system note, a heading, one person's reaction | NULL |
 | a reaction that counts reactors without naming them ("3 people") | how many reacted |
 
+### `deleted_upstream_at_utc`
+
+When a sync first found that the thing was gone from where it came from,
+for a source told to keep what the person deletes
+(`when_deleted_upstream = "keep_local_copy"`). NULL on every other row,
+which is nearly all of them, so its index holds only the rows that have one.
+The grid strikes the row through, and `deleted_upstream:` reads it.
+[`deleted_upstream.md`](deleted_upstream.md) says which sources set it.
+
 ### `diff_status`, `diff_changed_columns`
 
 **NULL on every row a real source renders.** Set only by a diff group, whose
@@ -489,6 +498,33 @@ hands `.geo(…)`; the row keeps no other copy of them. Any coarser cell is a
 range of this one indexed column, which is what `h3:`, `near:` and
 `bbox:` read, so nothing is stored per resolution
 (`datalib/backend/h3/README.md`).
+
+### Where a track went
+
+A recorded track is one node, and it went to thousands of places, so it has
+no `h3`. Where it was and when is in **`track_cells`**, beside
+`datalib_nodes` in each render store and in the index
+(`schema/src/track_cells.rs`): one row for each cell the track was in during
+each stretch of time, with the first and last time it was there. The cell is
+at the resolution the source's config names, 9 unless set, and the stretch
+an hour.
+
+They are not nodes, because they answer searches and are nothing a person
+would open: as nodes, a year of recording would be tens of thousands of
+results and would drown the places map.
+
+A search for a place, a time or both reads them first
+(`unified_grid_and_search_index/src/tracks.rs`), and adds the tracks it
+finds to what the columns find:
+
+- **A place and a time are asked of one row**, so a track is found where it
+  was there then, not where it was there once and recording then.
+- **A cell is asked for at the resolution it is held at.** The search covers
+  the place with cells, and takes each one's parent, or its children, at
+  every resolution the index holds. A place smaller than a cell finds what
+  was anywhere in the cell.
+- **A time alone** finds the tracks that were recording during it, those
+  that ended after it too, which their own stamps do not say.
 
 ### `supplied_terms`
 

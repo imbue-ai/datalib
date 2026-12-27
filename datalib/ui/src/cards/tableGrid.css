@@ -413,6 +413,12 @@
   opacity: 0.55;
 }
 
+/* ── kept here, deleted at its source ──────────────────────────── */
+.slick-row.datalib-deleted-upstream .slick-cell {
+  opacity: 0.7;
+  text-decoration: line-through;
+}
+
 /* ── the selected rows ─────────────────────────────────────────── */
 /* The theme's selected grey is close to its hover grey, and in the dark
    scheme close to the rows themselves. A selected row is tinted with

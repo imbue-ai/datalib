@@ -130,21 +130,6 @@ index = "source_photos_by_photo"
 why = "Suspect: the photos applet reads source_photos by photo_uuid in the grid index, not in a render store; nothing found reads it here."
 
 [[scan]]
-statement = "/* sql:pdf.prune_unnamed.delete_pdf_documents */ DELETE FROM pdf_documents WHERE blake3 NOT IN (SELECT blake3 FROM pdf_paths)"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per run, after the scan: rows for PDFs no path names any more, in tables of one row per PDF."
-
-[[scan]]
-statement = "/* sql:pdf.prune_unnamed.delete_pdf_documents_bookkeeping */ DELETE FROM pdf_documents_bookkeeping WHERE id NOT IN (SELECT blake3 FROM pdf_paths)"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per run, after the scan: rows for PDFs no path names any more, in tables of one row per PDF."
-
-[[scan]]
-statement = "/* sql:pdf.prune_unnamed.delete_pdf_paths_bookkeeping */ DELETE FROM pdf_paths_bookkeeping WHERE id NOT IN (SELECT id FROM pdf_paths)"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Once per run, after the scan: rows for PDFs no path names any more, in tables of one row per PDF."
-
-[[scan]]
 statement = "/* sql:runs.delete_runs_past_max */ DELETE FROM runs INDEXED BY runs_by_start WHERE (started_at_utc, run_id) < (SELECT started_at_utc, run_id FROM runs INDEXED BY runs_by_start ORDER BY started_at_utc DESC, run_id DESC LIMIT 1 OFFSET ?) RETURNING run_id"
 files = ["*/runs/runs.sqlite"]
 why = "Retention of an older build's runs, as a writer opens and hourly. It walks `runs_by_start` from its newest end to the `max_runs`-th run (100 by default), then deletes below that through the same index. SQLite marks any walk that starts at one end of an index as a full scan, which is what this check reads."
@@ -755,11 +740,6 @@ files = ["*/ingest/blobs.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
-statement = "/* sql:pdf.list_document_hashes */ SELECT blake3 FROM pdf_documents"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
 statement = "/* sql:etl.blob_cas.list_object_signatures */ SELECT blake3, content_type, substr(bytes, 1, ?) FROM cas_objects"
 files = ["*/ingest/blobs.sqlite"]
 why = "Reads every row by design: the statement has no WHERE."
@@ -886,11 +866,6 @@ why = "Reads every row by design: the statement has no WHERE."
 
 [[scan]]
 statement = "/* sql:facebook.list_table_ids */ SELECT id FROM your_facebook_activity_posts_your_videos"
-files = ["*/ingest/entities.doltlite_db"]
-why = "Reads every row by design: the statement has no WHERE."
-
-[[scan]]
-statement = "/* sql:pdf.list_paths */ SELECT id, blake3 FROM pdf_paths"
 files = ["*/ingest/entities.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
 
@@ -1462,6 +1437,76 @@ files = ["*/ingest/entities.doltlite_db"]
 why = "One row: the folder the last scan walked."
 
 [[scan]]
+statement = "/* sql:etl.organize.read_rows[gpx_scan_meta] */ SELECT CAST(\"id\" AS TEXT), CAST(\"root\" AS TEXT) FROM \"gpx_scan_meta\""
+files = ["*/ingest/entities.doltlite_db"]
+why = "One row: the folder the last scan walked."
+
+[[scan]]
 statement = "/* sql:etl.render.store.list_documents_rows */ SELECT r.uuid AS document_uuid, g.source_id, r.renderer_version, r.text_hash_blake3, r.front, r.heading, g.name FROM node_renders r JOIN datalib_nodes g INDEXED BY sqlite_autoindex_datalib_nodes_1 ON g.uuid = r.uuid AND g.is_document = 1 ORDER BY r.uuid"
 files = ["*/render_markdown/indexed_markdown.doltlite_db"]
 why = "Reads every row by design: the statement has no WHERE."
+
+[[scan]]
+statement = "/* sql:etl.blob_cas.list_edge_hashes_by_ref */ SELECT name, blake3 FROM gpx_copies INDEXED BY gpx_copies_by_name WHERE blake3 IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: which of its files the blob store has a copy of, one row per file copied."
+
+[[scan]]
+statement = "/* sql:etl.blob_cas.list_edge_hashes_by_ref */ SELECT name, blake3 FROM pdf_copies INDEXED BY pdf_copies_by_name WHERE blake3 IS NOT NULL"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: which of its files the blob store has a copy of, one row per file copied."
+
+[[scan]]
+statement = "/* sql:etl.files.deleted_files.list */ SELECT id, blake3 FROM markdown_deleted_files"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan: the files gone from the folder and kept, usually none."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.delete_contents_unnamed */ DELETE FROM gpx_files WHERE NOT (EXISTS (SELECT 1 FROM gpx_paths p INDEXED BY idx_gpx_paths_blake3 WHERE p.blake3 = gpx_files.blake3) OR EXISTS (SELECT 1 FROM gpx_deleted_files d INDEXED BY idx_gpx_deleted_files_blake3 WHERE d.blake3 = gpx_files.blake3))"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: what no path names any more, in a table of one row per file."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.delete_contents_unnamed */ DELETE FROM pdf_documents WHERE NOT (EXISTS (SELECT 1 FROM pdf_paths p INDEXED BY idx_pdf_paths_blake3 WHERE p.blake3 = pdf_documents.blake3) OR EXISTS (SELECT 1 FROM pdf_deleted_files d INDEXED BY idx_pdf_deleted_files_blake3 WHERE d.blake3 = pdf_documents.blake3))"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: what no path names any more, in a table of one row per file."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.delete_contents_unnamed_bookkeeping */ DELETE FROM gpx_files_bookkeeping WHERE NOT (EXISTS (SELECT 1 FROM gpx_paths p INDEXED BY idx_gpx_paths_blake3 WHERE p.blake3 = gpx_files_bookkeeping.id) OR EXISTS (SELECT 1 FROM gpx_deleted_files d INDEXED BY idx_gpx_deleted_files_blake3 WHERE d.blake3 = gpx_files_bookkeeping.id))"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: what no path names any more, in a table of one row per file."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.delete_contents_unnamed_bookkeeping */ DELETE FROM pdf_documents_bookkeeping WHERE NOT (EXISTS (SELECT 1 FROM pdf_paths p INDEXED BY idx_pdf_paths_blake3 WHERE p.blake3 = pdf_documents_bookkeeping.id) OR EXISTS (SELECT 1 FROM pdf_deleted_files d INDEXED BY idx_pdf_deleted_files_blake3 WHERE d.blake3 = pdf_documents_bookkeeping.id))"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: what no path names any more, in a table of one row per file."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.delete_copies_unnamed */ DELETE FROM gpx_copies WHERE NOT 0 RETURNING name"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: the copies nothing names any more, one row per file copied."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.delete_copies_unnamed */ DELETE FROM pdf_copies WHERE NOT 0 RETURNING name"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: the copies nothing names any more, one row per file copied."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.list_contents */ SELECT blake3 FROM gpx_files"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: which contents are held, to read each file once."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.list_contents */ SELECT blake3 FROM pdf_documents"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: which contents are held, to read each file once."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.list_paths */ SELECT id, blake3 FROM gpx_paths"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: every path of the last scan, to know which are gone."
+
+[[scan]]
+statement = "/* sql:etl.files.in_place.list_paths */ SELECT id, blake3 FROM pdf_paths"
+files = ["*/ingest/entities.doltlite_db"]
+why = "Once per scan of a folder indexed in place: every path of the last scan, to know which are gone."

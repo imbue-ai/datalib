@@ -36,10 +36,27 @@ pub fn from_stored(value: i64) -> Option<CellIndex> {
 /// The stored finest cells inside `cell`: every one of them, and nothing
 /// else that is a finest cell.
 pub fn finest_range(cell: CellIndex) -> RangeInclusive<i64> {
-    let last = cell.children_count(FINEST) - 1;
-    let first = cell.child_at(0, FINEST).expect("a cell has a first child");
-    let last = cell.child_at(last, FINEST).expect("and a last one");
+    range_at(cell, FINEST)
+}
+
+/// The same at any `resolution`: the cells in `cell`, or for one coarser
+/// than it, the cell it is in.
+pub fn range_at(cell: CellIndex, resolution: Resolution) -> RangeInclusive<i64> {
+    if let Some(over) = cell.parent(resolution) {
+        return stored(over)..=stored(over);
+    }
+    let last = cell.children_count(resolution) - 1;
+    let first = cell.child_at(0, resolution);
+    let first = first.expect("a cell has a first child");
+    let last = cell.child_at(last, resolution).expect("and a last one");
     stored(first)..=stored(last)
+}
+
+/// Every cell of one resolution: a stored cell starts with it.
+pub fn all_stored_at(resolution: Resolution) -> RangeInclusive<i64> {
+    const IS_A_CELL: i64 = 1 << 59;
+    let first = IS_A_CELL | (i64::from(u8::from(resolution)) << RESOLUTION_SHIFT);
+    first..=(first | ((1 << RESOLUTION_SHIFT) - 1))
 }
 
 /// The cell holding `cell` at `resolution`, by H3's parent links. A coarse
@@ -179,10 +196,15 @@ pub fn parse_box(text: &str) -> Option<LatLngBox> {
 /// The stored finest cells in the cells that cover `area`: every row in
 /// the box, and some just outside it.
 pub fn box_ranges(area: &LatLngBox) -> Vec<RangeInclusive<i64>> {
+    merged_ranges(&box_cells(area))
+}
+
+/// The cells that cover `area`.
+pub fn box_cells(area: &LatLngBox) -> Vec<CellIndex> {
     let mut r = resolution_for(area.area_km2(), BOX_CELLS);
     loop {
         if let Some(cells) = cover(area, r) {
-            return merged_ranges(&cells);
+            return cells;
         }
         r = Resolution::try_from(u8::from(r) - 1).expect("resolution 0 covers in few points");
     }
@@ -237,6 +259,11 @@ const DESCENDANTS_REACH: f64 = 3.5;
 /// The stored finest cells in the cells that cover `circle`: every row
 /// within its radius, and some in a rim just outside it.
 pub fn circle_ranges(circle: &Circle) -> Vec<RangeInclusive<i64>> {
+    merged_ranges(&circle_cells(circle))
+}
+
+/// The cells that cover `circle`.
+pub fn circle_cells(circle: &Circle) -> Vec<CellIndex> {
     let area = std::f64::consts::PI * circle.radius_km * circle.radius_km;
     let r = resolution_for(area, CIRCLE_CELLS);
     let edge = r.edge_length_km();
@@ -244,20 +271,26 @@ pub fn circle_ranges(circle: &Circle) -> Vec<RangeInclusive<i64>> {
     // Ring k's nearest centres are 1.5·k edges out, and an edge may be
     // shorter than the average.
     let rings = (reach / (1.2 * edge)).ceil() as u32 + 1;
-    let cells: Vec<CellIndex> = circle
+    circle
         .centre
         .to_cell(r)
         .grid_disk::<Vec<_>>(rings)
         .into_iter()
         .filter(|c| LatLng::from(*c).distance_km(circle.centre) <= reach)
-        .collect();
-    merged_ranges(&cells)
+        .collect()
 }
 
 /// The stored finest cells inside any of `cells`, as few ranges as
 /// there are runs of them: siblings' ranges meet end to end.
 pub fn merged_ranges(cells: &[CellIndex]) -> Vec<RangeInclusive<i64>> {
-    let mut ranges: Vec<RangeInclusive<i64>> = cells.iter().map(|c| finest_range(*c)).collect();
+    merged_ranges_at(cells, FINEST)
+}
+
+/// The same over an index that keeps its cells at `resolution`: every row
+/// of a point in `cells`, and those of the rest of each cell they are in.
+pub fn merged_ranges_at(cells: &[CellIndex], resolution: Resolution) -> Vec<RangeInclusive<i64>> {
+    let ranges = cells.iter().map(|c| range_at(*c, resolution));
+    let mut ranges: Vec<RangeInclusive<i64>> = ranges.collect();
     ranges.sort_by_key(|r| *r.start());
     let mut merged: Vec<RangeInclusive<i64>> = Vec::with_capacity(ranges.len());
     for r in ranges {
@@ -288,6 +321,31 @@ mod tests {
         assert_eq!(locate(0.0, 181.0), None);
         assert_eq!(locate(f64::NAN, 0.0), None);
         assert!(locate(37.8199, -122.4783).is_some());
+    }
+
+    /// An index of coarser cells holds a point by the cell it is in there,
+    /// so what covers a place names that cell whether it is finer or not.
+    #[test]
+    fn a_cover_names_the_cell_of_every_point_in_it_at_any_resolution() {
+        let circle = parse_circle("37.8199,-122.4783,2km").unwrap();
+        let cells = circle_cells(&circle);
+        for r in Resolution::range(Resolution::Zero, FINEST) {
+            let ranges = merged_ranges_at(&cells, r);
+            let all = all_stored_at(r);
+            assert!(ranges
+                .iter()
+                .all(|x| all.contains(x.start()) && all.contains(x.end())));
+            for i in 0..100 {
+                let turn = f64::from(i) * 0.7;
+                let out = 0.0179 * f64::from(i) / 100.0;
+                let (lat, lng) = (37.8199 + out * turn.sin(), -122.4783 + out * turn.cos());
+                let held = stored(ancestor(locate(lat, lng).unwrap(), r).unwrap());
+                assert!(ranges.iter().any(|x| x.contains(&held)), "{i} at {r}");
+            }
+        }
+        let one = |r| range_at(ancestor(cells[0], Resolution::Five).unwrap(), r);
+        assert_eq!(one(Resolution::Three).count(), 1);
+        assert!(one(Resolution::Seven).count() > 1);
     }
 
     #[test]

@@ -12,7 +12,7 @@ store ([`../markdown/INGEST.md`](../markdown/INGEST.md)).
 
 | function | once for each | reads besides | makes |
 |---|---|---|---|
-| `file` | file | | its row of `organize_files`: what a link calls it, the `id:` a note gives, an image's hash |
+| `file` | file | its row of `markdown_deleted_files` | its row of `organize_files`: what a link calls it, the `id:` a note gives, an image's hash, when it was deleted |
 | `heading_ids` | note | | rows of `organize_heading_ids`: each heading with an id, by the id and by its text |
 | `path` | note | | a row of `organize_in_folders` for each folder above it |
 | `folder` | folder there | | its node |
@@ -187,7 +187,9 @@ links, `src/vault.rs` what they name):
 Both are made from paths under the folder, so a page does not change
 when the folder or the library is moved.
 
-A link is looked for, letters in either case, with and without `.md`:
+A link is looked for among the files in the folder, and only if none has
+the name, among the deleted ones the store was told to keep. Each is
+looked for, letters in either case, with and without `.md`:
 
 1. under the note's own folder (`../Attachments/spot.png`), a `%20` in
    a markdown link read as a space;

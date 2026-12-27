@@ -1,7 +1,7 @@
 import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { LibraryChild } from "@/api";
+import { fetchSearch, type LibraryChild, type SearchRow } from "@/api";
 import type { CardCtx } from "./types";
 
 vi.mock("@/live", async (actual) => ({
@@ -77,5 +77,38 @@ describe("SearchList", () => {
     });
     expect(list.get(".sc-title").text()).not.toContain("+44");
     expect(list.get<HTMLElement>(".sc-title a.chip").element.dataset.handle).toBe(JANE);
+  });
+
+  it("marks what was deleted at its source and kept here", async () => {
+    const at = "2370-01-01T20:00:00.000000Z";
+    const rows = [
+      { ...ROW, name: "Kept", deleted_upstream_at_utc: at },
+      { ...ROW, uuid: CHAT, name: "There", deleted_upstream_at_utc: null },
+    ] as unknown as SearchRow[];
+    vi.mocked(fetchSearch).mockResolvedValue({
+      ...(await fetchSearch("")),
+      rows,
+      total: 2,
+    });
+    const list = mount(SearchList, {
+      props: {
+        ctx,
+        query: "log",
+        active: true,
+        sort: null,
+        selected: new Set<string>(),
+        current: null,
+      },
+    });
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(list.findAll(".sc-result")).toHaveLength(2);
+    });
+    const marked = list.findAll(".sc-result").map((row) => row.classes("is-deleted"));
+    expect(marked).toEqual([true, false]);
+    const said = list
+      .findAll(".sc-meta")
+      .map((row) => row.text().includes("deleted at its source"));
+    expect(said).toEqual([true, false]);
   });
 });

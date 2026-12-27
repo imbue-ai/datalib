@@ -538,6 +538,7 @@ const SEARCH_ROW_COLUMNS: &[DatalibNodeColumn] = {
         G::SourceId,
         G::SizeBytes,
         G::ItemCount,
+        G::DeletedUpstreamAtUtc,
         G::Image,
         G::DiffStatus,
         G::DiffChangedColumns,
@@ -665,6 +666,7 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> Result<SearchRow, sqlx::Error
         upstream_entity_kind: r.try_get(G::UpstreamEntityKind.as_str())?,
         size_bytes: r.try_get::<Option<i64>, _>("size_bytes")?,
         item_count: r.try_get::<Option<i64>, _>("item_count")?,
+        deleted_upstream_at_utc: r.try_get(G::DeletedUpstreamAtUtc.as_str())?,
         diff_status: r.try_get::<Option<String>, _>("diff_status")?,
         diff_changed_columns: r.try_get::<Option<String>, _>("diff_changed_columns")?,
         image: r.try_get::<Option<String>, _>(G::Image.as_str())?,
@@ -977,13 +979,17 @@ impl At {
         Ok(handles.iter().filter_map(|h| Handle::parse(h)).collect())
     }
 
-    /// `q` with each `at:` told what puts a row there, read at this commit.
+    /// `q` with each `at:` told what puts a row there, and a place or a time
+    /// told which tracks were there then, read at this commit.
     async fn read_at<'q>(
         &mut self,
         q: &'q ParsedQuery,
     ) -> Result<std::borrow::Cow<'q, ParsedQuery>, RepoError> {
         let nodes = q.nodes();
-        if nodes.is_empty() {
+        let tracks = crate::tracks::read(&mut self.tx, q).await;
+        let tracks =
+            tracks.map_err(|e| RepoError::Internal(format!("look for recorded tracks: {e}")))?;
+        if nodes.is_empty() && tracks == q.tracks {
             return Ok(std::borrow::Cow::Borrowed(q));
         }
         let mut read = std::collections::HashMap::new();
@@ -1000,7 +1006,9 @@ impl At {
                 Err(e) => return Err(RepoError::Internal(format!("look at {node}: {e}"))),
             }
         }
-        Ok(std::borrow::Cow::Owned(q.clone().with_arms(&read)))
+        let mut q = q.clone().with_arms(&read);
+        q.tracks = tracks;
+        Ok(std::borrow::Cow::Owned(q))
     }
 
     /// Runs [`listing_sql`].

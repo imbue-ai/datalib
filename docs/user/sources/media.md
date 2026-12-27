@@ -17,6 +17,10 @@ Nothing but a path is needed. The other options:
   than this (8 GiB by default).
 - `playlists = false` leaves `.m3u` and `.m3u8` playlists out (true
   by default).
+- `when_deleted_upstream = "keep_local_copy"` keeps what was recorded about
+  a file you delete, marked as deleted. The file itself is never copied, so
+  it is gone either way. The default, `"delete_local_copy"`, removes the
+  record too.
 - `skip_dataless = false` reads files that are online-only cloud
   placeholders (true by default, which skips them).
 
@@ -35,7 +39,7 @@ Nothing but a path is needed. The other options:
 - **A playlist entry with an absolute path or a URL never links to a file.** `resolved_path` is filled only for entries relative to the playlist's folder, and only when they stay inside the scanned folder; an absolute path (as iTunes and many players write) is kept as written with `resolved_path` NULL, even when it points into the scanned folder. Matching is by exact text, so a difference in letter case does not link. Cause: Datalib's own implementation. Nothing changes it.
 - **A playlist's per-entry duration is kept only when it is a whole number of seconds.** `#EXTINF:9.009,` stores no duration. Cause: Datalib's own implementation.
 - **HLS stream manifests are left out**, and so is any `.m3u8` containing an `#EXT-X-` line. A playlist over 16 MiB is not read (a warning). `playlists = false` leaves all playlists out and deletes the ones already stored at the next complete scan. Cause: Datalib's own implementation.
-- **A deletion is noticed on the next complete scan and leaves the current copy.** A file gone from the folder loses its `media_files` row, and an item no path names is deleted with its audio and visual rows. There is no `when_deleted_upstream` option; deleted rows stay readable in the store's earlier commits. A scan that could not read part of the folder deletes nothing that run. Cause: Datalib's own implementation.
+- **A deletion is noticed on the next complete scan and leaves the current copy.** A file gone from the folder loses its `media_files` row, and an item no path names is deleted with its audio and visual rows. With `when_deleted_upstream = "keep_local_copy"` what was recorded about it stays, and `media_deleted_files` says when it went; the file itself was never copied and is gone. Deleted rows stay readable in the store's earlier commits. A scan that could not read part of the folder deletes nothing that run. Cause: Datalib's own implementation.
 - **Hidden files and folders are scanned.** Names starting with a dot are walked, `.ignore` files are obeyed everywhere and `.gitignore` files only inside a git repository; links to files are read as those files, links to folders are not followed. Cause: Datalib's own implementation. `ignore` patterns leave matching paths out.
 - **A scan cannot be stopped part way, and a scan that is killed keeps none of its work.** Nothing is committed until the whole folder is done. The next scan does not read again the files the killed one hashed, but it parses again every item that was new. Cause: Datalib's own implementation.
 - **`since` has no effect.** Every scan covers the whole folder. Cause: Datalib's own implementation.
@@ -235,6 +239,17 @@ One row per entry line of a playlist, in order, duplicates and broken targets in
 | `resolved_path` | for a `relative` entry that stays inside the scanned folder, the path under the scan root it names, with `\` read as `/`; NULL otherwise. Join it to `media_files.id` to see whether the file is there |
 | `ext_title` | the title from the `#EXTINF` line before it |
 | `ext_duration_s` | the duration in whole seconds from that `#EXTINF` line; NULL when it was `-1`, fractional or absent |
+
+### `media_deleted_files`
+
+One row per file or playlist that is gone and whose record is kept, which only `when_deleted_upstream = "keep_local_copy"` makes. Its row stays in `media_files` or `media_playlists`, so add `WHERE id NOT IN (SELECT id FROM media_deleted_files)` to ask about what is still in the folder.
+
+| column | what it holds |
+|---|---|
+| `id` | the path it had |
+| `blake3` | the hash of its bytes |
+| `deleted_at_utc` | when a scan first found it gone |
+| `tz_offset` | the offset of the computer's clock then |
 
 ### `media_scan_meta`
 

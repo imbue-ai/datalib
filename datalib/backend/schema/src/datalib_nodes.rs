@@ -40,6 +40,8 @@ use serde::{Deserialize, Serialize};
     // only those rows; `change:` still reads it, since SQLite takes an
     // equality on the column as saying it is filled.
     filled_index = "nodes_by_diff_status:diff_status,touched_at_utc,is_document,uuid,source_id,kind",
+    // Filled only for what a person deleted at its source and chose to keep.
+    filled_index = "nodes_by_deleted_upstream:deleted_upstream_at_utc,touched_at_utc,is_document,uuid,source_id,kind",
     index = "nodes_by_upstream_id:upstream_id,touched_at_utc,is_document,uuid",
     // Its source and document are what a search narrowed to documents reads,
     // so it reads no row (`DOCUMENTS_INDEX` in unified_grid_and_search_index).
@@ -289,6 +291,11 @@ pub struct DatalibNode {
     /// say, not this column's.
     #[col(sql = "INTEGER", search)]
     pub item_count: Option<i64>,
+    /// When a sync first found the thing deleted at its source, in UTC, and
+    /// Datalib kept its copy: a file no longer in its folder. NULL for what
+    /// is still there, and for every source that keeps nothing it deletes.
+    #[col(sql = "TEXT", search = "deleted_upstream")]
+    pub deleted_upstream_at_utc: Option<String>,
     /// How this node differs between the two versions a comparison is of:
     /// `added`, `removed`, `modified` or `unchanged`. NULL on every node of a
     /// real source; only a store that compares two versions of one fills it.
@@ -412,6 +419,7 @@ pub const COLUMN_REASONS: &[(&str, ColumnReason)] = {
         ("document_uuid", Tree),
         ("size_bytes", Drawn),
         ("item_count", Drawn),
+        ("deleted_upstream_at_utc", Drawn),
         ("diff_status", Diff),
         ("diff_changed_columns", Diff),
         ("supplied_terms", Terms),

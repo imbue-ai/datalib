@@ -159,6 +159,9 @@ pub struct SearchRow {
     /// How many things this row counts — rows in a measured table,
     /// pages in a PDF. `None` for a row that is a single thing.
     pub item_count: Option<i64>,
+    /// When a sync first found it deleted at its source, for one kept
+    /// here; `None` for what is still there.
+    pub deleted_upstream_at_utc: Option<String>,
     /// How the row differs between the two commits its diff group
     /// compares (`datalib_schema::diff_status::DiffStatus`). `None` on
     /// every real source's rows — the one thing that says a row is

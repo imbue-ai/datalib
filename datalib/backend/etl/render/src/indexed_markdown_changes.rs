@@ -29,8 +29,8 @@ pub struct Changed {
     /// changed, or that came or went.
     pub nodes: BTreeMap<String, NodeChange>,
     /// The documents whose own facts changed: the render's row, which
-    /// holds its heading, front matter and key, its contact record or its
-    /// photos.
+    /// holds its heading, front matter and key, its contact record, its
+    /// photos or its track.
     pub documents: BTreeSet<String>,
     /// The problems filed as nodes whose row changed, came or went.
     pub problems: Vec<String>,
@@ -202,7 +202,10 @@ impl IndexedMarkdownStore {
                    FROM dolt_diff_contact_records WHERE from_ref = ?1 AND to_ref = ?2 \
                  UNION \
                  SELECT coalesce(to_document_uuid, from_document_uuid) \
-                   FROM dolt_diff_source_photos WHERE from_ref = ?1 AND to_ref = ?2"
+                   FROM dolt_diff_source_photos WHERE from_ref = ?1 AND to_ref = ?2 \
+                 UNION \
+                 SELECT coalesce(to_document_uuid, from_document_uuid) \
+                   FROM dolt_diff_track_cells WHERE from_ref = ?1 AND to_ref = ?2"
             )
             .query_scalar()
             .bind(&from)

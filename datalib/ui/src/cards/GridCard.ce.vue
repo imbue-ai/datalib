@@ -1912,20 +1912,25 @@ const PLACEHOLDER_META = {
   columns: { 0: { colspan: "*", formatter: () => "loading…" } },
 };
 
+/// A muted problem stays, faded: seen, and counted nowhere. What was
+/// deleted at its source and kept here is struck through.
+function rowMarks(row: Row | undefined): string[] {
+  const marks: string[] = [];
+  if (row?.muted === "yes") marks.push("datalib-muted");
+  if (row?.deleted_upstream_at_utc) marks.push("datalib-deleted-upstream");
+  return marks;
+}
+
 function installRowMetadata(dataView: Grid["dataView"]) {
   const inner = dataView.getItemMetadata.bind(dataView);
   dataView.getItemMetadata = (row: number) => {
     const item = dataView.getItem(row) as Row | undefined;
     if (item && MORE in item) return PLACEHOLDER_META;
     const own = inner(row);
-    // A muted problem stays, faded: seen, and counted nowhere.
-    const meta =
-      item?.muted === "yes"
-        ? {
-            ...(own ?? {}),
-            cssClasses: [own?.cssClasses, "datalib-muted"].filter(Boolean).join(" "),
-          }
-        : own;
+    const marks = rowMarks(item);
+    const meta = marks.length
+      ? { ...(own ?? {}), cssClasses: [own?.cssClasses, ...marks].filter(Boolean).join(" ") }
+      : own;
     const status = item?.diff_status;
     if (!status || status === "unchanged") return meta;
     const columns: Record<string, { cssClass: string }> = {};

@@ -20,6 +20,7 @@ use sqlx::query::Query;
 use sqlx::sqlite::SqliteArguments;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+use crate::deleted_files;
 use crate::file_changes_scan::{self, ScanOptions};
 use crate::fingerprint_cache::FingerprintCache;
 use crate::fswalk;
@@ -201,15 +202,7 @@ pub fn ddl<S: InPlace>() -> Vec<String> {
 )",
             t.scan_meta
         ),
-        format!(
-            "CREATE TABLE IF NOT EXISTS {} (
-    id             TEXT PRIMARY KEY,
-    blake3         TEXT NOT NULL,
-    deleted_at_utc TEXT NOT NULL,
-    tz_offset      TEXT NULL
-)",
-            t.deleted
-        ),
+        deleted_files::ddl(t.deleted),
         bookkeeping_ddl_for(t.paths),
         bookkeeping_ddl_for(t.scan_meta),
         format!(

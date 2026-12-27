@@ -51,6 +51,7 @@ Every thing in this source that can be opened or found: a document, a message in
 | `document_uuid` | The document this node is read in: itself on a document's own row, the document on every row inside one, NULL on a node in no document (a channel, a label, a folder). |
 | `size_bytes` | The UTF-8 bytes of what the node itself says (its `sections.text`); NULL where it has no text of its own. A document's size is its nodes' summed. |
 | `item_count` | How many things this row counts: rows in a table, files under a directory, messages in a conversation. 1 when the row is one of the things a collection counts (a message), or how many reacted on a reaction row that counts reactors without naming them; NULL when it is a single thing that is not counted by anything (one person's reaction). |
+| `deleted_upstream_at_utc` | When a sync first found the thing deleted at its source, in UTC, and Datalib kept its copy: a file no longer in its folder. NULL for what is still there, and for every source that keeps nothing it deletes. |
 | `diff_status` | How this node differs between the two versions a comparison is of: `added`, `removed`, `modified` or `unchanged`. NULL on every node of a real source; only a store that compares two versions of one fills it. |
 | `diff_changed_columns` | For a `modified` node: the names of the columns whose value differs between the two versions, sorted, joined with `\|`. NULL otherwise. |
 | `supplied_terms` | What the node answers to in search beyond what its columns say: who a message was addressed to, who it mentions, where it is filed. A JSON list of `[kind, value]` pairs, NULL for none. |
@@ -151,6 +152,19 @@ A photo or video, as this source describes it.
 | `photo_uuid` | The photo's own node. |
 | `source_id` | The source, as in `datalib_nodes.source_id`. |
 | `photo_json` | All the source says of it, as JSON: its files, size, camera, place and time. |
+
+### `track_cells`
+
+Where a track was during one stretch of time: its points in one H3 cell, as one row.
+
+| column | what it holds |
+|---|---|
+| `document_uuid` | The track's document, a `datalib_nodes.uuid`. |
+| `cell` | The H3 cell, at the resolution the source's config names. `printf('%x', cell)` is the cell as H3 tools write it. |
+| `bucket_ms` | When the stretch of time starts, in milliseconds since 1970 in UTC. -1 for points that say no time. |
+| `first_ms` | The time of the first point there in that stretch, in milliseconds since 1970 in UTC: `datetime(first_ms / 1000, 'unixepoch')`. NULL for points that say no time. |
+| `last_ms` | The time of the last one. |
+| `point_count` | How many points there are. |
 
 ### `row_images`
 

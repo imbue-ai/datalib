@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use datalib_etl::doltlite_raw::{commit_run, head_commit};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_markdown::ingest::{self, RawDb};
+use datalib_etl_markdown_config::WhenDeletedUpstream;
 use datalib_etl_markdown_render::{headings::NoteKey, note::note_id, organize::Markdown};
 use datalib_etl_organize_replay::{rendered, Followed};
 use datalib_sql::{test_sql, Sql};
@@ -59,6 +60,10 @@ impl Harness {
     }
 
     async fn scan(&self) -> ingest::FetchSummary {
+        self.scan_where(WhenDeletedUpstream::DeleteLocalCopy).await
+    }
+
+    async fn scan_where(&self, when: WhenDeletedUpstream) -> ingest::FetchSummary {
         let db = RawDb::open(&ingest::db_path_for(&self.raw_dir))
             .await
             .unwrap();
@@ -73,6 +78,7 @@ impl Harness {
             root: self.root.clone(),
             ignore: config.scan_ignores(),
             max_bytes: config.max_bytes,
+            when_deleted: when,
             cache: cache.clone(),
             now: NOW.into(),
             progress: datalib_etl::progress::Progress::noop(),
@@ -364,4 +370,58 @@ async fn the_nodes_follow_an_edit_a_move_and_a_delete() {
         let page = page(log);
         assert!(page.contains("planet [Deneb IV](<datalib:node/"), "{page}");
     }
+}
+
+/// A note whose file is gone stays, marked, when the person asked for that,
+/// and goes when they ask for it no longer. One that only moved is not a
+/// deleted one, and neither is one that is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_note_is_marked_or_gone_as_the_config_says() {
+    use WhenDeletedUpstream::{DeleteLocalCopy, KeepLocalCopy};
+    let h = Harness::new();
+    h.scan_where(KeepLocalCopy).await;
+    let made = Followed::new(source(), &h.raw_dir);
+    let marked = || async {
+        made.catch_up().await;
+        made.read(test_sql!(
+            "SELECT name FROM datalib_nodes WHERE is_document = 1
+                AND deleted_upstream_at_utc = '2364-04-13T15:45:00.000000+00:00'"
+        ))
+        .await
+    };
+    assert!(marked().await.is_empty());
+
+    let roster = h.root.join("Bridge/Away teams/Roster.markdown");
+    let text = std::fs::read_to_string(&roster).unwrap();
+    std::fs::remove_file(&roster).unwrap();
+    std::fs::remove_file(h.root.join("Attachments/warp_core.webp")).unwrap();
+    std::fs::rename(
+        h.root.join("Crew/Data/Spot.md"),
+        h.root.join("Bridge/Spot.md"),
+    )
+    .unwrap();
+    let s = h.scan_where(KeepLocalCopy).await;
+    assert_eq!((s.added, s.removed, s.kept_deleted), (1, 1, 2), "{s:?}");
+    assert_eq!(marked().await, ["Roster"]);
+    let page = made.page(&note_id(SOURCE, NoteKey::Path("Bridge/Away teams/Roster.markdown")).uuid);
+    assert!(page.contains("was deleted from its folder"), "{page}");
+    let kept = test_sql!("SELECT name FROM markdown_attachments WHERE name LIKE '%.webp'");
+    assert_eq!(h.query(kept).await, ["Attachments/warp_core.webp"]);
+
+    let before = h.head().await.unwrap();
+    let s = h.scan_where(KeepLocalCopy).await;
+    assert_eq!((s.removed, s.kept_deleted), (0, 2), "{s:?}");
+    assert_eq!(h.changed_since(&before).await, ["sync_runs"]);
+
+    std::fs::write(&roster, text).unwrap();
+    h.scan_where(KeepLocalCopy).await;
+    assert!(marked().await.is_empty(), "it is back");
+
+    std::fs::remove_file(&roster).unwrap();
+    h.scan_where(KeepLocalCopy).await;
+    assert_eq!(marked().await, ["Roster"]);
+    let s = h.scan_where(DeleteLocalCopy).await;
+    assert_eq!((s.removed, s.kept_deleted), (2, 0), "{s:?}");
+    assert!(marked().await.is_empty());
+    assert!(!notes(made.catch_up().await).contains(&"Note Roster < Away teams".to_string()));
 }

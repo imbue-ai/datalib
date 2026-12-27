@@ -51,3 +51,23 @@ rust_test(
         "@datalib_crates//:tokio",
     ],
 )
+
+rust_test(
+    name = "deleted_file_test",
+    size = "small",
+    srcs = ["tests/deleted_file.rs"],
+    data = ["//datalib/backend/etl/providers/pdf:pdf_fixture"],
+    edition = "2021",
+    env = {"PDF_FIXTURE_DIR": "datalib/backend/etl/providers/pdf/tests/fixtures/pdf_tng"},
+    deps = [
+        ":datalib_etl_pdf_render",
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/files:datalib_etl_files",
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "//datalib/backend/etl/providers/pdf:datalib_etl_pdf",
+        "//datalib/backend/etl/providers/pdf_config:datalib_etl_pdf_config",
+        "//datalib/backend/sql:datalib_sql",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)

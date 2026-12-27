@@ -194,6 +194,7 @@ for every document of a source; `--document <id>` for one, `--at
 | `key:"two words"` | a value with a space in it |
 | `key:*` / `-key:*` | rows with any value there / with none |
 | `before:2026-10-01`, `after:2026-10-01T09:00` (`since:` is `after:`) | rows last active before or after then — a thread's last message, a page's last edit, an event's start. See "Writing a time" below |
+| `deleted_upstream:*` / `-deleted_upstream:*` | what you deleted from its folder and told Datalib to keep / everything else |
 | `is:document` / `-is:document` | one row per document (a thread, a conversation, a page) / only the rows inside documents |
 
 The keys for what a row is and where it lives are `source:` (a
@@ -413,7 +414,7 @@ The value can be:
 | `bbox:` | a box of longitude and latitude, `bbox:west,south,east,north` in degrees as GeoJSON orders it (`bbox:-122.52,37.70,-122.35,37.83`): every row located in it, and some outside it by up to about a quarter of its width, since the box is covered by H3 cells. A west greater than its east crosses the antimeridian. The places map's "Search this area" writes one |
 
 What has a location is a photo whose camera recorded one, a message that
-shares one, and a note's section that names one. A place's name (a
+shares one, a note's section that names one, and a waypoint of a GPX file. A place's name (a
 photo's city, a landmark) is no key: type it as a word, and it finds the
 photo's document, which names it. Everything else has
 none, so it is in no box, and `-bbox:` keeps it:
@@ -424,6 +425,16 @@ alone.
 Two boxes keep what is in both, so a second one narrows the first, and
 `bbox:-170,5,50,75 -bbox:-12,35,40,72` is a box with a piece cut out of
 it. A box's edge is not exact, in or out.
+
+**A recorded track is found by everywhere it went.** `h3:`, `near:` and
+`bbox:` find a [GPX recording](sources/gpx.md) that passed through, and with
+`after:` or `before:` beside them, one that was there at that time:
+`near:44.43,-110.59,2km after:2024-06-01 before:2024-07-01` leaves out a
+recording that passed in May, even if it ran on into June somewhere else. A
+time alone finds every recording that was going on during it. Tracks are kept
+by H3 cell, about 350 m across unless the source is set otherwise, so one that
+passed a cell's width outside the place can be found too. The places map
+counts waypoints, not tracks.
 
 ## Labels, photos and what is in them
 

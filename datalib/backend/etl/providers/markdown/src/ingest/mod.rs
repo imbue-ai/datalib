@@ -5,23 +5,26 @@
 pub mod db;
 pub mod schema_raw;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
 
 use datalib_etl::progress::Progress;
+use datalib_etl::prune;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
+use datalib_etl_files::deleted_files::{self, ByPath};
 use datalib_etl_files::file_changes_scan::{self, ReadFile};
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
+use datalib_etl_markdown_config::WhenDeletedUpstream;
 use datalib_problems::{Problem, Reason, Severity};
 use datalib_time::RecordStampPrecision;
 
 pub use db::{db_path_for, RawDb};
-use schema_raw::{MarkdownFileRow, MarkdownScanMetaRow};
+use schema_raw::{MarkdownFileRow, MarkdownScanMetaRow, MARKDOWN_DELETED_FILES};
 
 /// The cursor's scope in `ingested_files`.
 pub const CHECKPOINT_SCOPE: &str = "markdown/files";
@@ -39,6 +42,7 @@ pub struct FetchOptions {
     /// Gitignore-shaped patterns the walk prunes, hidden folders included.
     pub ignore: Vec<String>,
     pub max_bytes: Option<u64>,
+    pub when_deleted: WhenDeletedUpstream,
     /// This host's shared fingerprint cache, so an unchanged file costs a
     /// `stat`.
     pub cache: FingerprintCache,
@@ -60,6 +64,9 @@ pub struct FetchSummary {
     /// Notes and images whose file is gone: deleted, or moved (then
     /// `added` at the new path).
     pub removed: usize,
+    /// Notes and images whose file is gone and which are kept, whenever it
+    /// went.
+    pub kept_deleted: usize,
     /// Images stored this run, new or changed.
     pub images: usize,
     /// Files skipped for exceeding `max_bytes`.
@@ -154,11 +161,29 @@ async fn scan_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
         read.insert(f.rel.as_str());
     }
 
-    // A file that is gone takes its note with it; a moved one's old path
-    // goes once its new one is stored.
-    for rel in changes.gone_by_path(&read) {
-        db.delete_file(CHECKPOINT_SCOPE, rel).await?;
-        summary.removed += 1;
+    // A moved file's old path is gone once its new one is stored.
+    let gone = changes.gone_by_path(&read);
+    let marked = deleted_files::load(db.pool(), MARKDOWN_DELETED_FILES).await?;
+    if !(gone.is_empty() && marked.is_empty()) {
+        let mut held = db.held().await?;
+        let gone: ByPath = gone
+            .into_iter()
+            .map(|rel| (rel.to_string(), held.remove(rel).unwrap_or_default()))
+            .collect();
+        let seen = scan.files.iter().map(|f| &f.rel);
+        let seen: BTreeSet<&String> = seen.chain(&scan.present_unread).collect();
+        let there: HashMap<String, String> = held
+            .into_iter()
+            .filter(|(path, _)| seen.contains(path))
+            .collect();
+        let gone = scan.errors.is_empty().then_some(gone);
+        let settled = deleted_files::settle(marked, &there, gone, opts.when_deleted);
+        if !settled.is_empty() {
+            db.settle(CHECKPOINT_SCOPE, &settled, &now).await?;
+        }
+        summary.removed = settled.delete.len();
+        summary.kept_deleted = settled.kept;
+        prune::record_kept(FILES, settled.kept);
     }
     summary.unchanged = changes.unchanged();
     scan.finish().await?;

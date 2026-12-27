@@ -164,6 +164,7 @@ filegroup(
         "//datalib/backend/etl/providers/linkedin:tng_fixture",
         "//datalib/backend/etl/providers/sms_backup_restore:tng_fixture",
         "//datalib/backend/etl/providers/yolink:tng_fixture",
+        "//datalib/backend/etl/providers/gpx:gpx_fixture",
         "//datalib/backend/etl/providers/pdf:pdf_fixture",
         "//datalib/backend/etl/providers/garmin:tng_fixture",
         "//datalib/backend/etl/providers/airvisual:tng_fixture",
@@ -337,7 +338,9 @@ genrule(
             # Google Chat: the account's `world.json` and its file (arg 35,
             # appended likewise).
             "datalib/backend/etl/providers/google_chat/tests/fixtures/google_chat_tng",
-            # The server every sync goes through (arg 36).
+            # GPX: a folder of recordings (arg 36).
+            "datalib/backend/etl/providers/gpx/tests/fixtures/gpx_tng",
+            # The server every sync goes through (arg 37).
             "$(execpath //datalib/backend/http:datalib_http_bin)",
         ]),
         # Copy the grid index store out of the workspace.
@@ -453,6 +456,8 @@ _TNG_FIXTURE_ARGS = [
     "$(rootpath //datalib/backend/etl/providers/apple_photos:tng_library/Tng.photoslibrary/database/Photos.sqlite)",
     # Google Chat: the account's `world.json` and its file (arg 35).
     "datalib/backend/etl/providers/google_chat/tests/fixtures/google_chat_tng",
+    # GPX: a folder of recordings (arg 36).
+    "datalib/backend/etl/providers/gpx/tests/fixtures/gpx_tng",
 ]
 
 # Sources synced on their own rather than in `:ingested_tng`

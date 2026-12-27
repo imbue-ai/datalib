@@ -58,7 +58,7 @@ the light and dark backgrounds.
   `fastmail_contacts.svg` take Fastmail's blue and yellow from
   `fastmail.svg`, so they sit beside Fastmail but read as what they hold.
 - **Generic glyphs** (`baby_connect`, `calendar`, `contacts`, `file_inventory`,
-  `granola`, `markdown`, `media`, `pdf`, `perseus`, `search`, `system`) are
+  `gpx`, `granola`, `markdown`, `media`, `pdf`, `perseus`, `search`, `system`) are
   [Material Design Icons](https://pictogrammers.com/library/mdi/)
   (Apache-2.0) in a mid grey that reads on both themes. Baby Connect publishes no mark (`baby_connect` is
   MDI's `baby-bottle-outline`), Granola is on neither set (`granola` is

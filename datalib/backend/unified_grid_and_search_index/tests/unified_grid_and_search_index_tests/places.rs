@@ -128,6 +128,7 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         contact: None,
         filings: Vec::new(),
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems: Vec::new(),
     }

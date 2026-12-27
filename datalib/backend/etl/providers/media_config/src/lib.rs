@@ -2,6 +2,7 @@
 //! (serde + anyhow), so `datalib-step` can name [`MediaConfig`]
 //! without linking the provider.
 
+pub use datalib_source_common::WhenDeletedUpstream;
 use datalib_source_common::{byte_size, LocalPath, SourceCommon};
 use serde::{Deserialize, Serialize};
 
@@ -66,6 +67,13 @@ pub struct MediaConfig {
     /// OneDrive stubs) and iCloud's `.icloud` eviction markers.
     #[serde(default = "default_true")]
     pub skip_dataless: bool,
+
+    /// What becomes of a file you delete from the folder. By default it goes
+    /// from Datalib too. `"keep_local_copy"` keeps what was recorded about
+    /// it, marked as deleted. The music, picture or video itself is never
+    /// copied, so it is gone either way.
+    #[serde(default)]
+    pub when_deleted_upstream: WhenDeletedUpstream,
 }
 
 impl Default for MediaConfig {
@@ -78,6 +86,7 @@ impl Default for MediaConfig {
             payload_max_bytes: default_payload_max_bytes(),
             playlists: true,
             skip_dataless: true,
+            when_deleted_upstream: WhenDeletedUpstream::default(),
         }
     }
 }

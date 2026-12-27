@@ -100,6 +100,7 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         contact: contact.map(Box::new),
         filings: Vec::new(),
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems: Vec::new(),
     }

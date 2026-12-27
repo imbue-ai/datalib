@@ -41,6 +41,11 @@ pub const LADDER: &[Migration] = &[
     },
 ];
 
+/// The files and playlists that are gone and kept, by path. The row of each
+/// in `media_files` or `media_playlists` stays as it was
+/// (`datalib_etl_files::deleted_files`).
+pub const MEDIA_DELETED_FILES: &str = "media_deleted_files";
+
 /// All tables, for DDL.
 pub const ALL_TABLES: &[&str] = &[
     "media_items",
@@ -50,6 +55,7 @@ pub const ALL_TABLES: &[&str] = &[
     "media_playlists",
     "media_playlist_entries",
     "media_scan_meta",
+    MEDIA_DELETED_FILES,
 ];
 
 pub const MEDIA_ITEMS_DDL: &str = "CREATE TABLE IF NOT EXISTS media_items (
@@ -204,6 +210,7 @@ pub fn full_ddl() -> Vec<String> {
         MEDIA_PLAYLISTS_DDL.to_string(),
         MEDIA_PLAYLIST_ENTRIES_DDL.to_string(),
         MEDIA_SCAN_META_DDL.to_string(),
+        datalib_etl_files::deleted_files::ddl(MEDIA_DELETED_FILES),
     ];
     out.extend(
         STAMPED_TABLES

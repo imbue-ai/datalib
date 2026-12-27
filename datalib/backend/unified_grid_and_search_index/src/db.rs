@@ -133,6 +133,12 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
     let pk = <C::Table as SearchTable>::PRIMARY_KEY.as_str();
     let set = set_of(q);
     let by_date = walks_by_date(q);
+    // Where a track answers, what asks for a place or a time is one clause
+    // with an arm for the tracks, and otherwise each term is its own.
+    let tracks = q
+        .tracks
+        .answering(asked_places(q).map(|t| t.value.as_str()));
+    let mut there: (Vec<String>, Vec<String>) = Default::default();
     for term in &q.terms {
         let (clause, bound) = match term.field {
             Field::Terms(key) => terms_clause(set, key, term, facts),
@@ -152,8 +158,18 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
             }
         };
         if !clause.is_empty() {
-            clauses.push(clause);
-            params.extend(bound);
+            let excluded = q.tracks.there(&term.value);
+            if !tracks.is_empty() && is_asked_place(term) {
+                there.0.push(clause);
+                there.1.extend(bound);
+            } else if names_a_place(term) && term.negate && !excluded.is_empty() {
+                clauses.push(format!("{clause} AND NOT {}", among_rows("datalib_nodes")));
+                params.extend(bound);
+                params.push(json_array(&excluded));
+            } else {
+                clauses.push(clause);
+                params.extend(bound);
+            }
             continue;
         }
         // Before/after are a range, below; `is:` is a flag, above.
@@ -236,9 +252,19 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
     if let Some(range) = <C::Table as SearchTable>::RANGE {
         let (clause, bound) = time_clause(set, range.as_str(), &q.terms, facts);
         if !clause.is_empty() {
-            clauses.push(clause);
-            params.extend(bound);
+            let to = match tracks.is_empty() {
+                true => (&mut clauses, &mut params),
+                false => (&mut there.0, &mut there.1),
+            };
+            to.0.push(clause);
+            to.1.extend(bound);
         }
+    }
+    if !tracks.is_empty() {
+        let nodes = there.0.join(" AND ");
+        clauses.push(format!("(({nodes}) OR {})", among_rows("datalib_nodes")));
+        params.extend(there.1);
+        params.push(json_array(&tracks));
     }
 
     let where_sql = if clauses.is_empty() {
@@ -247,6 +273,18 @@ fn where_by<C: Column>(q: &ParsedQuery<C>, facts: Facts) -> (String, Vec<String>
         format!(" WHERE {}", clauses.join(" AND "))
     };
     (where_sql, params)
+}
+
+fn names_a_place<C>(term: &FilterTerm<C>) -> bool {
+    matches!(term.field, Field::Terms(key) if key.cells != Cells::AsTerm)
+}
+
+fn is_asked_place<C>(term: &FilterTerm<C>) -> bool {
+    names_a_place(term) && !term.negate
+}
+
+fn asked_places<C: Column>(q: &ParsedQuery<C>) -> impl Iterator<Item = &FilterTerm<C>> {
+    q.terms.iter().filter(|t| is_asked_place(t))
 }
 
 /// `column` is one of `values`, and what it binds: `= ?` for one, else
@@ -900,7 +938,7 @@ fn cell_clause<C>(
 }
 
 /// Ranges of cells as the JSON array a statement joins to.
-fn spans(ranges: &[std::ops::RangeInclusive<i64>]) -> String {
+pub(crate) fn spans(ranges: &[std::ops::RangeInclusive<i64>]) -> String {
     let pairs: Vec<[i64; 2]> = ranges.iter().map(|r| [*r.start(), *r.end()]).collect();
     serde_json::to_string(&pairs).expect("integers encode")
 }

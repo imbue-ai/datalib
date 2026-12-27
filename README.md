@@ -272,9 +272,10 @@ welcome.
     <td align="center" width="16%"><a href="docs/user/sources/apple_photos.md#apple-photos-local"><img src="datalib/ui/src/assets/apple_photos.svg" width="40" height="40" alt=""><br><b>Apple Photos (Local)</b></a></td>
     <td align="center" width="16%"><a href="docs/user/sources/beeper.md#beeper-local"><img src="datalib/ui/src/assets/beeper.png" width="40" height="40" alt=""><br><b>Beeper (Local)</b></a></td>
     <td align="center" width="16%"><a href="docs/user/sources/file_inventory.md#file-inventory-local"><img src="datalib/ui/src/assets/file_inventory.svg" width="40" height="40" alt=""><br><b>File inventory (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/sources/airvisual.md#iqair-airvisual-local"><img src="datalib/ui/src/assets/airvisual.svg" width="40" height="40" alt=""><br><b>IQAir AirVisual (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/gpx.md#gps-tracks-local"><img src="datalib/ui/src/assets/gpx.svg" width="40" height="40" alt=""><br><b>GPS Tracks (Local)</b></a></td>
   </tr>
   <tr>
+    <td align="center" width="16%"><a href="docs/user/sources/airvisual.md#iqair-airvisual-local"><img src="datalib/ui/src/assets/airvisual.svg" width="40" height="40" alt=""><br><b>IQAir AirVisual (Local)</b></a></td>
     <td align="center" width="16%"><a href="docs/user/sources/lightroom.md#lightroom-local"><img src="datalib/ui/src/assets/lightroom.svg" width="40" height="40" alt=""><br><b>Lightroom (Local)</b></a></td>
     <td align="center" width="16%"><a href="docs/user/sources/media.md#media-local"><img src="datalib/ui/src/assets/media.svg" width="40" height="40" alt=""><br><b>Media (Local)</b></a></td>
     <td align="center" width="16%"><a href="docs/user/sources/pdf.md#pdfs-local"><img src="datalib/ui/src/assets/pdf.svg" width="40" height="40" alt=""><br><b>PDFs (Local)</b></a></td>

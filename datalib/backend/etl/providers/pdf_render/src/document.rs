@@ -1,9 +1,8 @@
 //! One PDF as nodes: the document, whose own body is its title, and each
 //! page its conversion gave.
 
-use std::path::PathBuf;
-
 use anyhow::Result;
+use datalib_etl_doc_common::in_place;
 use datalib_etl_organize::{NodeParts, Row};
 use datalib_etl_render::blocks::{em, markdown, name, Block};
 use datalib_etl_render::folders;
@@ -32,10 +31,7 @@ pub struct Found<'a> {
     pub source_id: &'a str,
     /// Its `pdf_documents` row.
     pub row: &'a Row,
-    /// Every path that holds its bytes, the least first; there is one.
-    pub paths: Vec<&'a str>,
-    /// The first of them on disk.
-    pub file: PathBuf,
+    pub at: in_place::Found,
 }
 
 impl Found<'_> {
@@ -51,7 +47,7 @@ impl Found<'_> {
     }
 
     fn title(&self) -> String {
-        display_title(self.row.get("title"), self.paths[0])
+        display_title(self.row.get("title"), &self.at.paths[0])
     }
 
     fn folder(&self, path: &str) -> Lineage {
@@ -64,12 +60,12 @@ impl Found<'_> {
         let own = ids::document(self.source_id, self.blake3(), self.stamp());
         let uuid = own.uuid.clone();
         let title = self.title();
-        let at = self.folder(self.paths[0]);
+        let at = self.folder(&self.at.paths[0]);
         let node = DataNodeRow::new(&uuid, self.source_id, kinds::PDF_DOCUMENT)
             .named(title.clone())
             .upstream(own.entity_kind, own.natural_key, None)
             .under(&at);
-        let words = match self.paths.len() {
+        let words = match self.at.paths.len() {
             1 => title.clone(),
             copies => format!("{title} ({copies} copies)"),
         };
@@ -81,14 +77,15 @@ impl Found<'_> {
                 .item_count(1)
         })?;
         let mut says = vec![Block::Heading(1, vec![name(&title)])];
+        says.extend(self.at.notice());
         document.problems.extend(match &read {
             None => {
                 says.push(Block::Para(vec![em(FILE_CHANGED)]));
-                let what = format!("{}: {FILE_CHANGED}", self.paths[0]);
+                let what = format!("{}: {FILE_CHANGED}", self.at.paths[0]);
                 Some(self.warning(&uuid, Problem::record(Reason::RenderFailed, &what)))
             }
             Some(Converted { absent, .. }) => absent.as_ref().map(|said| {
-                let what = format!("{}: {said}", self.paths[0]);
+                let what = format!("{}: {said}", self.at.paths[0]);
                 let what = Problem::explained(Reason::DeliberateLoss, None, &what);
                 self.warning(&uuid, what)
             }),
@@ -116,7 +113,8 @@ impl Found<'_> {
             .provider(Provider::Pdf)
             .source_label(SOURCE_LABEL)
             .created_at(self.stamp().map(str::to_string))
-            .source_url(file_link(&self.file))
+            .source_url(self.at.file().and_then(|file| file_link(&file)))
+            .deleted_upstream_at_utc(self.at.deleted_at.clone())
             .document_uuid(document.to_string());
         NodeParts::built(more(row), self.source_id, document)
     }
@@ -152,17 +150,8 @@ impl Found<'_> {
     /// It sits in the folder of its first path, and is filed under that of
     /// every other, so that each folder lists what is in it.
     fn filings(&self, uuid: &str, at: &Lineage) -> Vec<FilingRow> {
-        let others = self.paths[1..].iter();
-        let mut others: Vec<String> = others
-            .filter_map(|path| self.folder(path).parent_uuid)
-            .filter(|folder| at.parent_uuid.as_ref() != Some(folder))
-            .collect();
-        others.sort();
-        others.dedup();
-        let filed = others.iter();
-        filed
-            .map(|under| FilingRow::new(uuid, uuid, under))
-            .collect()
+        let others = self.at.paths[1..].iter().map(String::as_str);
+        folders::filings(uuid, at, others, &|p| ids::folder(self.source_id, p))
     }
 
     fn warning(&self, uuid: &str, what: Problem) -> ProblemRow {
@@ -185,14 +174,15 @@ impl Found<'_> {
             .text_if("author", row.get("author"))
             .plain("page_count", row.get("page_count").unwrap_or_default())
             .text("pdf_type", row.get("pdf_type").unwrap_or_default())
-            .text("source_path", self.paths[0]);
-        let front = match self.paths.len() {
+            .text("source_path", self.at.paths[0].as_str());
+        let front = match self.at.paths.len() {
             1 => front,
             copies => front.plain("copies", copies),
         };
         front
             .text_if("created_at", row.get("doc_created_at"))
             .text_if("modified_at", row.get("doc_modified_at"))
+            .text_if("deleted_upstream_at", self.at.deleted_at.as_deref())
     }
 }
 
@@ -223,8 +213,6 @@ fn display_author(author: Option<&str>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::organize::DOCUMENTS;
     use datalib_etl_render::section::join;
@@ -237,6 +225,15 @@ mod tests {
         columns.iter().fold(made, set)
     }
 
+    fn at(root: &str, paths: &[&str]) -> in_place::Found {
+        in_place::Found {
+            blake3: "b3".into(),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            deleted_at: None,
+            root: root.into(),
+        }
+    }
+
     fn nodes(row: &Row, paths: &[&str], pages: &[(u32, &str)]) -> Vec<NodeParts> {
         let page = |(number, text): &(u32, &str)| Page {
             number: *number,
@@ -246,8 +243,7 @@ mod tests {
         let found = Found {
             source_id: "pdf",
             row,
-            paths: paths.to_vec(),
-            file: Path::new("/corpus").join(paths[0]),
+            at: at("/corpus", paths),
         };
         let read = Converted {
             pages: pages.iter().map(page).collect(),
@@ -331,18 +327,17 @@ mod tests {
     /// A path alone would take the app nowhere.
     #[test]
     fn a_node_links_to_its_file() {
-        let link = |file: &str| {
+        let link = |root: &str| {
             let row = row(&[]);
             let found = Found {
                 source_id: "pdf",
                 row: &row,
-                paths: vec!["b.pdf"],
-                file: file.into(),
+                at: at(root, &["b.pdf"]),
             };
             found.nodes(None).unwrap()[0].row.source_url.clone()
         };
-        assert_eq!(link("/corpus/b.pdf").unwrap(), "file:///corpus/b.pdf");
-        let in_library = link("inputs/corpus/b.pdf").unwrap();
+        assert_eq!(link("/corpus").unwrap(), "file:///corpus/b.pdf");
+        let in_library = link("inputs/corpus").unwrap();
         assert_eq!(in_library, "datalib:file/inputs/corpus/b.pdf");
     }
 

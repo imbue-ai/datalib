@@ -297,6 +297,18 @@ fn declared() -> Vec<ColumnSpec> {
                  pages for a PDF.",
             )
             .hidden(),
+        ColumnSpec::new(
+            "deleted_upstream_at_utc",
+            "Deleted at source",
+            ColumnType::Datetime,
+        )
+        .describe(
+            "When a sync first found it deleted where it came from, on a row kept here \
+                 because its source says `keep_local_copy`. Empty on what is still there. \
+                 `deleted_upstream:*` finds them all, and `-deleted_upstream:*` leaves them \
+                 out.",
+        )
+        .hidden(),
         // Set only on a diff group's rows; a real source's rows carry
         // null in both, and the grid colours a row off the first.
         ColumnSpec::new("diff_status", "Change", ColumnType::Text)
@@ -886,6 +898,7 @@ mod tests {
             upstream_entity_kind: "message".into(),
             size_bytes: Some(1),
             item_count: Some(1),
+            deleted_upstream_at_utc: Some("2026-07-01T00:00:00+00:00".into()),
             diff_status: Some("modified".into()),
             diff_changed_columns: Some("text".into()),
             image: Some("datalib:photo/p-1".into()),

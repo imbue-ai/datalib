@@ -612,6 +612,8 @@ fn indexes() -> impl Iterator<Item = &'static str> {
             AUTHOR_NUMBERS_INDEX,
             DESCENDANTS_BY_NODE,
             ROW_IMAGES_BY_SOURCE,
+            TRACK_CELLS_BY_PLACE,
+            TRACK_CELLS_BY_TIME,
             DOCUMENTS_BY_SOURCE,
         ])
 }
@@ -621,6 +623,13 @@ fn indexes() -> impl Iterator<Item = &'static str> {
 /// one entry a document, where `nodes_by_source_id` has one a row.
 pub const DOCUMENTS_BY_SOURCE: &str = "CREATE INDEX IF NOT EXISTS documents_by_source \
      ON datalib_nodes (source_id, uuid) WHERE is_document = 1";
+
+/// A search by place finds the tracks through some cells, and one by time
+/// those going on then, each from its index alone; only the index's.
+pub const TRACK_CELLS_BY_PLACE: &str = "CREATE INDEX IF NOT EXISTS track_cells_by_place \
+     ON track_cells (cell, first_ms, last_ms, document_uuid)";
+pub const TRACK_CELLS_BY_TIME: &str = "CREATE INDEX IF NOT EXISTS track_cells_by_time \
+     ON track_cells (first_ms, last_ms, cell, document_uuid)";
 
 /// A source's `embed_images` lists the images its rows carry; only the
 /// index's.
@@ -696,6 +705,11 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
         .chain(std::iter::once(EDGE_KINDS_DDL))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_PHOTOS_DDL.iter().map(|(_table, ddl)| *ddl))
+        .chain(
+            datalib_schema::track_cells::DDL
+                .iter()
+                .map(|(_table, ddl)| *ddl),
+        )
         .chain(
             datalib_schema::row_images::DDL
                 .iter()
@@ -1532,6 +1546,8 @@ pub struct RenderedDocument {
     /// The photos or videos this document is, as its source describes
     /// them; owned by the document like its contacts.
     pub photos: Vec<NormalizedPhoto>,
+    /// Where this document went and when, where it is a track: a GPX file.
+    pub track: Vec<datalib_schema::track_cells::TrackCell>,
     /// The images its rows carry, each kept in a blob store; owned by
     /// the document like its photos.
     pub images: Vec<datalib_schema::row_images::RowImage>,
@@ -3100,6 +3116,7 @@ mod insert_round_trip_tests {
             document_uuid: Some("md-1701".into()),
             size_bytes: Some(4_096),
             item_count: Some(17),
+            deleted_upstream_at_utc: Some("2026-07-01T00:00:00.000000+00:00".into()),
             diff_status: Some("modified".into()),
             diff_changed_columns: Some("text|author".into()),
             supplied_terms: Some(r#"[["label","Inbox"]]"#.into()),
@@ -3214,6 +3231,7 @@ mod write_lock_tests {
             document_uuid: Some(uuid.clone()),
             size_bytes: None,
             item_count: Some(1),
+            deleted_upstream_at_utc: None,
             diff_status: None,
             diff_changed_columns: None,
             supplied_terms: None,
@@ -3234,6 +3252,7 @@ mod write_lock_tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems: Vec::new(),
         }
@@ -4332,6 +4351,7 @@ mod source_cursor_tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems: Vec::new(),
         }

@@ -55,7 +55,7 @@ only what cannot be rebuilt, back up:
 - `system/frontend/user/`, if you or an agent wrote components there;
 - the input folder of a source that reads files where they lie. Such a
   source keeps a fingerprint of each file rather than its bytes, and
-  reads the file itself when it renders. The PDF source is one.
+  reads the file itself when it renders. The PDF and GPX sources are two.
 
 Leave out everything else, **including the rest of `system/`**.
 `system/` records which steps are up to date. Put back without the

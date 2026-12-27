@@ -11,6 +11,10 @@ pub const DATA_TABLES: &[&str] = &[MARKDOWN_FILES, MARKDOWN_SCAN_META];
 pub const MARKDOWN_FILES: &str = "markdown_files";
 pub const MARKDOWN_SCAN_META: &str = "markdown_scan_meta";
 pub const MARKDOWN_ATTACHMENTS: &str = "markdown_attachments";
+/// The notes and images whose file is gone and which are kept, by path. The
+/// row of each in the tables above stays as it was
+/// (`datalib_etl_files::deleted_files`).
+pub const MARKDOWN_DELETED_FILES: &str = "markdown_deleted_files";
 
 /// One row per markdown file under the scan root, keyed by its path
 /// relative to the root, slash-separated (`Projects/Warp core.md`). A
@@ -115,6 +119,7 @@ pub fn full_ddl() -> Vec<String> {
         // The resume cursor: a file whose bytes this source already
         // stored is not read into a row again.
         datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string(),
+        datalib_etl_files::deleted_files::ddl(MARKDOWN_DELETED_FILES),
     ];
     out.extend(
         DATA_TABLES

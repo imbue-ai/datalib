@@ -3,6 +3,7 @@
 //! resume cursor. `README.md` beside this crate has the rules.
 
 pub mod archive;
+pub mod deleted_files;
 pub mod export_files;
 pub mod file_changes_scan;
 pub mod file_checkpoint;

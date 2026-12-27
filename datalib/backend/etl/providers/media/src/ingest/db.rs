@@ -7,11 +7,12 @@ use anyhow::{Context, Result};
 use sqlx::Row;
 
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_first_seen_in_tx};
+use datalib_etl_files::deleted_files::{self, Settled};
 use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
     full_ddl, MediaAudioRow, MediaFileRow, MediaItemRow, MediaPlaylistEntryRow, MediaPlaylistRow,
-    MediaScanMetaRow, MediaVisualRow, LADDER,
+    MediaScanMetaRow, MediaVisualRow, LADDER, MEDIA_DELETED_FILES,
 };
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -31,9 +32,9 @@ pub struct PrevCache {
     /// we reused *and* whose item row exists needs no work at all — no
     /// read, no container parse, no payload hash.
     pub known_items: HashSet<String>,
-    /// Playlists recorded by a previous scan, by root-relative path.
-    /// Consumed the same way [`Self::paths`] is.
-    pub playlists: HashSet<String>,
+    /// Playlists recorded by a previous scan, by root-relative path, with
+    /// the hash of each. Consumed the same way [`Self::paths`] is.
+    pub playlists: HashMap<String, String>,
 }
 
 datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
@@ -102,15 +103,27 @@ impl RawDb {
             cache.known_items.insert(r.get::<String, _>("blake3"));
         }
 
-        let playlists = sql!("media.list_playlist_ids", "SELECT id FROM media_playlists")
-            .query()
-            .fetch_all(self.pool())
-            .await
-            .context("load media_playlists ids")?;
+        let playlists = sql!(
+            "media.list_playlist_hashes",
+            "SELECT id, blake3 FROM media_playlists"
+        )
+        .query()
+        .fetch_all(self.pool())
+        .await
+        .context("load media_playlists")?;
         for r in playlists {
-            cache.playlists.insert(r.get::<String, _>("id"));
+            cache.playlists.insert(r.get("id"), r.get("blake3"));
         }
         Ok(cache)
+    }
+
+    pub async fn mark_deleted(&self, settled: &Settled, now: &IsoOffsetTimestamp) -> Result<()> {
+        if settled.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.pool().begin().await.context("begin marks tx")?;
+        deleted_files::write(&mut tx, MEDIA_DELETED_FILES, settled, now).await?;
+        tx.commit().await.context("commit marks tx")
     }
 
     pub async fn delete_files(&self, ids: &[String]) -> Result<u64> {

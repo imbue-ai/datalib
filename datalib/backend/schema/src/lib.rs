@@ -73,6 +73,10 @@ pub mod source_photos {
     include!("source_photos.rs");
 }
 
+pub mod track_cells {
+    include!("track_cells.rs");
+}
+
 pub mod problem_nodes {
     include!("problem_nodes.rs");
 }

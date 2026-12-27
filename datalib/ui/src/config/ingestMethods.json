@@ -173,6 +173,12 @@
       "reach": "local"
     }
   ],
+  "gpx": [
+    {
+      "path": "fswalk",
+      "reach": "local"
+    }
+  ],
   "granola": [
     {
       "path": "mcp",

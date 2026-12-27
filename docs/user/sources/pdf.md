@@ -13,6 +13,11 @@ needs. The other options:
   none.
 - `max_bytes`: files larger than this are not read, in bytes or as a
   string such as `"1 GB"`. Default 512 MiB; `0` is refused.
+- `when_deleted_upstream`: what becomes of a PDF you delete from the
+  folder. `"delete_local_copy"`, the default, removes it from Datalib at the
+  next sync. `"keep_local_copy"` keeps it, marked as deleted, and to be able
+  to, copies every PDF in the folder into the library
+  ([`deleted_upstream.md`](../../dev/deleted_upstream.md)).
 - `ocr`: `true` is refused when the config loads; there is no OCR.
 
 ### Limitations
@@ -29,8 +34,8 @@ needs. The other options:
 - **Copies of one PDF are one document.** Files with identical bytes share one `pdf_documents` row and one rendered document, whose shown location is the first of its paths in sort order. A PDF whose metadata alone was changed (retitled, or its `/ID` regenerated) is a different document; `content_blake3` links the two. Cause: Datalib's own implementation (a document is named by the hash of its bytes).
 - **The author and title are what the file says, which is often wrong.** `author` is frequently a producer's username or an internal code rather than a person; `title` falls back to a title the converter guessed from the first page, and the grid shows the file name when the title looks like a path. A multi-author list shows as `First Author et al.` in the grid. Cause: the PDF format (producers fill these fields as they like). Nothing changes it.
 - **A document's date is the date written inside the PDF, never the file's date.** The node's time is the PDF's `CreationDate`, else its `ModDate`; a PDF with neither has no date. A date given only as a year reads as 1 January of that year at midnight; one with no time zone is stored with none. Cause: the PDF format and Datalib's own implementation. Nothing changes it.
-- **The PDF's bytes are not kept in Datalib.** The raw store records what each document is; the render step reads the file from disk to convert it. If a file changes between the sync and the render, its document shows a note saying its pages are not shown until the next sync, with a warning in `problems`. Cause: Datalib's own implementation.
-- **A deletion is noticed on the next complete scan and the document leaves the current copy.** A file gone from the tree loses its `pdf_paths` row, and a document no path names is deleted with its rendered page. There is no `when_deleted_upstream` option; the rows stay readable in earlier commits of the store. A scan that could not read part of the tree deletes nothing that run. Cause: Datalib's own implementation.
+- **The PDF's bytes are not kept in Datalib**, unless `when_deleted_upstream = "keep_local_copy"`. The raw store records what each document is; the render step reads the file from disk to convert it. If a file changes between the sync and the render, its document shows a note saying its pages are not shown until the next sync, with a warning in `problems`. Cause: Datalib's own implementation.
+- **A deletion is noticed on the next complete scan and the document leaves the current copy.** A file gone from the tree loses its `pdf_paths` row, and a document no path names is deleted with its rendered page, or kept and marked with `when_deleted_upstream = "keep_local_copy"`. The rows stay readable in earlier commits of the store. A scan that could not read part of the tree deletes nothing that run. Cause: Datalib's own implementation.
 - **Hidden files and folders are scanned.** Names starting with a dot are walked (a `.Trash` folder included), `.ignore` files are obeyed everywhere and `.gitignore` files only inside a git repository. Links to files are read as those files; links to folders are not followed. Cause: Datalib's own implementation. `ignore` leaves out what it matches.
 - **A PDF stored only in iCloud Drive is downloaded when it is read.** On a Mac with "Optimize Mac Storage", reading an evicted file makes macOS fetch it, so a first scan of such a folder downloads every PDF in it. Cause: the operating system; Datalib's PDF scan does not check for evicted files. An `ignore` pattern is the only way to leave a folder out.
 - **A first scan reads every PDF in full; later scans read only new or changed files.** A file whose size, modified time, change time, inode and device match the last scan is not opened again. Cause: Datalib's own implementation.
@@ -44,9 +49,9 @@ One rendered document per distinct PDF (by its bytes), titled with the PDF's own
 
 ## The raw store
 
-The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pdf` keeps no upstream payload and no copy of any PDF: there is no `payload` column and no `blobs.sqlite`. Each scan walks the folder `fswalk.path` names, reads each `.pdf` file it has not seen before, and records what the file is: a classification of its pages, the metadata in its Info dictionary and XMP packet, and two hashes. Converting it to text is the render step's job, which reads the file from disk.
+The raw store is `<data_root>/<group id>/ingest/entities.doltlite_db`. `pdf` keeps no upstream payload, and no copy of any PDF unless `when_deleted_upstream` says to: the copies are then in `blobs.sqlite` beside it. Each scan walks the folder `fswalk.path` names, reads each `.pdf` file it has not seen before, and records what the file is: a classification of its pages, the metadata in its Info dictionary and XMP packet, and two hashes. Converting it to text is the render step's job, which reads the file from disk.
 
-A document is named by the blake3 hash of its bytes, so identical copies share one `pdf_documents` row, and a moved file keeps its document. Each scan rebuilds `pdf_paths` from what it found, then deletes the `pdf_documents` rows no path names, so both tables hold the tree as of the last complete scan; earlier states are earlier commits. A scan whose walk could not read part of the tree rebuilds nothing: what it saw is written over what was there, and nothing is deleted.
+A document is named by the blake3 hash of its bytes, so identical copies share one `pdf_documents` row, and a moved file keeps its document. Each scan writes the paths it found, deletes the `pdf_paths` rows it did not, and then the `pdf_documents` rows no path names, so both tables hold the tree as of the last complete scan; earlier states are earlier commits. A scan whose walk could not read part of the tree deletes nothing.
 
 `pdf_documents` and `pdf_paths` join on `blake3`. A file's path is `pdf_scan_meta.root || '/' || pdf_paths.id`. A PDF that would not classify is in neither table; it is a row in `problems`. A document renders when `has_encoding_issues = 0 AND page_count > ocr_page_count`.
 
@@ -154,6 +159,29 @@ One row per `.pdf` file in the tree whose document is in `pdf_documents`, as of 
 |---|---|
 | `id` | its path relative to the scan root, `/`-separated |
 | `blake3` | the hash of its bytes when the scan read it, joining to `pdf_documents.blake3` |
+
+### `pdf_deleted_files`
+
+One row per PDF that is gone from the tree and kept, which only `when_deleted_upstream = "keep_local_copy"` makes.
+
+| column | what it holds |
+|---|---|
+| `id` | the path it had |
+| `blake3` | the hash of its bytes, joining to `pdf_documents.blake3` |
+| `deleted_at_utc` | when a scan first found it gone |
+| `tz_offset` | the offset of the computer's clock then |
+
+### `pdf_copies`
+
+One row per PDF whose bytes are in `blobs.sqlite`, which only
+`when_deleted_upstream = "keep_local_copy"` makes.
+
+| column | what it holds |
+|---|---|
+| `id` | the row's key, made of the next two |
+| `owner_id` | the hash of the file's bytes |
+| `name` | the same |
+| `blake3` | the same, which names the bytes in `blobs.sqlite` |
 
 ### `pdf_scan_meta`
 

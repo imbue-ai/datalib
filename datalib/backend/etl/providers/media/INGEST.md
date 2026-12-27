@@ -32,6 +32,11 @@ They are separate **sources** because they answer different questions:
 | Second identity | — | `content_blake3` | `payload_blake3` + scheme |
 | Per-item cost | one `stat`, sometimes one `read` | a parse and a conversion | a sniff, a container walk, a second hash |
 
+`gpx` is a folder of files too, on the engine `pdf` runs on
+([`etl/files/README.md`](../../files/README.md) §"A folder indexed in
+place"). `media` is not: it reads files too large to hold in passes, and
+never copies one.
+
 `media`, like `file_inventory`, makes no nodes (`ingest_only!` in
 `datalib_step/src/dispatch.rs`).
 
@@ -333,11 +338,12 @@ blocks).
 
 ## Interrupting a scan
 
-The path-keyed tables are reconciled at the **end** of a scan, not
-truncated before the files are read as `pdf`'s is. The scan loads the stored paths
+The path-keyed tables are reconciled at the **end** of a scan. The scan loads the stored paths
 first; each visited path is taken out of that set, and whatever remains
 at the end is exactly the set of paths that disappeared. Those rows are
-deleted by id, and the count lands in the step's `removed=` summary.
+deleted by id, or marked in `media_deleted_files` where
+`when_deleted_upstream` says to keep them, and the counts land in the step's
+`removed=` and `kept_deleted_upstream=` summary.
 
 So a killed scan deletes nothing, and the next scan reads no bytes for
 unchanged files. Pinned by

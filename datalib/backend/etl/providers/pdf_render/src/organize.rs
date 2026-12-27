@@ -1,11 +1,10 @@
 //! A folder of PDFs as nodes: each PDF with its pages, and the folders
 //! its paths name.
 
-use std::path::PathBuf;
-
 use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl_doc_common::in_folders::{self, FOLDERS, IN_FOLDERS};
+use datalib_etl_doc_common::in_place::ScanTables;
 use datalib_etl_organize::{text, Function, Output, Reader, Source, Table, Units};
 use datalib_etl_pdf::ingest::schema_raw::document_is_renderable;
 use datalib_etl_render::folders;
@@ -31,13 +30,12 @@ pub static DOCUMENTS: Table = Table {
         text("doc_modified_at"),
     ],
 };
-/// By where each file is under the source's root.
-static PATHS: Table = Table::by_id("pdf_paths", &[text("blake3")]);
-/// One row: the folder the config names.
-static ROOT: Table = Table::by_id("pdf_scan_meta", &[text("root")]);
+static SCAN: ScanTables = ScanTables::new("pdf_paths", "pdf_scan_meta", "pdf_deleted_files");
 
 static FUNCTIONS: &[Function] = &[
-    Function::new("path", Units::Rows(&PATHS)).writes(&IN_FOLDERS),
+    Function::new("path", Units::Rows(&SCAN.paths))
+        .and(Units::Rows(&SCAN.deleted))
+        .writes(&IN_FOLDERS),
     Function::new("folder", FOLDERS),
     Function::new("document", Units::Rows(&DOCUMENTS)),
 ];
@@ -55,7 +53,7 @@ impl Source for Pdf {
         RENDER_VERSION
     }
     fn raw(&self) -> Vec<&'static Table> {
-        vec![&DOCUMENTS, &PATHS, &ROOT]
+        std::iter::once(&DOCUMENTS).chain(SCAN.all()).collect()
     }
     fn functions(&self) -> &'static [Function] {
         FUNCTIONS
@@ -75,7 +73,7 @@ impl Source for Pdf {
     /// One that could not be read has no bytes to name it by, so its
     /// problem is its folder's.
     fn nodes_of_record(&self, table: &str, record: &str) -> Vec<NodeName> {
-        if table != PATHS.name {
+        if table != SCAN.paths.name {
             return Vec::new();
         }
         folders::above_file(record, &|path| ids::folder(&self.source_id, path))
@@ -92,22 +90,18 @@ impl Pdf {
         if !document_is_renderable(count("page_count")?, count("ocr_page_count")?, garbled) {
             return Ok(Output::default());
         }
-        let paths = read.list(&PATHS, "blake3", blake3).await?;
-        let roots = read.whole(&ROOT).await?;
-        let root = roots.first().and_then(|row| row.get("root"));
-        // With no root, no scan has run yet.
-        let (Some(first), Some(root)) = (paths.first(), root) else {
+        let Some(at) = SCAN.find(blake3, read).await? else {
             return Ok(Output::default());
         };
+        // Asked for last, being the largest thing here.
+        let bytes = at.bytes(read).await?;
+        let named = std::path::Path::new(&at.paths[0]);
+        let read = bytes.map(|b| convert(&b, named)).transpose()?;
         let found = Found {
             source_id: &self.source_id,
             row: &row,
-            file: PathBuf::from(root).join(first.key()),
-            paths: paths.iter().map(|row| row.key()).collect(),
+            at,
         };
-        // Its bytes stay in the person's folder, and are asked for last.
-        let bytes = read.bytes_on_disk(&found.file, blake3).await?;
-        let read = bytes.map(|b| convert(&b, &found.file)).transpose()?;
         Ok(Output::nodes(found.nodes(read)?))
     }
 }

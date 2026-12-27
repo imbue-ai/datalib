@@ -27,7 +27,11 @@ with a per-path cursor (`ingested_files`, scope `markdown/files`):
   the file stamped, in one transaction.
 - **A file that is gone takes its note with it**, in the transaction
   that deletes its row from `ingested_files`. For a moved or renamed
-  file, the old path's row goes once the new one is stored.
+  file, the old path's row goes once the new one is stored. With
+  `when_deleted_upstream = "keep_local_copy"` the row stays and
+  `markdown_deleted_files` names it
+  ([`etl/files/README.md`](../../files/README.md) §"When a file is
+  deleted"); a moved file's old path still goes.
 
 Folders whose names start with a dot are never opened (`.*/` is always
 the first ignore pattern, `MarkdownConfig::scan_ignores`): `.obsidian/`

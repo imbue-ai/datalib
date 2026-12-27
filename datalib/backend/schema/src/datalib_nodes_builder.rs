@@ -203,6 +203,7 @@ pub struct DatalibNodeBuilder {
     sort_key: Option<String>,
     place_uuid: Option<String>,
     item_count: Option<i64>,
+    deleted_upstream_at_utc: Option<String>,
     image: Option<String>,
     geo: Option<(f64, f64)>,
     search_key: Option<String>,
@@ -314,6 +315,8 @@ impl DatalibNodeBuilder {
         }
     }
     opt_setter!(image);
+    // When a sync first found it gone at its source, for one kept here.
+    opt_setter!(deleted_upstream_at_utc);
 
     /// Where the thing was, as latitude and longitude in degrees: the row
     /// keeps the finest H3 cell holding it (`h3`), not the two numbers.
@@ -456,6 +459,7 @@ impl DatalibNodeBuilder {
             // The render store's to set: a node's size is its piece's.
             size_bytes: None,
             item_count: self.item_count,
+            deleted_upstream_at_utc: self.deleted_upstream_at_utc,
             // A renderer never sets these: a diff marks a finished row.
             diff_status: None,
             diff_changed_columns: None,

@@ -78,6 +78,7 @@ const NODES: &[&[Says]] = &[
     node_filings::SAYS,
     contact_records::SAYS,
     source_photos::SAYS,
+    track_cells::SAYS,
     row_images::SAYS,
     problem_nodes::SAYS,
 ];

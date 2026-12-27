@@ -27,6 +27,7 @@ pub enum GridColumn {
     Phone,
     SizeBytes,
     ItemCount,
+    DeletedUpstreamAtUtc,
     DiffStatus,
     DiffChangedColumns,
     Severity,
@@ -79,6 +80,7 @@ impl View for GridColumn {
             GridColumn::Phone => (SortBy::Column(G::Phone), None),
             GridColumn::SizeBytes => same(G::SizeBytes),
             GridColumn::ItemCount => same(G::ItemCount),
+            GridColumn::DeletedUpstreamAtUtc => same(G::DeletedUpstreamAtUtc),
             GridColumn::DiffStatus => same(G::DiffStatus),
             GridColumn::DiffChangedColumns => same(G::DiffChangedColumns),
             GridColumn::Severity => (SortBy::OfKind(&kind_columns::SEVERITY), None),
@@ -142,6 +144,7 @@ mod tests {
                 ("id", none, "upstream_id"),
                 ("size_bytes", none, "size_bytes"),
                 ("item_count", none, "item_count"),
+                ("deleted_upstream", none, "deleted_upstream_at_utc"),
                 ("change", none, "diff_status"),
                 ("diff_changed_columns", none, "diff_changed_columns"),
             ]

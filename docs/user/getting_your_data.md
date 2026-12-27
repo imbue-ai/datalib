@@ -84,6 +84,7 @@ One page per source type, by type:
 - `google_chat`: [Google Chat](sources/google_chat.md)
 - `google_drive`: [Google Drive](sources/google_drive.md)
 - `google_takeout`: [Google Takeout](sources/google_takeout.md)
+- `gpx`: [GPS tracks](sources/gpx.md)
 - `granola`: [Granola](sources/granola.md)
 - `lightroom`: [Lightroom](sources/lightroom.md)
 - `linear`: [Linear](sources/linear.md)

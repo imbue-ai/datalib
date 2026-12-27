@@ -325,6 +325,15 @@ impl<S: Source> Followed<S> {
         under.unwrap_or_else(|| "nothing held".to_string())
     }
 
+    /// The one text column `sql` reads of the store.
+    pub async fn read(&self, sql: Sql) -> Vec<String> {
+        let reader = doltlite_raw::open_reader(&path_for(&self.store()), None).await;
+        let reader = reader.expect("the store opens").expect("a store");
+        let found = sql.query_scalar().fetch_all(reader.pool()).await;
+        reader.close().await;
+        found.expect("the store reads")
+    }
+
     /// The document `uuid` as its page reads.
     pub fn page(&self, uuid: &str) -> String {
         let store = IndexedMarkdownStore::open_for_reading(&self.store(), None);

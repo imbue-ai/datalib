@@ -529,6 +529,7 @@ pub(crate) fn store_tables() -> impl Iterator<Item = (&'static str, &'static str
         .chain(datalib_schema::folds::DDL.iter())
         .chain(CONTACT_RECORDS_DDL.iter())
         .chain(SOURCE_PHOTOS_DDL.iter())
+        .chain(datalib_schema::track_cells::DDL.iter())
         .chain(datalib_schema::row_images::DDL.iter())
         .chain(datalib_schema::problem_nodes::DDL.iter())
         .chain(RENDER_CURSOR_DDL.iter())
@@ -585,7 +586,32 @@ struct Rung {
 /// ladder"). A change that has every source rendered again anyway empties
 /// it, and the next rung is version 1 again: a store climbs only from the
 /// very tables a rung starts from.
-const LADDER: &[Rung] = &[];
+const LADDER: &[Rung] = &[Rung {
+    from: "f20224027e749116f5d9a1a46ce4a0d8a4aab7ed04732edee39e6484d6ffe754",
+    climb: datalib_store_meta::Migration {
+        version: 1,
+        name: "a node says when it was deleted at its source, and a document where it went",
+        apply: |conn| {
+            Box::pin(async move {
+                // No source rendered before this had either to say.
+                sql!(
+                    "etl.render.store.add_deleted_upstream",
+                    "ALTER TABLE datalib_nodes ADD COLUMN deleted_upstream_at_utc TEXT"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
+                for (_, ddl) in datalib_schema::track_cells::DDL {
+                    Sql::ddl(sql_id!("etl.render.store.create_track_cells"), ddl)
+                        .query()
+                        .execute(&mut *conn)
+                        .await?;
+                }
+                Ok(())
+            })
+        },
+    },
+}];
 
 /// The tables of a render store, and the ladder that leads to them.
 struct Tables {
@@ -2215,6 +2241,7 @@ mod tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems,
         }
@@ -2658,6 +2685,15 @@ mod tests {
 
     /// The tables as a later build might have them, one rung up from ours.
     fn one_rung_up() -> Tables {
+        const RUNGS: u32 = LADDER.len() as u32;
+        let same = |rung: &Rung| Rung {
+            from: rung.from,
+            climb: datalib_store_meta::Migration {
+                version: rung.climb.version,
+                name: rung.climb.name,
+                apply: rung.climb.apply,
+            },
+        };
         let ours = store_ddl();
         let folds = datalib_schema::folds::DDL[0].1;
         let renamed: &'static str = folds.replace("summary TEXT", "gist TEXT").leak();
@@ -2665,24 +2701,59 @@ mod tests {
         let ddl = ours.into_iter();
         Tables {
             ddl: ddl.map(|t| if t == folds { renamed } else { t }).collect(),
-            ladder: vec![Rung {
-                from: shape().tables.leak(),
-                climb: datalib_store_meta::Migration {
-                    version: 1,
-                    name: "a fold's summary is its gist",
-                    apply: |conn| {
-                        Box::pin(async move {
-                            test_sql!("ALTER TABLE folds RENAME COLUMN summary TO gist")
-                                .query()
-                                .execute(conn)
-                                .await?;
-                            Ok(())
-                        })
+            ladder: LADDER
+                .iter()
+                .map(same)
+                .chain([Rung {
+                    from: shape().tables.leak(),
+                    climb: datalib_store_meta::Migration {
+                        version: RUNGS + 1,
+                        name: "a fold's summary is its gist",
+                        apply: |conn| {
+                            Box::pin(async move {
+                                test_sql!("ALTER TABLE folds RENAME COLUMN summary TO gist")
+                                    .query()
+                                    .execute(conn)
+                                    .await?;
+                                Ok(())
+                            })
+                        },
                     },
-                },
-            }]
-            .leak(),
+                }])
+                .collect::<Vec<_>>()
+                .leak(),
         }
+    }
+
+    /// A store an earlier build made climbs [`LADDER`] with what it holds.
+    #[test]
+    fn a_store_from_before_the_ladder_climbs_it_and_keeps_its_rows() {
+        let td = tempfile::tempdir().unwrap();
+        let s = store(td.path());
+        s.put_document(&doc("md-1", "")).unwrap();
+        s.commit("rendered").unwrap();
+        blocking(async {
+            for undo in [
+                test_sql!("ALTER TABLE datalib_nodes DROP COLUMN deleted_upstream_at_utc"),
+                test_sql!("DROP TABLE track_cells"),
+                test_sql!("UPDATE _datalib_meta SET value = '0' WHERE key = 'schema_version'"),
+            ] {
+                undo.query().execute(&s.pool).await.unwrap();
+            }
+            let was = test_sql!("UPDATE _datalib_meta SET value = ? WHERE key = 'schema_hash'");
+            let was = was.query().bind(LADDER[0].from).execute(&s.pool);
+            was.await.unwrap();
+        });
+        s.commit("an earlier build's").unwrap();
+        s.close();
+        let climbed = store(td.path());
+        assert_eq!(climbed.documents().unwrap().len(), 1);
+        let empty: i64 = blocking(async {
+            let cells = test_sql!("SELECT count(*) FROM track_cells").query_scalar();
+            cells.fetch_one(&climbed.pool).await.unwrap()
+        });
+        assert_eq!(empty, 0);
+        climbed.close();
     }
 
     /// A small change to a table must not cost rendering every source again:
@@ -2691,7 +2762,7 @@ mod tests {
     #[test]
     fn a_store_a_rung_starts_from_climbs_and_keeps_its_rows() {
         let next = one_rung_up();
-        assert_eq!(next.at(0), Some(schema_hash()));
+        assert_eq!(next.at(LADDER.len() as u32), Some(shape().tables));
         for (written, kept) in [(None, 1), (Some(("schema_hash", "older")), 0)] {
             let td = tempfile::tempdir().unwrap();
             let s = store(td.path());
@@ -2734,7 +2805,7 @@ mod tests {
     fn a_change_to_the_tables_is_a_rung_or_a_decision_to_render_again() {
         assert_eq!(
             shape().tables,
-            "f20224027e749116f5d9a1a46ce4a0d8a4aab7ed04732edee39e6484d6ffe754",
+            "841a0de3949ad213c768522e1c7051a5a0021ba5da4577427390289fc0fe4c93",
             "the render store's tables changed. Add a rung to `LADDER` whose `from` is the \
              hash this test had, or, if every source must be rendered again, empty `LADDER`. \
              Then put the new hash here."

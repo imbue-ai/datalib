@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use datalib_etl_doc_common::in_place::deleted_notice;
 use datalib_etl_doc_common::outline::{outline_of, Document, HeadingNodes};
 use datalib_etl_organize::NodeParts;
 use datalib_etl_render::blocks::{self, markdown, words, Block};
@@ -149,6 +150,8 @@ pub struct Note<'a> {
     pub path: &'a str,
     pub text: &'a str,
     pub modified_at: Option<&'a str>,
+    /// When a sync first found its file gone.
+    pub deleted_at: Option<&'a str>,
     /// The folder the config names.
     pub root: Option<&'a Path>,
 }
@@ -172,8 +175,10 @@ impl Note<'_> {
             uuid: own.uuid,
             document: Document::new(node, &at),
             problems: Vec::new(),
+            deleted_at: self.deleted_at,
         };
-        if let (Some(given), NoteKey::Path(_)) = (&ids.note, key) {
+        let is_there = self.deleted_at.is_none();
+        if let (true, Some(given), NoteKey::Path(_)) = (is_there, &ids.note, key) {
             let holder = vault.holder(given).unwrap_or_default();
             let why =
                 format!("the id `{given}` is also `{holder}`'s; this note is known by its path");
@@ -196,6 +201,7 @@ impl Note<'_> {
             source_url: None,
         };
         let mut says = vec![head.block()];
+        says.extend(self.deleted_at.map(deleted_notice));
         says.extend(blocks::code("yaml", properties.unwrap_or("")));
         let mut images = BTreeSet::new();
         let pieces = headings::cut(body.trim_end());
@@ -236,9 +242,11 @@ impl Note<'_> {
             .plain("document_uuid", &drawing.uuid)
             .text("source_path", self.path)
             .text_if("created_at", created.as_deref())
-            .text_if("modified_at", self.modified_at);
+            .text_if("modified_at", self.modified_at)
+            .text_if("deleted_upstream_at", self.deleted_at);
         let said: Vec<Block> = says.iter().cloned().chain(whole).collect();
-        let link = self.root.and_then(|root| file_link(&root.join(self.path)));
+        let root = self.root.filter(|_| is_there);
+        let link = root.and_then(|root| file_link(&root.join(self.path)));
         let node = drawing.document.node.clone();
         let row = drawing.row(&node, |row| {
             row.is_document(true)
@@ -308,6 +316,7 @@ struct Drawing<'a> {
     uuid: String,
     document: Document,
     problems: Vec<ProblemRow>,
+    deleted_at: Option<&'a str>,
 }
 
 impl Drawing<'_> {
@@ -333,6 +342,7 @@ impl Drawing<'_> {
             .node(node)
             .provider(PROVIDER)
             .source_label(SOURCE_LABEL)
+            .deleted_upstream_at_utc(self.deleted_at.map(str::to_string))
             .document_uuid(self.uuid.clone());
         let row = more(row).build_or_record(self.source_id, &self.uuid, &mut self.problems)?;
         Some(DatalibNode {
@@ -429,6 +439,7 @@ mod tests {
             path,
             text,
             modified_at: Some(MODIFIED),
+            deleted_at: None,
             root,
         };
         let parts = note.nodes(&of_note(text), others).unwrap();
