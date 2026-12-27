@@ -164,3 +164,7 @@ footer a:hover { text-decoration: underline; }
   .top nav a.wide { display: none; }
   .top nav .gh + span { position: absolute; clip-path: inset(50%); }
 }
+
+/* try/: the demo's page. */
+.tryshot { display: block; width: min(100%, 1000px); margin: 36px auto 0; border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.18); }
+.band ul.lead { text-align: left; display: grid; gap: 10px; padding-left: 1.2em; }
