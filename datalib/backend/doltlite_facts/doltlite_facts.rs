@@ -450,14 +450,13 @@ mod locks {
     }
 
     /// Once a transaction has 64 MB of new chunks in memory, doltlite writes
-    /// them to the store under EXCLUSIVE, and tries for that lock about 100
-    /// times, 1 ms apart, without asking the busy handler. So a reader that
-    /// holds SHARED for longer fails the transaction, whatever the busy
-    /// timeout. This pins dolthub/doltlite#6638: a bump that fixes it fails here, and
-    /// then docs/dev/doltlite.md § "Locks and writers" is what to correct.
+    /// them to the store under EXCLUSIVE. Upstream tries for that lock for
+    /// about 0.1 s whatever the busy timeout, so a reader catching up with a
+    /// grown store fails the transaction (dolthub/doltlite#6638); ours waits
+    /// (`drain_waits_for_readers.patch`).
     #[tokio::test]
-    async fn a_transaction_past_64_mb_does_not_wait_out_the_busy_timeout_for_a_reader() {
-        const BUSY: Duration = Duration::from_secs(20);
+    async fn a_transaction_past_64_mb_waits_out_the_busy_timeout_for_a_reader() {
+        const BUSY: Duration = Duration::from_secs(3);
         let s = Store::new();
         let mut writer = connect(&s.path.display().to_string(), false, BUSY).await;
         ok(
@@ -477,7 +476,7 @@ mod locks {
         let started = std::time::Instant::now();
         err_contains(exec(&mut writer, "COMMIT").await, "database is locked");
         let waited = started.elapsed();
-        assert!(waited < BUSY / 2, "it waited {waited:?} of {BUSY:?}");
+        assert!(waited >= BUSY, "it gave up after {waited:?} of {BUSY:?}");
         assert_eq!(shared_lock_holder(&probe), Some(reader.pid()));
 
         reader.go_on();

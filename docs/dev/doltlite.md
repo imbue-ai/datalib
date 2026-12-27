@@ -533,8 +533,7 @@ doltlite repo, at the pinned tag.
   wait the same way, and `dolt_branch` then fails with `database is
   busy: another connection holds the write lock`; both are
   `SQLITE_BUSY`, so code that retries matches the code, not the words.
-  The one write that does not wait like this is a transaction of more
-  than 64 MB (below). A commit that loses a race for its branch's HEAD
+  A commit that loses a race for its branch's HEAD
   fails with `cannot commit: database is busy or branch HEAD changed.
   Please retry your transaction.`
 - **A read-only open holds the store's read lock only to find where the
@@ -553,24 +552,23 @@ doltlite repo, at the pinned tag.
   490 MB log with no checkpoint in it, an open took 1.3 s, held the lock
   for under 0.1 ms, and a writer's `COMMIT` took 2 ms
   (`scripts/doltlite_open_lock.py`).
-- **A transaction past 64 MB fails if a reader holds the read lock for
-  more than about 0.1 s, whatever the busy timeout.** Doltlite keeps a
-  transaction's new chunks in memory until they reach 64 MB, then writes
-  them to the store file and goes on, as often as it takes. Each of those
-  writes needs EXCLUSIVE on that file, and `csDrainPendingToWal` tries for
-  it about 100 times, 1 ms apart, and never asks the busy handler, where
-  `COMMIT` does. The error, `database is locked`, comes from whatever
-  statement was running: an `INSERT`, a read that flushes the rows before
-  it, or the `COMMIT`. A reader holds the lock that long when it catches
-  up with a file that has grown by hundreds of megabytes. Rolled back and
-  run again once the reader is done, the same transaction goes through.
-  Our render writer is exposed: it holds one transaction from seal to
-  seal, and the first render of a 971 MB Slack raw store wrote 554, 828
-  and 770 MB in its first three.
-  `locks::a_transaction_past_64_mb_does_not_wait_out_the_busy_timeout_for_a_reader`
+- **A transaction past 64 MB waits for readers before it commits, in our
+  build and not in upstream's.** Doltlite keeps a transaction's new
+  chunks in memory until they reach 64 MB, then writes them to the store
+  file and goes on, as often as it takes. Each of those writes needs
+  EXCLUSIVE on that file, and a reader catching up with a file that has
+  grown by hundreds of megabytes holds it off for 0.3 s and more. Ours
+  waits out the busy timeout, as `COMMIT` does. Upstream's 0.51.20, which
+  is also the PyPI wheel's, gives up after about 0.1 s whatever the
+  timeout, and the statement that was running fails with `database is
+  locked` (dolthub/doltlite#6638; the patch is in
+  [`third-party/doltlite/README.md`](../../third-party/doltlite/README.md#our-one-patch)).
+  Our render writer needs it: it holds one transaction from seal to seal,
+  and the first render of a 971 MB Slack raw store wrote 554, 828 and
+  770 MB in its first three.
+  `locks::a_transaction_past_64_mb_waits_out_the_busy_timeout_for_a_reader`
   checks it, with a reader in a second process stopped while it holds the
-  lock, and fails once a doltlite waits (0.51.20 does not;
-  dolthub/doltlite#6638).
+  lock.
 - **Doltlite does not refuse a second writer**; it only takes turns.
   Refusing one is our job, done by the per-file lock in `doltlite_raw`
   (`etl/README.md` § "One writer per file, by construction").
@@ -597,10 +595,9 @@ doltlite repo, at the pinned tag.
   database` — including `dolt_checkout` and `dolt_connect_branch`, so it
   cannot switch branches in SQL (0.50.12 and later). It opens a branch
   or a commit by path instead.
-- **Once open, no statement it issues fails a writer whose transaction
-  is under 64 MB**, `dolt_status` included. A statement that first
-  catches up with a file that has grown holds up the writer's commit
-  until it has, and fails a larger transaction ([Locks and
+- **Once open, no statement it issues fails a writer**, `dolt_status`
+  included. A statement that first catches up with a file that has grown
+  holds up the writer until it has ([Locks and
   writers](#locks-and-writers)).
   `a_reader_asking_dolt_status_never_makes_the_writers_commit_fail`
   checks it. The statements a reader here may issue are the allowlist in

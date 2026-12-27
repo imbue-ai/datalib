@@ -72,6 +72,8 @@ http_archive(
     sha256 = "dcdfbf628765dbfcd8cf4158ecf847d85298bffc98318beef083591c155d5cb3",
     strip_prefix = "doltlite-amalgamation-0.51.20",
     build_file = "//third-party/doltlite:amalgamation.BUILD",
+    patch_args = ["-p1"],
+    patches = ["//third-party/doltlite:drain_waits_for_readers.patch"],
 )
 
 # The fake Slack, Linear and Google the downloader tests run against, at one
