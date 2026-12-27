@@ -59,7 +59,10 @@ rust_test(
     deps = [
         "@datalib_crates//:serde_json",
         "@datalib_crates//:tempfile",
-    ],
+    ] + select({
+        "@platforms//os:macos": ["@datalib_crates//:libc"],
+        "//conditions:default": [],
+    }),
 )
 
 # Same arrangement for `src/zoom.rs`: the View menu's zoom levels and

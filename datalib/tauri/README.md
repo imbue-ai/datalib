@@ -266,7 +266,10 @@ directory:
   machine. Connections to localhost and over unix sockets still work;
   every other connection and every name lookup is refused. The app does
   not check for updates either.
-- **Writes in library**: nothing in the library writes outside its folder.
+- **Writes in library**: nothing in the library writes outside its folder,
+  but for Metal's cache of compiled shaders (`com.apple.metal` in the
+  user's cache folder), without which every start of a program that embeds
+  on the GPU compiles them again, about 5 seconds.
   The temp folder and the file fingerprint cache move into it
   (`system/tmp`, `system/fingerprint_cache`).
 
@@ -294,8 +297,8 @@ What a switch costs:
    the library opened, and its tooltip lists the latest 20. macOS drops
    the reports of a few refusals after it has refused nothing for some
    minutes, so the count can be low.
-3. **Under the write switch, nothing outside the library is written.**
-   The machine's cache of models and runtimes (`~/.cache/datalib`) is read
+3. **Under the write switch, nothing else outside the library is
+   written.** The machine's cache of models and runtimes (`~/.cache/datalib`) is read
    but not filled, so a model or runtime not yet fetched cannot be.
    latchkey's folder is not written either, so a sign-in that has to
    refresh its token fails.
