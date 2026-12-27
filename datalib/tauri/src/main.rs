@@ -1829,7 +1829,11 @@ fn ask_to_open(
 fn trust_file(app: &AppHandle) -> Option<PathBuf> {
     let home = home_dir(app)?;
     let container = protected_container().filter(|c| c.is_dir());
-    Some(trust::trust_file(&home, container.as_deref()))
+    Some(trust::trust_file(
+        &home,
+        container.as_deref(),
+        cfg!(debug_assertions),
+    ))
 }
 
 fn is_trusted(app: &AppHandle, library: &Path) -> bool {
@@ -1845,28 +1849,30 @@ fn pending_trust(app: &AppHandle) -> Option<Pending> {
 }
 
 /// The person said they trust the library the screen asked about: open it.
+/// It stays pending until that is saved, so Open can be clicked again.
 #[tauri::command]
 fn launcher_trust(app: AppHandle) -> Result<(), String> {
     let Pending {
         library,
         init,
         link,
-    } = app
-        .state::<PendingTrust>()
-        .0
-        .lock()
-        .expect("pending trust lock")
-        .take()
-        .ok_or("No library is waiting to be trusted.")?;
+    } = pending_trust(&app).ok_or("No library is waiting to be trusted.")?;
     let file = trust_file(&app).ok_or("No home directory.")?;
     let name = launcher::display_name(&library);
-    trust::record(&file, &library).map_err(|e| format!("Could not trust {name}: {e}"))?;
+    trust::record(&file, &library).map_err(|e| {
+        format!("“{name}” did not open, because Datalib could not save that you trust it: {e}")
+    })?;
+    clear_pending_trust(&app);
     open_library(&app, library, init, link);
     Ok(())
 }
 
 #[tauri::command]
 fn launcher_trust_cancel(app: AppHandle) {
+    clear_pending_trust(&app);
+}
+
+fn clear_pending_trust(app: &AppHandle) {
     app.state::<PendingTrust>()
         .0
         .lock()
