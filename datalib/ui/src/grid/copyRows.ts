@@ -1,4 +1,4 @@
-// ⌘C (Ctrl+C elsewhere) on a grid puts its selected rows on the
+// ⌘C (Ctrl+C elsewhere) on a grid, or its menu's Copy, puts rows on the
 // clipboard as tab-separated text: a header line, then a line per row,
 // in the columns shown and the order they sit — what a spreadsheet or
 // a bug report pastes. Each grid says what text a cell copies as, since
@@ -46,6 +46,36 @@ function isCopyKey(e: KeyboardEvent): boolean {
   return (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c";
 }
 
+/// The selected records, in the order the grid shows them; the grid lists
+/// them in the order they were picked.
+function selectedRecords<T>(grid: SlickGrid, recordAt: (row: number) => T | null): T[] {
+  return [...grid.getSelectedRows()]
+    .sort((a, b) => a - b)
+    .map(recordAt)
+    .filter((r): r is T => r != null);
+}
+
+/// What a right-click on `row` is about: every selected record when it is
+/// one of them, else that one alone.
+export function recordsUnderMenu<T>(
+  grid: SlickGrid,
+  recordAt: (row: number) => T | null,
+  row: number,
+): T[] {
+  if (grid.getSelectedRows().includes(row)) return selectedRecords(grid, recordAt);
+  const record = recordAt(row);
+  return record == null ? [] : [record];
+}
+
+/// Puts `rows` on the clipboard as TSV, in the columns the grid shows.
+export function copyRows<T>(
+  grid: SlickGrid,
+  rows: readonly T[],
+  text: (column: Column<T>, row: T) => string,
+) {
+  void copyToClipboard(rowsAsTsv(grid.getVisibleColumns() as Column<T>[], rows, text));
+}
+
 /// Takes the grid's copy key. `recordAt` is the record at a row index,
 /// or null for a row that is none (a group row, a placeholder).
 export function copySelectedRowsOnKey<T>(
@@ -56,17 +86,12 @@ export function copySelectedRowsOnKey<T>(
   grid.onKeyDown.subscribe((e: SlickEventData) => {
     const key = e.getNativeEvent<KeyboardEvent>();
     if (!key || !isCopyKey(key)) return;
-    // The grid lists them in the order they were picked.
-    const rows = [...grid.getSelectedRows()]
-      .sort((a, b) => a - b)
-      .map(recordAt)
-      .filter((r): r is T => r != null);
+    const rows = selectedRecords(grid, recordAt);
     const hasTextSelection = String(window.getSelection() ?? "") !== "";
     if (!copiesRows(rows.length, hasTextSelection)) return;
     // Ahead of the grid's own Ctrl+C, which copies the one active cell.
     e.stopImmediatePropagation();
     key.preventDefault();
-    const columns = grid.getVisibleColumns() as Column<T>[];
-    void copyToClipboard(rowsAsTsv(columns, rows, text));
+    copyRows(grid, rows, text);
   });
 }
