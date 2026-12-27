@@ -9,4 +9,5 @@ pub mod file_checkpoint;
 pub mod fingerprint_cache;
 pub mod folders;
 pub mod fswalk;
+pub mod in_place;
 pub mod read_stamp;

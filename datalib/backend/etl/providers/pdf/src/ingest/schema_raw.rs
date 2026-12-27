@@ -6,15 +6,17 @@ use sqlx::Sqlite;
 
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration};
+use datalib_etl_files::in_place::{self, InPlace};
 
-/// Entity tables truncated and rebuilt by a scan. `pdf_paths` is
-/// rebuilt so deletions fall out naturally (a path absent this scan is
-/// simply not re-inserted); `pdf_documents` is **not** in this list —
-/// see [`DATA_TABLES`] docs below.
-pub const DATA_TABLES: &[&str] = &["pdf_paths"];
+/// The tables this source shares with every one indexed in place:
+/// `pdf_paths` and those beside it.
+pub struct Pdfs;
 
-/// All tables, for DDL.
-pub const ALL_TABLES: &[&str] = &["pdf_documents", "pdf_paths", "pdf_scan_meta"];
+impl InPlace for Pdfs {
+    const TABLES: in_place::Tables = datalib_etl_files::in_place_tables!("pdf");
+    const CONTENT_TYPE: &'static str = "application/pdf";
+    type Content = PdfDocumentRow;
+}
 
 pub const PDF_DOCUMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_documents (
     blake3                   TEXT PRIMARY KEY,
@@ -35,29 +37,6 @@ pub const PDF_DOCUMENTS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_documents (
     xmp_instance_id          TEXT NULL,
     xmp_original_document_id TEXT NULL
 )";
-
-pub const PDF_PATHS_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_paths (
-    id               TEXT PRIMARY KEY,
-    blake3           TEXT NOT NULL
-)";
-
-/// Where the scan actually ran.
-pub const PDF_SCAN_META_DDL: &str = "CREATE TABLE IF NOT EXISTS pdf_scan_meta (
-    id             TEXT PRIMARY KEY,
-    root       TEXT NOT NULL
-)";
-
-pub const PDF_PATHS_INDEXES: &[&str] = &[
-    // The render side walks documents and needs their paths; the grid
-    // row's `source_url` wants one representative location per doc.
-    "CREATE INDEX IF NOT EXISTS idx_pdf_paths_blake3 ON pdf_paths (blake3)",
-];
-
-/// The tables written through the paired sidecar: when a row was first
-/// written is `<table>_bookkeeping.fetched_at_utc`, not a column of the
-/// row, and later scans leave it alone, so a scan that finds nothing
-/// changed changes nothing.
-pub const STAMPED_TABLES: &[&str] = &["pdf_documents", "pdf_paths", "pdf_scan_meta"];
 
 /// The raw store's migration ladder (etl/README.md §"The migration
 /// ladder").
@@ -110,15 +89,9 @@ const UNREAD_INDEXES: [dr::Statement; 3] = [
 pub fn full_ddl() -> Vec<String> {
     let mut out = vec![
         PDF_DOCUMENTS_DDL.to_string(),
-        PDF_PATHS_DDL.to_string(),
-        PDF_SCAN_META_DDL.to_string(),
+        dr::bookkeeping_ddl_for("pdf_documents"),
     ];
-    out.extend(
-        STAMPED_TABLES
-            .iter()
-            .map(|t| datalib_etl::doltlite_raw::bookkeeping_ddl_for(t)),
-    );
-    out.extend(PDF_PATHS_INDEXES.iter().map(|s| s.to_string()));
+    out.extend(in_place::ddl::<Pdfs>());
     out
 }
 
@@ -242,58 +215,6 @@ impl BulkUpsertable for PdfDocumentRow {
     }
 }
 
-/// One row in [`PDF_PATHS_DDL`].
-#[derive(Debug, Clone)]
-pub struct PdfPathRow {
-    /// Root-relative, slash-separated path.
-    pub id: String,
-    /// Hex blake3 of the bytes at this path — the FK into
-    /// `pdf_documents`.
-    pub blake3: String,
-}
-
-impl BulkUpsertable for PdfPathRow {
-    const TABLE: &'static str = "pdf_paths";
-    const TYPED_COLUMNS: &'static [&'static str] = &["blake3"];
-    const PAYLOAD_COLUMN: Option<&'static str> = None;
-
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn bind_into<'q>(
-        &'q self,
-        q: Query<'q, Sqlite, SqliteArguments>,
-    ) -> Query<'q, Sqlite, SqliteArguments> {
-        q.bind(&self.id).bind(&self.blake3)
-    }
-}
-
-/// One row in [`PDF_SCAN_META_DDL`].
-#[derive(Debug, Clone)]
-pub struct PdfScanMetaRow {
-    /// The source name from config (`tng_pdfs`), not the path.
-    pub id: String,
-    pub root: String,
-}
-
-impl BulkUpsertable for PdfScanMetaRow {
-    const TABLE: &'static str = "pdf_scan_meta";
-    const TYPED_COLUMNS: &'static [&'static str] = &["root"];
-    const PAYLOAD_COLUMN: Option<&'static str> = None;
-
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn bind_into<'q>(
-        &'q self,
-        q: Query<'q, Sqlite, SqliteArguments>,
-    ) -> Query<'q, Sqlite, SqliteArguments> {
-        q.bind(&self.id).bind(&self.root)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,23 +249,10 @@ mod tests {
     }
 
     #[test]
-    fn documents_table_is_not_truncated_between_scans() {
-        // Truncating it would drop the document's bookkeeping and re-convert every
-        // document whose path merely moved. Only the path table is
-        // rebuilt.
-        assert_eq!(DATA_TABLES, &["pdf_paths"]);
-        assert!(ALL_TABLES.contains(&"pdf_documents"));
-    }
-
-    #[test]
     fn bound_column_counts_match_the_ddl() {
         // A mismatch here binds values into the wrong columns, which
         // sqlite will happily accept for same-typed neighbours.
         let doc_cols = PdfDocumentRow::TYPED_COLUMNS.len() + 1; // + PK
         assert_eq!(doc_cols, PDF_DOCUMENTS_DDL.matches(',').count() + 1);
-        let path_cols = PdfPathRow::TYPED_COLUMNS.len() + 1;
-        assert_eq!(path_cols, PDF_PATHS_DDL.matches(',').count() + 1);
-        let meta_cols = PdfScanMetaRow::TYPED_COLUMNS.len() + 1;
-        assert_eq!(meta_cols, PDF_SCAN_META_DDL.matches(',').count() + 1);
     }
 }

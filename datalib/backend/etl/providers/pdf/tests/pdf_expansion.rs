@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
+use datalib_etl_files::in_place::Folder;
 use datalib_etl_organize_replay::Followed;
 use datalib_etl_pdf::ingest::{self, RawDb};
 use datalib_etl_pdf_render::{convert, ids, organize::Pdf};
@@ -232,18 +233,18 @@ async fn scan(root: &Path, raw: &Path) -> Vec<(String, String)> {
     let cache = FingerprintCache::open(&raw.join("fingerprints.sqlite"))
         .await
         .unwrap();
-    ingest::fetch(ingest::FetchOptions {
-        db: db.clone(),
+    let folder = Folder {
         source_id: "tng_pdf".to_string(),
         root: root.to_path_buf(),
         ignore: vec![],
-        cache: cache.clone(),
         max_bytes: None,
-        now: "2364-04-13T08:45:00-07:00".to_string(),
+        when_deleted: Default::default(),
+        cache: cache.clone(),
         progress: datalib_etl::progress::Progress::noop(),
-    })
-    .await
-    .unwrap();
+    };
+    ingest::fetch(&db, &folder, "2364-04-13T08:45:00-07:00")
+        .await
+        .unwrap();
     let problems = test_sql!("SELECT scope_key, sample FROM problems")
         .query_as()
         .fetch_all(db.pool())
