@@ -464,9 +464,13 @@ are what make mapping a file safe:
 
 **Search ranks by brute force, over the mapped file.** The applet maps
 the committed part of the file (`vector_file::Mapped`) and holds, per
-document, only its chunks' slots; the vectors are file pages, which the
-operating system can drop under memory pressure without writing them
-anywhere and read back from the disk. A search compares the query with
+document, only its pieces' uuids and its chunks' places and slots; the
+vectors are file pages, which the operating system can drop under memory
+pressure without writing them anywhere and read back from the disk. The
+rows it is built from are several times its size as text, so they are
+read a few hundred documents at a time (`read::BUILT_AT_ONCE`): all of
+them together once took the applet to over 1 GB on a library of 230,000
+documents. A search compares the query with
 every chunk its filters keep, which is exact. It walks the chunks in
 slot order, not document by document (`Held::best_chunks`), so it reads
 the file front to back, each vector once, and the operating system's

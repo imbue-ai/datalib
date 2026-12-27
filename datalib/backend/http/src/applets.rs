@@ -168,6 +168,9 @@ fn base_command(
     if let Some(models) = datalib_runtime::models::models_dir() {
         cmd.env(datalib_runtime::models::MODELS_DIR_ENV, models);
     }
+    // Before the entry's own `env`, which may turn it back on.
+    #[cfg(target_os = "macos")]
+    cmd.env(datalib_env::MALLOC_LARGE_CACHE, "0");
     for (k, v) in &entry.env {
         cmd.env(k, v);
     }
@@ -1799,6 +1802,31 @@ mod tests {
             .expect_err("a port is not a socket");
         assert!(started.elapsed() < Duration::from_secs(10), "{err}");
         assert!(err.contains("--socket"), "{err}");
+    }
+
+    /// Left on, macOS's cache of freed large blocks kept a search applet
+    /// at twice what it had in use. An entry's own `env` still wins.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_applet_starts_with_the_large_allocation_cache_off() {
+        let root = tempfile::tempdir().unwrap();
+        let set_to = |env: BTreeMap<String, String>| {
+            let entry = AppletEntry {
+                id: "p".into(),
+                group: None,
+                command: "/bin/sh".into(),
+                params: None,
+                env,
+                network: datalib_config::Network::Any,
+            };
+            let (cmd, _hold) = base_command(&entry, root.path(), None, root.path()).unwrap();
+            cmd.get_envs()
+                .find(|(k, _)| *k == datalib_env::MALLOC_LARGE_CACHE)
+                .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+        };
+        assert_eq!(set_to(BTreeMap::new()).as_deref(), Some("0"));
+        let on = [(datalib_env::MALLOC_LARGE_CACHE.to_string(), "1".to_string())];
+        assert_eq!(set_to(on.into()).as_deref(), Some("1"));
     }
 
     /// An applet's `params` reach it as JSON in `DATALIB_DAG_PARAMS`, as

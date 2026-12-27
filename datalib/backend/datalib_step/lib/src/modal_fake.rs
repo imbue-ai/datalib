@@ -127,6 +127,12 @@ impl FakeModal {
             .collect()
     }
 
+    /// The most memory the driver held, in MB, once it has exited.
+    pub(crate) fn driver_peak_mb(&self) -> u64 {
+        let said = std::fs::read_to_string(format!("{}.peak_kb", self.log.display())).unwrap();
+        said.parse::<u64>().unwrap() / 1024
+    }
+
     /// What happened to the Sandboxes that waited for a GPU, in order:
     /// `("queued", id)` when asked for, `("ended", id)` when ended.
     pub(crate) fn queue(&self) -> Vec<(String, String)> {

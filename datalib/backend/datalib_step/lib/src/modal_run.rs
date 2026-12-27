@@ -169,8 +169,10 @@ where
         what.noun(),
         what.param()
     );
+    // The step's own, so it goes however the driver ends.
+    let spool = tempfile::tempdir().context("make a folder for what Modal sends back")?;
     let mut child = driver
-        .command()?
+        .command(spool.path())?
         .spawn()
         .with_context(|| format!("start the Modal driver with {}", driver.node.display()))?;
     let stdin = child.stdin.take().context("the driver's stdin")?;

@@ -3153,6 +3153,13 @@ mod tests {
                 script.contains("< /tmp/datalib-embed/in.jsonl > /tmp/datalib-embed/out-1.jsonl"),
                 "{s}"
             );
+            // The answer comes back to a file, never whole into the
+            // driver's memory, where a hundred are gigabytes.
+            let copied = s["copied"].as_array().unwrap();
+            assert_eq!(copied.len(), 1, "{s}");
+            assert_eq!(copied[0][0], "/tmp/datalib-embed/out-1.jsonl", "{s}");
+            let spooled = Path::new(copied[0][1].as_str().unwrap());
+            assert!(!spooled.parent().unwrap().exists(), "{s}");
         }
         assert_eq!(reported.metric("modal_chunks_total{}"), Some(5));
         assert_eq!(reported.metric("modal_sandboxes_total{gpu=T4}"), Some(3));
@@ -3660,7 +3667,8 @@ mod tests {
         let fake = FakeModal::new();
         let modal = fake.modal_with(0, true, &[], SLICES);
         let driver = (modal.driver)().unwrap();
-        let mut child = driver.command().unwrap().spawn().unwrap();
+        let spool = tempfile::tempdir().unwrap();
+        let mut child = driver.command(spool.path()).unwrap().spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let mut stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();

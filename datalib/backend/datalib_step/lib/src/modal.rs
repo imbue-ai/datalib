@@ -456,10 +456,13 @@ impl Driver {
     /// The driver, ready to spawn, its pipes open: stdin for prompts,
     /// stdout for vectors, stderr for what it is doing. It is handed only
     /// the environment a child needs and Modal's own sign-in variables.
-    pub(crate) fn command(&self) -> Result<tokio::process::Command> {
+    /// `spool` holds what the Sandboxes brought back until the step has
+    /// taken it.
+    pub(crate) fn command(&self, spool: &Path) -> Result<tokio::process::Command> {
         let mut cmd = std::process::Command::new(&self.node);
         cmd.args(["--disable-sigusr1", "--input-type=module", "--eval", DRIVER])
             .env(SDK_ENTRY_ENV, &self.sdk_entry)
+            .env(SPOOL_ENV, spool)
             .env(
                 OPTIONS_ENV,
                 serde_json::to_string(&self.options).context("driver options")?,
@@ -482,6 +485,7 @@ impl Driver {
 /// How the step tells the driver where the SDK is and what to do.
 const SDK_ENTRY_ENV: &str = "DATALIB_MODAL_SDK_ENTRY";
 const OPTIONS_ENV: &str = "DATALIB_MODAL_OPTIONS";
+const SPOOL_ENV: &str = "DATALIB_MODAL_SPOOL";
 /// Modal's own variable, which wins over the profile's
 /// `image_builder_version` and the workspace's default.
 const BUILDER_VERSION_ENV: &str = "MODAL_IMAGE_BUILDER_VERSION";
@@ -707,6 +711,72 @@ pub(crate) fn slice_end_line(slice: &Slice) -> String {
 mod tests {
     use super::*;
 
+    /// A hundred Sandboxes can finish together, and the driver held every
+    /// answer at once: 2.4 GB of a real embed.
+    #[tokio::test]
+    async fn answers_the_step_has_not_taken_are_not_held_in_memory() {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+        const SANDBOXES: usize = 12;
+        const PROMPTS: usize = 3_500;
+        let fake = crate::modal_fake::FakeModal::new();
+        let modal = fake.modal_with(0, true, &[("FAKE_EMBED_DIMS", "768")], SANDBOXES);
+        let spool = tempfile::tempdir().unwrap();
+        let mut driver = (modal.driver)()
+            .unwrap()
+            .command(spool.path())
+            .unwrap()
+            .spawn()
+            .unwrap();
+        let mut stderr = driver.stderr.take().unwrap();
+        let said = tokio::spawn(async move {
+            let mut said = String::new();
+            stderr.read_to_string(&mut said).await.unwrap();
+            said
+        });
+        let mut owed = String::new();
+        for s in 0..SANDBOXES {
+            for p in 0..PROMPTS {
+                owed += &format!("{{\"hash\":\"{s}-{p}\",\"prompt\":\"Ten Forward\"}}\n");
+            }
+            owed += &format!(
+                "{{\"slice\":{{\"items\":{PROMPTS},\"bytes\":22000,\"expected_ms\":1}}}}\n"
+            );
+        }
+        let mut stdin = driver.stdin.take().unwrap();
+        stdin.write_all(owed.as_bytes()).await.unwrap();
+        drop(stdin);
+
+        // Every Sandbox has answered and ended before the step takes a line.
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while fake.sandboxes().len() < SANDBOXES {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{} of {SANDBOXES} Sandboxes ended",
+                fake.sandboxes().len()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let mut lines = tokio::io::BufReader::new(driver.stdout.take().unwrap()).lines();
+        let (mut vectors, mut bytes) = (0, 0);
+        while let Some(line) = lines.next_line().await.unwrap() {
+            if line.contains("\"vector\"") {
+                vectors += 1;
+                bytes += line.len();
+            }
+        }
+        assert!(
+            driver.wait().await.unwrap().success(),
+            "{}",
+            said.await.unwrap()
+        );
+        assert_eq!(vectors, SANDBOXES * PROMPTS);
+        let (peak, answers) = (fake.driver_peak_mb(), bytes as u64 >> 20);
+        assert!(
+            peak < answers,
+            "the driver held {peak} MB at its peak, of {answers} MB of answers"
+        );
+    }
+
     #[test]
     fn the_threshold_routes_a_run_by_what_it_owes() {
         assert_eq!(route(None, 1_000_000), Route::Here);
@@ -751,7 +821,7 @@ mod tests {
             options: Options::for_this_build(What::Chunks),
             env: Vec::new(),
         };
-        let cmd = driver.command().unwrap();
+        let cmd = driver.command(Path::new("spool")).unwrap();
         let set: Vec<_> = cmd
             .as_std()
             .get_envs()

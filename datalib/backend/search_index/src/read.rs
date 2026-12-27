@@ -19,6 +19,9 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoo
 /// How many hashes go into one statement's bound JSON array.
 const BATCH: usize = 10_000;
 
+/// How many documents' pieces and chunks are read together to build them.
+const BUILT_AT_ONCE: usize = 500;
+
 /// How many times a read starts again when a compaction replaced the
 /// vectors file between reading its generation and opening it.
 const TRIES: usize = 3;
@@ -80,7 +83,7 @@ pub struct HeldDoc {
     pub source_id: String,
     /// The uuid of each of its pieces, in order; the document's own for
     /// text that is no message's.
-    pub pieces: Vec<String>,
+    pub pieces: Uuids,
     /// Its chunks that have a vector.
     pub chunks: Vec<HeldChunk>,
     /// The slot of each chunk's vector, by its place in `chunks`.
@@ -90,16 +93,70 @@ pub struct HeldDoc {
     missing: Vec<String>,
 }
 
+/// Uuids end to end in one string. A library holds over a million pieces,
+/// and a `String` each doubles what their text takes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Uuids {
+    text: String,
+    /// Where each ends in `text`.
+    ends: Vec<u32>,
+}
+
+impl Uuids {
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    pub fn get(&self, at: usize) -> Option<&str> {
+        let end = *self.ends.get(at)? as usize;
+        let start = match at.checked_sub(1) {
+            Some(before) => self.ends[before] as usize,
+            None => 0,
+        };
+        self.text.get(start..end)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.range(0..self.len())
+    }
+
+    /// Those at the places in `at` there are.
+    fn range(&self, at: std::ops::Range<usize>) -> impl Iterator<Item = &str> {
+        at.map_while(|i| self.get(i))
+    }
+
+    fn push(&mut self, uuid: &str) -> Result<()> {
+        self.text.push_str(uuid);
+        self.ends.push(u32::try_from(self.text.len())?);
+        Ok(())
+    }
+
+    /// `uuids`, in no more room than they take.
+    fn of<'a>(uuids: impl Iterator<Item = &'a str>) -> Result<Uuids> {
+        let mut out = Uuids::default();
+        for uuid in uuids {
+            out.push(uuid)?;
+        }
+        out.text.shrink_to_fit();
+        out.ends.shrink_to_fit();
+        Ok(out)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldChunk {
     /// The place in [`HeldDoc::pieces`] of the piece its node starts at
     /// ([`crate::IndexNode`]); `None` for the document's own node, which
     /// starts at the first.
     pub node: Option<u32>,
-    pub start: i64,
-    pub end: i64,
-    pub first_section: i64,
-    pub last_section: i64,
+    pub start: u32,
+    pub end: u32,
+    pub first_section: u32,
+    pub last_section: u32,
 }
 
 /// A chunk a search found and where its text is: what the render store
@@ -168,12 +225,12 @@ impl HeldDoc {
         };
         Some(Passage {
             key: self.key.clone(),
-            node: node.clone(),
+            node: node.to_string(),
             chunk: crate::chunk::Chunk {
-                start: usize::try_from(c.start).ok()?,
-                end: usize::try_from(c.end).ok()?,
-                first_section: usize::try_from(c.first_section).ok()?,
-                last_section: usize::try_from(c.last_section).ok()?,
+                start: c.start as usize,
+                end: c.end as usize,
+                first_section: c.first_section as usize,
+                last_section: c.last_section as usize,
             },
         })
     }
@@ -189,13 +246,9 @@ impl HeldDoc {
     pub fn covered_rows(&self, chunk: usize) -> impl Iterator<Item = &str> {
         let c = &self.chunks[chunk];
         let start = c.node.map_or(0, |at| at as usize);
-        let from = start + usize::try_from(c.first_section).unwrap_or(0);
-        let to = start + usize::try_from(c.last_section + 1).unwrap_or(0);
-        self.pieces
-            .get(from..to.min(self.pieces.len()))
-            .unwrap_or_default()
-            .iter()
-            .map(String::as_str)
+        let from = start + c.first_section as usize;
+        let to = start + c.last_section as usize + 1;
+        self.pieces.range(from..to)
     }
 }
 
@@ -595,7 +648,7 @@ impl Reader {
             // One snapshot of the cache: the slots a read uses and the
             // committed part of the file it maps are of one commit.
             let mut tx = cache.begin().await?;
-            let held = self.held_in(&mut tx, cache_path, model, before).await;
+            let held = held_in(&self.index, &mut tx, cache_path, model, before).await;
             tx.rollback().await.ok();
             match held {
                 Err(e) if e.downcast_ref::<GenerationGone>().is_some() && tries + 1 < TRIES => {
@@ -626,228 +679,229 @@ impl Reader {
             }
         }
     }
+}
 
-    async fn held_in(
-        &self,
-        conn: &mut SqliteConnection,
-        cache_path: &Path,
-        model: &str,
-        before: Option<&Held>,
-    ) -> Result<Held> {
-        let started = std::time::Instant::now();
-        // Nothing embedded yet is the usual state until a sync turns
-        // embedding on.
-        let any: Option<i64> = sql!(
-            "search_index.read.find_a_held_vector",
-            "SELECT 1 FROM vectors WHERE model = ? AND slot IS NOT NULL LIMIT 1"
-        )
-        .query_scalar()
-        .bind(model)
-        .fetch_optional(&mut *conn)
-        .await
-        .context("look for a cached vector")?;
-        let at = vector_file::read(&mut *conn, model).await?;
-        let (Some(_), Some(at)) = (any, at) else {
-            return Ok(Held::default());
-        };
-        let dim = at.dim;
-        if before.is_some_and(|b| b.dim != 0 && b.dim != dim) {
-            bail!(
-                "cached vectors of {dim} dimensions, and {} held",
-                before.map_or(0, |b| b.dim)
-            );
+/// [`Reader::held_after`] in one snapshot of the cache.
+async fn held_in(
+    index: &SqlitePool,
+    conn: &mut SqliteConnection,
+    cache_path: &Path,
+    model: &str,
+    before: Option<&Held>,
+) -> Result<Held> {
+    let started = std::time::Instant::now();
+    // Nothing embedded yet is the usual state until a sync turns
+    // embedding on.
+    let any: Option<i64> = sql!(
+        "search_index.read.find_a_held_vector",
+        "SELECT 1 FROM vectors WHERE model = ? AND slot IS NOT NULL LIMIT 1"
+    )
+    .query_scalar()
+    .bind(model)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("look for a cached vector")?;
+    let at = vector_file::read(&mut *conn, model).await?;
+    let (Some(_), Some(at)) = (any, at) else {
+        return Ok(Held::default());
+    };
+    let dim = at.dim;
+    if before.is_some_and(|b| b.dim != 0 && b.dim != dim) {
+        bail!(
+            "cached vectors of {dim} dimensions, and {} held",
+            before.map_or(0, |b| b.dim)
+        );
+    }
+    // A document's slots are in its generation of the file alone.
+    let before = before.filter(|b| b.generation() == Some(at.generation));
+    let mapped = Arc::new(Mapped::open(cache_path, model, &at)?);
+    let cut = crate::chunked::read_cut(&mut *conn, model).await?;
+    // One snapshot of the index: a document's pieces are read after it is
+    // listed, and must be of the rendering listed. It ends before the long
+    // read of the cache, since the index cannot check its log point past an
+    // open one.
+    let mut index = index.begin().await?;
+    let docs: Vec<DocRow> = sql!(
+        "search_index.read.list_documents_with_ids",
+        "SELECT doc_id, document_uuid, source_id, text_hash_blake3, text_version \
+           FROM search_documents"
+    )
+    .query_as()
+    .fetch_all(&mut *index)
+    .await
+    .context("read the indexed documents")?;
+    let unmoved = |row: &DocRow| {
+        let d = before?.docs.get(&row.document_uuid)?;
+        (d.source_id == row.source_id && d.key == row.key()).then_some(d)
+    };
+    let mut held: BTreeMap<String, Arc<HeldDoc>> = BTreeMap::new();
+    let mut build: Vec<DocRow> = Vec::new();
+    let mut waiting: Vec<(DocRow, &Arc<HeldDoc>)> = Vec::new();
+    let mut listed = 0;
+    for row in docs {
+        if cut.get(&row.document_uuid) != Some(&row.key()) {
+            continue;
         }
-        // A document's slots are in its generation of the file alone.
-        let before = before.filter(|b| b.generation() == Some(at.generation));
-        let mapped = Arc::new(Mapped::open(cache_path, model, &at)?);
-        let docs: Vec<DocRow> = sql!(
-            "search_index.read.list_documents_with_ids",
-            "SELECT doc_id, document_uuid, source_id, text_hash_blake3, text_version \
-               FROM search_documents"
-        )
-        .query_as()
-        .fetch_all(&self.index)
-        .await
-        .context("read the indexed documents")?;
-        let cut = crate::chunked::read_cut(&mut *conn, model).await?;
-        let unmoved = |row: &DocRow| {
-            let d = before?.docs.get(&row.document_uuid)?;
-            (d.source_id == row.source_id && d.key == row.key()).then_some(d)
-        };
-        let mut held: BTreeMap<String, Arc<HeldDoc>> = BTreeMap::new();
-        let mut build: Vec<DocRow> = Vec::new();
-        let mut waiting: Vec<(DocRow, &Arc<HeldDoc>)> = Vec::new();
-        let mut listed = 0;
-        for row in docs {
-            if cut.get(&row.document_uuid) != Some(&row.key()) {
-                continue;
-            }
-            listed += 1;
-            match unmoved(&row) {
-                Some(d) if d.missing.is_empty() => {
-                    held.insert(row.document_uuid, d.clone());
-                }
-                Some(d) => waiting.push((row, d)),
-                None => build.push(row),
-            }
-        }
-        let kept = held.len();
-        let asked: Vec<&str> = waiting
-            .iter()
-            .flat_map(|(_, d)| d.missing.iter().map(String::as_str))
-            .collect();
-        let arrived = vectors_held(&mut *conn, model, &asked).await?;
-        for (row, d) in waiting {
-            if d.missing.iter().any(|h| arrived.contains(h)) {
-                build.push(row);
-            } else {
+        listed += 1;
+        match unmoved(&row) {
+            Some(d) if d.missing.is_empty() => {
                 held.insert(row.document_uuid, d.clone());
             }
+            Some(d) => waiting.push((row, d)),
+            None => build.push(row),
         }
-        let built = build.len();
-        let whole = built * 2 >= listed;
-        for doc in self
-            .build(&mut *conn, model, &mapped, &build, whole)
-            .await?
-        {
-            held.insert(doc.document_uuid.clone(), Arc::new(doc));
-        }
-        let held = Held::new(dim, held, mapped);
-        tracing::info!(
-            kept,
-            built,
-            whole,
-            generation = at.generation,
-            chunks = held.chunks(),
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            "read the held vectors"
-        );
-        Ok(held)
     }
-
-    /// `docs` as [`HeldDoc`]s: their pieces from the index, their chunks
-    /// and each chunk's slot from the cache. For most of the library
-    /// (`whole`) the slots are read in one pass in key order; for a few,
-    /// by key.
-    async fn build(
-        &self,
-        conn: &mut SqliteConnection,
-        model: &str,
-        mapped: &Mapped,
-        rows: &[DocRow],
-        whole: bool,
-    ) -> Result<Vec<HeldDoc>> {
-        let refs: Vec<&DocRow> = rows.iter().collect();
-        let mut pieces_of = self.pieces_of(&refs, whole).await?;
-        let mut filed = if whole {
-            crate::chunked::read_filed(&mut *conn, model, None).await?
+    drop(cut);
+    let kept = held.len();
+    let asked: Vec<&str> = waiting
+        .iter()
+        .flat_map(|(_, d)| d.missing.iter().map(String::as_str))
+        .collect();
+    let arrived = vectors_held(&mut *conn, model, &asked).await?;
+    for (row, d) in waiting {
+        if d.missing.iter().any(|h| arrived.contains(h)) {
+            build.push(row);
         } else {
-            let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
-            crate::chunked::read_filed(&mut *conn, model, Some(&uuids)).await?
-        };
-        let mut building: Vec<Building> = Vec::with_capacity(rows.len());
-        let mut filed_of: Vec<Vec<crate::FiledChunk>> = Vec::with_capacity(rows.len());
-        for row in rows {
+            held.insert(row.document_uuid, d.clone());
+        }
+    }
+    let built = build.len();
+    let whole = built * 2 >= listed;
+    let build = with_pieces(&mut index, build).await?;
+    index.rollback().await.context("let the index go")?;
+    for doc in build_docs(&mut *conn, model, &mapped, build, whole).await? {
+        held.insert(doc.document_uuid.clone(), Arc::new(doc));
+    }
+    let held = Held::new(dim, held, mapped);
+    tracing::info!(
+        kept,
+        built,
+        whole,
+        generation = at.generation,
+        chunks = held.chunks(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "read the held vectors"
+    );
+    Ok(held)
+}
+
+/// `rows` as [`HeldDoc`]s: their chunks and each chunk's slot from the
+/// cache. The text rows of a large library come to several times what is
+/// kept of them, so they are read for [`BUILT_AT_ONCE`] documents at a time
+/// and let go. For most of the library (`whole`) the slots are read in one
+/// pass in key order; for a few, by key.
+async fn build_docs(
+    conn: &mut SqliteConnection,
+    model: &str,
+    mapped: &Mapped,
+    mut rows: Vec<(DocRow, Uuids)>,
+    whole: bool,
+) -> Result<Vec<HeldDoc>> {
+    let mut building: Vec<Building> = Vec::with_capacity(rows.len());
+    // About a chunk a piece.
+    let mut wanted: Vec<Wanted> = Vec::with_capacity(rows.iter().map(|(_, p)| p.len()).sum());
+    while !rows.is_empty() {
+        let batch = rows.split_off(rows.len().saturating_sub(BUILT_AT_ONCE));
+        let uuids: Vec<String> = batch.iter().map(|(r, _)| r.document_uuid.clone()).collect();
+        let mut filed = crate::chunked::read_filed(&mut *conn, model, Some(&uuids)).await?;
+        for (row, pieces) in batch {
             let Some((_, chunks)) = filed.remove(&row.document_uuid) else {
                 continue;
             };
-            building.push(Building {
-                doc: HeldDoc {
-                    document_uuid: row.document_uuid.clone(),
-                    source_id: row.source_id.clone(),
-                    pieces: pieces_of.remove(&row.doc_id).unwrap_or_default(),
-                    chunks: Vec::new(),
-                    slots: Vec::new(),
-                    key: row.key(),
-                    missing: Vec::new(),
-                },
-                found: vec![Found::Not; chunks.len()],
-            });
-            filed_of.push(chunks);
-        }
-        drop(filed);
-        let mut wanted: Vec<(&str, u32, u32)> = Vec::new();
-        for (d, chunks) in filed_of.iter().enumerate() {
-            for (c, chunk) in chunks.iter().enumerate() {
-                wanted.push((chunk.hash.as_str(), u32::try_from(d)?, u32::try_from(c)?));
+            let doc = u32::try_from(building.len())?;
+            for (chunk, c) in chunks.iter().enumerate() {
+                wanted.push(Wanted {
+                    hash: hash_bytes(&c.hash)?,
+                    doc,
+                    chunk: u32::try_from(chunk)?,
+                });
             }
+            building.push(Building::new(row, pieces, chunks)?);
         }
-        wanted.sort_unstable();
-        let committed = mapped.at.slots;
-        let mut take = |hash: &str, slot: Option<i64>| -> Result<()> {
-            let from = wanted.partition_point(|(h, ..)| *h < hash);
-            let to = from + wanted[from..].partition_point(|(h, ..)| *h == hash);
-            let found = match slot {
-                None => Found::Zero,
-                Some(s) if u64::try_from(s).is_ok_and(|s| s < committed) => Found::In(s as u32),
-                Some(s) => {
-                    bail!("the inference cache names slot {s}, past the {committed} committed")
-                }
-            };
-            for (_, d, c) in &wanted[from..to] {
-                building[*d as usize].found[*c as usize] = found;
-            }
-            Ok(())
-        };
-        if whole {
-            scan_slots(&mut *conn, model, &mut take).await?;
-        } else {
-            let mut hashes: Vec<&str> = wanted.iter().map(|(h, ..)| *h).collect();
-            hashes.dedup();
-            slots_by_key(&mut *conn, model, &hashes, &mut take).await?;
-        }
-        building
-            .into_iter()
-            .zip(filed_of)
-            .map(|(b, filed)| b.finish(filed))
-            .collect()
     }
+    drop(rows);
+    wanted.sort_unstable();
+    let committed = mapped.at.slots;
+    let mut take = |hash: &str, slot: Option<i64>| -> Result<()> {
+        let hash = hash_bytes(hash)?;
+        let from = wanted.partition_point(|w| w.hash < hash);
+        let to = from + wanted[from..].partition_point(|w| w.hash == hash);
+        let found = match slot {
+            None => Found::Zero,
+            Some(s) if u64::try_from(s).is_ok_and(|s| s < committed) => Found::In(s as u32),
+            Some(s) => {
+                bail!("the inference cache names slot {s}, past the {committed} committed")
+            }
+        };
+        for w in &wanted[from..to] {
+            building[w.doc as usize].found[w.chunk as usize] = found;
+        }
+        Ok(())
+    };
+    if whole {
+        scan_slots(&mut *conn, model, &mut take).await?;
+    } else {
+        let mut hashes: Vec<[u8; 32]> = wanted.iter().map(|w| w.hash).collect();
+        hashes.dedup();
+        slots_by_key(&mut *conn, model, &hashes, &mut take).await?;
+    }
+    for w in &wanted {
+        let b = &mut building[w.doc as usize];
+        if b.found[w.chunk as usize] == Found::Not {
+            b.doc.missing.push(hash_hex(&w.hash));
+        }
+    }
+    drop(wanted);
+    Ok(building.into_iter().map(Building::finish).collect())
+}
 
-    /// The uuid of each of `docs`' pieces, in order: for most of the index
-    /// (`whole`) read in one pass, for a few by key.
-    async fn pieces_of(&self, docs: &[&DocRow], whole: bool) -> Result<HashMap<i64, Vec<String>>> {
-        let ids: HashSet<i64> = docs.iter().map(|r| r.doc_id).collect();
-        let mut out: HashMap<i64, Vec<(String, String)>> = HashMap::new();
-        let mut add = |rows: Vec<(i64, String, String)>| {
-            for (doc, order_key, uuid) in rows {
-                if ids.contains(&doc) {
-                    out.entry(doc).or_default().push((order_key, uuid));
-                }
-            }
-        };
-        if whole {
-            add(sql!(
-                "search_index.read.list_all_pieces",
-                "SELECT doc_id, order_key, uuid FROM search_nodes WHERE order_key IS NOT NULL"
-            )
-            .query_as()
-            .fetch_all(&self.index)
-            .await
-            .context("read the indexed pieces")?);
-        } else {
-            let ids: Vec<i64> = ids.iter().copied().collect();
-            for batch in ids.chunks(BATCH) {
-                add(sql!(
-                    "search_index.read.list_pieces_of_documents",
-                    "SELECT doc_id, order_key, uuid FROM search_nodes \
-                      WHERE doc_id IN (SELECT value FROM json_each(?)) AND order_key IS NOT NULL"
-                )
-                .query_as()
-                .bind(serde_json::to_string(batch)?)
-                .fetch_all(&self.index)
-                .await
-                .context("read the indexed pieces")?);
-            }
+/// Each of `docs` with its pieces' uuids, read [`BUILT_AT_ONCE`] documents
+/// at a time: a piece's order key is several times its uuid.
+async fn with_pieces(
+    index: &mut SqliteConnection,
+    mut docs: Vec<DocRow>,
+) -> Result<Vec<(DocRow, Uuids)>> {
+    // The order the pieces are stored in.
+    docs.sort_unstable_by_key(|r| r.doc_id);
+    let mut out = Vec::with_capacity(docs.len());
+    let mut docs = docs.into_iter().peekable();
+    while docs.peek().is_some() {
+        let batch: Vec<DocRow> = docs.by_ref().take(BUILT_AT_ONCE).collect();
+        let mut pieces_of = pieces_of(&mut *index, &batch).await?;
+        for row in batch {
+            let pieces = pieces_of.remove(&row.doc_id).unwrap_or_default();
+            out.push((row, pieces));
         }
-        let in_order = |mut pieces: Vec<(String, String)>| {
-            pieces.sort_unstable();
-            pieces.into_iter().map(|(_, uuid)| uuid).collect()
-        };
-        Ok(out
-            .into_iter()
-            .map(|(doc, pieces)| (doc, in_order(pieces)))
-            .collect())
     }
+    Ok(out)
+}
+
+/// The uuid of each of `docs`' pieces, in order.
+async fn pieces_of(index: &mut SqliteConnection, docs: &[DocRow]) -> Result<HashMap<i64, Uuids>> {
+    let ids: Vec<i64> = docs.iter().map(|r| r.doc_id).collect();
+    let rows: Vec<(i64, String, String)> = sql!(
+        "search_index.read.list_pieces_of_documents",
+        "SELECT doc_id, order_key, uuid FROM search_nodes \
+          WHERE doc_id IN (SELECT value FROM json_each(?)) AND order_key IS NOT NULL"
+    )
+    .query_as()
+    .bind(serde_json::to_string(&ids)?)
+    .fetch_all(&mut *index)
+    .await
+    .context("read the indexed pieces")?;
+    let mut out: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+    for (doc, order_key, uuid) in rows {
+        out.entry(doc).or_default().push((order_key, uuid));
+    }
+    out.into_iter()
+        .map(|(doc, mut pieces)| {
+            pieces.sort_unstable();
+            Ok((
+                doc,
+                Uuids::of(pieces.iter().map(|(_, uuid)| uuid.as_str()))?,
+            ))
+        })
+        .collect()
 }
 
 /// [`Reader::held_images`] in one snapshot of the cache.
@@ -883,14 +937,14 @@ async fn held_images_in(
             .or_insert_with(|| HeldDoc {
                 document_uuid,
                 source_id,
-                pieces: Vec::new(),
+                pieces: Uuids::default(),
                 chunks: Vec::new(),
                 slots: Vec::new(),
                 key: IndexKey::default(),
                 missing: Vec::new(),
             });
         let at = u32::try_from(doc.pieces.len())?;
-        doc.pieces.push(node_uuid);
+        doc.pieces.push(&node_uuid)?;
         doc.chunks.push(HeldChunk {
             node: Some(at),
             start: 0,
@@ -917,50 +971,89 @@ enum Found {
     Zero,
 }
 
-/// A document being built: what was found of each filed chunk.
+/// A filed chunk whose vector is looked for: chunk `chunk` of the
+/// `doc`th document being built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Wanted {
+    hash: [u8; 32],
+    doc: u32,
+    chunk: u32,
+}
+
+/// A chunk's hash as the bytes its hex spells, a quarter of what the
+/// text takes held a million times over.
+fn hash_bytes(hash: &str) -> Result<[u8; 32]> {
+    let hash = blake3::Hash::from_hex(hash)
+        .with_context(|| format!("a chunk's hash is not BLAKE3 in hex: {hash:?}"))?;
+    Ok(*hash.as_bytes())
+}
+
+fn hash_hex(hash: &[u8; 32]) -> String {
+    blake3::Hash::from_bytes(*hash).to_hex().to_string()
+}
+
+/// A document being built with every filed chunk in it, and what was
+/// found of each.
 struct Building {
     doc: HeldDoc,
     found: Vec<Found>,
 }
 
 impl Building {
-    /// The document with the chunks whose vector was found in a slot, in
-    /// order; the others' hashes are what it waits for.
-    fn finish(self, filed: Vec<crate::FiledChunk>) -> Result<HeldDoc> {
-        let Building { mut doc, found } = self;
+    fn new(row: DocRow, pieces: Uuids, filed: Vec<crate::FiledChunk>) -> Result<Building> {
         // Where each node's first piece is.
-        let mut at: HashMap<&str, u32> = HashMap::with_capacity(doc.pieces.len());
-        for (i, uuid) in doc.pieces.iter().enumerate() {
+        let mut at: HashMap<&str, u32> = HashMap::with_capacity(pieces.len());
+        for (i, uuid) in pieces.iter().enumerate() {
             at.entry(uuid).or_insert(u32::try_from(i)?);
         }
-        for (crate::FiledChunk { node, chunk, hash }, found) in filed.into_iter().zip(found) {
-            match found {
-                Found::Not => doc.missing.push(hash),
-                Found::Zero => {}
-                Found::In(slot) => {
-                    doc.slots.push(slot);
-                    let of_document = node == doc.document_uuid;
-                    let node = match at.get(node.as_str()) {
-                        _ if of_document => None,
-                        Some(at) => Some(*at),
-                        None => bail!(
-                            "document {} has chunks of a piece {node} the index does not hold",
-                            doc.document_uuid
-                        ),
-                    };
-                    doc.chunks.push(HeldChunk {
-                        node,
-                        start: i64::try_from(chunk.start)?,
-                        end: i64::try_from(chunk.end)?,
-                        first_section: i64::try_from(chunk.first_section)?,
-                        last_section: i64::try_from(chunk.last_section)?,
-                    });
-                }
-            }
+        let mut chunks = Vec::with_capacity(filed.len());
+        for crate::FiledChunk { node, chunk, .. } in &filed {
+            let of_document = *node == row.document_uuid;
+            let node = match at.get(node.as_str()) {
+                _ if of_document => None,
+                Some(at) => Some(*at),
+                None => bail!(
+                    "document {} has chunks of a piece {node} the index does not hold",
+                    row.document_uuid
+                ),
+            };
+            chunks.push(HeldChunk {
+                node,
+                start: u32::try_from(chunk.start)?,
+                end: u32::try_from(chunk.end)?,
+                first_section: u32::try_from(chunk.first_section)?,
+                last_section: u32::try_from(chunk.last_section)?,
+            });
         }
-        doc.slots.shrink_to_fit();
+        Ok(Building {
+            found: vec![Found::Not; chunks.len()],
+            doc: HeldDoc {
+                key: row.key(),
+                document_uuid: row.document_uuid,
+                source_id: row.source_id,
+                pieces,
+                chunks,
+                slots: Vec::new(),
+                missing: Vec::new(),
+            },
+        })
+    }
+
+    /// The document with only the chunks whose vector is in a slot.
+    fn finish(self) -> HeldDoc {
+        let Building { mut doc, found } = self;
+        doc.slots = found
+            .iter()
+            .filter_map(|f| match f {
+                Found::In(slot) => Some(*slot),
+                Found::Not | Found::Zero => None,
+            })
+            .collect();
+        let mut found = found.into_iter();
+        doc.chunks
+            .retain(|_| matches!(found.next(), Some(Found::In(_))));
         doc.chunks.shrink_to_fit();
-        Ok(doc)
+        doc
     }
 }
 
@@ -1030,7 +1123,7 @@ async fn scan_slots(
 async fn slots_by_key(
     conn: &mut SqliteConnection,
     model: &str,
-    hashes: &[&str],
+    hashes: &[[u8; 32]],
     take: &mut impl FnMut(&str, Option<i64>) -> Result<()>,
 ) -> Result<()> {
     for batch in hashes.chunks(BATCH) {
@@ -1041,7 +1134,9 @@ async fn slots_by_key(
         )
         .query_as()
         .bind(model)
-        .bind(serde_json::to_string(batch)?)
+        .bind(serde_json::to_string(
+            &batch.iter().map(hash_hex).collect::<Vec<_>>(),
+        )?)
         .fetch_all(&mut *conn)
         .await
         .context("read the cached slots")?;
