@@ -569,7 +569,8 @@ doltlite repo, at the pinned tag.
   and 770 MB in its first three.
   `locks::a_transaction_past_64_mb_does_not_wait_out_the_busy_timeout_for_a_reader`
   checks it, with a reader in a second process stopped while it holds the
-  lock, and fails once a doltlite waits (0.51.20 does not).
+  lock, and fails once a doltlite waits (0.51.20 does not;
+  dolthub/doltlite#6638).
 - **Doltlite does not refuse a second writer**; it only takes turns.
   Refusing one is our job, done by the per-file lock in `doltlite_raw`
   (`etl/README.md` § "One writer per file, by construction").

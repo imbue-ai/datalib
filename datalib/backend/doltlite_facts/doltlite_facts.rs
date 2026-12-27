@@ -453,7 +453,7 @@ mod locks {
     /// them to the store under EXCLUSIVE, and tries for that lock about 100
     /// times, 1 ms apart, without asking the busy handler. So a reader that
     /// holds SHARED for longer fails the transaction, whatever the busy
-    /// timeout. This pins a doltlite bug: a bump that fixes it fails here, and
+    /// timeout. This pins dolthub/doltlite#6638: a bump that fixes it fails here, and
     /// then docs/dev/doltlite.md § "Locks and writers" is what to correct.
     #[tokio::test]
     async fn a_transaction_past_64_mb_does_not_wait_out_the_busy_timeout_for_a_reader() {
