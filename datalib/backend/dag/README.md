@@ -158,8 +158,7 @@ starts** in a tick, visited in topological order, iff:
    lists what it covers), a file it said it read beside its inputs has
    moved since then
    ([`step_protocol.md`](../../../docs/dev/step_protocol.md#files-you-read-that-no-step-writes)),
-   or its `--prepare` run at the loop's start
-   reported `needs_rerun` and it has not succeeded since), or it
+   or its `--prepare` reported `needs_rerun` and it has not succeeded since), or it
    declares no inputs and has not run since the request opened, since
    a source's real input is outside the graph. A fan-in whose `inputs`
    are patterns that match no step yet (`*/embed` where no source is
@@ -398,6 +397,15 @@ one of four things:
    refused --prepare` (`scheduler::REFUSED_PREPARE`), and a later
    start whose `--prepare` does not refuse turns it back on. A step a
    person turned off keeps its switch.
+
+**A step added or changed while the loop runs is not part of a pass.**
+Its `--prepare` runs just before its next run, inside that invocation
+(`scheduler::Before::Prepare`), so it holds up no other step and opens no
+upgrade. The same goes for a step whose `--prepare` in the pass failed.
+The loop remembers the fingerprint each `--prepare` succeeded for
+(`round::Prepared`) and asks again when the step no longer has it. A
+`--prepare` that fails or refuses there fails the run without starting
+it; it does not turn the step off.
 
 Beside its outcome, a step's `--prepare` may name files its runs read,
 which the loop puts in place before each run (`needed_files.rs`;

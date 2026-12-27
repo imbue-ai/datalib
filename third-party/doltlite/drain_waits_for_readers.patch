@@ -1,0 +1,23 @@
+--- a/doltlite.c
++++ b/doltlite.c
+@@ -513472,6 +513472,8 @@
+   cs->staging.nPending = 0;
+   csPendHTReset(cs);
+ }
++
++static int csCommitAcquirePublishLock(ChunkStore*, int (*)(void*), void*);
+ 
+ int csDrainPendingToWal(ChunkStore *cs){
+   int rc;
+@@ -513534,7 +513536,10 @@
+     origWalOffset = cs->wal.iWalOffset;
+ 
+     if( !cs->isBuffer ){
+-      rc = csOsLockExclusive(cs->file.pFile, 100);
++      /* Datalib's patch (third-party/doltlite/README.md): wait for readers
++      ** through the busy handler, as COMMIT does (dolthub/doltlite#6638). */
++      rc = csCommitAcquirePublishLock(cs, cs->xDefaultBusy,
++                                      cs->pDefaultBusyArg);
+       if( rc!=SQLITE_OK ) return rc;
+       drainLocked = 1;
+       pDrainFile = cs->file.pFile;
