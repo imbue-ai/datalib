@@ -257,10 +257,20 @@ the listing not writing a page held at the stamp it is listed at; a run
 that does write the row writes a different payload each time.
 
 The signed URL is the only way to fetch an attachment's bytes, and it
-lives only in the body's response. The attachment loop takes it from
-the body the body loop read this run, or reads the body again; a slot
-the body no longer links is gone, and so is a file Notion answers 404
-or 410 for.
+lives only in the body's response. The attachment loop takes it from a
+read of the body in the last 45 minutes of this run, or reads the body
+again: in a large workspace the bodies take hours, so most URLs the body
+loop saw have expired by the time a file is fetched. A 403 for a URL from
+an earlier read is taken as an expired one, so the body is read again and
+the file asked for once more. Reading again follows the body's holes as
+the body loop does, since a file can sit in a subtree the response left
+out. A slot the whole body no longer links is gone, and so is a file
+Notion answers 404 or 410 for.
+
+A file gets 300 seconds to arrive and three tries, then fails on its own
+and stays owed. The tries count toward the retry guard's limits, so after
+one the next file reads its page's body first: Notion answering resets
+them, and several slow files in a row do not end the run.
 
 ## Truncation: two cases, one attribute tells them apart
 
@@ -320,7 +330,7 @@ anything: it was not held, so it is owed, and the next run fetches it.
 | a follow-up for a hole | `page_markdown:<id>`; the body is owed, not stored short | the body fetching whole; a hole the tree places as a database is linked, not followed |
 | more holes than `MAX_HOLE_FOLLOWUPS` | `page_markdown:<id>`, a warning; the body is stored and held | the page changing so it needs fewer |
 | a hole that stays open: a block the API will not show, a link that is not http or https, or a subtree answering 404 (gone, or not visible to this credential) | `page_markdown:<id>`, a warning; the body is stored and held | the page changing so nothing is lost |
-| an attachment's bytes | `notion_attachments:<page>#<slot>` | the bytes landing, or the body no longer linking it |
+| an attachment's bytes: refused under a fresh link too, not arrived in three tries, or its link in a part of the body that did not come | `notion_attachments:<page>#<slot>`; the files after it are still fetched | the bytes landing, or the body no longer linking it |
 | an attachment larger than one plain request takes (1 GiB) | `notion_attachments:<page>#<slot>`, a warning (`over_size_limit`); it stays owed, and curl stops at once when the response gives its size | the file shrinking, or the body no longer linking it |
 | a commented block | `comment_anchors:<id>` | the block fetching |
 | a database or block a page sits under | `tree:<id>` | the parent fetching |

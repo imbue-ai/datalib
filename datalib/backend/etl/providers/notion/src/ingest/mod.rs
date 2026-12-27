@@ -41,7 +41,8 @@ pub use db::{db_path_for, RawDb};
 pub use official::{NotionOfficialClient, NotionOfficialError};
 
 use fetchers::{
-    Ancestors, Anchors, Attachments, Bodies, Comments, CommentsForbidden, Objects, Users,
+    Ancestors, Anchors, Attachments, Bodies, Comments, CommentsForbidden, Objects, SignedLinks,
+    Users,
 };
 use listing::Listing;
 use schema_raw::{
@@ -231,11 +232,11 @@ pub(crate) struct Ctx<'a> {
     pub db: &'a RawDb,
     pub opts: &'a FetchOptions,
     pub found: &'a RunProblems,
-    /// Per page, the live signed URL of each attachment slot its body
-    /// named this run. A signed URL lives only in a body's response and
-    /// about an hour, so the attachment loop takes it from here or
-    /// reads the body again.
-    pub signed: Mutex<HashMap<String, HashMap<String, String>>>,
+    /// Per page, the signed URLs its body carried when last read this
+    /// run. One lives only in a body's response, and about an hour, so
+    /// the attachment loop takes it from here while it is fresh and
+    /// reads the body again once it is not.
+    pub signed: Mutex<HashMap<String, SignedLinks>>,
     /// Pages the roots walk asked for that Notion has not got (404) or
     /// will not show (403).
     pub unreadable: Mutex<HashMap<String, NotionOfficialError>>,
@@ -321,22 +322,25 @@ impl Ctx<'_> {
     async fn bodies(&self, s: &mut FetchSummary) -> Result<()> {
         let listed = self.db.pages_listed().await?;
         let owed = owed::owed(self.db.pool(), PAGE_MARKDOWN, listed).await?;
-        let f = Bodies {
-            ctx: self,
-            databases: self.db.database_titles().await?,
-        };
+        let f = self.body_reader().await?;
         let drained = self.drain(PAGE_MARKDOWN, owed, &f, 50, 32 << 20).await?;
         s.bodies += drained.got;
         s.failed_bodies += drained.failed;
         Ok(())
     }
 
+    async fn body_reader(&self) -> Result<Bodies<'_>> {
+        Ok(Bodies {
+            ctx: self,
+            databases: self.db.database_titles().await?,
+        })
+    }
+
     async fn attachments(&self, s: &mut FetchSummary) -> Result<()> {
         let listed = self.db.attachments_listed().await?;
         let owed = owed::owed(self.db.pool(), ATTACHMENTS, listed).await?;
-        let drained = self
-            .drain(ATTACHMENTS, owed, &Attachments(self), 8, 32 << 20)
-            .await?;
+        let f = Attachments(self.body_reader().await?);
+        let drained = self.drain(ATTACHMENTS, owed, &f, 8, 32 << 20).await?;
         s.failed_blobs += drained.failed;
         Ok(())
     }
