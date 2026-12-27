@@ -281,6 +281,7 @@ fn routes(state: AppState) -> Router {
             post(pipeline_storage_refresh),
         )
         .route("/api/pipeline/disk", get(pipeline_disk))
+        .route("/api/pipeline/model_starts", get(pipeline_model_starts))
         .route("/api/pipeline/history", get(history::tree_history))
         .route("/api/requests", get(requests_list).post(request_open))
         .route("/api/requests/{id}", get(request_progress::get))
@@ -1738,6 +1739,23 @@ async fn pipeline_disk(State(s): State<AppState>) -> Json<disk_free::DiskFree> {
         .await
         .unwrap_or_default();
     Json(s.usage.free.snapshot(floor).await)
+}
+
+#[derive(Debug, Serialize)]
+struct ModelStarts {
+    /// How long the search model took to start the last time, when its
+    /// last few starts were all slow; null when they were not.
+    always_slow_ms: Option<u64>,
+}
+
+async fn pipeline_model_starts(State(s): State<AppState>) -> Result<Json<ModelStarts>, Refusal> {
+    use anyhow::Context as _;
+    let slow = datalib_runtime::model_starts::always_slow(&s.root)
+        .context("read the search model's last starts")
+        .map_err(internal)?;
+    Ok(Json(ModelStarts {
+        always_slow_ms: slow.map(|t| t.as_millis() as u64),
+    }))
 }
 
 // --- Intent: requests, switches, resets (`dag/README.md` §"What wakes the loop") --

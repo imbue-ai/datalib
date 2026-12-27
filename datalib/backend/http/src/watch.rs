@@ -123,6 +123,11 @@ pub enum Table {
     #[serde(rename = "disk")]
     #[strum(serialize = "disk")]
     Disk,
+    /// `GET /api/pipeline/model_starts`: the search model started on a mac's
+    /// GPU, in a step or an applet.
+    #[serde(rename = "model_starts")]
+    #[strum(serialize = "model_starts")]
+    ModelStarts,
     /// What a person curated: a store under `datalib_curated/` (the
     /// contacts app's, the Annotations app's) published a new commit. A
     /// draft's autosave is no commit, so it sends none.
@@ -210,6 +215,8 @@ enum Moved {
     Frontend,
     GridIndex,
     TimeSeriesIndex,
+    /// `system/model-start-ms`.
+    ModelStarts,
     /// A store under `datalib_curated/`, or that tree appearing.
     Curated,
     /// The watch's own marker: it delivers.
@@ -229,6 +236,9 @@ fn classify(root: &Path, path: &Path) -> Option<Moved> {
     let system = root.join("system");
     if path.parent() == Some(system.as_path()) && name.starts_with(READY_MARKER) {
         return Some(Moved::Ready);
+    }
+    if path == system.join(datalib_runtime::model_starts::FILE) {
+        return Some(Moved::ModelStarts);
     }
     let frontend = system.join("frontend");
     // A component lives under the directory; the directory itself
@@ -582,6 +592,9 @@ async fn expand(
                     tracing::debug!("watch: the time-series index's head is unreadable now: {e:#}")
                 }
             },
+            Moved::ModelStarts => {
+                out.insert(table(Table::ModelStarts));
+            }
             Moved::Curated => {
                 if curated_moved(curated_heads(root).await, &mut seen.curated_heads) {
                     out.insert(table(Table::Curated));
@@ -1268,6 +1281,15 @@ mod tests {
             .flat_map(|p| tables_of(p).iter().copied())
             .collect();
         assert_eq!(tables, HashSet::from([Table::Processes]));
+    }
+
+    #[test]
+    fn a_model_start_is_its_own_change() {
+        let root = Path::new("/data");
+        assert_eq!(
+            classify(root, &root.join("system/model-start-ms")),
+            Some(Moved::ModelStarts)
+        );
     }
 
     /// The reason the directory watch filters by name at all: `system/`

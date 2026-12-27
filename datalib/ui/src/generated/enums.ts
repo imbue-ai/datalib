@@ -64,6 +64,7 @@ export type LiveTable =
   | "log"
   | "storage"
   | "disk"
+  | "model_starts"
   | "curated";
 
 /** `PassState in datalib/backend/supervisor_store/src/pass.rs`. */

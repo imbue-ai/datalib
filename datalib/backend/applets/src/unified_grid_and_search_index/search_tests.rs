@@ -658,6 +658,7 @@ async fn a_search_keeps_its_words_when_meaning_cannot_answer_and_says_so() {
     let mut s = index_over(root.path()).await;
     let elsewhere = tempfile::tempdir().unwrap();
     s.local_embedder = std::sync::Arc::new(super::local_embedder::LocalEmbedder::new(
+        s.root.clone(),
         std::sync::Arc::new(super::models::ModelGate::new(
             elsewhere.path(),
             Ok(elsewhere.path().join("models")),

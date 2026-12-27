@@ -21,6 +21,7 @@ mod feedback_loop;
 mod lib_endpoint;
 mod manage_rows;
 mod map_tiles;
+mod model_starts;
 mod pipeline_disk;
 mod pipeline_history;
 mod pipeline_storage;

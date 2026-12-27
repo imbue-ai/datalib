@@ -527,8 +527,9 @@ pub(crate) async fn embed(
         let tokenizer = datalib_embedder::Tokenizer::open(&for_cutting.path()?)?;
         Ok(Box::new(move |text: &str| tokenizer.ends(text)))
     };
+    let library = root.to_path_buf();
     let open = move || {
-        let embedder = Embedder::open(&model.path()?, Device::Best, 0)?;
+        let embedder = open_timed(&library, &model.path()?)?;
         let batching = embedder.batching();
         tracing::info!(
             device = %embedder.device(),
@@ -540,6 +541,18 @@ pub(crate) async fn embed(
         Ok(embedder)
     };
     embed_with(root, group, cutter, open, on_modal, progress, stop).await
+}
+
+/// The model on this machine's best device, and how long it took kept, so
+/// that the app can say when it is always slow.
+pub(crate) fn open_timed(root: &Path, model: &Path) -> Result<Embedder> {
+    let started = Instant::now();
+    let embedder = Embedder::open(model, Device::Best, 0)?;
+    let took = started.elapsed();
+    if let Err(e) = datalib_runtime::model_starts::record(root, &embedder.device(), took) {
+        tracing::warn!("keep how long the search model took to start: {e}");
+    }
+    Ok(embedder)
 }
 
 /// [`embed`] with the tokenizer `cutter` opens and the model `open`
