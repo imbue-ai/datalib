@@ -663,7 +663,9 @@ and the only ones that should know the grid's DOM or options:
   What a drag carries is `cards/nodeDrag.ts`.
 - `grid/copyRows.ts` — ⌘C (Ctrl+C) on a grid copies its selected rows
   as TSV, a header line first, in the columns shown; a text selection
-  inside one selected row copies as the browser would. Each grid says
+  inside one selected row copies as the browser would. The log's menu has
+  a "Copy row to clipboard" that copies whole rows the same way,
+  whatever text is selected. Each grid says
   what a cell copies as (`copyText` in `cards/typedColumns.ts` by type).
 - `grid/selection.ts` — what the search grid's selection keeps across
   a re-sort, another search or a refresh: the records selected that the

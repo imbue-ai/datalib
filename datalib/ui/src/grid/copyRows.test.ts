@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Column } from "@slickgrid-universal/common";
-import { copiesRows, rowsAsTsv, tsvField } from "./copyRows";
+import type { Column, SlickGrid } from "@slickgrid-universal/common";
+import { copiesRows, recordsUnderMenu, rowsAsTsv, tsvField } from "./copyRows";
 
 type Line = { at: string; msg: string };
 
@@ -49,6 +49,29 @@ describe("rows as TSV", () => {
     for (const v of ["-3", "-3.25", "-.5", "42", "3.14", "a=b", "x-1", "", "'quoted'"]) {
       expect(tsvField(v), v).toBe(v);
     }
+  });
+});
+
+describe("what a right-click is about", () => {
+  const records = ["a", null, "c", "d"];
+  const under = (selected: number[], row: number) =>
+    recordsUnderMenu(
+      { getSelectedRows: () => selected } as unknown as SlickGrid,
+      (r) => records[r],
+      row,
+    );
+
+  it("is every selected record, in grid order, on one of them", () => {
+    expect(under([3, 1, 0], 0)).toEqual(["a", "d"]);
+  });
+
+  it("is the one record on a row not selected", () => {
+    expect(under([0, 3], 2)).toEqual(["c"]);
+    expect(under([], 2)).toEqual(["c"]);
+  });
+
+  it("is nothing on a group row", () => {
+    expect(under([0], 1)).toEqual([]);
   });
 });
 
