@@ -183,7 +183,9 @@ a calendar or a contact group finds the pages in it, by its words and
 by its meaning. `datalib-step index-text <data root> --source <id>` prints it
 for every document of a source; `--document <id>` for one, `--at
 <commit>` as it was at a commit of the source's render store, and
-`--chunks` as the pieces the meaning embeds.
+`--chunks` as the pieces the meaning embeds. A program should ask for
+`--json`, one object per document, since a document can hold lines that
+look like the headers.
 
 ## Keys
 

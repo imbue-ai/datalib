@@ -2,9 +2,11 @@
 //! by the call the keyword and embed passes make
 //! (`IndexedMarkdownStore::index_docs`), so what it prints is what is
 //! indexed: each document's context (its title and the places above it),
-//! then its sections; with `--chunks`, what the model embeds. Read-only;
-//! for a person, an agent, and the goldens that watch the index text for
-//! drift.
+//! then its sections; with `--chunks`, what the model embeds; with
+//! `--json`, one JSON object per document, for a program to read: a
+//! document can quote this command's own output, headers and all.
+//! Read-only; for a person, an agent, `scripts/filter_eval.py`, and the
+//! goldens that watch the index text for drift.
 
 use std::io::Write;
 use std::path::Path;
@@ -14,6 +16,7 @@ use datalib_etl_render::indexed_markdown::{blocking, IndexedMarkdownStore};
 use datalib_obs::status_line;
 use datalib_search_index::chunk::TokenEnds;
 use datalib_search_index::Names;
+use serde_json::json;
 
 /// Documents drawn together, as the keyword pass batches them.
 const BATCH: usize = 200;
@@ -23,6 +26,7 @@ pub struct Ask<'a> {
     pub document: Option<&'a str>,
     pub at: Option<&'a str>,
     pub chunks: bool,
+    pub json: bool,
 }
 
 pub fn run_cli(root: &Path, ask: &Ask<'_>) -> i32 {
@@ -100,6 +104,22 @@ fn write_source(
     };
     for batch in uuids.chunks(BATCH) {
         for doc in store.index_docs(source, batch)? {
+            if ask.json {
+                let sections: Vec<_> = doc
+                    .sections
+                    .iter()
+                    .map(|s| json!({"uuid": s.uuid, "text": s.text}))
+                    .collect();
+                let line = json!({
+                    "source_id": source,
+                    "document_uuid": doc.document_uuid,
+                    "title": doc.title,
+                    "context": doc.context,
+                    "sections": sections,
+                });
+                writeln!(out, "{line}")?;
+                continue;
+            }
             writeln!(out, "=== {source} {} {}", doc.document_uuid, doc.title)?;
             if let Some(ends) = ends.filter(|_| ask.chunks) {
                 for (n, p) in doc.prompted(ends)?.iter().enumerate() {

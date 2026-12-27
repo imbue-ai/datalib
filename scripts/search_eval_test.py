@@ -3,24 +3,40 @@ report a wrong order as a pass, a left-out source that hid a target would
 report a miss the search never made, and a statement filed under the wrong
 query, or its work added up wrong, would send someone to read the wrong plan."""
 
+import argparse
+import contextlib
 import datetime
+import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
-from typing import ClassVar
+import unittest.mock
+import urllib.parse
+from pathlib import Path
+from typing import Any, ClassVar
 
+import search_eval
 from search_eval import (
+    MemoryWatch,
     NotInLibrary,
     Pages,
     add_work,
+    applet_memory,
     attribute,
     landing,
     left_out,
     load,
+    memory_lines,
+    memory_of,
     missing,
     out_of_order,
     place,
+    quoting,
+    quoting_table,
     region_table,
+    set_aside,
     sql_work_of,
     sql_work_table,
     statement_from_log_line,
@@ -69,6 +85,10 @@ class OutOfOrder(unittest.TestCase):
         self.assertIsNone(out_of_order(names, "author_ref:asc"))
         self.assertIsNotNone(
             out_of_order(rows("author", "Me", "jlpicard"), "author_ref:asc")
+        )
+        self.assertIsNone(out_of_order(rows("name", "Bridge", "crew"), "name_ref:asc"))
+        self.assertIsNotNone(
+            out_of_order(rows("name", "crew", "Bridge"), "name_ref:asc")
         )
 
     def test_stamps_compare_as_instants_whatever_their_offsets(self):
@@ -221,6 +241,246 @@ class Missing(unittest.TestCase):
 
         with self.assertRaises(OSError):
             Pages(refuse).of("chat")
+
+
+class SetAside(unittest.TestCase):
+    """A session that ran the eval holds its queries word for word, and
+    outranks what they were written to find."""
+
+    QUERIES: ClassVar[list[str]] = [
+        *(f"warp core log {i}" for i in range(20)),
+        "from:riker beard trimming tips",
+        "holodeck",
+    ]
+
+    def get(self, path):
+        """A search for a phrase, over what each document says."""
+        said = {
+            "session": " ".join(self.QUERIES).replace(":", " "),
+            "manual": " ".join(self.QUERIES[:19]),
+            "chat": "holodeck",
+        }
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(path).query))["q"]
+        self.assertTrue(q.startswith('"') and q.endswith('" semantic:off'), q)
+        phrase = q.split('"')[1]
+        # A document can be found by more than one of its messages.
+        rows = [
+            {"uuid": f"{d}-{i}", "document_uuid": d, "source_id": "codex"}
+            for d, text in said.items()
+            for i in range(2)
+            if f" {phrase} " in f" {text} "
+        ]
+        return {"rows": rows, "total": len(rows)}
+
+    def test_only_a_document_with_many_of_the_queries_quotes_the_set(self):
+        found = quoting(self.get, self.QUERIES)
+        self.assertEqual(
+            found["documents"],
+            [{"document_uuid": "session", "source_id": "codex", "queries": 21}],
+        )
+        self.assertEqual(found["unanswered"], [])
+
+    def test_a_search_that_failed_is_told_and_the_rest_go_on(self):
+        def get(path):
+            if "beard" in path:
+                raise OSError("timed out")
+            return self.get(path)
+
+        found = quoting(get, self.QUERIES)
+        self.assertEqual(found["unanswered"], ["from riker beard trimming tips"])
+        self.assertEqual(found["documents"][0]["queries"], 20)
+
+    def aside(self, *documents, target="chat", also=()):
+        rows = [{"uuid": d, "document_uuid": d, "snippet": ""} for d in documents]
+        described = {
+            "id": "T",
+            "uuid": target,
+            "document_uuid": target,
+            "source_id": "slack",
+            "also": [{"uuid": d, "document_uuid": d, "source_id": "x"} for d in also],
+        }
+        pages = Pages(lambda _path: {"pieces": []})
+        return set_aside(described, {"rows": rows}, {"session", "other"}, pages)
+
+    def test_the_target_moves_up_past_the_documents_that_quote(self):
+        self.assertEqual(
+            self.aside("manual", "session", "other", "chat"),
+            {"rank": 2, "page_rank": 2, "quoted_at": 2},
+        )
+        self.assertEqual(
+            self.aside("chat", "manual"),
+            {"rank": 1, "page_rank": 1, "quoted_at": None},
+        )
+        self.assertIsNone(self.aside("session")["rank"])
+
+    def test_the_targets_own_document_and_its_copies_are_never_set_aside(self):
+        self.assertEqual(self.aside("other", "session", target="session")["rank"], 1)
+        copied = self.aside("other", "session", also=("session",))
+        self.assertEqual(copied["rank"], 1)
+
+    def test_the_report_gives_both_scores(self):
+        def answer(rank, aside, quoted_at):
+            moved = {"rank": aside, "page_rank": aside, "quoted_at": quoted_at}
+            return {"modes": {"on": {"rank": rank, "ms": 1, "aside": moved}}}
+
+        record = {
+            "depth": 20,
+            "results": [answer(2, 1, 1), answer(1, 1, None)],
+            "quoting": quoting(self.get, self.QUERIES),
+        }
+        lines = quoting_table(record, ["on", "off"])
+        self.assertIn("the 1 documents set aside", lines[1])
+        self.assertIn("1 in codex", lines[1])
+        self.assertEqual(lines[-1], "| on | 2 | 100% | 100% | 100% | 1.00 | 1 |")
+        self.assertEqual(quoting_table({"results": []}, ["on"]), [])
+
+
+class FirstPages(unittest.TestCase):
+    """The search answers a sort it does not know in its default order, so
+    its time and its order say nothing about the one asked for."""
+
+    def run_over(self, answers, orderings):
+        class Server:
+            def get(self, path):
+                asked = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(path).query))
+                return answers(asked["sort"], int(asked["offset"]))
+
+            def close(self):
+                pass
+
+            def sql_work(self, _start, _end):
+                return []
+
+            def watch_memory(self):
+                return MemoryWatch(lambda: {"rss": 5_000_000}, 60)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            evals, out = Path(tmp) / "evals.json", Path(tmp) / "out.json"
+            evals.write_text(json.dumps({"orderings": orderings}))
+            args = argparse.Namespace(
+                root=tmp,
+                evals=evals,
+                out=out,
+                http=None,
+                budget_ms=60_000,
+                applet="",
+            )
+            printed, code = io.StringIO(), 0
+            with (
+                unittest.mock.patch.object(search_eval, "connect", lambda *_: Server()),
+                contextlib.redirect_stdout(printed),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                try:
+                    search_eval.first_pages(args)
+                except SystemExit as e:
+                    code = e.code
+            record: dict[str, Any] = json.loads(out.read_text())
+        return code, record["first_pages"], printed.getvalue()
+
+    @staticmethod
+    def page(offset, **more):
+        rows = [{"uuid": f"n{offset + i}", "size_bytes": 9 - i} for i in range(2)]
+        return {"rows": rows, "total": 4, **more}
+
+    def test_a_sort_the_search_does_not_know_is_a_failure_with_no_time(self):
+        why = 'unknown sort "mass:desc"; showing the default order'
+
+        def answers(sort, offset):
+            return self.page(offset, errors=[why] if sort == "mass:desc" else [])
+
+        good = {"q": "kind:Photo", "sort": "size_bytes:desc"}
+        code, _, _ = self.run_over(answers, [good])
+        self.assertEqual(code, 0)
+        code, found, printed = self.run_over(
+            answers, [{"q": "kind:Photo", "sort": "mass:desc"}, good]
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(found[0]["unasked"], [why])
+        self.assertNotIn("first_ms", found[0])
+        self.assertIn(f"| - | - | - | - | **not tested**: {why} |", printed)
+        self.assertIn("**1 of them were not tested: mend the eval set**", printed)
+        self.assertIn("first_ms", found[1])
+        self.assertIn("the applet's memory (resident): 5 MB at most", printed)
+
+    def test_a_next_page_with_an_error_is_a_failure(self):
+        def answers(_sort, offset):
+            if offset:
+                return {**self.page(offset), "errors": ["the index moved"]}
+            return self.page(0, next_offset=2)
+
+        ordering = {"q": "kind:Photo", "sort": "kind:asc"}
+        code, found, _ = self.run_over(answers, [ordering])
+        self.assertEqual((code, found[0]["problems"]), (1, ["the index moved"]))
+
+
+class Memory(unittest.TestCase):
+    def test_a_process_that_takes_memory_is_seen_to(self):
+        """Read from the system for a process of our own, so a wrong offset
+        into macOS's answer shows."""
+        script = "import sys; sys.stdin.readline(); b = b'x' * 200_000_000; print('held', flush=True); sys.stdin.readline()"
+        with subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as p:
+            assert p.stdin is not None and p.stdout is not None
+            before = memory_of(p.pid)
+            p.stdin.write("\n")
+            p.stdin.flush()
+            self.assertEqual(p.stdout.readline(), "held\n")
+            after = memory_of(p.pid)
+            p.stdin.write("\n")
+        self.assertIn("rss", before)
+        for measure, held in before.items():
+            if measure == "rss" and "footprint" in before:
+                continue  # A Mac short of RAM compresses pages out of this one.
+            grew = after[measure] - held
+            self.assertTrue(190_000_000 < grew < 260_000_000, f"{measure}: {grew}")
+
+    def test_the_most_held_is_kept_for_the_run_and_for_each_query(self):
+        watch = MemoryWatch(dict, 60)
+        watch.stop()
+        watch.samples = [
+            (1, {"rss": 10, "footprint": 10}),
+            (2, {"rss": 90, "footprint": 40}),
+            (3, {"rss": 20, "footprint": 70}),
+            (9, {"rss": 30, "footprint": 30}),
+        ]
+        self.assertEqual(watch.peak(), {"rss": 90, "footprint": 70})
+        self.assertEqual(watch.peak(3, 9), {"rss": 30, "footprint": 70})
+        self.assertEqual(watch.peak(4, 5), {})
+        told = watch.summary(warm_at=2.5)
+        self.assertEqual(told["started"]["footprint"], 10)
+        self.assertEqual(told["warm"]["footprint"], 40)
+        self.assertEqual(told["ended"]["footprint"], 30)
+
+    def test_the_report_names_the_query_that_took_most(self):
+        held = {"rss": 1_000_000, "footprint": 3_000_000}
+        less = {"rss": 1_000_000, "footprint": 2_000_000}
+        record = {
+            "memory": {"started": less, "warm": less, "ended": less, "peak": held},
+            "results": [
+                {"id": "A", "q": "tea", "memory": less},
+                {"id": "B", "q": "earl grey", "memory": held},
+                {"id": "C", "q": "hot", "memory": {}},
+            ],
+        }
+        lines = memory_lines(record)
+        self.assertIn("(footprint): 3 MB at most, 2 MB started", lines[1])
+        self.assertEqual(lines[2], "most during B: earl grey")
+        self.assertEqual(memory_lines({"results": []}), [])
+
+    def test_the_servers_own_reading_is_the_search_applets(self):
+        metrics = (
+            "# TYPE datalib_applet_rss_bytes gauge\n"
+            'datalib_applet_rss_bytes{applet="contacts"} 7\n'
+            'datalib_applet_rss_bytes{applet="unified_grid_and_search_index"} 700\n'
+            'datalib_applet_rss_peak_bytes{applet="unified_grid_and_search_index"} 900\n'
+        )
+        self.assertEqual(applet_memory(metrics), {"rss": 700})
+        self.assertEqual(applet_memory(""), {})
 
 
 class Load(unittest.TestCase):
