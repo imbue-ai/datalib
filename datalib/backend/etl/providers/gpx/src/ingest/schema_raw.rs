@@ -15,6 +15,7 @@ pub struct GpxFiles;
 impl InPlace for GpxFiles {
     const TABLES: in_place::Tables = datalib_etl_files::in_place_tables!("gpx");
     const CONTENT_TYPE: &'static str = "application/gpx+xml";
+    const BYTES_AT_ONCE: u64 = 64 * 1024 * 1024;
     type Content = GpxFileRow;
 }
 

@@ -8,6 +8,7 @@ pub mod identity;
 pub mod schema_raw;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 
@@ -59,10 +60,10 @@ async fn scan(
     found: RunProblems,
     identify: Identify,
 ) -> Result<FetchSummary> {
-    let mut needs_ocr = 0;
+    let needs_ocr = AtomicUsize::new(0);
     let scan = in_place::scan::<Pdfs>(db, folder, &found, is_pdf, |path, bytes| {
         let row = identify(path, bytes)?;
-        needs_ocr += usize::from(row.needs_ocr);
+        needs_ocr.fetch_add(usize::from(row.needs_ocr), Ordering::Relaxed);
         Ok(row)
     })
     .await?;
@@ -70,7 +71,10 @@ async fn scan(
         db::DOCUMENTS_WITHOUT_TEXT,
         db.documents_without_text().await?,
     );
-    Ok(FetchSummary { scan, needs_ocr })
+    Ok(FetchSummary {
+        scan,
+        needs_ocr: needs_ocr.into_inner(),
+    })
 }
 
 fn is_pdf(p: &Path) -> bool {

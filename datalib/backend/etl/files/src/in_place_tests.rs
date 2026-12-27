@@ -1,13 +1,15 @@
 //! A folder of made-up logs indexed in place, scanned as it changes.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Result};
 use datalib_etl::blob_cas::{blake3_hex, forget};
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::bookkeeping_ddl_for;
 use datalib_etl::entity_store::CasEntityStore;
-use datalib_etl::progress::Progress;
+use datalib_etl::progress::{Progress, ProgressSink};
 use datalib_etl::run_problems;
 use datalib_etl::stop::StopFlag;
 use datalib_source_common::WhenDeletedUpstream::{self, DeleteLocalCopy, KeepLocalCopy};
@@ -23,6 +25,7 @@ struct Logs;
 impl InPlace for Logs {
     const TABLES: Tables = crate::in_place_tables!("log");
     const CONTENT_TYPE: &'static str = "text/plain";
+    const BYTES_AT_ONCE: u64 = 1 << 20;
     type Content = LogRow;
 }
 
@@ -110,6 +113,10 @@ impl Ship {
     }
 
     async fn scan(&self, when_deleted: WhenDeletedUpstream) -> Summary {
+        self.scan_saying(when_deleted, Progress::noop()).await
+    }
+
+    async fn scan_saying(&self, when_deleted: WhenDeletedUpstream, progress: Progress) -> Summary {
         let folder = Folder {
             source_id: "bridge".into(),
             root: self.logs.clone(),
@@ -117,7 +124,7 @@ impl Ship {
             max_bytes: Some(64),
             when_deleted,
             cache: self.cache.clone(),
-            progress: Progress::noop(),
+            progress,
         };
         let now = "2364-04-13T08:45:00-07:00".parse().unwrap();
         let summary =
@@ -158,6 +165,42 @@ impl Ship {
             .await
             .unwrap()
     }
+}
+
+#[derive(Default)]
+struct Bar {
+    length: AtomicU64,
+    done: AtomicU64,
+    said: Mutex<Vec<String>>,
+}
+
+impl ProgressSink for Bar {
+    fn set_length(&self, total: Option<u64>) {
+        self.length.store(total.unwrap_or(0), Ordering::Relaxed);
+    }
+    fn inc(&self, delta: u64) {
+        self.done.fetch_add(delta, Ordering::Relaxed);
+    }
+    fn set_message(&self, msg: &str) {
+        self.said.lock().unwrap().push(msg.to_string());
+    }
+}
+
+/// Whether each file is new, already held, or cannot be parsed.
+#[tokio::test]
+async fn a_scan_says_what_it_reads_and_counts_every_file() {
+    let ship = Ship::new(&[("a.log", "warp one"), ("b.log", "garbled")]).await;
+    ship.scan(DeleteLocalCopy).await;
+    ship.write("c.log", "warp two");
+
+    let bar = Arc::new(Bar::default());
+    ship.scan_saying(DeleteLocalCopy, Progress::new(bar.clone()))
+        .await;
+    assert_eq!(bar.length.load(Ordering::Relaxed), 3);
+    assert_eq!(bar.done.load(Ordering::Relaxed), 3);
+    let folder = ship.logs.file_name().unwrap().to_str().unwrap();
+    let said = bar.said.lock().unwrap();
+    assert_eq!(said.last(), Some(&format!("reading {folder}")));
 }
 
 #[tokio::test]

@@ -245,8 +245,11 @@ and a function from bytes to one row (`InPlace::Content`), and gets these:
 | `<p>_deleted_files` | each file that is gone and kept |
 | `<p>_copies` | which files' bytes are in the blob store |
 
-- **A content is read once**, however many paths have it, and never again
-  while a path does. A file that would not read is tried again every scan.
+- **A content is read once**, and never again while a path has it. A file
+  that would not read is tried again every scan.
+- **Files are read on every core**, about `InPlace::BYTES_AT_ONCE` of them
+  together, and two copies met together are both read. A source whose parser
+  can take far more memory than the file is long says 0, for one at a time.
 - **A path is named by the bytes that were read**, not by the hash the
   scan's cache gave, which only decides whether to look.
 - **Copies are made only for a source that keeps deleted files**, and go

@@ -21,7 +21,7 @@ use sqlx::sqlite::SqliteArguments;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 use crate::deleted_files;
-use crate::file_changes_scan::{self, ScanOptions};
+use crate::file_changes_scan::{self, ListedFile, ReadFile, ScanOptions};
 use crate::fingerprint_cache::FingerprintCache;
 use crate::fswalk;
 
@@ -68,6 +68,10 @@ pub trait InPlace: Send + Sync + 'static {
     const TABLES: Tables;
     /// What a kept copy is served as.
     const CONTENT_TYPE: &'static str;
+    /// About how many bytes of files are read together, on every core. Zero
+    /// reads one file at a time, for a parser whose memory a file's size
+    /// does not bound.
+    const BYTES_AT_ONCE: u64;
     /// What the source keeps of one file, by the hash of its bytes
     /// (`ID_COLUMN` is `blake3`), however many paths name it.
     type Content: BulkUpsertable + Send;
@@ -329,7 +333,7 @@ pub async fn scan<S: InPlace>(
     folder: &Folder,
     found: &RunProblems,
     accept: impl Fn(&Path) -> bool + Sync,
-    mut read: impl FnMut(&Path, &[u8]) -> Result<S::Content>,
+    read: impl Fn(&Path, &[u8]) -> Result<S::Content> + Sync,
 ) -> Result<Summary> {
     let mut summary = Summary::default();
     let now = found.now().clone();
@@ -357,6 +361,8 @@ pub async fn scan<S: InPlace>(
     summary.files = scan.files.len();
     summary.too_large = scan.over_max_bytes.len();
     folder.progress.set_length(Some(scan.files.len() as u64));
+    let name = file_changes_scan::file_name(&folder.root);
+    folder.progress.set_message(&format!("reading {name}"));
 
     let mut contents = prev.contents;
     let mut copies = prev.copies;
@@ -364,35 +370,51 @@ pub async fn scan<S: InPlace>(
     // Paths whose row says something the file no longer is.
     let mut unread: Vec<String> = Vec::new();
 
-    for f in &scan.files {
-        folder.progress.inc(1);
-        let known = f.known.map(|hash| fswalk::to_hex(&hash));
-        match known.is_some() {
-            true => summary.reused += 1,
-            false => summary.hashed += 1,
-        }
-        // A hash from the cache only decides whether to look. What is kept
-        // of a file is named by the hash of the bytes it was read from.
-        let whole = |hash: &str, copies: &HashSet<String>| {
-            contents.contains(hash) && (cas.is_none() || copies.contains(hash))
-        };
-        if let Some(hash) = known.filter(|hash| whole(hash, &copies)) {
-            batch.paths.push(PathRow::new(&f.rel, &hash));
-            continue;
-        }
-        let file = match scan.read(f).await {
-            Ok(file) => file,
-            Err(e) => {
-                summary.errors += 1;
-                found.record_failed(S::TABLES.paths, &f.rel, format!("{e:#}"));
-                // Still there, so its row stays as the last scan wrote it.
-                continue;
+    let files: Vec<&ListedFile> = scan.files.iter().collect();
+    // The cache knowing a file does not say that this store does.
+    let size = |f: &ListedFile| f.size as u64;
+    for files in file_changes_scan::batches_of_bytes(&files, S::BYTES_AT_ONCE, size) {
+        let mut to_read = Vec::new();
+        for f in files {
+            let known = f.known.map(|hash| fswalk::to_hex(&hash));
+            match known.is_some() {
+                true => summary.reused += 1,
+                false => summary.hashed += 1,
             }
+            // A hash from the cache only decides whether to look. What is
+            // kept of a file is named by the hash of the bytes it was read
+            // from.
+            let whole =
+                |hash: &String| contents.contains(hash) && (cas.is_none() || copies.contains(hash));
+            match known.filter(whole) {
+                Some(hash) => {
+                    folder.progress.inc(1);
+                    batch.paths.push(PathRow::new(&f.rel, &hash));
+                }
+                None => to_read.push(*f),
+            }
+        }
+        let read_one = |f: &ListedFile, file: ReadFile| {
+            let hash = fswalk::to_hex(&file.file.blake3);
+            let new = !contents.contains(&hash);
+            let content = new.then(|| catching_panics(|| read(&f.path, &file.bytes)));
+            folder.progress.inc(1);
+            (hash, content, cas.is_some().then_some(file.bytes))
         };
-        let hash = fswalk::to_hex(&file.file.blake3);
-        if !contents.contains(&hash) {
-            match catching_panics(|| read(&f.path, &file.bytes)) {
-                Ok(row) => {
+        let each = scan.read_each(&to_read, read_one).await?;
+        for (f, came) in to_read.into_iter().zip(each) {
+            let (hash, content, bytes) = match came {
+                Ok(read) => read,
+                Err(e) => {
+                    summary.errors += 1;
+                    found.record_failed(S::TABLES.paths, &f.rel, format!("{e:#}"));
+                    // Still there, so its row stays as the last scan wrote it.
+                    continue;
+                }
+            };
+            match content {
+                // Two files read together can be the same.
+                Some(Ok(row)) if !contents.contains(&hash) => {
                     anyhow::ensure!(
                         row.id() == hash,
                         "{} is kept under another hash than its own",
@@ -402,18 +424,19 @@ pub async fn scan<S: InPlace>(
                     contents.insert(hash.clone());
                     summary.new_contents += 1;
                 }
-                Err(e) => {
+                Some(Err(e)) => {
                     summary.errors += 1;
                     found.record_failed(S::TABLES.paths, &f.rel, format!("{e:#}"));
                     unread.push(f.rel.clone());
                     continue;
                 }
+                _ => {}
             }
-        }
-        batch.paths.push(PathRow::new(&f.rel, &hash));
-        if cas.is_some() && copies.insert(hash.clone()) {
-            batch.copy_bytes += file.bytes.len();
-            batch.copies.push((CopyRow::new(&hash), file.bytes));
+            batch.paths.push(PathRow::new(&f.rel, &hash));
+            if let Some(bytes) = bytes.filter(|_| copies.insert(hash.clone())) {
+                batch.copy_bytes += bytes.len();
+                batch.copies.push((CopyRow::new(&hash), bytes));
+            }
         }
         if batch.is_full() {
             let full = std::mem::replace(&mut batch, Batch::new());

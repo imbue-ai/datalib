@@ -15,6 +15,8 @@ pub struct Pdfs;
 impl InPlace for Pdfs {
     const TABLES: in_place::Tables = datalib_etl_files::in_place_tables!("pdf");
     const CONTENT_TYPE: &'static str = "application/pdf";
+    /// One stream of a PDF may decode to a gigabyte (`expansion::LIMITS`).
+    const BYTES_AT_ONCE: u64 = 0;
     type Content = PdfDocumentRow;
 }
 
