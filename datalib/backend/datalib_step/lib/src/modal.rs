@@ -456,10 +456,13 @@ impl Driver {
     /// The driver, ready to spawn, its pipes open: stdin for prompts,
     /// stdout for vectors, stderr for what it is doing. It is handed only
     /// the environment a child needs and Modal's own sign-in variables.
-    pub(crate) fn command(&self) -> Result<tokio::process::Command> {
+    /// `spool` holds what the Sandboxes brought back until the step has
+    /// taken it.
+    pub(crate) fn command(&self, spool: &Path) -> Result<tokio::process::Command> {
         let mut cmd = std::process::Command::new(&self.node);
         cmd.args(["--disable-sigusr1", "--input-type=module", "--eval", DRIVER])
             .env(SDK_ENTRY_ENV, &self.sdk_entry)
+            .env(SPOOL_ENV, spool)
             .env(
                 OPTIONS_ENV,
                 serde_json::to_string(&self.options).context("driver options")?,
@@ -482,6 +485,7 @@ impl Driver {
 /// How the step tells the driver where the SDK is and what to do.
 const SDK_ENTRY_ENV: &str = "DATALIB_MODAL_SDK_ENTRY";
 const OPTIONS_ENV: &str = "DATALIB_MODAL_OPTIONS";
+const SPOOL_ENV: &str = "DATALIB_MODAL_SPOOL";
 /// Modal's own variable, which wins over the profile's
 /// `image_builder_version` and the workspace's default.
 const BUILDER_VERSION_ENV: &str = "MODAL_IMAGE_BUILDER_VERSION";
@@ -751,7 +755,7 @@ mod tests {
             options: Options::for_this_build(What::Chunks),
             env: Vec::new(),
         };
-        let cmd = driver.command().unwrap();
+        let cmd = driver.command(Path::new("spool")).unwrap();
         let set: Vec<_> = cmd
             .as_std()
             .get_envs()

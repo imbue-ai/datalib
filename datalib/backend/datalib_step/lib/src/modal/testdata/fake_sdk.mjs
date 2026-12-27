@@ -8,7 +8,8 @@
 //   FAKE_MODAL_LOG        a file that gets one JSON line per Sandbox made:
 //                         its image, gpu, cpu, memory, whether its
 //                         network is blocked, command, the lines it was
-//                         sent, the byte length of each prompt in them
+//                         sent, the byte length of each prompt in them,
+//                         each file copied out of it and to where,
 //                         and how many Sandboxes were still to be sent
 //                         theirs, this one included
 //   FAKE_MODAL_SIGNED_OUT `apps.fromName` throws as the SDK does with no
@@ -173,7 +174,14 @@ class Sandbox {
         const text = readFileSync(local(path), "utf8");
         return this.short ? halved(text) : text;
       },
+      copyToLocal: async (path, to) => {
+        answerFile();
+        const text = readFileSync(local(path), "utf8");
+        writeFileSync(to, this.short ? halved(text) : text);
+        this.copied.push([path, to]);
+      },
     };
+    this.copied = [];
     this.execs = [];
     this.handles = 0;
     this.unsent = ++unsent;
@@ -242,6 +250,7 @@ class Sandbox {
       filesystem: {
         writeBytes: async (bytes, path) => (reachesFile(), this.filesystem.writeBytes(bytes, path)),
         readText: async (path) => (reachesFile(), this.filesystem.readText(path)),
+        copyToLocal: async (path, to) => (reachesFile(), this.filesystem.copyToLocal(path, to)),
       },
       wait: async () => (usable(), this.wait()),
       poll: async () => (usable(), this.poll()),
@@ -313,6 +322,7 @@ export class ModalClient {
               blockNetwork: params.blockNetwork,
               command: params.command,
               execs: sb.execs,
+              copied: sb.copied,
               lines: sb.lines,
               promptBytes: sb.promptBytes,
               unsent: sb.unsent,

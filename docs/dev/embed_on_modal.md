@@ -184,8 +184,14 @@ the SDK where it does is in its comments.
   stdout**, which on a GPU Sandbox lose most of a large answer without
   an error. The Sandbox idles (`sleep`); the driver writes the slice to
   `/tmp/datalib-embed/in.jsonl`, runs `/opt/datalib/datalib-step
-  embed-prompts` on it with `exec`, and reads the output file once it
-  has exited.
+  embed-prompts` on it with `exec`, and copies the output file to a
+  temporary folder of the step's once it has exited.
+- **The answers wait on disk, not in memory.** A slice's vectors are
+  about 25 MB of text, and a hundred Sandboxes can finish together. The
+  driver hands the step one file at a time, a line at a time, and deletes
+  each once it is through; the step deletes the folder when the driver
+  has ended, however it ended. At the worst that is 2.5 GB of disk for a
+  short while.
 - **What comes back is checked line by line** against what was sent: a
   line that answers a prompt of the slice is kept, each prompt once.
   The prompts still missing go to a second Sandbox; what is missing after

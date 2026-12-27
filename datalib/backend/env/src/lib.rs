@@ -50,7 +50,8 @@ names! { LATCHKEY:
     LATCHKEY_KEYRING_SERVICE_NAME,
 }
 
-/// macOS's allocator setting the runner turns to `0` for every step:
+/// macOS's allocator setting the runner turns to `0` for every step and
+/// the server for every applet, and what they start inherits:
 /// otherwise it keeps freed large blocks for reuse, and a step that churns
 /// big buffers holds gigabytes it no longer uses.
 pub const MALLOC_LARGE_CACHE: &str = "MallocLargeCache";
@@ -162,6 +163,7 @@ const EVERY_CHILD: &[&str] = &[
     "RUST_LOG",
     "RUST_BACKTRACE",
     "RUST_LIB_BACKTRACE",
+    MALLOC_LARGE_CACHE,
     // Bazel's, so a child of a test finds its runfiles and keeps out of
     // the host's caches.
     "RUNFILES_DIR",

@@ -13,7 +13,8 @@
 // its own; for what is still missing of a slice after a second Sandbox, one
 // `{"failed":[…],"error":…}`; as each Sandbox ends,
 // `{"sandbox_ms":…,"ok":<bool>}`, its life from when Modal placed it to its
-// end, what Modal bills; or, when nothing could start, one
+// end, what Modal bills, and whether it brought back a line for each it was
+// sent; or, when nothing could start, one
 // `{"fatal":…,"sign_in":<bool>}` and exit 1, with `"refused":true` when the
 // image's `datalib-step` does not take the command. On stderr, what it is
 // doing, never what it was sent. SIGTERM ends every Sandbox it asked for,
@@ -25,7 +26,8 @@
 // written to stdout arrived as 702 of its 4,096 lines and still ended
 // cleanly, where the same bytes read as a file arrived whole. So the
 // Sandbox idles, the slice is written to it, the command runs with its
-// stdin and stdout on files, and the answer is read once it has exited.
+// stdin and stdout on files, and the answer is copied to a file here once
+// it has exited, and handed to the step from there (`relay`).
 // Whatever comes back is checked line by line against what was sent, and
 // what is missing is sent again once.
 //
@@ -38,14 +40,19 @@
 // DATALIB_MODAL_SDK_ENTRY names Modal's SDK (npm `modal`, from the runtime
 // tree) or a test's stand-in; DATALIB_MODAL_OPTIONS holds `image`, `gpu`,
 // `command`, `app`, `sandboxes`, `uploads`, `timeoutMs`, `pauseMs`,
-// `reachMs` and `offlineMs`.
+// `reachMs` and `offlineMs`; DATALIB_MODAL_SPOOL is a folder of the step's,
+// which it deletes, for answers on their way to it.
 
 import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const options = JSON.parse(process.env.DATALIB_MODAL_OPTIONS);
 const sdkEntry = process.env.DATALIB_MODAL_SDK_ENTRY;
+const spool = process.env.DATALIB_MODAL_SPOOL;
 
 function say(line) {
   process.stderr.write(`[modal] ${line}\n`);
@@ -130,21 +137,47 @@ const WORK = "/tmp/datalib-embed";
 const IN = `${WORK}/in.jsonl`;
 const ERR = `${WORK}/err.log`;
 
-/// The rows of `out` that answer one of `lines`, each hash once.
-function answers(out, lines) {
-  const wanted = new Set(lines.map((l) => l.hash));
-  const rows = [];
-  for (const text of out.split("\n")) {
-    if (text.length === 0) continue;
-    let row;
-    try {
-      row = JSON.parse(text);
-    } catch {
-      continue;
-    }
-    if (Array.isArray(row?.vector) && wanted.delete(row.hash)) rows.push(row);
+/// A megabyte at a time: at Node's 64 KB, a busy machine kept the step
+/// waiting on the disk.
+function reading(file) {
+  return createReadStream(file, { highWaterMark: 1 << 20 });
+}
+
+/// The lines in `file`.
+async function countLines(file) {
+  let n = 0;
+  for await (const chunk of reading(file)) {
+    for (let at = -1; (at = chunk.indexOf(NEWLINE, at + 1)) !== -1; ) n += 1;
   }
-  return rows;
+  return n;
+}
+
+/// Hands the step the rows of `file` that answer a hash in `missing`,
+/// taking each out of it, then deletes the file. One file at a time and a
+/// row at a time: the answers of a hundred Sandboxes can come back at once,
+/// and are gigabytes once parsed.
+let relaying = Promise.resolve();
+async function relay(file, missing) {
+  const before = relaying;
+  let done;
+  relaying = new Promise((resolve) => (done = resolve));
+  await before;
+  try {
+    for await (const text of linesOf(reading(file))) {
+      let row;
+      try {
+        row = JSON.parse(text);
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(row?.vector) || !missing.delete(row.hash)) continue;
+      const { hash, vector, cut } = row;
+      await emit({ hash, vector, cut, model: row.model ?? null });
+    }
+  } finally {
+    done();
+    await rm(file, { force: true });
+  }
 }
 
 const LONGEST_PAUSE_MS = 30_000;
@@ -315,8 +348,8 @@ async function takeUpload() {
   };
 }
 
-/// What one Sandbox brought back of `lines`, which may be short of them
-/// all; a throw when its command did not finish.
+/// The file of what one Sandbox brought back of `lines`, which may be short
+/// of them all; a throw when its command did not finish.
 async function runSandbox(n, lines) {
   const uploaded = await takeUpload();
   const box = await place(n).catch((e) => {
@@ -325,7 +358,7 @@ async function runSandbox(n, lines) {
   });
   const { sandboxId } = box.sb;
   live.add(box);
-  let ok = false;
+  let file;
   try {
     // Until it answers. An `exec` says which code it failed with, which a
     // file call does not.
@@ -357,15 +390,18 @@ async function runSandbox(n, lines) {
       error.refused = code === 2;
       throw error;
     }
-    const rows = answers(await reach(n, box, (sb) => sb.filesystem.readText(out)), lines);
-    ok = rows.length === lines.length;
+    const copy = join(spool, sandboxId);
+    await reach(n, box, (sb) => sb.filesystem.copyToLocal(out, copy));
+    file = copy;
     const secs = ((Date.now() - box.placed) / 1000).toFixed(1);
-    return { rows, sandboxId, secs };
+    return { file, sandboxId, secs };
   } finally {
     uploaded();
     await end(box);
     live.delete(box);
-    await emit({ sandbox_ms: Math.min(Date.now(), box.limit) - box.placed, ok });
+    const sandbox_ms = Math.min(Date.now(), box.limit) - box.placed;
+    const ok = file !== undefined && (await countLines(file)) === lines.length;
+    await emit({ sandbox_ms, ok });
   }
 }
 
@@ -373,32 +409,29 @@ async function runSandbox(n, lines) {
 /// sent once more, and what is missing after that out as failed. `planned`
 /// is what the step said of it, logged beside how long it took.
 async function handle(n, lines, planned) {
-  let pending = lines;
+  const missing = new Set(lines.map((l) => l.hash));
   let error;
   for (const attempt of [1, 2]) {
+    const pending = lines.filter((l) => missing.has(l.hash));
     try {
-      const { rows, sandboxId, secs } = await runSandbox(n, pending);
-      for (const row of rows) {
-        const { hash, vector, cut } = row;
-        await emit({ hash, vector, cut, model: row.model ?? null });
-      }
-      const came = new Set(rows.map((r) => r.hash));
-      const sent = pending.length;
-      pending = pending.filter((l) => !came.has(l.hash));
+      const { file, sandboxId, secs } = await runSandbox(n, pending);
+      const sent = missing.size;
+      await relay(file, missing);
+      const came = sent - missing.size;
       const expected =
         attempt === 1 && planned
           ? `, expected ${(planned.expected_ms / 1000).toFixed(1)} s for ${planned.bytes} bytes`
           : "";
-      say(`slice ${n}: ${rows.length} of ${sent} on ${options.gpu} in ${secs} s${expected} (${sandboxId})`);
-      if (pending.length === 0) return;
-      error = `${sandboxId} answered ${rows.length} of ${sent}`;
+      say(`slice ${n}: ${came} of ${sent} on ${options.gpu} in ${secs} s${expected} (${sandboxId})`);
+      if (missing.size === 0) return;
+      error = `${sandboxId} answered ${came} of ${sent}`;
     } catch (e) {
       if (e.refused) await refuse(messageOf(e));
       error = messageOf(e);
       say(`slice ${n}, attempt ${attempt}: ${error}`);
     }
   }
-  await emit({ failed: pending.map((l) => l.hash), error });
+  await emit({ failed: [...missing], error });
 }
 
 const inflight = new Set();

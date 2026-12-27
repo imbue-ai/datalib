@@ -307,7 +307,8 @@ raises the peak to your process's own lifetime peak footprint once you
 exit, which catches a step shorter than one sample. On macOS the runner
 starts you with `MallocLargeCache=0`, so freed large blocks are not
 counted as yours, which can otherwise make the peak several times what
-you hold; a step's `env` can set it back to `1`.
+you hold; a step's `env` can set it back to `1`. What you start through
+our own helpers inherits it, and an applet is started with it too.
 
 A step that counts one thing and knows its total may use the shorter
 form, which the runner turns into the `done_total` and `queued` metrics:
