@@ -1,12 +1,14 @@
 //! What the search index does to file a change follows the change, not
 //! the document: a message appended to a conversation of 1,000 messages
 //! writes what one appended to a conversation of 10 does, in the keyword
-//! index and in the inference cache. Counted by `datalib_sql_work`, each
-//! statement by its name.
+//! index and in the inference cache. And a search for a rare word beside a
+//! common one costs what the rare one does. Counted by `datalib_sql_work`,
+//! each statement by its name.
 
 use datalib_search_index::chunk::four_bytes_a_token;
 use datalib_search_index::{
-    ChangedNodes, ChunkedDoc, Index, IndexDoc, IndexKey, IndexSection, InferenceCache,
+    ChangedNodes, ChunkedDoc, Index, IndexDoc, IndexKey, IndexSection, InferenceCache, MessageHit,
+    Reader,
 };
 use datalib_sql_work::ByTag;
 
@@ -280,4 +282,94 @@ async fn a_sweep_after_an_edit_costs_the_same_in_a_full_cache() {
         sweeping_after_an_edit_beside(1_000).await,
         sweeping_after_an_edit_beside(20).await
     );
+}
+
+/// A page about the warp core, whose heading and rows say it between them.
+fn page(uuid: &str, texts: &[&str]) -> IndexDoc {
+    IndexDoc {
+        document_uuid: uuid.into(),
+        title: uuid.into(),
+        sections: texts
+            .iter()
+            .enumerate()
+            .map(|(i, text)| IndexSection {
+                order_key: format!("{i:06}"),
+                parts: Vec::new(),
+                uuid: (i > 0).then(|| format!("{uuid}-{i}")),
+                text: format!("{text}\n"),
+                lead: None,
+            })
+            .collect(),
+        ..chat(0)
+    }
+}
+
+/// What the pages holding `words` are, and the nodes looked up by the
+/// statements that found them, beside `others` pages holding only the
+/// common ones.
+async fn searching_beside(others: usize, words: &[&str]) -> (Vec<MessageHit>, u64) {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let (index, cache) = (
+        dir.path().join("index.sqlite"),
+        dir.path().join("cache.sqlite"),
+    );
+    let mut docs = vec![
+        page("log", &["the ship", "a dilithium crystal", "the the crew"]),
+        page("list", &["dilithium", "a crew"]),
+    ];
+    docs.extend((0..others).map(|i| page(&format!("other{i}"), &["the ship", "a crew"])));
+    let writer = Index::open(&index).await.unwrap();
+    writer.put(&docs).await.unwrap();
+    writer.close().await;
+    InferenceCache::open(&cache).await.unwrap().close().await;
+    let reader = Reader::open(&index, &cache).await.unwrap().unwrap();
+    let terms: Vec<String> = words.iter().map(|w| format!("\"{w}\"")).collect();
+    let (hits, counted) = datalib_sql_work::counted(reader.page_words(&terms, None, None)).await;
+    reader.close().await;
+    let looked_up = counted
+        .expect("this test counts")
+        .statements
+        .values()
+        .flat_map(|w| w.loops.iter())
+        .filter(|(plan, _)| !plan.contains("search_fts") && !plan.contains("VIRTUAL TABLE"))
+        .map(|(_, rows)| rows)
+        .sum();
+    (hits.unwrap(), looked_up)
+}
+
+/// "the" is in most of a library. A search typing it first looked up every
+/// row that holds it, once for each such word, though the rare word beside
+/// it left two pages to look in.
+#[tokio::test]
+async fn a_common_word_is_looked_for_only_where_the_rare_one_is() {
+    let typed = ["the", "a", "dilithium", "crew"];
+    let (_, few) = searching_beside(10, &typed).await;
+    let (hits, many) = searching_beside(1_000, &typed).await;
+    assert_eq!(hits.len(), 1, "one page holds every word: {hits:?}");
+    assert_eq!(hits[0].document_uuid, "log");
+    assert!(few > 0, "nothing was counted");
+    assert_eq!(
+        many, few,
+        "rows looked up beside 1,000 pages, and beside 10"
+    );
+}
+
+/// The order words are looked for in is not the order they are scored in.
+#[tokio::test]
+async fn the_order_words_are_typed_in_changes_no_hit() {
+    let (typed, _) = searching_beside(50, &["a", "crew", "dilithium"]).await;
+    assert_eq!(typed.len(), 2);
+    for words in [["dilithium", "crew", "a"], ["crew", "a", "dilithium"]] {
+        let (hits, _) = searching_beside(50, &words).await;
+        let places = |hits: &[MessageHit]| -> Vec<(String, Option<String>)> {
+            hits.iter()
+                .map(|h| (h.document_uuid.clone(), h.uuid.clone()))
+                .collect()
+        };
+        assert_eq!(places(&hits), places(&typed), "{words:?}");
+        for (a, b) in hits.iter().zip(&typed) {
+            assert!((a.score - b.score).abs() < 1e-9, "{a:?} {b:?}");
+        }
+    }
 }
