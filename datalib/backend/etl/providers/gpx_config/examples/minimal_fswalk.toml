@@ -1,0 +1,22 @@
+# Every GPX file under a folder on this machine: each recording, its
+# waypoints, and where and when it went. No account and no credentials:
+# `fswalk.path` is the folder to scan.
+[[groups]]
+id = "gpx"
+name = "GPS tracks"
+type = "gpx"
+
+[[steps]]
+id = "gpx/ingest"
+command = "datalib-step run ingest gpx"
+network = "any"
+
+[steps.params.fswalk]
+path = "~/Documents/tracks"
+
+[[steps]]
+id = "gpx/render_markdown"
+command = "datalib-step run render_markdown gpx"
+network = "none"
+inputs = ["gpx/ingest"]
+reads = "pinned"

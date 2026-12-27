@@ -107,6 +107,7 @@ fn all_of(s: &IndexedMarkdownStore) -> Vec<String> {
             "node_filings",
             "row_images",
             "source_photos",
+            "track_cells",
             "contact_records",
         ] {
             let columns: Vec<String> = test_sql!("SELECT name FROM pragma_table_info(?)")

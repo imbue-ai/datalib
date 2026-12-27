@@ -6,6 +6,7 @@ exports_files([
     "chips.md",
     "config_model.md",
     "contacts.md",
+    "deleted_upstream.md",
     "doltlite.md",
     "edges.md",
     "datalib_nodes.md",

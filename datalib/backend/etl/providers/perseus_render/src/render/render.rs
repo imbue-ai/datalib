@@ -142,6 +142,7 @@ fn render_book(
         contact: None,
         filings: Vec::new(),
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems,
     })
@@ -232,6 +233,7 @@ fn render_chapter(
         contact: None,
         filings: Vec::new(),
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems,
     })

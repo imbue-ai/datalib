@@ -598,6 +598,29 @@
       "CREATE TABLE youtube_watch_history_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)"
     ]
   },
+  "gpx": {
+    "schema_hash": "d0226f36219772aa108d8d66e4246bb0c22b6096836b5ad67266fcf56edd2d61",
+    "schema_version": 0,
+    "shared_schema_version": 7,
+    "sql": [
+      "CREATE TABLE gpx_copies( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE INDEX gpx_copies_by_name ON gpx_copies(name, blake3)",
+      "CREATE TABLE gpx_deleted_files( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL, deleted_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
+      "CREATE TABLE gpx_files( blake3 TEXT PRIMARY KEY, recording TEXT NOT NULL, size_bytes INTEGER NOT NULL, name TEXT NULL, creator TEXT NULL, started_at TEXT NULL, ended_at TEXT NULL, track_point_count INTEGER NOT NULL, route_point_count INTEGER NOT NULL, waypoint_count INTEGER NOT NULL)",
+      "CREATE TABLE gpx_files_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE TABLE gpx_paths( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL)",
+      "CREATE TABLE gpx_paths_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE TABLE gpx_scan_meta( id TEXT PRIMARY KEY, root TEXT NOT NULL)",
+      "CREATE TABLE gpx_scan_meta_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
+      "CREATE INDEX idx_gpx_deleted_files_blake3 ON gpx_deleted_files(blake3)",
+      "CREATE INDEX idx_gpx_files_recording ON gpx_files(recording)",
+      "CREATE INDEX idx_gpx_paths_blake3 ON gpx_paths(blake3)",
+      "CREATE TABLE problems( problem_uuid TEXT NOT NULL, source_id TEXT NOT NULL, severity TEXT NOT NULL, reason TEXT NOT NULL, scope_kind TEXT NOT NULL, scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT, path TEXT, rule TEXT, sample TEXT NOT NULL, first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL, tz_offset TEXT, upstream_entity_kind TEXT, upstream_id TEXT, upstream_account TEXT, PRIMARY KEY(problem_uuid))",
+      "CREATE INDEX problems_by_scope ON problems(scope_kind, scope_key)",
+      "CREATE TABLE sync_runs( run_id INTEGER PRIMARY KEY AUTOINCREMENT, started_at_utc TEXT NOT NULL, finished_at_utc TEXT NULL, tz_offset TEXT NULL, config TEXT NOT NULL, status TEXT NOT NULL, summary TEXT NULL)",
+      "CREATE TABLE sync_scope_state( scope TEXT PRIMARY KEY, token TEXT NULL, last_seen_at_utc TEXT NULL, tz_offset TEXT NULL, CHECK((token IS NULL) <>(last_seen_at_utc IS NULL)))"
+    ]
+  },
   "granola": {
     "schema_hash": "e4bbe21f881612536f83aa5c2943f821324ae210209b9607ef64812fb65801ba",
     "schema_version": 1,
@@ -680,13 +703,14 @@
     ]
   },
   "markdown": {
-    "schema_hash": "817c07c32004e0b27963127027c130971acd3c0fde04f20e501cc8e41836df76",
+    "schema_hash": "88ddb30b556dc7170a976cda9e1ede07116a00d0c8aea23985652a922ab8ff56",
     "schema_version": 3,
     "shared_schema_version": 7,
     "sql": [
       "CREATE TABLE ingested_files( scope TEXT NOT NULL, rel_path TEXT NOT NULL, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, last_finished_at_utc TEXT NOT NULL, tz_offset TEXT NULL, PRIMARY KEY(scope, rel_path))",
       "CREATE TABLE markdown_attachments( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
       "CREATE INDEX markdown_attachments_by_name ON markdown_attachments(name, blake3)",
+      "CREATE TABLE markdown_deleted_files( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL, deleted_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
       "CREATE TABLE markdown_files( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL, size_bytes INTEGER NOT NULL, modified_at TEXT NULL, text TEXT NOT NULL)",
       "CREATE TABLE markdown_files_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE markdown_scan_meta( id TEXT PRIMARY KEY, root TEXT NOT NULL)",
@@ -698,7 +722,7 @@
     ]
   },
   "media": {
-    "schema_hash": "8d9b6320fe52044c25fbaebba9fb7c6a97fa4327768067317f461354e02d4d5e",
+    "schema_hash": "614b3ce6665be9b752940f6d6ebf54eafe4d7dc57ad5b35a1de1bb0492f2a357",
     "schema_version": 2,
     "shared_schema_version": 7,
     "sql": [
@@ -711,6 +735,7 @@
       "CREATE INDEX idx_media_playlist_entries_resolved ON media_playlist_entries(resolved_path)",
       "CREATE INDEX idx_media_visual_captured ON media_visual(captured_at)",
       "CREATE TABLE media_audio( blake3 TEXT PRIMARY KEY, title TEXT NULL, artist TEXT NULL, album TEXT NULL, album_artist TEXT NULL, composer TEXT NULL, genre TEXT NULL, date TEXT NULL, track_no INTEGER NULL, track_total INTEGER NULL, disc_no INTEGER NULL, disc_total INTEGER NULL, bitrate_kbps INTEGER NULL, sample_rate_hz INTEGER NULL, channels INTEGER NULL, bit_depth INTEGER NULL)",
+      "CREATE TABLE media_deleted_files( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL, deleted_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
       "CREATE TABLE media_files( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL)",
       "CREATE TABLE media_files_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE media_items( blake3 TEXT PRIMARY KEY, size_bytes INTEGER NOT NULL, media_class TEXT NOT NULL, container TEXT NOT NULL, codec TEXT NULL, duration_ms INTEGER NULL, payload_blake3 TEXT NULL, payload_scheme TEXT NULL)",
@@ -767,11 +792,15 @@
     ]
   },
   "pdf": {
-    "schema_hash": "6ccc5ae8339e44d00f38bd6d473c8203baa2e9d3a4c88492b73348f8a2eec10f",
+    "schema_hash": "d56c7e07c4fbbac730e1055ca4c6a3c5837a29380d63d0e51a9f7230ea2bcce3",
     "schema_version": 3,
     "shared_schema_version": 7,
     "sql": [
+      "CREATE INDEX idx_pdf_deleted_files_blake3 ON pdf_deleted_files(blake3)",
       "CREATE INDEX idx_pdf_paths_blake3 ON pdf_paths(blake3)",
+      "CREATE TABLE pdf_copies( id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, CHECK(blake3 IS NULL OR length(blake3) = 64))",
+      "CREATE INDEX pdf_copies_by_name ON pdf_copies(name, blake3)",
+      "CREATE TABLE pdf_deleted_files( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL, deleted_at_utc TEXT NOT NULL, tz_offset TEXT NULL)",
       "CREATE TABLE pdf_documents( blake3 TEXT PRIMARY KEY, size_bytes INTEGER NOT NULL, page_count INTEGER NOT NULL, pdf_type TEXT NOT NULL, confidence REAL NOT NULL, needs_ocr INTEGER NOT NULL, ocr_page_count INTEGER NOT NULL, has_encoding_issues INTEGER NOT NULL, title TEXT NULL, author TEXT NULL, doc_created_at TEXT NULL, doc_modified_at TEXT NULL, content_blake3 TEXT NULL, pdf_id_permanent TEXT NULL, xmp_document_id TEXT NULL, xmp_instance_id TEXT NULL, xmp_original_document_id TEXT NULL)",
       "CREATE TABLE pdf_documents_bookkeeping( id TEXT PRIMARY KEY, fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, last_attempt_at_utc TEXT NULL, last_error TEXT NULL, volatile_payload BLOB NULL, tz_offset TEXT NULL, held_version TEXT NULL)",
       "CREATE TABLE pdf_paths( id TEXT PRIMARY KEY, blake3 TEXT NOT NULL)",

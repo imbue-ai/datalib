@@ -863,6 +863,7 @@ INDEX_VIEWS: dict[str, tuple[str, str]] = {
         "SELECT * FROM i.node_filings",
     ),
     "source_photos": ("document_uuid, photo_uuid", "SELECT * FROM i.source_photos"),
+    "track_cells": ("document_uuid, cell, bucket_ms", "SELECT * FROM i.track_cells"),
     "row_images": ("document_uuid, row_uuid, blake3", "SELECT * FROM i.row_images"),
     "problem_nodes": ("uuid", "SELECT * FROM i.problem_nodes"),
     "problems_filed_here": ("uuid", "SELECT * FROM i.problems_filed_here"),

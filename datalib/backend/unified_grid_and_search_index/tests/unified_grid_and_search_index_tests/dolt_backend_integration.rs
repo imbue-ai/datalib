@@ -609,6 +609,7 @@ async fn every_wire_field_survives_the_round_trip() {
         .upstream_account(Some("org-1701".to_string()))
         .document_uuid(Some("row-1".to_string()))
         .item_count(Some(7))
+        .deleted_upstream_at_utc(Some("2026-07-01T00:00:00+00:00".to_string()))
         .image(Some("datalib:photo/row-1".to_string()))
         .build()
         .unwrap();
@@ -1392,6 +1393,183 @@ async fn groups_of_a_date_range_read_no_row_of_the_table() {
             "{sql}: {plan:?}"
         );
     }
+}
+
+/// A track is found where it was, and at a place and a time only where it
+/// was there then: the ferry crosses the bay on the 13th and is in Sydney
+/// on the 14th.
+#[tokio::test]
+async fn a_place_and_a_time_find_the_tracks_that_were_there_then() {
+    use datalib_h3::{ancestor, locate, stored, Resolution};
+    let db_path = unique_db_path();
+    let root = Arc::new(db_path.parent().unwrap().to_path_buf());
+    let repo = DoltRepo::open(root.clone()).await.unwrap();
+    let writer = writer(&root).await;
+    let bay = (37.8199, -122.4783);
+    let sydney = (-33.86, 151.21);
+    let node = |uuid: &str, ended: Option<&str>, geo: Option<(f64, f64)>| {
+        DatalibNode::builder()
+            .uuid(uuid)
+            .provider(Provider::Gpx)
+            .kind(datalib_schema::kinds::Kind::new("Log"))
+            .source_label("GPX")
+            .is_document(true)
+            .created_at(ended.map(str::to_string))
+            .geo(geo)
+            .build()
+            .unwrap()
+    };
+    insert_rows(
+        &writer,
+        &[
+            node("ferry", Some("2364-04-14T09:30:00Z"), None),
+            node("coarse", Some("2364-04-13T08:30:00Z"), None),
+            node("route", None, None),
+            node("photo", Some("2364-04-13T08:15:00Z"), Some(bay)),
+            node("later", Some("2364-04-20T08:15:00Z"), Some(bay)),
+        ],
+    )
+    .await;
+    let ms = |at: &str| datalib_time::parse_strict(at).unwrap().to_unix_millis();
+    for (track, at, place, times) in [
+        (
+            "ferry",
+            9,
+            bay,
+            Some(("2364-04-13T08:00:00Z", "2364-04-13T08:30:00Z")),
+        ),
+        (
+            "ferry",
+            9,
+            sydney,
+            Some(("2364-04-14T09:00:00Z", "2364-04-14T09:30:00Z")),
+        ),
+        (
+            "coarse",
+            6,
+            bay,
+            Some(("2364-04-13T08:00:00Z", "2364-04-13T08:30:00Z")),
+        ),
+        ("route", 9, bay, None),
+    ] {
+        let at = Resolution::try_from(at).unwrap();
+        let cell = ancestor(locate(place.0, place.1).unwrap(), at).unwrap();
+        let (first, last) = times.map(|(a, b)| (ms(a), ms(b))).unzip();
+        test_sql!("INSERT INTO track_cells VALUES (?, ?, ?, ?, ?, 7)")
+            .query()
+            .bind(track)
+            .bind(stored(cell))
+            .bind(first.map_or(-1, |ms| ms - ms % 3_600_000))
+            .bind(first)
+            .bind(last)
+            .execute(&writer)
+            .await
+            .unwrap();
+    }
+    commit(&writer, "tracks").await;
+
+    let near_bay = "near:37.8199,-122.4783,1km";
+    let on = |day: u32| {
+        let next = day + 1;
+        format!("after:2364-04-{day}T00:00:00Z before:2364-04-{next}T00:00:00Z")
+    };
+    let mut asked = Vec::new();
+    for (q, wanted) in [
+        (
+            near_bay.to_string(),
+            vec!["coarse", "ferry", "later", "photo", "route"],
+        ),
+        // Then, not on the day it had left for Sydney.
+        (
+            format!("{near_bay} {}", on(13)),
+            vec!["coarse", "ferry", "photo"],
+        ),
+        (format!("{near_bay} {}", on(14)), vec![]),
+        ("near:-33.86,151.21,1km".into(), vec!["ferry"]),
+        (format!("{near_bay} near:-33.86,151.21,1km"), vec!["ferry"]),
+        ("near:0,0,1km".into(), vec![]),
+        // It ended on the 14th, and was going on the 13th.
+        (on(13), vec!["coarse", "ferry", "photo"]),
+        (on(14), vec!["ferry"]),
+        (on(15), vec![]),
+        // A cell finer than the index's is the one that index has it in.
+        (
+            format!(
+                "h3:{} {}",
+                ancestor(locate(bay.0, bay.1).unwrap(), Resolution::Twelve).unwrap(),
+                on(13)
+            ),
+            vec!["coarse", "ferry", "photo"],
+        ),
+        (
+            "-near:-33.86,151.21,1km".into(),
+            vec!["coarse", "later", "photo", "route"],
+        ),
+        (format!("-{near_bay} {}", on(13)), vec![]),
+        (format!("{near_bay} is:document source:nothing"), vec![]),
+        (
+            "is:document -id:nothing".into(),
+            vec!["coarse", "ferry", "later", "photo", "route"],
+        ),
+    ] {
+        let found = repo.search(&parse_query(&q), 10).await.unwrap();
+        let mut found: Vec<String> = found.into_iter().map(|r| r.uuid).collect();
+        found.sort();
+        assert_eq!(found, wanted, "{q}");
+        asked.push(q);
+    }
+
+    // The map counts in a cell the tracks that a search for that cell too
+    // finds, whichever of the resolutions they are held at.
+    let held = repo.track_resolutions().await.unwrap();
+    assert_eq!(held, [Resolution::Six, Resolution::Nine]);
+    let mut counted = 0;
+    for q in &asked {
+        for held in &held {
+            for drawn in [Resolution::Two, Resolution::Six, *held] {
+                let everywhere = [datalib_h3::all_stored_at(*held)];
+                let counts = repo
+                    .track_counts(&parse_query(q), drawn, &everywhere, None)
+                    .await
+                    .unwrap();
+                let of_held: &[&str] = match held {
+                    Resolution::Six => &["coarse"],
+                    _ => &["ferry", "route"],
+                };
+                for (cell, n) in counts {
+                    let cell = datalib_h3::from_stored(cell).unwrap();
+                    let there = parse_query(&format!("{q} h3:{cell}"));
+                    let there = repo.search(&there, 10).await.unwrap();
+                    let there = there.iter().filter(|r| of_held.contains(&r.uuid.as_str()));
+                    assert_eq!(n, there.count() as i64, "{q} in {cell}");
+                    counted += n;
+                }
+            }
+        }
+    }
+    assert!(counted > 0);
+    let bay_at = |r| stored(ancestor(locate(bay.0, bay.1).unwrap(), r).unwrap());
+    let sydney_at = |r| stored(ancestor(locate(sydney.0, sydney.1).unwrap(), r).unwrap());
+    let counts = async |q: &str, among: Option<&[String]>| {
+        let everywhere = [datalib_h3::all_stored_at(Resolution::Nine)];
+        let q = parse_query(q);
+        let mut counts = repo
+            .track_counts(&q, Resolution::Two, &everywhere, among)
+            .await
+            .unwrap();
+        counts.sort();
+        counts
+    };
+    let (in_bay, in_sydney) = (bay_at(Resolution::Two), sydney_at(Resolution::Two));
+    let mut both = vec![(in_bay, 2), (in_sydney, 1)];
+    both.sort();
+    assert_eq!(counts("", None).await, both);
+    // Where it was on the 13th, not everywhere it ever went.
+    assert_eq!(counts(&on(13), None).await, [(in_bay, 1)]);
+    let ferry = ["ferry".to_string()];
+    let mut ferrys = vec![(in_bay, 1), (in_sydney, 1)];
+    ferrys.sort();
+    assert_eq!(counts("", Some(&ferry)).await, ferrys);
 }
 
 /// `h3:<cell>` finds the rows located in a cell by H3's parent links, so

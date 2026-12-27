@@ -12,6 +12,7 @@ use crate::forge_reference;
 use crate::keys::{self, Keys, Reads};
 use crate::kind_columns::KindColumn;
 use crate::terms_keys::{self, TermsKey, TermsValue};
+use crate::tracks::Tracks;
 use crate::under_node::Under;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +149,9 @@ pub struct ParsedQuery<C: 'static = DatalibNodeColumn> {
     /// nothing is to be ranked: the filters are then listed in order.
     pub free_text: String,
     pub semantic: Semantic,
+    /// The recorded tracks that were where and when it asks, read when the
+    /// search runs.
+    pub tracks: Tracks,
     refusal: Option<String>,
 }
 
@@ -227,6 +231,7 @@ impl<C: Column> ParsedQuery<C> {
             terms,
             free_text: free_terms.join(" "),
             semantic: semantic.unwrap_or(unasked),
+            tracks: Tracks::default(),
             refusal,
         }
     }

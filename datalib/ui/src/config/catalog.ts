@@ -2873,6 +2873,61 @@ export const CATALOG: CatalogEntry[] = [
   },
 
   {
+    type: "gpx",
+    label: "GPS Tracks (Local)",
+    blurb: "Find where you were and when, from a folder of GPX recordings.",
+    keywords: ["gpx", "gps", "tracks", "routes", "waypoints", "hiking", "cycling", "location"],
+    kind: "local",
+    icon: "gpx",
+    defaultName: "gpx",
+    nameHint: "GPS tracks",
+    wizard: true,
+    sections: [
+      { heading: "GPX folder", fields: ["fswalk.path"] },
+      { heading: "Deleted files", fields: ["when_deleted_upstream"] },
+    ],
+    fields: [
+      {
+        kind: "path",
+        picks: "dir",
+        pickTitle: "Choose your folder of GPX files",
+        required: true,
+        target: "fswalk.path",
+        label: "GPX folder",
+        help:
+          "Every .gpx file in this folder and the folders inside it. The files stay where they " +
+          "are. Each recording and each waypoint can be searched, by name, place and time.",
+      },
+      {
+        kind: "string_list",
+        target: "ignore",
+        label: "Ignore patterns",
+        help:
+          "Gitignore-shaped patterns, comma-separated (drafts/**, **/raw/**), on top of any " +
+          ".gitignore in the tree.",
+      },
+      {
+        kind: "bytes",
+        target: "max_bytes",
+        label: "Skip files larger than",
+        help: "Empty is the 256 MiB default.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a file is deleted from the folder",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Remove it here too" },
+          { value: "keep_local_copy", label: "Keep it here, marked as deleted" },
+        ],
+        help:
+          "Keeping it means Datalib stores a copy of every GPX file in the folder, so the ones you " +
+          "delete can still be read here.",
+      },
+    ],
+  },
+  {
     type: "pdf",
     label: "PDFs (Local)",
     blurb: "Convert a directory tree of PDFs into searchable markdown.",
@@ -2882,7 +2937,10 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "pdfs",
     nameHint: "Papers and manuals",
     wizard: true,
-    sections: [{ heading: "PDF folder", fields: ["fswalk.path"] }],
+    sections: [
+      { heading: "PDF folder", fields: ["fswalk.path"] },
+      { heading: "Deleted files", fields: ["when_deleted_upstream"] },
+    ],
     fields: [
       {
         kind: "path",
@@ -2909,6 +2967,19 @@ export const CATALOG: CatalogEntry[] = [
         label: "Skip files larger than",
         help: "Empty is the 512 MiB default.",
       },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a file is deleted from the folder",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Remove it here too" },
+          { value: "keep_local_copy", label: "Keep it here, marked as deleted" },
+        ],
+        help:
+          "Keeping it means Datalib stores a copy of every PDF in the folder, so the ones you " +
+          "delete can still be read here.",
+      },
     ],
   },
   {
@@ -2921,7 +2992,10 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "notes",
     nameHint: "My Obsidian vault",
     wizard: true,
-    sections: [{ heading: "Notes folder", fields: ["fswalk.path"] }],
+    sections: [
+      { heading: "Notes folder", fields: ["fswalk.path"] },
+      { heading: "Deleted files", fields: ["when_deleted_upstream"] },
+    ],
     fields: [
       {
         kind: "path",
@@ -2947,6 +3021,17 @@ export const CATALOG: CatalogEntry[] = [
         target: "max_bytes",
         label: "Skip files larger than",
         help: "Empty is the 16 MiB default.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a file is deleted from the folder",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Remove it here too" },
+          { value: "keep_local_copy", label: "Keep it here, marked as deleted" },
+        ],
+        help: "Datalib holds the text of every note already, so one you delete can still be read here.",
       },
     ],
   },
@@ -3004,6 +3089,7 @@ export const CATALOG: CatalogEntry[] = [
     rendersDocuments: false,
     sections: [
       { heading: "Media folder", fields: ["fswalk.path"] },
+      { heading: "Deleted files", fields: ["when_deleted_upstream"] },
       { heading: "Scan", fields: ["playlists", "skip_dataless"], advanced: true },
     ],
     fields: [
@@ -3035,6 +3121,19 @@ export const CATALOG: CatalogEntry[] = [
         help:
           "Leaves Dropbox online-only and iCloud evicted files alone. Turn off only if the " +
           "filesystem reports no block counts.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a file is deleted from the folder",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Remove it here too" },
+          { value: "keep_local_copy", label: "Keep its record, marked as deleted" },
+        ],
+        help:
+          "What is kept is its tags, sizes and hashes. Datalib never copies the music, pictures " +
+          "or video, so the file itself is gone either way.",
       },
     ],
   },

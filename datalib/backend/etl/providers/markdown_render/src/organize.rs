@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use datalib_etl_doc_common::in_folders::{self, FOLDERS, IN_FOLDERS};
 use datalib_etl_files::file_checkpoint::INGESTED_FILES_TABLE;
 use datalib_etl_markdown::ingest::schema_raw::{
-    MARKDOWN_ATTACHMENTS, MARKDOWN_FILES, MARKDOWN_SCAN_META,
+    MARKDOWN_ATTACHMENTS, MARKDOWN_DELETED_FILES, MARKDOWN_FILES, MARKDOWN_SCAN_META,
 };
 use datalib_etl_markdown::ingest::CHECKPOINT_SCOPE;
 use datalib_etl_organize::{text, Function, Output, Reader, Source, Table, Units};
@@ -31,15 +31,18 @@ pub(crate) static IMAGES: Table = Table {
 };
 /// One row: the folder the config names.
 static ROOT: Table = Table::by_id(MARKDOWN_SCAN_META, &[text("root")]);
+/// The notes and images whose file is gone, by path.
+static DELETED: Table = Table::by_id(MARKDOWN_DELETED_FILES, &[text("deleted_at_utc")]);
 
 static FUNCTIONS: &[Function] = &[
     Function::new("file", Units::Rows(&NOTES))
         .and(Units::Rows(&IMAGES))
+        .and(Units::Rows(&DELETED))
         .writes(&FILES),
     Function::new("heading_ids", Units::Rows(&NOTES)).writes(&HEADING_IDS),
     Function::new("path", Units::Rows(&NOTES)).writes(&IN_FOLDERS),
     Function::new("folder", FOLDERS),
-    Function::new("note", Units::Rows(&NOTES)),
+    Function::new("note", Units::Rows(&NOTES)).and(Units::Rows(&DELETED)),
 ];
 
 pub struct Markdown {
@@ -57,7 +60,7 @@ impl Source for Markdown {
         RENDER_VERSION
     }
     fn raw(&self) -> Vec<&'static Table> {
-        vec![&NOTES, &IMAGES, &ROOT]
+        vec![&NOTES, &IMAGES, &ROOT, &DELETED]
     }
     fn functions(&self) -> &'static [Function] {
         FUNCTIONS
@@ -73,14 +76,26 @@ impl Source for Markdown {
             }
             _ => {}
         }
+        let deleted = match name {
+            "heading_ids" => None,
+            _ => read.get(&DELETED, unit).await?,
+        };
+        let deleted_at = deleted.as_ref().and_then(|row| row.get("deleted_at_utc"));
         let Some(row) = read.get(&NOTES, unit).await? else {
-            let image = read.get(&IMAGES, unit).await?;
-            return Ok(Output::rows(image.as_ref().map(vault::image)));
+            let image = match name {
+                "file" => read.get(&IMAGES, unit).await?,
+                _ => None,
+            };
+            let image = image.as_ref().map(vault::image);
+            return Ok(Output::rows(image.map(|row| vault::kept(row, deleted_at))));
         };
         let text = row.get("text").unwrap_or_default();
         let ids = ids::of_note(text);
         match name {
-            "file" => Ok(Output::rows([vault::note(unit, &ids)])),
+            "file" => Ok(Output::rows([vault::kept(
+                vault::note(unit, &ids),
+                deleted_at,
+            )])),
             "heading_ids" => Ok(Output::rows(vault::heading_ids(unit, &ids))),
             "note" => {
                 let (_, body) = split_properties(text);
@@ -92,6 +107,7 @@ impl Source for Markdown {
                     path: unit,
                     text,
                     modified_at: row.get("modified_at"),
+                    deleted_at,
                     root: root.first().and_then(|row| row.get("root")).map(Path::new),
                 };
                 Ok(Output::nodes(note.nodes(&ids, &vault)?))

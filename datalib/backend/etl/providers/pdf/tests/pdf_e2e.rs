@@ -7,6 +7,7 @@ use anyhow::Result;
 use sqlx::Row;
 
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
+use datalib_etl_files::in_place::Folder;
 use datalib_etl_organize_replay::{rendered, Followed, Rendered};
 use datalib_etl_pdf::ingest::{self, RawDb};
 use datalib_etl_pdf_render::{convert, ids, organize::Pdf};
@@ -104,17 +105,16 @@ impl Harness {
         // A temp cache per harness: tests must never read or write this
         // host's real one.
         let cache = FingerprintCache::open(&self.raw_dir.join("fingerprints.sqlite")).await?;
-        let summary = ingest::fetch(ingest::FetchOptions {
-            db: db.clone(),
+        let folder = Folder {
             source_id: STANZA.to_string(),
             root: self.root.clone(),
             ignore: vec![],
-            cache: cache.clone(),
             max_bytes,
-            now: now.to_string(),
+            when_deleted: Default::default(),
+            cache: cache.clone(),
             progress: datalib_etl::progress::Progress::noop(),
-        })
-        .await;
+        };
+        let summary = ingest::fetch(&db, &folder, now).await;
         // Commit what the scan wrote, the way the processor's
         // `RawStoreSession::run` does in production: render pins HEAD, so
         // an uncommitted row is invisible to it.
@@ -172,7 +172,7 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     let s = h.scan().await?;
 
     // 9 .pdf files in the tree; readme.txt must not be among them.
-    assert_eq!(s.pdfs_seen, 9, "walker should find exactly the .pdf files");
+    assert_eq!(s.scan.files, 9, "walker should find exactly the .pdf files");
 
     // captains_log.pdf and its two copies under archive/ are byte-identical,
     // so the 9 paths collapse to 7 distinct contents — minus the corrupt
@@ -461,8 +461,8 @@ async fn revisions_are_distinct_documents_joined_by_lineage() -> Result<()> {
 async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
     let h = Harness::new();
     let first = h.scan().await?;
-    assert!(first.hashed > 0);
-    assert_eq!(first.reused, 0, "nothing to reuse on a cold scan");
+    assert!(first.scan.hashed > 0);
+    assert_eq!(first.scan.reused, 0, "nothing to reuse on a cold scan");
 
     let second = h.scan().await?;
     // Nothing is re-read — the host fingerprint cache vouches for every
@@ -472,12 +472,12 @@ async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
     // again. A PDF that failed to parse must not be cached as permanently
     // broken.
     assert_eq!(
-        second.hashed, 0,
+        second.scan.hashed, 0,
         "the shared cache should vouch for every byte on a rescan"
     );
-    assert!(second.reused > 0, "the rescan cursor should have hit");
+    assert!(second.scan.reused > 0, "the rescan cursor should have hit");
     assert!(
-        second.errors >= 1,
+        second.scan.errors >= 1,
         "the unparseable file must be retried, not cached as broken"
     );
 
@@ -490,7 +490,7 @@ async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
         .get("c");
     assert_eq!(
         n as usize,
-        second.pdfs_seen - second.too_large - 1 /* corrupt */
+        second.scan.files - second.scan.too_large - 1 /* corrupt */
     );
     Ok(())
 }
@@ -614,7 +614,7 @@ async fn a_document_that_will_not_identify_is_a_row_until_it_does() -> Result<()
         h.root.join("holodeck/corrupt.pdf"),
     )?;
     let s = h.scan().await?;
-    assert_eq!(s.errors, 0, "{s:?}");
+    assert_eq!(s.scan.errors, 0, "{s:?}");
     assert_eq!(problem_keys(&h).await?, Vec::<String>::new());
     Ok(())
 }
@@ -672,7 +672,7 @@ async fn a_file_over_max_bytes_keeps_its_path() -> Result<()> {
 
     // `captains_log_v2.pdf` is the one fixture over 1900 bytes.
     let s = h.scan_with(NOW, Some(1900)).await?;
-    assert_eq!(s.too_large, 1, "{s:?}");
+    assert_eq!(s.scan.too_large, 1, "{s:?}");
     assert_eq!(paths(&h).await?, before);
     Ok(())
 }

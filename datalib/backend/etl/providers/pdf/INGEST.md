@@ -1,8 +1,8 @@
 # pdf — download
 
 Lists a local directory tree for `*.pdf`, hashes each file as it reads it, classifies
-it, and records what it is. The store holds no text and no copy of the
-file. The options, what is left out, and each table's columns are on
+it, and records what it is. The store holds no text, and no copy of a
+file unless the person asked to keep those they delete. The options, what is left out, and each table's columns are on
 the source's page,
 [`docs/user/sources/pdf.md`](../../../../../docs/user/sources/pdf.md)
 (`datalib-step help pdf`); this file is how the download works. What
@@ -30,18 +30,17 @@ fingerprint cache spares re-hashing it. Pinned by
 `rescan_reuses_hashes_and_is_idempotent` in `tests/pdf_e2e.rs`: a
 rescan hashes nothing and still retries the corrupt fixture.
 
-A scan truncates `pdf_paths` once the walk is done and rebuilds it, so
-deletions fall out; content already in `pdf_documents` is not
-identified again. A file over `max_bytes` is there and not read, so it
+The scan is the shared engine's
+([`etl/files/README.md`](../../files/README.md) §"A folder indexed in
+place"): a path it did not find is deleted, or marked, and content already in
+`pdf_documents` is not identified again. A file over `max_bytes` is there and not read, so it
 keeps the path row the last scan wrote, if one did, and is a
-`files:<path>` warning until it is read. Once the paths are rebuilt
-after a clean walk, a document no path names goes with its bookkeeping
+`files:<path>` warning until it is read. After a clean walk, a document no path names goes with its bookkeeping
 (`documents_removed`); a file moved within the tree is named at its new
 path by then and keeps its document.
 
 A row's `_bookkeeping` sidecar is stamped the first time a scan writes
-the row and left alone after; a path's survives the truncate and goes
-when the path does (`RawDb::prune_unnamed`). So scanning an unchanged
+the row and left alone after; a path's goes when the path does. So scanning an unchanged
 tree again commits only the run's `sync_runs` row
 (`a_second_scan_of_an_unchanged_tree_commits_only_its_run`), the corrupt
 fixture's `problems` row included: a problem recorded again unchanged
@@ -52,12 +51,12 @@ keeps its stamps.
 The scan goes on, and what it could not do is a `problems` row:
 
 - **A walk error** (an entry the walk could not read) leaves a
-  `listing:files` row, and **that scan does not truncate `pdf_paths`**:
+  `listing:files` row, and **that scan deletes nothing**:
   what it saw is upserted over what was there and nothing falls out.
   **A file that would not open** is `pdf_paths:<path>`; it keeps its
   path row and prevents no other deletion. These are the rules of
   [`file_changes_scan`](../../files/README.md#answering-did-it-change-for-a-file-backed-source).
-  The next clean walk truncates as usual and clears the listing row
+  The next clean walk deletes as usual and clears the listing row
   (`a_walk_with_errors_drops_no_path`); a file's row goes the scan that
   opens it.
 - **A document that would not identify** is
@@ -203,15 +202,11 @@ some values are a routing code.
 
 ## Orphaned documents
 
-`pdf_documents` is **not** truncated like `pdf_paths` — it is
-keyed on content, which has no notion of "no longer present," and
-dropping it would lose when the document was first seen
-(`pdf_documents_bookkeeping.fetched_at_utc`) and identify again
-every document whose path merely moved.
-
-Instead, after a clean walk, a document no `pdf_paths` row names is
-deleted with its bookkeeping (`RawDb::prune_unnamed`,
-`a_document_no_path_names_goes`).
+`pdf_documents` is keyed on content, so a document whose path merely moved
+keeps its row, and with it when it was first seen
+(`pdf_documents_bookkeeping.fetched_at_utc`). After a clean walk, a document
+that no `pdf_paths` or `pdf_deleted_files` row names is deleted with its
+bookkeeping (`a_document_no_path_names_goes`).
 
 ## Fixtures
 

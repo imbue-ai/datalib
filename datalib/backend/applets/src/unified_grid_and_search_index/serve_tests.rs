@@ -1165,7 +1165,9 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
 }
 
 /// The places map's tiles over the TNG fixture: every cell's count is what
-/// a search for `h3:<cell>` finds, with and without a filter. The
+/// a search for `h3:<cell>` finds, with and without a filter, the recorded
+/// tracks that went through it in tiles of their own. Zoomed in past the
+/// hexagons those are held in, they are drawn in the same ones. The
 /// located photos, three in San Francisco and one in France, are all
 /// labelled in the world's one tile, a city tile labels only its three,
 /// and `bbox:` over the city finds those three. The numbers are pinned to
@@ -1192,9 +1194,9 @@ fn a_tiles_counts_are_what_their_cell_searches_find() {
         assert_eq!(status, 200, "{q}: {body}");
         body["total"].as_i64().unwrap()
     };
-    let labels = |tile: datalib_h3_tiles::TileId, q: &str| -> Vec<(String, i64)> {
+    let layer = |counted: &str, layer: &str, tile: datalib_h3_tiles::TileId, q: &str| {
         let path = format!(
-            "/cells/{}/{}/{}?q={}",
+            "/{counted}/{}/{}/{}?q={}",
             tile.z,
             tile.x,
             tile.y,
@@ -1207,19 +1209,47 @@ fn a_tiles_counts_are_what_their_cell_searches_find() {
             "{path}: {}",
             String::from_utf8_lossy(&body)
         );
-        datalib_h3_tiles::read_layer(&body, datalib_h3_tiles::LABELS_LAYER).expect("a tile")
+        datalib_h3_tiles::read_layer(&body, layer).expect("a tile")
     };
+    let labels = |tile, q: &str| layer("cells", datalib_h3_tiles::LABELS_LAYER, tile, q);
+    let tracks = |tile, q: &str| layer("track_cells", datalib_h3_tiles::CELLS_LAYER, tile, q);
 
     let world = datalib_h3_tiles::TileId::new(0, 0, 0).unwrap();
     let city = datalib_h3_tiles::TileId::containing(37.79, -122.40, 12).unwrap();
     for tile in [world, city] {
-        for filter in ["", "kind:Photo "] {
+        for filter in ["-kind:\"GPX Track\" ", "kind:Photo "] {
             let cells = labels(tile, filter.trim());
             assert!(!cells.is_empty(), "{tile:?} {filter:?}");
             for (cell, n) in cells {
                 assert_eq!(found(&format!("{filter}h3:{cell}")), n, "{filter}{cell}");
             }
         }
+    }
+
+    let four_days = "after:2368-03-02T00:00:00-08:00 before:2368-03-06T00:00:00-08:00 ";
+    for (tile, filter, most) in [
+        (world, "", 8),
+        (city, "", 2),
+        (city, four_days, 1),
+        (city, "under:nowhere ", 0),
+    ] {
+        let cells = tracks(tile, filter.trim());
+        assert_eq!(
+            cells.iter().map(|(_, n)| *n).max().unwrap_or(0),
+            most,
+            "{tile:?} {filter:?}"
+        );
+        for (cell, n) in cells.iter().take(20) {
+            let q = format!("{filter}kind:\"GPX Track\" h3:{cell}");
+            assert_eq!(found(&q), *n, "{q}");
+        }
+    }
+    let at_the_bridge = |z| datalib_h3_tiles::TileId::containing(37.8110, -122.4775, z).unwrap();
+    let held: Vec<_> = tracks(at_the_bridge(14), "");
+    let closer = tracks(at_the_bridge(19), "");
+    assert!(!closer.is_empty());
+    for cell in &closer {
+        assert!(held.contains(cell), "{cell:?} is none of {held:?}");
     }
 
     let mut photos: Vec<i64> = labels(world, "kind:Photo")

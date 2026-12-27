@@ -152,6 +152,7 @@ def library(root: Path) -> None:
         "CREATE TABLE node_filings (node_uuid, under_uuid);"
         "CREATE TABLE contact_records (contact_json, source_id, record_id);"
         "CREATE TABLE source_photos (document_uuid, photo_json);"
+        "CREATE TABLE track_cells (document_uuid);"
     )
     for uuid, kind, parent, doc, touched, handle, author, name, key in NODES:
         people = json.dumps(PEOPLE[uuid]) if uuid in PEOPLE else None
@@ -315,6 +316,14 @@ class TheOracle(WithALibrary):
         self.assertEqual(self.kept(box), {"risa"})
         either = self.oracle.either_way(parse(box))
         self.assertEqual({self.facts.uuid[i] for i in either}, {"vulcan"})
+
+    def test_it_is_unsure_of_a_track_by_a_place_or_an_end(self):
+        track = self.facts.id["risa"]
+        self.facts.tracks = {track}
+        unsure = ["before:2364-01-01", "-after:2364-01-01", "bbox:10,10,11,11"]
+        for query in [*unsure, "after:2364-01-01", "is:document"]:
+            either = self.oracle.either_way(parse(query))
+            self.assertEqual(track in either, query in unsure, query)
 
     def test_a_key_it_does_not_know_stops_the_run(self):
         with self.assertRaises(SystemExit):

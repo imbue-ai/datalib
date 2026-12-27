@@ -31,6 +31,8 @@ pub static FILES: Table = Table {
         text("kind"),
         // What an image's bytes are kept under.
         text("blake3"),
+        // Of one kept after the person deleted it, when it was found gone.
+        text("deleted_at"),
     ],
 };
 
@@ -65,6 +67,15 @@ pub fn image(attachment: &Row) -> Row {
         .set("called", file_name(path).to_ascii_lowercase())
         .set("kind", "image".to_string());
     row.set("blake3", attachment.get("blake3").map(str::to_string))
+}
+
+/// `row`, of a file found gone at `deleted_at`.
+pub fn kept(row: Row, deleted_at: Option<&str>) -> Row {
+    row.set("deleted_at", deleted_at.map(str::to_string))
+}
+
+fn is_deleted(file: &Row) -> bool {
+    file.get("deleted_at").is_some()
 }
 
 pub fn heading_ids(note: &str, ids: &NoteIds) -> Vec<Row> {
@@ -163,12 +174,15 @@ impl Vault {
     }
 
     /// The first note, by path, that gives `id:`: the one it is the id of.
+    /// A deleted one only where no other gives it.
     pub fn holder(&self, id: &str) -> Option<&str> {
-        Some(self.giving.get(id)?.first()?.key())
+        let giving = self.giving.get(id)?;
+        let there = giving.iter().find(|file| !is_deleted(file));
+        Some(there.or(giving.first())?.key())
     }
 
     /// What the note whose row is `file` is known by: the `id:` it gives,
-    /// unless a note before it gives that too, else its path.
+    /// unless another holds that, else its path.
     pub fn key_of<'v>(&'v self, file: &'v Row) -> NoteKey<'v> {
         match file.get("note_id") {
             Some(id) if self.holder(id) == Some(file.key()) => NoteKey::Id(id),
@@ -186,13 +200,23 @@ impl Vault {
     /// The file under the note's folder, then under the top one, then one of
     /// that name (or ending in that path) anywhere: the nearest, then the
     /// one with the fewest folders above it, then the first by path. Each
-    /// with or without `.md`, letters in either case.
+    /// with or without `.md`, letters in either case. A deleted file only
+    /// where none that is there will do.
     fn resolve(&self, target: &Target, from: &str) -> Option<&Row> {
+        let among = |deleted| self.resolve_among(target, from, deleted);
+        among(false).or_else(|| among(true))
+    }
+
+    fn resolve_among(&self, target: &Target, from: &str, deleted: bool) -> Option<&Row> {
+        let going_by = |path: &str| {
+            let files = self.going_by(path);
+            files.filter(move |file| is_deleted(file) == deleted)
+        };
         let places = target.places(from);
         for place in places.iter().flatten() {
             for wanted in [place.clone(), format!("{place}.md")] {
                 let is = |file: &&Row| file.key().eq_ignore_ascii_case(&wanted);
-                if let Some(file) = self.going_by(place).find(is) {
+                if let Some(file) = going_by(place).find(is) {
                     return Some(file);
                 }
             }
@@ -204,7 +228,7 @@ impl Vault {
             let path = format!("/{}", file.key()).to_ascii_lowercase();
             spelled.iter().any(|end| path.ends_with(end))
         };
-        self.going_by(wanted).filter(ends_in).min_by_key(|file| {
+        going_by(wanted).filter(ends_in).min_by_key(|file| {
             let path = file.key();
             let above = path.matches('/').count();
             (folder_of(path) != folder_of(from), above, path)

@@ -7,7 +7,9 @@ Obsidian vault. Mirrors every `.md` and `.markdown` file under it, one
 document per note, so notes show up in the grid and in search, and every
 image beside them, so a note shows the pictures it embeds.
 
-Nothing but a path. `ignore` adds gitignore-shaped patterns of files
+Nothing but a path. `when_deleted_upstream` says what becomes of a note
+you delete from the folder: `"delete_local_copy"`, the default, removes it
+here too, and `"keep_local_copy"` keeps it, marked as deleted. `ignore` adds gitignore-shaped patterns of files
 to skip (none unless set), and `max_bytes` (16 MiB unless set) is the
 largest file read. Search knows where a note is filed, the same way it
 does for a PDF.
@@ -135,8 +137,9 @@ link made before then stops working; one made after keeps working.
 - **An edit is seen at the next sync; a deleted file's note leaves the
   copy at the next sync.** The previous text stays in the store's
   history, but the current tables and the documents no longer show it.
-  `when_deleted_upstream` is not offered. Cause: Datalib's
-  implementation.
+  `when_deleted_upstream = "keep_local_copy"` keeps the note, marked as
+  deleted ([`deleted_upstream.md`](../../dev/deleted_upstream.md)). A link
+  goes to a kept note only where no note in the folder has its name.
 - **A rename or move is a new note.** The note is its path: moving a
   file gives it a new document id and drops the old one, so links to
   the old document break, unless the note gives itself an `id:` (see
@@ -269,13 +272,15 @@ SELECT scope_key, severity, sample
 - `ingested_files:markdown/files:<path>`: a file that is not UTF-8, stored with
   replaced bytes (reason `coercion_failed`). It stays until the file changes.
 
-Every stored note and image has a stamp in `ingested_files`. A note
+Every stored note and image has a stamp in `ingested_files`, but one kept
+after its file was deleted. Any other note
 with no stamp would mean a write that did not finish:
 
 ```sql
 SELECT f.id FROM markdown_files f
   LEFT JOIN ingested_files i ON i.scope = 'markdown/files' AND i.rel_path = f.id
- WHERE i.rel_path IS NULL;
+ WHERE i.rel_path IS NULL
+   AND f.id NOT IN (SELECT id FROM markdown_deleted_files);
 ```
 
 ### `markdown_files`
@@ -305,6 +310,19 @@ the file is gone.
 | `owner_id` | the folder the image is in, empty at the top |
 | `name` | the image's path under the folder, slash-separated |
 | `blake3` | the hash its bytes are stored under |
+
+### `markdown_deleted_files`
+
+One row per note or image whose file is gone and which is kept, which only
+`when_deleted_upstream = "keep_local_copy"` makes. Its own row stays in the
+tables above.
+
+| column | what it holds |
+|---|---|
+| `id` | the path it had |
+| `blake3` | the hash of its bytes |
+| `deleted_at_utc` | when a scan first found it gone |
+| `tz_offset` | the offset of the computer's clock then |
 
 ### `markdown_scan_meta`
 

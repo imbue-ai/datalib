@@ -242,6 +242,7 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value, read_only: bool) -> Re
                 (Get, "/people/contacts"),
                 (Get, "/people/unfiled"),
                 (Get, "/cells/{z}/{x}/{y}"),
+                (Get, "/track_cells/{z}/{x}/{y}"),
                 (Get, "/embedding_map"),
                 (Get, "/embedding_map/matches"),
                 (Get, "/doc/{document_uuid}"),
@@ -287,6 +288,7 @@ fn routes() -> Router<Index> {
         .route("/people/contacts", get(people_list::contact_counts))
         .route("/people/unfiled", get(people_list::unfiled))
         .route("/cells/{z}/{x}/{y}", get(tiles::handler))
+        .route("/track_cells/{z}/{x}/{y}", get(tiles::tracks_handler))
         .route("/embedding_map", get(map::handler))
         .route("/embedding_map/matches", get(map::matches_handler))
         .route("/doc/{document_uuid}", get(document))
@@ -2262,6 +2264,7 @@ mod tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems: Vec::new(),
         }

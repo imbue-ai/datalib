@@ -98,6 +98,9 @@ pub enum IdNamespace {
     GoogleChat,
     /// Drive's file ids, and the comment ids each file mints.
     GoogleDrive,
+    /// GPX files, each named by where and when its recording starts and
+    /// ends, whatever the file is called.
+    Gpx,
     /// Granola's meeting ids (UUIDs it mints for each note).
     Granola,
     GoogleTakeout,

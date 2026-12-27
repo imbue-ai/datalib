@@ -90,6 +90,7 @@ fn chat(n: usize) -> RenderedDocument {
         filings: Vec::new(),
         contact: None,
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems: Vec::new(),
     }
@@ -378,6 +379,31 @@ fn the_change_list_names_a_document_whose_photo_alone_changed() {
     let (changes, _) = listing(&photographed(None), &photographed(Some(1)));
     let changes = since(changes);
     assert_eq!(changes.documents, [CHAT.to_string()].into());
+}
+
+/// Where a document went is its own too, taken with it to the grid.
+#[test]
+fn the_change_list_names_a_document_whose_track_alone_changed() {
+    let went = |point_count| {
+        let mut md = chat(5);
+        md.track = vec![datalib_schema::track_cells::TrackCell {
+            cell: 0x892830828ffffff,
+            bucket_ms: 0,
+            first_ms: Some(1),
+            last_ms: Some(2),
+            point_count,
+        }];
+        md
+    };
+    let nowhere = chat(5);
+    for (before, after) in [
+        (&went(1), &went(2)),
+        (&nowhere, &went(1)),
+        (&went(1), &nowhere),
+    ] {
+        let (changes, _) = listing(before, after);
+        assert_eq!(since(changes).documents, [CHAT.to_string()].into());
+    }
 }
 
 /// The grid copy takes a node's images with it.

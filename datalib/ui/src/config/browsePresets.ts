@@ -72,6 +72,8 @@ const EXTRA: Record<string, BrowseColumn[]> = {
   // The one source with a real per-row size and count: a document's
   // bytes, and its page count. Everywhere else those two are non-null
   // only on the storage rows, where they would be noise.
+  // A recording has no author; how many waypoints it has is its count.
+  gpx: ["item_count"],
   pdf: ["author_ref", "size_bytes", "item_count"],
 };
 

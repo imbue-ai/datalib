@@ -16,6 +16,7 @@ use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 use datalib_schema::row_images::RowImage;
+use datalib_schema::track_cells::TrackCell;
 
 use crate::front_matter::Front;
 use crate::grid_index::{first_repeated, RenderedDocument};
@@ -50,6 +51,8 @@ pub struct DocumentFacts {
     pub heading: Option<String>,
     pub contact: Option<Box<NormalizedContact>>,
     pub photos: Vec<NormalizedPhoto>,
+    /// Where it went and when, where the document is a track.
+    pub track: Vec<TrackCell>,
 }
 
 impl NodeParts {
@@ -287,6 +290,7 @@ impl RenderedDocument {
             heading: self.heading,
             contact: self.contact,
             photos: self.photos,
+            track: self.track,
         });
         Ok(parts)
     }
@@ -341,6 +345,7 @@ impl RenderedDocument {
             filings: Vec::new(),
             contact: None,
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems: Vec::new(),
         };
@@ -367,6 +372,7 @@ impl RenderedDocument {
         out.heading = facts.heading;
         out.contact = facts.contact;
         out.photos = facts.photos;
+        out.track = facts.track;
         Ok(out)
     }
 }

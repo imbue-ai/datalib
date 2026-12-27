@@ -9,6 +9,7 @@ use sqlx::Row;
 
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_media::ingest::{self, RawDb};
+use datalib_etl_media_config::WhenDeletedUpstream;
 use datalib_sql::{test_sql, Sql};
 
 const NOW: &str = "2364-04-13T08:45:00-07:00";
@@ -102,6 +103,7 @@ impl Harness {
             payload_max_bytes: None,
             playlists: true,
             skip_dataless: true,
+            when_deleted: WhenDeletedUpstream::DeleteLocalCopy,
             now: NOW.to_string(),
             progress: datalib_etl::progress::Progress::noop(),
         }))
@@ -1485,5 +1487,61 @@ async fn a_file_that_will_not_open_is_its_own_row_and_deletes_go_on() -> Result<
 
     h.scan().await?;
     assert_eq!(problem_keys(&h.db).await?, Vec::<String>::new());
+    Ok(())
+}
+
+/// What was recorded of a file that is gone stays, marked, when the person
+/// asked for that, and goes when they ask for it no longer.
+#[tokio::test]
+async fn a_deleted_file_is_marked_or_gone_as_the_config_says() -> Result<()> {
+    let h = Harness::on_a_copy().await?;
+    let keep = |o| ingest::FetchOptions {
+        when_deleted: WhenDeletedUpstream::KeepLocalCopy,
+        ..o
+    };
+    let marked = || async {
+        test_sql!("SELECT id FROM media_deleted_files ORDER BY id")
+            .query_scalar::<String>()
+            .fetch_all(h.db.pool())
+            .await
+    };
+    h.scan_with(keep).await?;
+    let (hum, list) = ("music/untagged_hum.mp3", "playlists/bridge_ambience.m3u");
+    let hash = files(&h.db).await?[hum].clone();
+    let bytes = std::fs::read(h.root.join(hum))?;
+    std::fs::remove_file(h.root.join(hum))?;
+    std::fs::remove_file(h.root.join(list))?;
+    std::fs::rename(
+        h.root.join("photos/bridge.jpg"),
+        h.root.join("archive/bridge.jpg"),
+    )?;
+
+    let s = h.scan_with(keep).await?;
+    assert_eq!((s.removed, s.kept_deleted), (1, 2), "{s:?}");
+    assert_eq!(marked().await?, [hum, list]);
+    assert!(!files(&h.db).await?.contains_key("photos/bridge.jpg"));
+    assert!(items(&h.db).await?.contains_key(&hash));
+
+    // Leaving playlists out deletes those in the folder, and is no reason to
+    // call one deleted from it.
+    let without = |o| ingest::FetchOptions {
+        playlists: false,
+        ..keep(o)
+    };
+    h.scan_with(without).await?;
+    assert_eq!(marked().await?, [hum, list]);
+    let left = test_sql!("SELECT id FROM media_playlists").query_scalar::<String>();
+    assert_eq!(left.fetch_all(h.db.pool()).await?, [list]);
+
+    std::fs::write(h.root.join(hum), bytes)?;
+    h.scan_with(keep).await?;
+    assert_eq!(marked().await?, [list], "the file is back");
+
+    std::fs::remove_file(h.root.join(hum))?;
+    h.scan_with(keep).await?;
+    let s = h.scan().await?;
+    assert_eq!((s.removed, s.kept_deleted), (2, 0), "{s:?}");
+    assert!(marked().await?.is_empty());
+    assert!(!items(&h.db).await?.contains_key(&hash));
     Ok(())
 }

@@ -132,7 +132,10 @@ Args (positional):
                       (`world.json`) and its messages' file.
                       `datalib-step synthesize google_chat` expands it
                       into playback fixtures.
-    36: datalib-http binary, optional. Given, every sync goes through a
+    36: gpx_tng       A folder of GPX files, each as a different app
+                      writes them. File-backed; the scanner walks its
+                      `path`, and the render reads the files there.
+    37: datalib-http binary, optional. Given, every sync goes through a
                       server on the root, driven over its API the way
                       the web client drives it (`sync_drivers.py`);
                       absent, through `datalib-pipeline`.
@@ -174,6 +177,7 @@ from pathlib import Path
 # script's own directory off `sys.path`.
 sys.path.insert(0, str(Path(__file__).parent))
 import make_beeper_texts
+import make_gpx_fixtures
 from library_builder import (
     ExtraGroup,
     Source,
@@ -228,6 +232,7 @@ READ_WHERE_THEY_LIE = {
     "linkedin",
     "sms-backup-restore",
     "tng_pdfs",
+    "tng_tracks",
     "tng_notes",
     "ship-air",
     "facebook",
@@ -339,7 +344,8 @@ def prepare(argv: list[str]) -> Prepared:
     markdown_fx = Path(argv[33]).resolve()
     photos_library = Path(argv[34]).resolve().parent.parent
     google_chat_fx = Path(argv[35]).resolve()
-    http_bin = Path(argv[36]).resolve() if len(argv) > 36 else None
+    gpx_fx = Path(argv[36]).resolve()
+    http_bin = Path(argv[37]).resolve() if len(argv) > 37 else None
 
     data_root.mkdir(parents=True, exist_ok=True)
     # The DAG config + playback fixtures + per-source input dirs all
@@ -411,6 +417,11 @@ def prepare(argv: list[str]) -> Prepared:
     # build the dbs here once and point `beeper_data_dir` at them.
     beeper_data_dir = workspace / "beeper_data"
     make_beeper_texts.lay_out(beeper_fx, beeper_data_dir)
+
+    tracks = staged("tng_tracks", gpx_fx)
+    daily = workspace / tracks / "daily"
+    if not daily.exists():
+        make_gpx_fixtures.write_days(daily)
 
     # Signal: expand the JSON spec into an encrypted snapshot dir. The
     # extractor will scan this dir for `signal-backup-*` subdirs and
@@ -507,6 +518,9 @@ def prepare(argv: list[str]) -> Prepared:
         # File-backed and rendering: PDFs under this tree become
         # markdown + datalib_nodes, so the fan-in steps index them.
         "tng_pdfs": ("pdf", pdf_fx, staged("tng_pdfs", pdf_fx)),
+        # File-backed and rendering: GPX files, their waypoints, and where
+        # each track went.
+        "tng_tracks": ("gpx", gpx_fx, tracks),
         # The synth input is the spec file; the ingest walk replays the
         # fixtures it wrote. The path is unused (the method is `api`).
         "garmin": ("garmin", garmin_spec, garmin_spec),
@@ -1032,7 +1046,7 @@ def _source_config(
                 {"path": str(input_path / "sickbay")},
             ]
         }
-    elif type_str == "markdown":
+    elif type_str in ("markdown", "gpx"):
         source["fswalk"] = {"path": str(input_path)}
     elif type_str == "pdf":
         # The scanner walks `fswalk.path`; the render step reads the

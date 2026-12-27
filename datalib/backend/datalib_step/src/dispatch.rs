@@ -284,6 +284,12 @@ pub fn plan(
             datalib_etl_markdown,
             datalib_etl_markdown_render
         ),
+        SourceType::Gpx => arm!(
+            datalib_etl_gpx_config::GpxConfig,
+            datalib_etl_gpx_config::GpxRenderConfig,
+            datalib_etl_gpx,
+            datalib_etl_gpx_render
+        ),
         SourceType::Pdf => arm!(
             datalib_etl_pdf_config::PdfConfig,
             datalib_etl_pdf_config::PdfRenderConfig,
@@ -413,6 +419,7 @@ pub async fn migrate(step_type: &str, raw_dir: &Path) -> Result<()> {
         SourceType::BabyConnect => datalib_etl_baby_connect::processor::migrate(raw_dir).await,
         SourceType::Media => datalib_etl_media::processor::migrate(raw_dir).await,
         SourceType::Markdown => datalib_etl_markdown::processor::migrate(raw_dir).await,
+        SourceType::Gpx => datalib_etl_gpx::processor::migrate(raw_dir).await,
         SourceType::Pdf => datalib_etl_pdf::processor::migrate(raw_dir).await,
         SourceType::Perseus => datalib_etl_perseus::processor::migrate(raw_dir).await,
         SourceType::Garmin => datalib_etl_garmin::processor::migrate(raw_dir).await,
@@ -707,6 +714,8 @@ mod tests {
             ("codex", json!({"max_tool_result_bytes": 1})),
             ("email", json!({"outlink_format": "gmail"})),
             ("email", json!({"only_render_labels": ["Inbox"]})),
+            ("gpx", json!({"h3_resolution": 8})),
+            ("gpx", json!({"time_bucket_minutes": 15})),
             ("lightroom", json!({"capture_time_zone": "Europe/Berlin"})),
             (
                 "lightroom",

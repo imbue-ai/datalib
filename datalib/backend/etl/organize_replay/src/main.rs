@@ -168,6 +168,10 @@ fn source(args: &Args) -> Result<Box<dyn Source>> {
             source_id,
             files_in: blob_cas::step_of_store(&args.raw),
         }),
+        "gpx" => Box::new(datalib_etl_gpx_render::organize::GpxTracks {
+            source_id,
+            grain: datalib_etl_gpx_render::processor::grain(&Default::default())?,
+        }),
         "pdf" => Box::new(datalib_etl_pdf_render::organize::Pdf { source_id }),
         "signal" => Box::new(datalib_etl_signal_render::organize::Signal {
             source_id,

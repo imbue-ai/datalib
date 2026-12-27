@@ -957,6 +957,7 @@ async fn a_store_another_writer_filled_is_taken_over() {
         filings: Vec::new(),
         contact: None,
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems: Vec::new(),
     };

@@ -7,6 +7,7 @@
 
 use datalib_id::Identity;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::node_filings::FilingRow;
 
 use crate::problem::NodeName;
 
@@ -29,6 +30,24 @@ pub fn of_file(path: &str, id: &impl Fn(&str) -> Identity) -> Lineage {
 pub fn above_file(path: &str, id: &impl Fn(&str) -> Identity) -> Vec<NodeName> {
     std::iter::successors(path.rsplit_once('/'), |(dir, _)| dir.rsplit_once('/'))
         .map(|(dir, _)| id(dir).into())
+        .collect()
+}
+
+/// The document `uuid`, which sits `at` the folder of its first path, filed
+/// under the folder of each of its `others`, so that each lists it.
+pub fn filings<'a>(
+    uuid: &str,
+    at: &Lineage,
+    others: impl Iterator<Item = &'a str>,
+    id: &impl Fn(&str) -> Identity,
+) -> Vec<FilingRow> {
+    let folders = others.filter_map(|path| of_file(path, id).parent_uuid);
+    let folders: std::collections::BTreeSet<String> = folders
+        .filter(|folder| at.parent_uuid.as_ref() != Some(folder))
+        .collect();
+    let filed = folders.iter();
+    filed
+        .map(|under| FilingRow::new(uuid, uuid, under))
         .collect()
 }
 

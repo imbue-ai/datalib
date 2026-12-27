@@ -2,7 +2,8 @@
 
 The raw store names each PDF, says where it is and how much of it can be
 read ([`../pdf/INGEST.md`](../pdf/INGEST.md)); the bytes stay in the
-person's folder.
+person's folder, with a copy in the blob store where they asked to keep
+what they delete.
 
 ## Functions
 
@@ -11,7 +12,7 @@ person's folder.
 
 | function | once for each | reads besides | makes |
 |---|---|---|---|
-| `path` | row of `pdf_paths` | | a row of `organize_in_folders` for each folder above it |
+| `path` | row of `pdf_paths` or `pdf_deleted_files` | | a row of `organize_in_folders` for each folder above it |
 | `folder` | folder there | | its node |
 | `document` | row of `pdf_documents` | the paths that hold its bytes, the scan's root, the file | the document and its pages |
 
@@ -65,6 +66,10 @@ WHERE has_encoding_issues = 0 AND page_count > ocr_page_count
 - **A document missing part of itself** (an object stream left out, an
   object no parser can read) carries one warning saying how many parts
   could not be read (`a_document_missing_part_of_itself_says_so`).
+
+- **A PDF deleted from the folder and kept** is converted from its copy. Its
+  nodes carry `deleted_upstream_at_utc`, its page says so first, and it has
+  no `source_url`, since there is no file to open.
 
 ## Known limitations
 

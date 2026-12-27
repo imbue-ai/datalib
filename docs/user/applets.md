@@ -107,6 +107,7 @@ has the parameters.
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
 | `GET /people/unfiled` | everyone the sources know who is on no contact, whoever wrote the most first, as a typed table; `?not_real=true` adds the senders marked not real |
 | `GET /cells/{z}/{x}/{y}?q=&detail=` | one web map tile of where a search's nodes are, as a Mapbox Vector Tile: each H3 cell and how many it holds |
+| `GET /track_cells/{z}/{x}/{y}?q=&detail=` | the same tile of where the recorded tracks a search finds went: each H3 cell and how many went through it while the search's time lasts, no finer than the tracks are indexed at |
 | `POST /index_state` | `{"document_uuids": […]}`, at most 2,000: whether the search index holds each document and has embedded it |
 | `GET /embedding_map` | the documents' embeddings laid out on a plane; `/embedding_map/matches` the ones a search finds |
 | `POST /sql` | one `SELECT` over any store under the data root, a page of rows at a time (below) |

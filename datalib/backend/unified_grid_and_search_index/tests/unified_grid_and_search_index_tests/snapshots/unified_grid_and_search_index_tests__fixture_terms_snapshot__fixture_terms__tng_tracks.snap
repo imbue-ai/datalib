@@ -1,0 +1,57 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
+expression: source.render()
+---
+00000000-0000-8035-b345-109fee7c968a  Folder
+  title: daily
+00000000-0000-80fe-863e-58dbfa5b1c30  Source
+  title: tng_tracks
+00000000-0000-8205-8871-87e93f07dd88  Folder
+  title: holodeck
+00000000-0000-82d9-9f8c-de9f17300c87  Step
+  title: tng_tracks/render_markdown
+00000000-0000-8683-b925-670a566902f2  Step
+  title: tng_tracks/ingest
+00000000-0000-8684-ae7d-596250cbca71  Folder
+  title: enterprise
+00000000-0000-86e9-8266-c1ecf1294f02  Folder
+  title: shuttlecraft
+00000000-0000-8a88-a62e-ceec3a990339  Source Data
+  title: tng_tracks
+00000000-0000-8dc7-8298-168f1cf4f602  Folder
+  title: routes
+00000000-0000-81b2-9275-b494e42dcc0e  GPX Track
+  title: 2368-03-07
+00000000-0000-81bf-ac76-3d1d73763c56  GPX Track
+  title: Holodeck 3 hike
+00000000-0000-81d5-881f-f876d258a89c  GPX Track
+  title: Driving @ Bozeman
+00000000-0000-821f-8e5a-c60e4ccb8968  GPX Track
+  title: 2367-06-22
+00000000-0000-82df-8f1e-c523d14fda44  GPX Waypoint
+00000000-0000-84bd-9ee0-1cdb33a129cd  GPX Track
+  title: 2368-03-04
+00000000-0000-856e-9987-bddf2150ee01  GPX Track
+  title: 2367-06-21
+00000000-0000-868e-95c3-01252a2c91a0  GPX Track
+  title: 2368-03-03
+00000000-0000-8742-ba18-f79adb6263ac  GPX Track
+  title: 2368-03-05
+00000000-0000-8825-ac0a-5a1fa40e361d  GPX Track
+  title: 2367-06-23
+00000000-0000-8877-ac1b-fe143b6a6298  GPX Waypoint
+00000000-0000-88ac-b2a4-d3815e484249  GPX Track
+  title: Away team, Presidio
+00000000-0000-8ec3-b11d-ccd46e71d964  GPX Waypoint
+00000000-0000-816c-abe0-4bde6f931aed  GPX Waypoint
+00000000-0000-892a-92cf-ca59518a4df9  GPX Track
+  title: Course to Starbase 74
+00000000-0000-89c0-9ad9-6d39fa4b69c3  GPX Track
+  title: Shuttle Galileo survey
+00000000-0000-8a74-a751-95a98dce0a26  GPX Track
+  title: 2367-06-20
+00000000-0000-8d2c-9052-149cda6a4a57  GPX Track
+  title: 2368-03-02
+00000000-0000-8f2e-8a0c-1b59fbac4bde  GPX Track
+  title: 2368-03-06
+00000000-0000-8378-aeb0-b7b28db1f9d3  GPX Waypoint

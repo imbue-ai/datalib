@@ -49,6 +49,7 @@ const AS_THEY_STAND: &[&str] = &[
     "source_photos",
     "step_problems",
     "term_kinds",
+    "track_cells",
 ];
 
 /// A table numbered in load order, read with its own number left out and

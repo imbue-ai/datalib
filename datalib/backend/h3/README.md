@@ -85,6 +85,15 @@ ranges. It holds every node within the radius and some in a rim about a
 tenth of the radius wide. That is a thousand-odd ranges; each is one
 seek of the index, a few microseconds, and the rows found cost more.
 
+## A coarser column: whole cells at its resolution
+
+`track_cells.cell` is not a finest cell: each source keeps its tracks at the
+resolution its config names. Its ranges are of cells at that resolution
+(`range_at`, `merged_ranges_at`): a coarser cell asked for is the range of its
+children there, and a finer one is its parent there. The integer starts with
+its resolution, so tracks held at two resolutions are two runs of one index,
+and `all_stored_at` is the run of one.
+
 ## The facts
 
 Each is a test in `//datalib/backend/h3:h3_facts`, over 20,000 points

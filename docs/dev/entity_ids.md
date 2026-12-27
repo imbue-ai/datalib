@@ -161,6 +161,10 @@ that were not obvious:
   records an `fbid`, and a newer one gives none.
 - **linkedin**: a message's conversation, time and text, and its place
   among those alike in all three.
+- **gpx**: a recording's first and last point, each a place to five decimals
+  and a time to the second in UTC, so its file can be renamed, moved or
+  edited in between; and a waypoint's own place and time after them
+  ([`gpx/INGEST.md`](../../datalib/backend/etl/providers/gpx/INGEST.md)).
 - **pdf**: the file's BLAKE3, so two copies within a source are one node.
 - **yolink**: a device's config name. The ids YoLink issues a device are
   read secrets, and a natural key is stored in the clear.

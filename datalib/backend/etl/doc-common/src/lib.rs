@@ -8,6 +8,7 @@ use datalib_etl_render::blocks::{self as page, Inline as PageInline};
 use datalib_handle::Handle;
 
 pub mod in_folders;
+pub mod in_place;
 pub mod outline;
 pub mod record_page;
 

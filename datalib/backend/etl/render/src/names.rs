@@ -191,6 +191,7 @@ pub(crate) mod tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems: Vec::new(),
         }
@@ -446,6 +447,7 @@ pub(crate) mod tests {
             "upstream_entity_kind",
             "upstream_account",
             "document_uuid",
+            "deleted_upstream_at_utc",
             "diff_status",
             "diff_changed_columns",
             "image",

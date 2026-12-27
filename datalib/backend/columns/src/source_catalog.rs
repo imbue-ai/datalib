@@ -125,6 +125,7 @@ const CATALOG: &[Entry] = &[
     e("baby_connect", None, "Baby Connect", Some("baby_connect")),
     e("beeper", None, "Beeper (Local)", Some("beeper")),
     e("markdown", None, "Markdown (Local)", Some("markdown")),
+    e("gpx", None, "GPS Tracks (Local)", Some("gpx")),
     e("pdf", None, "PDFs (Local)", Some("pdf")),
     e(
         "file_inventory",

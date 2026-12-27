@@ -474,6 +474,8 @@ EXPECTED_PROVIDERS = frozenset(
         # file_inventory and lightroom scan trees too but produce no rows;
         # `pdf` converts what it scans, so it must show up here.
         "pdf",
+        # File-backed: GPX files, their waypoints and where each went.
+        "gpx",
         # File-backed: a notes folder with images and symbolic links.
         "markdown",
         "signal",
@@ -819,18 +821,18 @@ class IngestedTngPipelineTest(unittest.TestCase):
         )
         return self._spelled(group, uuid)
 
-    def _pdf_shape(self) -> dict[str, int]:
-        """The `pdf` source's contribution, by datalib_nodes kind.
+    def _shape_of(self, provider: str) -> dict[str, int]:
+        """What one source type puts in the index, by datalib_nodes kind.
 
-        Pinned rather than merely non-empty because this source is the
-        one whose output feeds the search index by *page*: silent growth
+        Pinned rather than merely non-empty: for PDFs, whose output feeds
+        the search index by *page*, silent growth
         here shows up as a slower fixture build for everyone, and a
         silent drop to zero would mean PDFs stopped being searchable
         without any test going red.
         """
         rows = self._query(
             self._index_db,
-            "SELECT kind, COUNT(*) FROM datalib_nodes WHERE provider = 'pdf' "
+            f"SELECT kind, COUNT(*) FROM datalib_nodes WHERE provider = '{provider}' "
             "GROUP BY kind ORDER BY kind;",
         )
         out: dict[str, int] = {}
@@ -2292,9 +2294,26 @@ class IngestedTngPipelineTest(unittest.TestCase):
         # log sits, and holodeck/, whose PDFs never render. The problems are
         # the corrupt file's, and the one counting the PDFs with no text.
         self.assertEqual(
-            self._pdf_shape(),
+            self._shape_of("pdf"),
             {"Folder": 5, "PDF Document": 4, "PDF Page": 6, "Problem": 2},
             "pdf datalib_nodes shape",
+        )
+        # Where the GPX tracks went is rows of `track_cells`, not nodes. The
+        # planned route has no times and still has places.
+        self.assertEqual(
+            self._shape_of("gpx"),
+            {"Folder": 5, "GPX Track": 15, "GPX Waypoint": 5},
+            "gpx datalib_nodes shape",
+        )
+        self.assertEqual(
+            self._scalar(
+                self._index_db,
+                "SELECT COUNT(DISTINCT t.document_uuid) FROM track_cells t "
+                "JOIN datalib_nodes n ON n.uuid = t.document_uuid "
+                "WHERE n.kind = 'GPX Track';",
+            ),
+            "15",
+            "every GPX track has the cells it went through",
         )
         # Cross-provider: every row is filed under its document's source.
         # Asserted over the whole

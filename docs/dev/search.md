@@ -264,6 +264,12 @@ named can be a read from disk, and a search that fetches a few hundred
 thousand takes half a minute. Nearly every slow search we have found read
 the table to test a second key.
 
+**A search by place or time reads `track_cells` first.** `tracks::read` runs
+inside the search's own read, finds the recorded tracks that were there then,
+and hands `build_where` their uuids. In an index with no tracks it is one seek
+for each resolution. What the table is for:
+[`datalib_nodes.md`](datalib_nodes.md) §"Where a track went".
+
 **Where the table has to be read, it is read in its own order.** A listing
 sorted by a column its index lacks (`created_at`, a name, a size, an author),
 or a grouping by one, finds its rows as a set of row ids first, and reads

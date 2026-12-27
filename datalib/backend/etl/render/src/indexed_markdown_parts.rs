@@ -19,6 +19,7 @@ use datalib_schema::node_renders::RenderedNodeRow;
 use datalib_schema::row_images::RowImageRow;
 use datalib_schema::sections::SectionRow;
 use datalib_schema::source_photos::SourcePhotoRow;
+use datalib_schema::track_cells::TrackCellRow;
 use datalib_sql::{sql, Sql};
 use rayon::prelude::*;
 use sqlx::SqliteConnection;
@@ -703,6 +704,22 @@ impl IndexedMarkdownStore {
                 .with_context(|| format!("source photo {} of {}", p.photo_uuid, p.document_uuid))?;
             if let Some(facts) = &mut parts[at[&p.document_uuid]].document {
                 facts.photos.push(photo);
+            }
+        }
+        let track: Vec<TrackCellRow> = sql!(
+            "etl.render.parts.read_track_cells",
+            "SELECT * FROM track_cells INDEXED BY sqlite_autoindex_track_cells_1 \
+              WHERE document_uuid IN (SELECT value FROM json_each(?)) \
+              ORDER BY document_uuid, cell, bucket_ms"
+        )
+        .query_as()
+        .bind(&documents)
+        .fetch_all(&self.pool)
+        .await
+        .context("read where the documents that are tracks went")?;
+        for t in track {
+            if let Some(facts) = &mut parts[at[&t.document_uuid]].document {
+                facts.track.push(t.track_cell());
             }
         }
         Ok(parts)

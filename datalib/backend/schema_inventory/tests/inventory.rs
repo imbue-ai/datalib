@@ -138,6 +138,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "notion/raw",
             datalib_etl_notion::ingest::schema_raw::full_ddl(),
         ),
+        ("gpx/raw", datalib_etl_gpx::ingest::schema_raw::full_ddl()),
         ("pdf/raw", datalib_etl_pdf::ingest::schema_raw::full_ddl()),
         (
             "signal/raw",
@@ -190,6 +191,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
                 datalib_schema::source_cursors::DDL,
                 datalib_schema::render_cursor::DDL,
                 datalib_schema::source_photos::DDL,
+                datalib_schema::track_cells::DDL,
                 datalib_schema::row_images::DDL,
                 datalib_schema::problem_nodes::DDL,
             ]),

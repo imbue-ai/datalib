@@ -19,6 +19,10 @@ const QUERIES: &[&str] = &["", "from:me", "picard", "warp core"];
 /// corpus's own "now" (`tests/fixtures/README.md`).
 const NOW: &str = "2369-04-15T00:00:00+00:00";
 
+/// The sources that read each file where it lies, so a library still needs
+/// their folders (`etl/files/src/in_place.rs`).
+const READ_IN_PLACE: &[&str] = &["tng_pdfs", "tng_tracks"];
+
 struct Tng {
     _dir: tempfile::TempDir,
     inputs: PathBuf,
@@ -449,8 +453,7 @@ fn an_older_copy_put_back_catches_up() {
 /// nothing else Datalib wrote: put back on a machine without the exports
 /// it was made from, the library renders and indexes the rest and answers
 /// as before. A download whose input is gone may fail, and a kept one does
-/// not. The one input it still needs is the PDFs', which that source
-/// reads where they lie (`etl/providers/pdf/INGEST.md`).
+/// not. The inputs it still needs are those of [`READ_IN_PLACE`].
 #[test]
 fn the_config_raw_and_curated_stores_are_the_backup() {
     let tng = synced_tng();
@@ -478,7 +481,7 @@ fn the_config_raw_and_curated_stores_are_the_backup() {
     sources.sort();
     assert_eq!(raw, sources, "every source left a raw store");
     std::fs::remove_dir_all(&tng.library).expect("remove the original");
-    remove_inputs_but(&tng.inputs, "tng_pdfs");
+    remove_inputs_but(&tng.inputs, READ_IN_PLACE);
 
     let (_done, outcomes) = tng.sync_as_it_ends(&kept);
     let failed: Vec<&String> = outcomes
@@ -488,7 +491,7 @@ fn the_config_raw_and_curated_stores_are_the_backup() {
         .collect();
     let gone: Vec<String> = reading
         .iter()
-        .filter(|g| g.as_str() != "tng_pdfs")
+        .filter(|g| !READ_IN_PLACE.contains(&g.as_str()))
         .map(|g| format!("{g}/ingest"))
         .collect();
     assert!(
@@ -532,10 +535,10 @@ fn take_new_problems_under_steps(before: &Value, after: &mut Value) -> Vec<Strin
 }
 
 /// Delete every source's inputs but `keep`'s.
-fn remove_inputs_but(inputs: &Path, keep: &str) {
+fn remove_inputs_but(inputs: &Path, keep: &[&str]) {
     for input in std::fs::read_dir(inputs).expect("list the inputs") {
         let input = input.expect("an input").path();
-        if input.is_dir() && !input.ends_with(keep) {
+        if input.is_dir() && !keep.iter().any(|k| input.ends_with(k)) {
             std::fs::remove_dir_all(&input).expect("remove an input");
         }
     }
@@ -639,8 +642,8 @@ fn a_source_that_no_longer_downloads_keeps_what_it_has() {
     let before = answers(&tng.library);
     let config = tng.library.join("config.toml");
     let text = std::fs::read_to_string(&config).expect("read the config");
-    std::fs::write(&config, not_downloading(&text, &["tng_pdfs"])).expect("write the config");
-    remove_inputs_but(&tng.inputs, "tng_pdfs");
+    std::fs::write(&config, not_downloading(&text, READ_IN_PLACE)).expect("write the config");
+    remove_inputs_but(&tng.inputs, READ_IN_PLACE);
 
     // An edited step is stale, so what reads the ones edited runs once
     // and finds nothing new; after that, nothing runs.

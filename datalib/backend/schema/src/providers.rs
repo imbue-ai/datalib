@@ -67,6 +67,8 @@ pub enum Provider {
     /// Docs, Sheets and Slides through Drive's and each editor's API.
     GoogleDrive,
     GoogleTakeout,
+    /// A folder of GPX files: recorded tracks and their waypoints.
+    Gpx,
     /// Granola: one meeting's notes, AI summary and transcript.
     Granola,
     /// Adobe Lightroom Classic: a catalog's photos and videos.
@@ -128,6 +130,7 @@ impl Provider {
             Provider::GoogleChat => "Google Chat",
             Provider::GoogleDrive => "Google Drive",
             Provider::GoogleTakeout => "Google Takeout",
+            Provider::Gpx => "GPX",
             Provider::Granola => "Granola",
             Provider::Lightroom => "Lightroom",
             Provider::Linkedin => "LinkedIn",

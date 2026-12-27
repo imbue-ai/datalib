@@ -542,7 +542,7 @@ onBeforeUnmount(() => {
           v-for="r in results"
           :key="r.uuid"
           class="sc-result"
-          :class="{ 'is-picked': picks.ids.has(r.uuid) }"
+          :class="{ 'is-picked': picks.ids.has(r.uuid), 'is-deleted': r.deleted_upstream_at_utc }"
           role="option"
           :data-uuid="r.uuid"
           :aria-selected="picks.ids.has(r.uuid)"
@@ -585,6 +585,7 @@ onBeforeUnmount(() => {
               }}<template v-if="r.author"> · {{ r.author }}</template
               ><template v-if="sortsBySize(sort) && r.size_bytes != null">
                 · {{ formatBytes(r.size_bytes) }}</template
+              ><template v-if="r.deleted_upstream_at_utc"> · deleted at its source</template
               ><span v-if="saidOf(r)" class="sc-said"> · {{ saidOf(r) }}</span>
             </span>
           </span>
@@ -688,6 +689,14 @@ onBeforeUnmount(() => {
 .sc-result.is-picked {
   background: color-mix(in srgb, var(--datalib-accent) 10%, var(--datalib-bg));
   border-left-color: var(--datalib-accent);
+}
+/* Kept here, deleted at its source, as the Table draws it. */
+.sc-result.is-deleted .sc-text {
+  opacity: 0.7;
+}
+.sc-result.is-deleted .sc-title,
+.sc-result.is-deleted .sc-snippet {
+  text-decoration: line-through;
 }
 .sc-tile {
   flex: 0 0 auto;

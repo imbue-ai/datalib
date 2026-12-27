@@ -622,6 +622,14 @@ fn indexes() -> impl Iterator<Item = &'static str> {
 pub const DOCUMENTS_BY_SOURCE: &str = "CREATE INDEX IF NOT EXISTS documents_by_source \
      ON datalib_nodes (source_id, uuid) WHERE is_document = 1";
 
+/// A search by place finds the tracks through some cells, and one by time
+/// those going on then, each from its index alone; only the index's.
+pub const TRACK_CELLS_BY_PLACE: &str = "CREATE INDEX IF NOT EXISTS track_cells_by_place \
+     ON track_cells (cell, first_ms, last_ms, document_uuid)";
+pub const TRACK_CELLS_BY_TIME: &str = "CREATE INDEX IF NOT EXISTS track_cells_by_time \
+     ON track_cells (first_ms, last_ms, cell, document_uuid)";
+const TRACK_INDEXES: [&str; 2] = [TRACK_CELLS_BY_PLACE, TRACK_CELLS_BY_TIME];
+
 /// A source's `embed_images` lists the images its rows carry; only the
 /// index's.
 pub const ROW_IMAGES_BY_SOURCE: &str =
@@ -696,6 +704,11 @@ fn grid_ddl() -> impl Iterator<Item = &'static str> {
         .chain(std::iter::once(EDGE_KINDS_DDL))
         .chain(FILINGS_DDL.iter().map(|(_table, ddl)| *ddl))
         .chain(SOURCE_PHOTOS_DDL.iter().map(|(_table, ddl)| *ddl))
+        .chain(
+            datalib_schema::track_cells::DDL
+                .iter()
+                .map(|(_table, ddl)| *ddl),
+        )
         .chain(
             datalib_schema::row_images::DDL
                 .iter()
@@ -845,6 +858,7 @@ fn read_indexes() -> impl Iterator<Item = &'static str> {
         .chain(TREE_INDEXES.iter().copied())
         .chain([PLACE_INDEX, IN_DOCUMENT_INDEX])
         .chain(UNDER_INDEXES.iter().copied())
+        .chain(TRACK_INDEXES)
 }
 
 /// The read indexes, which no write looks anything up by, are left out of
@@ -854,7 +868,14 @@ fn read_indexes() -> impl Iterator<Item = &'static str> {
 /// a page in every one of them, more pages than SQLite's cache holds;
 /// built at the end they are sorted and contiguous.
 async fn drop_search_indexes(conn: &mut sqlx::SqliteConnection) -> Result<()> {
-    for ddl in read_indexes() {
+    drop_indexes(conn, read_indexes()).await
+}
+
+async fn drop_indexes(
+    conn: &mut sqlx::SqliteConnection,
+    ddls: impl Iterator<Item = &'static str>,
+) -> Result<()> {
+    for ddl in ddls {
         let name = index_name(ddl).with_context(|| format!("no index name in {ddl}"))?;
         // Audited: `name` is parsed out of our own static index DDL.
         Sql::dynamic(
@@ -885,6 +906,57 @@ async fn create_search_indexes(
         progress.search_indexes_built(built + 1, ddls.len());
     }
     planner_ranks::load(conn).await
+}
+
+/// The dropped indexes were the last thing made, at the end of the file;
+/// handing their pages back puts the remade ones at the end again, in
+/// order. Left on the free list, the rest of the load and the remake take
+/// them back in whatever order the list holds, and every scan of a remade
+/// index afterwards reads a scattered file.
+async fn hand_back_dropped_pages(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    sql!(
+        "etl.render.grid.vacuum_dropped_index_pages",
+        "PRAGMA incremental_vacuum"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("hand back the dropped indexes' pages")?;
+    Ok(())
+}
+
+/// Whether to drop the tracks' two indexes before `coming` more rows of
+/// `track_cells` are written, for the end of the load to make again.
+/// Writing 1.4 million rows through both took 8 seconds and making both
+/// afterwards 2, so it pays from about a third of what the index holds.
+async fn drop_track_indexes_before(
+    conn: &mut sqlx::SqliteConnection,
+    coming: usize,
+) -> Result<bool> {
+    let enough = i64::try_from(coming).unwrap_or(i64::MAX).saturating_mul(3);
+    if enough == 0 {
+        return Ok(false);
+    }
+    let held: i64 = sql!(
+        "etl.render.grid.count_track_cells_before_load",
+        "SELECT count(*) FROM (SELECT 1 FROM track_cells LIMIT ?)"
+    )
+    .query_scalar()
+    .bind(enough.saturating_add(1))
+    .fetch_one(&mut *conn)
+    .await
+    .context("count the track rows held before a load")?;
+    if held > enough {
+        return Ok(false);
+    }
+    drop_indexes(conn, TRACK_INDEXES.into_iter()).await?;
+    hand_back_dropped_pages(conn).await?;
+    tracing::info!(
+        coming,
+        held,
+        "remaking the tracks' indexes after this source"
+    );
+    Ok(true)
 }
 
 /// Whether the rest of a source's load should drop the search indexes
@@ -954,20 +1026,7 @@ impl RemakeProbe {
         // Inside the source's transaction, so a reader keeps the indexed
         // state it had until the remade one commits.
         drop_search_indexes(conn).await?;
-        // The dropped indexes were the last thing made, at the end of the
-        // file; handing their pages back puts the remade ones at the end
-        // again, in order. Left on the free list, the rest of the load and
-        // the remake take them back in whatever order the list holds,
-        // and every scan of a remade index afterwards reads a scattered
-        // file.
-        sql!(
-            "etl.render.grid.vacuum_dropped_index_pages",
-            "PRAGMA incremental_vacuum"
-        )
-        .query()
-        .execute(&mut **conn)
-        .await
-        .context("hand back the dropped indexes' pages")?;
+        hand_back_dropped_pages(conn).await?;
         tracing::info!(
             applied,
             applying,
@@ -1532,6 +1591,8 @@ pub struct RenderedDocument {
     /// The photos or videos this document is, as its source describes
     /// them; owned by the document like its contacts.
     pub photos: Vec<NormalizedPhoto>,
+    /// Where this document went and when, where it is a track: a GPX file.
+    pub track: Vec<datalib_schema::track_cells::TrackCell>,
     /// The images its rows carry, each kept in a blob store; owned by
     /// the document like its photos.
     pub images: Vec<datalib_schema::row_images::RowImage>,
@@ -2507,6 +2568,8 @@ struct Load<'a> {
     write_lock: &'a WriteLock,
     source: &'a str,
     probe: Option<RemakeProbe>,
+    /// Whether to look at how many track rows the first page brings.
+    tracks_undecided: bool,
     /// How many nodes there are to write or take away.
     of: usize,
     applied: usize,
@@ -2528,6 +2591,7 @@ impl<'a> Load<'a> {
             write_lock,
             source,
             probe,
+            tracks_undecided: !building,
             of,
             applied: 0,
             done: Loaded::default(),
@@ -2545,6 +2609,15 @@ impl<'a> Load<'a> {
             })
             .collect();
         let mut guard = self.write_lock.acquire().await?;
+        if self.tracks_undecided && !parts.is_empty() {
+            self.tracks_undecided = false;
+            let cells: usize = parts
+                .iter()
+                .filter_map(|p| Some(p.document.as_ref()?.track.len()))
+                .sum();
+            let coming = cells * self.of / parts.len();
+            self.done.remade |= drop_track_indexes_before(guard.conn(), coming).await?;
+        }
         let removed = page::put_in_index(guard.conn(), self.write_lock, &parts, gone)
             .await
             .with_context(|| format!("write a page of {}'s nodes", self.source))?;
@@ -2558,7 +2631,7 @@ impl<'a> Load<'a> {
             .extend(parts.iter().map(|p| p.owner().to_string()));
         if self.applied * 20 >= self.of {
             if let Some(probe) = self.probe.take() {
-                done.remade = probe.decide(self.write_lock, self.applied, self.of).await?;
+                done.remade |= probe.decide(self.write_lock, self.applied, self.of).await?;
             }
         }
         Ok(())
@@ -3100,6 +3173,7 @@ mod insert_round_trip_tests {
             document_uuid: Some("md-1701".into()),
             size_bytes: Some(4_096),
             item_count: Some(17),
+            deleted_upstream_at_utc: Some("2026-07-01T00:00:00.000000+00:00".into()),
             diff_status: Some("modified".into()),
             diff_changed_columns: Some("text|author".into()),
             supplied_terms: Some(r#"[["label","Inbox"]]"#.into()),
@@ -3214,6 +3288,7 @@ mod write_lock_tests {
             document_uuid: Some(uuid.clone()),
             size_bytes: None,
             item_count: Some(1),
+            deleted_upstream_at_utc: None,
             diff_status: None,
             diff_changed_columns: None,
             supplied_terms: None,
@@ -3234,6 +3309,7 @@ mod write_lock_tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems: Vec::new(),
         }
@@ -4332,6 +4408,7 @@ mod source_cursor_tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems: Vec::new(),
         }
@@ -5410,6 +5487,63 @@ mod source_cursor_tests {
             .await
             .unwrap();
         assert_eq!(auto_vacuum, 2);
+    }
+
+    /// The tracks' indexes are made again after a source that brings many
+    /// track rows, and kept up through one that brings few.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_source_of_many_tracks_remakes_their_indexes() {
+        let td = tempdir().unwrap();
+        let root = td.path();
+        let pool = index_pool(root).await;
+        let track = |source: &str, id: &str, rows: i64| {
+            let mut md = doc(source, id, "a track");
+            let cells = (0..rows).map(|cell| datalib_schema::track_cells::TrackCell {
+                cell,
+                bucket_ms: 0,
+                first_ms: Some(1),
+                last_ms: Some(2),
+                point_count: 1,
+            });
+            md.track = cells.collect();
+            md
+        };
+        let letters: Vec<_> = (1..=60)
+            .map(|i| doc("letters", &format!("md-l{i}"), "a letter"))
+            .collect();
+        render(root, "letters", &letters);
+        build_grid_index(&pool, root, |_: &str| {}, None)
+            .await
+            .unwrap();
+
+        for (source, rows, remakes) in [("years", 30, 1), ("day", 2, 0)] {
+            render(
+                root,
+                source,
+                &[track(source, &format!("md-{source}"), rows)],
+            );
+            let pass = build_grid_index(&pool, root, |_: &str| {}, None)
+                .await
+                .unwrap();
+            assert_eq!(pass.search_indexes_remade, remakes, "{source}");
+            let made: i64 = test_sql!(
+                "SELECT count(*) FROM sqlite_master \
+                  WHERE name IN ('track_cells_by_place', 'track_cells_by_time')"
+            )
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(made, 2, "{source}");
+        }
+        let held: i64 = test_sql!(
+            "SELECT count(*) FROM track_cells INDEXED BY track_cells_by_place WHERE cell >= 0"
+        )
+        .query_scalar()
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(held, 32);
     }
 
     /// Guards a reset of a source that held most of the index: its

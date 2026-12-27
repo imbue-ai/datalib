@@ -119,12 +119,20 @@ pub fn resolution_for_zoom(z: u8, detail: i8) -> Resolution {
     Resolution::try_from(r.clamp(0, 15) as u8).expect("clamped to H3's resolutions")
 }
 
-/// The ranges of stored cells (`datalib_h3::finest_range`) that hold every
-/// cell at `resolution` whose outline reaches into the tile, and some just
-/// outside it; `None` when the tile holds too many cells to list. The tile
-/// is covered at the coarser of `resolution` and [`cover_resolution`], so a
-/// fine resolution costs no more to cover than the zoom's own.
+/// The ranges of stored cells (`datalib_h3::finest_range`) that
+/// [`cells_touching`] covers.
 pub fn ranges_touching(tile: TileId, resolution: Resolution) -> Option<Vec<RangeInclusive<i64>>> {
+    Some(datalib_h3::merged_ranges(&cells_touching(
+        tile, resolution,
+    )?))
+}
+
+/// Cells that hold every cell at `resolution` whose outline reaches into the
+/// tile, and some just outside it; `None` when the tile holds too many to
+/// list. The tile is covered at the coarser of `resolution` and
+/// [`cover_resolution`], so a fine resolution costs no more to cover than the
+/// zoom's own.
+pub fn cells_touching(tile: TileId, resolution: Resolution) -> Option<Vec<CellIndex>> {
     let b = tile.bounds();
     let top_row = tile.y == 0;
     let bottom_row = tile.y + 1 == 1 << tile.z;
@@ -134,8 +142,7 @@ pub fn ranges_touching(tile: TileId, resolution: Resolution) -> Option<Vec<Range
         ..b
     };
     let covered_at = resolution.min(cover_resolution(tile.z));
-    let cells = datalib_h3::cover(&reach, covered_at)?;
-    Some(datalib_h3::merged_ranges(&cells))
+    datalib_h3::cover(&reach, covered_at)
 }
 
 /// The tile as a Mapbox Vector Tile: [`CELLS_LAYER`] holds each cell's

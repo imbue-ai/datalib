@@ -693,6 +693,25 @@ impl Listing {
     /// the listing took *before* this read, so a write landing during it
     /// moves the stat, and the next scan looks again.
     pub async fn read(&self, f: &ListedFile) -> Result<ReadFile> {
+        let file = self.read_now(f)?;
+        self.write_hashes_of_many().await?;
+        Ok(file)
+    }
+
+    /// [`Self::read`] each of `files` and do `work` on it, on every core:
+    /// what came of each, in their order.
+    pub async fn read_each<T: Send>(
+        &self,
+        files: &[&ListedFile],
+        work: impl Fn(&ListedFile, ReadFile) -> T + Sync,
+    ) -> Result<Vec<Result<T>>> {
+        let each = files.par_iter().map(|f| Ok(work(f, self.read_now(f)?)));
+        let done = each.collect();
+        self.write_hashes_of_many().await?;
+        Ok(done)
+    }
+
+    fn read_now(&self, f: &ListedFile) -> Result<ReadFile> {
         let loud = (f.size as u64 >= LOUD_BYTES).then(|| {
             let name = file_name(&f.path);
             let size = human_bytes(f.size as u64);
@@ -712,16 +731,10 @@ impl Listing {
         self.files_read.fetch_add(1, Ordering::Relaxed);
         self.bytes_read
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
-        let batch = {
-            let mut unwritten = self.unwritten.lock().expect("no panic holds this lock");
-            unwritten.push(self.print(&f.rel, &f.stat, blake3));
-            if unwritten.len() >= READS_BETWEEN_WRITES {
-                std::mem::take(&mut *unwritten)
-            } else {
-                Vec::new()
-            }
-        };
-        self.cache.store(&batch).await?;
+        let print = self.print(&f.rel, &f.stat, blake3);
+        let mut unwritten = self.unwritten.lock().expect("no panic holds this lock");
+        unwritten.push(print);
+        drop(unwritten);
         Ok(ReadFile {
             file: ScannedFile {
                 path: f.path.clone(),
@@ -731,6 +744,17 @@ impl Listing {
             },
             bytes,
         })
+    }
+
+    async fn write_hashes_of_many(&self) -> Result<()> {
+        let batch = {
+            let mut unwritten = self.unwritten.lock().expect("no panic holds this lock");
+            match unwritten.len() >= READS_BETWEEN_WRITES {
+                true => std::mem::take(&mut *unwritten),
+                false => Vec::new(),
+            }
+        };
+        self.cache.store(&batch).await
     }
 
     /// Write the hashes the reads left. Call when the reading is done: one
@@ -791,7 +815,8 @@ impl Listing {
         let mut unreadable = Vec::new();
         // Written back between batches, so a scan that is stopped halfway
         // resumes instead of starting over.
-        for batch in batches_of_bytes(&files, FLUSH_BYTES) {
+        let to_read = |f: &ListedFile| if f.known.is_none() { f.size as u64 } else { 0 };
+        for batch in batches_of_bytes(&files, FLUSH_BYTES, to_read) {
             let hashes: Vec<Result<Blake3>> = batch
                 .par_iter()
                 .map(|f| match f.known {
@@ -1044,14 +1069,16 @@ impl<'a> ListingChanges<'a> {
     }
 }
 
-/// `files` cut into runs of about `limit` bytes.
-fn batches_of_bytes<'a>(files: &'a [&'a ListedFile], limit: u64) -> Vec<&'a [&'a ListedFile]> {
+/// `files` cut into runs of about `limit` bytes, as `bytes_of` counts them.
+pub(crate) fn batches_of_bytes<'a>(
+    files: &'a [&'a ListedFile],
+    limit: u64,
+    bytes_of: impl Fn(&ListedFile) -> u64,
+) -> Vec<&'a [&'a ListedFile]> {
     let mut batches = Vec::new();
     let (mut start, mut bytes) = (0, 0u64);
     for (i, f) in files.iter().enumerate() {
-        if f.known.is_none() {
-            bytes += f.size as u64;
-        }
+        bytes += bytes_of(f);
         if bytes >= limit {
             batches.push(&files[start..=i]);
             (start, bytes) = (i + 1, 0);
@@ -1096,7 +1123,7 @@ impl<'a> ListProgress<'a> {
     }
 }
 
-fn file_name(path: &Path) -> String {
+pub(crate) fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()

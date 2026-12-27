@@ -23,12 +23,16 @@ export function clampView(v: View): View {
   };
 }
 
+/// What a hexagon counts: the search's nodes with a place there, or the
+/// recorded tracks it finds that went through.
+export type Counted = "cells" | "track_cells";
+
 /// The cell tiles' URL template for a search, as MapLibre fills it in;
 /// MapLibre needs it absolute.
-export function cellsTileUrl(origin: string, q: string, detail: number): string {
+export function cellsTileUrl(origin: string, counted: Counted, q: string, detail: number): string {
   const params = new URLSearchParams({ q });
   if (detail) params.set("detail", String(detail));
-  return `${origin}${UNIFIED_GRID_AND_SEARCH_INDEX}/cells/{z}/{x}/{y}?${params.toString()}`;
+  return `${origin}${UNIFIED_GRID_AND_SEARCH_INDEX}/${counted}/{z}/{x}/{y}?${params.toString()}`;
 }
 
 /// The smallest box holding every point, `[lng, lat]`, taken the short
@@ -119,6 +123,19 @@ export function shortCount(n: number): string {
   if (n < 10_000) return n.toLocaleString();
   if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
   return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/// `1 row`, `2,000 rows`.
+export function countOf(n: number, one: string): string {
+  return `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+}
+
+/// What a hexagon holds, for its tip.
+export function heldThere(held: { nodes: number; tracks: number }): string {
+  const parts = [];
+  if (held.nodes) parts.push(countOf(held.nodes, "row"));
+  if (held.tracks) parts.push(countOf(held.tracks, "recorded track"));
+  return parts.join(" · ");
 }
 
 /// Whether a colour as a canvas spells it back (`#rrggbb` or
@@ -234,9 +251,10 @@ export function inRoom(
 }
 
 /// What the card keeps across a re-run: the search, the view, how much
-/// finer or coarser than the zoom picks. Written only once a person
+/// finer or coarser than the zoom picks, whether it draws the recorded
+/// tracks. Written only once a person
 /// changed one, so a pristine card keeps clean state and fits its data.
-export type PlacesState = { q: string; view: View | null; detail: number };
+export type PlacesState = { q: string; view: View | null; detail: number; tracks: boolean };
 
 export function decodeState(s: string): PlacesState {
   const p = new URLSearchParams(s);
@@ -250,6 +268,7 @@ export function decodeState(s: string): PlacesState {
     q: p.get("q") ?? "",
     view,
     detail: Number.isInteger(detail) ? Math.max(-3, Math.min(3, detail)) : 0,
+    tracks: p.get("tracks") !== "off",
   };
 }
 
@@ -261,5 +280,6 @@ export function encodeState(st: PlacesState): string {
     p.set("at", `${v.lat.toFixed(5)},${v.lng.toFixed(5)},${v.zoom.toFixed(2)}`);
   }
   if (st.detail) p.set("detail", String(st.detail));
+  if (!st.tracks) p.set("tracks", "off");
   return p.toString();
 }

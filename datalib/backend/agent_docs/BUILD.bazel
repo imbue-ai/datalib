@@ -16,6 +16,7 @@ rust_library(
         "//docs/dev:chips.md",
         "//docs/dev:config_model.md",
         "//docs/dev:contacts.md",
+        "//docs/dev:deleted_upstream.md",
         "//docs/dev:doltlite.md",
         "//docs/dev:edges.md",
         "//docs/dev:datalib_nodes.md",

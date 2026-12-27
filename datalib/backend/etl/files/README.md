@@ -229,6 +229,60 @@ The `email` mbox mode and a Gmail source's Takeout use it. The
 stamps its parts per feed, so turning a feed off does not count as a
 change.
 
+## A folder indexed in place
+
+`in_place` is the whole download of a source whose files stay the person's
+own: it lists the folder, hands each file it has not met to the source to
+read, and keeps what the source says of it. `pdf` and `gpx` are on it. A
+source gives it a table name's prefix, a way to tell its files by their path,
+and a function from bytes to one row (`InPlace::Content`), and gets these:
+
+| table | what it holds |
+|---|---|
+| the source's own | one row for each distinct content, by the hash of its bytes |
+| `<p>_paths` | each file in the folder, and the hash of its bytes |
+| `<p>_scan_meta` | the folder scanned |
+| `<p>_deleted_files` | each file that is gone and kept |
+| `<p>_copies` | which files' bytes are in the blob store |
+
+- **A content is read once**, and never again while a path has it. A file
+  that would not read is tried again every scan.
+- **Files are read on every core**, about `InPlace::BYTES_AT_ONCE` of them
+  together, and two copies met together are both read. A source whose parser
+  can take far more memory than the file is long says 0, for one at a time.
+- **A path is named by the bytes that were read**, not by the hash the
+  scan's cache gave, which only decides whether to look.
+- **Copies are made only for a source that keeps deleted files**, and go
+  when the setting does or when nothing names them.
+- **A scan commits at its end.** One that is killed leaves the store as the
+  scan before left it.
+
+The render reads the tables through `datalib_etl_doc_common::in_place`,
+which says where a content's bytes are now: in the folder, or for a deleted
+file, in the blob store.
+
+`markdown` and `media` are not on it. A note is its path and not its bytes,
+and its text is kept; a media library is read in passes over files too large
+to hold, and is never copied.
+
+## When a file is deleted
+
+A complete scan that does not find a file deletes what was kept of it, or
+with `when_deleted_upstream = "keep_local_copy"` keeps it and marks it
+([`deleted_upstream.md`](/docs/dev/deleted_upstream.md)). `in_place` does
+this for its sources. A source that keeps its rows by path calls
+`deleted_files::settle`, which is given what was marked, what is there and
+what is gone, and says which rows to mark, unmark and delete. The same rules
+hold for both:
+
+- **Bytes that are in the folder under another path were moved**, so the old
+  path is deleted and not marked.
+- **A scan that could not read part of the folder deletes and marks
+  nothing.**
+- **A mark is made once** and keeps its time until the file is back or the
+  setting is turned off, which deletes everything marked at the next
+  complete scan.
+
 ## An export as it was sent
 
 `archive` reads an export left as its `.zip` or `.tgz` parts, without

@@ -415,6 +415,12 @@ class Facts:
                 "SELECT rowid FROM datalib_nodes WHERE h3 IS NOT NULL"
             )
         } - self.located.keys()
+        # Where a recorded track went, and when, is only in that table too.
+        self.tracks: Ids = {
+            self.id[d]
+            for (d,) in db.execute("SELECT DISTINCT document_uuid FROM track_cells")
+            if d in self.id
+        }
         db.close()
         self.all: Ids = set(self.uuid)
         self.below: dict[int, list[int]] = collections.defaultdict(list)
@@ -599,9 +605,13 @@ class Oracle:
 
     def either_way(self, terms: list[Term]) -> Ids:
         """The rows `terms` may keep or not: for a `bbox:`, those just
-        outside it, and those whose coordinates only the search holds."""
+        outside it, and those whose coordinates only the search holds. A
+        track is found by a time it was recording in, which may be before it
+        was last touched."""
         boxed = any(t.key == "bbox" for t in terms)
+        ends = any(t.key == ("after" if t.negate else "before") for t in terms)
         out: Ids = set(self.facts.somewhere) if boxed else set()
+        out |= self.facts.tracks if boxed or ends else set()
         for box in (Box.read(t.value) for t in terms if t.key == "bbox"):
             rim = box.rim_km()
             out |= {

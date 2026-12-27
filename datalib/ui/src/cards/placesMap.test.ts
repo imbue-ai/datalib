@@ -6,6 +6,7 @@ import {
   decodeLine,
   decodeState,
   encodeState,
+  heldThere,
   inRoom,
   isDarkColor,
   outlineCorners,
@@ -20,10 +21,12 @@ describe("places map", () => {
   /// MapLibre fills in `{z}/{x}/{y}` itself, so they stay as written while
   /// the search is escaped.
   it("asks the applet for a search's cell tiles", () => {
-    expect(cellsTileUrl("http://localhost:1", "kind:Photo a&b", 0)).toBe(
+    expect(cellsTileUrl("http://localhost:1", "cells", "kind:Photo a&b", 0)).toBe(
       "http://localhost:1/applet/unified_grid_and_search_index/cells/{z}/{x}/{y}?q=kind%3APhoto+a%26b",
     );
-    expect(cellsTileUrl("http://h", "", -2)).toMatch(/\/cells\/\{z\}\/\{x\}\/\{y\}\?q=&detail=-2$/);
+    expect(cellsTileUrl("http://h", "track_cells", "", -2)).toMatch(
+      /\/track_cells\/\{z\}\/\{x\}\/\{y\}\?q=&detail=-2$/,
+    );
   });
 
   it("fits points the short way round the globe", () => {
@@ -79,8 +82,13 @@ describe("places map", () => {
   });
 
   it("keeps a moved view and a detail, and nothing for a fresh card", () => {
-    expect(encodeState({ q: "", view: null, detail: 0 })).toBe("");
-    const st = { q: "source:photos", view: { lat: 37.8, lng: -122.4, zoom: 12.5 }, detail: -1 };
+    expect(encodeState({ q: "", view: null, detail: 0, tracks: true })).toBe("");
+    const st = {
+      q: "source:photos",
+      view: { lat: 37.8, lng: -122.4, zoom: 12.5 },
+      detail: -1,
+      tracks: false,
+    };
     expect(decodeState(encodeState(st))).toEqual(st);
     expect(decodeState("detail=9").detail).toBe(3);
   });
@@ -91,6 +99,12 @@ describe("places map", () => {
       "12k",
       "2.5M",
     ]);
+  });
+
+  it("says what a hexagon holds, and nothing of what it does not", () => {
+    expect(heldThere({ nodes: 1, tracks: 0 })).toBe("1 row");
+    expect(heldThere({ nodes: 0, tracks: 1 })).toBe("1 recorded track");
+    expect(heldThere({ nodes: 2, tracks: 1200 })).toBe("2 rows · 1,200 recorded tracks");
   });
 
   it("tells a dark background from a light one", () => {

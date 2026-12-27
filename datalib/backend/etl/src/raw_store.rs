@@ -111,7 +111,7 @@ impl Sealer {
     /// Delete `keys` from the blob store, with the bytes no other key
     /// holds, at the next seal. Hand over only keys whose edge rows are
     /// already gone in a committed transaction, and whose bytes the store
-    /// can make again: nothing else deletes from the blob store.
+    /// can make again or the person chose not to keep: nothing else deletes from the blob store.
     pub fn forget_once_sealed(&self, keys: Vec<crate::blob_cas::Unneeded>) {
         self.state.unneeded.lock().unwrap().extend(keys);
     }

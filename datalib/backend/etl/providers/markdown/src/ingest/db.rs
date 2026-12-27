@@ -4,13 +4,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::bulk::{bulk_upsert_first_seen_in_tx, bulk_upsert_in_tx};
+use datalib_etl_files::deleted_files::{self, ByPath, Settled};
 use datalib_etl_files::file_changes_scan::ScannedFile;
 use datalib_etl_files::file_checkpoint;
 use datalib_problems::{Problem, Severity};
 use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
-    full_ddl, MarkdownAttachmentRow, MarkdownFileRow, MarkdownScanMetaRow, LADDER, MARKDOWN_FILES,
+    full_ddl, MarkdownAttachmentRow, MarkdownFileRow, MarkdownScanMetaRow, LADDER,
+    MARKDOWN_DELETED_FILES, MARKDOWN_FILES,
 };
 use datalib_sql::sql;
 
@@ -95,36 +97,65 @@ impl RawDb {
         Ok(())
     }
 
-    /// Delete the note or image of a file that is gone, with its sidecar row, its
-    /// problems and its row in `ingested_files` — in one transaction, so a
-    /// crash leaves the file stamped and the next run retries.
-    pub async fn delete_file(&self, scope: &str, rel: &str) -> Result<()> {
+    /// Every note and image held, by path.
+    pub async fn held(&self) -> Result<ByPath> {
+        let rows: Vec<(String, String)> = sql!(
+            "markdown.list_file_hashes",
+            "SELECT id, blake3 FROM markdown_files
+              UNION ALL
+             SELECT name, blake3 FROM markdown_attachments WHERE blake3 IS NOT NULL"
+        )
+        .query_as()
+        .fetch_all(self.pool())
+        .await
+        .context("load the paths held")?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Mark the files that are gone and kept, and delete the note or image of
+    /// each of the others with its sidecar row, its problems and its row in
+    /// `ingested_files` — in one transaction, so a crash leaves them stamped
+    /// and the next run retries. A kept file's stamp goes too, so one that
+    /// comes back is read again.
+    pub async fn settle(
+        &self,
+        scope: &str,
+        settled: &Settled,
+        now: &IsoOffsetTimestamp,
+    ) -> Result<()> {
         let mut tx = self.pool().begin().await.context("begin delete tx")?;
+        let gone = serde_json::to_string(&settled.delete)?;
         for sql in [
             sql!(
-                "markdown.delete_file.delete_markdown_files",
-                "DELETE FROM markdown_files WHERE id = ?"
+                "markdown.delete_files.delete_markdown_files",
+                "DELETE FROM markdown_files WHERE id IN (SELECT value FROM json_each(?))"
             ),
             sql!(
-                "markdown.delete_file.delete_markdown_files_bookkeeping",
-                "DELETE FROM markdown_files_bookkeeping WHERE id = ?"
+                "markdown.delete_files.delete_markdown_files_bookkeeping",
+                "DELETE FROM markdown_files_bookkeeping WHERE id IN (SELECT value FROM json_each(?))"
             ),
             sql!(
-                "markdown.delete_file.delete_markdown_attachments",
+                "markdown.delete_files.delete_markdown_attachments",
                 "DELETE FROM markdown_attachments INDEXED BY markdown_attachments_by_name
-                  WHERE name = ?"
+                  WHERE name IN (SELECT value FROM json_each(?))"
             ),
         ] {
             sql.query()
-                .bind(rel)
+                .bind(&gone)
                 .execute(&mut *tx)
                 .await
-                .context("delete a note or an image")?;
+                .context("delete notes and images")?;
         }
-        datalib_etl::download_problems::delete_record_problems(&mut tx, MARKDOWN_FILES, &[rel])
+        let deleted: Vec<&str> = settled.delete.iter().map(String::as_str).collect();
+        datalib_etl::download_problems::delete_record_problems(&mut tx, MARKDOWN_FILES, &deleted)
             .await?;
-        file_checkpoint::delete_file_stamp(&mut tx, scope, rel).await?;
-        tx.commit().await.context("commit delete tx")?;
-        Ok(())
+        for path in deleted
+            .into_iter()
+            .chain(settled.mark.keys().map(String::as_str))
+        {
+            file_checkpoint::delete_file_stamp(&mut tx, scope, path).await?;
+        }
+        deleted_files::write(&mut tx, MARKDOWN_DELETED_FILES, settled, now).await?;
+        tx.commit().await.context("commit delete tx")
     }
 }

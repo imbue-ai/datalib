@@ -62,6 +62,7 @@ rust_binary(
         "//datalib/backend/etl/providers/linkedin_render:datalib_etl_linkedin_render",
         "//datalib/backend/etl/providers/notion_render:datalib_etl_notion_render",
         "//datalib/backend/etl/providers/markdown_render:datalib_etl_markdown_render",
+        "//datalib/backend/etl/providers/gpx_render:datalib_etl_gpx_render",
         "//datalib/backend/etl/providers/pdf_render:datalib_etl_pdf_render",
         "//datalib/backend/etl/providers/signal_render:datalib_etl_signal_render",
         "//datalib/backend/etl/providers/todoist_render:datalib_etl_todoist_render",
