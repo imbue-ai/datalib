@@ -72,6 +72,12 @@ first row's document into the preview, and a run asks one query straight
 after another, which came out about 20% faster than the same requests three
 seconds apart, the gap a person leaves.
 
+Times move with whatever else the machine is doing. The report, `compare`
+and `history` therefore also give each query's SQL work, which does not: the
+steps SQLite's virtual machine took, and the rows its loops visited. Compare
+those between two builds on the same clone. Neither is a time: the full-text
+index scores a match, or skips along a word's list, inside one step.
+
 A run also keeps what every SQL statement the applet ran for each query did
 (by the name it carries: how often it ran, the rows it answered and walked,
 the index each of its loops read, its time), and the applet's lines about a
@@ -540,6 +546,77 @@ def add_work(
         t["max_micros"] = max(t["max_micros"], int(w.get("max_micros", 0)))
         for loop, n in (w.get("loops") or {}).items():
             t["loops"][loop] = t["loops"].get(loop, 0) + int(n)
+
+
+# What a query's statements did that a busy machine does not change, where
+# its time does.
+WORK_COUNTS = {"vm_steps": "SQL steps", "rows_scanned": "rows scanned"}
+
+
+def work_of(result: dict[str, Any]) -> dict[str, int] | None:
+    """What all of one query's statements did, in counts; None when the run
+    did not measure it."""
+    if "work" in result:
+        return result["work"]
+    worked = result.get("sql_work")
+    if not worked:
+        return None
+    return {k: sum(int(w.get(k, 0)) for w in worked.values()) for k in WORK_COUNTS}
+
+
+def millions(n: float) -> str:
+    return f"{n / 1e6:.2f}M"
+
+
+def work_table(results: list[dict[str, Any]]) -> list[str]:
+    """The counts a query took, all of its answers together."""
+    counted = [w for r in results if (w := work_of(r)) is not None]
+    if not counted:
+        return []
+    lines = [
+        "",
+        "the SQL work a query took, which a busy machine does not change:",
+        "",
+        "| work | n | p50 | p90 | max | all of them |",
+        "|---|---|---|---|---|---|",
+    ]
+    for k, name in WORK_COUNTS.items():
+        ns = sorted(w[k] for w in counted)
+        lines.append(
+            f"| {name} | {len(ns)} | {millions(statistics.median(ns))} | "
+            f"{millions(ns[min(len(ns) - 1, int(len(ns) * 0.9))])} | "
+            f"{millions(ns[-1])} | {millions(sum(ns))} |"
+        )
+    return lines
+
+
+def work_moved(
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]], top: int = 10
+) -> list[str]:
+    """The work of the queries two runs both measured, and the ones whose
+    steps moved most."""
+    both = [
+        (r, b, a)
+        for was, r in pairs
+        if (b := work_of(was)) is not None and (a := work_of(r)) is not None
+    ]
+    if not both:
+        return []
+    cell = lambda s: str(s).replace("|", "\\|")
+    lines = ["", f"the SQL work of the {len(both)} queries both runs measured:", ""]
+    lines += ["| target | query | " + " | ".join(WORK_COUNTS.values()) + " |"]
+    lines += ["|---" * (len(WORK_COUNTS) + 2) + "|"]
+
+    def row(name: str, q: str, before: dict[str, int], after: dict[str, int]) -> str:
+        moved = [f"{millions(before[k])} → {millions(after[k])}" for k in WORK_COUNTS]
+        return f"| {name} | {cell(q)} | " + " | ".join(moved) + " |"
+
+    total = [{k: sum(x[i][k] for x in both) for k in WORK_COUNTS} for i in (1, 2)]
+    lines.append(row("all", "", *total))
+    moved = [x for x in both if x[1]["vm_steps"] != x[2]["vm_steps"]]
+    moved.sort(key=lambda x: -abs(x[2]["vm_steps"] - x[1]["vm_steps"]))
+    lines += [row(r["id"], r["q"][:40], b, a) for r, b, a in moved[:top]]
+    return lines
 
 
 def statement_of(
@@ -1397,6 +1474,7 @@ def first_pages_report(record: dict[str, Any]) -> str:
         if not r.get("unasked")
     ]
     lines += memory_lines(record)
+    lines += work_table(first_pages)
     lines += sql_work_table(first_pages)
     return "\n".join(lines)
 
@@ -1618,6 +1696,7 @@ def report(record: dict[str, Any]) -> str:
     lines += quoting_table(record, modes)
     lines += memory_lines(record)
     lines += requests_table(results)
+    lines += work_table(results)
     lines += statements_table(results)
     lines += sql_work_table(results)
     if record.get("first_ms"):
@@ -1853,6 +1932,7 @@ def keep(args: argparse.Namespace) -> None:
                         "memory",
                     )
                 },
+                "work": work_of(r),
                 "modes": {
                     m: {k: a[k] for k in KEPT_ANSWER_KEYS if k in a}
                     for m, a in r["modes"].items()
@@ -1879,11 +1959,11 @@ def history(args: argparse.Namespace) -> None:
     the same eval set; a change of set is marked where it happens."""
     answers = [*MODES, APP]
     print(
-        "| at | commit | note | rows | load | peak memory | "
+        "| at | commit | note | rows | load | peak memory | SQL steps p50 | "
         + " | ".join(answers)
         + " |"
     )
-    print("|---" * (len(answers) + 6) + "|")
+    print("|---" * (len(answers) + 7) + "|")
     evals = None
     kept = [load(str(path)) for path in Path(args.history).glob("*.json")]
     for record in sorted(kept, key=lambda r: ran_at(r["at"])):
@@ -1904,8 +1984,10 @@ def history(args: argparse.Namespace) -> None:
         rows = sum((record.get("corpus") or {}).values())
         busy = " to ".join(str(x) for x in made.get("load", [])) or "?"
         held = memory_size((record.get("memory") or {}).get("peak"))
+        steps = [w["vm_steps"] for r in record["results"] if (w := work_of(r))]
+        worked = millions(statistics.median(steps)) if steps else ""
         print(
-            f"| {record['at'][:16]} | {commit} | {note} | {rows} | {busy} | {held} | "
+            f"| {record['at'][:16]} | {commit} | {note} | {rows} | {busy} | {held} | {worked} | "
             + " | ".join(cells)
             + " |"
         )
@@ -1916,6 +1998,8 @@ def compare(args: argparse.Namespace) -> None:
     after = load(args.after)
     old = {(r["id"], r["q"]): r for r in before["results"]}
     print("before:\n" + report(before) + "\n\nafter:\n" + report(after) + "\n")
+    pairs = [(old[k], r) for r in after["results"] if (k := (r["id"], r["q"])) in old]
+    print("\n".join(work_moved(pairs)) + "\n")
     print("| target | query | answer | before | after |")
     print("|---|---|---|---|---|")
     for r in after["results"]:

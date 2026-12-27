@@ -42,6 +42,9 @@ from search_eval import (
     statement_from_log_line,
     statement_from_run_store,
     statements_table,
+    work_moved,
+    work_of,
+    work_table,
 )
 
 
@@ -368,6 +371,10 @@ class FirstPages(unittest.TestCase):
             printed, code = io.StringIO(), 0
             with (
                 unittest.mock.patch.object(search_eval, "connect", lambda *_: Server()),
+                # It asks git, and a test's sandbox is no checkout.
+                unittest.mock.patch.object(
+                    search_eval, "provenance", lambda *_: {"load": [0.0]}
+                ),
                 contextlib.redirect_stdout(printed),
                 contextlib.redirect_stderr(io.StringIO()),
             ):
@@ -603,6 +610,55 @@ class SqlWork(unittest.TestCase):
     def test_a_missing_or_broken_header_is_no_work(self):
         self.assertEqual(sql_work_of(None), {})
         self.assertEqual(sql_work_of("not json"), {})
+
+    def test_a_querys_work_is_the_same_kept_as_whole(self):
+        whole = {"id": "A", "q": "x", "sql_work": {"a": LOOKUP, "b": LOOKUP}}
+        self.assertEqual(work_of(whole), {"vm_steps": 600, "rows_scanned": 80})
+        with tempfile.TemporaryDirectory() as tmp:
+            made = {"commit": "c" * 40, "load": [1.0]}
+            run = {"at": "2026-12-27T17:00:00+0000", "provenance": made}
+            results = Path(tmp) / "run.json"
+            results.write_text(json.dumps({**run, "results": [{**whole, "modes": {}}]}))
+            args = argparse.Namespace(
+                results=str(results), note="n", commit=None, history=tmp + "/kept"
+            )
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                search_eval.keep(args)
+                kept = load(printed.getvalue().strip())
+                search_eval.history(args)
+        self.assertEqual(work_of(kept["results"][0]), work_of(whole))
+        header, _, row = printed.getvalue().splitlines()[1:]
+        self.assertEqual(header.count("|"), row.count("|"))
+        self.assertIn("| 0.00M |", row)
+
+    def test_a_run_that_measured_no_work_reports_none(self):
+        for unmeasured in ({"sql_work": {}}, {"work": None}, {}):
+            self.assertIsNone(work_of(unmeasured))
+            self.assertEqual(work_table([unmeasured]), [])
+            self.assertEqual(
+                work_moved([(unmeasured, {"sql_work": {"a": LOOKUP}})]), []
+            )
+
+    def test_the_work_table_and_what_moved_most(self):
+        def took(name, steps):
+            work = {"vm_steps": steps, "rows_scanned": 1_000_000}
+            return {"id": name, "q": f"{name} | q", "work": work}
+
+        before = [took("A", 5_000_000), took("B", 90_000_000), took("C", 7_000_000)]
+        after = [took("A", 6_000_000), took("B", 10_000_000), took("C", 7_000_000)]
+        self.assertIn(
+            "| SQL steps | 3 | 7.00M | 90.00M | 90.00M | 102.00M |", work_table(before)
+        )
+        moved = work_moved(list(zip(before, after, strict=True)))[5:]
+        self.assertEqual(
+            moved,
+            [
+                "| all |  | 102.00M → 23.00M | 3.00M → 3.00M |",
+                "| B | B \\| q | 90.00M → 10.00M | 1.00M → 1.00M |",
+                "| A | A \\| q | 5.00M → 6.00M | 1.00M → 1.00M |",
+            ],
+        )
 
     def test_the_report_puts_the_costliest_statement_first_with_its_index(self):
         cheap = dict(LOOKUP, micros=10, loops={})
