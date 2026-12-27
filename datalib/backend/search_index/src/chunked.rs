@@ -209,6 +209,42 @@ impl InferenceCache {
         Ok(out)
     }
 
+    /// Those of `documents` that were cut for `model` from the key given,
+    /// with a vector for every chunk.
+    pub async fn embedded_whole(
+        &self,
+        model: &str,
+        documents: &BTreeMap<String, IndexKey>,
+    ) -> Result<Vec<String>> {
+        let uuids: Vec<&String> = documents.keys().collect();
+        let mut out = Vec::new();
+        for batch in uuids.chunks(BATCH) {
+            let rows: Vec<(String, String, u32)> = sql!(
+                "search_index.chunks.list_documents_embedded_whole",
+                "SELECT d.document_uuid, d.text_hash_blake3, d.text_version FROM json_each(?1) j \
+                   JOIN search_chunked d INDEXED BY sqlite_autoindex_search_chunked_1 \
+                     ON d.document_uuid = j.value AND d.model = ?2 \
+                  WHERE NOT EXISTS (SELECT 1 FROM search_cut_nodes n \
+                     CROSS JOIN search_chunks c ON c.node_id = n.node_id \
+                    WHERE n.doc_id = d.doc_id \
+                      AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.model = ?2 AND v.hash = c.hash))"
+            )
+            .query_as()
+            .bind(serde_json::to_string(batch)?)
+            .bind(model)
+            .fetch_all(&self.pool)
+            .await
+            .context("read the documents embedded whole")?;
+            out.extend(
+                rows.into_iter()
+                    .map(keyed)
+                    .filter(|(uuid, key)| documents.get(uuid) == Some(key))
+                    .map(|(uuid, _)| uuid),
+            );
+        }
+        Ok(out)
+    }
+
     /// Files `docs` as cut for `model`, in one transaction: each node cut
     /// now replaces what was filed for it, a node the document no longer
     /// has goes, and the others are left as they are.

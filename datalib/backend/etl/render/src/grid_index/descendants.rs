@@ -8,8 +8,11 @@
 //! same follow: a node's `items` is the sum of the `own` of every node it
 //! is an ancestor of, so a pair that goes takes its node's `own` from the
 //! ancestor and a pair that comes gives it, and a node whose `own` changed
-//! gives the difference to each of its ancestors. `bytes` is kept from
-//! `own_bytes` the same way, in the same statements.
+//! gives the difference to each of its ancestors. `bytes`, `searched` and
+//! `unembedded` are kept from their own the same way, in the same statements.
+//! What search holds of a document is written apart from its rows, by the
+//! keyword pass and by its source's `embed`, so each of those notes the
+//! documents it wrote and [`count_searched`] counts them again.
 //! The two tables are a part of the file of their own (`Part::Descendants`):
 //! a build that changes them empties them alone, and the next pass fills
 //! them from the rows the index holds ([`fill_when_empty`]).
@@ -25,15 +28,53 @@ const PART: usize = 10_000;
 /// filings were written. A uuid may be named twice, and may be a row inside
 /// a document, which has no ancestors of its own.
 pub(super) async fn follow(conn: &mut SqliteConnection, touched: &[String]) -> Result<()> {
-    create_staging(conn).await?;
+    start(conn).await?;
+    for part in touched.chunks(PART) {
+        follow_part(conn, part)
+            .await
+            .context("place the rows written under their ancestors")?;
+    }
+    settle_own(conn)
+        .await
+        .context("count the rows each node written holds")
+}
+
+/// Count again what search holds of up to [`PART`] of the documents noted
+/// in `search_uncounted`. How many it counted.
+pub(super) async fn count_searched(conn: &mut SqliteConnection) -> Result<u64> {
+    start(conn).await?;
+    let counted = sql!(
+        "etl.render.counts.take_uncounted",
+        "INSERT INTO temp.counts_candidates (uuid) \
+         SELECT document_uuid FROM search_uncounted LIMIT ?"
+    )
+    .query()
+    .bind(PART as i64)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    if counted == 0 {
+        return Ok(0);
+    }
+    settle_own(conn).await?;
     sql!(
-        "etl.render.descendants.empty_walked",
-        "DELETE FROM temp.descendants_walked"
+        "etl.render.counts.forget_counted",
+        "DELETE FROM search_uncounted \
+          WHERE document_uuid IN (SELECT uuid FROM temp.counts_candidates)"
     )
     .query()
     .execute(&mut *conn)
     .await?;
+    Ok(counted)
+}
+
+async fn start(conn: &mut SqliteConnection) -> Result<()> {
+    create_staging(conn).await?;
     for sql in [
+        sql!(
+            "etl.render.descendants.empty_walked",
+            "DELETE FROM temp.descendants_walked"
+        ),
         sql!(
             "etl.render.counts.empty_candidates",
             "DELETE FROM temp.counts_candidates"
@@ -45,14 +86,7 @@ pub(super) async fn follow(conn: &mut SqliteConnection, touched: &[String]) -> R
     ] {
         sql.query().execute(&mut *conn).await?;
     }
-    for part in touched.chunks(PART) {
-        follow_part(conn, part)
-            .await
-            .context("place the rows written under their ancestors")?;
-    }
-    settle_own(conn)
-        .await
-        .context("count the rows each node written holds")
+    Ok(())
 }
 
 /// Fill the table from every row and filing the index holds, when it is
@@ -96,13 +130,20 @@ pub(super) async fn fill_when_empty(
     empty_staging(conn).await?;
     sql!(
         "etl.render.counts.own_every_node",
-        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
+        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes, \
+             own_searched, searched, own_unembedded, unembedded) \
          SELECT n.uuid, CASE WHEN n.document_uuid IS NULL THEN 1 ELSE (\
            SELECT count(*) FROM datalib_nodes d INDEXED BY nodes_by_document \
             WHERE d.document_uuid = n.uuid) END, 0, \
            CASE WHEN n.document_uuid IS NULL THEN coalesce(n.size_bytes, 0) ELSE (\
            SELECT coalesce(sum(d.size_bytes), 0) FROM datalib_nodes d INDEXED BY nodes_by_document \
-            WHERE d.document_uuid = n.uuid) END, 0 \
+            WHERE d.document_uuid = n.uuid) END, 0, \
+           (SELECT count(*) FROM (SELECT 1 FROM search_documents s \
+             JOIN search_nodes p INDEXED BY sqlite_autoindex_search_nodes_1 ON p.doc_id = s.doc_id \
+            WHERE s.document_uuid = n.uuid AND p.order_key IS NOT NULL GROUP BY p.uuid)), 0, \
+           (SELECT count(*) FROM (SELECT 1 FROM search_documents s \
+             JOIN search_nodes p INDEXED BY search_nodes_not_embedded ON p.doc_id = s.doc_id \
+            WHERE s.document_uuid = n.uuid AND p.order_key IS NOT NULL AND p.embedded = 0 GROUP BY p.uuid)), 0 \
            FROM datalib_nodes n \
           WHERE n.document_uuid IS NULL OR n.document_uuid = n.uuid"
     )
@@ -111,11 +152,14 @@ pub(super) async fn fill_when_empty(
     .await?;
     sql!(
         "etl.render.counts.items_every_node",
-        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
-         SELECT a.ancestor_uuid, 0, sum(c.own), 0, sum(c.own_bytes) FROM node_descendants a \
+        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes, \
+             own_searched, searched, own_unembedded, unembedded) \
+         SELECT a.ancestor_uuid, 0, sum(c.own), 0, sum(c.own_bytes), \
+                0, sum(c.own_searched), 0, sum(c.own_unembedded) FROM node_descendants a \
            JOIN node_counts c ON c.node_uuid = a.node_uuid \
           WHERE true GROUP BY a.ancestor_uuid \
-         ON CONFLICT (node_uuid) DO UPDATE SET items = excluded.items, bytes = excluded.bytes"
+         ON CONFLICT (node_uuid) DO UPDATE SET items = excluded.items, bytes = excluded.bytes, \
+             searched = excluded.searched, unembedded = excluded.unembedded"
     )
     .query()
     .execute(&mut *conn)
@@ -164,7 +208,9 @@ async fn create_staging(conn: &mut SqliteConnection) -> Result<()> {
             "etl.render.counts.create_own",
             "CREATE TEMP TABLE IF NOT EXISTS counts_own (uuid TEXT PRIMARY KEY, \
              was INTEGER NOT NULL, now INTEGER NOT NULL, \
-             was_bytes INTEGER NOT NULL, now_bytes INTEGER NOT NULL) WITHOUT ROWID"
+             was_bytes INTEGER NOT NULL, now_bytes INTEGER NOT NULL, \
+             was_searched INTEGER NOT NULL, now_searched INTEGER NOT NULL, \
+             was_unembedded INTEGER NOT NULL, now_unembedded INTEGER NOT NULL) WITHOUT ROWID"
         ),
     ] {
         sql.query().execute(&mut *conn).await?;
@@ -286,14 +332,17 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
     .await?;
     sql!(
         "etl.render.counts.take_moved_pairs",
-        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
-         SELECT a.ancestor_uuid, 0, -sum(c.own), 0, -sum(c.own_bytes) \
+        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes, \
+             own_searched, searched, own_unembedded, unembedded) \
+         SELECT a.ancestor_uuid, 0, -sum(c.own), 0, -sum(c.own_bytes), \
+                0, -sum(c.own_searched), 0, -sum(c.own_unembedded) \
            FROM node_descendants a INDEXED BY node_descendants_by_node \
            JOIN node_counts c ON c.node_uuid = a.node_uuid \
           WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_redo) \
           GROUP BY a.ancestor_uuid \
          ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items, \
-             bytes = bytes + excluded.bytes"
+             bytes = bytes + excluded.bytes, searched = searched + excluded.searched, \
+             unembedded = unembedded + excluded.unembedded"
     )
     .query()
     .execute(&mut *conn)
@@ -317,14 +366,17 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
     .await?;
     sql!(
         "etl.render.counts.give_moved_pairs",
-        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
-         SELECT a.ancestor_uuid, 0, sum(coalesce(c.own, 0)), 0, sum(coalesce(c.own_bytes, 0)) \
+        "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes, \
+             own_searched, searched, own_unembedded, unembedded) \
+         SELECT a.ancestor_uuid, 0, sum(coalesce(c.own, 0)), 0, sum(coalesce(c.own_bytes, 0)), \
+                0, sum(coalesce(c.own_searched, 0)), 0, sum(coalesce(c.own_unembedded, 0)) \
            FROM node_descendants a INDEXED BY node_descendants_by_node \
            LEFT JOIN node_counts c ON c.node_uuid = a.node_uuid \
           WHERE a.node_uuid IN (SELECT uuid FROM temp.descendants_redo) \
           GROUP BY a.ancestor_uuid \
          ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items, \
-             bytes = bytes + excluded.bytes"
+             bytes = bytes + excluded.bytes, searched = searched + excluded.searched, \
+             unembedded = unembedded + excluded.unembedded"
     )
     .query()
     .execute(&mut *conn)
@@ -335,13 +387,16 @@ async fn follow_part(conn: &mut SqliteConnection, touched: &[String]) -> Result<
 /// Count again the rows of each candidate that is a node, give each of its
 /// ancestors the difference, and drop a node left holding nothing. The
 /// `CROSS JOIN` keeps the planner from reading every pair in ancestor order
-/// to serve the `GROUP BY`.
+/// to serve the `GROUP BY`. A document's nodes are counted with `GROUP BY`,
+/// not `count(DISTINCT)`, whose steps vary by one with where the rows fall
+/// in the index: a test compares them exactly.
 async fn settle_own(conn: &mut SqliteConnection) -> Result<()> {
     for sql in [
         sql!("etl.render.counts.empty_own", "DELETE FROM temp.counts_own"),
         sql!(
             "etl.render.counts.count_own",
-            "INSERT INTO temp.counts_own (uuid, was, now, was_bytes, now_bytes) \
+            "INSERT INTO temp.counts_own (uuid, was, now, was_bytes, now_bytes, \
+               was_searched, now_searched, was_unembedded, now_unembedded) \
              SELECT k.uuid, coalesce(c.own, 0), CASE \
                  WHEN n.uuid IS NULL THEN 0 \
                  WHEN n.document_uuid IS NULL THEN 1 \
@@ -354,7 +409,15 @@ async fn settle_own(conn: &mut SqliteConnection) -> Result<()> {
                  WHEN n.document_uuid <> n.uuid THEN 0 \
                  ELSE (SELECT coalesce(sum(d.size_bytes), 0) \
                          FROM datalib_nodes d INDEXED BY nodes_by_document \
-                        WHERE d.document_uuid = n.uuid) END \
+                        WHERE d.document_uuid = n.uuid) END, \
+               coalesce(c.own_searched, 0), CASE WHEN n.uuid IS NULL THEN 0 ELSE \
+                 (SELECT count(*) FROM (SELECT 1 FROM search_documents s \
+                   JOIN search_nodes p INDEXED BY sqlite_autoindex_search_nodes_1 ON p.doc_id = s.doc_id \
+                  WHERE s.document_uuid = n.uuid AND p.order_key IS NOT NULL GROUP BY p.uuid)) END, \
+               coalesce(c.own_unembedded, 0), CASE WHEN n.uuid IS NULL THEN 0 ELSE \
+                 (SELECT count(*) FROM (SELECT 1 FROM search_documents s \
+                   JOIN search_nodes p INDEXED BY search_nodes_not_embedded ON p.doc_id = s.doc_id \
+                  WHERE s.document_uuid = n.uuid AND p.order_key IS NOT NULL AND p.embedded = 0 GROUP BY p.uuid)) END \
                FROM temp.counts_candidates k \
                LEFT JOIN datalib_nodes n INDEXED BY sqlite_autoindex_datalib_nodes_1 \
                  ON n.uuid = k.uuid \
@@ -364,7 +427,8 @@ async fn settle_own(conn: &mut SqliteConnection) -> Result<()> {
         ),
         sql!(
             "etl.render.counts.keep_changed_own",
-            "DELETE FROM temp.counts_own WHERE now = was AND now_bytes = was_bytes"
+            "DELETE FROM temp.counts_own WHERE now = was AND now_bytes = was_bytes \
+                AND now_searched = was_searched AND now_unembedded = was_unembedded"
         ),
         sql!(
             "etl.render.counts.note_own_lowered",
@@ -373,20 +437,27 @@ async fn settle_own(conn: &mut SqliteConnection) -> Result<()> {
         ),
         sql!(
             "etl.render.counts.give_own_change",
-            "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
-             SELECT a.ancestor_uuid, 0, sum(o.now - o.was), 0, sum(o.now_bytes - o.was_bytes) \
+            "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes, \
+             own_searched, searched, own_unembedded, unembedded) \
+             SELECT a.ancestor_uuid, 0, sum(o.now - o.was), 0, sum(o.now_bytes - o.was_bytes), \
+                    0, sum(o.now_searched - o.was_searched), \
+                    0, sum(o.now_unembedded - o.was_unembedded) \
                FROM temp.counts_own o \
               CROSS JOIN node_descendants a INDEXED BY node_descendants_by_node \
               WHERE a.node_uuid = o.uuid GROUP BY a.ancestor_uuid \
              ON CONFLICT (node_uuid) DO UPDATE SET items = items + excluded.items, \
-                 bytes = bytes + excluded.bytes"
+                 bytes = bytes + excluded.bytes, searched = searched + excluded.searched, \
+                 unembedded = unembedded + excluded.unembedded"
         ),
         sql!(
             "etl.render.counts.set_own",
-            "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes) \
-             SELECT uuid, now, 0, now_bytes, 0 FROM temp.counts_own WHERE true \
+            "INSERT INTO node_counts (node_uuid, own, items, own_bytes, bytes, \
+             own_searched, searched, own_unembedded, unembedded) \
+             SELECT uuid, now, 0, now_bytes, 0, now_searched, 0, now_unembedded, 0 \
+               FROM temp.counts_own WHERE true \
              ON CONFLICT (node_uuid) DO UPDATE SET own = excluded.own, \
-                 own_bytes = excluded.own_bytes"
+                 own_bytes = excluded.own_bytes, own_searched = excluded.own_searched, \
+                 own_unembedded = excluded.own_unembedded"
         ),
         sql!(
             "etl.render.counts.drop_empty",
@@ -807,5 +878,148 @@ mod tests {
         assert_eq!(counts(&pool).await, recounted(&pool).await);
         assert_eq!(bytes(&pool, "ws-b").await, 11);
         close_index(pool).await.unwrap();
+    }
+
+    /// A node, and its `searched` and `unembedded`.
+    type Searched = (String, i64, i64);
+
+    async fn searched(pool: &SqlitePool) -> Vec<Searched> {
+        test_sql!(
+            "SELECT node_uuid, searched, unembedded FROM node_counts \
+              WHERE searched > 0 OR unembedded > 0 ORDER BY 1"
+        )
+        .query_as()
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    /// What [`searched`] should be, counted from nothing.
+    async fn searched_recounted(pool: &SqlitePool) -> Vec<Searched> {
+        test_sql!(
+            "SELECT a.ancestor_uuid, count(*), sum(1 - p.embedded) FROM node_descendants a \
+               JOIN search_documents s ON s.document_uuid = a.node_uuid \
+               JOIN (SELECT doc_id, uuid, min(embedded) AS embedded FROM search_nodes \
+                      WHERE order_key IS NOT NULL GROUP BY doc_id, uuid) p \
+                 ON p.doc_id = s.doc_id \
+              GROUP BY a.ancestor_uuid ORDER BY 1"
+        )
+        .query_as()
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    fn words(uuid: &str, messages: &[&str]) -> datalib_search_index::IndexDoc {
+        datalib_search_index::IndexDoc {
+            source_id: "src".into(),
+            document_uuid: uuid.into(),
+            key: datalib_search_index::IndexKey::drawn_now(messages.concat()),
+            title: String::new(),
+            head: None,
+            context: String::new(),
+            sections: messages
+                .iter()
+                .enumerate()
+                .map(|(i, m)| datalib_search_index::IndexSection {
+                    order_key: format!("{i:03}"),
+                    parts: Vec::new(),
+                    uuid: Some((*m).to_string()),
+                    text: format!("{m}\n"),
+                    lead: Some("**Data** wrote".into()),
+                })
+                .collect(),
+        }
+    }
+
+    /// What search holds under a node follows what the keyword index and
+    /// an embed write, and what moves in the tree, as a count from nothing
+    /// would have it; and a build that empties the counts gets the same.
+    #[tokio::test]
+    async fn what_search_holds_follows_each_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let pool = open_index(&path).await.unwrap();
+        let lock = WriteLock::for_index(pool.clone());
+        let nodes = [
+            place("ws-a", None),
+            place("ws-b", None),
+            place("ch", Some("ws-a")),
+        ];
+        apply_nodes(&lock, &nodes).await.unwrap();
+        for (thread, messages) in [("t1", ["m1", "m2"]), ("t2", ["m3", "m4"])] {
+            apply_one(&lock, &with_messages(thread, "ch", &messages))
+                .await
+                .unwrap();
+        }
+        seal(&lock).await.unwrap();
+        assert_eq!(searched(&pool).await, []);
+
+        let search = datalib_search_index::Index::open(&path).await.unwrap();
+        let docs = [words("t1", &["m1", "m2"]), words("t2", &["m3", "m4"])];
+        search.put(&docs).await.unwrap();
+        super::super::count_searched(&pool).await.unwrap();
+        let of = |node: &str, all: &[Searched]| {
+            let found = all.iter().find(|(n, _, _)| n == node);
+            found.map(|(_, s, e)| (*s, *e))
+        };
+        let now = searched(&pool).await;
+        assert_eq!(now, searched_recounted(&pool).await);
+        assert_eq!(of("t1", &now), Some((2, 2)));
+        assert_eq!(of("ws-a", &now), Some((4, 4)));
+
+        search.set_embedded(&["t1".into()], true).await.unwrap();
+        super::super::count_searched(&pool).await.unwrap();
+        let now = searched(&pool).await;
+        assert_eq!(now, searched_recounted(&pool).await);
+        assert_eq!(of("t1", &now), Some((2, 0)));
+        assert_eq!(of("ws-a", &now), Some((4, 2)));
+
+        apply_nodes(&lock, &[place("ch", Some("ws-b"))])
+            .await
+            .unwrap();
+        seal(&lock).await.unwrap();
+        let now = searched(&pool).await;
+        assert_eq!(now, searched_recounted(&pool).await);
+        assert_eq!(of("ws-a", &now), None);
+        assert_eq!(of("ws-b", &now), Some((4, 2)));
+
+        // A message whose words changed is embedded no longer.
+        let mut edited = words("t1", &["m1", "m2"]);
+        edited.sections[1].text = "engage\n".into();
+        edited.key = datalib_search_index::IndexKey::drawn_now("edited");
+        let changed = datalib_search_index::ChangedNodes {
+            uuids: vec!["m2".into()],
+            doc: datalib_search_index::IndexDoc {
+                sections: edited.sections.split_off(1),
+                ..edited
+            },
+        };
+        search.put_nodes(&[changed]).await.unwrap();
+        search.remove(&["t2".to_string()]).await.unwrap();
+        super::super::count_searched(&pool).await.unwrap();
+        let now = searched(&pool).await;
+        assert_eq!(now, searched_recounted(&pool).await);
+        assert_eq!(of("ws-b", &now), Some((2, 1)));
+
+        test_sql!("DELETE FROM node_descendants; DELETE FROM node_counts")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        let conn = &mut *pool.acquire().await.unwrap();
+        assert!(super::fill_when_empty(conn, || {}).await.unwrap());
+        assert_eq!(
+            test_sql!(
+                "SELECT node_uuid, searched, unembedded FROM node_counts \
+                  WHERE searched > 0 OR unembedded > 0 ORDER BY 1"
+            )
+            .query_as::<Searched>()
+            .fetch_all(&mut *conn)
+            .await
+            .unwrap(),
+            now
+        );
+        search.close().await;
     }
 }

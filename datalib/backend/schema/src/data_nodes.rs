@@ -61,10 +61,16 @@ pub const DESCENDANTS_BY_NODE: &str = "CREATE INDEX IF NOT EXISTS node_descendan
 /// included: the rows `under:` the node finds, but for a row inside a
 /// document filed apart from its document, which no source writes. The
 /// Library's tree shows `items` less the node's own row. `own_bytes` and
-/// `bytes` are the same sums of the rows' `size_bytes`.
+/// `bytes` are the same sums of the rows' `size_bytes`; `own_searched` and
+/// `searched`, of the nodes of a document whose text search holds
+/// (`search_nodes`): its messages, and itself where it has text of its
+/// own; `own_unembedded` and `unembedded`, of those with a piece not
+/// marked embedded.
 pub const COUNTS_DDL: &str = "CREATE TABLE IF NOT EXISTS node_counts (\
      node_uuid TEXT NOT NULL PRIMARY KEY, own INTEGER NOT NULL, items INTEGER NOT NULL, \
-     own_bytes INTEGER NOT NULL, bytes INTEGER NOT NULL) \
+     own_bytes INTEGER NOT NULL, bytes INTEGER NOT NULL, \
+     own_searched INTEGER NOT NULL, searched INTEGER NOT NULL, \
+     own_unembedded INTEGER NOT NULL, unembedded INTEGER NOT NULL) \
      WITHOUT ROWID";
 
 /// What `at:<node>` reads a place's rows off, newest first and from the

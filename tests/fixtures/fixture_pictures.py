@@ -6,7 +6,8 @@ index (which pictures each source has) and the text-only inference cache,
 then runs the tool over every source with a picture.
 
 `replay` files the checked-in vectors (picture_vectors.tsv) in the cache
-and copies the cache and its vectors files to <out dir>; it is the
+and copies the cache, its vectors files and the grid index, marked with
+what the cache holds, to <out dir> (`search_index.sqlite`); it is the
 fixture's genrule, and needs no model. `update` embeds every picture with
 the real model and rewrites picture_vectors.tsv in the checkout, so it is
 run with `bazelisk run`; `check` embeds them again and compares.
@@ -72,8 +73,11 @@ def main() -> int:
         if mode != "replay":
             return 0
         made = root / "unified_grid_and_search_index" / "search_index"
-        with sqlite3.connect(made / "inference_cache.sqlite") as conn:
-            conn.execute("PRAGMA journal_mode=DELETE")
+        index = made.parent / "unified_grid_and_search_index" / "db.sqlite"
+        for db in (made / "inference_cache.sqlite", index):
+            with sqlite3.connect(db) as conn:
+                conn.execute("PRAGMA journal_mode=DELETE")
+        shutil.copyfile(index, Path(out_dir) / "search_index.sqlite")
         for f in [made / "inference_cache.sqlite", *made.glob("vectors.*.f16")]:
             shutil.copyfile(f, Path(out_dir) / f.name)
     return 0

@@ -180,6 +180,13 @@ pub struct Child {
     /// `size_bytes` summed. Absent where `items` is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bytes: Option<i64>,
+    /// How many nodes of its subtree search holds the text of (each
+    /// message, and each document with text of its own), and how many of
+    /// those are embedded. Absent where `items` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub searched: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub embedded: Option<i64>,
 }
 
 /// Someone a node is named after: their handle, which the page asks the
@@ -572,7 +579,7 @@ pub async fn handler(
 }
 
 /// Give each child that is a node the index counts how many rows are below
-/// it, and their bytes.
+/// it, their bytes, and what search holds of them.
 async fn count_below(s: &Index, children: &mut [Child]) -> anyhow::Result<()> {
     let uuids: Vec<Option<String>> = children
         .iter()
@@ -594,6 +601,8 @@ async fn count_below(s: &Index, children: &mut [Child]) -> anyhow::Result<()> {
         let below = uuid.and_then(|u| below.get(&u).copied());
         child.items = below.map(|b| b.items);
         child.bytes = below.map(|b| b.bytes);
+        child.searched = below.map(|b| b.searched);
+        child.embedded = below.map(|b| b.embedded);
     }
     Ok(())
 }

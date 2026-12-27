@@ -679,7 +679,7 @@ genrule(
         "//third-party/embedding_models:embeddinggemma",
     ],
     outs = [
-        "ingested/search_index.sqlite",
+        "ingested/keyword_index.sqlite",
         "ingested/search_prompts.tsv",
         "ingested/search_chunks.sqlite",
     ],
@@ -698,7 +698,7 @@ genrule(
         "$(execpath ingested/library.tar)",
         "$(execpath ingested/backend_index.sqlite)",
         "$(execpath ingested/config_body.toml)",
-        "$(execpath ingested/search_index.sqlite)",
+        "$(execpath ingested/keyword_index.sqlite)",
         "$(execpath ingested/search_prompts.tsv)",
         "$(execpath ingested/search_chunks.sqlite)",
     ]),
@@ -758,12 +758,14 @@ genrule(
 # sync of the fixture, so it does not embed: the vectors are checked in,
 # in picture_vectors.tsv, and this files them through the
 # `embed_images` step's own code, failing on a picture the file does not
-# hold. `bazelisk run :picture_vectors.update` embeds them again with the
-# real model; `:picture_vectors_test` (manual) checks the file against it.
+# hold. Then it marks in the search index what the cache holds, as an
+# `embed` does. `bazelisk run :picture_vectors.update` embeds them again
+# with the real model; `:picture_vectors_test` (manual) checks the file
+# against it.
 PICTURES = [
     "ingested/rendered.tar",
     "ingested/library.tar",
-    "ingested/search_index.sqlite",
+    "ingested/keyword_index.sqlite",
     "ingested/text/inference_cache.sqlite",
     "ingested/text/" + TEXT_VECTORS,
     "//datalib/backend/datalib_step/lib:fixture_pictures",
@@ -773,7 +775,7 @@ PICTURES_ARGS = [
     "$(location //datalib/backend/datalib_step/lib:fixture_pictures)",
     "$(location ingested/rendered.tar)",
     "$(location ingested/library.tar)",
-    "$(location ingested/search_index.sqlite)",
+    "$(location ingested/keyword_index.sqlite)",
     "$(location ingested/text/inference_cache.sqlite)",
 ]
 
@@ -782,6 +784,7 @@ genrule(
     srcs = PICTURES + ["picture_vectors.tsv"],
     outs = [
         "ingested/inference_cache.sqlite",
+        "ingested/search_index.sqlite",
         "ingested/" + TEXT_VECTORS,
         "ingested/" + PICTURE_VECTORS,
     ],

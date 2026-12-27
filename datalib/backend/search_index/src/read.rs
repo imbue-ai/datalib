@@ -424,6 +424,25 @@ impl Reader {
         Ok(rows.into_iter().map(keyed).collect())
     }
 
+    /// The documents of `source_id` with a piece not marked embedded, each
+    /// with the key it was filed with.
+    pub async fn not_embedded(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
+        let rows: Vec<(String, String, u32)> = sql!(
+            "search_index.read.list_documents_not_embedded",
+            "SELECT d.document_uuid, d.text_hash_blake3, d.text_version \
+               FROM search_documents d INDEXED BY search_documents_by_source \
+              WHERE d.source_id = ? AND EXISTS (SELECT 1 FROM search_nodes n \
+                    INDEXED BY search_nodes_not_embedded \
+                    WHERE n.doc_id = d.doc_id AND n.embedded = 0 AND n.order_key IS NOT NULL)"
+        )
+        .query_as()
+        .bind(source_id)
+        .fetch_all(&self.index)
+        .await
+        .context("look for documents not embedded whole")?;
+        Ok(rows.into_iter().map(keyed).collect())
+    }
+
     /// The names `source_id` was drawn with.
     pub async fn names(&self, source_id: &str) -> Result<crate::Names> {
         crate::names_of(&self.index, source_id).await

@@ -164,7 +164,9 @@ One writer per file ([`etl/README.md`](../../datalib/backend/etl/README.md)
 - the `ingest` step owns its group's two stores;
 - `render_markdown` owns its render store;
 - `unified_grid_and_search_index` owns the grid index's tables and the
-  search index's `search_*` tables in the same file;
+  search index's `search_*` tables in the same file, but for one column:
+  each source's `embed`, which the runner never runs beside it, marks
+  there which rows are embedded, and counts them up the tree;
 - `datalib-http` owns disk stats, remote media and the OpenStreetMap
   tile cache.
 
