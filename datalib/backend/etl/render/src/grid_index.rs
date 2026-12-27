@@ -1467,7 +1467,7 @@ async fn fill_parts_from_rows(write_lock: &WriteLock, progress: &impl IndexProgr
 }
 
 /// Bring what each node's subtree counts of search (`node_counts`'s
-/// `searched` and `embedded`) up to what the keyword passes and the embeds
+/// `searched` and `unembedded`) up to what the keyword passes and the embeds
 /// have written since the last call, some documents in each transaction. A
 /// call that is cut short leaves the rest noted for the next.
 pub async fn count_searched(pool: &SqlitePool) -> Result<()> {
