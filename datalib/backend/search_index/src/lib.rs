@@ -6,6 +6,7 @@
 //! a value, so whoever has it in memory can index it; nothing here reads
 //! a file. How it works and why: README.md.
 
+mod bm25;
 pub mod cache;
 pub mod chunk;
 mod chunked;
@@ -22,6 +23,7 @@ mod symbols;
 pub mod text;
 pub mod vector_file;
 
+pub use bm25::OwnPhrases;
 pub use cache::InferenceCache;
 pub use chunked::{ChunkedDoc, FiledChunk, OwedChunk};
 pub use holdings::{holdings, Holding};

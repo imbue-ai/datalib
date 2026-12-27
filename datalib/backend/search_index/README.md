@@ -263,7 +263,10 @@ and written without touching another. Its three columns:
 
 `bm25` weighs them 2, 1 and 0.3: a word the row says itself counts
 over three times one it is only filed under, so a message that says
-"warp" ranks above one that is only in the `Warp core` folder.
+"warp" ranks above one that is only in the `Warp core` folder. A search
+asks through `bm25_counted_once` (`bm25.rs`), which scores the same but
+reads the list of a word's rows once for all the search's statements,
+where `bm25` reads it for each.
 
 Every word typed is required, each quoted, so none is matched as a
 prefix (`fts5_query` in `unified_grid_and_search_index/src/hits/lex.rs`,
@@ -271,7 +274,7 @@ prefix (`fts5_query` in `unified_grid_and_search_index/src/hits/lex.rs`,
 body or context **and** at least one is in its own title or body:
 
 ```text
-{title body context} : ("netherfield" AND "darcy") AND {title body} : ("netherfield" OR "darcy")
+("netherfield" AND "darcy") AND {title body} : ("netherfield" OR "darcy")
 ```
 
 So a reply saying "Darcy" in a thread titled "Netherfield ball" is found
