@@ -1,6 +1,7 @@
 //! Lockdown, on macOS: two switches that hold a whole library to this
 //! machine. One refuses every connection that does not stay on it; the
-//! other refuses every write outside the library's folder. The shell starts
+//! other refuses every write outside the library's folder but Metal's
+//! cache of compiled shaders. The shell starts
 //! `datalib-http` inside a `sandbox-exec` profile that every process it
 //! starts inherits, so the server, the runner, each step and each applet
 //! are held alike. README.md, "Lockdown", says what each switch costs.
@@ -105,9 +106,46 @@ impl Profile {
     }
 }
 
-/// `writable` is the library's folder as macOS names it once every link is
-/// followed (the profile compares real paths), and its server root when
-/// that is elsewhere. The network lock leaves what stays on this machine:
+/// What the write lock leaves writable: the library's folder, its server
+/// root when that is elsewhere, and Metal's shader cache. `library` and
+/// `root` are as macOS names them once every link is followed, since the
+/// profile compares real paths.
+pub fn writable(library: &Path, root: &Path) -> Vec<PathBuf> {
+    let mut writable = vec![library.to_path_buf()];
+    if !root.starts_with(library) {
+        writable.push(root.to_path_buf());
+    }
+    #[cfg(target_os = "macos")]
+    writable.extend(metal_cache_dir());
+    writable
+}
+
+/// Where Metal keeps the shaders it compiled for a program that is not in
+/// an app bundle, as the step sandbox finds it
+/// (`datalib/backend/step_sandbox/src/macos.rs`). Refused it, every program
+/// that embeds on the GPU compiles them again at each start, which takes
+/// seconds.
+#[cfg(target_os = "macos")]
+fn metal_cache_dir() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    // Safety: `confstr` writes at most `buf.len()` bytes, its NUL included.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_CACHE_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if len == 0 || len > buf.len() {
+        return None;
+    }
+    let caches = Path::new(std::ffi::OsStr::from_bytes(&buf[..len - 1]));
+    // The folder of caches is there from login; Metal's own may not be yet.
+    Some(caches.canonicalize().ok()?.join("com.apple.metal"))
+}
+
+/// `writable` is [`writable`]'s. The network lock leaves what stays on this machine:
 /// a unix socket (an applet's, the gateway's) and localhost, which the app's
 /// window reaches the server on. Name lookups are refused too, so a lookup
 /// cannot carry data out.
@@ -132,7 +170,7 @@ pub fn profile(locks: Locks, writable: &[PathBuf]) -> Profile {
             .iter()
             .enumerate()
             .map(|(i, path)| {
-                let name = format!("LIBRARY{i}");
+                let name = format!("WRITABLE{i}");
                 params.push((name.clone(), path.clone().into_os_string()));
                 format!(" (subpath (param \"{name}\"))")
             })
@@ -271,16 +309,36 @@ mod tests {
         let p = profile(BOTH, std::slice::from_ref(&library));
         assert!(!p.text.contains("/Users/"), "{}", p.text);
         assert!(
-            p.text.contains("(subpath (param \"LIBRARY0\"))"),
+            p.text.contains("(subpath (param \"WRITABLE0\"))"),
             "{}",
             p.text
         );
         let args = p.args();
         assert_eq!(args[0], "-D");
-        let mut want = OsString::from("LIBRARY0=");
+        let mut want = OsString::from("WRITABLE0=");
         want.push(&library);
         assert_eq!(args[1], want);
         assert_eq!(args[2], "-p");
+    }
+
+    /// Metal's cache is written under the write lock, and nothing else in
+    /// the folder of caches it shares with every other program.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metals_cache_is_the_only_folder_outside_the_library_written() {
+        let metal = metal_cache_dir().unwrap();
+        assert!(metal.ends_with("com.apple.metal"), "{metal:?}");
+        let caches = metal.parent().unwrap();
+        assert_eq!(caches, caches.canonicalize().unwrap(), "a real path");
+        let library = Path::new("/Users/p/lib.datalib");
+        let inside = writable(library, &library.join("root"));
+        assert_eq!(inside, [library, &metal]);
+        let elsewhere = Path::new("/Volumes/open");
+        assert_eq!(writable(library, elsewhere), [library, elsewhere, &metal]);
+        let args = profile(BOTH, &inside).args();
+        let mut want = OsString::from("WRITABLE1=");
+        want.push(&metal);
+        assert!(args.contains(&want), "{args:?}");
     }
 
     /// Each lock writes only its own rules, and every refusal is tagged.

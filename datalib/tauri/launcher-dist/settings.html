@@ -140,7 +140,8 @@
           <span class="muted">
             No library writes outside its own folder, and its temporary files move into
             it. A model or runtime Datalib has not downloaded yet cannot be, and a
-            sign-in that has to refresh fails.
+            sign-in that has to refresh fails. The one exception is macOS's cache of
+            compiled GPU code, which would otherwise be compiled again at every start.
           </span>
         </span>
       </label>

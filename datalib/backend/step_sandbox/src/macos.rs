@@ -18,6 +18,8 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader};
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
@@ -171,6 +173,26 @@ fn ensure_stream() -> std::io::Result<()> {
         alive,
     });
     Ok(())
+}
+
+/// Where Metal keeps the shaders it compiled for a program that is not in
+/// an app bundle. Refused it, a program that uses the GPU still runs, but
+/// compiles them all again at each start, which takes seconds.
+pub(super) fn metal_cache_dir() -> Option<PathBuf> {
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    // Safety: `confstr` writes at most `buf.len()` bytes, its NUL included.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_CACHE_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if len == 0 || len > buf.len() {
+        return None;
+    }
+    let caches = std::ffi::OsStr::from_bytes(&buf[..len - 1]);
+    Some(Path::new(caches).join("com.apple.metal"))
 }
 
 pub(super) struct Hold {

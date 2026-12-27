@@ -2179,10 +2179,7 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
                 .map_err(|e| anyhow::anyhow!("make {}: {e}", folder.display()))?;
         }
         watch_refusals(app).map_err(|e| anyhow::anyhow!("start log stream: {e}"))?;
-        let mut writable = vec![real_library];
-        if !real_root.starts_with(&writable[0]) {
-            writable.push(real_root.clone());
-        }
+        let writable = lockdown::writable(&real_library, &real_root);
         Some((
             lockdown::profile(locks, &writable),
             lockdown::server_env(locks, &real_root),

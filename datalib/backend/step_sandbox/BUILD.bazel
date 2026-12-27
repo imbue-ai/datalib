@@ -15,7 +15,10 @@ rust_library(
         "//datalib/backend/runtime:datalib_runtime",
     ] + select({
         "@platforms//os:linux": ["@datalib_crates//:libc"],
-        "@platforms//os:macos": ["@datalib_crates//:serde_json"],
+        "@platforms//os:macos": [
+            "@datalib_crates//:libc",
+            "@datalib_crates//:serde_json",
+        ],
         "//conditions:default": [],
     }),
 )

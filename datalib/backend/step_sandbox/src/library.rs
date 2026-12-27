@@ -1,6 +1,7 @@
 //! What a step or an applet may write, on a mac: its library, its temp
-//! folder and Datalib's own folders outside the library, but not the files
-//! that say what the library runs or who may reach its server.
+//! folder, Datalib's own folders outside the library and Metal's cache of
+//! compiled shaders, but not the files that say what the library runs or
+//! who may reach its server.
 //!
 //! Not each step's own folder alone: reading a store writes beside it
 //! (doltlite's `.<name>-lock`, SQLite's `-shm` and `-wal`), so a render
@@ -36,6 +37,8 @@ impl Writes {
         let mut allowed = vec![data_root.to_path_buf(), std::env::temp_dir()];
         allowed.extend(datalib_runtime::cache::cache_dir());
         allowed.extend(datalib_runtime::cache::fingerprint_cache_dir().ok());
+        #[cfg(target_os = "macos")]
+        allowed.extend(crate::macos::metal_cache_dir());
         // Its sign-ins, which latchkey refreshes as it sends a request.
         if network == Network::Any {
             allowed.extend(datalib_runtime::cache::latchkey_dir());
@@ -105,6 +108,23 @@ mod tests {
         );
         let applet = Writes::for_library(&root, Held::Applet, Network::None, &[]);
         assert_eq!(applet.unreadable, [real("system/api-token")]);
+    }
+
+    /// Metal's cache is written, and nothing else in the folder of caches
+    /// it shares with every other program.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn metals_cache_is_the_only_one_of_the_users_caches_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let metal = crate::real_path(&crate::macos::metal_cache_dir().unwrap());
+        let caches = metal.parent().unwrap();
+        assert!(caches.is_dir(), "{caches:?}");
+        for held in [Held::Step, Held::Applet] {
+            let w = Writes::for_library(dir.path(), held, Network::None, &[]);
+            let within: Vec<_> = w.allowed.iter().filter(|p| p.starts_with(caches)).collect();
+            assert_eq!(within, [&metal], "{w:#?}");
+            assert!(!w.allowed.iter().any(|p| caches.starts_with(p)), "{w:#?}");
+        }
     }
 
     /// The folder a parent made for its child, and latchkey's for one with
