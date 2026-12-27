@@ -43,7 +43,8 @@ A file with no point in it is named by the hash of its bytes.
 
 `trkpt`, `rtept` and `wpt`, wherever GPX 1.0 or 1.1 puts them, in any
 namespace. `extensions` are passed over, so a name inside one is not the
-waypoint's. A point with no latitude and longitude on the globe is left out
+waypoint's. Of a track or a route, its `name`, `cmt`, `desc` and `type` too.
+A point with no latitude and longitude on the globe is left out
 and counted (`unplaced`); one with a time that does not read as one is kept
 without it and counted (`misdated`). The render turns both counts into
 problems on the recording, since it is what reads the file for its points.

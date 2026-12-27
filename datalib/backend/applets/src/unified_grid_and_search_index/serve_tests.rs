@@ -1217,7 +1217,7 @@ fn a_tiles_counts_are_what_their_cell_searches_find() {
     let world = datalib_h3_tiles::TileId::new(0, 0, 0).unwrap();
     let city = datalib_h3_tiles::TileId::containing(37.79, -122.40, 12).unwrap();
     for tile in [world, city] {
-        for filter in ["-kind:\"GPX Track\" ", "kind:Photo "] {
+        for filter in ["-kind:\"GPX Track\" -kind:\"GPX Route\" ", "kind:Photo "] {
             let cells = labels(tile, filter.trim());
             assert!(!cells.is_empty(), "{tile:?} {filter:?}");
             for (cell, n) in cells {
@@ -1240,8 +1240,8 @@ fn a_tiles_counts_are_what_their_cell_searches_find() {
             "{tile:?} {filter:?}"
         );
         for (cell, n) in cells.iter().take(20) {
-            let q = format!("{filter}kind:\"GPX Track\" h3:{cell}");
-            assert_eq!(found(&q), *n, "{q}");
+            let of = |kind| found(&format!("{filter}kind:\"{kind}\" h3:{cell}"));
+            assert_eq!(of("GPX Track") + of("GPX Route"), *n, "{filter}{cell}");
         }
     }
     let at_the_bridge = |z| datalib_h3_tiles::TileId::containing(37.8110, -122.4775, z).unwrap();

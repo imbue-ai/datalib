@@ -625,9 +625,9 @@ pub const DOCUMENTS_BY_SOURCE: &str = "CREATE INDEX IF NOT EXISTS documents_by_s
 /// A search by place finds the tracks through some cells, and one by time
 /// those going on then, each from its index alone; only the index's.
 pub const TRACK_CELLS_BY_PLACE: &str = "CREATE INDEX IF NOT EXISTS track_cells_by_place \
-     ON track_cells (cell, first_ms, last_ms, document_uuid)";
+     ON track_cells (cell, first_ms, last_ms, node_uuid)";
 pub const TRACK_CELLS_BY_TIME: &str = "CREATE INDEX IF NOT EXISTS track_cells_by_time \
-     ON track_cells (first_ms, last_ms, cell, document_uuid)";
+     ON track_cells (first_ms, last_ms, cell, node_uuid)";
 const TRACK_INDEXES: [&str; 2] = [TRACK_CELLS_BY_PLACE, TRACK_CELLS_BY_TIME];
 
 /// A source's `embed_images` lists the images its rows carry; only the
@@ -1591,8 +1591,8 @@ pub struct RenderedDocument {
     /// The photos or videos this document is, as its source describes
     /// them; owned by the document like its contacts.
     pub photos: Vec<NormalizedPhoto>,
-    /// Where this document went and when, where it is a track: a GPX file.
-    pub track: Vec<datalib_schema::track_cells::TrackCell>,
+    /// Where its recorded tracks went and when, each with the node it is of.
+    pub track: Vec<(String, datalib_schema::track_cells::TrackCell)>,
     /// The images its rows carry, each kept in a blob store; owned by
     /// the document like its photos.
     pub images: Vec<datalib_schema::row_images::RowImage>,
@@ -2611,10 +2611,7 @@ impl<'a> Load<'a> {
         let mut guard = self.write_lock.acquire().await?;
         if self.tracks_undecided && !parts.is_empty() {
             self.tracks_undecided = false;
-            let cells: usize = parts
-                .iter()
-                .filter_map(|p| Some(p.document.as_ref()?.track.len()))
-                .sum();
+            let cells: usize = parts.iter().map(|p| p.track.len()).sum();
             let coming = cells * self.of / parts.len();
             self.done.remade |= drop_track_indexes_before(guard.conn(), coming).await?;
         }
@@ -5498,12 +5495,15 @@ mod source_cursor_tests {
         let pool = index_pool(root).await;
         let track = |source: &str, id: &str, rows: i64| {
             let mut md = doc(source, id, "a track");
-            let cells = (0..rows).map(|cell| datalib_schema::track_cells::TrackCell {
-                cell,
-                bucket_ms: 0,
-                first_ms: Some(1),
-                last_ms: Some(2),
-                point_count: 1,
+            let cells = (0..rows).map(|cell| {
+                let there = datalib_schema::track_cells::TrackCell {
+                    cell,
+                    bucket_ms: 0,
+                    first_ms: Some(1),
+                    last_ms: Some(2),
+                    point_count: 1,
+                };
+                (md.document_uuid.clone(), there)
             });
             md.track = cells.collect();
             md

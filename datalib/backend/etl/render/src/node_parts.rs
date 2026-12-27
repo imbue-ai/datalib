@@ -34,6 +34,8 @@ pub struct NodeParts {
     pub edges: Vec<EdgeRow>,
     pub filings: Vec<FilingRow>,
     pub images: Vec<RowImage>,
+    /// Where it went and when, where it is a recorded track.
+    pub track: Vec<TrackCell>,
     /// How far the account has read in this document or place, as the key
     /// of the last piece read or the start of it
     /// (`node_renders.read_through`).
@@ -51,8 +53,6 @@ pub struct DocumentFacts {
     pub heading: Option<String>,
     pub contact: Option<Box<NormalizedContact>>,
     pub photos: Vec<NormalizedPhoto>,
-    /// Where it went and when, where the document is a track.
-    pub track: Vec<TrackCell>,
 }
 
 impl NodeParts {
@@ -64,6 +64,7 @@ impl NodeParts {
             edges: Vec::new(),
             filings: Vec::new(),
             images: Vec::new(),
+            track: Vec::new(),
             read_through: None,
             document: None,
             problems: Vec::new(),
@@ -149,6 +150,7 @@ impl NodeParts {
             edges,
             filings,
             images,
+            track,
             read_through,
             document,
             problems,
@@ -177,8 +179,12 @@ impl NodeParts {
         );
         let Some(in_document) = &row.document_uuid else {
             ensure!(
-                section.is_none() && edges.is_empty() && filings.is_empty() && images.is_empty(),
-                "it is in no document, and says or links something"
+                section.is_none()
+                    && edges.is_empty()
+                    && filings.is_empty()
+                    && images.is_empty()
+                    && track.is_empty(),
+                "it is in no document, and says, links or went somewhere"
             );
             return Ok(());
         };
@@ -278,6 +284,9 @@ impl RenderedDocument {
         for image in self.images {
             parts[of(Some(&image.row_uuid))?].images.push(image);
         }
+        for (node, cell) in self.track {
+            parts[of(Some(&node))?].track.push(cell);
+        }
         for problem in self.problems {
             let about = problem.item_uuid.as_deref().filter(|u| at.contains_key(*u));
             parts[of(about.or(Some(&document)))?].problems.push(problem);
@@ -290,7 +299,6 @@ impl RenderedDocument {
             heading: self.heading,
             contact: self.contact,
             photos: self.photos,
-            track: self.track,
         });
         Ok(parts)
     }
@@ -358,6 +366,9 @@ impl RenderedDocument {
             out.edges.extend(part.edges);
             out.filings.extend(part.filings);
             out.images.extend(part.images);
+            let uuid = &part.row.uuid;
+            out.track
+                .extend(part.track.into_iter().map(|cell| (uuid.clone(), cell)));
             out.problems.extend(part.problems);
             facts = part.document.or(facts);
             out.rows.push(part.row);
@@ -372,7 +383,6 @@ impl RenderedDocument {
         out.heading = facts.heading;
         out.contact = facts.contact;
         out.photos = facts.photos;
-        out.track = facts.track;
         Ok(out)
     }
 }

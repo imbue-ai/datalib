@@ -605,6 +605,8 @@ impl IndexedMarkdownStore {
             .map(|n| n.uuid.as_str())
             .collect();
         let documents = serde_json::to_string(&documents)?;
+        let nodes: Vec<&str> = held.iter().map(|n| n.uuid.as_str()).collect();
+        let nodes = serde_json::to_string(&nodes)?;
         let mut parts: Vec<NodeParts> = rows.into_iter().map(NodeParts::of).collect();
         let at: HashMap<String, usize> = parts
             .iter()
@@ -709,18 +711,16 @@ impl IndexedMarkdownStore {
         let track: Vec<TrackCellRow> = sql!(
             "etl.render.parts.read_track_cells",
             "SELECT * FROM track_cells INDEXED BY sqlite_autoindex_track_cells_1 \
-              WHERE document_uuid IN (SELECT value FROM json_each(?)) \
-              ORDER BY document_uuid, cell, bucket_ms"
+              WHERE node_uuid IN (SELECT value FROM json_each(?)) \
+              ORDER BY node_uuid, cell, bucket_ms"
         )
         .query_as()
-        .bind(&documents)
+        .bind(&nodes)
         .fetch_all(&self.pool)
         .await
-        .context("read where the documents that are tracks went")?;
+        .context("read where tracks went")?;
         for t in track {
-            if let Some(facts) = &mut parts[at[&t.document_uuid]].document {
-                facts.track.push(t.track_cell());
-            }
+            parts[at[&t.node_uuid]].track.push(t.track_cell());
         }
         Ok(parts)
     }

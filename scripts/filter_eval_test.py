@@ -152,7 +152,7 @@ def library(root: Path) -> None:
         "CREATE TABLE node_filings (node_uuid, under_uuid);"
         "CREATE TABLE contact_records (contact_json, source_id, record_id);"
         "CREATE TABLE source_photos (document_uuid, photo_json);"
-        "CREATE TABLE track_cells (document_uuid);"
+        "CREATE TABLE track_cells (node_uuid);"
     )
     for uuid, kind, parent, doc, touched, handle, author, name, key in NODES:
         people = json.dumps(PEOPLE[uuid]) if uuid in PEOPLE else None

@@ -501,8 +501,8 @@ range of this one indexed column, which is what `h3:`, `near:` and
 
 ### Where a track went
 
-A recorded track is one node, and it went to thousands of places, so it has
-no `h3`. Where it was and when is in **`track_cells`**, beside
+A recorded track is one node, wherever in a document it sits, and it went to
+thousands of places, so it has no `h3`. Where it was and when is in **`track_cells`**, beside
 `datalib_nodes` in each render store and in the index
 (`schema/src/track_cells.rs`): one row for each cell the track was in during
 each stretch of time, with the first and last time it was there. The cell is

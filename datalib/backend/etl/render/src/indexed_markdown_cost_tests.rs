@@ -381,18 +381,19 @@ fn the_change_list_names_a_document_whose_photo_alone_changed() {
     assert_eq!(changes.documents, [CHAT.to_string()].into());
 }
 
-/// Where a document went is its own too, taken with it to the grid.
+/// The grid copy takes where a node went with it.
 #[test]
-fn the_change_list_names_a_document_whose_track_alone_changed() {
+fn the_change_list_names_the_node_whose_track_alone_changed() {
     let went = |point_count| {
         let mut md = chat(5);
-        md.track = vec![datalib_schema::track_cells::TrackCell {
+        let there = datalib_schema::track_cells::TrackCell {
             cell: 0x892830828ffffff,
             bucket_ms: 0,
             first_ms: Some(1),
             last_ms: Some(2),
             point_count,
-        }];
+        };
+        md.track = vec![(message_uuid(2), there)];
         md
     };
     let nowhere = chat(5);
@@ -402,7 +403,10 @@ fn the_change_list_names_a_document_whose_track_alone_changed() {
         (&went(1), &nowhere),
     ] {
         let (changes, _) = listing(before, after);
-        assert_eq!(since(changes).documents, [CHAT.to_string()].into());
+        let changes = since(changes);
+        let named: Vec<&String> = changes.nodes.keys().collect();
+        assert_eq!(named, [&message_uuid(2)]);
+        assert_eq!(changes.documents_touched(), [CHAT.to_string()].into());
     }
 }
 

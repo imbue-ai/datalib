@@ -1,4 +1,4 @@
-//! A folder of GPX files as nodes: each recording with its waypoints, and
+//! A folder of GPX files as nodes: each recording with what is in it, and
 //! the folders its files are in.
 
 use anyhow::Result;
@@ -17,7 +17,7 @@ use crate::track::Grain;
 
 /// Bump when what this crate writes for a recording changes, so that those
 /// already stored are made again.
-pub const RENDER_VERSION: u32 = 1;
+pub const RENDER_VERSION: u32 = 2;
 
 /// By the hash of its bytes.
 pub static FILES: Table = Table {

@@ -2386,7 +2386,7 @@ source_photos
     source_id
     photo_json
 track_cells
-    document_uuid
+    node_uuid
     cell
     bucket_ms
     first_ms

@@ -46,8 +46,8 @@ fn describe(bytes: &[u8]) -> Result<GpxFileRow> {
         creator: gpx.creator.clone(),
         started_at: gpx.ends().and_then(|(first, _)| stamp(first)),
         ended_at: gpx.ends().and_then(|(_, last)| stamp(last)),
-        track_point_count: gpx.track.len() as i64,
-        route_point_count: gpx.route.len() as i64,
+        track_point_count: gpx.track_points().count() as i64,
+        route_point_count: gpx.route_points().count() as i64,
         waypoint_count: gpx.waypoints.len() as i64,
         blake3,
     })

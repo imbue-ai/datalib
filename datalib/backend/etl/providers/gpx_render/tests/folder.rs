@@ -107,7 +107,7 @@ fn set<const N: usize>(names: [&str; N]) -> BTreeSet<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_folder_is_its_folders_its_recordings_and_their_waypoints() {
+async fn a_folder_is_its_folders_its_files_and_what_is_in_them() {
     let ship = Ship::new();
     std::fs::write(ship.file("shuttlecraft/half.gpx"), "<gpx><trk>").unwrap();
     let tree = ship.sync(DeleteLocalCopy).await;
@@ -118,11 +118,21 @@ async fn a_folder_is_its_folders_its_recordings_and_their_waypoints() {
             "Folder holodeck",
             "Folder routes",
             "Folder shuttlecraft",
-            "GPX Track Away team, Presidio < enterprise",
-            "GPX Track Course to Starbase 74 < routes",
-            "GPX Track Driving @ Bozeman < shuttlecraft",
-            "GPX Track Holodeck 3 hike < holodeck",
-            "GPX Track Shuttle Galileo survey < shuttlecraft",
+            "GPX File Away team, Presidio < enterprise",
+            "GPX File Course to Starbase 74 < routes",
+            "GPX File Driving @ Bozeman < shuttlecraft",
+            "GPX File Holodeck 3 hike < holodeck",
+            "GPX File Shuttle Galileo survey < shuttlecraft",
+            "GPX Route Course to Starbase 74 < Course to Starbase 74",
+            "GPX Segment Segment 1 < Away team, Presidio",
+            "GPX Segment Segment 1 < Driving @ Bozeman",
+            "GPX Segment Segment 1 < Holodeck 3 hike",
+            "GPX Segment Segment 1 < Shuttle Galileo survey",
+            "GPX Segment Segment 2 < Driving @ Bozeman",
+            "GPX Track Away team, Presidio < Away team, Presidio",
+            "GPX Track Driving @ Bozeman < Driving @ Bozeman",
+            "GPX Track Holodeck 3 hike < Holodeck 3 hike",
+            "GPX Track Shuttle Galileo survey < Shuttle Galileo survey",
             "GPX Waypoint Beam-up point < Away team, Presidio",
             "GPX Waypoint Tricorder reading < Away team, Presidio",
         ])
@@ -140,26 +150,40 @@ async fn a_folder_is_its_folders_its_recordings_and_their_waypoints() {
     );
     // An hour of one track is a row a cell; a route says no time.
     let cells = test_sql!(
-        "SELECT n.name || ' ' || sum(point_count) || ' ' || (min(first_ms) IS NOT NULL) \
-           FROM track_cells t JOIN datalib_nodes n ON n.uuid = t.document_uuid \
+        "SELECT n.kind || ' ' || n.name || ' ' || sum(point_count) || ' ' \
+                || (min(first_ms) IS NOT NULL) \
+           FROM track_cells t JOIN datalib_nodes n ON n.uuid = t.node_uuid \
           GROUP BY n.uuid ORDER BY n.name"
     );
     assert_eq!(
         ship.index.read(cells).await,
         [
-            "Away team, Presidio 6 1",
-            "Course to Starbase 74 3 0",
-            "Driving @ Bozeman 7 1",
-            "Holodeck 3 hike 5 1",
-            "Shuttle Galileo survey 5 1",
+            "GPX Track Away team, Presidio 6 1",
+            "GPX Route Course to Starbase 74 3 0",
+            "GPX Track Driving @ Bozeman 7 1",
+            "GPX Track Holodeck 3 hike 5 1",
+            "GPX Track Shuttle Galileo survey 5 1",
+        ]
+    );
+    let segments = test_sql!(
+        "SELECT s.name || ' ' || s.created_at || ' ' || t.kind || ' ' || f.kind \
+           FROM datalib_nodes s JOIN datalib_nodes t ON t.uuid = s.parent_uuid \
+           JOIN datalib_nodes f ON f.uuid = t.parent_uuid AND f.uuid = s.document_uuid \
+          WHERE f.name = 'Driving @ Bozeman' ORDER BY s.sort_key"
+    );
+    assert_eq!(
+        ship.index.read(segments).await,
+        [
+            "Segment 1 2367-06-01T17:40:06+00:00 GPX Track GPX File",
+            "Segment 2 2367-06-01T17:50:06+00:00 GPX Track GPX File"
         ]
     );
     let under = ship.index.filed_under("gpx_paths", "shuttlecraft/half.gpx");
     assert_eq!(under.await, "shuttlecraft");
 }
 
-/// A recording is its first and last point, and a waypoint its own, so
-/// neither a new name, a new folder nor an edit in between is a new thing.
+/// A file, a track and a segment are each their first and last point, and a
+/// waypoint its own, so neither a new name, a new folder nor an edit in between is a new thing.
 #[tokio::test(flavor = "multi_thread")]
 async fn nodes_outlive_a_rename_a_move_and_an_edit() {
     let ship = Ship::new();
@@ -169,7 +193,7 @@ async fn nodes_outlive_a_rename_a_move_and_an_edit() {
     ship.rename(AWAY_TEAM, "archive/2364/first landing.gpx");
     let tree = ship.sync(DeleteLocalCopy).await;
     assert!(
-        tree.contains("GPX Track Away team, Presidio < 2364"),
+        tree.contains("GPX File Away team, Presidio < 2364"),
         "{tree:?}"
     );
     assert!(!tree.contains("Folder enterprise"), "{tree:?}");
@@ -188,12 +212,76 @@ async fn nodes_outlive_a_rename_a_move_and_an_edit() {
         r#"lat="37.80092" lon="-122.4695""#,
     );
     let tree = ship.sync(DeleteLocalCopy).await;
-    assert!(tree.contains("GPX Track First landing < 2364"), "{tree:?}");
+    assert!(tree.contains("GPX File First landing < 2364"), "{tree:?}");
     assert!(
         tree.contains("GPX Waypoint Strange plant < First landing"),
         "{tree:?}"
     );
+    assert!(
+        tree.contains("GPX Track First landing < First landing"),
+        "{tree:?}"
+    );
     assert_eq!(ship.nodes().await, before);
+}
+
+const POINT: &str = "<trkpt lat='1' lon='1'><time>2364-04-13T08:00:00Z</time></trkpt>";
+
+/// A `<trkseg>` with a point at each of `minutes`.
+fn segment(minutes: &[u32]) -> String {
+    let points = minutes.iter().map(|m| {
+        POINT
+            .replace("lat='1'", &format!("lat='1.0{m:02}'"))
+            .replace("08:00", &format!("08:{m:02}"))
+    });
+    format!("<trkseg>{}</trkseg>", points.collect::<String>())
+}
+
+/// Two tracks of one time and place are told apart by their order, one with
+/// no name is called by its file's, and an empty segment is no node.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_track_of_a_file_is_a_node_with_its_own_segments_and_cells() {
+    let ship = Ship::new();
+    let (early, late) = (segment(&[1, 2, 3]), segment(&[4, 5, 6]));
+    let write = |tracks: &str| {
+        let gpx = format!("<gpx><metadata><name>Patrol</name></metadata>{tracks}</gpx>");
+        std::fs::write(ship.file("patrol.gpx"), gpx).unwrap();
+    };
+    let twice = format!("<trk><name>Out</name>{early}<trkseg/></trk><trk>{early}{late}</trk>");
+    write(&format!("{twice}<trk>{early}</trk>"));
+    ship.sync(DeleteLocalCopy).await;
+    let tracks = || {
+        test_sql!(
+            "SELECT t.uuid || '|' || t.name || '|' \
+                    || (SELECT count(*) FROM datalib_nodes s WHERE s.parent_uuid = t.uuid) || '|' \
+                    || (SELECT sum(point_count) FROM track_cells c WHERE c.node_uuid = t.uuid) \
+               FROM datalib_nodes t JOIN datalib_nodes f ON f.uuid = t.parent_uuid \
+              WHERE f.name = 'Patrol' AND t.kind = 'GPX Track' ORDER BY t.sort_key"
+        )
+    };
+    let before = ship.index.read(tracks()).await;
+    let said = |of: &[String]| -> Vec<String> {
+        let said = of.iter().map(|t| t.split_once('|').unwrap().1.to_string());
+        said.collect()
+    };
+    assert_eq!(
+        said(&before),
+        ["Out|1|3", "Patrol, track 2|2|6", "Patrol, track 3|1|3"]
+    );
+
+    // A point cut from the middle of one, and another name.
+    let shorter = twice.replacen(&early, &segment(&[1, 3]), 1);
+    write(&format!(
+        "{}<trk>{early}</trk>",
+        shorter.replace("Out", "Outbound")
+    ));
+    ship.sync(DeleteLocalCopy).await;
+    let after = ship.index.read(tracks()).await;
+    assert_eq!(said(&after)[0], "Outbound|1|2");
+    let uuids = |of: &[String]| -> Vec<String> {
+        let uuids = of.iter().map(|t| t.split('|').next().unwrap().to_string());
+        uuids.collect()
+    };
+    assert_eq!(uuids(&after), uuids(&before));
 }
 
 /// An edit kept beside its original is one recording in two folders, with
@@ -226,6 +314,8 @@ async fn a_deleted_file_is_marked_or_gone_as_the_config_says() {
 
     std::fs::remove_file(ship.file(AWAY_TEAM)).unwrap();
     let marked = set([
+        "GPX File Away team, Presidio 2370-01-01T20:00:00.000000+00:00",
+        "GPX Segment Segment 1 2370-01-01T20:00:00.000000+00:00",
         "GPX Track Away team, Presidio 2370-01-01T20:00:00.000000+00:00",
         "GPX Waypoint Beam-up point 2370-01-01T20:00:00.000000+00:00",
         "GPX Waypoint Tricorder reading 2370-01-01T20:00:00.000000+00:00",
@@ -238,7 +328,7 @@ async fn a_deleted_file_is_marked_or_gone_as_the_config_says() {
     }
     let page = nodes.iter().find(|n| {
         let uuid = n.split(' ').next().unwrap();
-        n.ends_with("GPX Track") && ship.index.page(uuid).contains("Away team")
+        n.ends_with("GPX File") && ship.index.page(uuid).contains("Away team")
     });
     let page = ship.index.page(page.unwrap().split(' ').next().unwrap());
     assert!(page.contains("was deleted from its folder"), "{page}");
@@ -260,7 +350,7 @@ async fn a_recording_is_deleted_only_with_its_last_file() {
     std::fs::remove_file(ship.file(AWAY_TEAM)).unwrap();
     let tree = ship.sync(KeepLocalCopy).await;
     assert!(
-        tree.contains("GPX Track Away team, Presidio < holodeck"),
+        tree.contains("GPX File Away team, Presidio < holodeck"),
         "{tree:?}"
     );
     assert!(ship.deleted().await.is_empty());

@@ -163,7 +163,8 @@ that were not obvious:
   among those alike in all three.
 - **gpx**: a recording's first and last point, each a place to five decimals
   and a time to the second in UTC, so its file can be renamed, moved or
-  edited in between; and a waypoint's own place and time after them
+  edited in between; and, after them, a waypoint's own place and time, or a
+  track's, a route's or a segment's own first and last point
   ([`gpx/INGEST.md`](../../datalib/backend/etl/providers/gpx/INGEST.md)).
 - **pdf**: the file's BLAKE3, so two copies within a source are one node.
 - **yolink**: a device's config name. The ids YoLink issues a device are
