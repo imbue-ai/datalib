@@ -338,6 +338,12 @@ impl ProblemRow {
         .minted(Stage::Fetch, None)
     }
 
+    /// This row, which a run of `step_id` left, with the id a problem of
+    /// that step has, its stamps kept.
+    pub fn of_step(self, step_id: &str) -> Self {
+        self.minted(Stage::Run, Some(step_id))
+    }
+
     fn minted(self, stage: Stage, thing: Option<&str>) -> Self {
         let problem_uuid = datalib_id::problem_id(
             &self.source_id,

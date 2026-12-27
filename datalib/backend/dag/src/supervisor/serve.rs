@@ -119,6 +119,7 @@ async fn hold(
         Ok(_) => {}
         Err(e) => tracing::error!("supervisor: could not take over from the last loop: {e:#}"),
     }
+    crate::network_attempts::name_their_steps(root).await;
     tracing::info!("supervisor: running the loop on {}", root.display());
     // One record for as long as this process holds the loop; it closes
     // when it is dropped, at the end of this function.

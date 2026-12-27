@@ -649,8 +649,8 @@ For each one the runner writes an error line in the step's log, naming
 the program, its pid and what it tried, and an error row in
 `sandbox.sqlite` in the step's folder: reason `network_refused`,
 `write_refused` or `read_refused`, scope `process:<program>`, the call
-and its path as its `field`. That file is read with the step's own
-problems. The runner never clears it: a person mutes the problem once
+and its path as its `field`. Two steps refused the same thing have a row
+each. That file is read with the step's own problems. The runner never clears it: a person mutes the problem once
 they have seen it. What each platform can say:
 
 - **Linux** reports every refused call, as `socket(AF_INET,
