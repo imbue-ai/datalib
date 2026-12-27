@@ -550,13 +550,19 @@ The plan it follows, with what was measured and what is not yet:
   its `system/bin/` and `system/packages/`, and the config itself.
   **Open** stays disabled until the person ticks "I trust this
   library"; `launcher_trust` takes no path, so the page can trust only
-  the pending library.
+  the pending library. It stays pending until the answer is saved: a
+  failure shows beside **Open**, which can be clicked again.
   - The list is `~/.datalib/trusted-libraries.json`, or once there is a
     protected folder, `trusted-libraries.json` in its container, which
     other programs cannot write. Each record is a canonical path and the
     id in the library's `system/library-id`. A copy or a move of a
     library is untrusted at its new path, and so is another library put
     at a trusted path.
+  - A debug build (`./run-app.sh`) keeps its own list,
+    `~/.datalib/trusted-libraries-debug.json`, with or without a
+    protected folder. macOS asks before it lets a build that Imbue did
+    not sign into the container, and after a Don't Allow it could not
+    save an answer there. A release build never reads this list.
   - A library made here is trusted as it is made: **New library**, and
     **Open…** on a folder that is not a library yet. The first launch of
     a build with the list trusts the libraries already on the recent

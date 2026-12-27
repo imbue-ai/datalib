@@ -23,7 +23,14 @@ pub const DATALIBS_OWN: [&str; 2] = ["datalib-step", "datalib-applet"];
 /// protected folder, in that folder's container. Any program can write
 /// `~/.datalib`, and a library it listed there could then open without a
 /// question and read the protected libraries.
-pub fn trust_file(home: &Path, protected_container: Option<&Path>) -> PathBuf {
+///
+/// A debug build is not signed by Imbue, so macOS can refuse it the
+/// container. It keeps a list of its own in `~/.datalib`, under a name
+/// that a release build never reads.
+pub fn trust_file(home: &Path, protected_container: Option<&Path>, debug_build: bool) -> PathBuf {
+    if debug_build {
+        return home.join(".datalib").join("trusted-libraries-debug.json");
+    }
     match protected_container {
         Some(container) => container.join("trusted-libraries.json"),
         None => home.join(".datalib").join("trusted-libraries.json"),
@@ -336,7 +343,7 @@ mod tests {
     #[test]
     fn trust_is_for_one_library_at_one_path() {
         let tmp = tempfile::tempdir().unwrap();
-        let f = trust_file(tmp.path(), None);
+        let f = trust_file(tmp.path(), None, false);
         let mine = tmp.path().join("Mine.datalib");
         let copy = tmp.path().join("Copy.datalib");
         library(&mine, "", Some("aaaa"));
@@ -363,7 +370,7 @@ mod tests {
     #[test]
     fn a_record_made_before_the_first_open_takes_the_id_it_gets() {
         let tmp = tempfile::tempdir().unwrap();
-        let f = trust_file(tmp.path(), None);
+        let f = trust_file(tmp.path(), None, false);
         let new = tmp.path().join("New.datalib");
         library(&new, "", None);
         record(&f, &new).unwrap();
@@ -379,7 +386,7 @@ mod tests {
     #[test]
     fn the_libraries_already_there_are_trusted_once() {
         let tmp = tempfile::tempdir().unwrap();
-        let f = trust_file(tmp.path(), None);
+        let f = trust_file(tmp.path(), None, false);
         let old = tmp.path().join("Old.datalib");
         library(&old, "", Some("eeee"));
         assert!(seed(&f, std::slice::from_ref(&old)).unwrap());
@@ -394,13 +401,26 @@ mod tests {
         let home = Path::new("/Users/a");
         let container = home.join("Library/Group Containers/x");
         assert_eq!(
-            trust_file(home, None),
+            trust_file(home, None, false),
             home.join(".datalib/trusted-libraries.json")
         );
         assert_eq!(
-            trust_file(home, Some(&container)),
+            trust_file(home, Some(&container), false),
             container.join("trusted-libraries.json")
         );
+    }
+
+    /// Any program can write a debug build's list, so a release build must
+    /// never read it, with or without a protected folder.
+    #[test]
+    fn a_debug_build_keeps_a_list_no_release_build_reads() {
+        let home = Path::new("/Users/a");
+        let container = home.join("Library/Group Containers/x");
+        for container in [None, Some(container.as_path())] {
+            let debug = trust_file(home, container, true);
+            assert_eq!(debug, home.join(".datalib/trusted-libraries-debug.json"));
+            assert_ne!(debug, trust_file(home, container, false));
+        }
     }
 
     #[test]

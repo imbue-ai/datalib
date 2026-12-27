@@ -169,7 +169,8 @@
         font-family: var(--mono);
         font-size: 12px;
       }
-      .error {
+      .error,
+      .trust p.error {
         margin: 0;
         color: var(--error-fg);
       }
@@ -654,6 +655,7 @@
             Datalib remembers your answer for this library in this place. It doesn't ask
             again if the library's settings change later.
           </p>
+          <p class="error" id="trust-error" role="alert" hidden></p>
           <div class="row">
             <label><input type="checkbox" id="trust-yes" /> I trust this library and whoever made it</label>
             <button class="btn" id="trust-folder">Show the folder</button>
@@ -1179,21 +1181,41 @@
         $("trust-config-box").hidden = r.config === null;
         $("trust-config").textContent = r.config || "";
         $("trust-yes").checked = false;
-        // Only this panel's own controls stay live.
+        $("trust-error").hidden = true;
+        onlyTrustLive();
+      }
+      // This panel's own controls are the only live ones while it asks.
+      function onlyTrustLive() {
         setBusy(true);
         for (const id of ["trust-yes", "trust-folder", "trust-cancel"]) $(id).disabled = false;
-        $("trust-open").disabled = true;
+        $("trust-open").disabled = !$("trust-yes").checked;
+      }
+      // Beside the buttons: the panel is taller than the window, so the
+      // screen's own error line, above it, is out of sight from here.
+      function trustFailed(e) {
+        $("trust-error").textContent = String((e && e.message) || e);
+        $("trust-error").hidden = false;
+        onlyTrustLive();
+        $("trust-open").scrollIntoView({ block: "nearest" });
       }
       $("trust-yes").addEventListener("change", () => {
         $("trust-open").disabled = !$("trust-yes").checked;
       });
-      $("trust-open").addEventListener("click", () => run("launcher_trust"));
+      $("trust-open").addEventListener("click", async () => {
+        setBusy(true);
+        $("trust-yes").disabled = true;
+        $("trust-error").hidden = true;
+        try {
+          await invoke("launcher_trust");
+        } catch (e) {
+          trustFailed(e);
+        }
+      });
       $("trust-folder").addEventListener("click", async () => {
         try {
           await invoke("launcher_open_folder", { path: trusting.real_path });
         } catch (e) {
-          $("error").textContent = String((e && e.message) || e);
-          $("error").hidden = false;
+          trustFailed(e);
         }
       });
       $("trust-cancel").addEventListener("click", async () => {
