@@ -951,6 +951,21 @@ async fn newest_per_step(
     }
 }
 
+/// The stretches of names that hold every name but `names`, each as the two
+/// it lies between.
+fn gaps_between<'a>(names: &[&'a str]) -> Vec<(&'a str, &'a str)> {
+    // SQLite compares text by its bytes, and no character's sort higher.
+    const PAST_EVERY_NAME: &str = "\u{10FFFF}";
+    let mut names = names.to_vec();
+    names.sort_unstable();
+    let starts = std::iter::once("").chain(names.iter().copied());
+    let ends = names
+        .iter()
+        .copied()
+        .chain(std::iter::once(PAST_EVERY_NAME));
+    starts.zip(ends).collect()
+}
+
 async fn read_snapshot(pool: &SqlitePool, id: Option<&str>) -> Result<Snapshot, sqlx::Error> {
     if let Some(id) = id {
         if let Some(old) = read_old_run(pool, id).await? {
@@ -995,20 +1010,32 @@ async fn read_snapshot(pool: &SqlitePool, id: Option<&str>) -> Result<Snapshot, 
     // A value the runner keeps for a step it is not running is the live
     // one only when nothing newer stands for it. What the steps' SQL cost
     // is left out: it is nearly every row there is, and Manage asks for a
-    // snapshot on each refresh to draw none of it.
+    // snapshot on each refresh to draw none of it. The key is (invocation,
+    // step, name, labels), so with the step given, each gap between those
+    // names is one seek, and none of their rows is walked.
     let metrics = sql!(
         "runs.list_metrics_of_invocations",
-        "SELECT invocation_id, NULL AS run_id, step, name, labels, value, updated_at_utc, \
-           tz_offset FROM invocation_metrics \
-         WHERE (invocation_id IN (SELECT value FROM json_each(?1)) \
-            OR (?2 AND invocation_id = '')) \
-           AND name NOT IN (SELECT value FROM json_each(?3)) \
+        "SELECT m.invocation_id, NULL AS run_id, m.step, m.name, m.labels, m.value, \
+           m.updated_at_utc, m.tz_offset \
+         FROM json_each(?1) newest \
+           CROSS JOIN invocations i ON i.invocation_id = newest.value \
+           CROSS JOIN json_each(?3) gap \
+           CROSS JOIN invocation_metrics m INDEXED BY sqlite_autoindex_invocation_metrics_1 \
+             ON m.invocation_id = i.invocation_id AND m.step = i.step \
+               AND m.name > gap.value ->> 0 AND m.name < gap.value ->> 1 \
+         UNION ALL \
+         SELECT m.invocation_id, NULL, m.step, m.name, m.labels, m.value, \
+           m.updated_at_utc, m.tz_offset \
+         FROM invocation_metrics m INDEXED BY sqlite_autoindex_invocation_metrics_1 \
+           CROSS JOIN json_each(?3) gap \
+         WHERE ?2 AND m.invocation_id = '' \
+           AND m.name > gap.value ->> 0 AND m.name < gap.value ->> 1 \
          ORDER BY step, name, labels, updated_at_utc"
     )
     .query()
     .bind(&ids_json)
     .bind(id.is_none())
-    .bind(serde_json::json!(datalib_metrics::REPORTED_AT_END).to_string())
+    .bind(serde_json::json!(gaps_between(&datalib_metrics::REPORTED_AT_END)).to_string())
     .fetch_all(pool)
     .await?
     .iter()
