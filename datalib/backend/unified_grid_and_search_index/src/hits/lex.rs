@@ -38,8 +38,8 @@ mod fts5_tests {
     #[test]
     fn several_words_make_one_phrase() {
         assert_eq!(
-            fts5_phrase_query("warp core breach"),
-            Some(WordsQuery(r#"{title body} : ("warp core breach")"#.into()))
+            fts5_phrase_query("warp core breach").map(|q| q.text),
+            Some(r#"{title body} : ("warp core breach")"#.into())
         );
         assert_eq!(fts5_phrase_query("warp"), None);
     }
@@ -49,12 +49,15 @@ mod fts5_tests {
     #[test]
     fn every_word_is_required_and_one_is_the_pieces_own() {
         assert_eq!(
-            fts5_query("warp core deck"),
-            Some(WordsQuery(r#"{title body context} : ("warp" AND "core" AND "deck") AND {title body} : ("warp" OR "core" OR "deck")"#.into()))
+            fts5_query("warp core deck").map(|q| q.text),
+            Some(
+                r#"("warp" AND "core" AND "deck") AND {title body} : ("warp" OR "core" OR "deck")"#
+                    .into()
+            )
         );
         assert_eq!(
-            fts5_query("warp"),
-            Some(WordsQuery(r#"{title body} : ("warp")"#.into()))
+            fts5_query("warp").map(|q| q.text),
+            Some(r#"{title body} : ("warp")"#.into())
         );
         assert_eq!(fts5_query(""), None);
     }
@@ -63,9 +66,9 @@ mod fts5_tests {
     #[test]
     fn a_reference_is_any_of_its_spellings() {
         assert_eq!(
-            fts5_query("warp-core#1701 breach").map(|q| q.0),
+            fts5_query("warp-core#1701 breach").map(|q| q.text),
             Some(
-                "{title body context} : ((\"warp-core 1701\" OR \"warp-core pull 1701\" \
+                "((\"warp-core 1701\" OR \"warp-core pull 1701\" \
                  OR \"warp-core issues 1701\" OR \"warp-core merge_requests 1701\") \
                  AND \"breach\") AND {title body} : ((\"warp-core 1701\" \
                  OR \"warp-core pull 1701\" OR \"warp-core issues 1701\" \
@@ -79,7 +82,7 @@ mod fts5_tests {
     #[test]
     fn a_quote_inside_a_word_is_doubled() {
         assert_eq!(
-            fts5_query("o\"brien").map(|q| q.0),
+            fts5_query("o\"brien").map(|q| q.text),
             Some(r#"{title body} : ("o""brien")"#.into())
         );
     }

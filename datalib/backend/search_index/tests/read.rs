@@ -6,7 +6,7 @@ use std::sync::Arc;
 use datalib_search_index::{
     chunk::{chunk_hash, four_bytes_a_token},
     ChunkedDoc, FiledImage, Index, IndexDoc, IndexSection, InferenceCache, Kept, KeptDocuments,
-    Reader, WordsQuery,
+    OwnPhrases, Reader, WordsQuery,
 };
 use datalib_sql::{test_sql_id, Sql};
 
@@ -215,7 +215,10 @@ async fn a_document_answers_once_at_its_best_message() {
     let not_breach = f
         .reader
         .words(
-            &WordsQuery("{title body} : (\"breach\" NOT \"warp\")".into()),
+            &WordsQuery {
+                text: "{title body} : (\"breach\" NOT \"warp\")".into(),
+                own: OwnPhrases::All,
+            },
             None,
             None,
         )
