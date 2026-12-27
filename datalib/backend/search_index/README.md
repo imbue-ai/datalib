@@ -286,6 +286,9 @@ messages is found by meaning, not by its words. A page
 (`search_documents.conversation = 0`) may also hold the words across its
 pieces and their context, as long as its pieces say one of them
 (`Reader::page_words`), ranked below one that says them in one place.
+That takes one lookup per word. The rarest word goes first, and each one
+after it is scored only in the pages still left, so a word such as "the"
+costs little beside a rare one.
 `Reader::words` takes each document's best message in SQL before its
 cut, so one long chat cannot fill the cut by itself.
 
