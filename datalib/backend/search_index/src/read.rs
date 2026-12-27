@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::vector_file::{self, GenerationGone, Mapped};
-use crate::IndexKey;
+use crate::{bm25, IndexKey, OwnPhrases};
 use anyhow::{bail, Context, Result};
 use datalib_sql::{sql, Sql};
 use futures::TryStreamExt;
@@ -405,7 +405,7 @@ impl Reader {
         if !index.exists() {
             return Ok(None);
         }
-        let index_pool = connect(index).await?;
+        let index_pool = connect_to_score(index).await?;
         let started: Result<Option<i64>, sqlx::Error> = sql!(
             "search_index.read.find_generation_on_open",
             "SELECT generation FROM search_state WHERE id = 1"
@@ -1214,7 +1214,10 @@ pub type KeptDocuments = HashMap<String, Kept>;
 /// Words as the FTS5 query a search asks of each of the index's rows, a
 /// document's title or one of its pieces.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WordsQuery(pub String);
+pub struct WordsQuery {
+    pub text: String,
+    pub own: OwnPhrases,
+}
 
 impl WordsQuery {
     /// A row holding every one of `terms`, each an FTS5 phrase or group as
@@ -1222,29 +1225,39 @@ impl WordsQuery {
     /// the names above it), and at least one of them in its own: a row
     /// found by its context alone is the place above it that the words
     /// name, which is found by its own title. One term is asked of the
-    /// row's own words alone. `None` with no term.
+    /// row's own words alone. `None` with no term. The first half names no
+    /// columns: naming all three asks the same and takes twice as long.
     pub fn every(terms: &[String]) -> Option<WordsQuery> {
         match terms {
             [] => None,
             [_] => Some(Self::any_own(terms)),
-            _ => Some(WordsQuery(format!(
-                "{{title body context}} : ({}) AND {{title body}} : ({})",
-                terms.join(" AND "),
-                terms.join(" OR ")
-            ))),
+            _ => Some(WordsQuery {
+                text: format!(
+                    "({}) AND {{title body}} : ({})",
+                    terms.join(" AND "),
+                    terms.join(" OR ")
+                ),
+                own: OwnPhrases::SecondHalf,
+            }),
         }
     }
 
     /// One term of a page's, which may be in any of its rows' context;
     /// [`WordsQuery::any_own`] then asks that one of the page's terms is
     /// in its own words.
-    fn with_context(term: &str) -> WordsQuery {
-        WordsQuery(format!("{{title body context}} : ({term})"))
+    pub(crate) fn with_context(term: &str) -> WordsQuery {
+        WordsQuery {
+            text: format!("({term})"),
+            own: OwnPhrases::None,
+        }
     }
 
     /// A row holding any of `terms` in its own words.
-    fn any_own(terms: &[String]) -> WordsQuery {
-        WordsQuery(format!("{{title body}} : ({})", terms.join(" OR ")))
+    pub(crate) fn any_own(terms: &[String]) -> WordsQuery {
+        WordsQuery {
+            text: format!("{{title body}} : ({})", terms.join(" OR ")),
+            own: OwnPhrases::All,
+        }
     }
 }
 
@@ -1410,7 +1423,7 @@ impl Reader {
                    SELECT 1 FROM search_fts WHERE search_fts MATCH ? LIMIT ?)"
             )
             .query_scalar()
-            .bind(WordsQuery::with_context(term).0)
+            .bind(WordsQuery::with_context(term).text)
             .bind(COMMON)
             .fetch_one(&self.index)
             .await
@@ -1441,7 +1454,7 @@ impl Reader {
             Among::Every | Among::Pages => sql!(
                 "search_index.read.list_matches_by_document",
                 "WITH m AS MATERIALIZED ( \
-                     SELECT rowid AS node_id, -bm25(search_fts, 2.0, 1.0, 0.3) AS score \
+                     SELECT rowid AS node_id, -bm25_counted_once(search_fts, ?5, 2.0, 1.0, 0.3) AS score \
                        FROM search_fts WHERE search_fts MATCH ?1) \
                  SELECT d.doc_id, d.document_uuid, \
                         json_group_array(json_array(n.node_id, nullif(n.uuid, d.document_uuid), \
@@ -1453,17 +1466,17 @@ impl Reader {
                   GROUP BY d.doc_id"
             )
             .query_as::<(i64, String, String)>()
-            .bind(&query.0)
+            .bind(&query.text)
             .bind(sources.is_some())
             .bind(serde_json::to_string(&sources.unwrap_or_default())?)
-            .bind(matches!(among, Among::Pages)),
+            .bind(matches!(among, Among::Pages))
+            .bind(query.own as i64),
             // The pages were found in `sources`. The `+` keeps FTS5 from
-            // being asked once per row id, each time counting the word's
-            // rows again to score it.
+            // being asked once per row id.
             Among::ThesePages(ids) => sql!(
                 "search_index.read.list_matches_in_documents",
                 "WITH m AS MATERIALIZED ( \
-                     SELECT rowid AS node_id, -bm25(search_fts, 2.0, 1.0, 0.3) AS score \
+                     SELECT rowid AS node_id, -bm25_counted_once(search_fts, ?3, 2.0, 1.0, 0.3) AS score \
                        FROM search_fts WHERE search_fts MATCH ?1 AND +rowid IN ( \
                          SELECT node_id FROM search_nodes \
                           WHERE doc_id IN (SELECT value FROM json_each(?2)))) \
@@ -1475,8 +1488,9 @@ impl Reader {
                   GROUP BY d.doc_id"
             )
             .query_as::<(i64, String, String)>()
-            .bind(&query.0)
-            .bind(serde_json::to_string(ids)?),
+            .bind(&query.text)
+            .bind(serde_json::to_string(ids)?)
+            .bind(query.own as i64),
         };
         let mut rows = found.fetch(&self.index);
         while let Some((doc_id, document_uuid, pieces)) = rows
@@ -1514,11 +1528,21 @@ fn best_first(mut hits: Vec<MessageHit>) -> Vec<MessageHit> {
 }
 
 pub(crate) async fn connect(path: &Path) -> Result<SqlitePool> {
+    connect_with(path, SqlitePoolOptions::new()).await
+}
+
+/// [`connect`], for a connection that scores words.
+async fn connect_to_score(path: &Path) -> Result<SqlitePool> {
+    let scoring = SqlitePoolOptions::new()
+        .after_connect(|conn, _| Box::pin(async move { bm25::register(conn).await }));
+    connect_with(path, scoring).await
+}
+
+async fn connect_with(path: &Path, pool: SqlitePoolOptions) -> Result<SqlitePool> {
     let opts = SqliteConnectOptions::new()
         .filename(datalib_runtime::plain_sqlite::uri(path))
         .read_only(true);
-    SqlitePoolOptions::new()
-        .max_connections(1)
+    pool.max_connections(1)
         .idle_timeout(None)
         .max_lifetime(None)
         .connect_with(opts)
