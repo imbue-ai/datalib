@@ -1,6 +1,7 @@
 //! One recording as nodes: the file, which is the document, and in it each
 //! waypoint, route and track, and in a track its segments.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -35,7 +36,7 @@ pub struct Copy {
     pub gpx: Option<Gpx>,
 }
 
-/// The files with one first and last point: one recording, and its edits.
+/// The files that begin at one place and time: one recording, and its edits.
 pub struct Recording<'a> {
     pub source_id: &'a str,
     pub key: &'a str,
@@ -53,9 +54,20 @@ impl Recording<'_> {
         paths.map(String::as_str)
     }
 
-    /// The first of its files that can be read.
+    /// Those of its files that can be read, the one with the most points
+    /// first: another may be an earlier export of it, or a part.
+    fn fullest_first(&self) -> Vec<(&Copy, &Gpx)> {
+        let mut copies = Vec::new();
+        for copy in &self.copies {
+            copies.extend(copy.gpx.as_ref().map(|gpx| (copy, gpx)));
+        }
+        let points = |gpx: &Gpx| gpx.track_points().chain(gpx.route_points()).count();
+        copies.sort_by_key(|(_, gpx)| Reverse(points(gpx)));
+        copies
+    }
+
     fn read(&self) -> Option<&Gpx> {
-        self.copies.iter().find_map(|c| c.gpx.as_ref())
+        self.fullest_first().first().map(|(_, gpx)| *gpx)
     }
 
     fn deleted_at(&self) -> Option<String> {
@@ -122,8 +134,7 @@ impl Recording<'_> {
         let mut waypoints = BTreeMap::new();
         let mut lines = BTreeMap::new();
         let mut segments = BTreeMap::new();
-        for copy in &self.copies {
-            let Some(gpx) = &copy.gpx else { continue };
+        for (copy, gpx) in self.fullest_first() {
             let mut here = Counted::default();
             for waypoint in &gpx.waypoints {
                 let own = here.next(ids::WAYPOINT, waypoint.fix.normalized());
@@ -477,7 +488,7 @@ struct Placed<'a> {
     own: Own,
 }
 
-/// A track or a route, and the first file that has it.
+/// A track or a route, and the fullest file that has it.
 struct Drawn<'a> {
     is: &'static str,
     line: &'a Line,

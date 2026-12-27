@@ -3,57 +3,57 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: text
 ---
 Folder "daily"  00000000-0000-8035-b345-109fee7c968a [place]
-  GPX File "2367-06-20"  00000000-0000-8f3c-87fd-5897a0406642 [document]
-    GPX Track "2367-06-20"  00000000-0000-8e16-bde4-a694ef1ff5c3
-      GPX Segment "Segment 1"  00000000-0000-8624-9bd9-71cb0ff18a94
-  GPX File "2367-06-21"  00000000-0000-8a89-b2a4-4a05d03ddb3f [document]
-    GPX Track "2367-06-21"  00000000-0000-8fef-b78d-f22a4eb8677a
-      GPX Segment "Segment 1"  00000000-0000-859e-8154-0f43023d3ddb
-  GPX File "2367-06-22"  00000000-0000-86ef-b5ee-9dcec302f793 [document]
-    GPX Waypoint "Market in Vesoul"  00000000-0000-82df-8f1e-c523d14fda44
-    GPX Track "2367-06-22"  00000000-0000-8fd9-a594-3b2dd4f19c6f
-      GPX Segment "Segment 1"  00000000-0000-834b-bf36-9978caae0a15
-  GPX File "2367-06-23"  00000000-0000-88bb-9166-b2850b0fd4b4 [document]
-    GPX Waypoint "The citadel"  00000000-0000-8877-ac1b-fe143b6a6298
-    GPX Track "2367-06-23"  00000000-0000-8ec1-b828-8189abdff182
-      GPX Segment "Segment 1"  00000000-0000-8aeb-9db4-e1665ea21e65
-  GPX File "2368-03-02"  00000000-0000-8ad6-8ac8-5ec261a32808 [document]
-    GPX Track "2368-03-02"  00000000-0000-8ae9-87b1-c235295ba484
-      GPX Segment "Segment 1"  00000000-0000-8196-a98f-3a6f39293386
-  GPX File "2368-03-03"  00000000-0000-8d73-90b7-8cc48ed13a50 [document]
-    GPX Track "2368-03-03"  00000000-0000-8471-bb90-6f81c2608937
-      GPX Segment "Segment 1"  00000000-0000-82e5-83ba-e19503620e7b
-  GPX File "2368-03-04"  00000000-0000-8896-b0c1-c644e83df3df [document]
-    GPX Track "2368-03-04"  00000000-0000-87ba-8b00-bccbca00c58d
-      GPX Segment "Segment 1"  00000000-0000-81a1-a0de-8dffc6713f3c
-  GPX File "2368-03-05"  00000000-0000-8bda-8998-da9cef46853e [document]
-    GPX Track "2368-03-05"  00000000-0000-82bc-bbcd-4ad086635a4e
-      GPX Segment "Segment 1"  00000000-0000-8844-9754-f9da67b86d59
-  GPX File "2368-03-06"  00000000-0000-8012-bb56-3dedd18546be [document]
-    GPX Waypoint "Under the redwoods"  00000000-0000-8378-aeb0-b7b28db1f9d3
-    GPX Track "2368-03-06"  00000000-0000-8811-accc-75d57c15fcf0
-      GPX Segment "Segment 1"  00000000-0000-8099-bbb6-43d2b00331ac
-  GPX File "2368-03-07"  00000000-0000-8680-849f-5c5175b472f9 [document]
-    GPX Track "2368-03-07"  00000000-0000-8e53-a2bc-49a74a40bfe5
-      GPX Segment "Segment 1"  00000000-0000-837b-a834-89ed83afb979
+  GPX File "2367-06-20"  00000000-0000-89d0-88aa-6da102663988 [document]
+    GPX Track "2367-06-20"  00000000-0000-8ec8-8be4-14bc6b29c432
+      GPX Segment "Segment 1"  00000000-0000-87dd-8834-355a2577e9e8
+  GPX File "2367-06-21"  00000000-0000-894e-acad-e1479327e60e [document]
+    GPX Track "2367-06-21"  00000000-0000-8fc7-8b6e-cdbe7737206a
+      GPX Segment "Segment 1"  00000000-0000-8d90-bacb-bd7331df9a28
+  GPX File "2367-06-22"  00000000-0000-8909-9b48-188935deb66e [document]
+    GPX Waypoint "Market in Vesoul"  00000000-0000-8257-9185-213c578b2ec6
+    GPX Track "2367-06-22"  00000000-0000-854f-a3b3-1f734c8d55c9
+      GPX Segment "Segment 1"  00000000-0000-8c2f-a5ae-6b271348ea13
+  GPX File "2367-06-23"  00000000-0000-85f5-b458-d6477d4d7e9b [document]
+    GPX Waypoint "The citadel"  00000000-0000-8ade-a62b-3d2bde4b3fda
+    GPX Track "2367-06-23"  00000000-0000-8674-a2c3-10d7c5b6496c
+      GPX Segment "Segment 1"  00000000-0000-8928-9035-2295427678ea
+  GPX File "2368-03-02"  00000000-0000-8691-8273-353f73791d99 [document]
+    GPX Track "2368-03-02"  00000000-0000-8c06-9423-73ff271292f1
+      GPX Segment "Segment 1"  00000000-0000-8482-8384-ccbb34cbc202
+  GPX File "2368-03-03"  00000000-0000-8e3b-9e86-c1c4148c2c35 [document]
+    GPX Track "2368-03-03"  00000000-0000-8fcf-bfe0-1d6b35a7e304
+      GPX Segment "Segment 1"  00000000-0000-822b-ba63-0d7299dd4545
+  GPX File "2368-03-04"  00000000-0000-8cd5-b9d4-2f247563f6f1 [document]
+    GPX Track "2368-03-04"  00000000-0000-8c11-ba42-aad6310f9ef2
+      GPX Segment "Segment 1"  00000000-0000-8a22-8d87-cb5d3a2cdda1
+  GPX File "2368-03-05"  00000000-0000-8191-b17a-bee75569ca90 [document]
+    GPX Track "2368-03-05"  00000000-0000-86de-8754-a4aac0b4daae
+      GPX Segment "Segment 1"  00000000-0000-84fa-8d67-94e1497f1f23
+  GPX File "2368-03-06"  00000000-0000-82df-a9df-12c3e7263b86 [document]
+    GPX Waypoint "Under the redwoods"  00000000-0000-89a6-bcb4-5c8fbc649290
+    GPX Track "2368-03-06"  00000000-0000-877f-9f81-637611072391
+      GPX Segment "Segment 1"  00000000-0000-895c-9bba-70de6582944e
+  GPX File "2368-03-07"  00000000-0000-8649-ace9-7f371d565b14 [document]
+    GPX Track "2368-03-07"  00000000-0000-8b4c-bb67-de93910c221f
+      GPX Segment "Segment 1"  00000000-0000-87e2-9eef-be0d38f0a21c
 Folder "holodeck"  00000000-0000-8205-8871-87e93f07dd88 [place]
-  GPX File "Holodeck 3 hike"  00000000-0000-8577-940d-057140ba83bf [document]
-    GPX Track "Holodeck 3 hike"  00000000-0000-8355-8fb2-d5f7fa3b92bb
-      GPX Segment "Segment 1"  00000000-0000-88f5-9a4d-3f0c4401d9fd
+  GPX File "Holodeck 3 hike"  00000000-0000-8d2e-b17b-96fd4f10f1eb [document]
+    GPX Track "Holodeck 3 hike"  00000000-0000-83a5-b4e8-7d84a3387fc2
+      GPX Segment "Segment 1"  00000000-0000-8bc1-94a8-e694c7b96ed3
 Folder "enterprise"  00000000-0000-8684-ae7d-596250cbca71 [place]
-  GPX File "Away team, Presidio"  00000000-0000-84bb-9962-a3f70bf86e8b [document]
-    GPX Waypoint "Tricorder reading"  00000000-0000-8ec3-b11d-ccd46e71d964
-    GPX Waypoint "Beam-up point"  00000000-0000-816c-abe0-4bde6f931aed
-    GPX Track "Away team, Presidio"  00000000-0000-8907-93b8-13f0b5def06d
-      GPX Segment "Segment 1"  00000000-0000-80aa-b1bb-51c2179346bb
+  GPX File "Away team, Presidio"  00000000-0000-8b01-b431-f3769a2a1481 [document]
+    GPX Waypoint "Tricorder reading"  00000000-0000-80e8-9826-faf5417be917
+    GPX Waypoint "Beam-up point"  00000000-0000-8c67-96d4-328155d156ad
+    GPX Track "Away team, Presidio"  00000000-0000-8a91-a58d-2f625f944ba6
+      GPX Segment "Segment 1"  00000000-0000-8690-97bd-8dc873db8a08
 Folder "shuttlecraft"  00000000-0000-86e9-8266-c1ecf1294f02 [place]
-  GPX File "Shuttle Galileo survey"  00000000-0000-8da6-ae15-18c970cfaabe [document]
-    GPX Track "Shuttle Galileo survey"  00000000-0000-8c47-8eb8-7d7c9c363fea
-      GPX Segment "Segment 1"  00000000-0000-8a87-a69b-81790877ba57
-  GPX File "Driving @ Bozeman"  00000000-0000-8a39-8992-723649f8c965 [document]
-    GPX Track "Driving @ Bozeman"  00000000-0000-8d13-accf-68cd371018c1
-      GPX Segment "Segment 1"  00000000-0000-8b47-a845-e7fea556d1a8
-      GPX Segment "Segment 2"  00000000-0000-8ed6-9bf0-0619c3bc12e3
+  GPX File "Shuttle Galileo survey"  00000000-0000-8dfb-9298-0f57d6c1c8c0 [document]
+    GPX Track "Shuttle Galileo survey"  00000000-0000-89eb-943a-faa05d8eb7f3
+      GPX Segment "Segment 1"  00000000-0000-8376-9bfa-df72fe338acc
+  GPX File "Driving @ Bozeman"  00000000-0000-8e2f-af2a-d5d37f4bd25a [document]
+    GPX Track "Driving @ Bozeman"  00000000-0000-8b3d-b7a2-febab769229c
+      GPX Segment "Segment 1"  00000000-0000-8cfd-b952-dcbabf42b185
+      GPX Segment "Segment 2"  00000000-0000-8b9c-b839-ce3a102b4fb3
 Folder "routes"  00000000-0000-8dc7-8298-168f1cf4f602 [place]
-  GPX File "Course to Starbase 74"  00000000-0000-8000-ac3a-e70747bc7178 [document]
-    GPX Route "Course to Starbase 74"  00000000-0000-8495-9089-37d94983afa2
+  GPX File "Course to Starbase 74"  00000000-0000-8865-89c7-51bac38cdf65 [document]
+    GPX Route "Course to Starbase 74"  00000000-0000-8a79-8f35-10c0218b913f

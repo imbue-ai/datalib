@@ -39,13 +39,13 @@ folder, and the render reads them there.
   recording sits in the folder of its first path and is filed under that of
   each other.
 
-Their uuids (`src/ids.rs`) are minted from the recording's key: its first and
-last point. After it comes a waypoint's own point, or the first and last of a
-route, a track or a segment, normalized the same way
-([`INGEST.md`](../gpx/INGEST.md) §"What names a file"). So each keeps its node
-when the file is renamed or moved, when it is given another name, and when
-points between its ends are cut; moving a waypoint, or trimming an end, makes
-another. Two of one sort with the same key in one file are told apart by
+Their uuids (`src/ids.rs`) are minted from the recording's key, and after it
+the key of a waypoint's own point, or of the points of a route, a track or a
+segment, made the same way ([`INGEST.md`](../gpx/INGEST.md) §"What names a
+file"). So each keeps its node when the file is renamed or moved, when it is
+given another name, when more is recorded, and when later points are cut.
+Moving a waypoint, trimming the start of a track, or editing a route that has
+no times makes another. Two of one sort with the same key in one file are told apart by
 their order.
 
 ## Where it went
@@ -62,9 +62,9 @@ one for each cell it crosses. One that stays in a place makes one an hour.
 ## Several files of one recording
 
 What is in each is put together, once each, and a track that several have
-gets the cells of every copy;
-the name, and what the page says of the points, are the first file's by
-path. While any of the files is in the folder, the deleted ones are passed
+gets the cells of every copy; the name, and what the page says of the points,
+are those of the file with the most points, since another may be an earlier
+export or a part of it. While any of the files is in the folder, the deleted ones are passed
 over.
 
 `RENDER_VERSION` is in `src/organize.rs`.

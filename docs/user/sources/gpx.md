@@ -62,7 +62,8 @@ time_bucket_minutes = 60
 - **Only recorded points count, not the line between them.** A recording with a point every ten minutes has not been in the cells it crossed between two. Cause: Datalib's own implementation. Nothing changes it.
 - **The places map shades the hexagons a track went through; it draws no line.** Zoomed in past the size they are indexed at (about 350 m at the default), the hexagons only get larger on screen. Cause: Datalib's own implementation. A finer `h3_resolution` draws smaller ones, at the cost of a larger index.
 - **The track is not drawn.** A recording's page says where and when it began and ended, how many points it has, and lists its waypoints, routes and tracks. Speed, distance and elevation are not worked out. Cause: Datalib's own implementation.
-- **Two files with the same first and last point are one recording.** That is what lets a file be renamed, moved or cleaned up in the middle and stay the same one. A trim of either end makes it a different recording. The same goes for each track, route and segment in it, by its own first and last point. Cause: Datalib's own implementation, deliberate.
+- **Two files that begin at the same second and place are one recording.** That is what lets a file be renamed, moved, cleaned up or added to and stay the same one. So a trimmed copy beside its original is one recording with it, and so are two devices started in the same second within about 110 m. A trim of the start makes it a different recording. The same goes for each track and segment in it, by its own first point. Cause: Datalib's own implementation, deliberate.
+- **A track or route with no times is told by all its points**, since two plans may leave from one place. Renaming or moving its file changes nothing; editing a point makes it a different one. Points that all have the same time count as having none. Cause: Datalib's own implementation, deliberate.
 - **A point's own time is what counts, never the file's.** A point with no time, or one that does not read as a time, is found by place alone; the second is a warning in `problems`. A planned route usually has no times. Cause: the GPX format.
 - **Extensions are not read.** Heart rate, cadence, temperature and what an app adds under `<extensions>` are left in the file. Cause: Datalib's own implementation.
 - **Only files whose name ends in `.gpx` are read**, in any case. KML, KMZ, FIT, TCX and a zipped GPX are not. Cause: Datalib's own implementation.
@@ -132,7 +133,7 @@ One row per distinct file, by its bytes.
 | column | what it holds |
 |---|---|
 | `blake3` | the blake3 hash of the file's bytes, lowercase hex |
-| `recording` | what names the recording in it: its first and last point, each as a time and a place. Two files that share it are one recording |
+| `recording` | what names the recording in it: its first point, as a place and a time, or a hash of all its points where they have no times. Two files that share it are one recording |
 | `size_bytes` | the file's size in bytes |
 | `name` | the name the file gives; NULL if none |
 | `creator` | the app or device that wrote it, as it names itself |

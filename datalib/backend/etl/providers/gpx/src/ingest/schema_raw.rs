@@ -20,7 +20,7 @@ impl InPlace for GpxFiles {
 }
 
 /// One row per distinct file, by its bytes. `recording` is what names the
-/// track in it, which two files share where one is an edit of the other.
+/// recording in it, which two files share where one is an edit of the other.
 pub const GPX_FILES_DDL: &str = "CREATE TABLE IF NOT EXISTS gpx_files (
     blake3            TEXT PRIMARY KEY,
     recording         TEXT NOT NULL,

@@ -182,7 +182,7 @@ async fn a_folder_is_its_folders_its_files_and_what_is_in_them() {
     assert_eq!(under.await, "shuttlecraft");
 }
 
-/// A file, a track and a segment are each their first and last point, and a
+/// A file, a track and a segment are each their first point, and a
 /// waypoint its own, so neither a new name, a new folder nor an edit in between is a new thing.
 #[tokio::test(flavor = "multi_thread")]
 async fn nodes_outlive_a_rename_a_move_and_an_edit() {
@@ -284,6 +284,41 @@ async fn each_track_of_a_file_is_a_node_with_its_own_segments_and_cells() {
     assert_eq!(uuids(&after), uuids(&before));
 }
 
+/// An app may write a day's file again and again as the day goes on, and a
+/// person may trim the end or keep an earlier export beside it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_grows_keeps_every_node_it_had() {
+    let ship = Ship::new();
+    let write = |path: &str, last: &[u32], more: &str| {
+        let waypoint = "<wpt lat='1' lon='1'><time>2364-04-13T08:00:00Z</time></wpt>";
+        let tracks = format!("<trk>{}{}{more}</trk>", segment(&[1, 2]), segment(last));
+        std::fs::write(ship.file(path), format!("<gpx>{waypoint}{tracks}</gpx>")).unwrap();
+    };
+    write("today.gpx", &[4, 5], "");
+    ship.sync(DeleteLocalCopy).await;
+    let morning = ship.nodes().await;
+
+    write("today.gpx", &[4, 5, 6, 7], &segment(&[9, 10]));
+    ship.sync(DeleteLocalCopy).await;
+    let evening = ship.nodes().await;
+    assert!(morning.is_subset(&evening), "{morning:?} {evening:?}");
+    assert_eq!(evening.len(), morning.len() + 1, "only the new segment");
+
+    // The earlier export, first by its path, does not hide what came after.
+    write("earlier.gpx", &[4], "");
+    ship.sync(DeleteLocalCopy).await;
+    assert_eq!(ship.nodes().await, evening);
+    let ended = test_sql!(
+        "SELECT kind || ' ' || modified_at FROM datalib_nodes \
+          WHERE modified_at LIKE '2364-04-13T08:%' AND name NOT LIKE '%Presidio%' ORDER BY 1"
+    );
+    let ended = ship.index.read(ended).await;
+    for kind in ["GPX File", "GPX Track", "GPX Segment"] {
+        let last = format!("{kind} 2364-04-13T08:10:00+00:00");
+        assert!(ended.contains(&last), "{ended:?} has no {last:?}");
+    }
+}
+
 /// An edit kept beside its original is one recording in two folders, with
 /// the waypoints of both.
 #[tokio::test(flavor = "multi_thread")]
@@ -294,7 +329,7 @@ async fn two_files_of_one_recording_are_one_document() {
     let copy = ship.file("holodeck/away team, edited.gpx");
     std::fs::copy(ship.file(AWAY_TEAM), copy).unwrap();
     let edited = "holodeck/away team, edited.gpx";
-    ship.edit(edited, r#"<wpt lat="37.80140""#, r#"<wpt lat="37.80150""#);
+    ship.edit(edited, r#"<wpt lat="37.80140""#, r#"<wpt lat="37.80350""#);
     ship.edit(edited, "Beam-up point", "Shuttle pad");
     let tree = ship.sync(DeleteLocalCopy).await;
     assert!(tree.contains("Away team, Presidio @ holodeck"), "{tree:?}");
