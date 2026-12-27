@@ -101,7 +101,11 @@ impl Index {
             .with_context(|| format!("open the grid index under {}", root.display()))?;
         let models: Arc<dyn models::VerifiedModels> = Arc::new(models);
         Ok(Index {
-            local_embedder: Arc::new(local_embedder::LocalEmbedder::new(models, deadline)),
+            local_embedder: Arc::new(local_embedder::LocalEmbedder::new(
+                root.clone(),
+                models,
+                deadline,
+            )),
             held_vectors: Arc::default(),
             results: Arc::new(results::ResultCache::default()),
             keyed: Arc::default(),

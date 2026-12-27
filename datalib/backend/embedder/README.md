@@ -75,7 +75,10 @@ having no GPU, is in § "Measured by hand".
 
 ## Devices
 
-- **On a mac, the best device is Metal** (`MTL0`).
+- **On a mac, the best device is Metal** (`MTL0`). A start that has to
+  compile its shaders takes over 5 s, and one that finds them kept by macOS
+  under 1 s; when every start is slow the app says so
+  (`datalib/backend/runtime/src/model_starts.rs`).
 - **The best device agrees with the CPU** to a cosine over 0.999 on
   this test's texts. Over the TNG fixture's 650 prompts, Metal's worst
   is 0.99893 (mean 0.99978), with flash attention on or off, so a check
