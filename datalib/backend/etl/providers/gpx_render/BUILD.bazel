@@ -22,6 +22,7 @@ rust_library(
         "//datalib/backend/h3:datalib_h3",
         "//datalib/backend/id:datalib_id",
         "//datalib/backend/schema:datalib_schema",
+        "//datalib/backend/time:datalib_time",
         "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:anyhow",
     ],
@@ -32,9 +33,6 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_gpx_render",
     edition = "2021",
-    deps = [
-        "//datalib/backend/time:datalib_time",
-    ],
 )
 
 # End to end: scan a copy of the fixture folder, organize it, change the
@@ -54,7 +52,9 @@ rust_test(
         "//datalib/backend/etl/providers/gpx_config:datalib_etl_gpx_config",
         "//datalib/backend/etl/test_support:datalib_etl_test_support",
         "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/id:datalib_id",
         "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
     ],

@@ -290,10 +290,11 @@ pub fn entity_id(
     time_prefixed(Uuid::new_v5(&DATALIB_ID_NS, recipe.as_bytes()), at)
 }
 
-/// Lay a v5 hash out as a v8 id: the stamp in the leading 48 bits, the
-/// version nibble set to 8, the variant bits and every other hash bit
-/// kept. The hash's own leading 48 bits are discarded, so the id keeps
-/// 74 bits of hash — plenty for a keyspace a person's data will reach.
+/// The one place a time is put in front of a hash. Lay a v5 hash out as a
+/// v8 id: the stamp in the leading 48 bits, the version nibble set to 8,
+/// the variant bits and every other hash bit kept. The hash's own leading
+/// 48 bits are discarded, stamp or no stamp, so the id keeps 74 bits of hash
+/// — plenty for a keyspace a person's data will reach.
 fn time_prefixed(hash: Uuid, at: Option<i64>) -> Uuid {
     let ms = at.unwrap_or(0).clamp(0, MAX_STAMP_MS) as u64;
     let mut b = hash.into_bytes();
