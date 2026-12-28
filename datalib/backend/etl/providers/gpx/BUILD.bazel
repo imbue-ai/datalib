@@ -23,9 +23,9 @@ rust_library(
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",
         "//datalib/backend/etl/providers/gpx_config:datalib_etl_gpx_config",
+        "//datalib/backend/gpx:datalib_gpx",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:quick-xml",
         "@datalib_crates//:sqlx",
     ],
 )

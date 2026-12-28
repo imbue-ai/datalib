@@ -20,7 +20,6 @@ import { entries, entryKey, type ConfigEntry } from "./entities";
 import {
   appletBrowseSource,
   contactSubject,
-  documentSource,
   nodeSource,
   personSource,
   sourceSource,
@@ -31,7 +30,7 @@ import { annotationsSource } from "./annotations";
 import type { MenuItem } from "@/grid/menu";
 import { SOURCES_CARD } from "./sourcesAsk";
 import { parseCardSource } from "./cardCall";
-import { DATA, viewsOf } from "./nodeViews";
+import { DATA, openingView, viewsOf } from "./nodeViews";
 import type { ViewId } from "./viewOrder";
 
 /// The `datalib:` name a node card shows, `datalib:node/<uuid>`; null for
@@ -283,9 +282,9 @@ export function paneSource(opts: Shown, showing: string | null = null): string |
   const node = isArea(name) && name !== DATA ? null : parseNode(name);
   if (!node) return null;
   const place = { node: name, name: placeName ?? "" };
-  const section = opts.section ?? null;
   const q = placeQuery(place, showing);
-  const views = viewsOf({ ...opts, name: placeName }, q);
+  const viewed = { ...opts, name: placeName };
+  const views = viewsOf(viewed, q);
   // Words to look for are searched for under the node, whichever of its
   // views comes first: a document that holds nothing has no such view of
   // its own, and lists where the words are in it.
@@ -293,8 +292,7 @@ export function paneSource(opts: Shown, showing: string | null = null): string |
     const searching = views.find((v) => SEARCHING.includes(v.id));
     return searching?.source ?? nodeSource({ node: name, name: placeName, q });
   }
-  if (opts.doc && section !== null) return documentSource(opts.doc, section);
-  return views[0].source;
+  return openingView(viewed, views).source;
 }
 
 /// What the tree opens onto the first time, before anything was opened in
@@ -371,9 +369,10 @@ export function withinOf(source: string): string | null {
 export type Shown = {
   node: string;
   name?: string | null;
+  /// What it is ("Slack Channel").
+  kind?: string;
+  /// The document it is, or is a part of: a heading's page.
   doc?: string | null;
-  /// Where in `doc` the node is, when it is a part of it: a heading.
-  section?: string;
   annotationLabel?: string;
   /// The group or step of the config the node is, as the tree says.
   group?: string;
@@ -383,13 +382,6 @@ export type Shown = {
   hasChildren?: boolean;
 };
 
-/// The document the node `name` is, or is a heading of, and then where.
-export function docOf(name: string, doc: string | undefined): Pick<Shown, "doc" | "section"> {
-  if (!doc) return {};
-  const own = parseNode(name);
-  return own !== null && own !== doc ? { doc, section: own } : { doc };
-}
-
 /// What the pane shows for a node of the tree.
 export function nodeOpts(node: TreeNode): Shown {
   const entry = {
@@ -397,11 +389,12 @@ export function nodeOpts(node: TreeNode): Shown {
     ...(node.step !== undefined ? { step: node.step } : {}),
     ...(node.source !== undefined ? { source: node.source } : {}),
     ...(node.hasChildren ? { hasChildren: true } : {}),
+    ...(node.nodeKind ? { kind: node.nodeKind } : {}),
   };
   if (node.annotationLabel !== undefined) {
     return { node: node.name, name: node.label, annotationLabel: node.annotationLabel };
   }
-  return { node: node.name, name: node.label, ...entry, ...docOf(node.name, node.doc) };
+  return { node: node.name, name: node.label, ...entry, ...(node.doc ? { doc: node.doc } : {}) };
 }
 
 /// What the pane shows once the tree is opened down to `at`, where
@@ -521,6 +514,10 @@ export function treeNameOf(source: string): string | null {
   switch (call.name) {
     case "documentView":
       return typeof first === "string" && isUuid(first) ? writeNode(first) : null;
+    case "trackView": {
+      const shown = call.args[1] ?? first;
+      return isUuid(shown) ? writeNode(shown) : null;
+    }
     case "nodeView":
     case "placesView":
       return typeof opts.node === "string" ? opts.node : null;

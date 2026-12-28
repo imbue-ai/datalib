@@ -19,6 +19,7 @@ import {
   searchViews,
   viewedOf,
   viewIdOf,
+  openingView,
   viewsOf,
   wholeSource,
 } from "./nodeViews";
@@ -61,6 +62,32 @@ describe("the views of a node", () => {
   it("are the page and what it holds for a document that holds others", () => {
     const views = viewsOf({ node: node(LOG), name: "Handbook", doc: LOG, hasChildren: true });
     expect(ids(views)).toEqual(["page", "list", "table", "map"]);
+  });
+
+  it("are the track first for a recording and what is in one, at that thing", () => {
+    const file = { node: node(LOG), name: "Away team", kind: "GPX File", doc: LOG };
+    expect(viewsOf(file).map((v) => v.source)).toEqual([
+      `trackView("${LOG}")`,
+      `documentView("${LOG}")`,
+    ]);
+    expect(ids(viewsOf({ ...file, hasChildren: true }))).toEqual([
+      "track",
+      "page",
+      "list",
+      "table",
+      "map",
+    ]);
+    const waypoint = { ...file, node: node(BRIDGE), kind: "GPX Waypoint" };
+    expect(openingView(waypoint).source).toBe(`trackView("${LOG}", "${BRIDGE}")`);
+    expect(viewIdOf(openingView(waypoint).source)).toBe("track");
+  });
+
+  it("open on the page at a thing in a document, whatever is first for the whole", () => {
+    const heading = { node: node(BRIDGE), name: "Duties", doc: LOG, hasChildren: true };
+    const views = viewsOf(heading).reverse();
+    expect(openingView(heading, views).source).toBe(`documentView("${LOG}", "${BRIDGE}")`);
+    const whole = { ...heading, node: node(LOG) };
+    expect(openingView(whole, viewsOf(whole).reverse()).id).toBe("map");
   });
 
   it("carry the search held to the node into its list, table and map", () => {

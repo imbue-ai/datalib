@@ -24,8 +24,7 @@ import {
   type ChipLook,
   type Who,
 } from "./contacts";
-import { documentSource } from "./cardSources";
-import { viewsOf } from "./nodeViews";
+import { openingView } from "./nodeViews";
 import { entities, entityCardSource, entityCell } from "./entities";
 import type { TreeChip } from "./library";
 import { Resolver } from "./resolver";
@@ -173,23 +172,22 @@ export function absentNodeLook(uri: string, shown: string): ChipLook {
   };
 }
 
-/** The card a node opens: a row of a page as the page at that row, a group
- *  or a step as its card, and any other node of a source's tree as the
- *  first of its views (nodeViews.ts). Null for
+/** The card a node opens: a group or a step as its card, and any other
+ *  node of a source's tree as `openingView` says (nodeViews.ts). Null for
  *  one the Library shows where it lives instead (a person's label), and for a group or step `entities` has not answered. */
 export function nodeCardOf(uri: string, facts: NodeFacts, title: string): string | null {
   const id = parseNode(uri);
   if (!id) return null;
   if (facts.group !== undefined || facts.step !== undefined) return entityCardSource(uri);
-  if (facts.doc && facts.doc !== id) return documentSource(facts.doc, id);
   if (!facts.doc && !facts.indexed) return null;
   const node = {
     node: writeNode(id),
     name: title,
+    kind: facts.kind,
     doc: facts.doc,
     hasChildren: facts.has_children,
   };
-  return viewsOf(node)[0].source;
+  return openingView(node).source;
 }
 
 export type NodeChipMenuId = "open" | "copy-id" | "copy-name" | "copy-both";

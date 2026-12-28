@@ -5,14 +5,13 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl_doc_common::in_folders::{self, FOLDERS, IN_FOLDERS};
 use datalib_etl_doc_common::in_place::ScanTables;
-use datalib_etl_gpx::gpx;
 use datalib_etl_organize::{text, Function, Output, Reader, Source, Table, Units};
 use datalib_etl_render::folders;
 use datalib_etl_render::problem::NodeName;
+use datalib_gpx::ids;
 use datalib_schema::providers::Provider;
 
 use crate::document::{Copy, Recording, SOURCE_LABEL};
-use crate::ids;
 use crate::track::Grain;
 
 /// Bump when what this crate writes for a recording changes, so that those
@@ -97,7 +96,7 @@ impl GpxTracks {
         let mut copies = Vec::new();
         for found in found {
             let bytes = found.bytes(read).await?;
-            let gpx = bytes.map(|bytes| gpx::parse(&bytes)).transpose()?;
+            let gpx = bytes.map(|bytes| datalib_gpx::parse(&bytes)).transpose()?;
             copies.push(Copy { found, gpx });
         }
         if copies.is_empty() {

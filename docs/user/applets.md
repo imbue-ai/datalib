@@ -108,6 +108,7 @@ has the parameters.
 | `GET /people/unfiled` | everyone the sources know who is on no contact, whoever wrote the most first, as a typed table; `?not_real=true` adds the senders marked not real |
 | `GET /cells/{z}/{x}/{y}?q=&detail=` | one web map tile of where a search's nodes are, as a Mapbox Vector Tile: each H3 cell and how many it holds |
 | `GET /track_cells/{z}/{x}/{y}?q=&detail=` | the same tile of where the recorded tracks a search finds went: each H3 cell and how many went through it while the search's time lasts, no finer than the tracks are indexed at |
+| `GET /tracks/{document_uuid}` | a GPX file's points and waypoints, `{title, lines, waypoints, unread}`, each with the uuid of its node: a line's `segments` hold its points as the columns `lng`, `lat` and `at` (Unix milliseconds, null where a point has no time), and `unread` says what could not be read. Read from the file itself; 404 for a node that is no GPX file |
 | `POST /index_state` | `{"document_uuids": […]}`, at most 2,000: whether the search index holds each document and has embedded it |
 | `GET /embedding_map` | the documents' embeddings laid out on a plane; `/embedding_map/matches` the ones a search finds |
 | `POST /sql` | one `SELECT` over any store under the data root, a page of rows at a time (below) |

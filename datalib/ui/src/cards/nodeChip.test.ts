@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { documentSource, nodeSource } from "./cardSources";
+import { documentSource, nodeSource, trackSource } from "./cardSources";
 import { NOBODY, people, type NormalizedContact, type Who } from "./contacts";
 import {
   decoratePageTitle,
@@ -102,6 +102,8 @@ describe("a node chip", () => {
     expect(nodeCardOf(URI, { label: "#bridge", indexed: true }, "#bridge")).toBe(
       nodeSource({ node: URI, name: "#bridge" }),
     );
+    const waypoint = { label: "Beam-up point", kind: "GPX Waypoint", doc: PAGE };
+    expect(nodeCardOf(URI, waypoint, "Beam-up point")).toBe(trackSource(PAGE, ID));
     expect(nodeCardOf(URI, { label: "Away team" }, "Away team")).toBeNull();
     expect(nodeCardOf("datalib:applet/slack", { label: "x", indexed: true }, "x")).toBeNull();
   });

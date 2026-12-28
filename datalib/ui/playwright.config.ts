@@ -624,6 +624,8 @@ const WEBKIT: Project = {
     /run-log\.spec\.ts/,
     // WebKit alone activates a <label> after a drag-select in it.
     /wizard-help-select\.spec\.ts/,
+    // WebGL lines, panels over a map, and a layout by the card's width.
+    /track-view\.spec\.ts/,
   ],
 };
 

@@ -23,15 +23,24 @@ describe("the order views are kept in", () => {
     expect(viewOrder("data")[0]).toBe("overview");
   });
 
-  it("puts the kept views first, then any the kept order does not name", () => {
-    kept.state = { source: ["sync", "map"] };
+  it("puts a view a later build added after the one it follows in the built-in order", () => {
+    kept.state = { source: ["sync", "table", "list", "series"] };
     return loadViewOrder().then(() => {
-      expect(viewOrder("source")).toEqual(["sync", "map", "list", "table", "series"]);
+      expect(viewOrder("source")).toEqual(["sync", "table", "map", "list", "series"]);
+    });
+  });
+
+  /** A person who had put a document's list before its page opened a
+   *  recording as its list, once there was a view made for it. */
+  it("puts one that is first in the built-in order first", () => {
+    kept.state = { document: ["list", "page", "table", "map", "series"] };
+    return loadViewOrder().then(() => {
+      expect(viewOrder("document").slice(0, 3)).toEqual(["track", "list", "page"]);
     });
   });
 
   it("leaves out a kept view the kind of thing does not have", () => {
-    kept.state = { place: ["sync", "table"] };
+    kept.state = { place: ["sync", "table", "list", "map", "series"] };
     return loadViewOrder().then(() => {
       expect(viewOrder("place")).toEqual(["table", "list", "map", "series"]);
     });
@@ -39,8 +48,9 @@ describe("the order views are kept in", () => {
 
   it("writes the whole of what is kept, and uses it at once", async () => {
     await keepViewOrder("document", ["list", "page", "table", "map", "series"]);
-    expect(viewOrder("document")[0]).toBe("list");
-    expect(kept.put).toEqual([{ document: ["list", "page", "table", "map", "series"] }]);
+    const all = ["track", "list", "page", "table", "map", "series"];
+    expect(viewOrder("document")).toEqual(all);
+    expect(kept.put).toEqual([{ document: all }]);
   });
 });
 

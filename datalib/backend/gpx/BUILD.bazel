@@ -1,0 +1,30 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Reads a GPX file and says what is in it, for the gpx source's two steps
+# and the search applet's track view, so a thing in a file has one uuid
+# wherever it is shown. It must not reach `datalib_schema`: an ingest
+# crate links it.
+rust_library(
+    name = "datalib_gpx",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_gpx",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/id:datalib_id",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/time:datalib_time",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:quick-xml",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "gpx_file_unittests",
+    size = "small",
+    crate = ":datalib_gpx",
+    edition = "2021",
+)

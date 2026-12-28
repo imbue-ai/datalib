@@ -11,8 +11,8 @@ use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl::run_problems;
 use datalib_etl::stop::StopFlag;
 use datalib_etl_files::in_place::{self, Folder, Summary};
+use datalib_gpx::Fix;
 
-use crate::gpx;
 use schema_raw::{full_ddl, GpxFileRow, GpxFiles};
 
 datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl());
@@ -36,9 +36,9 @@ fn is_gpx(p: &Path) -> bool {
 }
 
 fn describe(bytes: &[u8]) -> Result<GpxFileRow> {
-    let gpx = gpx::parse(bytes)?;
+    let gpx = datalib_gpx::parse(bytes)?;
     let blake3 = blake3_hex(bytes);
-    let stamp = |fix: &gpx::Fix| fix.at.as_ref().map(|at| at.to_rfc3339());
+    let stamp = |fix: &Fix| fix.at.as_ref().map(|at| at.to_rfc3339());
     Ok(GpxFileRow {
         recording: gpx.key().unwrap_or_else(|| format!("no points {blake3}")),
         size_bytes: bytes.len() as i64,

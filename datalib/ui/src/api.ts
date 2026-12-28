@@ -410,6 +410,43 @@ export function fetchNode(uuid: string, signal?: AbortSignal): Promise<TreeNodeA
   return getJson<TreeNodeAbout>(path, signal, { toast: false });
 }
 
+/// Where a recording went, as `GET …/tracks/{document_uuid}` answers it
+/// (`applets/src/unified_grid_and_search_index/tracks.rs`): each thing with
+/// the uuid of its node, null only for one in no library.
+export type TracksResponse = {
+  title: string;
+  lines: TrackLineOut[];
+  waypoints: TrackWaypointOut[];
+  /// What of the recording is not here, a sentence for each file.
+  unread: string[];
+};
+export type TrackLineOut = {
+  uuid: string | null;
+  is: "route" | "track";
+  name: string;
+  description: string;
+  segments: {
+    uuid: string | null;
+    lng: number[];
+    lat: number[];
+    /// Unix milliseconds; null where a point has no time.
+    at: (number | null)[];
+  }[];
+};
+export type TrackWaypointOut = {
+  uuid: string | null;
+  name: string;
+  description: string;
+  lng: number;
+  lat: number;
+  at: number | null;
+};
+
+export function fetchTracks(documentUuid: string): Promise<TracksResponse> {
+  const path = `${UNIFIED_GRID_AND_SEARCH_INDEX}/tracks/${encodeURIComponent(documentUuid)}`;
+  return getJson<TracksResponse>(path, undefined, { toast: false });
+}
+
 /// One node of the Library tree, as `GET …/library/children` answers it
 /// (`applets/src/unified_grid_and_search_index/library.rs`). Hand-kept in
 /// step with it.
