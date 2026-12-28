@@ -751,6 +751,57 @@ mod tests {
         });
     }
 
+    /// Only the kernel's messages are read: reading every program's cost
+    /// half a core while another program flooded the system log, and took
+    /// any program's word for a refusal.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_reads_no_other_programs_log_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = limits(Network::Any, Some(dir.path()));
+        let hold = Hold::new(&held, Outer::No, Holds::On).unwrap();
+        let (program, args) = hold.argv("/usr/bin/touch".into(), &[]);
+        let profile: String = args.iter().map(|a| a.to_string_lossy()).collect();
+        let tag = profile
+            .split('"')
+            .find(|part| part.starts_with("datalib-hold:"))
+            .unwrap_or_else(|| panic!("no tag in {profile}"));
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        let into = attempts.clone();
+        let ran = Ran {
+            out: String::new(),
+            ok: false,
+            err: String::new(),
+            pid: 0,
+            attempts,
+            _watch: hold.watch(move |a| into.lock().unwrap().push(a)).unwrap(),
+        };
+
+        let forged = format!("Sandbox: forged(1) deny(1) file-write-create /forged\n{tag}");
+        let logged = std::process::Command::new("/usr/bin/logger")
+            .arg(&forged)
+            .status()
+            .unwrap();
+        assert!(logged.success());
+        // The log may deliver one refusal ahead of the forged line. The
+        // second is made only once the first has come back.
+        for name in ["first", "second"] {
+            let path = real_path(&dir.path().join(name));
+            let touch = std::process::Command::new(&program)
+                .args(&args)
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert!(!touch.status.success(), "touch wrote {}", path.display());
+            ran.attempts_once(|a| a.what.ends_with(path.to_str().unwrap()));
+        }
+        let attempts = ran.attempts.lock().unwrap().clone();
+        assert!(
+            attempts.iter().all(|a| a.program == "touch"),
+            "{attempts:#?}"
+        );
+    }
+
     /// The holds off, the same child writes and reads what it likes.
     #[cfg(target_os = "macos")]
     #[test]
