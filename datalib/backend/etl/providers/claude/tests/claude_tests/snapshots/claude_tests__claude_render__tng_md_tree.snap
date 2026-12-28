@@ -26,7 +26,7 @@ Look up the three most recent holodeck malfunctions aboard the Enterprise and ci
 </div>
 
 <details class="tool-group">
-<summary>🛠 3 tool steps</summary>
+<summary>🛠 3 steps</summary>
 
 <div id="m-0b7611f3-6410-866e-83cc-8d75f0ccdbab" data-section-uuid="0b7611f3-6410-866e-83cc-8d75f0ccdbab" class="msg msg--claude">
 
@@ -100,7 +100,7 @@ Look up the four most recent holodeck malfunctions aboard the Enterprise and cit
 </div>
 
 <details class="tool-group">
-<summary>🛠 3 tool steps</summary>
+<summary>🛠 3 steps</summary>
 
 <div id="m-0b7611f5-38d0-84fd-873a-05cd97691792" data-section-uuid="0b7611f5-38d0-84fd-873a-05cd97691792" class="msg msg--claude">
 
@@ -173,7 +173,7 @@ Plot how long each malfunction lasted and send me the chart.
 </div>
 
 <details class="tool-group">
-<summary>🛠 7 tool steps</summary>
+<summary>🛠 7 steps</summary>
 
 <div id="m-0b7611f6-0fa8-8bbc-b8d5-7c60548511de" data-section-uuid="0b7611f6-0fa8-8bbc-b8d5-7c60548511de" class="msg msg--claude">
 
@@ -327,7 +327,7 @@ Here is the away team report and two photos from the holodeck. What do they show
 <summary>✎ Another version · 4 messages</summary>
 
 <details class="tool-group">
-<summary>🛠 3 tool steps</summary>
+<summary>🛠 3 steps</summary>
 
 <div id="m-0b7611f7-e468-8c50-ba92-cb796e2cd8ef" data-section-uuid="0b7611f7-e468-8c50-ba92-cb796e2cd8ef" class="msg msg--claude">
 
@@ -486,7 +486,7 @@ Look up the Klingon greeting "nuqneH" and propose a respectful opening line for 
 </div>
 
 <details class="tool-group">
-<summary>🛠 3 tool steps</summary>
+<summary>🛠 3 steps</summary>
 
 <div id="m-0b75b541-3a30-89b3-8db9-add265c34f05" data-section-uuid="0b75b541-3a30-89b3-8db9-add265c34f05" class="msg msg--claude">
 
@@ -585,7 +585,7 @@ Geordi, how far can we push the warp field before the nacelles complain?
 </div>
 
 <details class="tool-group">
-<summary>🛠 2 tool steps</summary>
+<summary>🛠 2 steps</summary>
 
 <div id="m-0b75c9a3-5a08-8fec-97d8-d163ce521717" data-section-uuid="0b75c9a3-5a08-8fec-97d8-d163ce521717" class="msg msg--claude">
 
@@ -671,7 +671,7 @@ Write me a script that checks these coil readings.
 </div>
 
 <details class="tool-group">
-<summary>🛠 6 tool steps</summary>
+<summary>🛠 6 steps</summary>
 
 <div id="m-0b75c9a5-2ec8-8b5f-a673-dfcdde1f92c4" data-section-uuid="0b75c9a5-2ec8-8b5f-a673-dfcdde1f92c4" class="msg msg--claude">
 
@@ -829,7 +829,7 @@ Look up the Borg adaptive-shield signature 7-of-9-alpha and tell me if we have a
 </div>
 
 <details class="tool-group">
-<summary>🛠 4 tool steps</summary>
+<summary>🛠 4 steps</summary>
 
 <div id="m-0b75bf56-b590-8b25-9363-cf22e1614c34" data-section-uuid="0b75bf56-b590-8b25-9363-cf22e1614c34" class="msg msg--claude">
 

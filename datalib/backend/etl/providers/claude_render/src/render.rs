@@ -24,7 +24,7 @@ use crate::kinds;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 23;
+pub const RENDER_VERSION: u32 = 24;
 
 pub const SOURCE_LABEL: &str = "Claude";
 
@@ -151,9 +151,8 @@ pub fn items(source_id: &str, conversation: &Value) -> Vec<NormalizedChatItem> {
         let answer_from = content.iter().rposition(is_step).map_or(0, |i| i + 1);
         for (at, block) in content[..answer_from].iter().enumerate() {
             let text = content::block(block);
-            // A thought claude.ai sent no words of.
-            let is_empty = text.is_empty() && field(block, "type") == Some("thinking");
-            if is_empty || !is_step(block) && !is_text(&block) {
+            // claude.ai sends thoughts and text with no words in them.
+            if text.is_empty() || !is_step(block) && !is_text(&block) {
                 continue;
             }
             let mut problems = Vec::new();
