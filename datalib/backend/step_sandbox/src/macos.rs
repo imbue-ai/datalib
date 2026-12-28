@@ -114,7 +114,8 @@ struct Stream {
 }
 
 /// Start this process's `log stream` unless it is running, and wait until
-/// it reads.
+/// it reads. It reads only the kernel's messages (`--process 0`), so a
+/// program that floods the system log costs it nothing.
 fn ensure_stream() -> std::io::Result<()> {
     static STREAM: Mutex<Option<Stream>> = Mutex::new(None);
     let mut stream = STREAM.lock().unwrap();
@@ -129,7 +130,7 @@ fn ensure_stream() -> std::io::Result<()> {
     let mut child = Command::new("/bin/sh")
         .args([
             "-c",
-            r#"/usr/bin/log stream --style ndjson --predicate "$0" & p=$!; read _; kill $p"#,
+            r#"/usr/bin/log stream --process 0 --style ndjson --predicate "$0" & p=$!; read _; kill $p"#,
             &predicate,
         ])
         .stdin(Stdio::piped())
