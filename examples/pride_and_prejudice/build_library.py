@@ -85,24 +85,24 @@ network = "any"
 group = "unified_time_series_index"
 id = "unified_time_series_index"
 command = "datalib-applet unified_time_series_index"
-network = "any"
+network = "none"
 
 [[applets]]
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "any"
+network = "none"
 
 [[applets]]
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "any"
+network = "none"
 
 [[applets]]
 id = "photos"
 command = "datalib-applet photos"
-network = "any"
+network = "none"
 """
 
 # Search finds someone a record names by handle alone under the name of the
