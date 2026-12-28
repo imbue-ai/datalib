@@ -1,7 +1,9 @@
 //! What each of this source's uuids is minted from. The entity kinds are
 //! part of the recipe, so they never change. An id begins with the time in
 //! the key of what it names, so that ids sort by when things were recorded;
-//! being in the key, that time moves only when the id would anyway.
+//! being in the key, that time moves only when the id would anyway. The rest
+//! of the id is a hash of the source, the kind and the whole key, time and
+//! place, so two things recorded in the same second have two ids.
 
 use datalib_etl_gpx::gpx::time_in;
 use datalib_id::{composite_key, IdNamespace, Identity, Minter};
