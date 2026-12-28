@@ -87,7 +87,9 @@ edge does. The same goes for a page Datalib composes (a source's
 timeseries) and for a device row whose stamp is its
 latest reading. What carries a stamp is the record with a stamp of its
 own: a message, a comment, a PR, a page Notion dated, a PDF whose Info
-dictionary dated it.
+dictionary dated it. A GPX file is the one document stamped with something
+in it, the time of its first point: that time is in its key, so it cannot
+move without the key moving too.
 
 An edge takes the stamp of its source end (the anchor's, else the
 document's), so it lands in the leaf its row does; a diff row keeps the
@@ -164,7 +166,8 @@ that were not obvious:
 - **gpx**: a recording's first point, a time to the second in UTC and a place
   to three decimals, so its file can be renamed, moved or recorded on; and,
   after it, a waypoint's own point, or a track's, a route's or a segment's
-  first. Several points with no times are named by all of them
+  first. Several points with no times are named by all of them. Each
+  id is stamped with the time in the point that names it
   ([`gpx/INGEST.md`](../../datalib/backend/etl/providers/gpx/INGEST.md)).
 - **pdf**: the file's BLAKE3, so two copies within a source are one node.
 - **yolink**: a device's config name. The ids YoLink issues a device are

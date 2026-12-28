@@ -17,7 +17,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import uuid
+
+from time_uuid import time_prefixed
 
 DOLTLITE = os.path.abspath("bazel-bin/third-party/doltlite/doltlite")
 N, BATCH = 100_000, 500
@@ -28,10 +29,7 @@ def random_key(i):
 
 
 def time_prefixed_key(i):
-    """v8 layout: 48-bit unix ms, then bits of a hash — sorts in time order."""
-    ms = 1_700_000_000_000 + i // 20
-    h = uuid.uuid5(uuid.NAMESPACE_URL, str(i)).int & ((1 << 74) - 1)
-    return str(uuid.UUID(int=(ms << 80) | (8 << 76) | (2 << 62) | (h & ~(3 << 62))))
+    return time_prefixed(1_700_000_000_000 + i // 20, str(i))
 
 
 def value(i):

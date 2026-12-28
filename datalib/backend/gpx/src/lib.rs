@@ -8,5 +8,5 @@ mod holds;
 pub mod ids;
 pub mod stored;
 
-pub use file::{ends, key, parse, Fix, Gpx, Line, Waypoint};
+pub use file::{ends, key, parse, time_in, Fix, Gpx, Line, Waypoint};
 pub use holds::{fullest_first, Drawn, Holds, Own, Placed, Segment};

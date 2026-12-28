@@ -5,7 +5,7 @@
 use anyhow::{bail, Context, Result};
 use datalib_etl::blob_cas::blake3_hex;
 use datalib_etl::xml::{attr_value, text_of};
-use datalib_time::IsoOffsetTimestamp;
+use datalib_time::{parse_strict, IsoOffsetTimestamp};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 
@@ -100,6 +100,13 @@ pub fn key<'a>(points: impl IntoIterator<Item = &'a Fix>) -> Option<String> {
     let places: Vec<String> = points.iter().map(place).collect();
     let all = blake3_hex(places.join(" ").as_bytes());
     Some(format!("{} points {all}", points.len()))
+}
+
+/// The time in a [`key`], in unix milliseconds: that of the point that
+/// names it, to the second. `None` where a time is no part of the name.
+pub fn time_in(key: &str) -> Option<i64> {
+    let (_, at) = key.rsplit_once(',')?;
+    Some(parse_strict(at).ok()?.to_unix_millis())
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -386,6 +393,8 @@ mod tests {
         let backward = read(&[track(&[c]), track(&[a.clone(), b.clone()])].concat());
         let key = forward.unwrap().key().unwrap();
         assert_eq!(key, "1.000,-122.400,2364-04-13T08:00:00+00:00");
+        let began = parse_strict("2364-04-13T08:00:00Z").unwrap();
+        assert_eq!(time_in(&key), Some(began.to_unix_millis()));
         assert_eq!(backward.unwrap().key().unwrap(), key);
         // Neither a waypoint, a name nor any later point is in it.
         let edited = [point("wpt", 9.0, "2399-01-01T00:00:00Z"), track(&[a, b])].concat();
@@ -400,6 +409,8 @@ mod tests {
         assert_eq!(key(&[waypoint, route].concat()), key(route));
         assert!(key(route).starts_with("2 points "), "{}", key(route));
         assert_eq!(key(waypoint), "5.0000,6.0000,undated");
+        assert_eq!(time_in(&key(waypoint)), None);
+        assert_eq!(time_in(&key(route)), None);
         assert_eq!(read("").unwrap().key(), None);
     }
 
@@ -421,6 +432,7 @@ mod tests {
         };
         for at in ["", "<time>1970-01-01T00:00:00Z</time>"] {
             assert_ne!(plan("2", at), plan("2.5", at));
+            assert_eq!(time_in(&plan("2", at)), None);
             assert_eq!(plan("2", at), plan("2.00001", at));
         }
     }

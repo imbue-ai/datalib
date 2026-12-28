@@ -845,6 +845,8 @@ async fn lockdown_set(app: AppHandle, network: bool, writes: bool) -> Result<boo
 
 /// Start reading the kernel's reports of the lockdown's refusals, and wait
 /// until the stream reads: a refusal made before then is never reported.
+/// It reads only the kernel's messages (`--process 0`), so a program that
+/// floods the system log costs it nothing.
 fn watch_refusals(app: &AppHandle) -> std::io::Result<()> {
     use std::io::BufRead;
     stop_watching(app);
@@ -855,7 +857,7 @@ fn watch_refusals(app: &AppHandle) -> std::io::Result<()> {
     let mut child = Command::new("/bin/sh")
         .args([
             "-c",
-            "/usr/bin/log stream --style ndjson --predicate \"$1\" & pid=$!; read _; kill $pid",
+            "/usr/bin/log stream --process 0 --style ndjson --predicate \"$1\" & pid=$!; read _; kill $pid",
             "sh",
             &predicate,
         ])
