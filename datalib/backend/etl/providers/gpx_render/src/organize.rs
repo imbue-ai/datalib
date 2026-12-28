@@ -17,7 +17,7 @@ use crate::track::Grain;
 
 /// Bump when what this crate writes for a recording changes, so that those
 /// already stored are made again.
-pub const RENDER_VERSION: u32 = 3;
+pub const RENDER_VERSION: u32 = 4;
 
 /// By the hash of its bytes.
 pub static FILES: Table = Table {

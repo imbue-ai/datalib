@@ -45,7 +45,12 @@ segment, made the same way ([`INGEST.md`](../gpx/INGEST.md) §"What names a
 file"). So each keeps its node when the file is renamed or moved, when it is
 given another name, when more is recorded, and when later points are cut.
 Moving a waypoint, trimming the start of a track, or editing a route that has
-no times makes another. Two of one sort with the same key in one file are told apart by
+no times makes another.
+
+Each uuid begins with the time in its own key, so files, waypoints, tracks and
+segments sort by when they were recorded. That is the node's `created_at`,
+which is why that is kept to the second. What has no time in its key has no
+time in its uuid. Two of one sort with the same key in one file are told apart by
 their order.
 
 ## Where it went

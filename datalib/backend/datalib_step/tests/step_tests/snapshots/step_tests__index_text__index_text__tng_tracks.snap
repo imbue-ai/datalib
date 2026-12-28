@@ -2,83 +2,6 @@
 source: datalib/backend/datalib_step/tests/step_tests/index_text.rs
 expression: text
 ---
-=== tng_tracks 00000000-0000-8191-b17a-bee75569ca90 2368-03-05
---- chunk 0
-title: 2368-03-05 | text: Source: GPX
-In: daily (Folder)
-Path: daily/2368-03-05.gpx
-
-# 2368-03-05
-
-| Began | 37.79893, -122.46609 Tue Mar 5th, 2368 at 15:00 |
-| Ended | 37.79915, -122.46608 Wed Mar 6th, 2368 at 07:30 |
-| Track points | 166 |
-**2368-03-05**
-
-37.79893, -122.46609 Tue Mar 5th, 2368 at 15:00 to 37.79915, -122.46608 Wed Mar 6th, 2368 at 07:30 · 166 points
-
-=== tng_tracks 00000000-0000-82df-a9df-12c3e7263b86 2368-03-06
---- chunk 0
-title: 2368-03-06 | text: Source: GPX
-In: daily (Folder)
-Path: daily/2368-03-06.gpx
-
-# 2368-03-06
-
-| Began | 37.79912, -122.46606 Wed Mar 6th, 2368 at 16:00 |
-| Ended | 37.79893, -122.46607 Thu Mar 7th, 2368 at 07:30 |
-| Track points | 208 |
-Under the redwoods Thu Mar 7th, 2368 at 00:00
-**2368-03-06**
-
-37.79912, -122.46606 Wed Mar 6th, 2368 at 16:00 to 37.79893, -122.46607 Thu Mar 7th, 2368 at 07:30 · 208 points
-
-=== tng_tracks 00000000-0000-85f5-b458-d6477d4d7e9b 2367-06-23
---- chunk 0
-title: 2367-06-23 | text: Source: GPX
-In: daily (Folder)
-Path: daily/2367-06-23.gpx
-
-# 2367-06-23
-
-| Began | 47.42144, 6.10403 Fri Jun 23rd, 2367 at 06:00 |
-| Ended | 47.42146, 6.10404 Fri Jun 23rd, 2367 at 22:30 |
-| Track points | 166 |
-The citadel Fri Jun 23rd, 2367 at 11:00
-**2367-06-23**
-
-47.42144, 6.10403 Fri Jun 23rd, 2367 at 06:00 to 47.42146, 6.10404 Fri Jun 23rd, 2367 at 22:30 · 166 points
-
-=== tng_tracks 00000000-0000-8649-ace9-7f371d565b14 2368-03-07
---- chunk 0
-title: 2368-03-07 | text: Source: GPX
-In: daily (Folder)
-Path: daily/2368-03-07.gpx
-
-# 2368-03-07
-
-| Began | 37.79894, -122.46595 Thu Mar 7th, 2368 at 17:00 |
-| Ended | 37.79909, -122.46625 Fri Mar 8th, 2368 at 07:30 |
-| Track points | 162 |
-**2368-03-07**
-
-37.79894, -122.46595 Thu Mar 7th, 2368 at 17:00 to 37.79909, -122.46625 Fri Mar 8th, 2368 at 07:30 · 162 points
-
-=== tng_tracks 00000000-0000-8691-8273-353f73791d99 2368-03-02
---- chunk 0
-title: 2368-03-02 | text: Source: GPX
-In: daily (Folder)
-Path: daily/2368-03-02.gpx
-
-# 2368-03-02
-
-| Began | 37.79909, -122.46608 Sat Mar 2nd, 2368 at 15:00 |
-| Ended | 37.79897, -122.46589 Sun Mar 3rd, 2368 at 07:30 |
-| Track points | 210 |
-**2368-03-02**
-
-37.79909, -122.46608 Sat Mar 2nd, 2368 at 15:00 to 37.79897, -122.46589 Sun Mar 3rd, 2368 at 07:30 · 210 points
-
 === tng_tracks 00000000-0000-8865-89c7-51bac38cdf65 Course to Starbase 74
 --- chunk 0
 title: Course to Starbase 74 | text: Source: GPX
@@ -94,53 +17,7 @@ Path: routes/Course to Starbase 74.gpx
 
 37.79, -122.39 to 37.83, -122.48 · 3 points
 
-=== tng_tracks 00000000-0000-8909-9b48-188935deb66e 2367-06-22
---- chunk 0
-title: 2367-06-22 | text: Source: GPX
-In: daily (Folder)
-Path: daily/2367-06-22.gpx
-
-# 2367-06-22
-
-| Began | 47.42134, 6.10404 Thu Jun 22nd, 2367 at 06:00 |
-| Ended | 47.42167, 6.10415 Thu Jun 22nd, 2367 at 22:30 |
-| Track points | 210 |
-Market in Vesoul Thu Jun 22nd, 2367 at 10:00
-**2367-06-22**
-
-47.42134, 6.10404 Thu Jun 22nd, 2367 at 06:00 to 47.42167, 6.10415 Thu Jun 22nd, 2367 at 22:30 · 210 points
-
-=== tng_tracks 00000000-0000-894e-acad-e1479327e60e 2367-06-21
---- chunk 0
-title: 2367-06-21 | text: Source: GPX
-In: daily (Folder)
-Path: daily/2367-06-21.gpx
-
-# 2367-06-21
-
-| Began | 47.42168, 6.10406 Wed Jun 21st, 2367 at 06:00 |
-| Ended | 47.42157, 6.10408 Wed Jun 21st, 2367 at 22:30 |
-| Track points | 254 |
-**2367-06-21**
-
-47.42168, 6.10406 Wed Jun 21st, 2367 at 06:00 to 47.42157, 6.10408 Wed Jun 21st, 2367 at 22:30 · 254 points
-
-=== tng_tracks 00000000-0000-89d0-88aa-6da102663988 2367-06-20
---- chunk 0
-title: 2367-06-20 | text: Source: GPX
-In: daily (Folder)
-Path: daily/2367-06-20.gpx
-
-# 2367-06-20
-
-| Began | 47.42163, 6.10391 Tue Jun 20th, 2367 at 06:00 |
-| Ended | 47.42158, 6.10388 Tue Jun 20th, 2367 at 22:30 |
-| Track points | 210 |
-**2367-06-20**
-
-47.42163, 6.10391 Tue Jun 20th, 2367 at 06:00 to 47.42158, 6.10388 Tue Jun 20th, 2367 at 22:30 · 210 points
-
-=== tng_tracks 00000000-0000-8b01-b431-f3769a2a1481 Away team, Presidio
+=== tng_tracks 0b50f410-5400-8b01-b431-f3769a2a1481 Away team, Presidio
 --- chunk 0
 title: Away team, Presidio | text: Source: GPX
 In: enterprise (Folder)
@@ -163,37 +40,7 @@ Riker & Worf waiting
 
 37.80021, -122.47031 Mon Apr 13th, 2364 at 08:00 to 37.8014, -122.46905 Mon Apr 13th, 2364 at 08:00 · 6 points
 
-=== tng_tracks 00000000-0000-8cd5-b9d4-2f247563f6f1 2368-03-04
---- chunk 0
-title: 2368-03-04 | text: Source: GPX
-In: daily (Folder)
-Path: daily/2368-03-04.gpx
-
-# 2368-03-04
-
-| Began | 37.79922, -122.46615 Mon Mar 4th, 2368 at 15:00 |
-| Ended | 37.79908, -122.46592 Tue Mar 5th, 2368 at 07:30 |
-| Track points | 210 |
-**2368-03-04**
-
-37.79922, -122.46615 Mon Mar 4th, 2368 at 15:00 to 37.79908, -122.46592 Tue Mar 5th, 2368 at 07:30 · 210 points
-
-=== tng_tracks 00000000-0000-8d2e-b17b-96fd4f10f1eb Holodeck 3 hike
---- chunk 0
-title: Holodeck 3 hike | text: Source: GPX
-In: holodeck (Folder)
-Path: holodeck/2369-05-17 Sherwood.gpx
-
-# Holodeck 3 hike
-
-| Began | 53.20416, -1.07273 Sat May 17th, 2369 at 10:04 |
-| Ended | 53.20424, -1.07229 Sat May 17th, 2369 at 10:06 |
-| Track points | 5 |
-**Holodeck 3 hike** · hiking
-
-53.20416, -1.07273 Sat May 17th, 2369 at 10:04 to 53.20424, -1.07229 Sat May 17th, 2369 at 10:06 · 5 points
-
-=== tng_tracks 00000000-0000-8dfb-9298-0f57d6c1c8c0 Shuttle Galileo survey
+=== tng_tracks 0b62801e-c240-8dfb-9298-0f57d6c1c8c0 Shuttle Galileo survey
 --- chunk 0
 title: Shuttle Galileo survey | text: Source: GPX
 In: shuttlecraft (Folder)
@@ -211,7 +58,7 @@ Path: shuttlecraft/2366-09-02 Galileo survey.gpx
 Distance: 0.4 km
 Warp: none
 
-=== tng_tracks 00000000-0000-8e2f-af2a-d5d37f4bd25a Driving @ Bozeman
+=== tng_tracks 0b67f98e-8cf0-8e2f-af2a-d5d37f4bd25a Driving @ Bozeman
 --- chunk 0
 title: Driving @ Bozeman | text: Source: GPX
 In: shuttlecraft (Folder)
@@ -232,7 +79,84 @@ Segment 2
 
 45.68, -111.05 Thu Jun 1st, 2367 at 17:50 to 45.6802, -111.0502 Thu Jun 1st, 2367 at 17:50 · 3 points
 
-=== tng_tracks 00000000-0000-8e3b-9e86-c1c4148c2c35 2368-03-03
+=== tng_tracks 0b6858e6-6b00-89d0-88aa-6da102663988 2367-06-20
+--- chunk 0
+title: 2367-06-20 | text: Source: GPX
+In: daily (Folder)
+Path: daily/2367-06-20.gpx
+
+# 2367-06-20
+
+| Began | 47.42163, 6.10391 Tue Jun 20th, 2367 at 06:00 |
+| Ended | 47.42158, 6.10388 Tue Jun 20th, 2367 at 22:30 |
+| Track points | 210 |
+**2367-06-20**
+
+47.42163, 6.10391 Tue Jun 20th, 2367 at 06:00 to 47.42158, 6.10388 Tue Jun 20th, 2367 at 22:30 · 210 points
+
+=== tng_tracks 0b685e0c-c700-894e-acad-e1479327e60e 2367-06-21
+--- chunk 0
+title: 2367-06-21 | text: Source: GPX
+In: daily (Folder)
+Path: daily/2367-06-21.gpx
+
+# 2367-06-21
+
+| Began | 47.42168, 6.10406 Wed Jun 21st, 2367 at 06:00 |
+| Ended | 47.42157, 6.10408 Wed Jun 21st, 2367 at 22:30 |
+| Track points | 254 |
+**2367-06-21**
+
+47.42168, 6.10406 Wed Jun 21st, 2367 at 06:00 to 47.42157, 6.10408 Wed Jun 21st, 2367 at 22:30 · 254 points
+
+=== tng_tracks 0b686333-2300-8909-9b48-188935deb66e 2367-06-22
+--- chunk 0
+title: 2367-06-22 | text: Source: GPX
+In: daily (Folder)
+Path: daily/2367-06-22.gpx
+
+# 2367-06-22
+
+| Began | 47.42134, 6.10404 Thu Jun 22nd, 2367 at 06:00 |
+| Ended | 47.42167, 6.10415 Thu Jun 22nd, 2367 at 22:30 |
+| Track points | 210 |
+Market in Vesoul Thu Jun 22nd, 2367 at 10:00
+**2367-06-22**
+
+47.42134, 6.10404 Thu Jun 22nd, 2367 at 06:00 to 47.42167, 6.10415 Thu Jun 22nd, 2367 at 22:30 · 210 points
+
+=== tng_tracks 0b686859-7f00-85f5-b458-d6477d4d7e9b 2367-06-23
+--- chunk 0
+title: 2367-06-23 | text: Source: GPX
+In: daily (Folder)
+Path: daily/2367-06-23.gpx
+
+# 2367-06-23
+
+| Began | 47.42144, 6.10403 Fri Jun 23rd, 2367 at 06:00 |
+| Ended | 47.42146, 6.10404 Fri Jun 23rd, 2367 at 22:30 |
+| Track points | 166 |
+The citadel Fri Jun 23rd, 2367 at 11:00
+**2367-06-23**
+
+47.42144, 6.10403 Fri Jun 23rd, 2367 at 06:00 to 47.42146, 6.10404 Fri Jun 23rd, 2367 at 22:30 · 166 points
+
+=== tng_tracks 0b6d8130-cd80-8691-8273-353f73791d99 2368-03-02
+--- chunk 0
+title: 2368-03-02 | text: Source: GPX
+In: daily (Folder)
+Path: daily/2368-03-02.gpx
+
+# 2368-03-02
+
+| Began | 37.79909, -122.46608 Sat Mar 2nd, 2368 at 15:00 |
+| Ended | 37.79897, -122.46589 Sun Mar 3rd, 2368 at 07:30 |
+| Track points | 210 |
+**2368-03-02**
+
+37.79909, -122.46608 Sat Mar 2nd, 2368 at 15:00 to 37.79897, -122.46589 Sun Mar 3rd, 2368 at 07:30 · 210 points
+
+=== tng_tracks 0b6d8657-2980-8e3b-9e86-c1c4148c2c35 2368-03-03
 --- chunk 0
 title: 2368-03-03 | text: Source: GPX
 In: daily (Folder)
@@ -246,3 +170,79 @@ Path: daily/2368-03-03.gpx
 **2368-03-03**
 
 37.79897, -122.46609 Sun Mar 3rd, 2368 at 15:00 to 37.79903, -122.46616 Mon Mar 4th, 2368 at 07:30 · 210 points
+
+=== tng_tracks 0b6d8b7d-8580-8cd5-b9d4-2f247563f6f1 2368-03-04
+--- chunk 0
+title: 2368-03-04 | text: Source: GPX
+In: daily (Folder)
+Path: daily/2368-03-04.gpx
+
+# 2368-03-04
+
+| Began | 37.79922, -122.46615 Mon Mar 4th, 2368 at 15:00 |
+| Ended | 37.79908, -122.46592 Tue Mar 5th, 2368 at 07:30 |
+| Track points | 210 |
+**2368-03-04**
+
+37.79922, -122.46615 Mon Mar 4th, 2368 at 15:00 to 37.79908, -122.46592 Tue Mar 5th, 2368 at 07:30 · 210 points
+
+=== tng_tracks 0b6d90a3-e180-8191-b17a-bee75569ca90 2368-03-05
+--- chunk 0
+title: 2368-03-05 | text: Source: GPX
+In: daily (Folder)
+Path: daily/2368-03-05.gpx
+
+# 2368-03-05
+
+| Began | 37.79893, -122.46609 Tue Mar 5th, 2368 at 15:00 |
+| Ended | 37.79915, -122.46608 Wed Mar 6th, 2368 at 07:30 |
+| Track points | 166 |
+**2368-03-05**
+
+37.79893, -122.46609 Tue Mar 5th, 2368 at 15:00 to 37.79915, -122.46608 Wed Mar 6th, 2368 at 07:30 · 166 points
+
+=== tng_tracks 0b6d9601-2c00-82df-a9df-12c3e7263b86 2368-03-06
+--- chunk 0
+title: 2368-03-06 | text: Source: GPX
+In: daily (Folder)
+Path: daily/2368-03-06.gpx
+
+# 2368-03-06
+
+| Began | 37.79912, -122.46606 Wed Mar 6th, 2368 at 16:00 |
+| Ended | 37.79893, -122.46607 Thu Mar 7th, 2368 at 07:30 |
+| Track points | 208 |
+Under the redwoods Thu Mar 7th, 2368 at 00:00
+**2368-03-06**
+
+37.79912, -122.46606 Wed Mar 6th, 2368 at 16:00 to 37.79893, -122.46607 Thu Mar 7th, 2368 at 07:30 · 208 points
+
+=== tng_tracks 0b6d9b5e-7680-8649-ace9-7f371d565b14 2368-03-07
+--- chunk 0
+title: 2368-03-07 | text: Source: GPX
+In: daily (Folder)
+Path: daily/2368-03-07.gpx
+
+# 2368-03-07
+
+| Began | 37.79894, -122.46595 Thu Mar 7th, 2368 at 17:00 |
+| Ended | 37.79909, -122.46625 Fri Mar 8th, 2368 at 07:30 |
+| Track points | 162 |
+**2368-03-07**
+
+37.79894, -122.46595 Thu Mar 7th, 2368 at 17:00 to 37.79909, -122.46625 Fri Mar 8th, 2368 at 07:30 · 162 points
+
+=== tng_tracks 0b765f36-7960-8d2e-b17b-96fd4f10f1eb Holodeck 3 hike
+--- chunk 0
+title: Holodeck 3 hike | text: Source: GPX
+In: holodeck (Folder)
+Path: holodeck/2369-05-17 Sherwood.gpx
+
+# Holodeck 3 hike
+
+| Began | 53.20416, -1.07273 Sat May 17th, 2369 at 10:04 |
+| Ended | 53.20424, -1.07229 Sat May 17th, 2369 at 10:06 |
+| Track points | 5 |
+**Holodeck 3 hike** · hiking
+
+53.20416, -1.07273 Sat May 17th, 2369 at 10:04 to 53.20424, -1.07229 Sat May 17th, 2369 at 10:06 · 5 points

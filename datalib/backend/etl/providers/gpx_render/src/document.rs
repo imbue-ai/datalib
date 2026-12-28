@@ -20,6 +20,7 @@ use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
 use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
+use datalib_time::IsoOffsetTimestamp;
 use datalib_uri::file_link;
 
 use crate::track::{Cells, Grain};
@@ -96,8 +97,12 @@ impl Recording<'_> {
         let holds = self.holds();
         let ends = self.read().and_then(Gpx::ends);
         let mut document = self.part(&node, &uuid, self.first(), |row| {
-            dated(row, ends)
-                .words(self.words(&title))
+            let row = match ends {
+                Some(_) => dated(row, ends),
+                // Its file can't be read just now, and its key still says.
+                None => row.created_at(gpx::time_in(self.key).and_then(in_utc)),
+            };
+            row.words(self.words(&title))
                 .is_document(true)
                 .item_count((holds.waypoints.len() + holds.lines.len()) as i64)
         })?;
@@ -281,7 +286,7 @@ impl Recording<'_> {
                 place_uuid: document.place_uuid.clone(),
             });
         let mut part = self.part(&node, &document.uuid, w.copy, |row| {
-            row.created_at(when.as_ref().map(|at| at.to_rfc3339()))
+            row.created_at(when.as_ref().map(to_the_second))
                 .words(label(said).unwrap_or_default())
                 .geo((*lat, *lon))
         })?;
@@ -453,8 +458,19 @@ fn went((first, last): (&Fix, &Fix), points: usize) -> Block {
 
 fn dated(row: DatalibNodeBuilder, ends: Option<(&Fix, &Fix)>) -> DatalibNodeBuilder {
     let stamp = |fix: &Fix| fix.at.as_ref().map(|at| at.to_rfc3339());
-    row.created_at(ends.and_then(|(first, _)| stamp(first)))
+    row.created_at(ends.and_then(|(first, _)| first.at.as_ref().map(to_the_second)))
         .modified_at(ends.and_then(|(_, last)| stamp(last)))
+}
+
+/// As a node's `created_at` has it: the time its uuid begins with.
+fn to_the_second(at: &IsoOffsetTimestamp) -> String {
+    at.to_rfc3339_secs()
+}
+
+fn in_utc(ms: i64) -> Option<String> {
+    IsoOffsetTimestamp::from_unix_millis(ms)
+        .as_ref()
+        .map(to_the_second)
 }
 
 /// What a file holds, in the order a page lists it.
