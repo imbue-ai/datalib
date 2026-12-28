@@ -24,27 +24,27 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
-    "dompurify": "3.5.1",
+    "dompurify": "3.5.2",
     "highlight.js": "^11.13.0",
     "json5": "2.2.3",
-    "maplibre-gl": "6.22.0",
-    "markdown-it": "^15.1.0",
-    "pinia": "^4.1.0",
+    "maplibre-gl": "6.23.0",
+    "markdown-it": "^15.1.1",
+    "pinia": "^4.1.1",
     "toml-eslint-parser": "^1.0.3",
     "uplot": "^1.6.32",
-    "vue": "^3.5.47",
-    "vue-router": "5.7.1"
+    "vue": "^3.5.48",
+    "vue-router": "5.7.6"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.0",
-    "@vitejs/plugin-vue": "^6.1.1",
+    "@playwright/test": "^1.66.1",
+    "@vitejs/plugin-vue": "^6.1.2",
     "@vue/test-utils": "^2.6.0",
     "jsdom": "^31.3.0",
     "prettier": "^3.10.3",
     "typescript": "^6.0.3",
     "vite": "8.4.4",
     "vitest": "5.1.2",
-    "vue-tsc": "3.4.1"
+    "vue-tsc": "3.4.4"
   },
   "pnpm": {
     "//": "Empty on purpose: no package in this tree runs an install script. Required by npm_translate_lock to parse the v9 lockfile. (pnpm 10+ reads this and `overrides` from pnpm-workspace.yaml instead and ignores this field; we keep both here for aspect_rules_js to find, and pnpm-workspace.yaml says why each override is there.)",
