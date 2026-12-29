@@ -354,6 +354,22 @@ describe('vs-tree', () => {
     await page.close();
   });
 
+  test('a_row_with_nothing_to_open_has_a_dot', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement());
+    await openRow(page, 'Starfleet', 'Slack');
+    await openRow(page, 'Slack', 'Enterprise-D');
+    await openRow(page, 'Enterprise-D', '#sickbay');
+    const mark = (label) =>
+      twistie(page, label).evaluate((el) => {
+        const { content, width, borderRadius } = getComputedStyle(el, '::before');
+        return { content, width, borderRadius };
+      });
+    assert.deepEqual(await mark('#sickbay'), { content: '""', width: '4px', borderRadius: '50%' });
+    assert.equal((await mark('Slack')).width, '10px', 'one that opens has its arrow');
+    await page.close();
+  });
+
   test('colours_follow_the_pages_variables', async () => {
     const { page } = await openHarness();
     await page.evaluate(() => window.harness.mountElement());
