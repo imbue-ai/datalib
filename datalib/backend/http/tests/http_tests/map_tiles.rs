@@ -100,7 +100,7 @@ async fn serve(root: &Path, tiles: &Path) -> (axum::Router, Arc<Upstream>) {
         allow_private: true,
     };
     std::fs::create_dir_all(root).unwrap();
-    let map_tiles = MapTiles::open_from(root, tiles, &origin, local).await;
+    let map_tiles = MapTiles::open_from(tiles, &origin, local).await;
     map_tiles.bring_forward(root).await;
     let state = AppState {
         map_tiles,
@@ -263,18 +263,7 @@ async fn two_libraries_share_the_tiles_and_the_limit_but_not_the_switch() {
     let limit = r#"{"limit_bytes":100000000}"#;
     let (status, _) = call(&home, "PUT", "/api/map_tiles", limit).await;
     assert_eq!(status, StatusCode::OK);
-    let s = settings(&work).await;
-    assert_eq!(s["limit_bytes"], 100_000_000);
-    assert_eq!(s["shared"], true);
-}
-
-/// A library told to keep its tiles inside it says they are not shared.
-#[tokio::test]
-async fn a_library_with_its_own_tiles_shares_none() {
-    let tmp = tempfile::tempdir().unwrap();
-    let library = tmp.path().join("library");
-    let (app, _up) = serve(&library, &library.join("system/openstreetmap-tiles")).await;
-    assert_eq!(settings(&app).await["shared"], false);
+    assert_eq!(settings(&work).await["limit_bytes"], 100_000_000);
 }
 
 /// What an older build kept in the library, as files and then in a store of

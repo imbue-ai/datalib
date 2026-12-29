@@ -8,9 +8,7 @@
 //! a page, so this reaches one host and nothing a stranger names.
 //!
 //! The store is outside the library, one for every library and map app this
-//! person uses (`datalib_runtime::cache::map_tiles_dir`), but for a library
-//! the desktop app keeps private, whose tiles say where its data is: that
-//! one keeps its own (`datalib/tauri/src/launcher.rs`, `own_map_tiles_dir`).
+//! person uses (`datalib_runtime::cache::map_tiles_dir`).
 //!
 //! `GET`/`PUT /api/map_tiles` read and change two settings: the library's
 //! switch, in `system/map_tiles.json`, and how many bytes of tiles the store
@@ -111,21 +109,18 @@ where
 }
 
 /// What `GET /api/map_tiles` answers: the library's switch, the store's
-/// limit, whether other libraries and apps use the store too, what it holds,
-/// and why it holds nothing when it could not be opened.
+/// limit, what it holds, and why it holds nothing when it could not be
+/// opened.
 #[derive(Debug, Serialize)]
 pub struct Status {
     on: bool,
     limit_bytes: Option<u64>,
-    shared: bool,
     held: Option<Held>,
     error: Option<String>,
 }
 
 struct Cache {
     store: TileStore,
-    /// Whether the store is outside the library this server serves.
-    shared: bool,
     origin: String,
     policy: RemotePolicy,
     /// When upstream last could not be reached; `None` once it answers.
@@ -154,11 +149,10 @@ impl Default for MapTiles {
 }
 
 impl MapTiles {
-    /// This machine's store, fetching from tile.openstreetmap.org, for the
-    /// library at `root`.
-    pub async fn open(root: &FsPath) -> Self {
+    /// This machine's store, fetching from tile.openstreetmap.org.
+    pub async fn open() -> Self {
         match datalib_runtime::cache::map_tiles_dir() {
-            Ok(dir) => Self::open_from(root, &dir, TILE_HOST, RemotePolicy::default()).await,
+            Ok(dir) => Self::open_from(&dir, TILE_HOST, RemotePolicy::default()).await,
             Err(e) => {
                 tracing::error!(error = %e, "find the map tile store");
                 MapTiles(Err(e.into()))
@@ -168,16 +162,10 @@ impl MapTiles {
 
     /// The store in `dir`, fetching from `origin` under `policy`: a test's
     /// stand-in host.
-    pub async fn open_from(
-        root: &FsPath,
-        dir: &FsPath,
-        origin: &str,
-        policy: RemotePolicy,
-    ) -> Self {
+    pub async fn open_from(dir: &FsPath, origin: &str, policy: RemotePolicy) -> Self {
         match TileStore::open(dir).await {
             Ok(store) => MapTiles(Ok(Arc::new(Cache {
                 store,
-                shared: !dir.starts_with(root),
                 origin: origin.to_string(),
                 policy,
                 unreachable_at: Mutex::new(None),
@@ -279,7 +267,6 @@ async fn status(s: &AppState) -> Response<Body> {
     Json(Status {
         on: settings.on,
         limit_bytes,
-        shared: s.map_tiles.0.as_deref().is_ok_and(|c| c.shared),
         held,
         error,
     })

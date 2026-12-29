@@ -144,8 +144,7 @@ from tile.openstreetmap.org, which learns that area and your IP address. The
 app keeps each tile for as long as OpenStreetMap says it is current, and with
 no network draws an area you looked at before from what it kept. Your libraries
 share the kept tiles, in your account's cache folder, with no size limit until
-you set one in *Manage › Settings*; a protected or encrypted library keeps its
-own inside it. The Mac app can ask GitHub whether there is a newer Datalib, which
+you set one in *Manage › Settings*. The Mac app can ask GitHub whether there is a newer Datalib, which
 shows GitHub your IP address: when you click **Check for Updates** in its
 Settings, or each time it starts if you tick the box there, which is off until
 you do. The one thing that sends your data elsewhere is opt-in: a source you set to embed on Modal sends

@@ -323,12 +323,6 @@ pub fn shared_map_tiles_dir(home: &Path) -> PathBuf {
     home.join("Library/Caches/imbue/openstreetmap-tiles")
 }
 
-/// Where a protected or an encrypted library keeps its own: which tiles were
-/// drawn says where its data is, so they stay in its folder.
-pub fn own_map_tiles_dir(root: &Path) -> PathBuf {
-    root.join("system").join("openstreetmap-tiles")
-}
-
 /// The library a server root belongs to, the other way round from
 /// [`server_root`].
 pub fn library_of(server_root: &Path) -> PathBuf {

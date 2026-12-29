@@ -2145,14 +2145,12 @@ export async function putUiState(
 
 // The places map's OpenStreetMap settings, and what is kept of its tiles
 // (`http/src/map_tiles/`). While `on` is false the server refuses every
-// tile. `shared` says the tiles, and so `limit_bytes` and `held`, are those
-// of every library and map app on this machine; a private library has its
-// own. Past `limit_bytes` the least recently used go, and with it null none
-// do. `held` is null, and `error` says why, when the store is not open.
+// tile. The tiles, and so `limit_bytes` and `held`, are every library's.
+// Past `limit_bytes` the least recently used go, and with it null none do.
+// `held` is null, and `error` says why, when the store is not open.
 export type MapTiles = {
   on: boolean;
   limit_bytes: number | null;
-  shared: boolean;
   held: { tiles: number; bytes: number } | null;
   error: string | null;
 };

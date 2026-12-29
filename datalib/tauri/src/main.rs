@@ -2165,8 +2165,6 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
     let root = launcher::server_root(&library);
     backend_output::remove_left_behind(&std::env::temp_dir());
     let protected_env = protected_server_env(&root, &library)?;
-    let own_map_tiles = (launcher::is_encrypted_library(&library) || !protected_env.is_empty())
-        .then(|| launcher::own_map_tiles_dir(&root));
     let locks = if cfg!(target_os = "macos") {
         locks_at_open(app)
     } else {
@@ -2183,12 +2181,12 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
                 .map_err(|e| anyhow::anyhow!("make {}: {e}", folder.display()))?;
         }
         watch_refusals(app).map_err(|e| anyhow::anyhow!("start log stream: {e}"))?;
-        let shared_map_tiles = if locks.writes && own_map_tiles.is_none() {
-            make_shared_map_tiles_dir()
+        let map_tiles = if locks.writes {
+            make_map_tiles_dir()
         } else {
             None
         };
-        let writable = lockdown::writable(&real_library, &real_root, shared_map_tiles);
+        let writable = lockdown::writable(&real_library, &real_root, map_tiles);
         Some((
             lockdown::profile(locks, &writable),
             lockdown::server_env(locks, &real_root),
@@ -2229,8 +2227,6 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
         // can't. `child` keeps the write end; never `take()` it.
         .env("DATALIB_PARENT_PIPE", "0")
         .envs(protected_env)
-        // `datalib_runtime::cache::MAP_TILES_DIR_ENV`.
-        .envs(own_map_tiles.map(|dir| ("DATALIB_MAP_TILES_DIR", dir)))
         .envs(lockdown_env.into_iter().flat_map(|(_, env)| env))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -2249,7 +2245,7 @@ fn start_backend(app: &AppHandle, library: PathBuf, init: bool) -> anyhow::Resul
 /// The shared map tiles' folder by its real path, made here because a
 /// server under the write lock cannot make its parent. A library opens
 /// without it: its maps then say why they keep no tiles.
-fn make_shared_map_tiles_dir() -> Option<PathBuf> {
+fn make_map_tiles_dir() -> Option<PathBuf> {
     let home = if has_protected_folder() {
         account_home()
     } else {

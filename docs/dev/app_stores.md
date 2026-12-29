@@ -191,10 +191,8 @@ most bytes to keep, past which the least recently used go. Plain SQLite.
 - **Every library's `datalib-http` reads and writes it, and so may another map
   app.** So it holds nothing of Datalib's version, and a change to its tables is
   a new file name (the header of `http/src/map_tiles/store.rs`).
-- **`DATALIB_MAP_TILES_DIR` names another folder.** The desktop app sets it to
-  `<data_root>/system/openstreetmap-tiles` for a protected or an encrypted
-  library, since which tiles were drawn says where its data is. The docker image
-  sets it to the same folder of `/data`, which outlives the container.
+- **`DATALIB_MAP_TILES_DIR` names another folder.** The docker image sets it to
+  `/data/system/openstreetmap-tiles`, which outlives the container.
 - **Deleting it loses only what can be fetched again online**, and a map with no
   network draws from it.
 - What an older build kept in the library, `system/open_street_map_cache.sqlite`

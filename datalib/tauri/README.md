@@ -271,8 +271,7 @@ directory:
   in the user's cache folder), without which every start of a program that
   embeds on the GPU compiles them again, about 5 seconds. The other is the
   OpenStreetMap tiles every library shares
-  (`~/Library/Caches/imbue/openstreetmap-tiles`), unless the library keeps
-  its own (below).
+  (`~/Library/Caches/imbue/openstreetmap-tiles`).
   The temp folder and the file fingerprint cache move into it
   (`system/tmp`, `system/fingerprint_cache`).
 
@@ -348,10 +347,6 @@ this; a build from source is asked too, or refused.
   program it runs inherits that: a web response on its way in, a decrypted
   database, a browser's sign-in state. The server empties the folder when it
   starts, since macOS only clears its own temp dir.
-- **Its map tiles stay in the folder too**, as an encrypted library's do.
-  Every other library shares one store of them under `~/Library/Caches`,
-  but which tiles were drawn says where a library's data is. So the server
-  starts with `DATALIB_MAP_TILES_DIR` naming `system/openstreetmap-tiles`.
 - **Its pages stay out of the web view's disk cache.** That cache is under
   `~/Library/Caches`, outside the folder, where any program running as you
   can open it, so the server of a protected library answers everything but

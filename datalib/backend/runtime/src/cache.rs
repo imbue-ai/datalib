@@ -55,7 +55,7 @@ fn fingerprint_cache_dir_from(
     Ok(base.join("datalib"))
 }
 
-/// Names the map tiles' folder, for a library that keeps its own.
+/// Names the map tiles' folder, for a container and for tests.
 pub const MAP_TILES_DIR_ENV: &str = "DATALIB_MAP_TILES_DIR";
 
 /// Where OpenStreetMap's tiles are kept: `$DATALIB_MAP_TILES_DIR`, else

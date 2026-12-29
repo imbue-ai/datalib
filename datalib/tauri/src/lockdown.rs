@@ -108,7 +108,7 @@ impl Profile {
 
 /// What the write lock leaves writable: the library's folder, its server
 /// root when that is elsewhere, Metal's shader cache, and `map_tiles`, the
-/// folder of OpenStreetMap tiles the library shares, when it shares one.
+/// folder of OpenStreetMap tiles every library shares, when there is one.
 /// Each is as macOS names it once every link is followed, since the profile
 /// compares real paths.
 pub fn writable(library: &Path, root: &Path, map_tiles: Option<PathBuf>) -> Vec<PathBuf> {
