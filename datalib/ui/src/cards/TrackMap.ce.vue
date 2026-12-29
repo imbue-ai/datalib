@@ -139,13 +139,19 @@ type Tip = {
   time: Range | null;
 };
 const tip = shallowRef<Tip | null>(null);
+/// Half of `.tip`'s widest, so that it stays whole beside the map's edge.
+const TIP_REACH = 150;
 const tipAt = ref({ x: 0, y: 0, below: false });
 
 function placeTip() {
   if (!map || !tip.value) return;
   const p = map.project([tip.value.lng, tip.value.lat]);
   const wide = host.value!.clientWidth;
-  tipAt.value = { x: Math.max(150, Math.min(wide - 150, p.x)), y: p.y, below: p.y < 190 };
+  tipAt.value = {
+    x: Math.max(TIP_REACH, Math.min(wide - TIP_REACH, p.x)),
+    y: p.y,
+    below: p.y < 190,
+  };
 }
 
 function lineOf(n: number) {
@@ -1044,8 +1050,9 @@ h2 {
   position: absolute;
   z-index: 3;
   transform: translate(-50%, calc(-100% - var(--rise)));
+  box-sizing: border-box;
   width: max-content;
-  max-width: 290px;
+  max-width: 300px;
   padding: 10px 14px;
   pointer-events: none;
   border-radius: 12px;
