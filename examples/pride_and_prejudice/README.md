@@ -57,6 +57,9 @@ them, and that every person in a photograph has a box on their face. A
 search that should work goes in its `SEARCHES`, with what the story says
 it has to find.
 
+How *well* search finds things, rather than whether, is scored over 200
+questions in [`search_quality/`](search_quality/README.md).
+
 The build is two actions:
 
 1. `:library_unembedded` writes the story's input files

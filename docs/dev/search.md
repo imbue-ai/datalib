@@ -450,7 +450,9 @@ and a warm one, and CPU apart from wall time.
 **Then the whole search**, with
 [`scripts/search_eval.py`](../../scripts/search_eval.py), whose
 docstring is its manual: ranks and times over a set of queries, kept
-beside the library it was made from.
+beside the library it was made from. For a first look, one command runs it
+over the example library's checked-in questions
+([`search_quality/`](../../examples/pride_and_prejudice/search_quality/README.md)).
 A slow search worth fixing is worth a case there: a target in the biggest
 source, beside a key that keeps much of it, and for a search with no
 words, one of its `orderings`.
