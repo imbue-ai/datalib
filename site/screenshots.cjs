@@ -17,6 +17,8 @@ if (!outDir) throw new Error("usage: node screenshots.cjs <server url> <api toke
 //   since a search by meaning ranks them below its first screen.
 // - `map`: the search's places map in a pane beside the list (on a phone,
 //   in its place), with the sidebar hidden to give it the width.
+// - `track`: open the first result from that source in the list's place, a
+//   recording drawn on its map.
 // - `tree`: the branches of the sidebar's tree to open, each a path of
 //   names from the top, on a desktop.
 const SLIDES = [
@@ -41,6 +43,12 @@ const SLIDES = [
     tree: [["Annotations", "Bookmarks"]],
   },
   { name: "map", query: "Darcy", map: true },
+  {
+    name: "track",
+    query: "To Pemberley, through the woods",
+    track: "GPS Tracks",
+    tree: [["Data", "GPS Tracks", "The northern tour"]],
+  },
 ];
 
 // The desktop picture stops above the status bar, which names the folder
@@ -65,6 +73,15 @@ async function waitFor(what, check) {
     if (Date.now() > end) throw new Error(`gave up after ${DEADLINE_MS / 1000}s waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 200));
   }
+}
+
+// Every source on the page is marked as up to date. A server that has just
+// started checks its library, and meanwhile the marks say other things.
+async function upToDate(page, sidebar) {
+  const marks = await page
+    .locator(".chip-status")
+    .evaluateAll((all) => all.map((m) => m.querySelector("[aria-label]")?.getAttribute("aria-label")));
+  return (marks.length > 0 || !sidebar) && marks.every((m) => m === "Up to date");
 }
 
 // Every request the page has started has finished, and none has started
@@ -121,6 +138,8 @@ async function take(browser, slide, size, scheme) {
     viewport: size.viewport,
     deviceScaleFactor: 2,
     colorScheme: scheme.scheme,
+    // The story's own clock, whatever zone the pictures are taken in.
+    timezoneId: "UTC",
   });
   const page = await context.newPage();
   const settled = trackRequests(page);
@@ -135,7 +154,8 @@ async function take(browser, slide, size, scheme) {
 
   await page.goto(`${base}/?token=${token}`);
   const sidebar = page.getByRole("button", { name: "Show or hide the sidebar" });
-  if (size.phone || slide.map) await sidebar.click();
+  const hasSidebar = !size.phone && !slide.map;
+  if (!hasSidebar) await sidebar.click();
   const box = page.getByRole("searchbox", { name: "Search your data" });
   await box.click();
   await box.fill(slide.query);
@@ -168,6 +188,11 @@ async function take(browser, slide, size, scheme) {
     );
     if (size.phone) await fitHeight(page, shown, size);
     await page.getByRole("button", { name: "Fit", exact: true }).click();
+  }
+  if (slide.track) {
+    await list.getByRole("option").filter({ hasText: slide.track }).first().click();
+    await shown.locator(".track-card canvas").first().waitFor({ timeout: DEADLINE_MS });
+    if (size.phone) await fitHeight(page, shown, size);
   }
   if (!size.phone) for (const names of slide.tree ?? []) await openTree(page, names);
   // No focus ring on the last row opened.
@@ -205,7 +230,11 @@ async function take(browser, slide, size, scheme) {
   await page.mouse.move(0, 0);
 
   const file = path.join(outDir, `${slide.name}${size.suffix}${scheme.suffix}.png`);
-  await page.screenshot({ path: file, clip });
+  await waitFor("every source to be up to date", async () => {
+    if (!(await upToDate(page, hasSidebar))) return false;
+    await page.screenshot({ path: file, clip });
+    return upToDate(page, hasSidebar);
+  });
   console.log(file);
   await context.close();
 }

@@ -49,18 +49,20 @@
         <a class="btn pale" href="https://github.com/imbue-ai/datalib"><svg class="gh" aria-hidden="true"><use href="#github"/></svg>Star on GitHub</a>
       </div>
         <p class="free">Free and completely open source, under the <a href="https://github.com/imbue-ai/datalib/blob/main/LICENSE">MIT license</a>.</p>
-      <!-- Four pictures, one shown at a time, picked with the radio buttons:
+      <!-- Five pictures, one shown at a time, picked with the radio buttons:
            no script (README.md). site/screenshots.sh takes every picture. -->
       <div class="shots" role="group" aria-label="Pictures of the app">
         <input type="radio" name="shot" id="shot-1" checked>
         <input type="radio" name="shot" id="shot-2">
         <input type="radio" name="shot" id="shot-3">
         <input type="radio" name="shot" id="shot-4">
+        <input type="radio" name="shot" id="shot-5">
         <div class="pick">
           <label for="shot-1">Search by name</label>
           <label for="shot-2">View a chat</label>
           <label for="shot-3">Search by meaning</label>
           <label for="shot-4">Map</label>
+          <label for="shot-5">GPS track</label>
         </div>
         <div class="slides">
           <figure class="shot shot-1">
@@ -78,6 +80,10 @@
           <figure class="shot shot-4">
             <a href="map.webp"><picture><source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="map-phone-dark.webp" width="960" height="1200"><source media="(max-width: 640px)" srcset="map-phone.webp" width="960" height="1200"><source media="(prefers-color-scheme: dark)" srcset="map-dark.webp"><img src="map.webp" width="2400" height="1548" loading="lazy" alt="Datalib showing the search for “Darcy” beside a map of England, with its results counted where they happened: Derbyshire, Warwickshire, Hertfordshire, Kent and Brighton."></picture></a>
             <figcaption class="note">Any search can be drawn on a map: the photos, chapters and messages that say where they happened.</figcaption>
+          </figure>
+          <figure class="shot shot-5">
+            <a href="track.webp"><picture><source media="(max-width: 640px) and (prefers-color-scheme: dark)" srcset="track-phone-dark.webp" width="960" height="1200"><source media="(max-width: 640px)" srcset="track-phone.webp" width="960" height="1200"><source media="(prefers-color-scheme: dark)" srcset="track-dark.webp"><img src="track.webp" width="2400" height="1548" loading="lazy" alt="Datalib showing a GPS recording, “To Pemberley, through the woods”, as a line across a map of Derbyshire with a pin at each of its four waypoints. A timeline under the map runs from 10:05 to 11:40 on August 4, 1812."></picture></a>
+            <figcaption class="note">GPS tracks from a folder of GPX files: where you went, how fast, and what you noted on the way. Drag the timeline to light up any stretch of it.</figcaption>
           </figure>
         </div>
       </div>
