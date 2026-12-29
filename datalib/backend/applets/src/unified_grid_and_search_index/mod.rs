@@ -996,17 +996,20 @@ async fn quote(
 }
 
 /// What `row` shows of `says`, the text `quote` names.
-fn quoted(quoter: &Quoter, row: &str, quote: &Quote, says: &str) -> results::Quoted {
-    let (from, below_the_top) = match quote {
-        Quote::Item(item) => (quoter.item_from(says), item != row),
-        Quote::Passage(held) => {
-            let below = held.passage().is_some_and(|p| p.chunk.start > 0);
-            (quoter.passage_from(says), below)
+fn quoted(quoter: &Quoter, row: &str, quote: &Quote, says: &stored_text::Says) -> results::Quoted {
+    let chunk = says.chunk.as_deref();
+    let in_item = |item: &&str| chunk.is_none_or(|chunk| quoter.better_in_item(item, chunk));
+    let (text, from, below_the_top) = match (says.item.as_deref().filter(in_item), chunk) {
+        (Some(item), _) => (item, quoter.item_from(item), quote.item() != Some(row)),
+        (None, Some(chunk)) => {
+            let below = quote.passage().is_some_and(|p| p.chunk.start > 0);
+            (chunk, quoter.passage_from(chunk), below)
         }
+        (None, None) => return results::Quoted::default(),
     };
     results::Quoted {
-        words: datalib_schema::datalib_nodes::preview(&says[from..]),
-        inside: below_the_top || past_opening(says, from),
+        words: datalib_schema::datalib_nodes::preview(&text[from..]),
+        inside: below_the_top || past_opening(text, from),
     }
 }
 
@@ -1283,7 +1286,8 @@ const FUSED_WEIGHT: FusedWeight = FusedWeight {
 /// sum, over the rankings it is in, of `weight / (K + rank)`, so one near
 /// the top of two beats one at the top of one. It is shown with the hit of
 /// the first ranking that found it, so put the most precise first, and a
-/// tie keeps that order.
+/// tie keeps that order. The hit takes the chunk a later ranking by
+/// meaning found of the same item.
 fn fuse(rankings: &[(f64, Ranking)]) -> Ranking {
     let mut fused: Ranking = Vec::new();
     let mut at: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
@@ -1291,7 +1295,13 @@ fn fuse(rankings: &[(f64, Ranking)]) -> Ranking {
         for (rank, (doc, hit)) in ranking.iter().enumerate() {
             let score = weight / (FUSED_WEIGHT.k + (rank + 1) as f64);
             match at.get(doc.as_str()) {
-                Some(&i) => fused[i].1.score += score,
+                Some(&i) => {
+                    let first = &mut fused[i].1;
+                    first.score += score;
+                    if first.passage.is_none() && first.item == hit.item {
+                        first.passage = hit.passage.clone();
+                    }
+                }
                 None => {
                     at.insert(doc, fused.len());
                     let hit = SearchHit {
@@ -2797,25 +2807,14 @@ mod tests {
         assert_eq!(without.rows[0].uuid, m1, "the message without the word");
     }
 
-    /// A document found by its meaning is quoted from the chunk that
-    /// matched, as plain words. It was quoted from the first line of the
-    /// whole page holding any word typed, so a page whose second half was
-    /// what matched showed its opening for saying "with".
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_hit_by_meaning_is_quoted_from_the_chunk_that_matched() {
+    const PAGE: &str = "00000000-0000-4000-8000-0000000000e1";
+
+    /// An index over one page that says `said`, whose last chunk is the one
+    /// that means what `asked` does.
+    async fn page_whose_end_means(root: &std::path::Path, asked: &str, said: &str) -> Index {
         use datalib_etl_render::section::Section;
         use datalib_search_index::{ChunkedDoc, Index as Keywords, InferenceCache};
-        const ASKED: &str = "quarrels with Romulans";
-
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        let uuid = "00000000-0000-4000-8000-0000000000e1";
-        let opening = "Riker took the turbolift with Data to Ten Forward. ".repeat(40);
-        let filler = "The sensors showed nothing but dust and starlight that night. ".repeat(40);
-        let said = format!(
-            "## Ten Forward\n\n{opening}\n\n## The Neutral Zone\n\n{filler}\n\n\
-             The **Romulans** decloaked off the bow, and the two captains *raged* at each other.\n"
-        );
+        let uuid = PAGE;
         let mut doc = own_document(
             document_row(uuid, "2026-01-01T00:00:00Z", "Page")
                 .build()
@@ -2825,7 +2824,7 @@ mod tests {
             &mut doc,
             vec![Section::says(
                 Some(uuid),
-                datalib_etl_render::blocks::markdown(&said),
+                datalib_etl_render::blocks::markdown(said),
             )],
         );
         let source = doc.source_id.clone();
@@ -2855,8 +2854,8 @@ mod tests {
 
         // The page's last chunk is the one that means what is asked.
         let s = index_over(root).await;
-        let asked = s.local_embedder.embed(ASKED).unwrap();
-        let away: Vec<f32> = asked.iter().map(|x| -x).collect();
+        let meant = s.local_embedder.embed(asked).unwrap();
+        let away: Vec<f32> = meant.iter().map(|x| -x).collect();
         let cut =
             ChunkedDoc::cut(&drawn[0], &datalib_search_index::chunk::four_bytes_a_token).unwrap();
         let (last, rest) = cut.chunks.split_last().unwrap();
@@ -2865,7 +2864,7 @@ mod tests {
             .iter()
             .map(|c| (c.hash.clone(), away.clone()))
             .collect();
-        vectors.push((last.hash.clone(), asked));
+        vectors.push((last.hash.clone(), meant));
         let model = datalib_search_index::model_key();
         let cache = InferenceCache::open(&datalib_runtime::layout::inference_cache_db(root))
             .await
@@ -2873,9 +2872,26 @@ mod tests {
         cache.file_chunks(&model, &[cut]).await.unwrap();
         cache.put(&model, &vectors).await.unwrap();
         cache.close().await;
+        s
+    }
 
+    /// A document found by its meaning is quoted from the chunk that
+    /// matched, as plain words. It was quoted from the first line of the
+    /// whole page holding any word typed, so a page whose second half was
+    /// what matched showed its opening for saying "with".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hit_by_meaning_is_quoted_from_the_chunk_that_matched() {
+        const ASKED: &str = "quarrels with Romulans";
+        let opening = "Riker took the turbolift with Data to Ten Forward. ".repeat(40);
+        let filler = "The sensors showed nothing but dust and starlight that night. ".repeat(40);
+        let said = format!(
+            "## Ten Forward\n\n{opening}\n\n## The Neutral Zone\n\n{filler}\n\n\
+             The **Romulans** decloaked off the bow, and the two captains *raged* at each other.\n"
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let s = page_whose_end_means(tmp.path(), ASKED, &said).await;
         let found = search(&s, ASKED, None, 10, None).await;
-        assert_eq!(uuids(&found), [uuid], "{:?}", found.query_echo);
+        assert_eq!(uuids(&found), [PAGE], "{:?}", found.query_echo);
         assert_eq!(
             found.rows[0].snippet,
             "The Romulans decloaked off the bow, and the two captains raged at each other."
@@ -2887,6 +2903,27 @@ mod tests {
             let q = format!("{typed} semantic:off");
             let found = search(&s, &q, None, 10, None).await;
             assert_eq!(found.rows[0].quoted_inside, inside, "{typed}");
+        }
+    }
+
+    /// A page found by its words too is quoted from the chunk nearest in
+    /// meaning, not from the first place that holds as many of them; from
+    /// elsewhere only where more of them are together.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hit_by_words_and_meaning_is_quoted_from_the_chunk_unless_more_words_are_elsewhere() {
+        const TOP: &str = "The captains raged about dinner in Ten Forward.";
+        const END: &str = "The captains raged at each other as the Romulans decloaked.";
+        let filler = "The sensors showed nothing but dust and starlight that night. ".repeat(80);
+        let said = format!("{TOP}\n\n{filler}\n\n{END}\n");
+        let tmp = tempfile::tempdir().unwrap();
+        let s = page_whose_end_means(tmp.path(), "captains raged", &said).await;
+        for (typed, quoted) in [("captains raged", END), ("captains raged dinner", TOP)] {
+            let words = format!("{typed} semantic:off");
+            assert_eq!(uuids(&search(&s, &words, None, 10, None).await), [PAGE]);
+            let found = search(&s, typed, None, 10, None).await;
+            let snippet = &found.rows[0].snippet;
+            assert!(snippet.starts_with(quoted), "{typed}: {snippet}");
+            assert_eq!(found.rows[0].quoted_inside, quoted == END, "{typed}");
         }
     }
 

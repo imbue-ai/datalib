@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 
 use datalib_schema::datalib_nodes::PREVIEW_CHARS;
-use datalib_search_index::{HeldPassage, Kept};
+use datalib_search_index::{HeldPassage, Kept, Passage};
 
 /// One document a ranking found: by its words or by its meaning.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,8 +21,8 @@ pub struct SearchHit {
     /// Which of the words ranking's queries found it; `None` for a hit by
     /// meaning.
     pub words: Option<WordsTier>,
-    /// The chunk a hit by meaning is, which is what it is quoted from;
-    /// `None` for a hit by words, or at a picture.
+    /// The chunk of the item whose meaning is nearest; `None` for a hit by
+    /// words alone, or at a picture.
     pub passage: Option<HeldPassage>,
 }
 
@@ -53,6 +53,24 @@ pub enum Quote {
     Item(String),
     /// The chunk whose meaning matched.
     Passage(HeldPassage),
+    /// An item found by its words, and its chunk whose meaning matched.
+    Both(String, HeldPassage),
+}
+
+impl Quote {
+    pub fn item(&self) -> Option<&str> {
+        match self {
+            Quote::Item(item) | Quote::Both(item, _) => Some(item),
+            Quote::Passage(_) => None,
+        }
+    }
+
+    pub fn passage(&self) -> Option<Passage> {
+        match self {
+            Quote::Item(_) => None,
+            Quote::Passage(held) | Quote::Both(_, held) => held.passage(),
+        }
+    }
 }
 
 /// The row `hit` on `document` lands on, of those the search's filters
@@ -60,7 +78,8 @@ pub enum Quote {
 /// own row, else the first message kept, by uuid, which is the order they
 /// were said in. A search for documents (`documents_only`) lands on the
 /// document's own row and quotes the item that matched. A hit by meaning
-/// is quoted from its chunk, unless the filters moved it to another row.
+/// is quoted from its chunk, and one by words too from that or the item,
+/// unless the filters moved it to another row.
 pub fn land(document: &str, hit: &SearchHit, kept: Option<&Kept>, documents_only: bool) -> Landed {
     let keeps = |row: &str| match kept {
         None => true,
@@ -76,11 +95,12 @@ pub fn land(document: &str, hit: &SearchHit, kept: Option<&Kept>, documents_only
             Some(Kept::Whole) | None => None,
         })
         .unwrap_or(document);
-    let quote = match &hit.passage {
-        Some(passage) if quotes_its_chunk(item, row, documents_only) => {
-            Quote::Passage(passage.clone())
-        }
-        _ => Quote::Item(item.filter(|_| documents_only).unwrap_or(row).to_string()),
+    let says = item.filter(|_| documents_only).unwrap_or(row).to_string();
+    let chunk = hit.passage.clone();
+    let quote = match chunk.filter(|_| quotes_its_chunk(item, row, documents_only)) {
+        Some(passage) if hit.words.is_some() => Quote::Both(says, passage),
+        Some(passage) => Quote::Passage(passage),
+        None => Quote::Item(says),
     };
     Landed {
         row: row.to_string(),
@@ -165,7 +185,7 @@ impl Quoter {
     /// too far back to show them; at its top when it holds none of the
     /// search's words.
     pub fn item_from(&self, text: &str) -> usize {
-        self.closest(text).map_or(0, |found| {
+        self.closest(text).map_or(0, |(_, found)| {
             let line = text[..found.start].rfind('\n').map_or(0, |at| at + 1);
             match line >= earliest(text, &found) {
                 true => line,
@@ -182,13 +202,27 @@ impl Quoter {
         if !past_opening(text, text.len()) {
             return 0;
         }
-        self.closest(text).map_or(0, |found| sentence(text, &found))
+        self.closest(text)
+            .map_or(0, |(_, found)| sentence(text, &found))
+    }
+
+    /// Whether a hit by words and by meaning is quoted from `item` and not
+    /// from `chunk`, the part of it nearest in meaning: where it holds more
+    /// of the search's words together somewhere else.
+    pub fn better_in_item(&self, item: &str, chunk: &str) -> bool {
+        self.most_together(item) > self.most_together(chunk)
+    }
+
+    /// How many of the search's words [`Self::closest`] holds.
+    fn most_together(&self, text: &str) -> usize {
+        self.closest(text).map_or(0, |(most, _)| most)
     }
 
     /// The bytes from the first to the last of the search's words where a
-    /// row's length of `text` holds the most of them: of several such
-    /// places the one where they are closest together, then the first.
-    fn closest(&self, text: &str) -> Option<Range<usize>> {
+    /// row's length of `text` holds the most of them, and how many that is:
+    /// of several such places the one where they are closest together, then
+    /// the first.
+    fn closest(&self, text: &str) -> Option<(usize, Range<usize>)> {
         let mut near: VecDeque<(usize, Word)> = VecDeque::new();
         let mut held = vec![0usize; self.terms.len()];
         let mut best = (0, Reverse(0));
@@ -212,7 +246,7 @@ impl Quoter {
             let place = (most, Reverse(nth - first.nth));
             if place > best {
                 best = place;
-                found = Some(first.bytes.start..end);
+                found = Some((most, first.bytes.start..end));
             }
         }
         found
