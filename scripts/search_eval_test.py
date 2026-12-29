@@ -25,6 +25,7 @@ from search_eval import (
     add_work,
     applet_memory,
     attribute,
+    finds,
     landing,
     left_out,
     load,
@@ -187,6 +188,13 @@ class Place(unittest.TestCase):
         self.assertEqual(
             left_out("lunch", twice, ["slack-2", "codex"]), "lunch -source:codex"
         )
+
+    def test_a_copy_can_be_exact_where_the_target_is_not(self):
+        copy = {"uuid": "m1", "document_uuid": "copy", "source_id": "slack-2"}
+        twice = {**self.TARGET, "also": [{**copy, "exact": True}]}
+        self.assertIsNone(self.place(("copy", "m2"), target=twice)["rank"])
+        self.assertEqual(self.place(("copy", "m1"), target=twice)["rank"], 1)
+        self.assertEqual(self.place(("chat", "m4"), target=twice)["rank"], 1)
 
 
 class Missing(unittest.TestCase):
@@ -748,6 +756,14 @@ class Region(unittest.TestCase):
         self.assertTrue(found["snippet"], "within a screen counts as near")
         self.assertFalse(found["on_region"])
         self.assertEqual(found["region_chars"], len(f" {filler(170, 130)} "))
+
+    def test_an_exact_passage_is_found_only_by_words_from_near_it(self):
+        near = self.land(self.REGION[:60])
+        far = self.land(filler(0, 20))
+        self.assertTrue(far["section"], "it is the right message, elsewhere in it")
+        self.assertTrue(finds(near, exact=True))
+        self.assertFalse(finds(far, exact=True))
+        self.assertTrue(finds(far), "a passage alone does not move the rank")
 
     def test_a_quote_not_on_the_page_is_not_placed(self):
         found = self.land("nothing here matches anything at all")

@@ -26,6 +26,8 @@ KINDS = (
     "event",
     "review",
     "starred",
+    "journey",
+    "route",
 )
 
 # The library's source each kind lands in, by its id, and the kind of grid
@@ -40,6 +42,8 @@ SOURCE_OF_KIND = {
     "event": ("calendar", "Event"),
     "review": ("places", "Google Maps Review"),
     "starred": ("places", "Google Maps Saved Place"),
+    "journey": ("tracks", "GPX File"),
+    "route": ("tracks", "GPX File"),
 }
 
 
@@ -105,6 +109,21 @@ class Place:
     name: str
     lat: float
     lon: float
+
+
+@dataclass
+class Stop:
+    """Somewhere a journey or a planned route passes. Without a `note`, it
+    only shapes the way."""
+
+    name: str | None
+    lat: float
+    lon: float
+    note: str | None
+    # When she got there, if she stopped for a while or for good, and when
+    # she went on.
+    arrive: datetime | None
+    leave: datetime | None
 
 
 @dataclass
@@ -237,6 +256,45 @@ class Story:
             b.get("lat", place.lat),
             b.get("lon", place.lon),
         )
+
+    def way(self, b: Beat) -> list[tuple[float, float]]:
+        """The points a walk's `way` passes, each a place's id or its own
+        latitude and longitude."""
+
+        def point(p: str | list[float]) -> tuple[float, float]:
+            if isinstance(p, str):
+                place = self._place(p, b.where)
+                return place.lat, place.lon
+            lat, lon = p
+            return lat, lon
+
+        return [point(p) for p in b.need("way")]
+
+    def stops(self, b: Beat) -> list[Stop]:
+        out = []
+        for s in b.need("stop"):
+            place = self._place(s["place"], b.where) if "place" in s else None
+            name = s.get("name", place.name if place else None)
+            if s.get("note") and not name:
+                raise SystemExit(f"{b.where}: a stop with a `note` needs a `name`")
+            out.append(
+                Stop(
+                    name,
+                    s["lat"] if place is None else place.lat,
+                    s["lon"] if place is None else place.lon,
+                    " ".join(s["note"].split()) if "note" in s else None,
+                    *(
+                        _aware(s[k], b.where) if k in s else None
+                        for k in ("arrive", "leave")
+                    ),
+                )
+            )
+        return out
+
+    def _place(self, pid: str, where: str) -> Place:
+        if pid not in self.places:
+            raise SystemExit(f"{where}: no place in cast.toml is `{pid}`")
+        return self.places[pid]
 
     def image(self, iid: str, where: str) -> Image:
         if iid not in self.images:

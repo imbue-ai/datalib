@@ -27,6 +27,7 @@ py_binary(
         "pictures.py",
         "scenes.py",
         "story.py",
+        "tracks.py",
     ],
     data = STORY + [
         # Imported from `tests/fixtures` by path, as the TNG build does.

@@ -89,7 +89,7 @@ cookie on the first load. The port is published on loopback only, so
 nothing else on your network can reach it.
 
 You are looking at Elizabeth Bennet's letters, chats, photographs,
-walks, calendar, contacts and Drive, with Jane Austen's novel itself,
+walks, GPS tracks, calendar, contacts and Drive, with Jane Austen's novel itself,
 all in one grid; sorted by date, they tell the novel from her side.
 The sources that read files on disk read them again when you sync; the
 rest keep what they already hold, as a source of yours does once its

@@ -1,4 +1,4 @@
-load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
 exports_files([
@@ -52,6 +52,7 @@ filegroup(
         "//datalib/backend/lightroom_retime:python_sources",
         "//datalib/reader:python_sources",
         "//examples/pride_and_prejudice:python_sources",
+        "//examples/pride_and_prejudice/search_quality:python_sources",
         "//tests/fixtures:python_sources",
         "//tests/fixtures/curated:python_sources",
         "//tools:python_sources",
@@ -138,6 +139,14 @@ py_test(
     ],
     imports = ["scripts"],
     main = "scripts/lint_repo_test.py",
+)
+
+# For an example library's own eval set (examples/pride_and_prejudice).
+py_library(
+    name = "search_eval",
+    srcs = ["scripts/search_eval.py"],
+    imports = ["scripts"],
+    visibility = ["//examples/pride_and_prejudice/search_quality:__pkg__"],
 )
 
 # The checks `search_eval.py` trusts: the order `first-pages` checks, and

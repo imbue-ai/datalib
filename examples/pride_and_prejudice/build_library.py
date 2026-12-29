@@ -59,13 +59,14 @@ NAMES = {
     "making_of": "How It Was Made",
     "places": "Google Maps",
     "walks": "Walks",
+    "tracks": "GPS Tracks",
     "drive": "Google Drive",
 }
 
 HEADER = """\
 # Pride and Prejudice, as Elizabeth Bennet's library: her letters, texts,
-# photographs, walks, calendar, address book and places on Google Maps,
-# 1811-1813. Made up from Jane Austen's novel by examples/pride_and_prejudice/ in the Datalib
+# photographs, walks, GPS tracks, calendar, address book and places on
+# Google Maps, 1811-1813. Made up from Jane Austen's novel by examples/pride_and_prejudice/ in the Datalib
 # repository. Open this folder with the app. No `data_root`: it is this
 # file's folder. The sources that read files read their copies under
 # inputs/; WhatsApp and the walks keep what their raw stores hold
@@ -134,6 +135,7 @@ def sources(
     novel = stage(workspace, "novel", paths["novel"])
     making_of = stage(workspace, "making_of", paths["pictures"])
     places = stage(workspace, "places", paths["places"])
+    tracks = stage(workspace, "tracks", paths["tracks"])
     # A note is modified when its file is. The note on the pictures last
     # changed when the last of them was drawn, which its copy's file would
     # otherwise put at this build. The novel's volumes are dated by the
@@ -228,6 +230,7 @@ def sources(
             ),
             None,
         ),
+        ("tracks", "gpx", same({"fswalk": {"path": str(tracks)}}), None),
         (
             "drive",
             "google_drive",

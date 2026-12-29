@@ -3,7 +3,7 @@
 A made-up Datalib library, as if Elizabeth Bennet had kept one from
 September 1811 to January 1813: her letters as email, her family's
 WhatsApp group, her texts with Jane, her photographs, her walks, her
-calendar, her address book, her Google Drive, and her Google Maps
+GPS tracks, her calendar, her address book, her Google Drive, and her Google Maps
 reviews, starred places and a list, along with Jane Austen's novel
 itself as Markdown. Every name, place and turn of the plot is Austen's (1813,
 public domain). The phones, the addresses (all ending `.example`) and
@@ -56,6 +56,9 @@ Darcy. It also checks that each contact reaches every source that names
 them, and that every person in a photograph has a box on their face. A
 search that should work goes in its `SEARCHES`, with what the story says
 it has to find.
+
+How *well* search finds things, rather than whether, is scored over 200
+questions in [`search_quality/`](search_quality/README.md).
 
 The build is two actions:
 
@@ -112,6 +115,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 | `texts` | Texts | Apple Messages `chat.db` | Elizabeth and Jane |
 | `photos` | Photos | Apple Photos library | Elizabeth's photographs, with people tagged on their faces, albums, favorites and where each was taken |
 | `walks` | Walks | Garmin | her walks, a few days' summaries with her weight that morning (Darcy's proposal was a high-stress day), and the records and badges they earned |
+| `tracks` | GPS Tracks | GPX | a folder of `.gpx` files: her walks as Garmin Connect exports them, the road to Hunsford and the northern tour with waypoints where she stopped, and the route to the Lakes they never took |
 | `calendar` | Calendar | `.ics` | the balls, the visits and the weddings |
 | `address_book` | Address Book | vCards | everyone, with their faces |
 | `drive` | Google Drive | Google Drive | her plan for the summer's tour, with her aunt's and uncle's comments; Mrs. Reynolds's guide to Pemberley, shared by Mr. Darcy, with a picture and a table; and her father's accounts, a Sheet with Lydia's marriage worked out on its own tab |
@@ -130,6 +134,7 @@ The picture in the Pemberley guide is not searched by meaning: the
 | `drive.toml` | the Docs and Sheets in Elizabeth's Google Drive, in a little Markdown and plain rows; `drive.py` turns them into what Google's APIs answer, which the build serves to the `google_drive` source as `datalib-step synthesize google_drive` does for the TNG account |
 | `images/` | the pictures `make_images.py` has drawn, `portrait_<seed>.jpg`, `avatar_<person>.jpg` and `<scene>.jpg`, with `made.toml`; and the two placeholders a picture not yet drawn uses |
 | `images/faces.toml` | where each person's face is in each photograph, as the share of its width, its height and its longer side; `drawn` is the `made.toml` time of the picture it was measured on |
+| `tracks.py` | draws the way of each walk and journey through the places the story gives, and writes the `.gpx` files |
 | `novel/` | the novel as Markdown, written by `novel_from_gutenberg.py` |
 | `scenes.toml` | when and where each chapter of the novel happens, and the scenes within a chapter that move to another day or place |
 | `story.py` | reads and checks all of the above; every other script reads the story through it |
@@ -150,11 +155,18 @@ it. The fields each kind reads:
 | `whatsapp` | `chat`, `from`, and `text`, `image`, `share` or `reaction` (an emoji on the chat's last message) | `live_to`, a second place a `share` moves to, making it a live location |
 | `imessage` | `chat`, `from`, `text` | |
 | `photo` | `image`, `title` | `caption`, `people`, `album`, `favorite`, `place` |
-| `walk` | `name`, `km`, `minutes`, `avg_hr`, `max_hr` | `type`, `description`, `place` |
+| `walk` | `name`, `km`, `minutes`, `avg_hr`, `max_hr`, `place`, `way` (what it passes, each a place or a `[lat, lon]`) | `type`, `description` |
+| `journey` | `name`, `folder`, `stop` | `description` |
+| `route` | `name`, `folder`, `stop` | `description` |
 | `day` | `steps` | `resting_hr`, `max_hr`, `stress`, `weight` (kg, weighed that morning) |
 | `review` | `place`, `stars` | `text`, `answers` (what Maps asked after it) |
 | `starred` | `place` | |
 | `event` | `title` | `end`, `place`, `organizer`, `attendees` (who said yes), `declined` (who said no), `notes` |
+
+A `[[beat.stop]]` is a `place`, or a `lat` and `lon` with a `name`. One
+with a `note` is a waypoint. A `journey` rests where a stop has an
+`arrive` and a `leave`, which ends one segment of its track and begins
+the next; its last stop needs an `arrive`. A `route` has no times.
 
 A `place` names one in `cast.toml`. `spot`, `lat` and `lon` move it to
 a particular spot nearby: the stile, the grove's gate, the top of the
@@ -168,10 +180,27 @@ a label may have.
 ## Where things are
 
 The places map shows the photographs, the places shared on WhatsApp, the
-reviews, the starred places and the list, and the novel's chapters.
-Walks and calendar events carry places too, but no render puts them on
-the map: a walk's start and an event's `GEO` reach their documents only
-as text.
+reviews, the starred places and the list, the waypoints of her journeys,
+and the novel's chapters. A `near:` search also finds each track that
+passed by. Garmin's record of a walk and a calendar event carry places
+too, but no render puts them on the map: a walk's start and an event's
+`GEO` reach their documents only as text.
+
+### The GPS tracks
+
+The files are in the library, under `inputs/tracks/GPS tracks/`, since the
+app draws a track from its file.
+
+The story says what a walk or a journey passes, and `tracks.py` makes up
+the bends between, the same on every build. A walk's way is as long as
+its `km`; the build stops when its stops are too far apart for that, or
+too close together.
+
+**Garmin's own record of a walk has no points.** Garmin keeps those in a
+FIT file, which counts seconds from the end of 1989 and cannot say 1811.
+A GPX file writes its dates out, so each walk is in the library twice: in
+*Walks*, with her heart rate and her badges, and in *GPS Tracks*, as the
+file "Export to GPX" gives.
 
 ## The pictures
 

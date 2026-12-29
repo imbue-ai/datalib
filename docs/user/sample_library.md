@@ -4,8 +4,8 @@ Every release publishes a library to try the app on before you bring
 your own data, beside the binaries on the
 [release page](https://github.com/imbue-ai/datalib/releases/latest):
 **`pride_and_prejudice_library.zip`**, Elizabeth Bennet's library: her
-letters, chats, photographs, walks, calendar, address book, Drive and
-places from September 1811 to January 1813, and Jane Austen's novel
+letters, chats, photographs, walks, GPS tracks, calendar, address book,
+Drive and places from September 1811 to January 1813, and Jane Austen's novel
 itself. Read in date order, the messages tell the novel from her side. The
 [Docker image](docker.md)'s demo is the same library. How it is made:
 `examples/pride_and_prejudice/README.md` in Datalib's repository.

@@ -50,6 +50,45 @@ Your affectionate cousin,
 W. Collins"""
 
 [[beat]]
+kind = "journey"
+at = 1812-03-02T07:30:00+00:00
+name = "To Hunsford, by way of London"
+folder = "Into Kent"
+description = """With Sir William and Maria in the chaise. Maria was all delight, and
+Sir William told us of his knighthood twice before Barnet. A night in
+Gracechurch Street with Jane, and on to Mr. Collins."""
+
+[[beat.stop]]
+place = "longbourn"
+
+[[beat.stop]]
+name = "The Red Lion, Barnet"
+lat = 51.6530
+lon = -0.2010
+note = "Changed horses. Sir William bowed to the ostler."
+
+[[beat.stop]]
+place = "gracechurch"
+note = "Jane was at the drawing-room window, looking for us."
+arrive = 1812-03-02T12:00:00+00:00
+leave = 1812-03-03T08:00:00+00:00
+
+[[beat.stop]]
+lat = 51.4490
+lon = 0.0100
+
+[[beat.stop]]
+name = "The lane to Hunsford"
+lat = 51.2800
+lon = 0.0720
+note = "Every turning was expected to bring the parsonage in view."
+
+[[beat.stop]]
+place = "hunsford"
+note = "Mr. Collins and Charlotte at the door."
+arrive = 1812-03-03T15:40:00+00:00
+
+[[beat]]
 kind = "event"
 at = 1812-03-03T08:00:00+00:00
 end = 1812-05-04T12:00:00+00:00
@@ -153,6 +192,7 @@ minutes = 52
 avg_hr = 104
 max_hr = 119
 place = "rosings"
+way = [[51.2648, 0.0702], [51.2575, 0.0715], [51.2625, 0.0790], [51.2684, 0.0768]]
 description = """My favourite walk, along the open grove which edges that side of
 the park, where there is a nice sheltered path. Met Mr. Darcy. Told him it was
 a favourite haunt of mine, so that he would know to avoid it."""
@@ -170,6 +210,7 @@ minutes = 55
 avg_hr = 109
 max_hr = 126
 place = "rosings"
+way = [[51.2625, 0.0800], [51.2570, 0.0730], [51.2648, 0.0702], [51.2684, 0.0768]]
 description = """Met Mr. Darcy. Again. He did not avoid it. He walked back with me
 and asked odd unconnected questions: about my pleasure in being at Hunsford,
 my love of solitary walks, and my opinion of Mr. and Mrs. Collins's happiness.
@@ -202,6 +243,7 @@ minutes = 61
 avg_hr = 117
 max_hr = 141
 place = "rosings"
+way = [[51.2684, 0.0768], [51.2625, 0.0810], [51.2555, 0.0750], [51.2600, 0.0690], "rosings"]
 description = """Not Mr. Darcy, this time, but his cousin. He told me Darcy lately
 saved a friend from the inconveniences of a most imprudent marriage. There were
 some very strong objections against the lady. It is Mr. Bingley. It is Jane."""
@@ -361,6 +403,7 @@ minutes = 124
 avg_hr = 98
 max_hr = 133
 place = "rosings"
+way = [[51.2648, 0.0702], [51.2560, 0.0640], [51.2490, 0.0740], [51.2540, 0.0880], [51.2640, 0.0890], "hunsford"]
 description = """He was waiting at the gate. He held out a letter, said "Will you
 do me the honour of reading that letter?" and was soon out of sight. I read
 it, and read it again, and walked two hours, giving way to every variety of
@@ -524,6 +567,37 @@ answers = [["Food", 5], ["Service", 4], ["Atmosphere", 1]]
 [[beat]]
 kind = "starred"
 at = 1812-04-22T19:20:00+00:00
+place = "windermere"
+
+[[beat]]
+kind = "route"
+at = 1812-04-22T19:30:00+00:00
+chapter = 27
+name = "The Lakes, as first planned"
+folder = "Planned"
+description = """My aunt's scheme for the summer: what delight, what felicity! Fresh
+life and vigour. Adieu to disappointment and spleen."""
+
+[[beat.stop]]
+place = "longbourn"
+
+[[beat.stop]]
+name = "Oxford"
+lat = 51.7520
+lon = -1.2577
+
+[[beat.stop]]
+place = "kenilworth"
+
+[[beat.stop]]
+place = "matlock"
+
+[[beat.stop]]
+name = "Lancaster"
+lat = 54.0466
+lon = -2.8007
+
+[[beat.stop]]
 place = "windermere"
 
 [[beat]]

@@ -53,6 +53,15 @@ class Found:
                 "SELECT upstream_id, uuid FROM datalib_nodes WHERE kind = 'Garmin Day'",
             )
         }
+        # A planned route has no time, and is found by its name.
+        self.routes = {
+            name: uuid
+            for name, uuid in rows(
+                a,
+                "SELECT name, uuid FROM datalib_nodes "
+                "WHERE kind = 'GPX File' AND created_at_utc IS NULL",
+            )
+        }
         self.headings = {
             name: uuid
             for name, uuid in rows(
@@ -85,12 +94,27 @@ class Found:
             kind = "WhatsApp Reaction"
         if b.kind == "day":
             uuid = self.days.get(b.at.strftime("%Y-%m-%d"))
+        elif b.kind == "route":
+            uuid = self.routes.get(b.need("name"))
         else:
-            at = b.at.strftime("%Y-%m-%dT%H:%M:%S.000000Z")
-            uuid = self.by_time.get((source, kind, at))
+            uuid = self.at(b, source, kind)
         if uuid is None:
             raise SystemExit(f"{b.where}: no {kind} row in {source} for it")
         return f"datalib:node/{uuid}"
+
+    def at(self, b: Beat, source: str, kind: str) -> str | None:
+        at = b.at.strftime("%Y-%m-%dT%H:%M:%S.000000Z")
+        return self.by_time.get((source, kind, at))
+
+    def records(self, b: Beat) -> list[str]:
+        """Every record of a beat: a walk is in Garmin, and in the GPX file
+        exported from it."""
+        if b.kind != "walk":
+            return [self.beat(b)]
+        exported = self.at(b, "tracks", "GPX File")
+        if exported is None:
+            raise SystemExit(f"{b.where}: no GPX File row in tracks for it")
+        return [self.beat(b), f"datalib:node/{exported}"]
 
     def chapter(self, n: int) -> str:
         return f"datalib:node/{self.headings[f'Chapter {n}']}"
@@ -266,15 +290,16 @@ def chapters(a, story: Story, found: Found) -> None:
         )
     for b in story.beats:
         c = story.chapter_of(b)
-        proposals.append(
+        proposals += [
             {
-                "target": found.beat(b),
+                "target": target,
                 "kind": "filing",
                 "label_uuid": labels[c.n],
                 "reason": f"happens in Chapter {c.n}",
                 "confidence": 0.8,
             }
-        )
+            for target in found.records(b)
+        ]
     a.annotations(
         "POST",
         "/proposals",
