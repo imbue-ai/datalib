@@ -67,15 +67,14 @@ pub const REMOTE_MEDIA_DB: &str = "remote_media.doltlite_db";
 /// What the server's retired remote-media proxy kept: one file per URL it
 /// fetched, named by its sha256. Nothing writes it; a download reads it.
 pub const REMOTE_MEDIA_DIR: &str = "remote_media";
-/// The map tiles the places map drew, as OpenStreetMap served them, with
-/// what upstream said about each: plain SQLite, written only by the
-/// server (`http/src/map_tiles/`).
+/// Where a build before the tiles were shared between apps
+/// (`cache::map_tiles_dir`) kept the ones the places map drew. The server
+/// moves them out at boot.
 pub const OPEN_STREET_MAP_CACHE_DB: &str = "open_street_map_cache.sqlite";
 /// Where a build before [`OPEN_STREET_MAP_CACHE_DB`] kept the tiles, one
-/// `<z>/<x>/<y>.png` each. The server moves them into the store at boot.
+/// `<z>/<x>/<y>.png` each. The server moves these too.
 pub const MAP_TILES_DIR: &str = "map_tiles";
-/// Whether the places map may fetch those tiles at all: `{"on": bool}`,
-/// beside the tiles so that deleting them keeps it.
+/// Whether this library's maps may draw OpenStreetMap's tiles: `{"on": bool}`.
 pub const MAP_TILES_SETTING: &str = "map_tiles.json";
 /// The run store's own directory, relative to `system/`: the store and
 /// the WAL SQLite keeps beside it are then one tree to whatever

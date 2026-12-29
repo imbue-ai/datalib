@@ -109,8 +109,8 @@ Datalib. A build of Datalib from source is asked too, or refused.
   folder still opens, and its row on the libraries screen says "Not
   protected on this macOS".
 - **The app keeps what it writes while it runs inside the folder**: the
-  server's log, its temp files, and the token and secret that open the
-  library's servers. The pages it shows are not kept in the app's web
+  server's log, its temp files, the map tiles it fetched, and the token and
+  secret that open the library's servers. The pages it shows are not kept in the app's web
   cache, which is outside the folder.
 - **Nothing hands the library to another app.** The folder button on a
   protected row is disabled, and **Browse** refuses a protected

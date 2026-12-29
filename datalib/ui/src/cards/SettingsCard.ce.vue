@@ -2,7 +2,8 @@
 // `settingsView()`: the library's own settings, *Manage › Settings* in
 // the Library tree. One section so far, the places map's OpenStreetMap
 // tiles (`http/src/map_tiles/`): the switch every places card shares,
-// how much of the tiles the server keeps, and emptying what it keeps.
+// how much of the tiles is kept, and emptying what is kept. The last two
+// are every library's, but for a private one's.
 // Opening the card only reads; each change is a person's click.
 import { computed, onMounted, ref } from "vue";
 import { emptyMapTiles, fetchMapTiles, putMapTiles, type MapTiles } from "@/api";
@@ -30,8 +31,11 @@ again.</p>
 again. With no network, it draws the tile it kept, however old, so a map
 you looked at before still works on a plane. OpenStreetMap does not allow
 fetching tiles ahead of time for offline use, so the app keeps only tiles
-a map has shown. They are kept in their own file, with no limit until you
-pick one; past it, those used longest ago are deleted.</p>
+a map has shown.</p>
+<p>Every library on this computer uses the same kept tiles, so the limit
+and <b>Empty</b> here are for all of them. A protected or encrypted
+library keeps its own, inside it. There is no limit until you pick one;
+past it, those used longest ago are deleted.</p>
 `);
 
 async function run(action: () => Promise<MapTiles>) {
@@ -106,15 +110,26 @@ function empty() {
           <button
             type="button"
             :disabled="busy || !tiles.held || tiles.held.tiles === 0"
-            title="Delete every kept tile; a map fetches what it shows again"
+            :title="
+              tiles.shared
+                ? 'Delete every kept tile, for every library that shares them; a map fetches what it shows again'
+                : 'Delete every kept tile; a map fetches what it shows again'
+            "
             @click="empty"
           >
             Empty
           </button>
         </div>
         <p class="settings-note">
-          With no network, a map draws from the tiles kept here. OpenStreetMap does not allow
-          fetching tiles ahead of time, so only tiles a map has shown are kept.
+          With no network, a map draws from the tiles kept. OpenStreetMap does not allow fetching
+          tiles ahead of time, so only tiles a map has shown are kept.
+        </p>
+        <p v-if="tiles.shared" class="settings-note">
+          Every library on this computer uses the same tiles, so the limit and Empty are for all of
+          them.
+        </p>
+        <p v-else-if="tiles.held" class="settings-note">
+          This library keeps its own tiles, inside it.
         </p>
         <p v-if="tiles.error" class="settings-error">{{ tiles.error }}</p>
       </template>

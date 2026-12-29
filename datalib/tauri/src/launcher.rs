@@ -316,6 +316,19 @@ pub fn server_root(library: &Path) -> PathBuf {
     }
 }
 
+/// Where OpenStreetMap's tiles are kept for every library and any other map
+/// app of ours: `datalib_runtime::cache::map_tiles_dir`'s answer on a mac.
+/// This crate links nothing of the backend's.
+pub fn shared_map_tiles_dir(home: &Path) -> PathBuf {
+    home.join("Library/Caches/imbue/openstreetmap-tiles")
+}
+
+/// Where a protected or an encrypted library keeps its own: which tiles were
+/// drawn says where its data is, so they stay in its folder.
+pub fn own_map_tiles_dir(root: &Path) -> PathBuf {
+    root.join("system").join("openstreetmap-tiles")
+}
+
 /// The library a server root belongs to, the other way round from
 /// [`server_root`].
 pub fn library_of(server_root: &Path) -> PathBuf {
@@ -524,6 +537,17 @@ mod tests {
     fn recents_file_lives_under_the_app_dir() {
         let f = recents_file(Path::new("/home/x"));
         assert_eq!(f, PathBuf::from("/home/x/.datalib/recent-roots.json"));
+    }
+
+    /// The server finds the shared folder by a rule of its own
+    /// (`the_map_tiles_are_in_a_folder_no_one_app_owns`), and lockdown lets
+    /// it write only what this one names.
+    #[test]
+    fn the_shared_map_tiles_are_where_the_server_looks() {
+        assert_eq!(
+            shared_map_tiles_dir(Path::new("/h")),
+            PathBuf::from("/h/Library/Caches/imbue/openstreetmap-tiles")
+        );
     }
 
     #[test]
