@@ -30,6 +30,7 @@ rust_library(
         "//datalib/backend/etl/providers/apple_messages_config:datalib_etl_apple_messages_config",
         "//datalib/backend/etl/sqlite_mirror:datalib_etl_sqlite_mirror",
         "@datalib_crates//:anyhow",
+        "@datalib_crates//:sqlx",
     ],
 )
 

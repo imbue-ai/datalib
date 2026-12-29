@@ -12,7 +12,8 @@ type Row = {
   uuid: string;
   document_uuid: string | null;
   kind: string;
-  message_index: number | null;
+  is_document: boolean;
+  created_at: string | null;
 };
 
 // Shrink the viewport so the document pane is forced to be scrollable
@@ -46,17 +47,17 @@ test("opening rows highlights and scrolls to the right message", async ({ page, 
     // per-message rows here. (An exact `=== "Chat"` would miss
     // `WhatsApp Chat`: the kinds are genuinely prefixed.)
     if (/(Chat|Thread|Reaction)$/.test(r.kind)) continue;
-    if (r.message_index == null || r.document_uuid == null) continue;
+    if (r.is_document || r.document_uuid == null) continue;
     const list = byConv.get(r.document_uuid) ?? [];
     list.push(r);
     byConv.set(r.document_uuid, list);
   }
   // Pick the conversation with the most message rows; use its first
-  // and last (by message_index).
+  // and last (by time).
   let chosen: { uuidA: string; uuidB: string } | null = null;
   let best = 0;
   for (const list of byConv.values()) {
-    list.sort((a, b) => a.message_index! - b.message_index!);
+    list.sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""));
     const first = list[0];
     const last = list[list.length - 1];
     if (first.uuid === last.uuid) continue;

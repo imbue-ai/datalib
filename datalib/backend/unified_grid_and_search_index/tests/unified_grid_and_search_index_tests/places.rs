@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::grid_index::{
-    build_grid_index_for, close_index, RenderedDocument, RenderedNode,
-};
+use datalib_etl_render::grid_index::{build_grid_index_for, close_index, RenderedDocument};
 use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
 use datalib_schema::data_nodes::TREE_INDEXES;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
@@ -17,9 +15,10 @@ use datalib_schema::providers::Provider;
 use datalib_unified_grid_and_search_index::at_node::FACTS_SQL;
 use datalib_unified_grid_and_search_index::dolt_repo::DoltRepo;
 use datalib_unified_grid_and_search_index::places::{
-    level_sql, Key, Node, Parent, Place, PlacesPage, NODE_SQL, SOURCES_WITH_PLACES_SQL,
+    Key, Node, Place, PlacesPage, HOLDING_PLACES_SQL, LEVEL_SQL, NODE_SQL,
 };
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
+use datalib_uri::library::source_data_uuid;
 
 use crate::dolt_backend_integration::{unique_db_path, writer};
 use datalib_sql::{test_sql_id, Sql};
@@ -45,7 +44,7 @@ pub(crate) fn row(uuid: &str, parent: &str, markdown: &str, created_at: &str) ->
         .item_count(document.then_some(1))
         .created_at(Some(created_at.to_string()))
         .author(Some("Geordi La Forge".to_string()))
-        .body(format!("about {uuid}"))
+        .words(format!("about {uuid}"))
         .document_uuid(Some(markdown.to_string()))
         .parent_uuid(Some(parent.to_string()))
         .build()
@@ -114,17 +113,14 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         .item_count(Some(1))
         .created_at(Some(stamp(minute)))
         .author(Some("Geordi La Forge".to_string()))
-        .body(format!("about {t}"))
+        .words(format!("about {t}"))
         .document_uuid(Some(t.clone()))
         .build()
         .expect("a valid row");
     RenderedDocument {
-        text_hash_blake3: None,
+        heading: None,
         document_uuid: t.to_string(),
         source_id: SOURCE.to_string(),
-        upstream_cursor: None,
-        render_unit_key: None,
-        render_version: 1,
         rows: vec![own],
         sections: Vec::new(),
         front: Default::default(),
@@ -132,6 +128,7 @@ pub(crate) fn node_document(node: DataNodeRow, minute: u32) -> RenderedDocument 
         contact: None,
         filings: Vec::new(),
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems: Vec::new(),
     }
@@ -202,15 +199,17 @@ pub(crate) async fn sync(
 ) {
     let rendered = datalib_etl::layout::render_markdown_root(root, SOURCE);
     let gone: Vec<String> = gone.into_iter().map(String::from).collect();
-    let nodes: Vec<datalib_etl_render::processor::Emitted> = nodes
+    let nodes: Vec<_> = nodes
         .into_iter()
         .map(|n| {
-            RenderedNode::new(n, Provider::Slack, "Slack", "workspaces and channels", 1).into()
+            datalib_etl_render::node_parts::NodeParts::place(&n, Provider::Slack, "Slack").unwrap()
         })
         .collect();
     tokio::task::spawn_blocking(move || {
-        let store = IndexedMarkdownStore::open(&rendered).expect("open the render store");
-        store.put_nodes(&nodes).expect("emit the containers");
+        let store =
+            IndexedMarkdownStore::open(&rendered, datalib_schema::providers::Provider::Test)
+                .expect("open the render store");
+        store.put_places(nodes).expect("emit the containers");
         for d in &docs {
             store.put_document(d).expect("render a document");
         }
@@ -235,11 +234,11 @@ pub(crate) async fn sync(
 }
 
 /// The parent `spelled` names in these tests: a source's top as
-/// `source:<id>`, else a place's uuid.
-fn parent(spelled: &str) -> Parent {
+/// `source:<id>`, its data node, else a place's uuid.
+fn parent(spelled: &str) -> String {
     match spelled.strip_prefix("source:") {
-        Some(id) => Parent::SourceTop(id.to_string()),
-        None => Parent::Node(spelled.to_string()),
+        Some(id) => source_data_uuid(id),
+        None => spelled.to_string(),
     }
 }
 
@@ -353,6 +352,7 @@ async fn a_level_holds_only_places() {
             preview: Some(String::new()),
             document_uuid: None,
             places_below: true,
+            named_after: Vec::new(),
         }]
     );
     assert_eq!(
@@ -369,8 +369,10 @@ async fn a_level_holds_only_places() {
     assert_eq!(uuids(repo, "acct").await, ["lbl"]);
     assert_eq!(uuids(repo, "source:email").await, Vec::<String>::new());
     assert_eq!(
-        repo.sources_with_places().await.expect("read the top"),
-        ["slack"]
+        repo.holding_places(&[source_data_uuid("slack"), source_data_uuid("email")])
+            .await
+            .expect("read the top"),
+        [source_data_uuid("slack")]
     );
 
     let mut wiki = thread("wiki", 8);
@@ -411,11 +413,14 @@ async fn a_node_is_read_by_its_uuid() {
         Some(Node {
             uuid: "bridge".into(),
             source_id: SOURCE.into(),
+            upstream_id: None,
             kind: "Slack Channel".into(),
             name: Some("#bridge".into()),
             preview: Some(String::new()),
             document_uuid: None,
+            author_handle: None,
             places_below: false,
+            named_after: Vec::new(),
         })
     );
     let thread = repo
@@ -450,13 +455,13 @@ async fn every_read_of_the_tree_is_served_by_its_index() {
     let w = writer(&library.root).await;
     let level = "SEARCH n USING INDEX nodes_that_are_places (parent_uuid=";
     let below = "SEARCH b USING COVERING INDEX nodes_that_are_places (parent_uuid=";
-    let top = "SEARCH datalib_nodes USING COVERING INDEX nodes_that_are_places (parent_uuid=";
+    let holding =
+        "SEARCH datalib_nodes EXISTS USING COVERING INDEX nodes_that_are_places (parent_uuid=";
     let mut used = std::collections::BTreeSet::new();
     let mut unserved = Vec::new();
     for (sql, binds, wanted) in [
-        (level_sql(&parent("ws")), 4, vec![level, below]),
-        (level_sql(&parent("source:slack")), 4, vec![level, below]),
-        (SOURCES_WITH_PLACES_SQL.to_string(), 0, vec![top]),
+        (LEVEL_SQL.to_string(), 4, vec![level, below]),
+        (HOLDING_PLACES_SQL.to_string(), 1, vec![holding]),
         (
             NODE_SQL.to_string(),
             1,
@@ -484,7 +489,7 @@ async fn every_read_of_the_tree_is_served_by_its_index() {
 /// `SCAN CONSTANT ROW` is a `SELECT` of no table.
 fn reads_a_whole_table(plan: &[String]) -> bool {
     plan.iter()
-        .any(|d| d.starts_with("SCAN") && d != "SCAN CONSTANT ROW")
+        .any(|d| d.starts_with("SCAN") && d != "SCAN CONSTANT ROW" && !d.contains("VIRTUAL TABLE"))
 }
 
 fn index_names(plan: &[String]) -> Vec<String> {

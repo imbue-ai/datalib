@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use datalib_pin::{head, is_missing_table, open_reader, Pin};
+use datalib_pin::{head, is_missing_table, open_reader_on_main, Pin};
 use datalib_sql::{sql, sql_id, Sql};
 use serde::Serialize;
 use sqlx::sqlite::SqlitePool;
@@ -93,7 +93,7 @@ pub fn holds_records(table: &str) -> bool {
 }
 
 pub async fn read(db_path: &Path, limit: usize) -> Result<StoreHistory> {
-    let pool = open_reader(db_path)
+    let pool = open_reader_on_main(db_path)
         .await
         .with_context(|| format!("open {} read-only", db_path.display()))?;
     let result = read_from(&pool, limit).await;

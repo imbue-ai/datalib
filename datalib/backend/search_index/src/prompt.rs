@@ -1,6 +1,5 @@
-//! What the model is shown: qmd's prompts for embeddinggemma
-//! (`formatQueryForEmbedding` and `formatDocForEmbedding` in its
-//! `src/llm.ts`). A query and a document are framed differently, and a
+//! What the model is shown: the retrieval prompts EmbeddingGemma's model
+//! card gives. A query and a document are framed differently, and a
 //! vector is comparable only with one framed the way it was. A chunk's
 //! vector is cached under the hash of exactly this string
 //! (`chunk::chunk_hash`), so a change here misses the cache rather than

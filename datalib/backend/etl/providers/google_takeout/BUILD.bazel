@@ -1,9 +1,13 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# TNG-themed fictional Takeout tree used by the integration tests.
+# TNG-themed fictional Takeout tree used by the integration tests, and a
+# later export of the same account.
 filegroup(
     name = "tng_fixture",
-    srcs = glob(["tests/fixtures/Takeout/**/*"]),
+    srcs = glob([
+        "tests/fixtures/Takeout/**/*",
+        "tests/fixtures/Takeout_v2/**/*",
+    ]),
     visibility = ["//visibility:public"],
 )
 
@@ -27,12 +31,13 @@ rust_library(
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",
-        "@datalib_crates//:chrono",
         "@datalib_crates//:csv",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:quick-xml",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
+        "@datalib_crates//:strum",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
@@ -52,6 +57,7 @@ rust_test(
     edition = "2021",
     env = {"TAKEOUT_FIXTURE_DIR": "datalib/backend/etl/providers/google_takeout/tests/fixtures/Takeout"},
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         ":datalib_etl_google_takeout",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/files:datalib_etl_files",

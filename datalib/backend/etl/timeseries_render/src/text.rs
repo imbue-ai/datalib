@@ -1,37 +1,27 @@
 //! Number and time formatting for the rendered page.
 
+use datalib_etl_render::blocks::{text, Inline};
+
 pub fn iso(ms: i64) -> Option<String> {
     datalib_time::IsoOffsetTimestamp::from_unix_millis(ms).map(|t| t.to_rfc3339())
 }
 
 pub fn short(ms: i64) -> Option<String> {
     datalib_time::IsoOffsetTimestamp::from_unix_millis(ms)
-        .map(|t| t.inner().format("%Y-%m-%d %H:%M").to_string())
+        .map(|t| t.wall().strftime("%Y-%m-%d %H:%M").to_string())
 }
 
 pub fn short_ts(ms: i64) -> String {
     short(ms).unwrap_or_else(|| ms.to_string())
 }
 
-/// A stamp on the page, as a `<time>` like every document's; `short_ts`
-/// is for a grid row's text, which is not markdown.
-pub fn stamp(ms: i64) -> String {
+/// A stamp on the page, as every document writes one; `short_ts` is for
+/// a node's text.
+pub fn stamp(ms: i64) -> Inline {
     match datalib_time::IsoOffsetTimestamp::from_unix_millis(ms) {
-        Some(t) => datalib_etl_render::message::stamp_html(&t),
-        None => ms.to_string(),
+        Some(t) => Inline::Time(t.to_rfc9557_secs()),
+        None => text(ms.to_string()),
     }
-}
-
-/// Median inter-sample gap, in ms. Median rather than mean because a
-/// single multi-day outage would otherwise swamp a sensor that reports
-/// every few minutes.
-pub fn median_gap(ts: &[i64]) -> Option<i64> {
-    if ts.len() < 2 {
-        return None;
-    }
-    let mut gaps: Vec<i64> = ts.windows(2).map(|w| w[1] - w[0]).collect();
-    gaps.sort_unstable();
-    Some(gaps[gaps.len() / 2])
 }
 
 pub fn human_gap(ms: i64) -> String {
@@ -75,18 +65,6 @@ mod tests {
         assert_eq!(thousands(1_000), "1,000");
         assert_eq!(thousands(149_564), "149,564");
         assert_eq!(thousands(-1_234_567), "-1,234,567");
-    }
-
-    #[test]
-    fn median_gap_ignores_a_single_long_outage() {
-        // Five 60s gaps and one 10-day gap: the median must stay 60s.
-        let mut ts = vec![0i64];
-        for _ in 0..5 {
-            ts.push(ts.last().unwrap() + 60_000);
-        }
-        ts.push(ts.last().unwrap() + 864_000_000);
-        assert_eq!(median_gap(&ts), Some(60_000));
-        assert_eq!(median_gap(&[1]), None);
     }
 
     #[test]

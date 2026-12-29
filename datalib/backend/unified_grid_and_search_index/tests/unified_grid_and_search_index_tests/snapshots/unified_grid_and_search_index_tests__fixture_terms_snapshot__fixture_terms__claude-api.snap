@@ -2,12 +2,20 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-83a7-9ef2-a152e28df84f  Source
+  title: claude-api
+00000000-0000-83ec-96fe-414972bb2185  Source Data
+  title: claude-api
 00000000-0000-8614-94ad-3237b89d71eb  Claude Organization
   title: USS Enterprise
   upstream_id: 0aa00000-1701-4d00-8000-0000000000aa
+00000000-0000-86b7-b08d-92a7f9d49b6e  Step
+  title: claude-api/render_markdown
 00000000-0000-8de9-8a9f-1ab861dfff03  Claude Organization
   title: Starfleet Academy
   upstream_id: 0bb00000-1701-4d00-8000-0000000000bb
+00000000-0000-8dff-9b70-8fb95f943a31  Step
+  title: claude-api/ingest
 00000000-0000-8184-b70f-0aace9f02d6c  Chat
   title: Klingon Diplomatic Greeting Drafting
   participant: ai_model:claude-opus-4-7
@@ -99,13 +107,13 @@ expression: source.render()
 0b75bf57-03b0-8f45-8a72-c3995a07d538  Tool Call
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
+0b75bf57-ee10-80b6-b3a5-35a42c423133  Tool Result
+  from: ai_model:claude-opus-4-7
+  author: claude-opus-4-7
 0b75bf57-ee10-829d-91c5-06f2e0045cbd  LLM Response
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
   upstream_id: 50000002-1701-4d00-8000-000000050002
-0b75bf57-ee10-80b6-b3a5-35a42c423133  Tool Result
-  from: ai_model:claude-opus-4-7
-  author: claude-opus-4-7
 0b75bf57-ee10-8410-b150-cd2fa6faefec  Tool Result
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
@@ -113,6 +121,7 @@ expression: source.render()
   title: Tricorder Image Diagnostic
   participant: ai_model:claude-opus-4-7
   upstream_id: c0000004-1701-4d00-8000-00000000c004
+00000000-0000-8e1a-984e-405882c58ebc  Problem
 0b75ba14-bb40-8501-9598-88138f280023  User Input
   from: me:self
   author: Me
@@ -125,9 +134,9 @@ expression: source.render()
   title: Stellar Cartography
   author: Data
   upstream_id: 70000002-1701-4d00-8000-000000000702
-00000000-0000-85bc-9aba-534fad04c8f7  Project Description
-  upstream_id: 70000002-1701-4d00-8000-000000000702
 00000000-0000-83b6-9f47-1ae3beeb6135  Project Instructions
+  upstream_id: 70000002-1701-4d00-8000-000000000702
+00000000-0000-85bc-9aba-534fad04c8f7  Project Description
   upstream_id: 70000002-1701-4d00-8000-000000000702
 00000000-0000-89e2-993c-540ec98e3d72  Project Knowledge
   upstream_id: 7d000003-1701-4d00-8000-0000000007d3
@@ -138,19 +147,19 @@ expression: source.render()
   from: me:self
   author: Me
   upstream_id: a1b2c3d4-0002-4d00-8000-000000000002
-0b75b509-f5c0-8c72-9d36-0da912ada9d9  LLM Response
-  from: ai_model:claude-opus-5-5
-  author: claude-opus-5-5
 0b75b509-f5c0-802b-ad27-019d4217da5c  Tool Call
-  from: ai_model:claude-opus-5-5
-  author: claude-opus-5-5
-0b75b509-f5c0-8212-9eea-2d2d96cb08e8  Tool Result
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
 0b75b509-f5c0-815c-bf79-bdf91c7aaa6a  Tool Call
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
+0b75b509-f5c0-8212-9eea-2d2d96cb08e8  Tool Result
+  from: ai_model:claude-opus-5-5
+  author: claude-opus-5-5
 0b75b509-f5c0-8b80-9b7a-41d24a772552  Tool Result
+  from: ai_model:claude-opus-5-5
+  author: claude-opus-5-5
+0b75b509-f5c0-8c72-9d36-0da912ada9d9  LLM Response
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
 0b75b509-f5c0-8cde-bd22-eecab3b39ec6  LLM Response
@@ -161,10 +170,10 @@ expression: source.render()
   from: me:self
   author: Me
   upstream_id: a1b2c3d4-0012-4d00-8000-000000000012
-0b75b50c-bcb0-860c-8a1c-1ac59b44471a  Tool Call
+0b75b50c-bcb0-813e-947e-7463155f5a2b  Tool Result
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
-0b75b50c-bcb0-813e-947e-7463155f5a2b  Tool Result
+0b75b50c-bcb0-860c-8a1c-1ac59b44471a  Tool Call
   from: ai_model:claude-opus-5-5
   author: claude-opus-5-5
 0b75b50c-bcb0-8a31-ba67-66bd98ccee9e  LLM Response
@@ -263,9 +272,9 @@ expression: source.render()
   title: Bridge Operations
   author: Jean-Luc Picard
   upstream_id: 70000001-1701-4d00-8000-000000000701
-0b5016d5-ce80-81dc-9685-d9bd0bb507f9  Project Description
-  upstream_id: 70000001-1701-4d00-8000-000000000701
 0b5016d5-ce80-8168-b935-ee36c832aec7  Project Instructions
+  upstream_id: 70000001-1701-4d00-8000-000000000701
+0b5016d5-ce80-81dc-9685-d9bd0bb507f9  Project Description
   upstream_id: 70000001-1701-4d00-8000-000000000701
 0b5016da-6260-80b0-8a11-3cac310cd7b1  Project Knowledge
   upstream_id: 7d000001-1701-4d00-8000-0000000007d1
@@ -275,11 +284,12 @@ expression: source.render()
   title: Poisoned: a message with an unreadable stamp
   participant: ai_model:claude-opus-4-7
   upstream_id: c0000006-1701-4d00-8000-00000000c006
-0b75c4b3-d900-8b7b-8e0c-d46db3ce97ce  User Input
-  from: me:self
-  author: Me
-  upstream_id: 60000001-1701-4d00-8000-000000060001
+00000000-0000-8ca5-8d66-23a72e8fac26  Problem
 0b75c4b3-d900-82bf-a477-9591b8f289e5  LLM Response
   from: ai_model:claude-opus-4-7
   author: claude-opus-4-7
   upstream_id: 60000002-1701-4d00-8000-000000060002
+0b75c4b3-d900-8b7b-8e0c-d46db3ce97ce  User Input
+  from: me:self
+  author: Me
+  upstream_id: 60000001-1701-4d00-8000-000000060001

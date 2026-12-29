@@ -16,7 +16,6 @@ pub use datalib_etl_agent_sessions::DATA_TABLES;
 
 /// The one file-cursor scope this provider owns.
 pub const CURSOR_SCOPE: &str = "claude_code/sessions";
-pub const CURSOR_SCOPE_PREFIX: &str = "claude_code/";
 
 /// `transcripts` — one row per `.jsonl` file: a session, or one of its
 /// subagents. The id is the session id Claude Code minted, or
@@ -47,8 +46,7 @@ pub struct TranscriptRow {
 /// bookkeeping and fold into the transcript row.
 ///
 /// `transcript_id` is the one promoted column: the writer composes it
-/// (`<session_id>#<agent_id>` for a subagent) and the render's diff
-/// groups its render units by it. It leads the key, so a transcript's
+/// (`<session_id>#<agent_id>` for a subagent). It leads the key, so a transcript's
 /// records are one range of the store, read together rather than by
 /// one random read each.
 /// Everything else a reader wants — `sessionId`, `type`, `timestamp`,
@@ -118,7 +116,7 @@ const RECORDS_BY_TRANSCRIPT: [dr::Statement; 6] = [
         what: "a records table keyed by transcript",
         sql: "CREATE TABLE records_by_transcript (
     id             TEXT NOT NULL,
-    payload        TEXT NULL,
+    payload        BLOB NULL,
     transcript_id  TEXT NOT NULL,
     PRIMARY KEY (transcript_id, id)
 )",

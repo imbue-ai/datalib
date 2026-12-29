@@ -1,0 +1,664 @@
+{
+ "tz": "Europe/Paris",
+ "ladders": [
+  {
+   "id": "T1",
+   "family": "times",
+   "note": "a month, narrowed to days inside it",
+   "steps": [
+    "after:2364-04-01 before:2364-05-01",
+    "after:2364-04-11 before:2364-04-13",
+    "-is:document"
+   ]
+  },
+  {
+   "id": "T2",
+   "family": "times",
+   "note": "a window given first small, then large: the small one still holds",
+   "steps": [
+    "after:2364-04-11 before:2364-04-12",
+    "after:2364-01-01 before:2365-01-01"
+   ]
+  },
+  {
+   "id": "T3",
+   "family": "times",
+   "note": "two starts and two ends, the closest of each holding",
+   "steps": [
+    "after:2369-01-01",
+    "after:2369-04-10",
+    "before:2369-06-01",
+    "before:2369-04-15"
+   ]
+  },
+  {
+   "id": "T4",
+   "family": "times",
+   "note": "two windows that do not meet",
+   "steps": [
+    "after:2364-01-01 before:2365-01-01",
+    "after:2369-01-01 before:2370-01-01"
+   ]
+  },
+  {
+   "id": "T5",
+   "family": "times",
+   "note": "times taken out: what is before a day, and what has no time",
+   "steps": [
+    "-after:2364-04-11",
+    "-before:2364-03-01"
+   ]
+  },
+  {
+   "id": "T6",
+   "family": "times",
+   "note": "a day that begins at the very instant of rows: they are in it, and not in the day before",
+   "steps": [
+    "source:garmin",
+    "after:2369-04-14T00:00:00Z",
+    "before:2369-04-15T00:00:00Z"
+   ]
+  },
+  {
+   "id": "T7",
+   "family": "times",
+   "note": "the day before that one",
+   "steps": [
+    "source:garmin",
+    "after:2369-04-13T00:00:00Z",
+    "before:2369-04-14T00:00:00Z"
+   ]
+  },
+  {
+   "id": "T8",
+   "family": "times",
+   "note": "a local midnight that is no row's",
+   "steps": [
+    "source:tng_calendar",
+    "after:2026-07-13 before:2026-07-14"
+   ]
+  },
+  {
+   "id": "U1",
+   "family": "subtrees",
+   "note": "a server, a channel of it, a person: each inside the last",
+   "steps": [
+    "under:00000000-0000-8f80-929b-d915f7f9a260",
+    "under:00000000-0000-8f36-b9e1-cbb51e2df421",
+    "under:00000000-0000-819c-b1ff-c803bc741e44",
+    "-is:document",
+    "from:me"
+   ]
+  },
+  {
+   "id": "U2",
+   "family": "subtrees",
+   "note": "two subtrees that share nothing",
+   "steps": [
+    "under:00000000-0000-8f80-929b-d915f7f9a260",
+    "under:00000000-0000-851f-b743-bfa4866ba425"
+   ]
+  },
+  {
+   "id": "U3",
+   "family": "subtrees",
+   "note": "holes: a server without two of its channels",
+   "steps": [
+    "under:00000000-0000-8f36-b9e1-cbb51e2df421",
+    "-under:00000000-0000-819c-b1ff-c803bc741e44",
+    "-under:00000000-0000-8500-9f37-600f9b8de27d",
+    "-is:document"
+   ]
+  },
+  {
+   "id": "U4",
+   "family": "subtrees",
+   "note": "a hole in a subtree that is not there changes nothing",
+   "steps": [
+    "under:00000000-0000-87c1-930b-35556fa77550",
+    "-under:00000000-0000-8500-9f37-600f9b8de27d",
+    "is:document"
+   ]
+  },
+  {
+   "id": "U5",
+   "family": "subtrees",
+   "note": "the same subtree twice",
+   "steps": [
+    "under:00000000-0000-8f36-b9e1-cbb51e2df421",
+    "under:00000000-0000-8f36-b9e1-cbb51e2df421"
+   ]
+  },
+  {
+   "id": "U6",
+   "family": "subtrees",
+   "note": "a subtree and itself taken out",
+   "steps": [
+    "under:00000000-0000-8f36-b9e1-cbb51e2df421",
+    "-under:00000000-0000-8f36-b9e1-cbb51e2df421"
+   ]
+  },
+  {
+   "id": "F1",
+   "family": "filed",
+   "note": "a label, a label in it, a label in that",
+   "steps": [
+    "under:00000000-0000-8395-83d6-5ff519acb829",
+    "under:00000000-0000-8b2d-8490-051a4a6c210e",
+    "under:00000000-0000-8b66-a8f3-6dd493fc1683",
+    "-is:document"
+   ]
+  },
+  {
+   "id": "F2",
+   "family": "filed",
+   "note": "the account of a label, without what one label holds",
+   "steps": [
+    "account:picard@enterprise.starfleet",
+    "-under:00000000-0000-8a60-b70f-b5e8e609eaab",
+    "-is:document"
+   ]
+  },
+  {
+   "id": "F3",
+   "family": "filed",
+   "note": "two labels at once, and neither",
+   "steps": [
+    "under:00000000-0000-8a60-b70f-b5e8e609eaab",
+    "-under:00000000-0000-8b66-a8f3-6dd493fc1683",
+    "-under:00000000-0000-890d-8589-3128ce7edcd0"
+   ]
+  },
+  {
+   "id": "F4",
+   "family": "filed",
+   "note": "an album and a keyword at once",
+   "steps": [
+    "under:00000000-0000-81ec-84c5-a0a7de499829",
+    "under:00000000-0000-8df9-b641-cd35690a6c21",
+    "-keyword:\"Red alert\""
+   ]
+  },
+  {
+   "id": "F5",
+   "family": "filed",
+   "note": "directly in a label, and anywhere under it",
+   "steps": [
+    "under:00000000-0000-8395-83d6-5ff519acb829",
+    "-at:00000000-0000-8395-83d6-5ff519acb829",
+    "is:document"
+   ]
+  },
+  {
+   "id": "G1",
+   "family": "geography",
+   "note": "half the world, then San Francisco in it: both boxes hold",
+   "steps": [
+    "bbox:-170,5,50,75",
+    "bbox:-130,30,-110,45",
+    "after:1970"
+   ]
+  },
+  {
+   "id": "G2",
+   "family": "geography",
+   "note": "the small box first",
+   "steps": [
+    "bbox:-130,30,-110,45",
+    "bbox:-170,5,50,75"
+   ]
+  },
+  {
+   "id": "G3",
+   "family": "geography",
+   "note": "a hole in a box: all of it but Europe",
+   "steps": [
+    "bbox:-170,5,50,75",
+    "-bbox:-12,35,40,72",
+    "is:document"
+   ]
+  },
+  {
+   "id": "G4",
+   "family": "geography",
+   "note": "two boxes that do not meet",
+   "steps": [
+    "bbox:-130,30,-110,45",
+    "bbox:-12,35,40,72"
+   ]
+  },
+  {
+   "id": "G5",
+   "family": "geography",
+   "note": "taken out of everything: what is elsewhere, and what is nowhere",
+   "steps": [
+    "-bbox:-12,35,40,72",
+    "source:tng_photos",
+    "-bbox:-130,30,-110,45"
+   ]
+  },
+  {
+   "id": "G6",
+   "family": "geography",
+   "note": "across the antimeridian, where nothing is",
+   "steps": [
+    "bbox:170,-50,-170,50",
+    "is:document"
+   ]
+  },
+  {
+   "id": "P1",
+   "family": "people",
+   "note": "me, then not to one person",
+   "steps": [
+    "from:me",
+    "-source:claude-code",
+    "after:2364-01-01 before:2365-01-01",
+    "-is:document"
+   ]
+  },
+  {
+   "id": "P2",
+   "family": "people",
+   "note": "a person by a handle, by a name, and by both",
+   "steps": [
+    "with:email:riker@enterprise.starfleet",
+    "with:\"William Riker\"",
+    "source:tng_email",
+    "-from:email:riker@enterprise.starfleet"
+   ]
+  },
+  {
+   "id": "P3",
+   "family": "people",
+   "note": "part of a name, everywhere, without one place",
+   "steps": [
+    "with:riker",
+    "-under:00000000-0000-8f80-929b-d915f7f9a260",
+    "-is:document"
+   ]
+  },
+  {
+   "id": "D1",
+   "family": "inside a document",
+   "note": "a chat of 26: a kind, a phrase, a word",
+   "steps": [
+    "under:00000000-0000-8c06-8231-9340b6e3de70",
+    "-is:document",
+    "-\"holodeck\""
+   ]
+  },
+  {
+   "id": "D2",
+   "family": "inside a document",
+   "note": "the longest chat: one person's messages, then a word of them",
+   "steps": [
+    "under:00000000-0000-88dc-9673-98f058735e2a",
+    "-is:document",
+    "-from:me",
+    "+the"
+   ]
+  },
+  {
+   "id": "O1",
+   "family": "any order",
+   "note": "a time, a subtree, a hole in it, a person",
+   "filters": [
+    "after:2024-01-01 before:2025-01-01",
+    "under:00000000-0000-8f80-929b-d915f7f9a260",
+    "-under:00000000-0000-819c-b1ff-c803bc741e44",
+    "-from:me"
+   ]
+  },
+  {
+   "id": "O2",
+   "family": "any order",
+   "note": "two windows and two subtrees",
+   "filters": [
+    "after:2024-04-01",
+    "after:2024-01-01 before:2024-05-10",
+    "under:00000000-0000-8f80-929b-d915f7f9a260",
+    "under:00000000-0000-8f36-b9e1-cbb51e2df421"
+   ]
+  },
+  {
+   "id": "O3",
+   "family": "any order",
+   "note": "a box, a hole in it, a time, a keyword",
+   "filters": [
+    "bbox:-170,5,50,75",
+    "-bbox:-12,35,40,72",
+    "after:1900",
+    "under:00000000-0000-8df9-b641-cd35690a6c21"
+   ]
+  },
+  {
+   "id": "O4",
+   "family": "any order",
+   "note": "mail: a label, its account, whole threads, a person",
+   "filters": [
+    "under:00000000-0000-8a60-b70f-b5e8e609eaab",
+    "account:picard@enterprise.starfleet",
+    "is:document",
+    "with:riker"
+   ]
+  },
+  {
+   "id": "V1",
+   "family": "sorted and grouped",
+   "note": "everything",
+   "query": ""
+  },
+  {
+   "id": "V2",
+   "family": "sorted and grouped",
+   "note": "documents alone",
+   "query": "is:document"
+  },
+  {
+   "id": "V3",
+   "family": "sorted and grouped",
+   "note": "a source and its problems",
+   "query": "source:discord"
+  },
+  {
+   "id": "V4",
+   "family": "sorted and grouped",
+   "note": "times, a hole in a subtree",
+   "query": "after:2024 before:2025 under:00000000-0000-8f80-929b-d915f7f9a260 -under:00000000-0000-819c-b1ff-c803bc741e44"
+  },
+  {
+   "id": "V5",
+   "family": "sorted and grouped",
+   "note": "a person",
+   "query": "with:riker"
+  },
+  {
+   "id": "V6",
+   "family": "sorted and grouped",
+   "note": "what has no time among the rest",
+   "query": "-after:2364"
+  },
+  {
+   "id": "V7",
+   "family": "sorted and grouped",
+   "note": "one chat",
+   "query": "under:00000000-0000-8c06-8231-9340b6e3de70"
+  },
+  {
+   "id": "V8",
+   "family": "sorted and grouped",
+   "note": "nothing",
+   "query": "kind:Photo kind:Email"
+  },
+  {
+   "id": "W1",
+   "family": "words",
+   "note": "a word, then where, when and who: the words first",
+   "steps": [
+    "captain",
+    "source:discord",
+    "-is:document",
+    "after:2024-04-20"
+   ]
+  },
+  {
+   "id": "W2",
+   "family": "words",
+   "note": "the same, the word last",
+   "steps": [
+    "source:discord",
+    "-is:document",
+    "after:2024-04-20",
+    "captain"
+   ]
+  },
+  {
+   "id": "W3",
+   "family": "words",
+   "note": "words of one message in either order",
+   "steps": [
+    "warp core",
+    "core warp"
+   ]
+  },
+  {
+   "id": "W4",
+   "family": "words",
+   "note": "words that no one message holds",
+   "steps": [
+    "source:facebook",
+    "jean wed apr picard"
+   ]
+  },
+  {
+   "id": "W5",
+   "family": "words",
+   "note": "a chat by its name, its messages dropped",
+   "steps": [
+    "under:00000000-0000-8411-8428-07abf21ffdd3",
+    "fly ship",
+    "-kind:\"Discord Message\""
+   ]
+  },
+  {
+   "id": "W6",
+   "family": "words",
+   "note": "the name of a book, which none of its notes say",
+   "steps": [
+    "under:00000000-0000-842f-b9a6-cc14dbeb0fbc",
+    "art diplomacy",
+    "-is:document"
+   ]
+  },
+  {
+   "id": "W7",
+   "family": "words",
+   "note": "apostrophes, capitals and marks",
+   "steps": [
+    "O'Brien",
+    "captain's"
+   ]
+  },
+  {
+   "id": "W8",
+   "family": "words",
+   "note": "a word wanted, a phrase, a word not wanted",
+   "steps": [
+    "+warp",
+    "\"warp core\"",
+    "-breach",
+    "captain"
+   ]
+  },
+  {
+   "id": "W8a",
+   "family": "words",
+   "note": "a phrase of a thread's subject, which none of its emails say, beside who sent one",
+   "steps": [
+    "from:command@starfleet.gov",
+    "\"Mission Briefing\""
+   ]
+  },
+  {
+   "id": "W8b",
+   "family": "words",
+   "note": "a thread's subject, which its emails do not say, taken out",
+   "steps": [
+    "source:tng_email",
+    "-\"Mission Briefing\""
+   ]
+  },
+  {
+   "id": "W8c",
+   "family": "words",
+   "note": "a page's text, which names no author and no time, beside its author and its day",
+   "steps": [
+    "source:google-drive",
+    "from:picard@enterprise.starfleet",
+    "after:2369-04-12 before:2369-04-13",
+    "away team protocols"
+   ]
+  },
+  {
+   "id": "W8d",
+   "family": "words",
+   "note": "what others say in a thread someone only reacted in",
+   "steps": [
+    "source:slack",
+    "with:slack:T_NCC1701D/U_DATA",
+    "appeal earth"
+   ]
+  },
+  {
+   "id": "W8e",
+   "family": "words",
+   "note": "a subject's words beside someone who only replied",
+   "steps": [
+    "from:laforge@enterprise.starfleet",
+    "mission briefing"
+   ]
+  },
+  {
+   "id": "W8f",
+   "family": "words",
+   "note": "a phrase with an emoji between its words, which a reader sees past",
+   "steps": [
+    "source:slack",
+    "\"sweep complete\""
+   ]
+  },
+  {
+   "id": "W9",
+   "family": "words",
+   "note": "an address typed bare names rows, and is no word",
+   "steps": [
+    "picard@enterprise.starfleet",
+    "-is:document",
+    "source:tng_email"
+   ]
+  },
+  {
+   "id": "W10",
+   "family": "words",
+   "note": "an address taken out",
+   "steps": [
+    "source:tng_email",
+    "-riker@enterprise.starfleet"
+   ]
+  },
+  {
+   "id": "W11",
+   "family": "words",
+   "note": "a word nothing says",
+   "steps": [
+    "zzyzx",
+    "source:discord"
+   ]
+  },
+  {
+   "id": "O5",
+   "family": "any order",
+   "note": "a word, a place, a time and a kind",
+   "filters": [
+    "captain",
+    "under:00000000-0000-8f80-929b-d915f7f9a260",
+    "after:2024-04-20",
+    "-is:document"
+   ]
+  },
+  {
+   "id": "H1",
+   "family": "handed down",
+   "note": "what one person said in a chat another is in, then not what both are in",
+   "steps": [
+    "source:discord",
+    "from:discord:170100000000000001",
+    "with:discord:170100000000000002",
+    "bridge"
+   ]
+  },
+  {
+   "id": "H2",
+   "family": "handed down",
+   "note": "a chat without all who are in it: none of its messages is left",
+   "steps": [
+    "source:discord",
+    "bridge",
+    "-with:discord:170100000000000002"
+   ]
+  },
+  {
+   "id": "H3",
+   "family": "handed down",
+   "note": "a page's text when its author is taken out: what others say in it stays",
+   "steps": [
+    "source:google-drive",
+    "away team",
+    "-from:picard@enterprise.starfleet"
+   ]
+  },
+  {
+   "id": "H4",
+   "family": "handed down",
+   "note": "a page's text when its time is taken out",
+   "steps": [
+    "source:google-drive",
+    "-after:2369-04-12",
+    "away team protocols"
+   ]
+  },
+  {
+   "id": "H5",
+   "family": "handed down",
+   "note": "a page's headings without a word they say",
+   "steps": [
+    "source:google-drive",
+    "from:picard@enterprise.starfleet",
+    "away team",
+    "-protocols"
+   ]
+  },
+  {
+   "id": "H6",
+   "family": "handed down",
+   "note": "a page of another source, its author and its month",
+   "steps": [
+    "from:jean-luc.picard@enterprise.starfleet.invalid",
+    "after:2369-04-15 before:2369-04-16",
+    "stardate"
+   ]
+  },
+  {
+   "id": "H7",
+   "family": "handed down",
+   "note": "a phrase of a subject beside who replied, then a word of the reply",
+   "steps": [
+    "from:laforge@enterprise.starfleet",
+    "\"Mission Briefing\"",
+    "starbase"
+   ]
+  },
+  {
+   "id": "H8",
+   "family": "handed down",
+   "note": "a thread by its subject, with someone in it, then without another",
+   "steps": [
+    "with:laforge@enterprise.starfleet",
+    "mission briefing",
+    "-from:command@starfleet.gov"
+   ]
+  },
+  {
+   "id": "H9",
+   "family": "handed down",
+   "note": "a page's author, its time and its words, in any order",
+   "filters": [
+    "from:picard@enterprise.starfleet",
+    "after:2369-04-01 before:2369-05-01",
+    "source:google-drive",
+    "away team"
+   ]
+  }
+ ]
+}

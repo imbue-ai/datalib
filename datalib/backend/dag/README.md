@@ -11,10 +11,11 @@ stale").
 
 **The runner knows no program by name.** Everything it does with a step
 follows from that step's config entry and from facts every step has,
-never from which program the step runs. `datalib-step`,
-the step program Datalib ships, is one program among others: a Datalib
-config spells out in its own entries what the runner should do with it
-(its `reads`, its `locks`, the verbs its `[[programs]]` entry lists).
+never from which program the step runs. `datalib-step`, the step program
+Datalib ships, is one program among others; what its entries say is in
+[`config_model.md`](../../../docs/dev/config_model.md), and what it does
+with its stores is in [`etl/README.md`](../etl/README.md) and
+[`store_meta/README.md`](../store_meta/README.md).
 
 ## A step is an id and a command
 
@@ -31,8 +32,7 @@ one thing — "Work Slack" — with an `id`, a `name`, and optionally a
 `[[groups]]` entry is a step outside any group. A group is used for
 these things only:
 
-- the Manage screen files the group's steps under it, and labels them
-  with its `name`;
+- whoever shows the pipeline files the group's steps under its `name`;
 - `POST /api/requests` opens one request per group its roots belong to,
   so each source's sync has a Stop of its own (§"The record");
 - a purge deletes the tree of a group the config no longer names
@@ -40,11 +40,10 @@ these things only:
 - a group whose entry is dropped drops every step under it
   (§"Diagnostics: severity is blast radius, not mood").
 
-None of a group's keys is handed to a step or fingerprinted. A rename
-re-runs nothing. The `type` is opaque to the runner: it is for whoever
-shows the pipeline, and a program that needs it takes it on its command
-line, as `datalib-step run ingest slack` does. Changing a `type` alone
-re-runs nothing; changing the command that carries it does.
+None of a group's keys is handed to a step or fingerprinted, so a rename
+re-runs nothing. The `type` is opaque to the runner: a program that
+needs it takes it on its command line, as `datalib-step run ingest
+slack` does, and changing the command re-runs the step.
 
 ## The graph is declared, not derived
 
@@ -53,18 +52,18 @@ one tree it writes, so an input is simultaneously a step reference and an
 artifact path, and nothing has to be matched against anything.
 
 One input may name many steps: `*/render_markdown` is every step whose id has
-two parts, the second `render_markdown`. The loader expands it to those ids before anything
+two parts, the second `render_markdown`. The loader expands it to those ids, in
+the file's order and never to the step itself, before anything
 else sees the step (`datalib/backend/config/src/input_pattern.rs`), so the graph, the fingerprint and
 the step's `DATALIB_DAG_INPUTS` hold ids only, and a source added to the file is read
 without its readers being edited. A pattern is still written in the config:
 the edges stay where a person can read them, and `check` prints what each
 pattern stood for.
 
-Validation is correspondingly small: group ids are one segment and
-unique, every part of a step id is a usable directory name, step ids
-are unique and un-nested, no step writes under `system/` or
-`datalib_curated/`, every lock a step holds is declared, every input
-names a declared step, no step consumes its own output, no cycles.
+Validation is correspondingly small: ids usable as directory names and
+unique, every lock declared, every input naming a declared step other
+than itself, no cycles. Every rule is in
+[`config_model.md`](../../../docs/dev/config_model.md#what-the-loader-checks).
 
 **A step that breaks one of those is left out of the graph, not carried in
 it with a failed status.** The scheduler's invariant is that every artifact
@@ -83,9 +82,8 @@ was rejected for a bad key.
 A pattern does not cascade. It stands for the steps that can run, so a step
 dropped for its own reasons, or for an input it names by id, falls out of
 every pattern that would have named it (`without_broken_matches` in
-`src/config_check.rs`). One broken source then costs its own steps and not the grid
-that reads every render by pattern; named by id, it still blocks the step
-that names it.
+`datalib/backend/step_graph/src/config_check.rs`). One broken source then
+costs its own steps and not every fan-in that reads by pattern.
 
 Cycle reporting separates the ring from what merely hangs below it. Kahn's
 algorithm cannot: it leaves behind everything it could not order, ring and
@@ -125,8 +123,7 @@ the graph, the open requests, the steps turned off and the facts (each sink's
 version, what each step last read, what is running), it gives every step
 a state, and the starts, stops and request closures to make.
 `supervisor/round.rs` is the loop that feeds it and acts on it. The
-states, as the `steps` table's `state` column stores them and a Manage
-row shows them:
+states, as the `steps` table's `state` column stores them:
 
 | state | meaning |
 |---|---|
@@ -156,14 +153,17 @@ starts** in a tick, visited in topological order, iff:
    again. One that says it failed has failed, whatever it was sent;
 5. **it is due**: it is **stale** (it has never succeeded, an input's
    version differs from the one it read at its last success, its
-   fingerprint — its id, argv, params, env, declared inputs and
-   `code_version` — differs from the one recorded then, or its
-   `--prepare` run at the loop's start reported `needs_rerun` and it
-   has not succeeded since), or it declares no inputs and has not run since the
-   request opened, since a source's real input is outside the graph. A
-   fan-in whose `inputs` are patterns that match no step yet (`*/embed`
-   where no source is searched by meaning) reads nothing too, but it
-   declared inputs, so it is no source: it runs only when stale;
+   fingerprint differs from the one recorded then
+   ([`step_protocol.md`](../../../docs/dev/step_protocol.md#the-config-entry)
+   lists what it covers), a file it said it read beside its inputs has
+   moved since then
+   ([`step_protocol.md`](../../../docs/dev/step_protocol.md#files-you-read-that-no-step-writes)),
+   or its `--prepare` reported `needs_rerun` and it has not succeeded since), or it
+   declares no inputs and has not run since the request opened, since
+   a source's real input is outside the graph. A fan-in whose `inputs`
+   are patterns that match no step yet (`*/embed` where no source is
+   searched by meaning) reads nothing too, but it declared inputs, so it
+   is no source: it runs only when stale;
 6. **no producer it reads keeps it waiting**: none is running without
    streaming (or with this step reading its files), and none is about to
    run, waiting only for a lock or a reader, since that one would
@@ -202,9 +202,7 @@ exited having read every seal so far, no process is running, but the
 step is not finished either, because what it reads is still being
 written. Its `steps` row says it is `waiting` on the first producer it
 reads that is still running or waiting, or is itself in this state below
-one that is (`waiting for garmin/ingest`), and the Manage row reads
-Waiting rather than Queued, since it has already started. So the index
-behind a render waits for as long as the download runs. Each invocation
+one that is (`waiting for garmin/ingest`). Each invocation
 ends with an `invocation_end` event as its process exits, and its
 `steps` row says how it ended (`last_status`) at once; there is no
 separate "the step finished" for a step that may run again on the next
@@ -218,9 +216,8 @@ whose second worked has succeeded. The failed one stays failed in the
 run store, with its error as the last `error` line of its log (the exit
 status and the end of its stderr). Each invocation, as it ends, reports
 how many invocations of the step failed before it for the requests it
-served as the step's `failed_passes` metric (a name older builds' rows
-hold), zero included, so each replaces the last one's: the Manage row
-adds it to the step's warnings. The request's row for the step says it
+served as the step's `failed_passes` metric, zero included, so each
+replaces the last one's. The request's row for the step says it
 too (`failed_before`, below). An invocation that fails and is not run
 again is the step's last, and its failure is the step's.
 
@@ -265,23 +262,26 @@ the same run, so a request's `failed_before` does not count it.
 
 **A request closes** when nothing in its scope is running or waiting:
 `failed`, naming the first step in topological order that failed for it
-or was blocked, or `done`. **A stop** closes it at once as `stopped`, and
-a running step no open request wants any more gets SIGINT; it
-checkpoints and exits, and until it has, its row's button reads
-Stopping. **Turning
-a step off** keeps it from starting and stops it if it is running; a
-step turned off that a request skipped takes no part and records no run.
-A run the loop stopped is not a failure (rule 4); one that reported
-`cancelled` on its own is. A step turned off or on while nothing is
-open reaches its `steps` row the same way: the loop does not exit when
-the last request closes, and every wake is a tick, with or without a
-request. A request naming a step the loop's config lacks is closed
-`failed` if the loop read it with nothing open, or at its first tick
-after taking work on; one that arrives while the loop is busy waits for
-a config that has the step.
+or was blocked, or `done`. **A stop** closes it at once as `stopped`,
+and a running step no open request wants any more gets SIGINT; it
+checkpoints and exits. **Turning a step off** keeps it from starting and
+stops it if it is running; a step turned off that a request skipped
+takes no part and records no run. A run the loop stopped is not a
+failure (rule 4); one that reported `cancelled` on its own is. A step
+turned off or on while nothing is open reaches its `steps` row the same
+way: the loop does not exit when the last request closes, and every wake
+is a tick, with or without a request. A request naming a step the config
+lacks is closed `failed` if the loop read it with nothing open, or at
+its first tick after taking work on; one that arrives while the loop is
+busy waits for a config that has the step, and is closed or run by the
+config file as it is once the loop has nothing else open.
 
-**The loop re-reads the config while it runs**, when told it changed
-(below, "What wakes the loop"). A source added mid-sync
+**The loop re-reads the config while it runs**: when told it changed
+(below, "What wakes the loop"), and whenever it finds a request or a job
+it has not seen. The second is what a sync relies on: the server hears of
+an edit made in an editor from the operating system's file events, which
+can come after the request the edit was made for, or never. A source added
+mid-sync
 starts beside the sync already going, and a step edited mid-sync runs
 under its new definition from its next start. A running step keeps the
 definition it started with and records that one, so the edit leaves it
@@ -330,87 +330,67 @@ A resume line under the pause line refuses the config, and
 The loop logs the crossing once each way (`WARN` going under the pause
 line, `INFO` reaching the resume line). Which side of the gap a disk is
 on is remembered while the loop has work open, so a sync started anew,
-once the loop has had nothing open, runs with the disk between the lines. "Free" is what an unprivileged process may
-still write (`statvfs`'s `f_bavail`); on APFS that leaves out purgeable
-space, so it can read lower than Finder. A disk that cannot be measured
-pauses nothing, and says so once at ERROR. An edit to the floor
-reaches a loop already running. The app's status bar draws the same
-number beside the root's size, raises a toast while the steps are paused,
-and keeps the samples in `system/disk_stats.sqlite`.
+once the loop has had nothing open, runs with the disk between the
+lines. "Free" is what an unprivileged process may still write
+(`statvfs`'s `f_bavail`); on APFS that leaves out purgeable space, so it
+can read lower than Finder. A disk that cannot be measured pauses
+nothing, and says so once at ERROR. An edit to the floor reaches a loop
+already running.
 
 ## Upgrading a root
 
-A new build of a program can change the shape of what its steps wrote:
-for `datalib-step`, a raw store's tables, a render store's, the grid
-index's. The runner knows none of those shapes, nor when a program
-changed; each step's program is responsible for its own. **Each time
-the loop starts**, it runs every step whose program's `[[programs]]`
-entry lists the `prepare` verb once, with `--prepare` appended to its
-command (`docs/dev/step_protocol.md` § Prepare). Those runs, and the
-`jobs` row that says how far they have got, are the **prepare pass**. In a
-host's loop (`Runner::run_forever`: the http server's `datalib-pipeline
-serve`) the pass runs as the loop starts. A step's `--prepare` starts once the
+A new build of a program can change the shape of what its steps wrote.
+The runner knows none of those shapes, nor when a program changed; each
+step's program is responsible for its own. **Each time the loop
+starts**, it runs every step whose program's `[[programs]]` entry lists
+the `prepare` verb once, with `--prepare` appended to its command
+(`docs/dev/step_protocol.md` § Prepare). Those runs, and the `jobs` row
+that says how far they have got, are the **prepare pass**. In a host's
+loop (`Runner::run_forever`: the http server's `datalib-pipeline serve`)
+the pass runs as the loop starts. A step's `--prepare` starts once the
 `--prepare` of every step upstream of it has exited, and up to four run
 at once (`round::PREPARES_AT_ONCE`). A step whose `--prepare` has not
 exited, and every step downstream of one, does not start a normal run
 (`waiting_for = "prepare"`), and any other request waits until the
-upgrade is over (below). A
-`datalib-pipeline sync` that finds no loop running runs the same loop
-until it is idle (`Runner::run_until_idle`), with the same pass. Since
-`--prepare` runs at every start, a step should exit quickly when there
-is nothing to do. What the process reports is one of four things:
+upgrade is over (below). A `datalib-pipeline sync` that finds no loop
+running runs the same loop until it is idle (`Runner::run_until_idle`),
+with the same pass. Since `--prepare` runs at every start, a step should
+exit quickly when there is nothing to do. What the process reports is
+one of four things:
 
 1. **Nothing to do.** `system/supervisor.sqlite` is left as it was.
 2. **Brought up to date in place.** The step reports its output's new
    version, which the loop records as its sink's version while keeping
-   the step's last success, so what reads the output is stale. A `datalib-step` raw
-   store is migrated this way, and so is a render store at a lower rung
-   of its ladder (`indexed_markdown::LADDER`, `etl/README.md`).
+   the step's last success, so what reads the output is stale.
 3. **`needs_rerun`.** What the step wrote can only be rebuilt by running
    it. The loop sets `steps.needs_rerun`, the tick treats the step as
-   due until it next succeeds (rule 5), and
-   `round::rerun_offer` lists it. The pass's job then stays open until
-   every step on that list has run again or been turned off (below).
-   A host's loop (`Runner::run_forever`) opens one request rooted at
-   that list, by `upgrade` (`serve::UPGRADE_REQUESTER`), unless one it
-   opened is still open, and names it on the job (`jobs.request`) in
-   the same commit (`Store::open_reruns`): nothing reads a store in
-   another shape, and none of these steps downloads, so it opens the
-   request without asking a person. A `datalib-pipeline` verb running
-   the loop on its own does what it was asked: if that did not run
-   every step on the list, it leaves the job open for the next loop and
-   prints the `datalib-pipeline sync` command that runs them
-   (`upgrade::unfinished`). A `datalib-step`
-   render store in a shape its ladder does not reach, or the grid index
-   in another shape, reports this, and so
-   does `unified_grid_and_search_index` when a source it reads was drawn
-   into the search index by another version of the index text or its
-   chunking (`INDEX_TEXT_VERSION`), which no render moved, or when a
-   render store it read, at the commit it read, is in a shape this build
-   does not read (the document viewer reads each document at that
-   commit, `grid_index::sources_read_in_another_shape`). Unlike any
-   other request, it reaches only those steps and the steps between them
-   (`tick::Request::ends_at_roots`), not what reads the last of them: the
-   library is in this build's shape once they have run, which is when the
-   app's warning that results may be incomplete goes and the syncs held
-   for the upgrade start, and an `embed` below the index adds nothing to
-   that. A step at or below one
-   still marked `needs_rerun` waits for its inputs to settle (rule 6), so
-   the index runs once, over every finished render, rather than over each
-   render's first seals. Once that request is done, the loop opens two
-   things (`round::after_upgrade`): a sync, by `the loop`, rooted at the
-   steps that read what the upgrade re-ran, which runs as any sync does
-   while the library is open; and a compaction (§"Resets and purges"),
-   by `upgrade`, of every re-run step that takes `--compact`. A full
-   rewrite leaves a render store's old version beside the new, which
-   slows every later read until it goes, and leaves a grid index filled
-   anew with its tables' pages interleaved through the file, which slows
-   every later scan of one until it is rewritten in order. The
-   compaction is opened first, so it runs before the sync starts the
-   steps it keeps from running (an `embed` reads the grid index), a
-   minute or two on a large library. It is a job of its own, not part of
-   the upgrade: the upgrade's job closes as it opens, and the library
-   reads as usual while it runs.
+   due until it next succeeds (rule 5), and `LoopState::rerun_offer`
+   lists it. The pass's job then stays open until every step on that
+   list has run again or been turned off (below). A host's loop
+   (`Runner::run_forever`) opens one request rooted at that list, by
+   `upgrade` (`serve::UPGRADE_REQUESTER`), unless one it opened is still
+   open, and names it on the job (`jobs.request`) in the same commit
+   (`Store::open_reruns`): nothing reads a store in another shape, and
+   none of these steps downloads, so it opens the request without asking
+   a person. A `datalib-pipeline` verb running the loop on its own does
+   what it was asked: if that did not run every step on the list, it
+   leaves the job open for the next loop and prints the
+   `datalib-pipeline sync` command that runs them
+   (`upgrade::unfinished`). Unlike any other request, it reaches only
+   those steps and the steps between them
+   (`tick::Request::ends_at_roots`), not what reads the last of them:
+   the library is in this build's shape once they have run. A step at or
+   below one still marked `needs_rerun` waits for its inputs to settle
+   (rule 6), so a fan-in runs once, over every finished input. Once that
+   request is done, the loop opens two things (`round::after_upgrade`):
+   a sync, by `the loop`, rooted at the steps that read what the upgrade
+   re-ran, which runs as any sync does while the library is open; and a
+   compaction (§"Resets and purges"), by `upgrade`, of every re-run step
+   that takes `--compact`, since a full rewrite leaves a store's old
+   version beside the new. The compaction is opened first, so it runs
+   before the sync starts the steps it keeps from running. It is a job
+   of its own, not part of the upgrade: the upgrade's job closes as it
+   opens.
 4. **Refused** (`failure: incompatible`). What the step wrote is in a
    shape its program cannot use, such as a newer build's. The runner
    turns the step off, as turned off by `the runner, because the step
@@ -418,27 +398,23 @@ is nothing to do. What the process reports is one of four things:
    start whose `--prepare` does not refuse turns it back on. A step a
    person turned off keeps its switch.
 
+**A step added or changed while the loop runs is not part of a pass.**
+Its `--prepare` runs just before its next run, inside that invocation
+(`scheduler::Before::Prepare`), so it holds up no other step and opens no
+upgrade. The same goes for a step whose `--prepare` in the pass failed.
+The loop remembers the fingerprint each `--prepare` succeeded for
+(`round::Prepared`) and asks again when the step no longer has it. A
+`--prepare` that fails or refuses there fails the run without starting
+it; it does not turn the step off.
+
+Beside its outcome, a step's `--prepare` may name files its runs read,
+which the loop puts in place before each run (`needed_files.rs`;
+[`step_protocol.md`](../../../docs/dev/step_protocol.md#files-your-runs-read)).
+
 A step whose `--prepare` fails costs that step only, and the other
-steps' `--prepare` still run. For `datalib-step`'s own steps, a store is read only in this
-build's shape (`datalib/backend/store_meta/README.md`). A store whose
-indexes alone moved is brought up to date in place: prepare opens it as
-its owner, which makes them. So is a grid index some of whose parts
-moved (`grid_index::Part`): prepare empties those parts' tables, copies
-what is left to a compacted file that takes the old one's place, and
-reports `needs_rerun`, so the run that fills them follows, writing in
-order at the file's end, and the parts that did not move stay readable
-meanwhile. So is an inference cache in smaller pages
-than this build's, or one whose vectors are still in its table from
-before the vectors file, which `unified_grid_and_search_index`'s prepare
-rewrites, keeping every vector: minutes on a large library, once. Until
-a store in another shape is rebuilt, nothing reads it, and the refusal
-names the step to run. The grid index leaves such a source's rows as it
-had them, with a warning; while the grid index itself is in another
-shape, the grid and documents answer with that refusal. A rebuild of the
-index has nothing to keep, so a source whose render step stays turned
-off then has no rows until it re-renders. Its documents stay in the
-search index with their vectors, and a search reads only the sources the
-grid holds, so it leaves search too and costs a search nothing.
+steps' `--prepare` still run. What `datalib-step`'s `--prepare` does to
+each store is in
+[`step_protocol.md`](../../../docs/dev/step_protocol.md#prepare).
 
 **The upgrade is one job.** The pass's `prepare` job is opened as the
 loop starts and closed when the upgrade is over: the pass is over, no
@@ -455,45 +431,22 @@ other request, a person's Sync and a schedule's
 alike, is held (`Request::held`): it stays open, each step only held
 requests want reads `waiting_for = "upgrade"`, and none of them starts
 until the upgrade is over. Such a step is not counted as moving, so
-nothing the upgrade runs waits on it. The app stays open meanwhile,
-and what it shows may be incomplete: a store still in another shape
-is refused, and the index answers from what it holds so far (AGENTS.md
-§"While an upgrade runs, the app may show less"). From the end of the
-pass until the job closes, a line under the toolbar says so, and
-turns red, listing them, for the errors the app would otherwise have
-toasted meanwhile; every
-launch runs a pass, mostly finding nothing to do, and the line would
-only flash. A pill where the
-sync indicator sits says how far it has got: amber with how
-far the pass has got, then each source of the re-run, from the Sources
-card's rows: how much its running step has queued, and when the source
-is done at its recent pace. Once nothing is left running for the
-upgrade and a step the pass marked `needs_rerun` still has not run,
-a re-run that failed or was stopped, it offers a button that runs them
-and Sources. After the job closes, it stays red for a step the pass
-could not prepare until it is dismissed. The job is in `system/supervisor.sqlite`, of kind `prepare`, with a row
+nothing the upgrade runs waits on it.
+
+The job is in `system/supervisor.sqlite`, of kind `prepare`, with a row
 per step the pass runs `--prepare` for (`job_steps`) and the request it
-opened (`jobs.request`); `/api/config`'s `upgrade` says from it whether
+opened (`jobs.request`). `/api/config`'s `upgrade` is read from it: whether
 the upgrade is on (`upgrading`), whether the pass still runs
-(`migrating`) and the request while it is open (`request`), and reads
-the steps the pass marked `needs_rerun` from the same store
-(`rerender`). Every commit to
-`system/supervisor.sqlite` is announced as `pass_changed` on
-`/api/sync/stream`, so the pill goes as soon as that request closes. A compaction is drawn by the same pill
-(§"Resets and purges").
+(`migrating`), the request while it is open (`request`), and the steps
+the pass marked `needs_rerun` (`rerender`).
 
 Before any of that, the http server moves each tree a config rewrite
 renamed to its new path, with its steps' rows in
-`system/supervisor.sqlite`
-(`http/src/config_upgrade.rs`): the index under an earlier group name,
-the index step's `grid_index/` tree, and a folder an older config
-spelled with capitals.
+`system/supervisor.sqlite` (`http/src/config_upgrade.rs`;
 [`config_model.md`](../../../docs/dev/config_model.md#the-retired-shapes)
-has each rewrite and its move. In the repo,
-`datalib/backend/datalib_step/raw_shapes/` holds the raw shape every
-release left, and a test migrates each one to this build. How long an
-upgrade takes on a real library, phase by phase, is measured on a clone
-of it by `scripts/upgrade_timing.py`
+has each rewrite and its move). How long an upgrade takes on a real
+library, phase by phase, is measured on a clone of it by
+`scripts/upgrade_timing.py`
 ([`upgrade_timing.md`](../../../docs/dev/upgrade_timing.md)).
 
 ## What keeps steps apart: locks
@@ -509,13 +462,18 @@ follows from it:
   Whether a consumer may *start* on a producer that is still running is
   not a lock but rule 6: only on a producer that declares
   `streams_output`, so a seal it reads is a whole one.
+- **`start` is not a lock either**, but rule 6. With
+  `start = "after_inputs_settle"` a step starts only once nothing
+  upstream is running or waiting; once it runs it keeps no writer from
+  starting, and if one moves what it read, it runs again when upstream
+  settles. The default, `"on_each_seal"`, starts on each seal.
 - **A named lock** is a `[[locks]]` entry: a `name` and `slots` (default
   1, a mutex). A step names what it holds: `locks = ["quota"]` takes one
   slot, `locks = { gpu = "exclusive" }` takes them all. For what the
   graph does not show: two sources on one account's rate limit, a GPU,
   several steps writing one file. A step that holds a lock no
   `[[locks]]` entry declares is dropped.
-- **Every config has two default locks** (`supervisor/locks.rs`):
+- **Every config has two default locks** (`datalib/backend/step_graph/src/locks.rs`):
   `network` (4 slots) and `cpu` (4). A step that names no locks holds
   one of them: `network` for a step that declares no inputs, `cpu` for
   any other, a fan-in whose patterns match nothing yet among them, so a
@@ -523,43 +481,29 @@ follows from it:
   A `[[locks]]` entry of the same name resizes one, and `--parallelism
   N` sets both to N, over the config.
 
-A Datalib config declares two more, and its `datalib-step` entries name
-them:
+What a Datalib config declares for `datalib-step`'s steps is in
+[`config_model.md`](../../../docs/dev/config_model.md#the-kinds-of-entry).
 
-| lock | slots | held by | why |
-|---|---|---|---|
-| `embedder` | 1 | every `embed` | each loads the embedding model and writes the search index's inference cache, which the runner cannot see as shared |
-| `index` | 2 | the index steps (`unified_grid_and_search_index`, `time_series_index`, `embedding_map`) | a budget of its own, apart from the renders' `cpu` |
-
-The index step, `unified_grid_and_search_index`, needs no lock of its
-own: it is the one writer of the grid index's file, and an `embed` reads
-that file off disk, so the two never run together.
-
-None of `locks`, `reads` and `start` is in the fingerprint: they change
-when a step may run, not what it makes. A config edit that changes only
-them still reaches the loop mid-sync, like any other. A Datalib config
-writes `reads = "files"` on the `datalib-step` steps that read their
-inputs off disk (`embed`, which reads the search index as it is;
-`embedding_map`, which reads the search index and its inference cache;
-and perseus's render, which reads its TEI files) and `reads = "pinned"`
-on the rest that have inputs.
+`locks`, `reads` and `start` change when a step may run, not what it
+makes, so they are not in its fingerprint. A config edit that changes
+only them still reaches the loop mid-sync, like any other.
 
 ## What a sink owes its consumers
 
 A step's sink is whatever it writes: a doltlite store, a plain SQLite
-file such as the grid index, a directory of files. A consumer relies on
+file, a directory of files. A consumer relies on
 two separate properties, and conflating them produces a contract that is
 false for half the sinks.
 
 **P1. "Absent" is not "empty."** A sink never reports "there is nothing
 here" when it means "I could not read this." Every sink owes this,
 streaming or not, because a consumer that reads an empty sink concludes
-the source holds nothing — and render then deletes every document it
-had. For a doltlite store the line is the *schema commit*: a store that
-has one is readable, possibly empty, and zero rows means zero rows; a
-store with no file, only doltlite's "Initialize data repository" commit,
-or tables and no committed schema is unreadable, `pin::head` refuses
-it, and the consumer skips without sweeping.
+the source holds nothing and drops what it made of it. For a doltlite
+store the line is the *schema commit*: a store that has one is readable,
+possibly empty, and zero rows means zero rows; a store with no file,
+only doltlite's "Initialize data repository" commit, or tables and no
+committed schema is unreadable, `pin::head` refuses it, and the consumer
+skips without sweeping.
 
 **P2. Readable while it is being written.** A consumer can take a
 stable view of a producer still writing only if the sink's engine gives
@@ -615,26 +559,15 @@ doltlite store, a directory of files, or anything else.
 runs over the same data report the same string and "unchanged" is
 something the loop *derives* rather than something a step asserts. A
 doltlite store has two: its head commit, which moves only when a commit
-changed something ([`doltlite.md`](../../../docs/dev/doltlite.md#diffs)),
-and the hash of that commit's tree, which also stays put when the
-store's history is folded into fewer commits
+changed something
+([`doltlite.md`](../../../docs/dev/doltlite.md#diffs)), and the hash of
+that commit's tree, which also stays put when the store's history is
+folded into fewer commits
 ([Trees](../../../docs/dev/doltlite.md#trees-and-keeping-one-through-a-fold)).
-`render_markdown` reports the tree, since nothing reads its history;
-`unified_grid_and_search_index`, whose index is plain SQLite, reports its generation, a
-count it raises only when a reader would see a change; the time-series
-steps report the head commit, since the time-series index reads each
-store at the commit it recorded. An ingest reports a commit too, so a
-consumer can pin a read to it, but not its head: every sync commits its
-own record and stamps, so the head moves even when nothing upstream
-changed. It reports the last commit at which a table its readers read
-moved, rows or shape (`doltlite_raw::moves_version`: every content table,
-`problems`, `ingested_files`; never a `*_bookkeeping` sidecar,
-`sync_runs`, the cursors, `coverage` or `coverage_checked`). The writer
-keeps that commit on
-a branch, `datalib_content`, moved at each seal
-(`doltlite_raw::CONTENT_BRANCH`). Each spells its version the same
-way on a seal and in the outcome, so finishing on the commit last
-sealed moves nothing downstream.
+A step that writes bookkeeping of its own on every run should report
+neither, but the last commit that moved what its readers read. Which
+each of `datalib-step`'s steps reports is in
+[`step_protocol.md`](../../../docs/dev/step_protocol.md#how-datalib-step-fits).
 
 **A step that reports no version gets a new one on every success**
 (`<fingerprint>:run-<invocation id>`), so everything that reads it runs
@@ -643,8 +576,7 @@ and sometimes wasteful; the loop says so on the event stream when it
 happens, and a step that wants its readers to skip reports a version.
 
 **A failed or stopped step's reported version stands**: what it
-committed before it ended, its consumers read. `datalib-step` reports
-its store's version however it ends. One that reports nothing moves
+committed before it ended, its consumers read. One that reports nothing moves
 nothing, since its tree may be half-written. A step killed outright
 after publishing and before saying so reaches its consumers at its next
 run, not at once.
@@ -662,12 +594,13 @@ colon (`<fingerprint>:<version>`) and never equals `UNKNOWN`.
 
 ## Diagnostics: severity is blast radius, not mood
 
-The loader returns a list of diagnostics rather than an `Err`, so that one
-stray key in one step cannot take down the grid, search, the document view
-and every applet — the applets are declared in the same file. The loader is
-two parts: `datalib_config` (`datalib/backend/config/`) reads the file and
-checks each entry, and `src/config_check.rs` builds the graph from what it
-kept and adds what the graph drops.
+The loader returns a list of diagnostics rather than an `Err`, so one
+stray key cannot take down every other entry. `datalib_config`
+(`datalib/backend/config/`) checks each entry, and `datalib_step_graph`
+(`datalib/backend/step_graph/`) builds the graph from what it kept;
+the runner, the server, `datalib-step` and `datalib-migrate-config` all
+read a config through them. What each rule drops is in
+[`config_model.md`](../../../docs/dev/config_model.md#what-the-loader-checks).
 
 The four severities say what a problem *costs*:
 
@@ -678,44 +611,20 @@ The four severities say what a problem *costs*:
 | `Blocked` | this entry is fine and cannot run anyway | dropped too, but the fix is elsewhere in the file |
 | `Warning` | valid, probably not what was meant | nothing is dropped |
 
-`Rejected` and `Blocked` have the same consequence for the scheduler and
-deliberately different consequences for what the reader is told. Merging
-them would be the cheaper code and the worse error message.
+A group whose id is bad costs the group and every step under it, which
+are `Blocked`. The warnings:
 
-A group whose id is bad costs the group *and* every step under it, and
-those steps are `Blocked`, not `Rejected`: nothing is wrong with them,
-and the fix is on the group's line. The warnings: a group nothing is
-filed under, an applet filed under a group that does not exist, a verb
-a `[[programs]]` entry lists that the runner does not know, and each
-warning a step's `--check` reports (`src/check.rs`).
-The Manage screen's System row counts the warnings and shows their
-words on hover. A config in the shape from before the runner stopped
-knowing `datalib-step` is refused entry by entry, each refusal naming
-the rewrite (`datalib_config::RETIRED_SHAPE_HELP`): a step that writes `group`
-or `function`, or has no `command`, is `Rejected`, and so is a
-`[[groups]]` entry with `source`; a top-level `checkpoint_cadence`,
-`render_pages`, `[modal]`, `embed_contexts` or `embed_search_index` is
-`Rejected` and the steps still load. The app rewrites such a config when it next reads it, and
-`datalib-migrate-config` does from a terminal
-([`config_model.md`](../../../docs/dev/config_model.md) §"The retired
-shapes").
-The full list of what the loader drops is in
-[`config_model.md`](../../../docs/dev/config_model.md) § "What the loader checks". A warning passes the strict door too
-(`datalib_config::parse`, and the `PUT /api/config` behind the editor): it
-changes nothing about what runs, and refusing it would make the editor
-unable to save a config the app is happily running on.
+- a group nothing is filed under;
+- an applet filed under a group that does not exist;
+- a verb a `[[programs]]` entry lists that the runner does not know,
+  which is ignored;
+- each warning a step's `--check` reports (`src/check.rs`).
 
-Every located diagnostic carries a **byte span** into the config text, not a
-line number: the terminal wants `file:line:col` plus an excerpt and the UI
-editor wants a selection range. Deriving a span from a line loses the column
-and the length; deriving line and column from a span is exact. Diagnostics
-raised during graph assembly know a step id but not where it sits in the
-file, so the loader — which holds both — lends them the location rather than
-threading the config text through graph assembly.
-
-The excerpt is drawn by us rather than taken from the TOML parser's own
-rendering, so a diagnostic the parser never saw (a duplicate id, an input
-naming no step) looks exactly like one it did.
+A warning passes the strict door too (`datalib_config::parse`, and
+`PUT /api/config`). Every located diagnostic carries a byte span into
+the config text, which the loader lends to those raised in graph
+assembly. The excerpt is drawn by us, not by the TOML parser, so every
+diagnostic looks alike.
 
 ## Two locks, two files
 
@@ -731,7 +640,10 @@ naming no step) looks exactly like one it did.
   row in `system/supervisor.sqlite`, so it writes its row and follows it
   while whoever holds the lock runs it, trying the lock again whenever
   anything is announced, its release included, in case that loop ends
-  first. `reset` and `compact` do the same with a job (§"Resets
+  first. With `--no-follow` it writes its row, prints the request's id
+  and exits, leaving the request to the lock's holder; it checks that
+  someone holds the lock first (`lock::runner_is_held`), and is refused
+  when nobody does. `reset` and `compact` do the same with a job (§"Resets
   and purges"), which whichever loop holds the lock carries out, the
   app's included. With no other loop, each runs one in its own process
   (`serve::run_until_idle`, the host `datalib-pipeline serve` runs) until
@@ -804,13 +716,12 @@ cheap.
 
 From those two events the sink derives the pair a reader actually wants:
 `done`, the increments so far, and `queued`, what the announced total
-leaves. `queued` is the Manage screen's Queue, and `done` (the series
-`done_total`) the pace its
-ETA reads. The scheduler keeps a pair of its own per producer for each
-consumer (`ConsumerQueues`): `queued{from=…}`, the rows sealed and not
-yet read, which rises seal by seal and falls to zero when the
-consumer's process ends, and `dequeued_total{from=…}`, the rows taken off so far, which only
-grows — the pace a sampled sawtooth can lose the bottoms of.
+leaves; `done` is the series `done_total`, the pace an ETA is read from.
+The scheduler keeps a pair of its own per producer for each consumer
+(`ConsumerQueues`): `queued{from=…}`, the rows sealed and not yet read,
+which rises seal by seal and falls to zero when the consumer's process
+ends, and `dequeued_total{from=…}`, the rows taken off so far, which
+only grows — the pace a sampled sawtooth can lose the bottoms of.
 
 A consumer whose one process reads a large seal for a long time says
 how far it has got with a `read{from=<producer>}` metric
@@ -823,10 +734,7 @@ and never taking any back when the figure is smaller than the last.
 When the process ends having read its inputs, it takes off only the
 rest of the seals it read; when it fails or is stopped, its seals go
 back on the queue for the next process, and what it read stays counted
-as come off. So the grid index, which reports each source's documents
-loaded page by page, shows its queue falling and an ETA during a pass
-over 86,418 Lightroom documents, rather than "measuring" until the
-pass ends.
+as come off.
 
 When a
 step ends, however it ended — succeeded, failed, stopped, turned off —
@@ -846,10 +754,10 @@ ending `incomplete`. So every invocation gets an `owed` as it ends, zero
 when it succeeded or never counted, and the step's next invocation to
 end replaces it (`runs_sink::owed_at_end`). A `queued{from=…}` is not
 owed: those are the producer's seals the step has not read, which its
-next invocation reads anyway. The Manage row of a step at rest draws it ("412
-owed"), and `datalib-pipeline status` lists it. A record the step reached and
-failed is usually counted done, so the count can fall short of what the
-store owes by the records that failed, which are errors on the row.
+next invocation reads anyway. `datalib-pipeline status` lists it. A
+record the step reached and failed is usually counted done, so the count
+can fall short of what the store owes by the records that failed, which
+are errors on the row.
 
 The trap is that `done` accumulates across **everything** the step
 reported, while `total` is simply whichever length it announced last —
@@ -885,9 +793,9 @@ to every FIFO in `system/supervisor-listeners/`, and to delete each FIFO
 no process holds open (below). `Store` does, after
 every commit it makes (`request opened <id>`, `turned off <step>`, `record
 saved`, …), and so do the two writers that are not the store: the
-server, when its watch sees `config.toml` move (`config changed`, which
-is what makes the loop re-read its config), and whoever lets go of
-`runner-lock`. [`announce.rs`](../supervisor_store/src/announce.rs) in
+server, when it writes `config.toml` itself or its watch sees someone
+else's write (`config changed`, which makes the loop re-read its config),
+and whoever lets go of `runner-lock`. [`announce.rs`](../supervisor_store/src/announce.rs) in
 `datalib_supervisor_store` is all of it.
 
 A listener is a FIFO in `system/supervisor-listeners/`, named
@@ -919,7 +827,7 @@ filling or being freed.
 
 A `datalib-pipeline` running the loop with no server up, a sync or a
 `serve`, has nobody watching the config, so it starts using an edit
-when it next takes work on with none open, not mid-sync.
+when the next request or job is opened.
 
 A host holding the lock runs one loop until it is told to stop,
 `Runner::run_forever` (`supervisor/round.rs`). Idle is a tick that starts
@@ -984,19 +892,18 @@ does not wait for the sync to end. What it decides is in
 - **It says how far it has got.** A compaction or a collection writes
   every step it runs into the `job_steps` table, waiting, then
   each as it runs and ends: done with the store's size before and after
-  (its outcome's `store_bytes`), or failed with why. Each write is
-  announced, which the server turns into `pass_changed`, and
-  `/api/config`'s `compaction` is the newest one since the server
-  started. The toolbar draws it with the prepare pass's pill: amber with
-  "Compacting · 7 of 20 · 5.2 GB freed" while it runs, then green
-  with what it freed (red with a source it could not shrink) until
-  dismissed. Its invocations are filed under the job's id in the run
+  (its outcome's `store_bytes`), or failed with why. `/api/config`'s
+  `compaction` is the newest one since the server started. Its
+  invocations are filed under the job's id in the run
   store (`invocation_requests`), each with its `verb`.
 - **Then it does it, in the loop.** A reset invokes each step whose
   program takes the verb with `--reset`, deletes the tree of any other,
-  and replaces each step's `steps` row with one that keeps only the
-  version the reset reported and who turned it off, then opens a request
-  for what reads it (`wipe::after_reset`). A purge waits until the loop
+  and replaces each step's `steps` row with one that has never
+  succeeded and keeps only who turned it off and the version the reset
+  reported, or a new one if it reported none. Then it opens a request
+  for what reads it (`wipe::after_reset`): a step with inputs runs again
+  at once and what reads it follows; a download is not refilled, so only
+  what reads it runs. A purge waits until the loop
   is running the config without the group, then deletes
   `<root>/<group>/` and the `steps` rows of the group's steps.
 - **Refused, with why**, against the config on disk: a reset of a step it
@@ -1046,7 +953,7 @@ header says rollback-journal:
 
 | table | one row per | what it holds |
 |---|---|---|
-| `steps` | step | its state now (`state`, `waiting_for`, `state_detail`, `turned_off_by`, and `requests`, the open requests it still has work in: a JSON array, NULL once it has none, which is when its Manage row offers Sync again), what it read at its last success (`reads`), under which definition (`fingerprint`), and what happened the last time a request reached it (`last_*`: its last invocation's id, the requests that invocation served in `last_requests`, how and when it ended) |
+| `steps` | step | its state now (`state`, `waiting_for`, `state_detail`, `turned_off_by`, and `requests`, the open requests it still has work in: a JSON array, NULL once it has none), what it read at its last success (`reads`, and `read_files` for the files no step writes), under which definition (`fingerprint`), and what happened the last time a request reached it (`last_*`: its last invocation's id, the requests that invocation served in `last_requests`, how and when it ended) |
 | `sinks` | tree a step writes | the version it last published |
 | `invocations` | process the loop started | its step, when, and how it ended (`outcome` is NULL while it runs); the run store's `invocations` has the same id and what it did |
 | `request_steps` | step a closed request reached | how the step ended for that request, written as the request closes (§"What the loop runs, and what makes a step stale") |
@@ -1062,8 +969,7 @@ skipped or blocked and never "ran" (its last invocation's id stays, so
 its log is still found). The loop keeps a copy of the second set of
 tables in memory (`record::LoopState`) and saves only what changed since
 its last save (`record::changes`), after every tick and every event, not
-only on terminal states; a Manage row's Status is `steps.state`, read
-straight from it.
+only on terminal states.
 
 ### History: invocations and requests
 
@@ -1084,30 +990,23 @@ the job that started it, and the run store keeps that as
 `--request-id` (`--run-id` is the old spelling) to give its request or
 job an id of its own, for a fixture that looks it up.
 
-`DATALIB_DAG_NOW` is the time the oldest open request an invocation
-serves was opened, to the second, or for one a job started (a
-`--prepare`, a reset's `--reset`, a compaction's `--compact`), the time
-the job was opened. So every output a sync stamps agrees on its time,
-and a sync opened while another runs gets its own. `--now` replaces it
-for every invocation. The runner's own stamps for an invocation and its
-log lines stay on the wall clock.
+`DATALIB_DAG_NOW` is when the oldest open request an invocation serves
+was opened, or the job that started it
+([`step_protocol.md`](../../../docs/dev/step_protocol.md#what-your-command-receives)),
+so a sync opened while another runs gets its own. The runner's own
+stamps for an invocation and its log lines stay on the wall clock.
 
-Before invocations the loop recorded a **busy period** — from taking a
-request on while idle to having none left — as a run: a row in the
-run store's `runs`, every step's row in it in `step_runs`, its metrics
-and log lines filed under the run's id, and every step handed that id as
-`DATALIB_DAG_RUN_ID` and the period's start as `DATALIB_DAG_NOW`. The
-run store keeps those rows as they were and reads them beside the
-invocations (`datalib/backend/runs/`), and a step's last outcome from
-then keeps its status and times but names no invocation.
+The run store also holds rows from builds that filed everything between
+being idle and being idle again under one id: `runs` and `step_runs`.
+They are kept as they were and read beside the invocations
+(`datalib/backend/runs/`), and a step's last outcome from then names no
+invocation.
 
 `system/supervisor.sqlite` is the only way a reader who did not start
 the sync learns what it did, and the loop saves its state there before
 it closes a request, whether its work is done or it was
 stopped, so a reader that sees a request closed never finds a step still
-serving it. A step stopped with its request reads Stopping until its
-process has exited. `POST /api/requests`
-opens one request per group its roots belong to, so each source's sync
-has a Stop of its own, and answers only once some step's `requests`
-column names each new request or it has closed (`Store::serving_started`), so the rows read
-after a Sync already show them.
+serving it. `POST /api/requests` answers only once some step's
+`requests` column names each new request or it has closed
+(`Store::serving_started`), so the rows read after a Sync already show
+them.

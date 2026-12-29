@@ -31,7 +31,7 @@ async function rows(request: import("@playwright/test").APIRequestContext) {
 function menuItem(page: import("@playwright/test").Page, name: RegExp) {
   // The item's text, beside its icon slot — which is a bullet character
   // when the item has no icon, and so part of the item's own text.
-  return page.locator(".slick-context-menu .slick-menu-content").filter({ hasText: name });
+  return searchMenuItem(page, name);
 }
 
 test("a row with an upstream id offers both copies, and they differ", async ({ page, request }) => {

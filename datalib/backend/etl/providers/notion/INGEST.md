@@ -1,7 +1,12 @@
 # Notion
 
 Mirrors a Notion workspace through the official REST API
-(`api.notion.com/v1`) at `Notion-Version: 2026-03-11`.
+(`api.notion.com/v1`) at `Notion-Version: 2026-03-11`. How to sign in,
+what is left out, and each table's columns are on the source's page,
+[`docs/user/sources/notion.md`](../../../../../docs/user/sources/notion.md)
+(`datalib-step help notion`); this file is how the download works. What
+becomes of a page is in
+[`../notion_render/TRANSLATE.md`](../notion_render/TRANSLATE.md).
 
 ## Auth: one credential, and the version rides with it
 
@@ -12,28 +17,14 @@ mirror default to the whole workspace with no configured starting point.
 `GET /v1/users/me` answers `type: "bot"` for a PAT and for an internal
 integration alike; `bot.owner.type` is what tells them apart — `user`
 for a PAT, `workspace` for an integration. Each run stores the answer
-in `self_identity`, and render makes the PAT's owner (`bot.owner.user`)
-the account's card under `People`, by the address Notion gives for them,
-else by their user id. An integration's token is the workspace's, so
-its source has no account card.
+in `account`.
 
-The stored credential must carry **both** headers:
-
-```sh
-latchkey auth set notion \
-  -H "Authorization: Bearer ntn_..." \
-  -H "Notion-Version: 2026-03-11"
-```
-
-The version cannot be set per request. A second `Notion-Version` on the
-wire does not override the stored one — it concatenates, and Notion
-rejects the pair with `instead was "2022-06-28, 2026-03-11"`. Bumping
-the version means re-running `auth set`.
-
-Two limits worth knowing: `GET /v1/users` (list all) is unavailable to
-PATs, and `latchkey auth list` reports this service's
-`credentialStatus` as `invalid` even when it works — only a real request
-tells you.
+The stored credential carries the `Notion-Version` header beside the
+token, because the version cannot be set per request. A second
+`Notion-Version` on the wire does not override the stored one — it
+concatenates, and Notion rejects the pair with `instead was
+"2022-06-28, 2026-03-11"`. Bumping the version means re-running `auth
+set`.
 
 ## What a run does
 
@@ -83,14 +74,11 @@ a page shared late, whose edit time is already covered, is listed once
 more.
 
 This works only because the ordering is trustworthy: `last_edited_time`
-descending was measured strictly monotonic across 12,300 objects and
-124 pages of results, with no duplicate ids. The 10,000-result cap in
-Notion's changelog applies to data-source queries, not to search: that
-walk was stopped by hand with `has_more` still true, so search is
-trusted to enumerate the whole workspace. Most of what it returns is
-database rows — 87% of the objects in a measured workspace had a
-`database_id` parent — and they come back as ordinary page objects, so
-the walk lists nothing but `object: "page"` and never queries a data
+descending was strictly monotonic across 12,300 measured objects, with no
+duplicate ids. The 10,000-result cap in
+Notion's changelog applies to data-source queries, not to search. Most of
+what search returns is database rows, which come back as ordinary page
+objects, so the walk lists nothing but `object: "page"` and never queries a data
 source for its rows. The data-source objects search also returns are
 not listed: each is read for its database's title and parent, which go
 into `tree` (below) at no cost in requests.
@@ -109,9 +97,8 @@ children are its cells, and are not listed. Everything the walk finds
 goes into `tree` ("Where a page sits"), a page the store does not
 mirror as an `unmirrored_page`, and each page's stamp into
 `listed_pages`, which is what a page under a root is owed against. A
-child page's block carries the page's own `last_edited_time` (measured
-equal on the five pages tried, a database row and a page at the top of
-the workspace among them); a database's rows are complete page objects. So
+child page's block carries the page's own `last_edited_time`; a
+database's rows are complete page objects. So
 the first sync costs about one request per page and per nesting block
 under the roots, however large the workspace.
 
@@ -154,25 +141,18 @@ walk down never sees when it points outside the roots, is asked for
 once with `GET /v1/blocks/{id}`, which places it. A link the tree
 places as a block or a database, or Notion will not show, is not
 followed: Notion refuses
-either as a page, and 8 of the links in 5 real hub pages were such. A mention is how a person points at a page
+either as a page. A mention is how a person points at a page
 that lives elsewhere, and following mentions further reaches most of a
 workspace in a few hops.
 
 Only those pages enter `pages`, each with `GET /v1/pages/{id}`, owed at
 the stamp `listed_pages` holds, so a page whose stamp has not moved
 costs nothing and a steady-state run reads one page of search results
-and the trash listing.
-A page that leaves the roots — moved elsewhere, or its root taken out of
-the config — stays as it was, as a deleted one does. A root nothing
+and the trash listing. A root nothing
 placed is asked for as a page, so one Notion has not got, or
 will not show, is a `config:` row. A root the tree places as a database
 is never asked for as a page, and a `pages:<root>` error an earlier
 build left from asking is cleared.
-
-A store an earlier build filled already covers the beginning, so it
-never walks down. The workspace-sized `tree` that build's first search
-left goes, all but what a roots run keeps, at the end of the next run;
-the raw shape does not change, so no rung of the ladder does it.
 
 **What a roots run keeps.** At the end of a roots run, once the tree
 loop has placed what it can, the `tree` rows that sit elsewhere in the
@@ -199,12 +179,8 @@ search lists only what was edited. Whether Notion moves a child's
 `last_edited_time` when its parent moves has not been measured, since
 that takes a write to a real workspace. If it does, the children are
 listed with the move and nothing is missed. If it does not, a child is
-mirrored only once it is edited after the move. Before the rows outside
-the roots were deleted, a child edited between the source's first sync
-and the move had kept its row, and was mirrored with the move too; that
-child is what deleting them loses. A child not edited since the first
-sync was missed either way. Walking down from a page as it comes under
-a root would find them all.
+mirrored only once it is edited after the move. Walking down from a page
+as it comes under a root would find them all.
 
 **Trash pass.** After the listing, in either mode, the run reads Notion's
 whole trash with the same `POST /v1/search`, `filter: {in_trash: true}`,
@@ -221,10 +197,8 @@ store:
 2. `GET /v1/pages/{id}/markdown` for every page whose body is not held
    at the page's `last_edited_time`: pages that are not database rows
    first, then rows, each newest first. A workspace's rows are mostly
-   records another tool wrote — event sign-ups, form responses, synced
-   contacts — and outnumber its pages many times over; fetched newest
-   first together, the rows came first and the pages people write
-   waited days.
+   records another tool wrote, and outnumber the pages people write many
+   times over.
 3. The bytes of every attachment edge without a `blake3`, when
    `api.attachments` is on.
 4. `GET /v1/comments?block_id={page_id}` for every page whose comments
@@ -252,15 +226,11 @@ not counted, since its size is unknown until it arrives, and neither is
 a page of the trash listing. Attachments, anchors and users join the
 queue when their loop starts.
 
-**The block tree is not mirrored.** There is no `blocks` table and no
-block renderer. Notion renders the page; we store what it returns.
-
-What it returns is Notion's *enhanced* markdown, not plain markdown.
-Besides `<unknown>`, `<page>` and `<database>`, which ingest reads, a
-body carries `<callout>`, `<columns>`/`<column>`, `<details>`/
-`<summary>`, `<table>` with `<colgroup>`/`<col>`, `<table_of_contents>`,
-`<span>` and `<br>`. Ingest stores them untouched and render passes
-them through; whatever displays the document has to cope with them.
+**The block tree is not mirrored.** Notion writes the page as
+markdown, and we store what it returns: Notion's *enhanced* markdown.
+Ingest reads `<unknown>`, `<page>` and `<database>`; the other tags
+(also `<colgroup>`/`<col>`, `<table_of_contents>`, `<span>`, `<br>`)
+are stored untouched.
 
 ## The one rule about stored markdown
 
@@ -270,21 +240,14 @@ fetches of an unchanged page differ only in `X-Amz-Signature` and
 friends — proven against a live page whose `last_edited_time` had not
 moved.
 
-Left alone, that makes an unchanged page differ from itself every run:
-`dolt_diff_page_markdown` reports a modification, the page re-renders,
-and the reset-then-resync stability check fails on content nobody
-touched.
-
 So every signed URL is reduced to its **slot** — scheme + host + path,
 query discarded — before the body is stored (`ingest::slots`). The
 slot is also the CAS edge's `ref_id`, because it is the one identifier
 upstream keeps stable across both re-signing and a byte replacement.
 
 The rewrite is deliberately narrow: it fires only on a Notion file host
-**and** a signature parameter. A measured page carried 1,472 ordinary
-links with meaningful query strings (DoorDash orders, Google Docs
-`gid=`) against 26 real attachments; stripping queries indiscriminately
-would have corrupted all 1,472.
+**and** a signature parameter, since an ordinary link's query string
+means something.
 
 The rewrite covers `page_markdown` only. `pages.payload` is the page
 object as returned, and a Notion-hosted cover or icon — about one page
@@ -294,10 +257,20 @@ the listing not writing a page held at the stamp it is listed at; a run
 that does write the row writes a different payload each time.
 
 The signed URL is the only way to fetch an attachment's bytes, and it
-lives only in the body's response. The attachment loop takes it from
-the body the body loop read this run, or reads the body again; a slot
-the body no longer links is gone, and so is a file Notion answers 404
-or 410 for.
+lives only in the body's response. The attachment loop takes it from a
+read of the body in the last 45 minutes of this run, or reads the body
+again: in a large workspace the bodies take hours, so most URLs the body
+loop saw have expired by the time a file is fetched. A 403 for a URL from
+an earlier read is taken as an expired one, so the body is read again and
+the file asked for once more. Reading again follows the body's holes as
+the body loop does, since a file can sit in a subtree the response left
+out. A slot the whole body no longer links is gone, and so is a file
+Notion answers 404 or 410 for.
+
+A file gets 300 seconds to arrive and three tries, then fails on its own
+and stays owed. The tries count toward the retry guard's limits, so after
+one the next file reads its page's body first: Notion answering resets
+them, and several slow files in a row do not end the run.
 
 ## Truncation: two cases, one attribute tells them apart
 
@@ -329,12 +302,8 @@ with a 400 ("is a database, not a page") when asked for as markdown.
 One the tree places as a database is not fetched: its marker becomes the
 `<database url="…">Title</database>` link an untruncated body carries.
 
-Always read `unresolved_block_ids` as well as the text: an id can be listed
-with no marker in the body. A fetched subtree with no marker to replace goes
-at the end of the page.
-
-Follow-ups are capped per page (`MAX_HOLE_FOLLOWUPS`, 64) — one measured
-page wanted ~1,385 of them, which would otherwise dominate a run.
+A fetched subtree with no marker to replace goes at the end of the
+page. Follow-ups are capped per page by `MAX_HOLE_FOLLOWUPS`.
 
 ## When part of a sync fails
 
@@ -355,13 +324,13 @@ anything: it was not held, so it is owed, and the next run fetches it.
 | what failed | its row | what clears it |
 |---|---|---|
 | a page object, in roots mode | `pages:<id>` | the page fetching; it is owed until held at the stamp `listed_pages` holds. For a root the tree places as a database, the next roots run |
-| a page's comments listing | `page_comments:<id>` | the listing fetching whole |
+| a page's comments listing | `page_comments_listings:<id>` | the listing fetching whole |
 | comments the credential may not read (403: an integration without the read-comments capability) | one `listing:comments`, a warning; comments are not asked for again that run, and no page is marked failed | a run that reads comments, or has none to read |
 | a page's body | `page_markdown:<id>` | the body fetching |
 | a follow-up for a hole | `page_markdown:<id>`; the body is owed, not stored short | the body fetching whole; a hole the tree places as a database is linked, not followed |
 | more holes than `MAX_HOLE_FOLLOWUPS` | `page_markdown:<id>`, a warning; the body is stored and held | the page changing so it needs fewer |
 | a hole that stays open: a block the API will not show, a link that is not http or https, or a subtree answering 404 (gone, or not visible to this credential) | `page_markdown:<id>`, a warning; the body is stored and held | the page changing so nothing is lost |
-| an attachment's bytes | `notion_attachments:<page>#<slot>` | the bytes landing, or the body no longer linking it |
+| an attachment's bytes: refused under a fresh link too, not arrived in three tries, or its link in a part of the body that did not come | `notion_attachments:<page>#<slot>`; the files after it are still fetched | the bytes landing, or the body no longer linking it |
 | an attachment larger than one plain request takes (1 GiB) | `notion_attachments:<page>#<slot>`, a warning (`over_size_limit`); it stays owed, and curl stops at once when the response gives its size | the file shrinking, or the body no longer linking it |
 | a commented block | `comment_anchors:<id>` | the block fetching |
 | a database or block a page sits under | `tree:<id>` | the parent fetching |
@@ -398,11 +367,9 @@ standing.
 
 ## Most pages have no body
 
-In a random 70-page sample of a real workspace, **50 (71%) returned
-empty markdown**, and 63 of the 70 were database rows. A database row's
-content usually *is* its properties. Render must not treat an empty body
-as nothing to render; for those pages the properties table is the
-document.
+About 70% of the pages sampled in a real workspace answered empty
+markdown. Most pages are database rows, whose content *is* their
+properties, so an empty body is a whole answer.
 
 ## Rate limits
 
@@ -416,59 +383,18 @@ one as the end of a listing would silently truncate.
 
 ## Schema
 
-`<data_root>/<group>/ingest/entities.doltlite_db`:
-
-| table | holds | held at |
-|---|---|---|
-| `pages` | the page object: properties, parent, `in_trash`, timestamps | its `last_edited_time` |
-| `page_markdown` | the body, slots not signatures | the page's `last_edited_time` it was read for |
-| `page_comments` | one id-only row per page whose comments were listed | the page's `last_edited_time` it was read for |
-| `comments` | one row per comment, with `page_id` and `discussion_id` | — (written with its page's listing) |
-| `comment_anchors` | the text a block-anchored comment hangs off | read once |
-| `users` | display names: from a people property, `GET /v1/users/{id}`, or a comment's name for its author | read once |
-| `self_identity` | one row, `me`: `GET /v1/users/me` as the last run heard it | every run |
-| `notion_attachments` | CAS edge, `ref_id` = the slot, written with the body | its bytes, once |
-| `tree` | each page, database and block a page sits under: kind, title, parent; in roots mode each page under a root and what sits above it (§"What a roots run keeps") | read once; a page's with the page, a database's again when search lists it |
-| `listed_pages` | roots mode only: each page under a root, or held, at the `last_edited_time` the walk down or the search listed it at | — |
-| `coverage` | the stretch of edit times the search has read, scope `search` (`roots` in roots mode) | — |
-
-The render links each upload by its key,
-`/data/<group>/<function>/ref/notion_attachments/<slot>`, whether or not
-its bytes are held, so an upload that lands later changes no document
-and renders nothing again; the key resolves once it lands.
-
 `page_markdown` is its own table so `dolt_diff_page_markdown` means
 exactly "the body changed", separate from "a property changed".
-`page_comments` is its own row so that a page being written again does
-not clear a listing that failed. The ladder (`schema_raw::LADDER`)
-carries a store from before any of this over: rung 1 moves the body
-stamp a column held into the sidecar, holds every page's comments
-unless its row said they failed, drops a page stub whose object never
-came, and drops the search mark, so the first run lists the workspace
-whole once — listing requests only; nothing held is fetched again.
-Rung 2 gives every page held its `tree` row, since a search walk past
-it would not list it again; its databases and blocks are fetched by the
-next run's first loop. Rung 3 makes a held body owed again when it has
-a hole that matters (§"Truncation: two cases, one attribute tells them
-apart"), so a body stored before holes were
-filled in place is read once more.
+`page_comments_listings` is its own row so that a page being written again does
+not clear a listing that failed.
 
 ## Where a page sits
 
-A page document opens with the path above it — `Bridge › Crew
-manifest` for a row of the crew database — so a row of a synced
-database says where it came from. Each page on the path links its
-document by its name, `datalib:node/<uuid>`, as a link in a page's text
-does; so does a database or a page this source does not render (an
-`unmirrored_page`), whose node the Library tree shows; a titled block is named and links nothing. `tree`
-holds what that path is walked through: one row per
-page, database and block, with its kind, title and parent. Its own
-table rather than read from `pages`, because a page's `pages` row
-changes on every edit and a render that read its parents' rows would
-render every page under a parent again each time the parent was
-edited. A `tree` row changes only when a title, a parent or a kind
-does, and doltlite diffs by content, so writing one again unchanged
-names nothing.
+`tree` holds one row per page, database and block, with its kind, title
+and parent. It is its own table because a page's `pages` row changes on
+every edit, so whatever read the parents from there would have every page
+under a parent to do again each time the parent was edited. A `tree` row
+changes only when a title, a parent or a kind does.
 
 Where each row comes from:
 
@@ -479,7 +405,7 @@ Where each row comes from:
   way, or from its block — in its parent's children, or asked for by
   id — with the title the block carries. Fetching the page makes it a `page`, and the search never makes a
   held page's row anything else. It is what lets a root's sub-pages be
-  found by parent, and a page above a root be named in the path.
+  found by parent.
 - **A database**: from the data-source object search returns for it,
   when the search walk reads one; otherwise `GET /v1/databases/{id}`,
   once. A database renamed is seen again only when search lists it.
@@ -487,26 +413,10 @@ Where each row comes from:
   credential cannot list: from the walk down's children listing, or
   `GET /v1/blocks/{id}`, once. A child page block is a page and a child
   database block a database, each with its title; any other block has
-  none, and the path walks through it without showing it.
+  none.
 
 A database row's `parent_id` is its database's id, though Notion names
-its data source too; the path names the database.
-
-## The tree of pages
-
-A page is a document, and a page, a database row or a comment thread
-names its parent. A page roots mode places and does not mirror is a
-document too, whose text says its content is not here
-(`render/render.rs`, `unmirrored_pages`); a database has no document and
-is a node of its own (`render/tree.rs`, `containers`). Each one a
-mirrored page is under, at any depth, is emitted once, under one render
-unit that reads `tree` whole, so a rename, a move or a new page emits
-them again. One
-with no mirrored page under it is left out: roots mode's `tree` also
-holds pages under a root not fetched yet, and pages whose parents are
-still being placed. `tree` keeps no position among
-siblings, so a level of the Library tree reads A to Z rather than in
-Notion's sidebar order.
+its data source too.
 
 ## People and anchors
 
@@ -519,99 +429,41 @@ Two things Notion does not hand over with the object that needs them.
 user a page, a people property or a comment names gets a `users` row,
 once ever. A people property already carries the whole user object,
 name and address included, so a user named in one costs no request.
-Anyone else is asked for with `GET /v1/users/{id}`. A personal access
-token may read only its own user — `GET /v1/users` (list all) is
-closed to it too — so for everyone else Notion answers 403. That
-answer, like a 404, keeps what the store knows: a comment's name for
-its author, or the id alone, which render shows as an id prefix. The
-row is held, so the user is not asked for again and is no problem. A
-user whose request failed some other way is a `users:<id>` row until a
-later run reads it.
+Anyone else is asked for with `GET /v1/users/{id}`, which answers 403
+to a personal access token for everyone but its own user. That
+answer, like a 404, keeps what the store knows, and the row is held, so
+the user is not asked for again and is no problem.
 
 **A comment names a `block_id` and carries no quote of what it is
 about.** So `GET /v1/blocks/{id}` runs for **commented blocks only** —
-one request per commented block, not per block (11 across 25 pages in a
-measured workspace) — and the text lands in `comment_anchors`. The
-thread file opens with it as a blockquote, and it leads the thread row's
-searchable text. When `original_content_deleted` is set, the thread says
-so instead of quoting something that no longer exists.
-
-## Incremental render, and what it costs
-
-A page is one render unit and a comment thread another, each keyed by its
-Notion id. When a render unit renders it declares every raw row it read
-(`render_inputs` in the render store): a page its `pages` row, its
-`page_markdown` row, its author's `users` row, found or not, and every
-`tree` row on its path, found or not; a thread its
-`comments`, its page (for the title) and its `comment_anchors` block;
-the databases and unmirrored pages all of `tree`.
-The render step diffs those tables from the commit it last completed
-against and hands render the render units whose rows moved; render's own
-scan adds what a new row names through the rows still there (a new
-comment its thread, a new attachment its page, an edited page its
-threads). A render unit whose rows are gone is declared with nothing, and
-its documents go. The resume cursor is the `render_cursor` row in the
-render store, written in the same transaction as the last document of
-the run.
-
-What this narrows is the **render** — writing files, building
-`datalib_nodes`, hashing — which is where the cost is. It does not narrow
-the read: the store's rows are still walked once and filtered in
-memory.
-
-## Deletions
-
-Render does not walk everything, so absence from a run means nothing
-and a deletion has to be **named**. Two passes, because a page and its
-threads are separate documents with separate `document_uuid`s:
-
-- a page the diff named whose `pages` row is gone — the page document,
-  and every discussion the store still remembers hanging off it, or its
-  threads become orphans nothing will ever name again;
-- a discussion the diff named with no `comments` rows left — a thread
-  resolved away while its page survived.
-
-Both ask the store rather than inferring from what the parse returned.
-`load_pages` filters on `payload IS NOT NULL`, so a page missing from a
-parse result may simply be one whose body has not arrived yet; deleting
-on that reading would destroy a live document.
-
-The ingest never deletes a page: search by edit time never reports a
-deletion, so a page deleted or trashed in Notion stays in the mirror.
-A page Notion deleted without the trash pass ever seeing it in the trash
-reads as an ordinary page: 9 of 52,726 in a measured store, each now
-answering 404. No data-source schema is built. A page's comments are listed whole, so a
-comment the listing no longer returns is deleted with that listing, and
-an attachment a complete body no longer links loses its edge.
+one request per commented block, not per block — and the text lands in
+`comment_anchors`, with `original_content_deleted` set when Notion no
+longer has it.
 
 ## The trash
 
 Search does not list a page in the trash, and does not report one going
-in: of 53,766 objects in a measured workspace's search, none was in its
-trash. The same `POST /v1/search` with `filter: {in_trash: true}` lists
+in. The same `POST /v1/search` with `filter: {in_trash: true}` lists
 the trash and nothing else, for a personal access token at
 `Notion-Version: 2026-03-11`. Asking any other way is a 400: `in_trash` at
-the top of the body, or as the filter's `property`. It came to 473 objects
-in 5 requests: 453 pages, each a complete object, and 20 data sources,
-which the pass does not read. 385 of the 473 had a parent also in the
-listing, so what sits under a trashed page is listed with it.
+the top of the body, or as the filter's `property`. Each page comes as a
+complete object, what sits under a trashed page is listed with it, and
+the data sources among them are not read.
 
-**Going in.** The pass reads the whole trash every run. It keeps no
-position, because its results' stamps reach back six years: a page edited
-long ago can go into the trash today, so no stretch of edit times is
-known to be read. A steady-state run pays for that in the requests above.
+**Going in.** The pass reads the whole trash every run (5 requests for
+473 objects in one workspace). It keeps no position, because a page
+edited long ago can go into the trash today, so no stretch of edit times
+is known to be read.
 A page the store holds, and does not have in the trash at that stamp, is
 written from the object the listing carries, which sets `pages.in_trash`
-and the payload's `in_trash`. Render reads the payload: the page's
-document renders again with a note under its title. A page the store never held is not mirrored for
-being in the trash; none of the 473 was in the 52,726 of a measured store.
+and the payload's `in_trash`. A page the store never held is not mirrored
+for being in the trash.
 
 Whether going in moves `last_edited_time` has not been measured, since
 that takes a write to a real workspace, so neither answer is assumed. If
 it stays, the page costs nothing more. If it moves, its body and comments
 are owed at the new stamp as for any edit, and Notion answers both for a
-page in the trash (15 of 15 sampled, with the object's stamp equal to the
-listing's).
+page in the trash.
 
 **Coming out.** A page the store has in the trash that a complete listing
 leaves out has either been restored or been deleted for good, and only
@@ -619,7 +471,7 @@ its own object can say which, so it is asked for with `GET /v1/pages/{id}`:
 
 | the answer | what it means | what happens |
 |---|---|---|
-| the object, not in the trash | restored | written, which clears both flags and removes the note |
+| the object, not in the trash | restored | written, which clears both flags |
 | the object, in the trash at the stamp held | the listing has not caught up | nothing written; asked again next run |
 | the object, in the trash at a new stamp | the same, and it moved | written |
 | 404 or 403 | deleted for good, or no longer shared | `pages.in_trash` clears, so it is not asked again |
@@ -629,16 +481,9 @@ is true, since search is not promised to be up to date. A page restored
 at a new stamp reaches the search first, which clears its flag the
 ordinary way, and costs no request here.
 
-So `pages.in_trash` says whether the trash holds the page now, and the
-payload's `in_trash` is the object as Notion last returned it. They differ
-for a page deleted for good, whose document keeps its note and its body:
-the last thing known of it is that it was in the trash, and it is not a
-live page. Only a complete listing clears anything: one cut short leaves
-every flag as it was, with a `listing:trash` row.
+Only a complete listing clears anything: one cut short leaves every
+flag as it was, with a `listing:trash` row.
 
 Roots mode also moves the page's stamp in `listed_pages`, or the page
 would be owed against the old one on the next run. A run of one page
 reads no listing, this one included.
-
-Every number above was measured against a live workspace, not read off
-Notion's documentation.

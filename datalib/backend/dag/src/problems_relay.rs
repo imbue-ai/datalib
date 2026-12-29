@@ -24,7 +24,6 @@ pub(crate) struct Relay {
     data_root: PathBuf,
     step_id: String,
     /// The step's group: the source its problems are about.
-    source_id: String,
     now: datalib_time::StoredStamp,
     file: Option<StepFile>,
     pending: Vec<Problem>,
@@ -60,10 +59,6 @@ impl Relay {
         Relay {
             data_root,
             step_id: step_id.to_string(),
-            source_id: step_id
-                .rsplit_once('/')
-                .map_or(step_id, |(group, _)| group)
-                .to_string(),
             now,
             file: None,
             pending: Vec::new(),
@@ -97,10 +92,9 @@ impl Relay {
         if self.pending.is_empty() {
             return;
         }
-        let source_id = self.source_id.clone();
         let batch: Vec<_> = std::mem::take(&mut self.pending)
             .into_iter()
-            .map(|p| datalib_step_problems::row_of(p, &source_id))
+            .map(|p| datalib_step_problems::row_of(p, &self.step_id))
             .collect();
         let n = batch.len();
         if let Err(e) = self.write(batch).await {

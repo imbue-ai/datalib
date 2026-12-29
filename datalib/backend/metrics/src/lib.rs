@@ -88,13 +88,13 @@ pub const DONE_BYTES: &str = "done_bytes_total";
 /// so it stays.
 pub const FAILED_PROCESSES: &str = "failed_passes";
 
-/// What an `embed` step's Modal Sandboxes have cost this run, in
+/// What a step's Modal Sandboxes have cost this run, in
 /// millionths of a dollar at Modal's list price, by `gpu`: a running total
 /// the step estimates as each Sandbox ends. The Manage screen's Modal
 /// spend column sums it over runs.
 pub const MODAL_COST: &str = "modal_cost_estimate_micro_usd_total";
 
-/// The Modal Sandboxes an `embed` step has started this run, by `gpu`:
+/// The Modal Sandboxes a step has started this run, by `gpu`:
 /// a running total, beside [`MODAL_COST`] in the spend column's hover.
 pub const MODAL_SANDBOXES: &str = "modal_sandboxes_total";
 

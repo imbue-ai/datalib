@@ -93,7 +93,7 @@ fn last_header(text: &str, at: usize) -> Option<(usize, &str)> {
 /// The end of the one-line `command = "…"` of the entry of `table` with
 /// `id`, before its newline. The entry runs from its `[[<table>]]` header
 /// to the next header of any kind.
-fn command_line_end(text: &str, table: &str, id: &str) -> Option<usize> {
+pub(crate) fn command_line_end(text: &str, table: &str, id: &str) -> Option<usize> {
     let id_line = format!("id = {}", quote(id));
     let wanted = format!("[[{table}]]");
     let header = text

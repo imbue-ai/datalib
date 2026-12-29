@@ -12,12 +12,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 
 use crate::redact::Redactor;
-use crate::{
-    is_terminal, runs_path, LiveState, Retention, INDEXES, INVOCATIONS_BY_START,
-    INVOCATIONS_BY_STEP, INVOCATION_METRICS_BY_NAME, INVOCATION_SAMPLES_BY_NAME,
-    INVOCATION_SAMPLES_BY_TIME, LOG_BY_INVOCATION, METRICS_BY_NAME, METRIC_SAMPLES_BY_NAME,
-    PROCESSES_BY_INVOCATION, PROCESSES_BY_RUN, REQUESTS_BY_REQUEST, RUNS_BY_START, SCHEMA_VERSION,
-};
+use crate::{is_terminal, runs_path, LiveState, Retention, INDEXES, SCHEMA_VERSION};
 use anyhow::Context as _;
 use app_schema::runs::{
     InvocationMetricRow, InvocationRequestRow, InvocationRow, LogRow, Process, ProcessRow, RunRow,
@@ -170,10 +165,13 @@ pub async fn prepare_store(data_root: &Path) -> Result<(), sqlx::Error> {
 }
 
 /// Open the store and make sure its schema is there, emptying a file
-/// that will not read or was written by another schema version, after
-/// keeping a copy of it. `synchronous=Off` means an OS crash can leave
-/// an unreadable file behind, and losing old logs is a better outcome
-/// than a run that refuses to start.
+/// that will not read or was written by another schema version. The
+/// store holds logs and metrics for debugging, so a new shape starts
+/// over rather than carrying them forward: copying a gigabyte of old
+/// lines, or keeping a copy of them, took over a minute and held up
+/// every process that opens the store. `synchronous=Off` means an OS
+/// crash can leave an unreadable file behind, which is emptied the
+/// same way.
 async fn open_or_recreate(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     let _deciding = hold_open_lock(path).await;
     let why = match open_or_create(path).await {
@@ -195,7 +193,6 @@ async fn open_or_recreate(path: &Path) -> Result<SqlitePool, sqlx::Error> {
     };
     tracing::warn!(path = %path.display(), why, "run store: emptying the file");
     let emptying = emptying_of(path)?;
-    keep_a_copy(path, &emptying).await;
     empty_in_place(path, &emptying).await?;
     let pool = open_or_create(path).await?;
     install_schema(&pool).await?;
@@ -243,58 +240,6 @@ fn emptying_of(path: &Path) -> Result<Emptying, sqlx::Error> {
         .and_then(|f| f.take(16).read_to_end(&mut head))
         .map_err(sqlx::Error::Io)?;
     Ok(emptying_for(&head))
-}
-
-/// Where a file about to be emptied is kept: beside it, named for the
-/// moment it was set aside, in UTC. Not `runs.sqlite…`, which the app's
-/// file watcher reads as a write to the store.
-fn backup_path(path: &Path, now: &datalib_time::IsoOffsetTimestamp) -> PathBuf {
-    path.with_file_name(format!(
-        "runs.bak_{}.sqlite",
-        now.inner().naive_utc().format("%Y%m%dT%H%M%SZ")
-    ))
-}
-
-/// Copied, never renamed: a reader that opened the file keeps it under
-/// its new name but looks for its journal by the old one, which is the
-/// trap [`Emptying`] describes. A copy that fails costs the old lines
-/// and nothing else.
-async fn keep_a_copy(path: &Path, emptying: &Emptying) {
-    let to = backup_path(path, &datalib_time::IsoOffsetTimestamp::now_local());
-    let kept = match emptying {
-        Emptying::Reset => vacuum_into(path, &to).await.map_err(|e| e.to_string()),
-        Emptying::Truncate => std::fs::copy(path, &to)
-            .map(|_| ())
-            .map_err(|e| e.to_string()),
-    };
-    match kept {
-        Ok(()) => tracing::warn!(copy = %to.display(), "run store: kept a copy of the old file"),
-        Err(why) => tracing::error!(
-            copy = %to.display(),
-            why,
-            "run store: could not keep a copy of the old file; its lines are gone"
-        ),
-    }
-}
-
-/// `VACUUM INTO` reads under the file's lock, so a writer of the old
-/// build still attached cannot tear the copy. The target names the
-/// plain-SQLite engine the way every open of this store does, so the
-/// copy is one a stock `sqlite3` reads.
-async fn vacuum_into(from: &Path, to: &Path) -> Result<(), sqlx::Error> {
-    use sqlx::Connection;
-
-    let bare = SqliteConnectOptions::new()
-        .filename(datalib_runtime::plain_sqlite::uri(from))
-        .busy_timeout(BUSY_TIMEOUT);
-    let mut conn = sqlx::sqlite::SqliteConnection::connect_with(&bare).await?;
-    let copied = sql!("runs.vacuum_into_copy", "VACUUM INTO ?")
-        .query()
-        .bind(datalib_runtime::plain_sqlite::uri(to))
-        .execute(&mut conn)
-        .await;
-    conn.close().await?;
-    copied.map(|_| ())
 }
 
 async fn empty_in_place(path: &Path, emptying: &Emptying) -> Result<(), sqlx::Error> {
@@ -392,64 +337,14 @@ async fn write_meta(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// The rungs from an older version: the statements that bring a store at
-/// the version named to the next one, in place. Every rung is one
-/// transaction, under the open lock [`open_or_recreate`] holds.
-const UPGRADES: &[(i32, &[&str])] = &[
-    (
-        10,
-        &[
-            "ALTER TABLE processes ADD COLUMN applet VARCHAR(255)",
-            "ALTER TABLE processes ADD COLUMN peak_rss_bytes BIGINT",
-        ],
-    ),
-    (
-        11,
-        &[
-            "ALTER TABLE runs ADD COLUMN kind VARCHAR(16)",
-            "ALTER TABLE runs ADD COLUMN reason TEXT",
-        ],
-    ),
-    (12, &[PROCESSES_BY_RUN]),
-    (13, &[RUNS_BY_START]),
-    (14, &[METRICS_BY_NAME, METRIC_SAMPLES_BY_NAME]),
-    // Invocations replace runs. The run tables keep what they hold and get
-    // no new rows; `log` and `processes` gain the column an invocation's
-    // rows are found by, last, where a new store's DDL puts it too.
-    (
-        15,
-        &[
-            "ALTER TABLE log ADD COLUMN invocation_id VARCHAR(64)",
-            "ALTER TABLE processes ADD COLUMN invocation_id VARCHAR(64)",
-            app_schema::runs::invocations::DDL[0].1,
-            app_schema::runs::invocation_requests::DDL[0].1,
-            app_schema::runs::invocation_metrics::DDL[0].1,
-            app_schema::runs::invocation_metric_samples::DDL[0].1,
-            LOG_BY_INVOCATION,
-            PROCESSES_BY_INVOCATION,
-            INVOCATIONS_BY_START,
-            INVOCATIONS_BY_STEP,
-            REQUESTS_BY_REQUEST,
-            INVOCATION_METRICS_BY_NAME,
-            INVOCATION_SAMPLES_BY_NAME,
-        ],
-    ),
-    (16, &[INVOCATION_SAMPLES_BY_TIME]),
-];
-
-/// `true` when the file carries this build's schema, running the
-/// [`UPGRADES`] up to it first where there are rungs; `false` for a version
-/// with none. A brand-new file (version 0, no tables) gets the schema
+/// `true` when the file carries this build's schema; `false` for any
+/// other version. A brand-new file (version 0, no tables) gets the schema
 /// installed and reads as a match.
 async fn schema_matches(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
-    let mut version: i32 = sql!("runs.read_user_version", "PRAGMA user_version")
+    let version: i32 = sql!("runs.read_user_version", "PRAGMA user_version")
         .query_scalar()
         .fetch_one(pool)
         .await?;
-    while let Some((_, statements)) = UPGRADES.iter().find(|(from, _)| *from == version) {
-        climb(pool, statements, version + 1).await?;
-        version += 1;
-    }
     if version == SCHEMA_VERSION {
         return Ok(true);
     }
@@ -465,26 +360,6 @@ async fn schema_matches(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
         return Ok(true);
     }
     Ok(false)
-}
-
-async fn climb(pool: &SqlitePool, statements: &[&str], to: i32) -> Result<(), sqlx::Error> {
-    let mut tx = pool.begin().await?;
-    for statement in statements {
-        // Safe: every statement is a compile-time literal in `UPGRADES`.
-        Sql::dynamic(sql_id!("runs.migrate_run_upgrade"), *statement)
-            .query()
-            .execute(&mut *tx)
-            .await?;
-    }
-    // Safe: a compile-time integer, not input.
-    Sql::dynamic(
-        sql_id!("runs.migrate_set_user_version"),
-        format!("PRAGMA user_version = {to}"),
-    )
-    .query()
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await
 }
 
 /// One transaction, because another process deciding what to do with
@@ -659,6 +534,7 @@ pub struct Snapshot {
     pub kind: Option<String>,
     pub reason: Option<String>,
     pub steps: Vec<SnapshotStep>,
+    /// Without an invocation's [`datalib_metrics::REPORTED_AT_END`].
     pub metrics: Vec<MetricValue>,
     /// `warn` and `error` log rows per step — the E of USE.
     pub errors: BTreeMap<String, i64>,
@@ -1075,6 +951,21 @@ async fn newest_per_step(
     }
 }
 
+/// The stretches of names that hold every name but `names`, each as the two
+/// it lies between.
+fn gaps_between<'a>(names: &[&'a str]) -> Vec<(&'a str, &'a str)> {
+    // SQLite compares text by its bytes, and no character's sort higher.
+    const PAST_EVERY_NAME: &str = "\u{10FFFF}";
+    let mut names = names.to_vec();
+    names.sort_unstable();
+    let starts = std::iter::once("").chain(names.iter().copied());
+    let ends = names
+        .iter()
+        .copied()
+        .chain(std::iter::once(PAST_EVERY_NAME));
+    starts.zip(ends).collect()
+}
+
 async fn read_snapshot(pool: &SqlitePool, id: Option<&str>) -> Result<Snapshot, sqlx::Error> {
     if let Some(id) = id {
         if let Some(old) = read_old_run(pool, id).await? {
@@ -1117,18 +1008,34 @@ async fn read_snapshot(pool: &SqlitePool, id: Option<&str>) -> Result<Snapshot, 
         })
         .collect();
     // A value the runner keeps for a step it is not running is the live
-    // one only when nothing newer stands for it.
+    // one only when nothing newer stands for it. What the steps' SQL cost
+    // is left out: it is nearly every row there is, and Manage asks for a
+    // snapshot on each refresh to draw none of it. The key is (invocation,
+    // step, name, labels), so with the step given, each gap between those
+    // names is one seek, and none of their rows is walked.
     let metrics = sql!(
         "runs.list_metrics_of_invocations",
-        "SELECT invocation_id, NULL AS run_id, step, name, labels, value, updated_at_utc, \
-           tz_offset FROM invocation_metrics \
-         WHERE invocation_id IN (SELECT value FROM json_each(?1)) \
-            OR (?2 AND invocation_id = '') \
+        "SELECT m.invocation_id, NULL AS run_id, m.step, m.name, m.labels, m.value, \
+           m.updated_at_utc, m.tz_offset \
+         FROM json_each(?1) newest \
+           CROSS JOIN invocations i ON i.invocation_id = newest.value \
+           CROSS JOIN json_each(?3) gap \
+           CROSS JOIN invocation_metrics m INDEXED BY sqlite_autoindex_invocation_metrics_1 \
+             ON m.invocation_id = i.invocation_id AND m.step = i.step \
+               AND m.name > gap.value ->> 0 AND m.name < gap.value ->> 1 \
+         UNION ALL \
+         SELECT m.invocation_id, NULL, m.step, m.name, m.labels, m.value, \
+           m.updated_at_utc, m.tz_offset \
+         FROM invocation_metrics m INDEXED BY sqlite_autoindex_invocation_metrics_1 \
+           CROSS JOIN json_each(?3) gap \
+         WHERE ?2 AND m.invocation_id = '' \
+           AND m.name > gap.value ->> 0 AND m.name < gap.value ->> 1 \
          ORDER BY step, name, labels, updated_at_utc"
     )
     .query()
     .bind(&ids_json)
     .bind(id.is_none())
+    .bind(serde_json::json!(gaps_between(&datalib_metrics::REPORTED_AT_END)).to_string())
     .fetch_all(pool)
     .await?
     .iter()
@@ -1500,6 +1407,11 @@ pub struct LogLine {
     /// A [`Process`] word.
     pub process: Option<String>,
     pub git_hash: Option<String>,
+    /// The node of the line's step, as a chip names it
+    /// (`datalib_uri::library::step_name`).
+    pub step_node: Option<String>,
+    /// The node of the line's group.
+    pub group_node: Option<String>,
 }
 
 impl std::ops::Deref for LogLine {
@@ -1516,14 +1428,18 @@ pub(crate) const LOG_LINE_COLUMNS: &str = "l.seq, l.run_id, l.invocation_id, l.p
      l.thread, l.msg, l.fields, p.process, p.git_hash";
 
 pub(crate) fn log_line_from(r: &sqlx::sqlite::SqliteRow) -> LogLine {
+    let step: Option<String> = r.get("step");
+    let group_id: Option<String> = r.get("group_id");
     LogLine {
+        step_node: step.as_deref().map(datalib_uri::library::step_name),
+        group_node: group_id.as_deref().map(datalib_uri::library::group_name),
         row: LogRow {
             seq: r.get("seq"),
             run_id: r.get("run_id"),
             invocation_id: r.get("invocation_id"),
             process_id: r.get("process_id"),
-            step: r.get("step"),
-            group_id: r.get("group_id"),
+            step,
+            group_id,
             attempt: r.get("attempt"),
             ts_utc: r.get("ts_utc"),
             tz_offset: r.get("tz_offset"),
@@ -2196,7 +2112,8 @@ async fn prune_invocations(pool: &SqlitePool, retention: Retention) -> Result<()
         // (`datalib_sql_work::judge::BY_DESIGN`).
         "DELETE FROM invocations /* walks by design */ \
          WHERE finished_at_utc IS NOT NULL AND invocation_id NOT IN ( \
-           SELECT q.invocation_id FROM invocation_requests q WHERE q.request_id IN ( \
+           SELECT q.invocation_id FROM invocation_requests q \
+             INDEXED BY invocation_requests_by_request WHERE q.request_id IN ( \
              SELECT k.request_id FROM invocation_requests k \
                JOIN invocations i ON i.invocation_id = k.invocation_id \
              GROUP BY k.request_id ORDER BY MAX(i.started_at_utc) DESC LIMIT ?)) \
@@ -2310,7 +2227,7 @@ async fn prune_unowned(pool: &SqlitePool, retention: Retention) -> Result<(), sq
     // (`datalib_sql_work::judge::BY_DESIGN`).
     sql!(
         "runs.delete_old_unowned_log",
-        "DELETE FROM log /* walks by design */ \
+        "DELETE FROM log INDEXED BY log_by_invocation /* walks by design */ \
          WHERE run_id IS NULL AND invocation_id IS NULL AND ts_utc < ?"
     )
     .query()
@@ -2319,9 +2236,10 @@ async fn prune_unowned(pool: &SqlitePool, retention: Retention) -> Result<(), sq
     .await?;
     sql!(
         "runs.delete_excess_unowned_log",
-        "DELETE FROM log /* walks by design */ \
+        "DELETE FROM log INDEXED BY log_by_invocation /* walks by design */ \
          WHERE run_id IS NULL AND invocation_id IS NULL AND seq < \
-         (SELECT seq FROM log WHERE run_id IS NULL AND invocation_id IS NULL \
+         (SELECT seq FROM log INDEXED BY log_by_invocation \
+          WHERE run_id IS NULL AND invocation_id IS NULL \
           ORDER BY seq DESC LIMIT 1 OFFSET ?)"
     )
     .query()
@@ -2330,7 +2248,8 @@ async fn prune_unowned(pool: &SqlitePool, retention: Retention) -> Result<(), sq
     .await?;
     sql!(
         "runs.delete_old_unowned_processes",
-        "DELETE FROM processes WHERE run_id IS NULL AND invocation_id IS NULL \
+        "DELETE FROM processes INDEXED BY processes_by_invocation \
+         WHERE run_id IS NULL AND invocation_id IS NULL \
          AND started_at_utc < ? AND process_id NOT IN (SELECT process_id FROM log)"
     )
     .query()
@@ -2802,16 +2721,14 @@ mod tests {
             let path = path.clone();
             async move { open_or_recreate(&path).await }
         });
-        // The copy is the step before the reset, so the remake is at
-        // the reset when the reader goes.
+        // The remake holds the open lock from its start to its end, so
+        // the reader goes while the remake is under way.
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !std::fs::read_dir(td.path()).unwrap().any(|e| {
-            e.unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("runs.bak_")
-        }) {
-            assert!(Instant::now() < deadline, "the remake never kept a copy");
+        while !FileLock::acquire(&open_lock_path(&path)).is_err_and(|e| e.is_held()) {
+            assert!(
+                Instant::now() < deadline,
+                "the remake never took the open lock"
+            );
             tokio::task::yield_now().await;
         }
         reader.close().await;
@@ -2849,32 +2766,15 @@ mod tests {
         writer.close().await;
     }
 
-    /// The bytes of a file that is not a database are kept as they
-    /// were, beside the file emptied for the new store.
+    /// A file that is not a database is emptied, and the store opens in
+    /// its place.
     #[tokio::test]
     async fn a_file_that_is_not_a_database_is_emptied_and_opens() {
         let td = tempfile::tempdir().unwrap();
         let path = td.path().join("runs.sqlite");
-        let junk = b"this is not a database, sqlite or otherwise";
-        std::fs::write(&path, junk).unwrap();
+        std::fs::write(&path, b"this is not a database, sqlite or otherwise").unwrap();
         let pool = open_or_recreate(&path).await.expect("open the store");
         assert!(schema_matches(&pool).await.unwrap());
         pool.close().await;
-        let kept: Vec<_> = std::fs::read_dir(td.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n.starts_with("runs.bak_"))
-            .collect();
-        assert_eq!(kept.len(), 1, "{kept:?}");
-        assert_eq!(std::fs::read(td.path().join(&kept[0])).unwrap(), junk);
-    }
-
-    #[test]
-    fn the_copy_is_named_for_the_moment_in_utc() {
-        let at = datalib_time::parse_strict("2026-09-30T10:15:02-04:00").unwrap();
-        assert_eq!(
-            backup_path(Path::new("/r/system/runs/runs.sqlite"), &at),
-            Path::new("/r/system/runs/runs.bak_20260930T141502Z.sqlite")
-        );
     }
 }

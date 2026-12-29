@@ -13,13 +13,7 @@ pub fn parse(id: &str) -> Option<u64> {
 
 /// `id` at the one width every snowflake fits, so that keys sort as the
 /// numbers do: ids have been 17, 18 and 19 digits long.
-pub fn key(id: u64) -> String {
-    format!("{id:020}")
-}
-
-pub fn from_key(key: &str) -> Option<u64> {
-    parse(key)
-}
+pub use datalib_etl_web::history_walk::{from_key, key};
 
 /// When the record with this id was made, as Unix milliseconds.
 pub fn unix_ms(id: u64) -> i64 {

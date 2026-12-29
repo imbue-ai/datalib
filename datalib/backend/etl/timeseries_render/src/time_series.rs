@@ -1,23 +1,16 @@
 //! A sensor source's readings as time series: one per device and
 //! metric, in the unit the raw store holds it, about the device's row on
-//! the source's page. YoLink and AirVisual share this; each hands over
-//! its parse and its metric table.
+//! the source's page.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use datalib_etl_render::blocks::{element, Block};
 use datalib_id::composite_key;
 use datalib_time_series_schema::{Points, TimeKind, TimeSeries};
 
-use crate::page::PageProfile;
+use crate::page::{Device, PageProfile};
 use crate::series::Series;
-use crate::units::spec_in;
 
 const KIND_TIME_SERIES: &str = "time_series";
-
-/// A device as its series name it (`key`) and as a list shows it.
-pub struct DeviceName<'a> {
-    pub key: &'a str,
-    pub name: &'a str,
-}
 
 pub fn time_series_id(
     profile: &PageProfile,
@@ -39,62 +32,48 @@ pub fn time_series_id(
 /// there from the time-series store (`docs/dev/time_series.md`
 /// §"Charts in documents"). An id is minted hex and dashes; anything
 /// else is left out rather than written into an attribute.
-pub fn time_series_chart(ids: &[String]) -> String {
+pub fn time_series_chart(ids: &[String]) -> Block {
     let ids: Vec<&str> = ids
         .iter()
         .map(String::as_str)
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
         .collect();
-    format!(
-        "<div class=\"time-series-chart\" data-time-series=\"{}\"></div>",
-        ids.join(" ")
-    )
+    let attrs = [
+        ("class", "time-series-chart"),
+        ("data-time-series", &ids.join(" ")),
+    ];
+    element("div", &attrs, Vec::new())
 }
 
-/// One time series per series in `series`. A metric the profile's table
-/// does not name is an error, as it is for the page.
+/// `series`, of `device`, as its time series.
 pub fn time_series(
     profile: &PageProfile,
     source_id: &str,
-    devices: &[DeviceName<'_>],
-    series: &[Series],
-) -> Result<Vec<TimeSeries>> {
-    series
-        .iter()
-        .filter(|s| !s.is_empty())
-        .map(|s| {
-            let spec = spec_in(profile.metrics, &s.metric).with_context(|| {
-                format!(
-                    "{} metric {:?} has no row in its metric table",
-                    profile.source_label, s.metric
-                )
-            })?;
-            let device = devices
-                .iter()
-                .find(|d| d.key == s.device)
-                .map_or(s.device.as_str(), |d| d.name);
-            let human_name = match spec.series_suffix {
-                Some(suffix) => format!("{} ({suffix})", spec.quantity.title),
-                None => spec.quantity.title.to_string(),
-            };
-            Ok(TimeSeries {
-                time_series_id: time_series_id(profile, source_id, &s.device, &s.metric),
-                source_id: source_id.to_string(),
-                about_uuid: Some(profile.device_uuid(source_id, &s.device)),
-                about_name: Some(device.to_string()),
-                name: format!("{}/{}", s.device, s.metric),
-                human_name,
-                unit: spec.unit.to_string(),
-                time_kind: TimeKind::Instant,
-                points: Points::floats(s.ts_ms.iter().copied().zip(s.values.iter().copied())),
-            })
-        })
-        .collect()
+    device: &Device,
+    series: &Series,
+) -> Result<TimeSeries> {
+    let spec = profile.metric_spec(&series.metric)?;
+    let points = series.ts_ms.iter().copied();
+    Ok(TimeSeries {
+        time_series_id: time_series_id(profile, source_id, &device.id, &series.metric),
+        source_id: source_id.to_string(),
+        about_uuid: Some(profile.device_uuid(source_id, &device.id)),
+        about_name: Some(device.name.clone()),
+        name: format!("{}/{}", device.id, series.metric),
+        human_name: match spec.series_suffix {
+            Some(suffix) => format!("{} ({suffix})", spec.quantity.title),
+            None => spec.quantity.title.to_string(),
+        },
+        unit: spec.unit.to_string(),
+        time_kind: TimeKind::Instant,
+        points: Points::floats(points.zip(series.values.iter().copied())),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_etl_render::blocks::draw;
 
     #[test]
     fn a_chart_names_its_ids_and_nothing_that_could_leave_the_attribute() {
@@ -104,7 +83,7 @@ mod tests {
             "c3".into(),
         ];
         assert_eq!(
-            time_series_chart(&ids),
+            draw(&[time_series_chart(&ids)]).trim_end(),
             "<div class=\"time-series-chart\" data-time-series=\"0190-ab c3\"></div>"
         );
     }

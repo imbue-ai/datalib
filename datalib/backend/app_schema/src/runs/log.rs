@@ -88,45 +88,45 @@ pub struct LogRow {
     pub seq: i64,
     /// The busy period an older build filed the line under; `None` for
     /// every line this build writes.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub run_id: Option<String>,
     /// The process that wrote it (`processes`): a step's for what came
     /// out of the step, the runner's for its own lines, the server's for
     /// its own. A row handed to a writer with this empty gets the
     /// writer's own.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub process_id: String,
     /// `None` for a line about the runner, or the server, rather than one
     /// step.
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub step: Option<String>,
     /// The `[[groups]]` entry `step` is filed under, as the runner's plan
     /// said; `None` for a line with no step, or a step outside any group.
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub group_id: Option<String>,
     /// Which attempt of the invocation; 0 when unknown.
-    #[col(sql = "INT")]
+    #[col(sql = "INTEGER")]
     pub attempt: i64,
     /// UTC. The line's own clock when it carried one, else when the
     /// runner read it.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub ts_utc: String,
     /// The offset `ts` was written in: the step's for a line that
     /// stamped itself, the runner's otherwise.
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
     /// A [`Stream`] word for a subprocess's line; `None` for one the
     /// runner wrote.
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub stream: Option<String>,
     /// A [`LogLevel`] word.
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub level: String,
     /// The tracing target, when the line was structured tracing output.
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub target: Option<String>,
     /// The thread that wrote it, when the line said.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub thread: Option<String>,
     #[col(sql = "TEXT")]
     pub msg: String,
@@ -137,6 +137,6 @@ pub struct LogRow {
     /// The invocation of `step` the line is about; `None` for a line about
     /// no invocation (the runner's or the server's own) and for one an
     /// older build wrote.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub invocation_id: Option<String>,
 }

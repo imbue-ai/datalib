@@ -245,7 +245,7 @@ async fn a_database_in_a_truncated_body_is_linked_not_fetched() {
         problems(&store).await
     );
     let db = RawDb::open(&store).await.unwrap();
-    let bodies = db.load_page_markdown().await.unwrap();
+    let bodies = stored_bodies(&db).await;
     db.close().await;
     assert_eq!(
         bodies,

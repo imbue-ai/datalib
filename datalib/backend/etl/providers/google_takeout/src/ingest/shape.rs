@@ -23,6 +23,7 @@ const GOOGLE_WORDED: &[&str] = &[
     "Timeline",
     "Google Shopping",
     "Google Store",
+    "Google Meet",
     "Gemini",
     "Search Contributions",
     "Discover",
@@ -66,6 +67,9 @@ const GOOGLE_NAMES: &[&str] = &[
     "Albums",
     "Blogs",
     "archive_browser.html",
+    "Sources",
+    "Discovered Sources",
+    "Chat History",
 ];
 
 const VOICE_KINDS: &[&str] = &[

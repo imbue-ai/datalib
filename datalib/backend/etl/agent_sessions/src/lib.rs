@@ -11,7 +11,7 @@ pub mod remote_media;
 use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
-use datalib_problems::{Outcome, Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use serde::Serialize;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
@@ -23,22 +23,16 @@ use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
-pub use blobs::{
-    move_stored_images, ImageRung, MovedImages, RecordBlobRow, SessionBlob,
-    RECORD_BLOBS_PROJECTION, REF_KEY,
-};
+pub use blobs::{move_stored_images, ImageRung, MovedImages, RecordBlobRow, SessionBlob, REF_KEY};
 pub use remote_media::{RecordRemoteMediaRow, TranscriptMedia, REMOTE_MEDIA};
 
 /// The two tables every agent-session raw store keeps: `transcripts`,
 /// one row per session file, and `records`, one per line it keeps from
-/// that file, which a render's diff groups into render units by
-/// `records.transcript_id`.
+/// that file, whose session is `records.transcript_id`.
 pub const DATA_TABLES: &[&str] = &["transcripts", "records"];
 
 /// The index a store whose record ids do not start with their
 /// transcript's id reads a transcript's records by.
-pub const RECORDS_TRANSCRIPT: &str = "records_transcript";
-
 pub const RECORDS_BY_TRANSCRIPT: &str =
     "CREATE INDEX IF NOT EXISTS records_transcript ON records(transcript_id)";
 
@@ -147,7 +141,7 @@ impl FetchSummary {
     }
 }
 
-type FileProblem = (Outcome, Problem);
+type FileProblem = (Severity, Problem);
 
 /// One session file's rows, as a provider's parser makes them.
 pub struct ParsedSession<T, R> {
@@ -225,9 +219,9 @@ fn file_problem(
     undecodable_images: usize,
 ) -> Option<FileProblem> {
     let outcome = if skipped.is_some() {
-        Outcome::Dropped
+        Severity::Error
     } else {
-        Outcome::Nulled
+        Severity::Warning
     };
     let undecodable = (undecodable_images > 0).then(|| {
         format!("{undecodable_images} image(s) whose base64 did not decode are kept as written")

@@ -144,3 +144,74 @@ async fn manages_metric_reads_cost_the_same_beside_many_samples_of_others() {
         .collect();
     assert!(grew.is_empty(), "{grew:#?}");
 }
+
+/// One step's invocation holding `series` series of each metric of what its
+/// SQL cost, and one of each of `drawn`.
+fn store_with_sql_cost(root: &Path, series: usize, drawn: &[&str]) {
+    let stamp = "2026-09-01T00:00:00.000000+00:00";
+    let keep = Retention {
+        max_age_days: 36500,
+        ..Retention::default()
+    };
+    let w = crate::request::Request::dated(root, "r-1", stamp, keep);
+    let metric = |name: &str, labels: String| {
+        w.metric(InvocationMetricRow {
+            step: "slack/render_markdown".into(),
+            name: name.into(),
+            labels,
+            value: 1,
+            updated_at_utc: stamp.into(),
+            ..Default::default()
+        });
+    };
+    for name in datalib_metrics::REPORTED_AT_END {
+        for n in 0..series {
+            metric(name, format!("sql=statement_{n}"));
+        }
+    }
+    for name in drawn {
+        metric(name, String::new());
+    }
+}
+
+/// Guards the Manage refresh that read what every SQL statement of every
+/// step had cost, 20,000 rows on one library, to draw the other 900. The
+/// names drawn sort before, among and after the ones left out.
+#[tokio::test]
+async fn a_snapshot_leaves_out_what_the_steps_sql_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let drawn = [
+        MEASURED,
+        "sql_nearby_total",
+        "sql_runs_total_too",
+        "written",
+    ];
+    store_with_sql_cost(dir.path(), 1, &drawn);
+    let kept = datalib_runs::latest_metrics(dir.path()).await.unwrap();
+    assert_eq!(
+        kept.len(),
+        datalib_metrics::REPORTED_AT_END.len() + drawn.len()
+    );
+    for of in [None, Some("r-1")] {
+        let snapshot = datalib_runs::snapshot_of(dir.path(), of).await.unwrap();
+        let names: Vec<&str> = snapshot.metrics.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, drawn, "of {of:?}");
+    }
+}
+
+/// Guards the snapshot that left those rows out only after walking every
+/// one of them, 9,100 to answer 297 on one library, once a second.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_snapshot_costs_the_same_however_many_statements_the_steps_ran() {
+    let mut ran = Vec::new();
+    for series in [1, 400] {
+        let dir = tempfile::tempdir().unwrap();
+        store_with_sql_cost(dir.path(), series, &[MEASURED]);
+        let recording = datalib_sql_work::record_under(dir.path());
+        let snapshot = datalib_runs::snapshot(dir.path()).await.unwrap();
+        assert_eq!(snapshot.metrics.len(), 1);
+        ran.push(recording.take());
+    }
+    let grew = datalib_sql_work::grew(&ran[0], &ran[1]);
+    assert!(grew.is_empty(), "{grew:#?}");
+}

@@ -413,7 +413,7 @@ mod tests {
             .decode(b64)
             .unwrap();
         let hash = datalib_etl::blob_cas::blake3_hex(&bytes);
-        let described = db.cas().unwrap().describe(&hash).await.unwrap();
+        let described = db.cas().describe(&hash).await.unwrap();
         described.map(|d| d.content_type)
     }
 

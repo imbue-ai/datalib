@@ -24,3 +24,17 @@ accepted = [
 
 # Our own `datalib-crates`: MIT, ../../LICENSE.
 private = { ignore = true }
+
+# aws-lc's notices (Amazon's, BoringSSL's, OpenSSL's, fiat-crypto's,
+# jitterentropy's) are all in the crate's top-level LICENSE, each with
+# its SPDX id, and in no file cargo-about finds on its own: without this
+# it prints the bare ISC and BSD templates for aws-lc. A version whose
+# LICENSE changes no longer matches the checksum, and
+# scripts/third_party_notices.sh stops: read the new file, then rehash.
+[aws-lc-sys.clarify]
+license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"

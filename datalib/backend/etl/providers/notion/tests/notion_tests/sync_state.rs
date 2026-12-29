@@ -183,7 +183,7 @@ async fn an_anchor_that_did_not_fetch_is_a_problem_until_it_does() {
     run(&tape, &store, &[BRIDGE]).await.unwrap();
     assert!(problems(&store).await.is_empty());
     let db = RawDb::open(&store).await.unwrap();
-    let anchors = db.load_comment_anchors().await.unwrap();
+    let anchors = stored_anchors(&db).await;
     db.close().await;
     assert_eq!(
         anchors.get(block).map(String::as_str),

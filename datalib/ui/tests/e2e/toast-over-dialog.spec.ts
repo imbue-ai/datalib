@@ -37,7 +37,7 @@ test("an error toast over the wizard does not eat clicks on its buttons", async 
       }),
     { times: 1 },
   );
-  await page.goto("/sourcesView():1.6/searchView()");
+  await page.goto("/sourcesView()");
   await expect(page.getByRole("button", { name: "Sync everything" })).toBeVisible();
   const toast = page.locator(".datalib-toast--error", { hasText: "/api/pipeline/disk" });
   await expect(toast).toContainText("→ 502: free space is unavailable");

@@ -8,24 +8,30 @@
 //! runner (`datalib-pipeline`) reads a step's stdout with [`read_line`],
 //! and `datalib-step` writes it with [`Emitter`].
 
+mod config_entries;
 mod emit;
 pub mod env;
 mod event;
 mod invocation;
+mod log_line;
 mod outcome;
 pub mod problems;
 mod read;
+mod read_files;
 mod tree_version;
 
 #[cfg(test)]
 mod tests;
 
+pub use config_entries::{ConfigEntries, ConfigGroup};
 pub use emit::Emitter;
-pub use event::{Event, LogLevel};
+pub use event::{Event, FileSource, LogLevel, NeededFile};
 pub use invocation::{Invocation, InvocationError, ParamsError, Read, Verb};
+pub use log_line::{parse_envelope, Envelope};
 pub use outcome::{FailureKind, Outcome, Output, StoreBytes, CANCELLED_EXIT_CODE};
 pub use problems::{Covered, Problem};
 pub use read::{read_line, Line, Malformed};
+pub use read_files::{any_moved, file_hash, ReadFiles};
 pub use tree_version::tree_version;
 
 /// The version of the protocol this crate speaks: what a package's

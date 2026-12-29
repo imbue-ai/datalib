@@ -2,23 +2,21 @@
 //! request by request, one download into a store, and the store read
 //! back.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_forge_ingest_common::Bounds;
 use datalib_etl_github::ingest::{
-    block_on_load_all, db_path_for, fetch, FetchOptions, FetchSummary, RawDb, ENTITY_PR,
-    ENTITY_SELF,
+    db_path_for, fetch, FetchOptions, FetchSummary, RawDb, ENTITY_PR, ENTITY_SELF,
 };
 use datalib_etl_github::synthesize::GithubSynth;
+use datalib_etl_test_support::write_event;
 use datalib_etl_web::http::{fixture_key, HttpRequest, HttpService};
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
-use datalib_sql::{test_sql, Sql};
-use serde_json::{json, Map};
+use datalib_sql::{sql_id, test_sql, Sql};
+use serde_json::{json, Map, Value};
 
 pub const REPO: &str = "enterprise-d/holodeck";
 /// The top of what a run at the TNG clock covers, as search takes it:
@@ -40,18 +38,26 @@ pub fn tape(dir: &Path, prs: &[u64]) -> PathBuf {
     fs::create_dir_all(&api).unwrap();
     let mut k = Map::new();
     k.insert("user_id".into(), json!(17010001));
-    let mut me = make_record(k, json!({"id": 17010001, "login": "jlpicard"}));
-    me["_recorded_at"] = json!(crate::tng_now().to_rfc3339_secs());
-    diff_and_save(&api, ENTITY_SELF, &[me], &HashMap::new(), |r| r.to_string()).unwrap();
+    k.insert(
+        "_recorded_at".into(),
+        json!(crate::tng_now().to_rfc3339_secs()),
+    );
+    write_event(
+        &api,
+        ENTITY_SELF,
+        k,
+        json!({"id": 17010001, "login": "jlpicard"}),
+    );
     for num in prs {
         let mut k = Map::new();
         k.insert("repo_full_name".into(), json!(REPO));
         k.insert("pr_number".into(), json!(num));
-        let pr = make_record(
+        write_event(
+            &api,
+            ENTITY_PR,
             k,
-            json!({"number": num, "title": "Safety protocols", "state": "open"}),
+            json!({"id": 1_701_000 + num, "number": num, "title": "Safety protocols", "state": "open"}),
         );
-        diff_and_save(&api, ENTITY_PR, &[pr], &HashMap::new(), |r| r.to_string()).unwrap();
     }
     let pb = dir.join("playback");
     GithubSynth::new(&api).synthesize(&pb).unwrap();
@@ -119,7 +125,7 @@ pub async fn coverage(out: &Path) -> Vec<(String, String)> {
 /// `(id, updated_at)` of every PR the searches have listed.
 pub async fn listed(out: &Path) -> Vec<(String, Option<String>)> {
     let db = RawDb::open(&db_path_for(out)).await.unwrap();
-    let rows = test_sql!("SELECT id, updated_at FROM listed_change_requests ORDER BY id")
+    let rows = test_sql!("SELECT id, version FROM listed_change_requests ORDER BY id")
         .query_as()
         .fetch_all(db.pool())
         .await
@@ -128,9 +134,24 @@ pub async fn listed(out: &Path) -> Vec<(String, Option<String>)> {
     rows
 }
 
-pub fn stored_prs(out: &Path) -> Vec<u32> {
-    let raw = block_on_load_all(&db_path_for(out)).unwrap();
-    raw.pull_requests.iter().map(|p| p.pr_number).collect()
+/// What upstream said of each row of `table`, by its id.
+pub async fn payloads(out: &Path, table: &str) -> Vec<Value> {
+    let db = RawDb::open(&db_path_for(out)).await.unwrap();
+    // Audited: `table` is a table name a test wrote.
+    let sql = format!("SELECT json(payload) FROM {table} ORDER BY id");
+    let rows: Vec<String> = Sql::dynamic(sql_id!("github_tests.list_payloads"), sql)
+        .query_scalar()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    db.close().await;
+    let says = rows.iter().map(|row| serde_json::from_str(row).unwrap());
+    says.collect()
+}
+
+pub async fn stored_prs(out: &Path) -> Vec<u64> {
+    let says = payloads(out, "pull_requests").await;
+    says.iter().filter_map(|p| p["number"].as_u64()).collect()
 }
 
 pub fn row(key: &str, severity: &str) -> (String, String) {

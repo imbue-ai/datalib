@@ -9,8 +9,10 @@
 //!
 //! This crate is the part of that discipline with no dependencies: the
 //! hash as a type, HEAD, and the two read-only opens. A plain SQLite store
-//! has no commits, and says where it is with a [`generation`] instead.
+//! has no commits: it says where it is with a [`generation`] instead, and
+//! may be read by several connections at once ([`open_plain_readers`]).
 
+use std::io::Read as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -159,7 +161,7 @@ pub fn is_missing_table(e: &sqlx::Error, table: &str) -> bool {
     matches!(missing_schema(e), Some(Missing::Table(t)) if t == table)
 }
 
-/// How long a pool waits for its one connection before giving up. Far past
+/// How long a pool waits for a connection before giving up. Far past
 /// sqlx's 30s default because a cold open of a multi-GB store legitimately
 /// takes seconds inside `sqlite3_open_v2`; five minutes is "something else
 /// is wrong" territory.
@@ -190,12 +192,36 @@ fn acquire_timeout_from(set: Option<&str>) -> Duration {
 /// not synced has none and the reader must not be what makes it. One
 /// connection, never recycled: doltlite's session state is per
 /// connection. The acquire timeout is [`acquire_timeout`].
-pub async fn open_reader(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
+pub async fn open_reader_on_main(db_path: &Path) -> Result<SqlitePool, sqlx::Error> {
     let opts = datalib_sqlite_open::file(db_path)
         .read_only(true)
         .create_if_missing(false);
-    reader_pool(opts).await
+    reader_pool(opts, 1).await
 }
+
+/// A read-only handle on a plain SQLite file, for up to `at_once` reads side
+/// by side. Refuses a doltlite store, whose session state is per connection:
+/// one that answers several requests at once would mix up what each reads.
+///
+/// Each read takes a connection and a transaction of its own, and so one
+/// state of the file, while a WAL writer goes on.
+pub async fn open_plain_readers(db_path: &Path, at_once: u32) -> Result<SqlitePool> {
+    let mut head = Vec::new();
+    std::fs::File::open(db_path)?
+        .take(PLAIN_HEADER.len() as u64)
+        .read_to_end(&mut head)?;
+    // Empty until its first checkpoint, when all it holds is in the WAL.
+    if !head.is_empty() && head != PLAIN_HEADER {
+        bail!("{} is not a plain SQLite file", db_path.display());
+    }
+    let opts = datalib_sqlite_open::file(db_path)
+        .read_only(true)
+        .create_if_missing(false);
+    Ok(reader_pool(opts, at_once).await?)
+}
+
+/// What every plain SQLite file begins with, and no doltlite store does.
+const PLAIN_HEADER: &[u8] = b"SQLite format 3\0";
 
 /// A read-only handle on `db_path` at `pin`: doltlite opens `<file>@<hash>`
 /// detached, so every plain table name on it reads that commit, the file's
@@ -208,7 +234,7 @@ pub async fn open_at(db_path: &Path, pin: &Pin) -> Result<SqlitePool, sqlx::Erro
     let opts = datalib_sqlite_open::revision(db_path, pin.commit())
         .read_only(true)
         .create_if_missing(false);
-    reader_pool(opts).await
+    reader_pool(opts, 1).await
 }
 
 /// Whether the commit a pool reads holds any table of its own. On an
@@ -231,9 +257,9 @@ pub async fn holds_a_table(pool: &SqlitePool) -> Result<bool, sqlx::Error> {
 // it drops the connection, and a reader loses what it set up there along
 // with the open. The ping proves nothing in process: a dead connection
 // fails its next query.
-async fn reader_pool(opts: SqliteConnectOptions) -> Result<SqlitePool, sqlx::Error> {
+async fn reader_pool(opts: SqliteConnectOptions, at_once: u32) -> Result<SqlitePool, sqlx::Error> {
     SqlitePoolOptions::new()
-        .max_connections(1)
+        .max_connections(at_once)
         .idle_timeout(None)
         .max_lifetime(None)
         .test_before_acquire(false)
@@ -358,7 +384,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let db = td.path().join("t.doltlite_db");
         let Some(_w) = seeded(&db).await else { return };
-        let r = open_reader(&db).await.unwrap();
+        let r = open_reader_on_main(&db).await.unwrap();
         test_sql!("ATTACH ':memory:' AS probe")
             .query()
             .execute(&r)
@@ -391,6 +417,20 @@ mod tests {
         }
     }
 
+    /// Several connections on a doltlite store would each have a session of
+    /// their own.
+    #[tokio::test]
+    async fn only_a_plain_file_is_read_by_several_at_once() {
+        let td = tempfile::tempdir().unwrap();
+        let store = td.path().join("t.doltlite_db");
+        let Some(w) = seeded(&store).await else {
+            return;
+        };
+        w.close().await;
+        let refused = open_plain_readers(&store, 4).await.unwrap_err();
+        assert!(refused.to_string().contains("not a plain SQLite file"));
+    }
+
     /// A pinned read answers for the commit it names however the working
     /// set moves after it; a fresh pin, on the same long-lived connection
     /// and with nothing read in between, sees the new commit.
@@ -399,7 +439,7 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let db = td.path().join("t.doltlite_db");
         let Some(w) = seeded(&db).await else { return };
-        let r = open_reader(&db).await.unwrap();
+        let r = open_reader_on_main(&db).await.unwrap();
         let first = head(&r).await.unwrap().unwrap();
         assert_eq!(count_at(&r, &first).await.unwrap(), 1);
 
@@ -431,7 +471,7 @@ mod tests {
         if commit(&w).await.is_none() && head(&w).await.unwrap().is_none() {
             return;
         }
-        let r = open_reader(&db).await.unwrap();
+        let r = open_reader_on_main(&db).await.unwrap();
         let born = head(&r)
             .await
             .unwrap()
@@ -504,7 +544,46 @@ mod tests {
     async fn a_reader_does_not_create_the_file() {
         let td = tempfile::tempdir().unwrap();
         let db = td.path().join("absent.doltlite_db");
-        assert!(open_reader(&db).await.is_err());
+        assert!(open_reader_on_main(&db).await.is_err());
         assert!(!db.exists());
+    }
+
+    /// A commit read of a store that is missing, empty or not a doltlite
+    /// file fails and leaves the directory as it was. Doltlite takes such a
+    /// path as a plain file name, so an open that may create one would
+    /// leave a stray `<store>@<hash>` beside it (#1494).
+    #[tokio::test]
+    async fn a_commit_read_of_a_store_that_is_not_there_leaves_no_file() {
+        let td = tempfile::tempdir().unwrap();
+        let db = td.path().join("t.doltlite_db");
+        let Some(w) = seeded(&db).await else { return };
+        let pin = head(&w).await.unwrap().unwrap();
+        w.close().await;
+        let kept = td.path().join("kept");
+        std::fs::rename(&db, &kept).unwrap();
+        let listing = || {
+            let mut names: Vec<_> = std::fs::read_dir(td.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+        for (state, bytes) in [
+            ("missing", None),
+            ("empty", Some(&b""[..])),
+            ("not a store", Some(&b"x"[..])),
+        ] {
+            if let Some(bytes) = bytes {
+                std::fs::write(&db, bytes).unwrap();
+            }
+            let before = listing();
+            assert!(
+                open_at(&db, &pin).await.is_err(),
+                "{state}: the open succeeded"
+            );
+            assert_eq!(listing(), before, "{state}: the open left a file behind");
+            let _ = std::fs::remove_file(&db);
+        }
     }
 }

@@ -2,12 +2,12 @@
 //! `dolt_repo::search_row_from`. Rendered markdown is never parsed back:
 //! a search reads the grid index's `datalib_nodes` table, which is plain SQLite.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Someone a conversation is named after: their handle, else the name
 /// shown; the name this conversation knows a handle by; and how many of
 /// its messages they wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SubjectPerson {
     pub value: String,
     pub name: Option<String>,
@@ -24,23 +24,53 @@ pub struct AboveNode {
     pub search_key: Option<String>,
 }
 
+/// Where a quote is in what the render store keeps, and none of its words:
+/// it goes into a card's address, which saved tabs and the run log keep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuotedAt {
+    /// The item it is of, or the node `chunk` counts from.
+    pub node: String,
+    /// The chunk it is of; all that the item says when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk: Option<ChunkAt>,
+    /// The byte of that text it starts at.
+    pub from: u32,
+    /// The start of the BLAKE3 of its words, which are quoted only while
+    /// they are the same.
+    pub hash: String,
+}
+
+/// A chunk of the search index's (`datalib_search_index::Chunk`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChunkAt {
+    pub start: u32,
+    pub end: u32,
+    pub first_section: u32,
+    pub last_section: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct SearchRow {
     /// Stable per-row identifier; equals the `uuid` column of `datalib_nodes`.
     pub uuid: String,
-    /// FK into the `documents` table: the document this row is in. The UI
+    /// The uuid of the document this row is in, its own `is_document` row. The UI
     /// opens it by this when the row is clicked
     /// (`/applet/unified_grid_and_search_index/doc/{document_uuid}`).
     pub document_uuid: Option<String>,
-    pub message_index: Option<usize>,
     /// The Contents cell: the row's `preview`, or for a free-text hit the
     /// words the search matched.
     pub snippet: String,
+    /// Where `snippet` was quoted from, when that is further into the row
+    /// than its opening words, so what opens the row can open it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quoted_at: Option<QuotedAt>,
     pub sender: String,
     /// Null when the row has no source-side timestamp (e.g. contacts
     /// without a `REV:` field, or any row whose underlying entity isn't
-    /// event-shaped). See data_architecture_ingestion.md §"Entities
-    /// without a time-shape".
+    /// event-shaped). See data_architecture_parse_and_render.md
+    /// §"Entities without a time-shape".
     pub created_at: Option<String>,
     /// When the thing last changed, where the source says; null for a
     /// row not known to have changed since `created_at`.
@@ -61,7 +91,7 @@ pub struct SearchRow {
     /// document from the document's row; never stored on it.
     pub above: Vec<AboveNode>,
     /// The nearest of `above`: what the In cell's Keep only keeps the rows
-    /// under (`datalib_node_id:`).
+    /// under (`under:`).
     pub above_uuid: Option<String>,
     /// The In cell: `above` as chips, each named by its `datalib:node`
     /// URI. Resolved by the applet; never read from the index.
@@ -156,10 +186,13 @@ pub struct SearchRow {
     /// Bytes on disk for the thing this row describes — a measured
     /// file or store, a sized artifact. `None` for a row that has no
     /// meaningful size, which is most of them.
-    pub byte_size: Option<i64>,
+    pub size_bytes: Option<i64>,
     /// How many things this row counts — rows in a measured table,
     /// pages in a PDF. `None` for a row that is a single thing.
     pub item_count: Option<i64>,
+    /// When a sync first found it deleted at its source, for one kept
+    /// here; `None` for what is still there.
+    pub deleted_upstream_at_utc: Option<String>,
     /// How the row differs between the two commits its diff group
     /// compares (`datalib_schema::diff_status::DiffStatus`). `None` on
     /// every real source's rows — the one thing that says a row is
@@ -170,6 +203,18 @@ pub struct SearchRow {
     /// The row's picture, as a `datalib:photo/…` name; `None` on a row
     /// with none of its own.
     pub image: Option<String>,
+    /// On a problem's own row: `error` or `warning`, what went wrong as
+    /// its writer names it, and the step that found it. Read beside the
+    /// row from `problem_nodes`; `None` on any other.
+    pub severity: Option<String>,
+    pub code: Option<String>,
+    pub step_id: Option<String>,
+    /// On a problem's own row, `yes` or `no`: whether a person muted it,
+    /// and for one they did, a chip saying who and when. Filled by the
+    /// applet, which reads the mutes; `None` on any other row.
+    pub muted: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted_chip: Vec<datalib_columns::Chip>,
     /// Rank score for this row, when the search ranked its free text.
     /// `None` for a query of structured terms alone. Surfaced to the UI as
     /// a sortable "Score" column.

@@ -10,7 +10,8 @@ a Bazel output may have.
 
 The table definitions are copied verbatim from a macOS 26 Envelope Index
 (`V10`), trimmed to the tables the Apple Mail mode reads and a few beside
-them. What the tests need from it (`docs/dev/email_download_modes.md` §6):
+them. What the tests need from it
+(`datalib/backend/etl/providers/email/DOWNLOAD_MODES.md` §6):
 
   * two accounts with mail: a Gmail one, whose files are all under
     `[Gmail]/All Mail` and whose other labels are `labels` rows, and a

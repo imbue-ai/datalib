@@ -14,6 +14,12 @@ pub trait Column: Copy + Eq + Hash + Debug + Send + Sync + 'static {
     /// which keys and order it reads by.
     type Table: SearchTable<Column = Self>;
     fn as_str(self) -> &'static str;
+    /// What the column says of a row, as one SQL expression: itself, or for
+    /// one a row may leave to another table, what is read there
+    /// (`#[col(read = "…")]`).
+    fn value_sql(self) -> &'static str {
+        self.as_str()
+    }
     /// `None` for a name the table does not have.
     fn parse(s: &str) -> Option<Self>;
 }
@@ -33,7 +39,6 @@ pub trait SearchTable: 'static {
     const RANGE: Option<Self::Column>;
     /// `is:<word>` keeps the rows where the column is true.
     const FLAGS: &'static [(&'static str, Self::Column)];
-    const FREE_TEXT: FreeText<Self::Column>;
     /// The column a column sorts and groups by: itself, or a twin whose
     /// text order is the order a person means (`created_at`, as the
     /// source wrote it, by `created_at_utc`).
@@ -52,6 +57,29 @@ pub struct SearchKey<C: 'static> {
     /// outside it is refused with these, never matched against nothing
     /// (`severity:eror` would read as "no errors").
     pub vocabulary: Option<fn() -> Vec<&'static str>>,
+    pub case: Case,
+}
+
+/// Whether a key's value matches a held value only in the same case, or
+/// in any. Every key declares one (`fold` on a column's `search`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Case {
+    /// An id, a stamp, a number: `id:` an upstream wrote in its own case.
+    Exact,
+    /// A word a person types as they remember it: `kind:photo` is
+    /// `kind:Photo`. Only ASCII letters fold, as SQLite's `NOCASE` does.
+    Folded,
+}
+
+impl Case {
+    /// Whether `a` and `b` are one value by this rule. `Folded` folds the
+    /// ASCII letters alone, as SQLite's `NOCASE` does.
+    pub fn same(self, a: &str, b: &str) -> bool {
+        match self {
+            Case::Exact => a == b,
+            Case::Folded => a.eq_ignore_ascii_case(b),
+        }
+    }
 }
 
 /// One key per name in a table, so the name is the identity.
@@ -62,16 +90,6 @@ impl<C> PartialEq for SearchKey<C> {
 }
 
 impl<C> Eq for SearchKey<C> {}
-
-/// What text outside any `key:` matches.
-#[derive(Debug, PartialEq, Eq)]
-pub enum FreeText<C: 'static> {
-    /// The words go to the search index, which ranks the rows; SQL never
-    /// sees them.
-    Ranked,
-    /// A case-insensitive substring of any of these columns.
-    Like(&'static [C]),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Direction {

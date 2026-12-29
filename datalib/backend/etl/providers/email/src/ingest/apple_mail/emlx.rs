@@ -1,6 +1,6 @@
 //! One `.emlx` file, and putting a `.partial.emlx` back together with the
 //! attachments Mail keeps beside it. Pure: bytes in, bytes out. The file
-//! format: `docs/dev/email_download_modes.md` §6.
+//! format: `datalib/backend/etl/providers/email/DOWNLOAD_MODES.md` §6.
 
 use anyhow::{anyhow, bail, Result};
 use base64::Engine as _;

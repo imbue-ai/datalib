@@ -18,17 +18,14 @@ generated whl BUILD), so `py_console_script_binary` can't wrap it, and
 `python -m ruff` doesn't work either: `ruff._find_ruff` searches
 `<pkg parent>/bin`, but rules_python extracts the package to
 `<repo>/site-packages/ruff` while the executable lands at `<repo>/bin`,
-one level higher than any of its five candidate paths.
-
-So we anchor off `@py_pip//ruff:whl` instead — a single-file label
-(hence unambiguous under `$(rootpath)`) that sits in the whl repo root,
-the same directory `bin/` is extracted into. `:extracted_whl_files` in
-`data` is what actually puts `bin/ruff` in the runfiles tree.
+one level higher than any of its five candidate paths. So the test is
+handed every file of `@py_pip//ruff:extracted_whl_files` and runs the one
+that is `bin/ruff` (wheel_bin.py).
 
 Args (positional):
-    1:  path to the ruff `.whl` file; `bin/ruff` beside it is the binary
-    2:  path to pyproject.toml, which carries `[tool.ruff]`
-    3+: the Python files to check
+    the files of `@py_pip//ruff:extracted_whl_files`, then `--`, then
+    1:  path to pyproject.toml, which carries `[tool.ruff]`
+    2+: the Python files to check
 
 All paths arrive as `$(rootpath ...)` expansions, i.e. relative to the
 runfiles root, which is also this process's cwd.
@@ -38,7 +35,8 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from pathlib import Path
+
+from wheel_bin import split_wheel_bin
 
 # `--no-cache`: ruff would otherwise want to write `.ruff_cache/`. The
 # sandbox makes that either a wasted write or an outright failure, and
@@ -50,19 +48,11 @@ _INVOCATIONS: list[tuple[str, list[str]]] = [
 
 
 def main() -> int:
-    if len(sys.argv) < 4:
-        sys.stderr.write(f"usage: {sys.argv[0]} RUFF_WHL PYPROJECT FILE...\n")
+    ruff, rest = split_wheel_bin(sys.argv[1:], "ruff")
+    if len(rest) < 2:
+        sys.stderr.write(f"usage: {sys.argv[0]} WHEEL_FILES... -- PYPROJECT FILE...\n")
         return 2
-    whl, pyproject = Path(sys.argv[1]), sys.argv[2]
-    files = sys.argv[3:]
-
-    ruff = whl.parent / "bin" / "ruff"
-    if not ruff.is_file():
-        sys.stderr.write(
-            f"ruff binary not found at {ruff}\n"
-            "Expected it beside the wheel, from @py_pip//ruff:extracted_whl_files.\n"
-        )
-        return 2
+    pyproject, files = rest[0], rest[1:]
 
     failed: list[str] = []
     for label, args in _INVOCATIONS:

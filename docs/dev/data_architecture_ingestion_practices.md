@@ -1,13 +1,11 @@
-# Data architecture: ingestion — practices and open questions
+# Data architecture: ingestion — practices
 
 Companion to
 [`data_architecture_ingestion.md`](data_architecture_ingestion.md), which
-covers the principles and at-rest shape of the download stage. This one
-is the practitioner's side: how we test, how to add a provider, how the
-schema evolves, and the open questions.
-
-For the stage *after* download, see
-[`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md).
+covers the principles and at-rest shape of raw data. This one is the
+practitioner's side: how we test, how to add a provider, how the raw
+schema evolves, and what removing a source deletes. What is still open
+is in [`plans/ingestion_open_questions.md`](plans/ingestion_open_questions.md).
 
 ## Testing with TNG fixtures
 
@@ -31,8 +29,7 @@ provider's live tests, which talk to the real service through latchkey,
 are the `live` module of the same test binary, skipped there and run by
 hand with `bazel run //…/<name>:<name>_live`. The **live-golden e2e**
 (`//datalib/backend/dag:manual_e2e_live_sync_golden`) runs the whole
-pipeline against live upstreams and is the only test that catches
-render-side drift against real payloads. Both are in
+pipeline against live upstreams. Both are in
 [`testing.md`](testing.md) (§"The `live` module", §"Manual e2e live-sync
 golden").
 
@@ -40,7 +37,10 @@ golden").
 
 A new provider is three sibling crates under
 [`datalib/backend/etl/providers/`](../../datalib/backend/etl/providers/):
-`<name>` (download), `<name>_render` and `<name>_config`.
+`<name>` (download), `<name>_config`, and `<name>_render` for a source
+that has documents, which
+[`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md)
+covers.
 
 ### Pick a template to copy from
 
@@ -50,19 +50,16 @@ Reach for the simplest existing provider that's shaped like yours,
   1. **`signal`** — Backup-file
      ingestion shape (no auth, no live API, no token refresh, no rate-limit
      dance), so the auth and resume machinery you'd need to understand
-     for live providers stays out of the way while you learn the
-     download / render / store shape.
-  2. **`claude`** (Claude) — first choice if your provider *is* a
+     for live providers stays out of the way while you learn the shape of
+     a download and its store.
+  2. **`claude`** — first choice if your provider *is* a
      live API. Single-account, simple bearer auth via latchkey, a
-     listing-diff walk. Most of the "what does download / render /
-     blob-CAS look like for an API-backed provider" is here without
-     the multi-workspace / multi-channel complexity of chat.
+     listing-diff walk, and attachments, without the multi-workspace and
+     multi-channel complexity of chat.
   3. **`slack`** — The most elaborate provider: multiple
      entity tables (channels, users, messages, replies, files), JSONL
-     event streams in synth, workspace-wide redaction in live-golden,
-     thread-level render units. Copy from here only if you
-     genuinely need its shape; otherwise it'll drag in complexity you
-     don't want.
+     event streams in synth, workspace-wide redaction in live-golden.
+     Copy from here only if you genuinely need its shape.
 
 ### The recipe
 
@@ -73,15 +70,22 @@ Reach for the simplest existing provider that's shaped like yours,
    `datalib_etl_<name>_render`, `datalib_etl_<name>_config`. There is no
    `Cargo.toml` to write; a third-party crate the provider needs that
    nothing else uses yet goes in `datalib/backend/Cargo.toml`.
-3. Implement `ingest::fetch(...)` and the render side. The render side
-   hands each finished document to `ctx.emit_doc` as a
-   [`RenderedDocument`](../../datalib/backend/etl/render/src/grid_index.rs);
-   the render step writes it into that source's store. In `fetch`,
-   read `opts.control.stop` before starting each unit of work, and
-   write every claim of completeness — cursor, state token, scope
+3. Implement `ingest::fetch(...)`. In it, read `opts.control.stop`
+   before starting each unit of work, and write every claim of completeness — cursor, state token, scope
    config — under one end-of-run predicate, never at the point the
    value became available:
    [A claim of completeness is written only by a walk that completed](data_architecture_ingestion.md#a-claim-of-completeness-is-written-only-by-a-walk-that-completed).
+   Write the `_render` side as a `Source`
+   ([`etl/organize`](../../datalib/backend/etl/organize/README.md)): the
+   tables it reads, and functions that each build one row's nodes. A lookup
+   by a field inside the raw JSON needs an index the ingest declares
+   (`RawIndex`), and where a message names a person by handle, that person's
+   card must be keyed by the same handle, or their name is never found.
+   Test it with `World`
+   ([`etl/organize_replay`](../../datalib/backend/etl/organize_replay/src/lib.rs)),
+   which changes the raw rows and compares with a run from nothing, and
+   with its `costs_the_same_in_a_larger_store`, which fails when one
+   change does more work because the store holds more.
 4. Drop sample wire-format data into `providers/<name>/tests/fixtures/`
    (TNG cast — see [Testing with TNG fixtures](#testing-with-tng-fixtures)) and write integration tests next to it.
 5. Wire the provider's `processor.rs` (`plan_ingest` / `plan_render`)
@@ -115,10 +119,6 @@ Reach for the simplest existing provider that's shaped like yours,
    render side. See
    [Every provider documents itself, in the same place](#every-provider-documents-itself-in-the-same-place).
 
-The grid index needs no per-provider change: the `unified_grid_and_search_index` step
-(`build_grid_index` in `etl/render/src/grid_index.rs`) picks up the new
-source's render store on its next run.
-
 ### Key a table for what one run writes together
 
 A doltlite write rewrites every page its keys fall in, so the cost of a
@@ -139,13 +139,8 @@ to choose, put the coordinate that grows first:
   device's run and land at its edge. A 13-digit millisecond stamp sorts
   lexically as a number until 2286, and `#` sorts below every digit and
   letter, so the text form needs no padding.
-- **Minted uuids**: `datalib_id::entity_id` puts the record's own
-  `created_at` in the leading 48 bits, so a message's row sorts by
-  when it was sent and a sync's new rows are adjacent. Pass the stamp
-  wherever the record has one of its own; what carries none, and why,
-  is in [`entity_ids.md`](entity_ids.md#the-layout-the-stamp-first-then-the-hash).
-  Raw stores keep their upstream keys; where that key leads with a
-  time (slack's `{team}#{channel}#{ts}`) they have the property too.
+- **An upstream key that leads with a time** (slack's
+  `{team}#{channel}#{ts}`) has the property already.
 
 Two things this does *not* ask for. Don't sort rows before inserting:
 within one transaction the tree is built once, whichever order the
@@ -154,23 +149,16 @@ transactions. And don't touch the SQLite mirrors: a truncate-and-refill
 inside one transaction produces the same tree as before when the
 source has not changed, and the commit stores nothing new.
 
-### Fetch what every document reads before what reads it
+### Fetch what other records point at first
 
 A run that writes several tables seals checkpoints along the way, and a
-render may run at any of them, so a reader can see this run's messages
-beside last run's users, or a thread whose replies are not in yet.
-That is a true picture of what the download has so far, and render
-copes: it records every row it asked for, found or not
-([parse and render § "What is recorded"](data_architecture_parse_and_render.md#what-is-recorded)),
-so a row that arrives later re-renders what looked for it.
-
-It costs a second render, though, so where the API allows it **fetch the
-tables every document's header reads first** — users, channels, orgs,
-recipients, the account's own identity — and then the entities that
-point at them. A render that runs at a checkpoint then finds each new
-message's author, rather than writing many "unknown user"
-documents that render again when the users land. Some sources cannot:
-a listing that names its authors only as it goes.
+reader may open any of them, so it can see this run's messages beside
+last run's users, or a thread whose replies are not in yet. That is a
+true picture of what the download has so far, but whoever reads it has
+to read again when the users land. Where the API allows it, **fetch the
+tables other records point at first** (users, channels, orgs, recipients,
+the account's own identity) and then the entities that name them. Some
+sources cannot: a listing that names its authors only as it goes.
 
 ### Say what a refusal means where you read it
 
@@ -209,29 +197,32 @@ point — it is what lets a reader (or an agent) find a provider's docs by
 convention instead of by searching, so nothing has to maintain an index
 of them and no provider gets forgotten by one.
 
-Cover at least these, because they are the questions people actually
-arrive with:
+A source also has a user page, `docs/user/sources/<type>.md`, which
+`datalib-step help <type>` prints: how to sign in, each option, what the
+copy leaves out, the nodes it makes, and every raw table's columns
+([`agent_docs/README.md`](../../datalib/backend/agent_docs/README.md)
+§"A source's page"). `INGEST.md` links that page near its top and does
+not say again what it says. It covers what a developer changing the
+download needs beyond it:
 
-- **Where the data comes from**, and what auth it needs.
-- **What one run does**, and what a *second* run costs — the
-  incrementality story, including what makes a record look changed.
-- **The store's shape**: the tables written, and **what keys each one**.
-  Say it even when the answer is "the source's own key", and say it
-  especially when some tables end up keyless — an unexplained keyless
-  table reads as a bug to the next person, and has.
-- **What the provider deliberately does not do**, and the known gaps.
-- **How to inspect the result** — real `datalib-doltlite` queries against
-  the store, not a description of them.
+- **What one run does**: the requests, in order, with their parameters,
+  and the code that makes them.
+- **What a *second* run costs**, in requests, and what makes a record
+  look changed.
+- **Why the store is keyed and split as it is**, where that is not the
+  upstream id. An unexplained keyless table reads as a bug to the next
+  person, and has.
+- **What was checked against the live service**, and what comes only
+  from upstream's documentation; the sources read; how to run the live
+  test.
 
 Prefer measurements over adjectives, and say which input you measured on
 so the next person can reproduce the number rather than wonder whether
 it went stale.
 
-Not every provider meets this yet: `linkedin`, `perseus`
-and `sms_backup_restore` have no `INGEST.md`, and only a few
-render crates have a `TRANSLATE.md`. `ls
-datalib/backend/etl/providers/*/*.md` is the current state. Adding one
-to a provider you are already working in is a welcome thing to do.
+Not every provider meets this yet (`ls
+datalib/backend/etl/providers/*/*.md`). Adding one to a provider you are
+already working in is a welcome thing to do.
 
 ### Worked examples beyond the chat shape
 
@@ -242,37 +233,29 @@ references when your provider doesn't look like chat:
     data shape.
   - **perseus** — the corpus (Perseus Digital Library TEI editions) is
     *immutable upstream*, so perseus deliberately doesn't use the
-    incremental-fetch / cursor / refresh-window machinery. It uses the
-    framework for the typed `DatalibNode` schema coupling, the unified
-    `datalib-pipeline` pipeline UX, the obs/progress contract, and the
-    bazel test rig. A useful reminder that the framework is valuable
-    for more than just incremental delta-fetching.
+    incremental-fetch / cursor / refresh-window machinery: every sync
+    fetches each file again, and an unchanged one changes nothing.
 
 ## Schema evolution
 
 The principle: **our schema is allowed to evolve, and an evolution
 should never strand existing user data.** A new column on a raw entity
-table, a new entity table, a new `DatalibNode` field, a new
-`RENDER_VERSION` — all of these should be deployable to a user who has
-months of accumulated data, without asking them to refetch from
-upstream.
+table or a new entity table should be deployable to a user who has months
+of accumulated data, without asking them to refetch from upstream.
 
 Two halves to this:
 
   - **Our internal schema** — the typed columns on raw entity tables,
-    the `*_bookkeeping` sidecars, the per-provider CAS edge tables,
-    the render store's tables and `DatalibNode`. How each kind of change
+    the `*_bookkeeping` sidecars, the per-provider CAS edge tables.
+    How each kind of change
     lands is [`etl/README.md`](../../datalib/backend/etl/README.md)
     §"Schema self-healing" and §"The migration ladder": an additive
-    change to a raw store lands by `ADD COLUMN` on the next open, with
+    change lands by `ADD COLUMN` on the next open, with
     rows and cursors kept; anything else refuses the open until the
     provider declares a rung on its migration ladder, or the user
     resets the store with `datalib-pipeline reset` (fine for a live API,
     costly or impossible for a one-shot import whose upstream is gone,
-    which is why the ladder exists). A derived store — a render store,
-    the grid index — is rebuilt from its input, since every row in it
-    is a function of another store; a projection change is a
-    `RENDER_VERSION` bump and a re-render, never a refetch.
+    which is why the ladder exists).
 
     When the new "column" is derivable from the payload, which is most
     of them, it is a `VIRTUAL` generated column or an expression index
@@ -282,136 +265,21 @@ Two halves to this:
 
   - **Upstream schema drift** — Slack adds a field, Notion changes a
     block type, GitHub renames `merged_by`. Because we preserve raw
-    payloads verbatim (see [Wire-fidelity of the raw store](data_architecture_ingestion.md#wire-fidelity-of-the-raw-store)), the new bytes are captured for free —
-    a render-side bug is the worst case, never data loss. The
-    principle: **upstream change should fail loudly at render
-    time, not silently at download time.** No automated drift detector
-    exists; see [Detecting upstream shape drift](#detecting-upstream-shape-drift).
+    payloads verbatim (see [Wire-fidelity of the raw store](data_architecture_ingestion.md#wire-fidelity-of-the-raw-store)), the new bytes are captured for free:
+    the worst case is a reader that does not know the new field, never
+    data loss. No automated drift detector exists; see [Detecting upstream shape drift](plans/ingestion_open_questions.md#detecting-upstream-shape-drift).
 
-## Render and downstream stages, and shared schemas
+## Removing a source
 
-Both are in
-[`data_architecture_parse_and_render.md`](data_architecture_parse_and_render.md)
-— the render-store contract in its §2, the `DatalibNode` families in its
-§3, incrementality in its §5.
+Taking a source's group out of the config deletes nothing on disk, so
+adding it back finds its data. Only the index acts at once: it drops
+the source's documents, problems and cursor
+(`retire_source` in `etl/render/src/grid_index.rs`).
 
-## Unresolved questions
-
-Gaps in the principles: places they aren't yet articulated, aren't yet
-verified to be true in code, or haven't been decided. Each is listed as
-a desired principle where we know what we want, and as an open question
-where we don't.
-
-### Backup, restore, and portability
-
-**Desired principle**: the data root is a self-contained, portable
-artifact. `cp -r <data_root>` (or `rsync`) on one machine and dropping
-it on another should reconstitute the system byte-for-byte, with no
-re-fetch, re-render, or re-index step needed.
-
-### Removing a source
-
-**Desired principle**: removing a source's group from the config should
-leave the system clean. A single GC pass should reclaim the source's
-raw store, its blob CAS, its `<group>/render_markdown/` tree, and its
-`datalib_nodes` rows — without disturbing other sources.
-
-**Open**: only the index does its part: a source its step no longer
-reads loses its rows, problems and cursor there (`retire_source` in
-`etl/render/src/grid_index.rs`). Nothing reclaims the raw store, the
-blob CAS or the render tree, and we haven't decided what it should
-mean. If a user removes Slack from their config, what is the expected
-sequence of operations, and what reclaims the CAS bytes no edge table
-points at any more?
-
-### Multi-account / multi-instance within a provider type
-
-**Desired principle**: the framework supports N instances of the same
-provider type (two Slack workspaces, three GitHub orgs, two ChatGPT
-accounts) by virtue of each being its own group with its own id, and so
-its own `<group>/` tree. `datalib_nodes.source_id` and `DatalibNode.account`
-keep their rows apart in the index.
-
-**Open**: this should be documented as a first-class case, not an
-incidental side effect of "each group gets its own raw store." Are
-there shared-secret or shared-state pitfalls that bite when you have
-two instances of one provider type? Latchkey is keyed by URL host,
-which collapses two GitHub orgs to one credential slot — is that the
-right shape?
-
-### Observability and the privacy boundary
-
-**Desired principle**: observability (logs, NDJSON events, OTLP
-spans) carries timing, counters, stable IDs, and error metadata only.
-**No item *contents***. A user shipping spans to a Tempo/Jaeger
-collector outside their laptop must not thereby leak Slack DM text,
-Signal message bodies, or email contents.
-
-**Open**: this isn't verified. The `--otlp-endpoint` flag is documented but
-the data-stays-local guarantee is not extended to it. We should audit what
-`tracing` spans actually carry, redact at the source, and state the rule
-explicitly.
-
-### Detecting upstream shape drift
-
-**Desired principle**: when an upstream changes the shape of its
-responses (new field, removed field, renamed field, type change), we
-detect it as part of a sync run and surface it to the user with
-enough context to decide whether to ignore, file a bug, or block
-further syncs.
-
-**Open**: not implemented, and we don't know yet what we want.
-
-### Quantitative bound on "fast incremental"
-
-**Desired principle**: a second sync run immediately after a
-successful one, with no upstream changes, completes in time bounded
-by *upstream API walk time*, not by local work. Concretely: tens of
-seconds for a small source, low single-digit minutes for a large one
-— never tens of minutes, never re-doing the first-sync cost.
-
-**Open**: we don't measure this. We should add a mechanism to roughly compute "sync time / size of sync delta" on each sync for each provider, so that we can get a handle on where the slowness is.
-
-### Fixture hygiene
-
-**Desired principle**: AGENTS.md §"Real data stays out of the repo".
-TNG is the cover story — Picard, Riker, Worf, Enterprise stardates. A
-shape learned from a real root is rebuilt in TNG data; the capture
-itself stays out of git.
-
-**Open**: how is this enforced? The live golden keeps Slack's
-workspace-wide listings out of its snapshots (`SKIP_PATH_SEGMENTS`), but there is no
-project-wide pre-commit check for "looks like real data." A regex over
-names / emails / domains / known channel patterns is the obvious
-low-cost mitigation.
-
-### The fixtures → playback → doltlite chain
-
-**Desired principle**: the artifact a human edits and reviews in PRs
-is always JSON/JSONL — diffable, language-agnostic, no doltlite
-version skew. The doltlite db is always a *produced* artifact, never
-a checked-in input. The flow is: synth reads JSONL → emits HTTP
-playback responses (`datalib_etl_web::playback`) → download reads playback
-→ writes the runtime `.doltlite_db`. This is the invariant's only
-statement.
-
-## Deferred work
-
-  - **VIRTUAL column projection from JSONB payload.** Each
-    `WirePayloadRow`-derived row stores a small set of denormalized
-    columns alongside the payload for cheap predicate queries (`name`,
-    `update_time`, `is_member`, etc.). These are candidates for
-    `VIRTUAL` generated columns over `payload->>'$.x'` expressions,
-    paired with expression indexes. The denormalization stays
-    queryable; the write cost drops to zero and drift-vs-payload
-    becomes impossible by construction. The `WirePayloadRow` macro
-    would need a per-field attribute like
-    `#[wire_payload_row(virtual = "$.profile.real_name")]`. The FIXMEs
-    in `slack/src/ingest/schema_raw.rs` flag the columns that would
-    convert cleanly.
-
-  - **Hand-rolled `BulkUpsertable` impls.** The `RawTable` derive
-    covers payload-less tables ([`etl/macros/README.md`](../../datalib/backend/etl/macros/README.md)),
-    but about 20 provider tables still hand-roll the impl (file_inventory's,
-    media's, yolink's devices, …). Moving each to the
-    derive collapses it to the struct definition.
+A **purge** deletes the rest: once the loop runs a config without the
+group, `POST /api/purge` with the group's id deletes `<root>/<group>/`,
+which holds the raw store, the blob store and every other step's tree,
+and the `steps` rows of the group's steps
+([`dag/README.md` §"Resets and purges"](../../datalib/backend/dag/README.md#resets-and-purges)).
+The app asks to purge only when a comparison is removed, since that tree
+is rebuilt from two commits its source keeps; a download's tree is kept.

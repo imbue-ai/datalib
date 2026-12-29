@@ -696,7 +696,7 @@ async fn a_restamped_contact_is_not_an_update() {
     const RENDERED: Sql = test_sql!(
         "SELECT id || json(payload) || addressbook_id || resource_name \
          || display_name FROM google_people \
-         UNION ALL SELECT id || person_id || photo_source || blake3 FROM google_photos"
+         UNION ALL SELECT id || owner_id || name || blake3 FROM google_photos"
     );
     run(&tapes[0], &store).await;
     let before = strings(&store, RENDERED).await;
@@ -705,14 +705,11 @@ async fn a_restamped_contact_is_not_an_update() {
     assert_eq!(strings(&store, RENDERED).await, before);
     assert_eq!(second.contacts_updated, 0, "{second:?}");
     assert_eq!(strings(&store, PHOTOS).await, [link("signed-2")]);
-
-    let db = RawDb::open(&db_path_for(&store)).await.unwrap();
-    let loaded = db.load_google_people().await.unwrap();
-    db.close().await;
-    assert_eq!(
-        loaded[0].person["metadata"]["sources"][0]["updateTime"],
-        "2026-10-01T10:00:00Z"
+    const STAMPS: Sql = test_sql!(
+        "SELECT volatile_payload->>'$.metadata.sources[0].updateTime' \
+           FROM google_people_bookkeeping"
     );
+    assert_eq!(strings(&store, STAMPS).await, ["2026-10-01T10:00:00Z"]);
 }
 
 /// A photo that will not come is a problem on its own row and owed again;
@@ -889,7 +886,7 @@ async fn the_steps_download_gives_every_photo_its_key() {
 
     let db = RawDb::open(&db_path_for(&store)).await.unwrap();
     let stored: Vec<String> =
-        test_sql!("SELECT photo_source FROM google_photos WHERE blake3 IS NOT NULL ORDER BY 1")
+        test_sql!("SELECT name FROM google_photos WHERE blake3 IS NOT NULL ORDER BY 1")
             .query_scalar()
             .fetch_all(db.pool())
             .await
@@ -897,7 +894,7 @@ async fn the_steps_download_gives_every_photo_its_key() {
     let keyed: Vec<String> =
         test_sql!("SELECT ref FROM refs WHERE edge = 'google_photos' ORDER BY 1")
             .query_scalar()
-            .fetch_all(db.cas().unwrap().pool())
+            .fetch_all(db.cas().pool())
             .await
             .unwrap();
     db.close().await;

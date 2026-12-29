@@ -81,11 +81,17 @@ pub enum SourceType {
     Garmin,
     Github,
     Gitlab,
+    /// Google Chat's spaces, group chats and direct messages, over its
+    /// API, signed in through latchkey's `google-chat`.
+    GoogleChat,
     /// Google Docs, Sheets and Slides, reached through the Drive API
     /// (docs/dev/plans/google_drive.md). Named for Drive because that is
     /// where a person finds them, and where the other kinds will come from.
     GoogleDrive,
     GoogleTakeout,
+    /// A folder of GPX files on this machine: where a GPS recorder went, and
+    /// the points a person named.
+    Gpx,
     /// Granola's meeting notes, over the MCP server Granola runs for
     /// AI clients, signed in through latchkey's `granola-mcp`.
     Granola,
@@ -139,6 +145,7 @@ impl SourceType {
                 | SourceType::Garmin
                 | SourceType::Github
                 | SourceType::Gitlab
+                | SourceType::GoogleChat
                 | SourceType::GoogleDrive
                 | SourceType::Granola
                 | SourceType::Linear
@@ -178,7 +185,7 @@ impl SourceType {
     /// Whether this type's raw store holds where each file is rather
     /// than its bytes, so its render reads the files themselves.
     pub const fn renders_files_where_they_lie(self) -> bool {
-        matches!(self, SourceType::Pdf)
+        matches!(self, SourceType::Pdf | SourceType::Gpx)
     }
 
     /// The known types, sorted, for an error message.

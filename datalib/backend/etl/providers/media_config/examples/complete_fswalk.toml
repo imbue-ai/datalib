@@ -1,6 +1,6 @@
 # A folder of music, photos and video on disk, with every option set. Files
 # are keyed on content hash, so one song in three folders is one row with
-# three locations. See the provider's INGEST.md for queries.
+# three locations. `datalib-step help media` has queries.
 [[groups]]
 id = "media"
 name = "Media"
@@ -20,6 +20,9 @@ payload_max_bytes = "8 GiB"    # above this, skip the tag-independent payload ha
 playlists = true               # index .m3u / .m3u8 playlists; default true
 skip_dataless = true           # skip cloud placeholders (Dropbox online-only, iCloud
                                # evicted files) rather than download them; default true
+when_deleted_upstream = "keep_local_copy"  # what was recorded about a file you delete
+                                           # stays, marked deleted; never the file itself.
+                                           # The default is "delete_local_copy"
 
 [steps.params.fswalk]
 path = "~/Music"  # the folder to scan
@@ -29,6 +32,6 @@ path = "~/Music"  # the folder to scan
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"
-network = "any"
+network = "none"
 inputs = ["media/ingest"]
 reads = "pinned"

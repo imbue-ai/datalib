@@ -3,7 +3,7 @@ import { displayTitle } from "../src/cards/title";
 
 describe("displayTitle", () => {
   it("prefers the declared title", () => {
-    expect(displayTitle("gridView()", "Search")).toBe("Search");
+    expect(displayTitle("searchView()", "Search")).toBe("Search");
   });
   it("falls back to the factory/alias name for name(...) source", () => {
     expect(displayTitle('myWidget({ q: "x" })', null)).toBe("myWidget");

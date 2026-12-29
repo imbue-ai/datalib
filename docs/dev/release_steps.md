@@ -8,10 +8,8 @@ steps", and the workflow is
 
 `release.yml` runs only when a `v*` tag is pushed, and a tag's run
 executes the tag's own tree — a re-run cannot pick up a fix. So a step
-that is wrong the first time it runs costs a release (v0.35.0 and
-v0.35.1 each lost their tarballs that way, to bugs in inline `run:`
-blocks no test ran). This page says what runs before a tag and what
-cannot.
+that is wrong the first time it runs costs a release. This page says
+what runs before a tag and what cannot.
 
 ## A patch release never changes a store's shape
 
@@ -33,8 +31,8 @@ workflow's `run:` blocks are one line each:
 | `runtime` job, "Stage the runtime" | `scripts/release/stage_runtime_asset.sh <triple>` | `runtime-<triple>.tar.gz` and its `.sha256` sidecar, from `scripts/stage_runtime.sh` |
 | `build` job, "Stage tarball" | `scripts/release/stage_tarball.sh <ref> <triple>` | `datalib-<triple>.tar.gz` and its sidecar: the `//datalib/backend:bin` binaries and, except on musl, `lib/libdoltlite`, the `latchkey` launcher, `git-hash`, `runtime.manifest` (the runtime asset, and on x86_64 gnu the CUDA module), every doc `datalib-step help docs` lists, at its path in the repo (written by the staged `datalib-step help <topic>`: `docs/agent_user.md`, `docs/user/raw_stores.md`, `configs/dag_example.toml`, …), `licenses/` |
 | `cuda` job, "Build and stage" | `scripts/release/build_cuda.sh <bazel flag>…`, which runs `stage_cuda.sh` | `ggml-cuda-x86_64-unknown-linux-gnu.tar.gz` (`lib/libggml-cuda.so`, our notice, llama.cpp's license and NVIDIA's for the CUDA runtime) and, for the `-cuda` image only, `cuda-libs-x86_64-unknown-linux-gnu.tar.gz` (cuBLAS and NVIDIA's license for it), each with its sidecar; it refuses a module that needs a symbol `datalib-step` does not export, or a library besides NVIDIA's driver that the staged cuBLAS lacks |
-| `tng-library` job, "Build the TNG library" | `bazel build //tests/fixtures:ingested_tng //tests/fixtures/curated:tng //tests/fixtures:sample_library` | `library.tar` and `config_body.toml`, the demo library the image syncs, and `datalib_curated.tar`, its curated stores (`tests/fixtures/README.md`); and, as an artifact of its own, `star_trek_tng_demo_library.zip` and its sidecar, which the release publishes (`docs/user/sample_library.md`) |
-| the image jobs, "Stage … into docker build context" | `scripts/release/stage_docker_context.sh <ctx> <arch> <triple> <assets> <library> [<cuda>]` | the build context `datalib/docker/Dockerfile` expects; `datalib/docker/stage_demo.sh` copies the library's archive in, and the image unpacks it; it unpacks the curated stores itself |
+| `sample-libraries` job, "Build the sample libraries" | `bazel build //examples/pride_and_prejudice:library //tests/fixtures:sample_library` | the two sample libraries the release publishes, `pride_and_prejudice_library.zip` and `star_trek_tng_demo_library.zip`, each with its sidecar (`docs/user/sample_library.md`). The first is also the image's demo library, and embeds nothing: its vectors are checked in (`examples/pride_and_prejudice/README.md`) |
+| the image jobs, "Stage … into docker build context" | `scripts/release/stage_docker_context.sh <ctx> <arch> <triple> <assets> <pride_and_prejudice_library.zip> [<cuda>]` | the build context `datalib/docker/Dockerfile` expects, the library unzipped into it as `demo/` |
 
 Each script writes into the current directory, prints what it wrote,
 and takes what a test cannot supply through environment variables
@@ -94,9 +92,9 @@ to a release, then does all of this in one step:
    publish, so this is an alarm rather than a guard.
 
 A release made this way never lacks an attestation, and an asset nobody
-attested never reaches one. So a release is writable by us only for as long as the upload takes, rather
-than for the whole run (50 minutes for v0.50.0), and a failed job leaves
-nothing open.
+attested never reaches one. So a release is writable by us only for as
+long as the upload takes, rather than for the whole run, and a failed
+job leaves nothing open.
 
 The repository's immutable-releases setting is on, so from step 5 GitHub
 refuses any change to the assets or the tag, to anyone. Nothing can be added
@@ -124,7 +122,13 @@ hash, not by `latest`, for the reason in
 After a release publishes, `uv run python scripts/release/pin_release.py vX.Y.Z`
 rewrites all four from what GitHub reports, which needs `gh` to hold
 `read:packages` (`gh auth refresh -s read:packages`). Wait for that tag's
-`devcontainer.yml` first, or it stops for want of the image. It refuses a release that is a draft, is not immutable, or has no
+`devcontainer.yml` first, or it stops for want of the image. If that run
+failed, the tag never gets an image, since a re-run builds the tag's own tree:
+fix the Dockerfile on `main`, dispatch `devcontainer.yml` there, and pass the
+tag it prints as `--devcontainer-tag sha-<commit>`. Only CI's image changes;
+the release is checked the same way.
+
+It refuses a release that is a draft, is not immutable, or has no
 successful `release.yml` run on its tag's commit. It then downloads the five
 tarballs, about 450 MB, and refuses any of them, and the image, that
 `gh attestation verify` does not pass for `release.yml` at that tag and
@@ -353,8 +357,7 @@ cache to leave anything in.
 - **`//tools:stage_runtime_test`** runs `stage_runtime_asset.sh` from
   a directory that is not the repo, with the relative `runtime` the
   workflow passes, then unpacks the asset, runs its Node, and checks
-  its latchkey `package.json` names the pinned `LATCHKEY_VERSION` and
-  that it carries no `qmd/` tree.
+  its latchkey `package.json` names the pinned `LATCHKEY_VERSION`.
 - **`//tools:stage_tarball_test`** runs `stage_tarball.sh` for four
   triples (gnu, the two musl ones naming their
   gnu sibling, mac) against the built binaries, unpacks each tarball
@@ -379,8 +382,7 @@ on its own runner before anything is published:
 - **`scripts/release/check_binaries.sh <tag> <dir>`** refuses backend
   binaries that were not built `-c opt` or whose `datalib-pipeline
   --version` is not the tag. Bazel's default mode leaves the Rust
-  unoptimized and a sync about twice as slow, and the app shipped that
-  way through v0.47.0, unstamped too. The `build` job runs it on the
+  unoptimized and a sync about twice as slow. The `build` job runs it on the
   tarball's binaries; the `macos-app-verify` job, through
   `build-signed-app.sh`, on the ones inside `Datalib.app`. It tells the
   mode from the Bazel output directory (`darwin_arm64-opt`,

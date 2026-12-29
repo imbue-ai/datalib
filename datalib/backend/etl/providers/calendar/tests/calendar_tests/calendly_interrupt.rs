@@ -1,6 +1,6 @@
 //! A Calendly download cut off at any request, then run again, ends
 //! with the store an uninterrupted run leaves
-//! (`datalib_etl_web::interrupt`). The meetings list over two pages and
+//! (`datalib_etl_test_support::interrupt`). The meetings list over two pages and
 //! one meeting's invitees over two more; run from an empty store, and
 //! from the store that run left against a Calendly where one meeting was
 //! renamed, one is gone and one was booked.
@@ -11,15 +11,13 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::stop::StopFlag;
-use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_calendar::ingest::calendly::{self, events_url, invitees_url};
 use datalib_etl_calendar::ingest::{db_path_for, RawDb};
+use datalib_etl_test_support::interrupt::{dump_tables, every_cut_resumes, run_whole, Rig};
 use datalib_etl_web::http::LatchkeySettings;
-use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
 use datalib_etl_web::playback;
 use serde_json::json;
 
-use crate::caldav_interrupt::{copy_store, every};
 use crate::calendly_playback::{event, fixture, invitee, me, page, USER};
 use datalib_sql::test_sql;
 
@@ -178,11 +176,8 @@ struct Calendly {
 impl Rig for Calendly {
     type Store = RawDb;
 
-    async fn seed(&self, dir: &Path) -> Result<()> {
-        match &self.earlier {
-            Some(earlier) => copy_store(earlier, dir),
-            None => Ok(()),
-        }
+    fn earlier(&self) -> Option<&Path> {
+        self.earlier.as_deref()
     }
 
     async fn open(&self, dir: &Path) -> Result<RawDb> {
@@ -205,17 +200,8 @@ impl Rig for Calendly {
         playback::scope(&self.playback, download).await.map(|_| ())
     }
 
-    async fn seal(&self, db: RawDb) -> Result<()> {
-        db.commit_all("test").await?;
-        db.close().await;
-        Ok(())
-    }
-
-    async fn contents(&self, dir: &Path) -> Result<String> {
-        let db = self.open(dir).await?;
-        let out = contents(&db).await;
-        db.close().await;
-        out
+    async fn contents(&self, db: &RawDb) -> Result<String> {
+        contents(db).await
     }
 }
 
@@ -242,12 +228,7 @@ async fn a_first_calendly_sync_cut_off_at_any_request_resumes_to_the_same_store(
         playback: tape(d.path(), Edition::Before),
         earlier: None,
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -258,19 +239,11 @@ async fn a_later_calendly_sync_cut_off_at_any_request_resumes_to_the_same_store(
         earlier: None,
     };
     let earlier = d.path().join("earlier");
-    std::fs::create_dir_all(&earlier).unwrap();
-    let db = first.open(&earlier).await.unwrap();
-    first.download(&db, StopFlag::new()).await.unwrap();
-    first.seal(db).await.unwrap();
+    run_whole(&first, &earlier).await.unwrap();
 
     let rig = Calendly {
         playback: tape(d.path(), Edition::After),
         earlier: Some(earlier),
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
 }

@@ -4,4 +4,4 @@
 use datalib_schema::kinds::Kind;
 
 pub const NOTE: Kind = Kind::new("Note");
-pub const HEADING: Kind = Kind::new("Heading");
+pub use datalib_etl_render::kinds::HEADING;

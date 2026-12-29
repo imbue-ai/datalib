@@ -6,8 +6,6 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use datalib_etl::processor::RunCtx;
-use datalib_etl::progress::Progress;
-use datalib_schema::problems::{metric_label, Severity, METRIC};
 
 use crate::events::{Emitter, OutputClaim};
 use crate::planned_source::{PlannedSource, Processors};
@@ -36,8 +34,8 @@ async fn run_unboxed(
     let processors = match &planned.processors {
         Processors::Ingest(processors) => processors,
         Processors::Kept => return keep(planned, tree_rel, emitter).await,
-        Processors::Render(_) => anyhow::bail!(
-            "the download driver was handed source {:?}'s render processors",
+        Processors::Render(_) | Processors::RenderAll(_) => anyhow::bail!(
+            "the download driver was handed source {:?}'s render",
             planned.name
         ),
     };
@@ -99,7 +97,10 @@ async fn run_unboxed(
     };
     let (ran, end) = datalib_etl::run_problems::noting_run_end(datalib_etl_web::retry::scope(
         guard.clone(),
-        datalib_etl::download_metrics::scope(metrics.clone(), body),
+        datalib_etl::download_metrics::scope(
+            metrics.clone(),
+            datalib_etl::download_run::scope(planned.params.clone(), body),
+        ),
     ))
     .await;
     // A source that stopped answering ends the run however the processor
@@ -115,8 +116,6 @@ async fn run_unboxed(
     let unfinished = end
         .unfinished
         .filter(|_| planned.reach == Some(datalib_source_common::Reach::Origin));
-
-    report_problems(&progress, &planned.raw_path).await;
 
     // What it got is committed; failing now is how the Manage row says
     // the rest is not, and the outcome still reports the version.
@@ -146,35 +145,10 @@ async fn keep(
         store.display()
     );
     tracing::info!(source = %planned.name, "not downloading: the raw store is kept as it is");
-    let progress = emitter.progress();
-    progress.set_message("Not downloading: keeps what it has");
-    report_problems(&progress, &planned.raw_path).await;
+    emitter
+        .progress()
+        .set_message("Not downloading: keeps what it has");
     published(planned, tree_rel).await
-}
-
-/// What the download could not fetch, counted the way every render step
-/// counts its own: the Manage row's errors and warnings. Whole store, zero
-/// included; never a reason to fail the step.
-async fn report_problems(progress: &Progress, raw_path: &Path) {
-    match datalib_etl::doltlite_raw::problem_counts_at_path(&datalib_etl::raw_layout::entities_db(
-        raw_path,
-    ))
-    .await
-    {
-        Ok(counts) => {
-            for severity in [Severity::Error, Severity::Warning] {
-                progress.metric(
-                    METRIC,
-                    &[metric_label(severity)],
-                    counts.get(&severity).copied().unwrap_or(0),
-                );
-            }
-        }
-        Err(e) => tracing::warn!(
-            error = %format!("{e:#}"),
-            "could not count the raw store's problems; the Manage row shows none"
-        ),
-    }
 }
 
 /// The raw store's version, as the step's output claim. A version that

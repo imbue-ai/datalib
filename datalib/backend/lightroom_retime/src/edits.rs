@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, FixedOffset, Timelike};
+use datalib_time::IsoOffsetTimestamp;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -21,7 +21,7 @@ pub struct Edit {
     pub line: usize,
     pub id_global: String,
     pub expected: String,
-    pub target: DateTime<FixedOffset>,
+    pub target: IsoOffsetTimestamp,
     pub why: Option<String>,
 }
 
@@ -62,16 +62,16 @@ pub fn parse(text: &str) -> Result<Vec<Edit>, Vec<String>> {
     }
 }
 
-fn parse_line(raw: &str) -> Result<(Line, DateTime<FixedOffset>), String> {
+fn parse_line(raw: &str) -> Result<(Line, IsoOffsetTimestamp), String> {
     let l: Line = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-    let target = DateTime::parse_from_rfc3339(&l.capture_time).map_err(|e| {
+    let target = datalib_time::parse_strict(&l.capture_time).map_err(|e| {
         format!(
             "capture_time {:?} is not a time with its offset, like \
              2024-07-01T14:00:00.000+02:00 ({e})",
             l.capture_time
         )
     })?;
-    if target.nanosecond() % 1_000_000 != 0 {
+    if target.wall().subsec_nanosecond() % 1_000_000 != 0 {
         return Err(format!(
             "capture_time {:?} is finer than the millisecond Lightroom keeps",
             l.capture_time
@@ -97,7 +97,7 @@ mod tests {
         let edits = parse(&format!("\n{}\n\n", line("2024-07-01T14:00:00.000+02:00"))).unwrap();
         assert_eq!(edits.len(), 1);
         assert_eq!(edits[0].line, 2);
-        assert_eq!(edits[0].target.offset().local_minus_utc(), 7200);
+        assert_eq!(edits[0].target.offset_secs(), 7200);
         assert_eq!(edits[0].why.as_deref(), Some("a reason"));
     }
 

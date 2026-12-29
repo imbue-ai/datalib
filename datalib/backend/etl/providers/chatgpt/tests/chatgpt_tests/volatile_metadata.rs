@@ -1,11 +1,12 @@
 //! ChatGPT's own product metadata on a message is not a change to the
 //! conversation.
 
+use datalib_etl_test_support::write_json;
 use std::fs;
 use std::time::Duration;
 
 use datalib_etl::store_handle::RawStoreHandle;
-use datalib_etl_chatgpt::ingest::{db::block_on_load_all, db_path_for, fetch, FetchOptions, RawDb};
+use datalib_etl_chatgpt::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_chatgpt::synthesize::ChatgptSynth;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
@@ -13,11 +14,6 @@ use serde_json::{json, Value};
 use tempfile::tempdir;
 
 const CONV: &str = "c-enterprise";
-
-fn write_json(path: &std::path::Path, v: &Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec_pretty(v).unwrap()).unwrap();
-}
 
 /// One conversation as the detail endpoint answers it, its assistant
 /// message carrying the models the switcher refuses, as of `denied`.
@@ -117,10 +113,11 @@ async fn a_re_fetch_that_moves_only_model_switcher_deny_leaves_the_row_alone() {
         "the rest of the message metadata stays content"
     );
 
-    let loaded = block_on_load_all(&db_path_for(&out_db)).unwrap();
+    let (_, held) = crate::support::loaded(&db_path_for(&out_db)).await;
     assert_eq!(
-        loaded.conversations[0].payload, newer,
-        "the loader puts the newest list back, so the wire object round-trips"
+        held.into_values().next(),
+        Some(newer),
+        "with the newest list laid back over it, the wire object round-trips"
     );
 }
 
@@ -144,7 +141,13 @@ async fn a_me_that_moves_only_first_name_leaves_the_row_alone() {
         write_json(&api.join("me.json"), &me(first_name));
         sync(&api, &playback, &out_db).await;
         let db = RawDb::open(&db_path_for(&out_db)).await.unwrap();
-        stored.push(db.load_me().await.unwrap().expect("me is stored"));
+        stored.push(
+            datalib_etl::account::load(db.pool())
+                .await
+                .unwrap()
+                .expect("the account")
+                .1,
+        );
         db.close().await;
     }
     assert_eq!(stored[0], stored[1], "only first_name moved");

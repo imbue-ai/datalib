@@ -1,11 +1,11 @@
 // A page links another page by its `datalib:node/…` name
 // (datalib/backend/uri/README.md), and a plain click on that link in the
-// document opens the other page beside the one it is in. The TNG Notion
+// document opens the other page in the tab, a step Back undoes. The TNG Notion
 // pages link each other: "Shift Roster" names "Bridge Operations Handbook".
 
 import { test, expect } from "@playwright/test";
 
-import { cardOf } from "./grid-helpers";
+import { backButton, cardOf } from "./grid-helpers";
 
 type Doc = { document_uuid: string; title: string | null; kind: string };
 
@@ -17,7 +17,7 @@ async function pageTitled(docs: Doc[], title: string): Promise<string> {
   return doc!.document_uuid;
 }
 
-test("a link to another page opens that page beside this one", async ({ page }) => {
+test("a link to another page opens that page in the tab, and Back returns", async ({ page }) => {
   const resp = await page.request.get("/applet/unified_grid_and_search_index/docs");
   expect(resp.ok()).toBe(true);
   const docs = (await resp.json()) as Doc[];
@@ -37,5 +37,7 @@ test("a link to another page opens that page beside this one", async ({ page }) 
   const opened = cardOf(page, `documentView(${JSON.stringify(to)}`);
   await expect(opened).toBeVisible({ timeout: 10_000 });
   await expect(opened).toContainText("Bridge Operations Handbook");
+  await expect(cardOf(page, `documentView(${JSON.stringify(from)}`)).toHaveCount(0);
+  await backButton(page).click();
   await expect(cardOf(page, `documentView(${JSON.stringify(from)}`)).toBeVisible();
 });

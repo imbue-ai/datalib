@@ -1,0 +1,19 @@
+{
+  "other_photos_v2": [
+    {
+      "uri": "your_facebook_activity/posts/media/your_posts/200000000000004.png",
+      "creation_timestamp": 12597672360,
+      "media_metadata": {
+        "photo_metadata": {
+          "exif_data": [
+            {
+              "upload_ip": "10.0.0.1",
+              "taken_timestamp": 12597672365
+            }
+          ]
+        }
+      },
+      "description": "The bridge, an hour later."
+    }
+  ]
+}

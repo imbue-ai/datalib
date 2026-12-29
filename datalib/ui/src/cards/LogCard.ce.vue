@@ -60,7 +60,7 @@ function onScope(s: LogScope) {
 }
 
 function onOpened(seq: number) {
-  props.ctx.host.openCards(logLineSource(seq));
+  props.ctx.host.open(logLineSource(seq));
 }
 </script>
 
@@ -74,7 +74,7 @@ function onOpened(seq: number) {
     :jump-to-end="opts.jumpToEnd"
     @scope-changed="onScope"
     @line-opened="onOpened"
-    @open-card="(source: string) => props.ctx.host.openCards(source)"
+    @open-card="(source: string) => props.ctx.host.open(source)"
   />
 </template>
 

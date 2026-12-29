@@ -1,0 +1,50 @@
+[
+  {
+    "media": [],
+    "label_values": [
+      {
+        "label": "Visit time",
+        "timestamp_value": 12597624000
+      },
+      {
+        "title": "Place",
+        "dict": [
+          {
+            "title": "",
+            "dict": [
+              {
+                "label": "Name",
+                "value": "Ten Forward"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "fbid": "170100000000403"
+  },
+  {
+    "media": [],
+    "label_values": [
+      {
+        "label": "Visit time",
+        "timestamp_value": 12598027200
+      },
+      {
+        "title": "Place",
+        "dict": [
+          {
+            "title": "",
+            "dict": [
+              {
+                "label": "Name",
+                "value": "Farpoint Station"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "fbid": "170100000000404"
+  }
+]

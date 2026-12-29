@@ -5,12 +5,10 @@
 //! records what is held; nothing here stamps a record done on its own.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
-use sqlx::sqlite::SqlitePool;
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Sqlite, Transaction};
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_in_tx};
@@ -20,14 +18,14 @@ use datalib_etl::sweep::{self, Sweeps};
 use datalib_etl_claude_config::WhenDeletedUpstream;
 use datalib_etl_web::owed::{self, Listed};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::SignedDuration;
 
 use super::schema_raw::{
     full_ddl, ClaudeRemoteMediaRow, ConversationAttachmentRow, ConversationRow, CoworkEventRow,
-    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, CONVERSATIONS_BY_ORG, COWORK_EVENTS,
-    COWORK_EVENTS_OWNED_BY, COWORK_SESSIONS, COWORK_SESSIONS_BY_ORG, LADDER, PROJECTS,
-    REMOTE_MEDIA,
+    CoworkSessionRow, ProjectDocRow, ProjectRow, ATTACHMENTS, CONVERSATIONS_BY_ORG,
+    COWORK_SESSIONS, COWORK_SESSIONS_BY_ORG, LADDER, PROJECTS, REMOTE_MEDIA,
 };
-use datalib_sql::{sql, Sql};
+use datalib_sql::sql;
 
 pub use datalib_etl::doltlite_raw::db_path_for;
 
@@ -79,40 +77,31 @@ impl RawDb {
         &self,
         key: &str,
         now: &IsoOffsetTimestamp,
-    ) -> Result<Option<chrono::Duration>> {
+    ) -> Result<Option<SignedDuration>> {
         SWEEPS.age(self.pool(), key, now).await
     }
 
     /// How long before `now` each project's docs were last listed, by
-    /// project, for every project with a marker.
+    /// project, for every project whose docs a listing has held: its
+    /// `project_docs_listings` sidecar is stamped by every listing.
     pub async fn project_docs_sweep_ages(
         &self,
         now: &IsoOffsetTimestamp,
-    ) -> Result<HashMap<String, chrono::Duration>> {
-        let prefix = SWEEPS.scope("project_docs:");
+    ) -> Result<HashMap<String, SignedDuration>> {
         let rows: Vec<(String, String)> = sql!(
-            "claude.list_project_docs_sweep_ages",
-            "SELECT scope, last_seen_at_utc FROM sync_scope_state WHERE scope LIKE ? || '%'"
+            "claude.list_project_docs_listing_ages",
+            "SELECT id, fetched_at_utc FROM project_docs_listings_bookkeeping \
+             WHERE fetched_at_utc IS NOT NULL"
         )
         .query_as()
-        .bind(&prefix)
         .fetch_all(self.pool())
         .await
-        .context("select the project docs sweep markers")?;
+        .context("select when each project's docs were listed")?;
         let mut out = HashMap::with_capacity(rows.len());
-        for (scope, stamp) in rows {
-            out.insert(
-                scope[prefix.len()..].to_string(),
-                sweep::age_of(&stamp, now)?,
-            );
+        for (project, stamp) in rows {
+            out.insert(project, sweep::age_of(&stamp, now)?);
         }
         Ok(out)
-    }
-
-    pub async fn record_sweep(&self, key: &str, now: &IsoOffsetTimestamp) -> Result<()> {
-        let mut tx = self.pool().begin().await.context("begin sweep tx")?;
-        record_sweep_in_tx(&mut tx, key, now).await?;
-        tx.commit().await.context("commit sweep tx")
     }
 
     /// The orgs listed, and the marker that says when to list them
@@ -132,14 +121,6 @@ impl RawDb {
     /// [`Self::sweep_age`] hit serves instead of re-listing upstream.
     pub async fn load_orgs(&self) -> Result<Vec<Value>> {
         dr::load_payloads(self.pool(), "orgs").await
-    }
-
-    pub async fn load_users(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "users").await
-    }
-
-    pub async fn first_user_uuid(&self) -> Result<Option<String>> {
-        first_user_uuid_from(self.pool()).await
     }
 
     // ── projects ───────────────────────────────────────────────────
@@ -214,16 +195,7 @@ impl RawDb {
         .execute(&mut **tx)
         .await
         .with_context(|| format!("list the docs of {project_uuid}"))?;
-        record_sweep_in_tx(tx, &super::project_docs_sweep_key(project_uuid), now).await?;
         Ok(rows.len())
-    }
-
-    pub async fn load_projects(&self) -> Result<Vec<LoadedProject>> {
-        load_projects_from(self.pool()).await
-    }
-
-    pub async fn load_project_docs(&self) -> Result<Vec<LoadedProjectDoc>> {
-        load_project_docs_from(self.pool()).await
     }
 
     // ── conversations ──────────────────────────────────────────────
@@ -292,7 +264,7 @@ async fn list_attachments_in_tx(
         let id = ConversationAttachmentRow::pk_recipe(owner, file_uuid);
         sql!(
             "claude.insert_attachment_edge",
-            "INSERT INTO claude_attachments (id, conversation_uuid, file_uuid, blake3) \
+            "INSERT INTO claude_attachments (id, owner_id, name, blake3) \
              VALUES (?, ?, ?, NULL) ON CONFLICT(id) DO NOTHING"
         )
         .query()
@@ -334,9 +306,9 @@ impl RawDb {
         let rows: Vec<(String, Option<String>)> = sql!(
             "claude.list_attachments_with_held_version",
             "SELECT a.id, coalesce(b.held_version, c.held_version) FROM claude_attachments a \
-             LEFT JOIN conversations_bookkeeping b ON b.id = a.conversation_uuid \
-             LEFT JOIN cowork_sessions_bookkeeping c ON c.id = a.conversation_uuid \
-             ORDER BY a.conversation_uuid, a.file_uuid"
+             LEFT JOIN conversations_bookkeeping b ON b.id = a.owner_id \
+             LEFT JOIN cowork_sessions_bookkeeping c ON c.id = a.owner_id \
+             ORDER BY a.owner_id, a.name"
         )
         .query_as()
         .fetch_all(self.pool())
@@ -354,8 +326,8 @@ impl RawDb {
     pub async fn blake3_of_file(&self, file_uuid: &str) -> Result<Option<String>> {
         sql!(
             "claude.find_blake3_by_file_uuid",
-            "SELECT blake3 FROM claude_attachments \
-             WHERE file_uuid = ? AND blake3 IS NOT NULL LIMIT 1"
+            "SELECT blake3 FROM claude_attachments INDEXED BY claude_attachments_by_name \
+             WHERE name = ? AND blake3 IS NOT NULL LIMIT 1"
         )
         .query_scalar()
         .bind(file_uuid)
@@ -408,7 +380,7 @@ impl RawDb {
     ) -> Result<(usize, usize)> {
         let held: i64 = sql!(
             "claude.count_org_conversations",
-            "SELECT COUNT(*) FROM conversations WHERE org_uuid = ?"
+            "SELECT COUNT(*) FROM conversations INDEXED BY conversations_org WHERE org_uuid = ?"
         )
         .query_scalar()
         .bind(org_uuid)
@@ -435,7 +407,7 @@ impl RawDb {
     pub async fn prune_unlisted_stubs(&self, listed: &HashSet<String>) -> Result<usize> {
         let stubs: Vec<String> = sql!(
             "claude.list_conversation_stubs",
-            "SELECT id FROM conversations WHERE org_uuid IS NULL AND payload IS NULL"
+            "SELECT id FROM conversations INDEXED BY conversations_org WHERE org_uuid IS NULL AND payload IS NULL"
         )
         .query_scalar()
         .fetch_all(self.pool())
@@ -516,10 +488,6 @@ impl RawDb {
         Ok(org.flatten())
     }
 
-    pub async fn load_conversations(&self) -> Result<Vec<LoadedConversation>> {
-        load_conversations_from(self.pool()).await
-    }
-
     // ── Cowork tasks ───────────────────────────────────────────────
 
     /// A Cowork task and its whole log: the log was read whole, so an
@@ -560,17 +528,21 @@ impl RawDb {
             });
         }
         bulk_upsert_entity_in_tx(tx, &events).await?;
-        let keep: HashSet<String> = events.iter().map(|e| e.id_and_payload.id.clone()).collect();
-        datalib_etl::prune::prune_scope_in_tx(
-            tx,
-            COWORK_EVENTS,
-            Scope::by(
-                COWORK_EVENTS_OWNED_BY.index,
-                &[(COWORK_EVENTS_OWNED_BY.column, &s.id)],
-            ),
-            &keep,
+        let keep: Vec<&str> = events
+            .iter()
+            .map(|e| e.id_and_payload.id.as_str())
+            .collect();
+        sql!(
+            "claude.delete_cowork_events_the_session_no_longer_has",
+            "DELETE FROM cowork_events INDEXED BY sqlite_autoindex_cowork_events_1 \
+             WHERE session_id = ? AND id NOT IN (SELECT value FROM json_each(?))"
         )
-        .await?;
+        .query()
+        .bind(&s.id)
+        .bind(serde_json::to_string(&keep)?)
+        .execute(&mut **tx)
+        .await
+        .with_context(|| format!("prune the events of cowork session {}", s.id))?;
         let payloads: Vec<&str> = events
             .iter()
             .map(|e| e.id_and_payload.payload.as_str())
@@ -605,13 +577,7 @@ impl RawDb {
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
     ) -> Result<()> {
-        datalib_etl::prune::delete_owned_in_tx(
-            tx,
-            COWORK_EVENTS,
-            COWORK_EVENTS_OWNED_BY,
-            &[id.to_string()],
-        )
-        .await?;
+        delete_cowork_events_of(tx, &[id.to_string()]).await?;
         delete_edges_of(tx, &[id.to_string()]).await?;
         sql!(
             "claude.delete_cowork_session",
@@ -637,7 +603,7 @@ impl RawDb {
     ) -> Result<(usize, usize)> {
         let held: i64 = sql!(
             "claude.count_org_cowork_sessions",
-            "SELECT COUNT(*) FROM cowork_sessions WHERE org_uuid = ?"
+            "SELECT COUNT(*) FROM cowork_sessions INDEXED BY cowork_sessions_by_org WHERE org_uuid = ?"
         )
         .query_scalar()
         .bind(org_uuid)
@@ -653,13 +619,7 @@ impl RawDb {
             keep,
         )
         .await?;
-        datalib_etl::prune::delete_owned_in_tx(
-            &mut tx,
-            COWORK_EVENTS,
-            COWORK_EVENTS_OWNED_BY,
-            &unlisted.deleted,
-        )
-        .await?;
+        delete_cowork_events_of(&mut tx, &unlisted.deleted).await?;
         delete_edges_of(&mut tx, &unlisted.deleted).await?;
         tx.commit().await.context("commit cowork prune tx")?;
         let collection = format!("claude org {org_uuid} cowork sessions");
@@ -678,78 +638,6 @@ pub struct CoworkSession {
     /// The session, canonicalized.
     pub session: Value,
     pub events: Vec<Value>,
-}
-
-/// One Cowork task as it sits between download and render: the session
-/// and its log in order.
-#[derive(Debug, Clone)]
-pub struct LoadedCoworkSession {
-    pub id: String,
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
-    pub session: Value,
-    pub events: Vec<Value>,
-}
-
-/// Every stored Cowork task, without its log: [`load_cowork_events_into`]
-/// reads the log of the ones a render wants.
-pub async fn load_cowork_sessions_from(pool: &SqlitePool) -> Result<Vec<LoadedCoworkSession>> {
-    let rows = sql!(
-        "claude.load_cowork_sessions",
-        "SELECT id, org_uuid, org_name, json(payload) AS payload FROM cowork_sessions \
-          WHERE payload IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load cowork sessions")?;
-    let mut sessions = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let session = row_payload(r, COWORK_SESSIONS)?;
-        sessions.push(LoadedCoworkSession {
-            id: r.try_get("id")?,
-            org_uuid: r.try_get("org_uuid")?,
-            org_name: r.try_get("org_name")?,
-            session,
-            events: Vec::new(),
-        });
-    }
-    Ok(sessions)
-}
-
-/// The logs of `sessions`, in order. `session_id` leads the table's key,
-/// so each session's events are one range of the store.
-pub const LOAD_COWORK_EVENTS_SQL: Sql = sql!(
-    "claude.load_cowork_events_for_sessions",
-    "SELECT id, session_id, json(payload) AS payload FROM cowork_events \
-      WHERE session_id IN (SELECT value FROM json_each(?1)) AND payload IS NOT NULL \
-      ORDER BY session_id, sequence_num, id"
-);
-
-pub async fn load_cowork_events_into(
-    pool: &SqlitePool,
-    sessions: &mut [LoadedCoworkSession],
-) -> Result<()> {
-    let ids: Vec<&str> = sessions.iter().map(|s| s.id.as_str()).collect();
-    let events = LOAD_COWORK_EVENTS_SQL
-        .query()
-        .bind(serde_json::to_string(&ids)?)
-        .fetch_all(pool)
-        .await
-        .context("load cowork events")?;
-    let at: HashMap<String, usize> = sessions
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.id.clone(), i))
-        .collect();
-    for r in &events {
-        let session_id: String = r.try_get("session_id")?;
-        let Some(&i) = at.get(&session_id) else {
-            continue;
-        };
-        sessions[i].events.push(row_payload(r, COWORK_EVENTS)?);
-    }
-    Ok(())
 }
 
 pub(crate) async fn record_sweep_in_tx(
@@ -788,158 +676,23 @@ pub fn files_of(conv: &Value) -> Vec<Value> {
     out
 }
 
-/// One project as it sits between download and render.
-#[derive(Debug, Clone)]
-pub struct LoadedProject {
-    pub id: String,
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
-    pub payload: Value,
-}
-
-/// One knowledge document, with its owning project surfaced out of the
-/// payload so render can group docs into render units without re-parsing every one.
-#[derive(Debug, Clone)]
-pub struct LoadedProjectDoc {
-    pub id: String,
-    pub project_uuid: String,
-    pub payload: Value,
-}
-
-pub async fn load_conversations_from(pool: &SqlitePool) -> Result<Vec<LoadedConversation>> {
-    let rows = sql!(
-        "claude.load_conversations",
-        "SELECT id, org_uuid, org_name, json(payload) AS payload FROM conversations \
-          WHERE payload IS NOT NULL ORDER BY id"
+/// Deletes every event of `sessions`. An event comes inside its
+/// session's fetch, so it has no sidecar and no problem of its own.
+async fn delete_cowork_events_of(
+    tx: &mut Transaction<'_, Sqlite>,
+    sessions: &[String],
+) -> Result<()> {
+    sql!(
+        "claude.delete_cowork_events_of_sessions",
+        "DELETE FROM cowork_events INDEXED BY sqlite_autoindex_cowork_events_1 \
+         WHERE session_id IN (SELECT value FROM json_each(?))"
     )
     .query()
-    .fetch_all(pool)
+    .bind(serde_json::to_string(sessions)?)
+    .execute(&mut **tx)
     .await
-    .context("load_conversations")?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let payload = row_payload(r, "conversations")?;
-        out.push(LoadedConversation {
-            id: r.try_get("id").unwrap_or_default(),
-            org_uuid: r.try_get("org_uuid")?,
-            org_name: r.try_get("org_name")?,
-            payload,
-        });
-    }
-    Ok(out)
-}
-
-pub async fn first_user_uuid_from(pool: &SqlitePool) -> Result<Option<String>> {
-    let row = sql!(
-        "claude.find_first_user_id",
-        "SELECT id FROM users ORDER BY id LIMIT 1"
-    )
-    .query()
-    .fetch_optional(pool)
-    .await
-    .context("first_user_uuid")?;
-    row.map(|r| r.try_get::<String, _>("id"))
-        .transpose()
-        .context("users id")
-}
-
-pub async fn load_projects_from(pool: &SqlitePool) -> Result<Vec<LoadedProject>> {
-    let rows = sql!(
-        "claude.load_projects",
-        "SELECT id, org_uuid, org_name, json(payload) AS payload FROM projects \
-          WHERE payload IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load_projects")?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let payload = row_payload(r, "projects")?;
-        out.push(LoadedProject {
-            id: r.try_get("id").unwrap_or_default(),
-            org_uuid: r.try_get("org_uuid")?,
-            org_name: r.try_get("org_name")?,
-            payload,
-        });
-    }
-    Ok(out)
-}
-
-pub async fn load_project_docs_from(pool: &SqlitePool) -> Result<Vec<LoadedProjectDoc>> {
-    let rows = sql!(
-        "claude.load_project_docs",
-        "SELECT id, project_uuid, json(payload) AS payload FROM project_docs \
-          WHERE payload IS NOT NULL AND project_uuid IS NOT NULL ORDER BY id"
-    )
-    .query()
-    .fetch_all(pool)
-    .await
-    .context("load_project_docs")?;
-    let mut out = Vec::with_capacity(rows.len());
-    for r in &rows {
-        let payload = row_payload(r, "project_docs")?;
-        let project_uuid: String = r.try_get("project_uuid")?;
-        out.push(LoadedProjectDoc {
-            id: r.try_get("id").unwrap_or_default(),
-            project_uuid,
-            payload,
-        });
-    }
-    Ok(out)
-}
-
-/// `None` only for a SQL `NULL`; a payload that does not parse is an
-/// error naming the row.
-fn row_payload(r: &sqlx::sqlite::SqliteRow, table: &str) -> Result<Value> {
-    let id = || r.try_get::<String, _>("id").unwrap_or_default();
-    let s: Option<String> = r.try_get("payload").context("payload column")?;
-    let s = s.with_context(|| format!("{table} {}: the payload is NULL", id()))?;
-    serde_json::from_str(&s)
-        .with_context(|| format!("{table} {}: the payload does not parse", id()))
-}
-
-#[derive(Debug, Clone)]
-pub struct LoadedConversation {
-    pub id: String,
-    /// Owning Anthropic organization, or `None`.
-    pub org_uuid: Option<String>,
-    pub org_name: Option<String>,
-    pub payload: Value,
-}
-
-#[derive(Clone, Default)]
-pub struct LoadedRaw {
-    pub users: Vec<Value>,
-    pub first_user_uuid: Option<String>,
-    pub conversations: Vec<LoadedConversation>,
-}
-
-/// Synchronous helper for tests that want a snapshot of every entity
-/// table at a fixed point in time. Production render uses
-/// `datalib_etl_claude_render::render::parse::parse(..., last_render_hash)` instead;
-/// this one ignores the cursor and loads everything. Attachment bytes
-/// are NOT loaded here — tests that need them load a `BlobBundle`
-/// via `BlobBundle::load_many(...)` directly.
-pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
-    let path = db_path.to_path_buf();
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let db = RawDb::open(&path).await?;
-            let loaded = async {
-                Ok::<_, anyhow::Error>(LoadedRaw {
-                    users: db.load_users().await?,
-                    first_user_uuid: db.first_user_uuid().await?,
-                    conversations: db.load_conversations().await?,
-                })
-            }
-            .await;
-            // Closed, not dropped: the caller opens this store again next,
-            // and a connection still closing is a writer still holding it.
-            db.close().await;
-            loaded
-        })
-    })
+    .context("delete the events of cowork sessions")?;
+    Ok(())
 }
 
 /// Deletes the attachment and remote-media edges of `owners`, which go.
@@ -959,8 +712,7 @@ pub(super) async fn delete_edges_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::schema_raw::{OrgRow, UserRow};
-    use datalib_etl::bulk::bulk_upsert_in_tx;
+    use crate::ingest::schema_raw::OrgRow;
     use datalib_etl::doltlite_raw::WirePayload;
     use serde_json::json;
 
@@ -970,24 +722,9 @@ mod tests {
     }
 
     fn later(minutes: i64) -> datalib_time::IsoOffsetTimestamp {
-        datalib_time::IsoOffsetTimestamp::try_from(
-            now().inner() + chrono::Duration::minutes(minutes),
-        )
-        .unwrap()
-    }
-
-    fn make_user(id: &str, email: &str, name: &str) -> UserRow {
-        UserRow {
-            id_and_payload: WirePayload {
-                id: id.into(),
-                payload: serde_json::to_string(
-                    &json!({"uuid": id, "email_address": email, "full_name": name}),
-                )
-                .unwrap(),
-            },
-            email: Some(email.into()),
-            full_name: Some(name.into()),
-        }
+        now()
+            .checked_add(SignedDuration::from_mins(minutes))
+            .unwrap()
     }
 
     fn make_org(id: &str, name: &str) -> OrgRow {
@@ -1000,51 +737,15 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn user_and_org_round_trip() {
-        let d = tempfile::tempdir().unwrap();
-        let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        {
-            let mut tx = db.pool().begin().await.unwrap();
-            bulk_upsert_in_tx(&mut tx, &[make_user("u1", "x@y", "X")], &now())
-                .await
-                .unwrap();
-            bulk_upsert_in_tx(&mut tx, &[make_org("org-a", "A Org")], &now())
-                .await
-                .unwrap();
-            tx.commit().await.unwrap();
-        }
-        assert_eq!(db.first_user_uuid().await.unwrap(), Some("u1".into()));
+    async fn record_sweep(db: &RawDb) {
+        let mut tx = db.pool().begin().await.unwrap();
+        record_sweep_in_tx(&mut tx, "orgs", &now()).await.unwrap();
+        tx.commit().await.unwrap();
     }
 
     /// A cold store has no marker, so `fetch` still makes the live
     /// `/organizations` call — which is what keeps that call working as a
     /// credential preflight on the run where a bad credential is likely.
-    /// A stored payload that would not parse read as no row, so render
-    /// lost the conversation without a word. `1e999` passes SQLite's
-    /// `json()` and overflows serde_json's f64.
-    #[tokio::test]
-    async fn a_conversation_that_does_not_parse_is_an_error() {
-        let d = tempfile::tempdir().unwrap();
-        let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        test_sql!(r#"INSERT INTO conversations (id, payload) VALUES ('c0', '{"uuid": "c0"}')"#)
-            .query()
-            .execute(db.pool())
-            .await
-            .unwrap();
-        let loaded = load_conversations_from(db.pool()).await.unwrap();
-        let ids: Vec<&str> = loaded.iter().map(|c| c.id.as_str()).collect();
-        assert_eq!(ids, ["c0"]);
-        assert_eq!(loaded[0].payload["uuid"], "c0");
-
-        test_sql!(r#"INSERT INTO conversations (id, payload) VALUES ('c1', '{"uuid": "c1", "warp": 1e999}')"#).query()
-        .execute(db.pool())
-        .await
-        .unwrap();
-        let err = load_conversations_from(db.pool()).await.unwrap_err();
-        assert!(format!("{err:#}").contains("conversations c1"), "{err:#}");
-    }
-
     #[tokio::test]
     async fn sweep_age_is_none_before_any_sweep() {
         let d = tempfile::tempdir().unwrap();
@@ -1074,7 +775,7 @@ mod tests {
             .await
             .unwrap()
             .expect("marker recorded");
-        assert_eq!(age, chrono::Duration::minutes(5));
+        assert_eq!(age, SignedDuration::from_mins(5));
         assert!(
             age < super::super::ORGS_TTL,
             "a just-recorded sweep must be inside the TTL"
@@ -1093,8 +794,8 @@ mod tests {
     async fn record_sweep_is_idempotent() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        db.record_sweep("orgs", &now()).await.unwrap();
-        db.record_sweep("orgs", &now()).await.unwrap();
+        record_sweep(&db).await;
+        record_sweep(&db).await;
         let n: i64 =
             test_sql!("SELECT COUNT(*) FROM sync_scope_state WHERE scope = 'claude:sweep:orgs'")
                 .query_scalar()
@@ -1106,14 +807,12 @@ mod tests {
 
     /// The marker is namespaced per provider and per key, so it can share
     /// `sync_scope_state` with slack's markers and with the real resume
-    /// cursors without collisions; the per-project markers are read as a
-    /// set by project.
+    /// cursors without collisions.
     #[tokio::test]
     async fn sweep_keys_are_namespaced() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        db.record_sweep("orgs", &now()).await.unwrap();
-        db.record_sweep("project_docs:p-1", &now()).await.unwrap();
+        record_sweep(&db).await;
         assert!(db.sweep_age("orgs", &now()).await.unwrap().is_some());
         assert!(
             db.sweep_age("something-else", &now())
@@ -1122,11 +821,36 @@ mod tests {
                 .is_none(),
             "an unrelated key must not see the orgs marker"
         );
+    }
+
+    /// A project's docs listing is as old as its sidecar's stamp, which
+    /// holding the listing writes; nothing else records it.
+    #[tokio::test]
+    async fn a_docs_listing_is_aged_by_its_sidecar() {
+        let d = tempfile::tempdir().unwrap();
+        let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
+        let mut tx = db.pool().begin().await.unwrap();
+        datalib_etl_web::owed::hold(
+            &mut tx,
+            crate::ingest::schema_raw::PROJECT_DOCS_LISTINGS,
+            "p-1",
+            Some("v1"),
+            &now(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
         let ages = db.project_docs_sweep_ages(&later(5)).await.unwrap();
         assert_eq!(
             ages.into_iter().collect::<Vec<_>>(),
-            [("p-1".to_string(), chrono::Duration::minutes(5))]
+            [("p-1".to_string(), SignedDuration::from_mins(5))]
         );
+        let markers: i64 = test_sql!("SELECT COUNT(*) FROM sync_scope_state")
+            .query_scalar()
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(markers, 0);
     }
 
     /// A sweep's age is measured from the run's now, not the wall clock:
@@ -1136,7 +860,7 @@ mod tests {
     async fn sweep_age_is_measured_from_the_runs_now() {
         let d = tempfile::tempdir().unwrap();
         let db = RawDb::open(&d.path().join("a.doltlite_db")).await.unwrap();
-        db.record_sweep("orgs", &now()).await.unwrap();
+        record_sweep(&db).await;
         let age = db.sweep_age("orgs", &later(7 * 60)).await.unwrap().unwrap();
         assert!(age > super::super::ORGS_TTL, "{age}");
     }
@@ -1247,13 +971,11 @@ mod tests {
         let listed = |db: &RawDb| {
             let pool = db.pool().clone();
             async move {
-                test_sql!(
-                    "SELECT conversation_uuid || ' ' || url FROM claude_remote_media ORDER BY url"
-                )
-                .query_scalar::<String>()
-                .fetch_all(&pool)
-                .await
-                .unwrap()
+                test_sql!("SELECT owner_id || ' ' || name FROM claude_remote_media ORDER BY name")
+                    .query_scalar::<String>()
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap()
             }
         };
         for (payload, want) in [

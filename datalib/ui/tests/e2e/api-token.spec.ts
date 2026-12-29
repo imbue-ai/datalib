@@ -46,7 +46,7 @@ test("?token= mints a session cookie, then the app runs on it", async ({ page, c
   // the /applet/unified_grid_and_search_index/search behind the Dashboard's latest activity, and
   // everything else the page asked for — no per-request token plumbing
   // anywhere in the UI.
-  const firstRow = cardOf(page, "latestActivityView()").locator(".recent").first();
+  const firstRow = cardOf(page, "dashboardView()").locator(".row.recent").first();
   await expect(firstRow).toBeVisible({ timeout: 20_000 });
 
   // And a fresh navigation with no token at all now works, because the

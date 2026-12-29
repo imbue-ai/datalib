@@ -48,8 +48,9 @@
 //! 16. `backup_secrets.rs`: a WhatsApp or Signal ingest names the
 //!     variable holding its backup secret.
 //! 17. `check_verb.rs`: the `datalib-step` entry's `verbs` take `check`.
-//! 18. `annotations_applet.rs`: a config with the contacts app gets the
-//!     Annotations app beside it, which holds the contacts' labels.
+//! 18. `annotations_applet.rs`: a config with the contacts app or the
+//!     grid applet gets the Annotations app, which holds the contacts'
+//!     labels and the bookmarks.
 //!
 //! Every rewrite after `convert.rs` is also one `datalib-http` makes by
 //! itself ([`UNATTENDED`]), and every one before `explicit_steps.rs`
@@ -60,9 +61,11 @@ pub mod annotations_applet;
 pub mod applet_network;
 pub mod backup_secrets;
 pub mod check_verb;
+pub mod config_entries;
 pub mod conversation_settings;
 pub mod convert;
 pub mod explicit_steps;
+pub mod held_network;
 pub mod index_name;
 pub mod index_step_name;
 pub mod input_patterns;
@@ -151,6 +154,9 @@ pub fn detect(text: &str) -> Result<LegacyFormat> {
     if applet_network::is_retired(text)? {
         return Ok(LegacyFormat::NoAppletNetwork);
     }
+    if config_entries::is_retired(text)? {
+        return Ok(LegacyFormat::NoConfigEntries);
+    }
     bail!("this config is already in the current shape — there is nothing to migrate")
 }
 
@@ -173,7 +179,8 @@ pub fn convert(text: &str) -> Result<String> {
         | LegacyFormat::UnnamedBackupSecret
         | LegacyFormat::UncheckedParams
         | LegacyFormat::NoStepNetwork
-        | LegacyFormat::NoAppletNetwork => text.to_string(),
+        | LegacyFormat::NoAppletNetwork
+        | LegacyFormat::NoConfigEntries => text.to_string(),
         _ => convert::rewrite(text)?,
     };
     let out = lowercase_ids::rewrite(&out)?;
@@ -211,6 +218,7 @@ pub fn convert(text: &str) -> Result<String> {
     };
     let out = step_network::rewrite(&out)?;
     let out = applet_network::rewrite(&out)?;
+    let out = config_entries::rewrite(&out)?;
     // The conversion is value-level, so anything the loader would refuse in
     // the result surfaces here rather than on the next run. Report what the
     // runner rejected and let the message speak.
@@ -336,8 +344,9 @@ pub fn upgrade_backup_secrets(text: &str) -> Result<Option<String>> {
 
 /// Add `check` to `datalib-step`'s verbs (`check_verb.rs`). Refused,
 /// naming the program, when its `verbs` spans lines.
-/// Add the Annotations app beside the contacts app, which no longer holds
-/// labels (`annotations_applet.rs`).
+/// Add the Annotations app to a config that runs the contacts app or the
+/// grid applet: it holds the labels and bookmarks they no longer do
+/// (`annotations_applet.rs`).
 pub fn upgrade_annotations_applet(text: &str) -> Result<Option<String>> {
     if !annotations_applet::is_retired(text).unwrap_or(false) {
         return Ok(None);
@@ -361,6 +370,15 @@ pub fn upgrade_step_network(text: &str) -> Result<Option<String>> {
 
 /// Write `network = "any"` on each applet that names no `network`
 /// (`applet_network.rs`).
+pub fn upgrade_config_entries(text: &str) -> Result<Option<String>> {
+    if !config_entries::is_retired(text).unwrap_or(false) {
+        return Ok(None);
+    }
+    let out = config_entries::rewrite(text)?;
+    refuse_a_loss(text, &out, str::to_string)?;
+    Ok(Some(out))
+}
+
 pub fn upgrade_applet_network(text: &str) -> Result<Option<String>> {
     if !applet_network::is_retired(text).unwrap_or(false) {
         return Ok(None);
@@ -391,8 +409,8 @@ pub fn upgrade_explicit_steps(text: &str) -> Result<Option<String>> {
     }
     let out = explicit_steps::rewrite(text)?;
     refuse_a_loss_between(
-        datalib_dag::config_check::check_text(text),
-        datalib_dag::config_check::check_text(&out),
+        datalib_step_graph::config_check::check_text(text),
+        datalib_step_graph::config_check::check_text(&out),
         str::to_string,
         &[],
     )?;
@@ -402,13 +420,13 @@ pub fn upgrade_explicit_steps(text: &str) -> Result<Option<String>> {
 /// What the loader makes of `text` once [`folded`] and then
 /// `explicit_steps.rs` have brought it to the shape the runner reads,
 /// which every other rewrite's text is a step or more short of.
-pub(crate) fn check_as_current(text: &str) -> datalib_dag::config_check::ConfigCheck {
+pub(crate) fn check_as_current(text: &str) -> datalib_step_graph::config_check::ConfigCheck {
     let folded = folded(text);
     let current = match explicit_steps::is_retired(&folded) {
         Ok(true) => explicit_steps::rewrite(&folded).ok(),
         _ => None,
     };
-    datalib_dag::config_check::check_text(current.as_deref().unwrap_or(&folded))
+    datalib_step_graph::config_check::check_text(current.as_deref().unwrap_or(&folded))
 }
 
 /// Fold each source's `keyword_index` into `grid_index`
@@ -528,7 +546,7 @@ pub struct Rewrite {
 /// Every unattended rewrite, in the order they are made. `datalib-http`
 /// runs these on its config, and a config the repo ships or documents is
 /// tested to need none of them.
-pub const UNATTENDED: [Rewrite; 20] = [
+pub const UNATTENDED: [Rewrite; 21] = [
     Rewrite {
         why: "has an id with capitals in it",
         what: "every group, step and applet id, and every function, is lower case, \
@@ -640,9 +658,9 @@ pub const UNATTENDED: [Rewrite; 20] = [
         run: upgrade_check_verb,
     },
     Rewrite {
-        why: "has the contacts app and no Annotations app",
-        what: "labels on contacts and senders are the Annotations app's, so it is turned on \
-               beside the contacts app, which no longer holds them",
+        why: "has the contacts app or the grid applet, and no Annotations app",
+        what: "labels on contacts and senders, and bookmarks, are the Annotations app's, so \
+               it is turned on beside the applet that used to hold them",
         run: upgrade_annotations_applet,
     },
     Rewrite {
@@ -656,6 +674,12 @@ pub const UNATTENDED: [Rewrite; 20] = [
         what: "every applet names its `network`; one that named none gets `\"any\"`, which \
                is what it reached without the line",
         run: upgrade_applet_network,
+    },
+    Rewrite {
+        why: "has an index step that is not handed the config's groups and steps",
+        what: "the grid index's step says `config_entries = true`: it is handed the \
+               config's groups and steps, gives each a row, and runs again when they change",
+        run: upgrade_config_entries,
     },
 ];
 
@@ -701,8 +725,8 @@ fn refuse_a_loss_but(
 }
 
 fn refuse_a_loss_between(
-    before: datalib_dag::config_check::ConfigCheck,
-    after: datalib_dag::config_check::ConfigCheck,
+    before: datalib_step_graph::config_check::ConfigCheck,
+    after: datalib_step_graph::config_check::ConfigCheck,
     follow: impl Fn(&str) -> String,
     meant: &[String],
 ) -> Result<()> {
@@ -744,8 +768,8 @@ fn loaded(cfg: &datalib_config::DagConfig) -> Vec<String> {
 
 fn verify(toml_text: &str) -> Result<()> {
     let cfg = datalib_config::parse(toml_text)?;
-    let specs = datalib_dag::config_check::to_specs(&cfg)?;
-    datalib_dag::Graph::build(specs)?;
+    let specs = datalib_step_graph::config_check::to_specs(&cfg)?;
+    datalib_step_graph::Graph::build(specs)?;
     Ok(())
 }
 
@@ -1390,8 +1414,10 @@ inputs = ["mail/render_markdown"]
         assert_eq!(upgrade_explicit_steps(&out).unwrap(), None);
         let out = upgrade_step_network(&out).unwrap().unwrap();
         assert_eq!(upgrade_step_network(&out).unwrap(), None);
+        let out = upgrade_config_entries(&out).unwrap().unwrap();
+        assert_eq!(upgrade_config_entries(&out).unwrap(), None);
         assert!(
-            datalib_dag::config_check::check_text(&out).is_clean(),
+            datalib_step_graph::config_check::check_text(&out).is_clean(),
             "{out}"
         );
         assert_eq!(convert(SHARED_QMD_INDEX).unwrap(), out);
@@ -1475,13 +1501,17 @@ inputs = ["mail/render_markdown"]
         assert_eq!(detect(&old).unwrap(), LegacyFormat::UnreadGridInputs);
         let first = upgrade_unattended(&old);
         assert!(first.refused.is_empty());
-        let current = step_network::rewrite(&explicit_steps::rewrite(current).unwrap()).unwrap();
+        let current = config_entries::rewrite(
+            &step_network::rewrite(&explicit_steps::rewrite(current).unwrap()).unwrap(),
+        )
+        .unwrap();
         assert_eq!(
             first.done,
             [
                 UNATTENDED[12].what,
                 UNATTENDED[14].what,
-                UNATTENDED[18].what
+                UNATTENDED[18].what,
+                UNATTENDED[20].what
             ]
         );
         assert_eq!(first.text, current);
@@ -1501,7 +1531,8 @@ inputs = ["mail/render_markdown"]
                 UNATTENDED[10].what,
                 UNATTENDED[12].what,
                 UNATTENDED[14].what,
-                UNATTENDED[18].what
+                UNATTENDED[18].what,
+                UNATTENDED[20].what
             ]
         );
         assert_eq!(both.text, current);

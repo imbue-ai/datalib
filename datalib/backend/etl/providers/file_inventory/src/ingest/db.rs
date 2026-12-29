@@ -9,12 +9,10 @@ use anyhow::{Context, Result};
 use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
 
-use datalib_etl::bulk::{
-    bulk_upsert_entity_in_tx, bulk_upsert_first_seen_in_tx, push_placeholder_list, SQL_CHUNK,
-};
+use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_first_seen_in_tx};
 use datalib_etl::doltlite_raw as dr;
 
-use super::schema_raw::{full_ddl, DirRow, FileRow, ScanMetaRow};
+use super::schema_raw::{full_ddl, DirRow, FileRow, ScanMetaRow, LADDER};
 use datalib_sql::{sql, sql_id, Sql};
 
 #[derive(Clone, Debug, RawStoreHandle)]
@@ -37,7 +35,7 @@ impl RawDb {
     pub async fn open(db_path: &Path) -> Result<Self> {
         let owned = full_ddl();
         let slices: Vec<&str> = owned.iter().map(String::as_str).collect();
-        let pool = dr::open(db_path, &slices).await?;
+        let pool = dr::open_migrating(db_path, &slices, LADDER).await?;
         Ok(Self { pool })
     }
 
@@ -106,23 +104,17 @@ impl RawDb {
             .await
             .with_context(|| format!("list {table} ids"))?;
             let gone: Vec<String> = ids.into_iter().filter(|id| !kept(id)).collect();
-            for chunk in gone.chunks(SQL_CHUNK) {
-                let mut sql = format!("DELETE FROM {table} WHERE id IN (");
-                push_placeholder_list(&mut sql, chunk.len());
-                sql.push(')');
-                // Audited: `table` is one of two names above; the IN-list is
-                // a `?,?,?` run sized from the chunk and every id is bound.
-                let mut q =
-                    Sql::dynamic(sql_id!("file_inventory.delete_unseen_entries"), sql).query();
-                for id in chunk {
-                    q = q.bind(id);
-                }
-                removed += q
-                    .execute(&mut *tx)
-                    .await
-                    .with_context(|| format!("prune {table}"))?
-                    .rows_affected();
-            }
+            // Audited: `table` is one of two names above; the ids are bound.
+            removed += Sql::dynamic(
+                sql_id!("file_inventory.delete_unseen_entries"),
+                format!("DELETE FROM {table} WHERE id IN (SELECT value FROM json_each(?))"),
+            )
+            .query()
+            .bind(serde_json::to_string(&gone)?)
+            .execute(&mut *tx)
+            .await
+            .with_context(|| format!("prune {table}"))?
+            .rows_affected();
         }
         tx.commit().await.context("commit prune tx")?;
         Ok(removed)
@@ -274,8 +266,9 @@ impl RawDb {
     /// `dolt_diff_<table>` system tables. A row the scan rewrote
     /// identically is no change, so only genuinely changed
     /// entries surface as added/modified/removed.
-    pub async fn diff_counts_since_parent(&self) -> Option<DiffCounts> {
-        let rows = sql!(
+    pub async fn diff_counts_since_parent(&self) -> Result<Option<DiffCounts>> {
+        // The first scan's commit has no parent, and the diff then fails.
+        let Ok(rows) = sql!(
             "file_inventory.count_last_commit_changes",
             "SELECT diff_type, COUNT(*) AS n FROM ( \
                 SELECT diff_type FROM dolt_diff_files \
@@ -288,11 +281,13 @@ impl RawDb {
         .query()
         .fetch_all(&self.pool)
         .await
-        .ok()?;
+        else {
+            return Ok(None);
+        };
         let mut c = DiffCounts::default();
         for r in rows {
-            let diff_type: String = r.try_get::<Option<String>, _>("diff_type").ok().flatten()?;
-            let n: i64 = r.try_get("n").unwrap_or(0);
+            let diff_type: String = r.try_get("diff_type")?;
+            let n: i64 = r.try_get("n")?;
             match diff_type.as_str() {
                 "added" => c.added = n as u64,
                 "modified" => c.modified = n as u64,
@@ -300,7 +295,7 @@ impl RawDb {
                 _ => {}
             }
         }
-        Some(c)
+        Ok(Some(c))
     }
 
     pub async fn write_scan_meta(&self, row: &ScanMetaRow, now: &str) -> Result<()> {

@@ -15,7 +15,7 @@ use datalib_etl_perseus::{cts_urn, TLG_FILE_PREFIX};
 pub struct Edition {
     /// Full edition id — the TEI basename minus the work prefix and
     /// `.xml` suffix, e.g. `perseus-grc2`, `1st1K-eng1`. This is the
-    /// "version" key embedded in the grid rows' `kind` and in the
+    /// "version" key embedded in the nodes' `kind` and in the
     /// per-(chapter, edition) UUIDs.
     pub id: String,
     /// Short, unique-per-work label — the id's suffix after the last

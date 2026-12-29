@@ -26,6 +26,7 @@ pub const FEED: Feed = Feed {
     name: "play_books",
     dir: "Google Play Books",
     reads: |rel| rel.to_ascii_lowercase().ends_with(".html"),
+    products_inside: false,
 };
 
 impl FromFile for PlayBooksAnnotationRow {
@@ -240,14 +241,15 @@ pub fn parse(rel: &str, html: &str) -> Result<Vec<PlayBooksAnnotationRow>> {
         .map(|(position, (section, kind, fields))| {
             let get = |k: &str| fields.get(k).and_then(Value::as_str).unwrap_or("");
             let when_raw = get("last-modified-date");
-            let when_ts = time::parse_play_books_stamp(when_raw);
+            let occurred_at = time::parse_play_books_stamp(when_raw);
+            let when = time::instant_key(occurred_at.as_deref(), when_raw);
             let natural = [
                 section.as_str(),
                 kind.as_str(),
                 get("book-text"),
                 get("annotation-text"),
                 get("document-position-text"),
-                when_raw,
+                when.as_str(),
             ]
             .join("\u{1f}");
             let n = seen.next(&natural);
@@ -268,7 +270,7 @@ pub fn parse(rel: &str, html: &str) -> Result<Vec<PlayBooksAnnotationRow>> {
                     payload: payload.to_string(),
                 },
                 file: rel.to_string(),
-                when_ts,
+                occurred_at,
             }
         })
         .collect();
@@ -334,11 +336,11 @@ mod tests {
             "an empty note"
         );
         assert_eq!(
-            rows[0].when_ts.as_deref(),
+            rows[0].occurred_at.as_deref(),
             Some("2364-01-12T09:41:00-08:00")
         );
         assert_eq!(
-            rows[1].when_ts.as_deref(),
+            rows[1].occurred_at.as_deref(),
             Some("2364-02-04T18:00:00-08:00")
         );
     }

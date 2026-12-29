@@ -68,6 +68,7 @@ rust_library(
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/search_index:datalib_search_index",
         "@datalib_crates//:runfiles",
+        "@datalib_crates//:tempfile",
     ],
 )
 
@@ -89,6 +90,8 @@ rust_test(
     deps = [
         "//datalib/backend/h3:datalib_h3",
         "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/time:datalib_time",
+        "//datalib/backend/uri:datalib_uri",
         "@datalib_crates//:h3o",
         ":search_fixture",
         "//datalib/backend/contact_schema:datalib_contact_schema",
@@ -96,6 +99,7 @@ rust_test(
         "//datalib/backend/core:datalib_core",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/render:datalib_etl_render",
+        "//datalib/backend/id:datalib_id",
         "//datalib/backend/query:datalib_query",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/schema:datalib_schema",
@@ -104,7 +108,6 @@ rust_test(
         "//datalib/backend/step_problems:datalib_step_problems",
         "//datalib/backend/store_dump:datalib_store_dump",
         "//datalib/backend/table:datalib_table",
-        "//datalib/backend/time:datalib_time",
         ":datalib_unified_grid_and_search_index",
         "@datalib_crates//:insta",
         "@datalib_crates//:runfiles",

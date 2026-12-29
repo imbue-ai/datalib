@@ -2,19 +2,20 @@
 //! fetch answered: the state both API downloads (JMAP, Gmail) keep.
 //!
 //! `listed_messages` has a row per message upstream named, keyed by
-//! upstream's own id, with the token of the response that last named it
-//! as changed. It is the one listing that has to be stored: a delta's
-//! answer cannot be asked for again once the token has moved. What is
-//! held for a message is `held_version` on its
-//! `listed_messages_bookkeeping` row, which `datalib_etl_web::owed` writes
-//! in the transaction that writes the email; what is owed is the
+//! upstream's own id, at the version that last named it as changed: the
+//! token of that response. It is the one listing that has to be stored:
+//! a delta's answer cannot be asked for again once the token has moved.
+//! What is held for a message is `held_version` on its
+//! `listed_messages_bookkeeping` row, which `datalib_etl_web::owed`
+//! writes in the transaction that writes the email; what is owed is the
 //! difference, asked of the store each time and never stored.
-//! `listed_whole` names the scopes (a mailbox, a label, or the account)
-//! an enumeration has listed to its end. `thread_members` (JMAP, Gmail)
-//! has a row per message in the account, mirrored or not, naming its
-//! thread: what a walk of the whole account and `history.list` say,
-//! which is how whole threads are listed and how many messages Gmail
-//! has in each is counted. The rule and why:
+//! `messages_listings` names the scopes (a mailbox, a label, the
+//! account, or the walk of every thread) whose listing of messages ran
+//! to its end. `thread_members` (JMAP, Gmail) has a row per message in
+//! the account, mirrored or not, naming its thread: what a walk of the
+//! whole account and `history.list` say, which is how whole threads are
+//! listed and how many messages Gmail has in each is counted. The rule
+//! and why:
 //! docs/dev/data_architecture_ingestion.md, "What is left to fetch".
 
 use std::collections::BTreeSet;
@@ -35,8 +36,8 @@ use datalib_sql::{sql, sql_id, Sql};
 pub const LISTED: &str = "listed_messages";
 
 pub const DDL: &[&str] = &[
-    "CREATE TABLE IF NOT EXISTS listed_messages (id TEXT PRIMARY KEY, stamp TEXT NULL)",
-    "CREATE TABLE IF NOT EXISTS listed_whole (scope TEXT PRIMARY KEY)",
+    datalib_etl_web::listing_ddl!("listed_messages"),
+    "CREATE TABLE IF NOT EXISTS messages_listings (id TEXT PRIMARY KEY)",
     THREAD_MEMBERS_DDL[0],
     THREAD_MEMBERS_DDL[1],
 ];
@@ -85,11 +86,11 @@ pub async fn list_in_tx(
         sql_id!("email.listed.upsert_listed_messages"),
         match named {
             Named::Changed => {
-                "INSERT INTO listed_messages (id, stamp) VALUES (?, ?)
-             ON CONFLICT(id) DO UPDATE SET stamp = excluded.stamp"
+                "INSERT INTO listed_messages (id, version) VALUES (?, ?)
+             ON CONFLICT(id) DO UPDATE SET version = excluded.version"
             }
             Named::Exists => {
-                "INSERT INTO listed_messages (id, stamp) VALUES (?, ?) ON CONFLICT(id) DO NOTHING"
+                "INSERT INTO listed_messages (id, version) VALUES (?, ?) ON CONFLICT(id) DO NOTHING"
             }
         },
     );
@@ -165,7 +166,7 @@ pub async fn close_thread_index(pool: &SqlitePool, named: &BTreeSet<String>) -> 
     unmember_in_tx(&mut tx, &gone).await?;
     sql!(
         "email.listed.mark_thread_index_whole",
-        "INSERT INTO listed_whole (scope) VALUES (?) ON CONFLICT(scope) DO NOTHING"
+        "INSERT INTO messages_listings (id) VALUES (?) ON CONFLICT(id) DO NOTHING"
     )
     .query()
     .bind(THREAD_INDEX)
@@ -267,7 +268,7 @@ pub async fn list_kept_threads(
     let sql = Sql::dynamic(
         sql_id!("email.listed.relist_messages_of_kept_threads"),
         format!(
-            "INSERT INTO listed_messages (id, stamp)
+            "INSERT INTO listed_messages (id, version)
          SELECT m.id, ?3 FROM thread_members m
          WHERE m.thread_id IN (SELECT e.thread_id FROM emails e WHERE e.account_id = ?1 AND {})
          AND NOT EXISTS (SELECT 1 FROM listed_messages l WHERE l.id = m.id)
@@ -301,7 +302,7 @@ pub async fn drop_unkept_threads(
     let sql = Sql::dynamic(
         sql_id!("email.listed.find_threads_no_longer_kept"),
         format!(
-            "SELECT e.thread_id, {key}, l.stamp, l.id IS NOT NULL
+            "SELECT e.thread_id, {key}, l.version, l.id IS NOT NULL
          FROM emails e LEFT JOIN listed_messages l ON l.id = {key}
          WHERE e.account_id = ?1 AND e.thread_id IN (
             SELECT e.thread_id FROM emails e WHERE e.account_id = ?1 GROUP BY e.thread_id
@@ -358,7 +359,8 @@ pub async fn recount_threads(pool: &SqlitePool, now: &IsoOffsetTimestamp) -> Res
     let stale: BTreeSet<(String, String)> = sql!(
         "email.listed.find_threads_to_recount",
         "SELECT account_id, id FROM threads t WHERE upstream_email_count IS NOT
-            (SELECT nullif(count(*), 0) FROM thread_members m WHERE m.thread_id = t.id)"
+            (SELECT nullif(count(*), 0) FROM thread_members m INDEXED BY thread_members_by_thread
+              WHERE m.thread_id = t.id)"
     )
     .query_as()
     .fetch_all(&mut *tx)
@@ -382,7 +384,7 @@ pub async fn thread_index_is_whole(pool: &SqlitePool) -> Result<bool> {
 async fn thread_index_whole(tx: &mut Transaction<'_, Sqlite>) -> Result<bool> {
     sql!(
         "email.listed.is_thread_index_whole",
-        "SELECT EXISTS(SELECT 1 FROM listed_whole WHERE scope = ?)"
+        "SELECT EXISTS(SELECT 1 FROM messages_listings WHERE id = ?)"
     )
     .query_scalar()
     .bind(THREAD_INDEX)
@@ -397,9 +399,9 @@ pub async fn listing(pool: &SqlitePool, newest_first: bool) -> Result<Vec<Listed
     let sql = Sql::dynamic(
         sql_id!("email.listed.list_listed_messages_by_id"),
         if newest_first {
-            "SELECT id, stamp FROM listed_messages ORDER BY id DESC"
+            "SELECT id, version FROM listed_messages ORDER BY id DESC"
         } else {
-            "SELECT id, stamp FROM listed_messages ORDER BY id"
+            "SELECT id, version FROM listed_messages ORDER BY id"
         },
     );
     let rows: Vec<(String, Option<String>)> = sql
@@ -520,7 +522,8 @@ pub(super) async fn rebuild_threads_in_tx(
         let sql = Sql::dynamic(
             sql_id!("email.listed.count_upstream_emails_of_thread"),
             if thread_index_whole(tx).await? {
-                "SELECT nullif(count(*), 0) FROM thread_members WHERE thread_id = ?"
+                "SELECT nullif(count(*), 0) FROM thread_members INDEXED BY thread_members_by_thread \
+                 WHERE thread_id = ?"
             } else {
                 "SELECT upstream_email_count FROM threads WHERE id = ?"
             },
@@ -612,8 +615,8 @@ pub async fn start_over(
 ) -> Result<()> {
     let mut tx = pool.begin().await.context("begin start-over tx")?;
     sql!(
-        "email.listed.start_over.forget_listed_whole",
-        "DELETE FROM listed_whole"
+        "email.listed.start_over.forget_messages_listings",
+        "DELETE FROM messages_listings"
     )
     .query()
     .execute(&mut *tx)
@@ -637,7 +640,7 @@ pub async fn start_over(
         let token = token.context("listing every message again needs a token to list it under")?;
         sql!(
             "email.listed.start_over.relist_every_message",
-            "UPDATE listed_messages SET stamp = ?"
+            "UPDATE listed_messages SET version = ?"
         )
         .query()
         .bind(token)
@@ -661,8 +664,8 @@ pub async fn start_over(
 /// so admitting it again must list it again.
 pub async fn scopes_owed(pool: &SqlitePool, admitted: &BTreeSet<String>) -> Result<Vec<String>> {
     let held: Vec<String> = sql!(
-        "email.listed.list_scopes_listed_whole",
-        "SELECT scope FROM listed_whole"
+        "email.listed.list_messages_listings",
+        "SELECT id FROM messages_listings"
     )
     .query_scalar()
     .fetch_all(pool)
@@ -671,7 +674,7 @@ pub async fn scopes_owed(pool: &SqlitePool, admitted: &BTreeSet<String>) -> Resu
     for scope in held.iter().filter(|s| !admitted.contains(*s)) {
         sql!(
             "email.listed.forget_unadmitted_scope",
-            "DELETE FROM listed_whole WHERE scope = ?"
+            "DELETE FROM messages_listings WHERE id = ?"
         )
         .query()
         .bind(scope)
@@ -740,8 +743,8 @@ pub async fn close_enumeration(
     }
     for scope in scopes {
         sql!(
-            "email.listed.close.mark_scope_listed_whole",
-            "INSERT INTO listed_whole (scope) VALUES (?) ON CONFLICT(scope) DO NOTHING"
+            "email.listed.close.record_messages_listing",
+            "INSERT INTO messages_listings (id) VALUES (?) ON CONFLICT(id) DO NOTHING"
         )
         .query()
         .bind(scope)
@@ -758,7 +761,7 @@ pub async fn close_enumeration(
 /// The tables the second rung made, as it made them. A rung is a record
 /// of the day it was written: the third rung reshapes what this one
 /// leaves.
-const SECOND_RUNG_DDL: &[&str] = &[
+pub(crate) const SECOND_RUNG_DDL: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS listed_messages (id TEXT PRIMARY KEY, stamp TEXT NULL)",
     "CREATE TABLE IF NOT EXISTS fetched_messages (
         id TEXT PRIMARY KEY,
@@ -806,9 +809,9 @@ pub async fn migrate_from_cursors(conn: &mut SqliteConnection) -> Result<()> {
     if has("problems").fetch_one(&mut *conn).await? {
         steps.extend([
             "INSERT OR IGNORE INTO listed_messages (id)
-             SELECT substr(scope_key, length('record:gmail_messages:') + 1) FROM problems
-             WHERE instr(scope_key, 'record:gmail_messages:') = 1",
-            "DELETE FROM problems WHERE instr(scope_key, 'record:gmail_messages:') = 1",
+             SELECT substr(scope_key, length('gmail_messages:') + 1) FROM problems
+             WHERE instr(scope_key, 'gmail_messages:') = 1",
+            "DELETE FROM problems WHERE instr(scope_key, 'gmail_messages:') = 1",
         ]);
     }
     if has("sync_scope_state").fetch_one(&mut *conn).await? {
@@ -1059,7 +1062,7 @@ pub async fn migrate_gmail_thread_ids_to_hex(conn: &mut SqliteConnection) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::schema_raw::full_ddl;
+    use crate::ingest::schema_raw::full_ddl_before_rung_16 as full_ddl;
     use crate::ingest::RawDb;
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
@@ -1328,7 +1331,7 @@ mod tests {
 
             let db = RawDb::open(&path).await.expect("the fifth rung carries it");
             assert_eq!(
-                strings(&db, test_sql!("SELECT scope FROM listed_whole")).await,
+                strings(&db, test_sql!("SELECT id FROM messages_listings")).await,
                 whole_after,
                 "{token_scope}"
             );

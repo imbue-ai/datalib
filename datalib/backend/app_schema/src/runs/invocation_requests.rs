@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
     primary_key = "invocation_id, request_id"
 )]
 pub struct InvocationRequestRow {
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub invocation_id: String,
     /// A request's id, or a job's, as `system/supervisor.sqlite` names it.
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub request_id: String,
 }

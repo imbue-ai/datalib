@@ -8,8 +8,10 @@ import { describe, expect, it } from "vitest";
 import {
   embedsPicturesOf,
   listSteps,
+  resolveNamesOf,
   searchIndexingOf,
   setPictureSteps,
+  setResolveNames,
   setSearchSteps,
 } from "./sourceSteps";
 
@@ -116,5 +118,31 @@ describe("setPictureSteps", () => {
   it("gives a source of any other type no picture step", () => {
     const text = config("garmin");
     expect(setPictureSteps(text, "away-team", true)).toBe(text);
+  });
+});
+
+describe("setResolveNames", () => {
+  const said = (text: string) => resolveNamesOf(listSteps(text));
+
+  it("says it on the index step, beside what the step already holds", () => {
+    const text = setSearchSteps(config("slack"), "away-team", "none");
+    expect(said(text)).toBeNull();
+    const next = setResolveNames(text, "contact_or_source");
+    expect(said(next)).toBe("contact_or_source");
+    expect(searchIndexingOf(listSteps(next), "away-team")).toBe("none");
+  });
+
+  /// Left out, the next source added would turn names back on.
+  it("writes off rather than leaving the key out", () => {
+    const off = setResolveNames(setResolveNames(config("slack"), "contact_or_source"), "off");
+    expect(said(off)).toBe("off");
+    expect(off.match(/resolve_names/g)).toHaveLength(1);
+  });
+
+  it("leaves a config that already says so, or has no index step, as written", () => {
+    const text = setResolveNames(config("slack"), "source");
+    expect(setResolveNames(text, "source")).toBe(text);
+    const noIndex = '[[groups]]\nid = "away-team"\ntype = "slack"\n';
+    expect(setResolveNames(noIndex, "contact_or_source")).toBe(noIndex);
   });
 });

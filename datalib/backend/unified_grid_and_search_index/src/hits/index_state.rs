@@ -34,12 +34,6 @@ impl IndexStamp {
         let log = stamp(Path::new(&wal)).filter(|(len, _)| *len > 0);
         Self([stamp(index), log])
     }
-
-    /// When the index or its write-ahead log last changed; `None` when
-    /// neither file is there.
-    pub fn last_change(&self) -> Option<std::time::SystemTime> {
-        self.0.iter().flatten().map(|(_, at)| *at).max()
-    }
 }
 
 /// One markdown's index state, as reported to a caller.

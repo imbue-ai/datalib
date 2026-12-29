@@ -40,7 +40,7 @@ impl RawDb {
         fingerprint: &str,
         blake3_hex: &str,
         snapshot_dir: &str,
-        total_byte_size: u64,
+        size_bytes: u64,
     ) -> Result<()> {
         // The clock, not the run's now: one run reads several snapshots,
         // and `backups::top` takes the last one stamped as the one on HEAD.
@@ -48,7 +48,7 @@ impl RawDb {
         sql!(
             "signal.upsert_ingested_backup",
             "INSERT INTO ingested_backups
-                 (fingerprint, blake3, snapshot_dir, total_byte_size, ingested_at_utc, tz_offset)
+                 (fingerprint, blake3, snapshot_dir, size_bytes, ingested_at_utc, tz_offset)
              VALUES (?, ?, ?, ?, ?, ?)
              ON CONFLICT(fingerprint) DO UPDATE SET
                  snapshot_dir = excluded.snapshot_dir,
@@ -59,7 +59,7 @@ impl RawDb {
         .bind(fingerprint)
         .bind(blake3_hex)
         .bind(snapshot_dir)
-        .bind(total_byte_size as i64)
+        .bind(size_bytes as i64)
         .bind(now)
         .bind(tz_offset)
         .execute(self.pool())

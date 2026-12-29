@@ -6,16 +6,7 @@
 #
 # Usage: materialize_tng_root.sh <out-root>
 
-set -eo pipefail
-
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || { echo>&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
-set -u
+set -euo pipefail
 
 OUT_ROOT="${1:-}"
 [[ -n "$OUT_ROOT" ]] || { echo "usage: $0 <out-root>" >&2; exit 2; }
@@ -29,5 +20,4 @@ exec "$lay" "$OUT_ROOT" \
   "$(rlocation _main/tests/fixtures/ingested/time_series.tar)" \
   "$(rlocation _main/tests/fixtures/ingested/config_body.toml)" \
   "$(rlocation _main/tests/fixtures/ingested/library.tar)" \
-  "$(rlocation _main/third-party/embedding_models/hf_ggml-org_embeddinggemma-2-Q8_0.gguf)" \
   "$(rlocation _main/datalib/backend/etl/providers/file_inventory/tests/fixtures/file_inventory_tng/.file_inventory.toml)"

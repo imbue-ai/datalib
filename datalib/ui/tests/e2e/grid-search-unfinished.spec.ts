@@ -11,7 +11,9 @@ test("a filter still being typed keeps the rows and raises no toast", async ({ p
   await page.locator(SEARCH_ROWS).first().waitFor({ timeout: 10_000 });
 
   await runSearch(page, "is:do");
-  const hint = page.getByRole("status").filter({ hasText: "`is:do`" });
+  const hint = page
+    .getByRole("status")
+    .filter({ hasText: "`is:` takes one of document, not `do`" });
   await expect(hint).toBeVisible();
   await expect(page.locator(".grid--stale")).toHaveCount(1);
   await expect(page.locator(SEARCH_ROWS).first()).toBeVisible();

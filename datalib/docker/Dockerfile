@@ -28,8 +28,7 @@
 # (scripts/release/stage_cuda.sh stages them, and stage_docker_context.sh
 # roots them at /).
 #
-# plus `demo/` (the TNG library's archive, its config and the curated
-# stores, which datalib/docker/stage_demo.sh stages), and
+# plus `demo/` (the Pride and Prejudice sample library, unzipped), and
 # `gemma-NOTICE`, third-party/embedding_models/NOTICE, which goes beside
 # the embedding models.
 # `scripts/build_docker.sh` stages all of it locally; the docker-image job
@@ -50,8 +49,8 @@
 #                                  local export a file-backed source
 #                                  reads, mounted read-only.
 #
-# Also baked in: a demo data library at /opt/datalib/demo, the TNG
-# library, synced at build time — see the demo step near the bottom.
+# Also baked in: a demo data library at /opt/datalib/demo — see the demo
+# step near the bottom.
 #
 # The devcontainer (`.devcontainer/Dockerfile`) does NOT build on this
 # image: it is its own `ubuntu:26.04` image with the Bazel toolchain,
@@ -118,9 +117,12 @@ ENV HOME=/root
 
 # The embedding model and its image projector (about 865 MB), fetched by
 # this release's `datalib-step pull-models` from their pinned HuggingFace
-# revisions and sha256-verified into the shared model cache
-# (`/root/.cache/qmd/models`, the path qmd chose), the same table the
-# `embed` and `embed_images` steps and the search applet check. So search
+# revisions and sha256-verified into the models folder under `HOME`'s
+# `.cache`, `/root/.cache/datalib/models`: the same table the `embed` and
+# `embed_images` steps and the search applet check. The folder under
+# `.cache` is the binary's to choose, so the stage reads back the one it
+# filled: a pull request's `cuda` workflow builds this image from the last
+# release's binaries, which may keep the models in another. So search
 # by meaning, of text and of pictures, works with nothing fetched, here and
 # in a Modal Sandbox, which has no network.
 #
@@ -145,19 +147,21 @@ RUN set -eux; \
         --wildcards '*/datalib-step'; \
     step="$(find /tmp/release -mindepth 2 -maxdepth 2 -name datalib-step -print -quit)"; \
     test -x "$step"; \
-    dir=/models-root/root/.cache/qmd/models; \
-    "$step" pull-models --models-dir "$dir"; \
+    XDG_CACHE_HOME=/models-root/root/.cache "$step" pull-models; \
+    set -- /models-root/root/.cache/*/models; \
+    test "$#" -eq 1 && test -d "$1"; \
+    dir="$1"; \
     # The model is Google's EmbeddingGemma 2, under Apache 2.0, whose text
     # travels with it (the tarball's `licenses/gemma/` holds the same).
     install -m 0644 /tmp/gemma-NOTICE "$dir/NOTICE"; \
     find /models-root -exec touch -h -d @1 {} +; \
-    "$step" pull-models --models-dir "$dir"; \
+    XDG_CACHE_HOME=/models-root/root/.cache "$step" pull-models; \
     find /models-root -exec touch -h -d @1 {} +; \
     chown -R 1000:1000 /models-root/root; \
     find /models-root -type d -exec chmod 0755 {} +; \
     find /models-root -type f -exec chmod 0644 {} +; \
     rm -rf /tmp/release /tmp/gemma-NOTICE; \
-    ls -la --time-style=+%s "$dir"
+    ls -laR --time-style=+%s "$dir"
 
 FROM os AS with-models
 COPY --link --from=models /models-root/ /
@@ -266,50 +270,42 @@ USER datalib
 # missing or wrong model, and fails if it had to hash one again, which
 # every container would then do too.
 RUN DATALIB_NO_FETCH=1 datalib-step pull-models \
-    && test -z "$(find /root/.cache/qmd/models -newermt @2)"
+    && test -z "$(find /root/.cache/*/models -newermt @2)"
 
 # Nothing is fetched at run time: what the image ships is all it runs.
 # Every first-use fetch datalib makes (the embedding model, the Node
 # runtime, a package) is refused under this switch, naming what was
 # missing.
-# `-e DATALIB_NO_FETCH=0` lets it fetch (docs/dev/docker.md).
-ENV DATALIB_NO_FETCH=1
+# `-e DATALIB_NO_FETCH=0` lets it fetch (docs/dev/docker.md). The server
+# and the runner hand it to a step or an applet only where
+# DATALIB_CHILD_ENV names it.
+ENV DATALIB_NO_FETCH=1 DATALIB_CHILD_ENV=DATALIB_NO_FETCH
 
 # Entrypoint shim that bootstraps `LATCHKEY_ENCRYPTION_KEY` from a
 # per-bind-mount key file before exec'ing the user's command. See the
-# script header and docs/docker.md for the security model.
+# script header and docs/user/docker.md for the security model.
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/datalib-entrypoint.sh
 
 FROM app
 
 # --- The demo data library ------------------------------------------
 #
-# The TNG library (tests/fixtures/README.md §"Start here"), the one
-# `bazelisk run //datalib:dev_tng` opens: every source's raw stores from
-# the fixture build, the files the file-reading sources read under
-# `inputs/`, and Picard's curated contacts and mutes
-# (tests/fixtures/curated/), staged into the build context by
-# datalib/docker/stage_demo.sh and unpacked here. The sync renders and
-# indexes all of it, so `datalib-http /opt/datalib/demo` has something
-# to show the moment the container starts. docs/user/docker.md walks a
-# first-time user through it, and datalib/docker/doc_test.sh checks
-# that walkthrough against the built image.
+# The Pride and Prejudice sample library a release publishes
+# (examples/pride_and_prejudice/README.md), unzipped into the build
+# context: already synced, its embeddings and curated stores included.
+# docs/user/docker.md walks a first-time user through it, and
+# datalib/docker/doc_test.sh checks that walkthrough against the image.
 #
-# Every step runs, the search index's keyword index and embeddings
-# included, so search by words and by meaning both work the moment the
-# demo starts and every step on the Manage screen has run. The sources
-# that read files read them again; the rest keep what their raw stores
-# hold (`common.download = false`).
-# No `--now`: the run record is stamped at build time, so the
-# Dashboard's "Synced …" reads as a real past time.
+# Last, since it changes more often than anything under it, and with
+# `--link`, so its layer is the library's bytes alone and a release whose
+# library did not change reuses it. Numeric ids: a linked layer cannot
+# look up a name.
 #
-# This layer is also the one smoke test that runs the shipped
-# pipeline end to end: a tarball whose datalib-pipeline or datalib-step
-# cannot read the fixtures, migrate the stores or render them fails the
-# image build here.
-COPY --chown=datalib:datalib demo/ /opt/datalib/demo/
+# The sync finds little to do, but it is the one smoke test that runs the
+# shipped pipeline end to end. No `--now`: the run record is stamped at
+# build time, so the Dashboard's "Synced …" reads as a real past time.
+COPY --link --chown=1000:1000 demo/ /opt/datalib/demo/
 RUN set -eux; \
-    sh /opt/datalib/demo/unpack.sh /opt/datalib/demo; \
     datalib-pipeline sync /opt/datalib/demo; \
     datalib-pipeline check /opt/datalib/demo; \
     datalib-doltlite -readonly /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \

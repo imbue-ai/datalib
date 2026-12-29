@@ -45,4 +45,22 @@ describe("holding errors during an upgrade", () => {
     pushToast("a real failure");
     expect(toasts.map((t) => t.message)).toEqual(["a real failure"]);
   });
+
+  /** A launch's first reads of an index the upgrade had yet to rebuild
+   *  flashed up as toasts, then counted as errors in the line. */
+  it("says nothing of a refusal the upgrade explains", () => {
+    holdErrors(null);
+    pushToast("not rebuilt yet", "error", null, true);
+    pushToast("the disk is full");
+    expect(toasts.map((t) => t.message)).toEqual(["the disk is full"]);
+    holdErrors(true);
+    expect([...heldErrors]).toEqual(["the disk is full"]);
+  });
+
+  it("toasts a refusal no upgrade explains", () => {
+    holdErrors(null);
+    pushToast("not rebuilt yet", "error", null, true);
+    holdErrors(false);
+    expect(toasts.map((t) => t.message)).toEqual(["not rebuilt yet"]);
+  });
 });

@@ -1,0 +1,18 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Names in the order a person reads a list. No deps, so anything that
+# lists names (labels, places, sources) can take it.
+rust_library(
+    name = "datalib_name_order",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_name_order",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+)
+
+rust_test(
+    name = "name_order_unittests",
+    size = "small",
+    crate = ":datalib_name_order",
+    edition = "2021",
+)

@@ -36,15 +36,42 @@ pub(crate) fn assert_current_shape(name: &str, path: &std::path::Path) {
             .map(|(why, e)| format!("{why}: {e:#}"))
             .collect::<Vec<_>>()
     );
+    let (_, held) = datalib_migrate_config::held_network::rewrite(&text)
+        .unwrap_or_else(|e| panic!("{name}: {e:#}"));
+    assert!(
+        held.is_empty(),
+        "{name}: these reach the network though they fetch nothing: {held:?}"
+    );
+}
+
+/// The one-time rewrite holds a library's steps to what this build
+/// writes for them.
+#[test]
+fn the_one_time_rewrite_holds_a_step_as_its_entry_is_written() {
+    use strum::VariantArray;
+    let types = crate::source_type::SourceType::VARIANTS
+        .iter()
+        .map(|t| Some(t.as_str()))
+        .chain([None]);
+    for group_type in types {
+        for &function in crate::function::Function::VARIANTS {
+            assert_eq!(
+                datalib_migrate_config::held_network::step_network(function.as_str(), group_type),
+                crate::step_entry::network(function, group_type),
+                "{function} under {group_type:?}"
+            );
+        }
+    }
 }
 
 /// `name` is only used for panic messages.
 pub(crate) fn validate_config(name: &str, path: &std::path::Path) {
     let (cfg, _data_root) = datalib_config::load(path)
         .unwrap_or_else(|e| panic!("{name}: failed to load as a DAG config: {e:#}"));
-    let specs = datalib_dag::config_check::to_specs(&cfg)
+    let specs = datalib_step_graph::config_check::to_specs(&cfg)
         .unwrap_or_else(|e| panic!("{name}: to_specs: {e:#}"));
-    datalib_dag::Graph::build(specs).unwrap_or_else(|e| panic!("{name}: graph build: {e:#}"));
+    datalib_step_graph::Graph::build(specs)
+        .unwrap_or_else(|e| panic!("{name}: graph build: {e:#}"));
 
     let data_root = tempfile::tempdir().expect("tempdir");
     let found = crate::check::problems(&cfg, data_root.path());
@@ -94,7 +121,7 @@ fn the_agent_config_guides_example_loads_and_plans() {
     std::fs::write(&path, toml).expect("write the example");
     validate_config("agent_config_guide.md", &path);
     assert_current_shape("agent_config_guide.md", &path);
-    let check = datalib_dag::config_check::check_text(toml);
+    let check = datalib_step_graph::config_check::check_text(toml);
     assert!(
         !check
             .diagnostics

@@ -186,11 +186,19 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
+    use std::ffi::c_void;
     use std::io::Stdin;
-    use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_PIPE};
-    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+    use std::os::windows::io::AsRawHandle;
 
     use super::NotAPipe;
+
+    // Declared here rather than taken from windows-sys: a step outside this
+    // repo builds the crate from git, and it has no dependencies.
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileType(file: *mut c_void) -> u32;
+    }
+    const FILE_TYPE_PIPE: u32 = 3;
 
     /// Stdin, checked to be a pipe: the one handle a Windows child is
     /// handed by number.
@@ -200,9 +208,8 @@ mod imp {
                 detail: format!("fd {fd}: on Windows only stdin (0) can hold the parent pipe"),
             });
         }
-        // Safety: both calls take a handle and return a value; neither
-        // keeps or frees anything.
-        let kind = unsafe { GetFileType(GetStdHandle(STD_INPUT_HANDLE)) };
+        // Safety: takes a handle and returns a value; keeps and frees nothing.
+        let kind = unsafe { GetFileType(std::io::stdin().as_raw_handle()) };
         if kind != FILE_TYPE_PIPE {
             return Err(NotAPipe {
                 detail: format!(

@@ -23,6 +23,24 @@ pub struct LoopState {
     pub steps: BTreeMap<String, StepRow>,
 }
 
+impl LoopState {
+    /// Of `step_ids`, in their order, the steps whose `--prepare` at the
+    /// loop's start reported `needs_rerun` and have not succeeded since,
+    /// turned-off ones aside: what the loop runs after an upgrade's pass,
+    /// and what the app waits on.
+    pub fn rerun_offer<'a>(&self, step_ids: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        step_ids
+            .into_iter()
+            .filter(|id| {
+                self.steps
+                    .get(*id)
+                    .is_some_and(|st| st.needs_rerun && st.turned_off_by.is_none())
+            })
+            .map(str::to_string)
+            .collect()
+    }
+}
+
 /// What a step did the last time a request reached it: "what happened,
 /// and when", beside [`StepRow`]'s "is it up to date". Its last
 /// invocation, or, when a request found it up to date or blocked and ran
@@ -69,6 +87,9 @@ pub struct StepRow {
     /// tick treats it as due, and the loop runs it after the pass, until
     /// it next succeeds.
     pub needs_rerun: bool,
+    /// The files beside its inputs that its last success read. The step is
+    /// due once one of them holds something else.
+    pub read_files: datalib_step_protocol::ReadFiles,
     /// What happened the last time a request reached it, whatever the
     /// outcome: what "last synced" says.
     pub last_invocation: Option<LastInvocation>,
@@ -173,7 +194,8 @@ pub(crate) const STEPS: &str = "CREATE TABLE IF NOT EXISTS steps (
         turned_off_by TEXT,
         requests TEXT,
         needs_rerun INTEGER NOT NULL DEFAULT 0,
-        last_requests TEXT
+        last_requests TEXT,
+        read_files TEXT NOT NULL DEFAULT '{}'
     )";
 
 pub(crate) const DDL: [&str; 4] = [
@@ -419,6 +441,7 @@ impl Store {
         {
             let id: String = r.try_get("step")?;
             let reads: String = r.try_get("reads")?;
+            let read_files: String = r.try_get("read_files")?;
             let offset: Option<String> = r.try_get("tz_offset")?;
             let joined = |column: &str| -> Result<Option<String>> {
                 Ok(r.try_get::<Option<String>, _>(column)?
@@ -457,6 +480,7 @@ impl Store {
                 succeeded: r.try_get::<i64, _>("succeeded")? != 0,
                 fingerprint: r.try_get("fingerprint")?,
                 needs_rerun: r.try_get::<i64, _>("needs_rerun")? != 0,
+                read_files: serde_json::from_str(&read_files).context("the files a step read")?,
                 last_invocation,
                 last_success_at: joined("last_success_at_utc")?,
                 state: r
@@ -507,8 +531,8 @@ impl Store {
                          last_invocation_id, last_started_at_utc, last_finished_at_utc, \
                          last_status, last_attempts, last_error, last_failure_kind, \
                          last_success_at_utc, tz_offset, state, state_detail, waiting_for, \
-                         turned_off_by, requests, needs_rerun, last_requests) \
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                         turned_off_by, requests, needs_rerun, last_requests, read_files) \
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                     )
                     .query()
                     .bind(id)
@@ -540,6 +564,7 @@ impl Store {
                         }
                         _ => None,
                     })
+                    .bind(serde_json::to_string(&st.read_files)?)
                     .execute(&mut *tx)
                     .await?;
                     match &st.version {
@@ -726,6 +751,7 @@ mod tests {
                     succeeded: true,
                     fingerprint: "fp-1".into(),
                     needs_rerun: true,
+                    read_files: BTreeMap::from([("app/notes".into(), None)]),
                     last_invocation: Some(LastInvocation {
                         invocation_id: "inv-1".into(),
                         requests: vec!["req-0".into()],

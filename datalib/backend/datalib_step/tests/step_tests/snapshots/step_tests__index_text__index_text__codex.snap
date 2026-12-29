@@ -59,8 +59,8 @@ Run `diag` before touching any deflector setting, and never lower a threshold be
 </INSTRUCTIONS>
 
 <environment_context>
-  <cwd>/Users/picard/src/enterprise</cwd>
-  <shell>zsh</shell>
+<cwd>/Users/picard/src/enterprise</cwd>
+<shell>zsh</shell>
 </environment_context>
 
 
@@ -86,7 +86,7 @@ title: The deflector dish drifts 0.3 degrees every hour. Find out why and fix it
 Thinking
 
 > **Checking the emitter alignment first**
-> 
+
 > The drift is periodic, so the phase variance log is the place to start.
 
 
@@ -249,7 +249,9 @@ error: pattern buffer 7 offline
 --- chunk 3
 title: Why does the replicator return cold Earl Grey? Screenshot attached. | text: Codex — Sun 12 Apr 2364 14:31
 
-context compacted  Earlier in this thread: the replicator's pattern buffer 7 was found offline.
+context compacted
+
+Earlier in this thread: the replicator's pattern buffer 7 was found offline.
 
 
 --- chunk 4

@@ -250,6 +250,10 @@ impl ApiToken {
         }
     }
 
+    pub(crate) fn is_carried_by(&self, req: &Request<Body>) -> bool {
+        self.credential(req).is_some()
+    }
+
     fn credential(&self, req: &Request<Body>) -> Option<Credential> {
         let headers = req.headers();
 
@@ -357,11 +361,7 @@ pub(crate) fn query_without_token(query: &str) -> Option<String> {
 /// scripts — static files that run sandboxed (`embed.rs`), so a session
 /// would be neither needed nor usable.
 fn is_public(path: &str) -> bool {
-    path == "/agent.md"
-        || path.starts_with("/agent/")
-        || path
-            .strip_prefix('/')
-            .is_some_and(|p| p.starts_with(crate::embed::PUBLIC_PREFIX))
+    path == "/agent.md" || path.starts_with("/agent/") || crate::embed::is_dactal_file(path)
 }
 
 fn is_api(path: &str) -> bool {

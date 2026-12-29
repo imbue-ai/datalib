@@ -34,11 +34,11 @@ fn fit_edges() -> Vec<(String, Option<String>)> {
 }
 
 const FIT_EDGES_SQL: Sql =
-    test_sql!("SELECT activity_id, blake3 FROM garmin_activity_files ORDER BY activity_id");
+    test_sql!("SELECT owner_id, blake3 FROM garmin_activity_files ORDER BY owner_id");
 
 const SHARE_THE_RIDES_FIT: Sql = test_sql!(
     "UPDATE garmin_activity_files SET blake3 = \
-     (SELECT blake3 FROM garmin_activity_files WHERE activity_id = '17010414002')"
+     (SELECT blake3 FROM garmin_activity_files WHERE owner_id = '17010414002')"
 );
 
 /// What a store written before the repair looks like: no record of it.
@@ -156,7 +156,7 @@ fn wellness(day: &str) -> String {
 }
 
 const WELLNESS_EDGES_SQL: Sql =
-    test_sql!("SELECT calendar_date, blake3 FROM garmin_wellness_files ORDER BY calendar_date");
+    test_sql!("SELECT owner_id, blake3 FROM garmin_wellness_files ORDER BY owner_id");
 
 const WELLNESS_DAYS_HELD_SQL: Sql = test_sql!(
     "SELECT COUNT(*) FROM garmin_wellness_files f \
@@ -230,7 +230,7 @@ async fn a_wellness_bundle_fetched_before_its_day_was_over_is_fetched_again() {
     a.spec["today"] = "2369-04-14".into();
     a.spec["wellness"] = serde_json::json!({"2369-04-14": "the 14th, by noon"});
     a.resynthesize();
-    let s1 = a.run_on(TODAY.pred_opt().unwrap()).await;
+    let s1 = a.run_on(TODAY.yesterday().unwrap()).await;
     assert_eq!((s1.errors, s1.wellness_files), (0, 1), "{}", s1.line());
 
     a.spec["today"] = "2369-04-15".into();

@@ -7,10 +7,6 @@ const REF: &str = "abc123";
 /// agent needs to use datalib goes in `DOCS` instead.
 const GUIDE_LINKS_SERVED_RAW: &[&str] = &["AGENTS.md"];
 
-fn markdown_docs() -> impl Iterator<Item = &'static Doc> {
-    DOCS.iter().filter(|d| d.kind != Kind::Config)
-}
-
 #[test]
 fn links_resolve_against_the_docs_own_directory() {
     let repo = |path: &str, fragment: Option<&str>| Target::Repo {
@@ -46,12 +42,12 @@ fn links_resolve_against_the_docs_own_directory() {
 #[test]
 fn a_link_to_an_embedded_doc_prints_as_the_command_that_prints_it() {
     let md = "See [the guide](../agent_user.md), [windows](../dev/config_model.md#time-windows-since-and-until), \
-              [Gmail](getting_your_data.md#gmail), [the code](../../datalib/backend/etl/README.md), \
+              [Gmail](sources/email.md#gmail), [the code](../../datalib/backend/etl/README.md), \
               [the web](https://e.org/x), ![a picture](/data/x/ingest/blob/ab) and `[code](x.md)`.";
     assert_eq!(
         print_links(md, "docs/user/searching.md", REF, Reader::WholeDoc),
         "See the guide (`datalib-step help agent`), windows (`datalib-step help config-model`, \
-         § \"Time windows: `since` and `until`\"), Gmail (`datalib-step help email`), \
+         § \"Time windows: `since` and `until`\"), Gmail (`datalib-step help email`, § \"Gmail\"), \
          [the code](https://raw.githubusercontent.com/imbue-ai/datalib/abc123/datalib/backend/etl/README.md), \
          [the web](https://e.org/x), ![a picture](/data/x/ingest/blob/ab) and `[code](x.md)`."
     );
@@ -80,10 +76,15 @@ fn an_anchor_in_the_doc_being_printed_names_its_heading() {
 /// them must not print as the command for the page already being read.
 #[test]
 fn a_section_on_the_page_being_read_is_named_not_commanded() {
-    let md = "[Gmail](#gmail) and [Slack](#slack).";
+    let md = "[Gmail](#gmail), [the page](email.md) and [Slack](slack.md#slack).";
     assert_eq!(
-        print_links(md, GETTING_YOUR_DATA, REF, Reader::SourcePage("email")),
-        "Gmail (§ \"Gmail\") and Slack (`datalib-step help slack`)."
+        print_links(
+            md,
+            "docs/user/sources/email.md",
+            REF,
+            Reader::SourcePage("email")
+        ),
+        "Gmail (§ \"Gmail\"), the page and Slack (`datalib-step help slack`, § \"Slack\")."
     );
 }
 
@@ -120,8 +121,9 @@ fn slugs_match_githubs() {
 
 #[test]
 fn topics_and_paths_are_unique() {
-    for (i, a) in DOCS.iter().enumerate() {
-        for b in &DOCS[i + 1..] {
+    let all: Vec<&Doc> = DOCS.iter().chain(SOURCES).collect();
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
             assert_ne!(a.topic, b.topic);
             assert_ne!(a.path, b.path);
         }
@@ -163,7 +165,7 @@ fn every_anchor_into_an_embedded_doc_names_a_heading() {
 fn a_guide_links_only_to_embedded_docs_or_to_the_named_contributor_files() {
     let mut unlisted = Vec::new();
     let mut used = std::collections::BTreeSet::new();
-    for d in DOCS.iter().filter(|d| d.kind == Kind::Guide) {
+    for d in markdown_docs().filter(|d| d.kind == Kind::Guide) {
         for link in links(d.text) {
             let Target::Repo { path, .. } = resolve(link.target, d.path) else {
                 continue;
@@ -301,11 +303,4 @@ fn an_unclosed_quote_is_reported_rather_than_skipped() {
     let found = commands("```sh\ndatalib-pipeline 'x --check\n```\n");
     assert_eq!(found.len(), 1);
     assert!(found[0].argv.is_none());
-}
-
-#[test]
-fn a_getting_your_data_section_names_its_type() {
-    assert_eq!(section_type("Gmail"), Some("email"));
-    assert_eq!(section_type("Slack"), Some("slack"));
-    assert_eq!(section_type("Your own Google OAuth client"), None);
 }

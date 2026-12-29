@@ -13,7 +13,8 @@ use std::sync::Arc;
 use datalib_query::table::SearchTable;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::search_terms::SearchTermKind;
-use datalib_unified_grid_and_search_index::terms_keys::{self, TermsValue, TERMS_KEYS};
+use datalib_unified_grid_and_search_index::keys::{self, Reads};
+use datalib_unified_grid_and_search_index::terms_keys::{self, TermsKey, TermsValue};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection, SqliteConnection};
 
@@ -96,13 +97,13 @@ async fn open_read_only(path: &std::path::Path) -> SqliteConnection {
         .unwrap_or_else(|e| panic!("open {}: {e}", path.display()))
 }
 
-/// A grid row's source and document.
+/// A node's source and document.
 struct Row {
     source_id: String,
     document_uuid: Option<String>,
 }
 
-/// Every grid row, and, `with_texts`, each document's text: what the
+/// Every node, and, `with_texts`, each document's text: what the
 /// search index draws of it from its render store, the same call the
 /// keyword pass makes.
 async fn read_rows(
@@ -118,10 +119,13 @@ async fn read_rows(
         is_document: bool,
         group_id: Option<String>,
     }
+    // A Library area is no source's row; the report files those under
+    // `(none)`.
     let read: Vec<Read> = test_sql!(
-        "SELECT g.uuid, g.source_id, g.document_uuid, g.is_document, \
+        "SELECT g.uuid, IFNULL(g.source_id, '(none)') AS source_id, g.document_uuid, g.is_document, \
                 m.source_id AS group_id \
-           FROM datalib_nodes g LEFT JOIN documents m ON m.document_uuid = g.document_uuid"
+           FROM datalib_nodes g \
+           LEFT JOIN datalib_nodes m ON m.uuid = g.document_uuid AND m.is_document = 1"
     )
     .query_as()
     .fetch_all(&mut grid)
@@ -303,7 +307,7 @@ fn listed(uuids: &BTreeSet<&str>) -> String {
     }
 }
 
-/// What every part of the check reads: the fixture's root, its grid rows
+/// What every part of the check reads: the fixture's root, its nodes
 /// and its documents' texts.
 struct Fixture {
     root: std::path::PathBuf,
@@ -332,9 +336,9 @@ struct Findings {
     coverage: Coverage,
 }
 
-/// The parts run at once, each on an index of its own: an index reads the
-/// grid through one connection, so searches sharing one would wait their
-/// turn. Their findings are joined in this order, so the failures and the
+/// The parts run at once, each on an index of its own: an index answers
+/// only a few reads of the grid at once, so searches sharing one would wait
+/// their turn. Their findings are joined in this order, so the failures and the
 /// snapshot read the same however the parts were scheduled.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_row_is_found_by_what_it_holds() {
@@ -373,10 +377,10 @@ async fn every_row_is_found_by_what_it_holds() {
 
 /// The same check over Lightroom, synced on its own
 /// (`//tests/fixtures:ingested_lightroom`): every photo key (`rating:`,
-/// `keyword:`, `pictured:`, `collection:`, `place:`, `camera:`, `with:`)
-/// finds exactly the photos holding the value, each caption typed as a
-/// phrase finds its photo's document, and a photo's own H3 cell finds it by `place:`
-/// and `near:`. Its root holds the grid index alone: there are no vectors
+/// `keyword:`, `pictured:`, `collection:`, `camera:`, `with:`) finds
+/// exactly the photos holding the value, each caption typed as a phrase
+/// finds its photo's document, and a photo's own H3 cell finds it by `h3:`
+/// and by `near:` with a metre's radius. Its root holds the grid index alone: there are no vectors
 /// to search by meaning.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_lightroom_row_is_found_by_what_it_holds() {
@@ -466,14 +470,14 @@ async fn by_its_caption_on_the_words(f: Arc<Fixture>) -> Findings {
 }
 
 /// A row with a location is found by its own cell, the finest H3 cell
-/// holding it, through `place:` and `near:`.
+/// holding it, through `h3:` and through `near:` with a metre's radius.
 async fn by_its_own_cell(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     for (cell, holding) in values_of(&f.root, "h3").await {
         let cell: u64 = cell.parse().expect("an H3 cell is stored as its index");
-        for key in ["place", "near"] {
-            let q = format!("{key}:{cell:x}");
+        for (key, radius) in [("h3", ""), ("near", ",1m")] {
+            let q = format!("{key}:{cell:x}{radius}");
             let got: HashSet<String> = every_uuid(&s, &q, None)
                 .await
                 .into_iter()
@@ -499,14 +503,24 @@ async fn by_its_own_cell(f: Arc<Fixture>) -> Findings {
     found
 }
 
-/// A key compares its column exactly, so it finds exactly the rows
-/// holding the value: none missing, none extra.
+/// A key compares its column whole, so it finds exactly the rows
+/// holding the value, in any case where the key folds it: none missing,
+/// none extra.
 async fn by_each_key(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     for key in DatalibNode::KEYS {
-        for (value, holding) in values_of(&f.root, key.column.as_str()).await {
-            let q = datalib_query::term(key.key, &value, false);
+        let values = values_of(&f.root, key.column.as_str()).await;
+        for value in values.keys() {
+            let holding: BTreeSet<String> = values
+                .iter()
+                .filter(|(v, _)| match key.case {
+                    datalib_query::table::Case::Exact => *v == value,
+                    datalib_query::table::Case::Folded => v.eq_ignore_ascii_case(value),
+                })
+                .flat_map(|(_, rows)| rows.iter().cloned())
+                .collect();
+            let q = datalib_query::term(key.key, value, false);
             let got: BTreeSet<String> = every_uuid(&s, &q, None)
                 .await
                 .into_iter()
@@ -531,6 +545,17 @@ async fn by_each_key(f: Arc<Fixture>) -> Findings {
     found
 }
 
+/// Each key that reads the search terms, by its name.
+fn terms_keys_by_name() -> Vec<(&'static str, &'static TermsKey)> {
+    keys::grid()
+        .iter()
+        .filter_map(|k| match k.reads {
+            Reads::Terms(t) => Some((k.key, t)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A key that reads the search terms, given a value quoted, finds
 /// exactly the rows holding its words in order in one of its kinds,
 /// case-blind; a handle-shaped value its handle's rows (`+1701…` shown
@@ -543,7 +568,7 @@ async fn by_each_terms_key(f: Arc<Fixture>) -> Findings {
     let mut found = Findings::default();
     let terms = terms_of(&f.root).await;
     let names = names_of(&f.root).await;
-    for key in TERMS_KEYS {
+    for (name, key) in terms_keys_by_name() {
         let kinds: Vec<&str> = key.kinds().iter().map(|k| k.as_str()).collect();
         let mut by_value: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for ((kind, value), holding) in &terms {
@@ -555,7 +580,7 @@ async fn by_each_terms_key(f: Arc<Fixture>) -> Findings {
             }
         }
         for (value, holding) in &by_value {
-            let q = datalib_query::exact_term(key.key, value, false);
+            let q = datalib_query::exact_term(name, value, false);
             let got: BTreeSet<String> = every_uuid(&s, &q, None)
                 .await
                 .into_iter()
@@ -606,7 +631,7 @@ async fn by_each_terms_key(f: Arc<Fixture>) -> Findings {
             for uuid in holding {
                 found
                     .coverage
-                    .checked(&format!("terms: {}:", key.key), &f.source_of(uuid));
+                    .checked(&format!("terms: {name}:"), &f.source_of(uuid));
             }
         }
     }
@@ -621,14 +646,17 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     let terms = terms_of(&f.root).await;
-    for key in TERMS_KEYS
-        .iter()
-        .filter(|k| ["from", "to", "with"].contains(&k.key))
+    for (name, key) in terms_keys_by_name()
+        .into_iter()
+        .filter(|(name, _)| ["from", "to", "with"].contains(name))
     {
         let kinds: Vec<&str> = key.kinds().iter().map(|k| k.as_str()).collect();
         let mut by_digits: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for ((kind, value), holding) in &terms {
-            let digits = value.strip_prefix("tel:+1").unwrap_or(value);
+            let digits = ["tel:+1", "tel_local:"]
+                .iter()
+                .find_map(|kind| value.strip_prefix(kind))
+                .unwrap_or(value);
             let number = digits.len() == 10 && digits.bytes().all(|b| b.is_ascii_digit());
             if number && kinds.contains(&kind.as_str()) {
                 let rows = by_digits.entry(digits).or_default();
@@ -648,7 +676,7 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
                 format!("1-{area}-{exchange}-{line}"),
                 digits.to_string(),
             ] {
-                let q = datalib_query::term(key.key, &written, false);
+                let q = datalib_query::term(name, &written, false);
                 let got: BTreeSet<String> = every_uuid(&s, &q, None)
                     .await
                     .into_iter()
@@ -664,7 +692,7 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
             }
             for uuid in &expected {
                 found.coverage.checked(
-                    &format!("a number however written: {}:", key.key),
+                    &format!("a number however written: {name}:"),
                     &f.source_of(uuid),
                 );
             }
@@ -674,11 +702,47 @@ async fn by_each_number_however_written(f: Arc<Fixture>) -> Findings {
 }
 
 /// A term that is an id or a handle finds its row when pasted as free
-/// text, among whatever else names it.
+/// text, among whatever else names it. An email's `Message-ID` is found
+/// by `id:` instead, and never pasted. What people call a pull request is
+/// found by `id:`, and typed bare finds it before what mentions it.
 async fn by_each_id_pasted(f: Arc<Fixture>) -> Findings {
     let s = index_over(&f.root).await;
     let mut found = Findings::default();
     for ((kind, value), holding) in terms_of(&f.root).await {
+        let called = kind == SearchTermKind::Reference.as_str();
+        if called || kind == SearchTermKind::MessageId.as_str() {
+            let query = format!("id:{value}");
+            let got: BTreeSet<String> = every_uuid(&s, &query, None)
+                .await
+                .into_iter()
+                .map(|r| r.uuid)
+                .collect();
+            if got != holding {
+                found
+                    .failures
+                    .push(format!("`{query}` found {got:?}, not {holding:?}"));
+            }
+            for uuid in &holding {
+                found
+                    .coverage
+                    .checked(&format!("id: its {kind}"), &f.source_of(uuid));
+            }
+            if called {
+                let first = every_uuid(&s, &value, None).await.into_iter().next();
+                let first = first.map(|r| r.uuid);
+                if !first.as_ref().is_some_and(|u| holding.contains(u)) {
+                    found
+                        .failures
+                        .push(format!("`{value}` found {first:?} first, not {holding:?}"));
+                }
+                for uuid in &holding {
+                    found
+                        .coverage
+                        .checked(&format!("first, by its {kind}"), &f.source_of(uuid));
+                }
+            }
+            continue;
+        }
         // A person pastes an address or a number as written, not as the
         // handle it is filed under. A handle spelled with another namespace
         // (`slack:T/U`) reads as a key, and one with a space as two words:
@@ -757,6 +821,21 @@ async fn by_each_id_pasted(f: Arc<Fixture>) -> Findings {
         found
             .coverage
             .checked("pasted: its own uuid", &f.source_of(&uuid));
+        // `id:` takes it too, and keeps that row alone.
+        let query = format!("id:{uuid}");
+        let got: BTreeSet<String> = every_uuid(&s, &query, None)
+            .await
+            .into_iter()
+            .map(|r| r.uuid)
+            .collect();
+        if got != BTreeSet::from([uuid.clone()]) {
+            found
+                .failures
+                .push(format!("`{query}` found {got:?}, not its own row"));
+        }
+        found
+            .coverage
+            .checked("id: its own uuid", &f.source_of(&uuid));
     }
     found
 }

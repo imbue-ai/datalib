@@ -11,6 +11,9 @@ use std::collections::{HashMap, HashSet};
 
 use datalib_signal_backup::backup;
 
+/// The key of the account's own recipient.
+pub const ACCOUNT: &str = "self";
+
 /// Who a recipient is, on any phone; `None` for one with nothing stable
 /// to go by.
 ///
@@ -21,7 +24,7 @@ use datalib_signal_backup::backup;
 pub fn recipient_key(r: &backup::Recipient) -> Option<String> {
     use backup::recipient::Destination;
     match r.destination.as_ref()? {
-        Destination::Self_(_) => Some("self".to_string()),
+        Destination::Self_(_) => Some(ACCOUNT.to_string()),
         Destination::ReleaseNotes(_) => Some("release_notes".to_string()),
         Destination::Contact(c) => {
             if let Some(aci) = c.aci.as_deref().filter(|b| !b.is_empty()) {

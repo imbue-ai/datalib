@@ -19,10 +19,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::Result;
-use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::owed::{self, Held, Listed};
+use datalib_time::IsoOffsetTimestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 
@@ -100,12 +101,11 @@ pub fn walks_down(held: &[Span], full: bool) -> bool {
 /// stamp; `None` when nothing is held or the stamp will not parse.
 pub fn refresh_floor(held: &[Span], days: u32) -> Option<String> {
     let top = coverage::merged(held.to_vec()).pop()?;
-    let hi = DateTime::parse_from_rfc3339(&top.hi).ok()?;
+    let hi = datalib_time::parse_strict(&top.hi).ok()?.timestamp();
     let floor = hi
-        .with_timezone(&Utc)
-        .checked_sub_signed(Duration::days(days.into()))
-        .unwrap_or(DateTime::<Utc>::MIN_UTC);
-    Some(floor.to_rfc3339_opts(SecondsFormat::Millis, true))
+        .checked_sub(SignedDuration::from_hours(24 * i64::from(days)))
+        .unwrap_or(Timestamp::MIN);
+    Some(IsoOffsetTimestamp::from_timestamp(floor).to_rfc9557_millis())
 }
 
 /// How one page of search results ended the walk, if it did.

@@ -1,7 +1,7 @@
 //! The `DataProcessor` for the `whatsapp` source: decrypt the
 //! on-disk `msgstore.db.crypt15`, mirror it through the shared SQLite
 //! mirror engine, register `Media/` in the CAS. Present when `backup` is
-//! configured; the render processor lives in `datalib_etl_whatsapp_render`.
+//! configured; the render is `datalib_etl_whatsapp_render`.
 
 use datalib_etl_files::fingerprint_cache::{self, FingerprintCache};
 use std::path::PathBuf;

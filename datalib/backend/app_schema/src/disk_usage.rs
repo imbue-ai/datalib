@@ -17,18 +17,18 @@ pub const ROOT_PATH: &str = ".";
 pub struct DiskUsageRow {
     /// Which tree this measures: a step id (the data-root-relative tree
     /// that step writes), or [`ROOT_PATH`] for the whole data root.
-    #[col(sql = "VARCHAR(512)")]
+    #[col(sql = "TEXT")]
     pub path: String,
     /// When the walk that produced this number finished, in UTC.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub measured_at_utc: String,
     /// The server's offset when it stamped `measured_at_utc`.
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
     /// Total bytes under the tree, following no symlinks. A symlink is
     /// counted as its own (tiny) entry, never as what it points at —
     /// otherwise a cycle hangs the walk and a shared target is counted
     /// twice.
-    #[col(sql = "BIGINT")]
+    #[col(sql = "INTEGER")]
     pub bytes: i64,
 }

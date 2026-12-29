@@ -1,17 +1,18 @@
 //! The TNG notes folder scanned into a real raw store, committed, and read
 //! back by the render: what the scan keeps and skips, what it makes of a
 //! symbolic link, what a second scan of an unchanged folder costs, and
-//! which notes an edit, a move and a delete make the next render look at.
+//! what an edit, a move and a delete make of its nodes.
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use datalib_etl_test_support::copy_tree;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use datalib_etl::doltlite_raw::{commit_run, head_commit};
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_markdown::ingest::{self, RawDb};
-use datalib_etl_markdown_render::render::{self, note};
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
+use datalib_etl_markdown_config::WhenDeletedUpstream;
+use datalib_etl_markdown_render::{headings::NoteKey, note::note_id, organize::Markdown};
+use datalib_etl_organize_replay::{rendered, Followed};
 use datalib_sql::{test_sql, Sql};
 
 const SOURCE: &str = "notes";
@@ -31,21 +32,6 @@ fn fixture_links() -> serde_json::Map<String, serde_json::Value> {
     let rel = std::env::var("MARKDOWN_FIXTURE_LINKS").expect("set by the build");
     let text = std::fs::read_to_string(&rel).unwrap();
     serde_json::from_str(&text).unwrap()
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dest = to.join(entry.file_name());
-        // Bazel's runfiles are symlinks; copying through them gives a tree
-        // the test can edit.
-        if std::fs::metadata(entry.path()).unwrap().is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).unwrap();
-        }
-    }
 }
 
 struct Harness {
@@ -74,6 +60,10 @@ impl Harness {
     }
 
     async fn scan(&self) -> ingest::FetchSummary {
+        self.scan_where(WhenDeletedUpstream::DeleteLocalCopy).await
+    }
+
+    async fn scan_where(&self, when: WhenDeletedUpstream) -> ingest::FetchSummary {
         let db = RawDb::open(&ingest::db_path_for(&self.raw_dir))
             .await
             .unwrap();
@@ -88,6 +78,7 @@ impl Harness {
             root: self.root.clone(),
             ignore: config.scan_ignores(),
             max_bytes: config.max_bytes,
+            when_deleted: when,
             cache: cache.clone(),
             now: NOW.into(),
             progress: datalib_etl::progress::Progress::noop(),
@@ -107,6 +98,19 @@ impl Harness {
         let head = head_commit(db.pool()).await.unwrap();
         db.close().await;
         head
+    }
+
+    /// The tables changed since `before`.
+    async fn changed_since(&self, before: &str) -> Vec<String> {
+        let db = RawDb::open(&ingest::db_path_for(&self.raw_dir))
+            .await
+            .unwrap();
+        let after = head_commit(db.pool()).await.unwrap().unwrap();
+        let changed = datalib_etl::doltlite_raw::tables_changed(db.pool(), before, &after)
+            .await
+            .unwrap();
+        db.close().await;
+        changed
     }
 
     /// How many blobs the blob store beside the raw store holds.
@@ -137,8 +141,17 @@ impl Harness {
     }
 }
 
-fn ids(loaded: &render::Loaded) -> Vec<&str> {
-    loaded.notes.iter().map(|n| n.id.as_str()).collect()
+fn source() -> Markdown {
+    Markdown {
+        source_id: SOURCE.into(),
+        files_in: "notes/ingest".into(),
+    }
+}
+
+/// Every note, as `Note <title> < <folder>`.
+fn notes(nodes: BTreeSet<String>) -> Vec<String> {
+    let is_note = |n: &String| n.starts_with("Note ");
+    nodes.into_iter().filter(is_note).collect()
 }
 
 /// Every markdown file is one note under its path, and every image is
@@ -155,7 +168,7 @@ async fn a_scan_stores_each_note_under_its_path() {
     );
     let images = h
         .query(test_sql!(
-            "SELECT path || ' ' || blake3 FROM markdown_attachments ORDER BY path"
+            "SELECT name || ' ' || blake3 FROM markdown_attachments ORDER BY name"
         ))
         .await;
     let paths: Vec<&str> = images
@@ -175,43 +188,49 @@ async fn a_scan_stores_each_note_under_its_path() {
     assert_eq!(images[0].split(' ').nth(1), images[2].split(' ').nth(1));
     assert_eq!(h.blobs().await, 3);
 
-    let loaded = render::load(&h.raw_dir, SOURCE, RawRange::cold())
-        .await
-        .unwrap()
-        .unwrap();
+    let paths = test_sql!("SELECT id FROM markdown_files ORDER BY id");
     assert_eq!(
-        ids(&loaded),
+        h.query(paths).await,
         [
             "Bridge/Away teams/Roster.markdown",
             "Bridge/Warp core.md",
-            "Captain's log.md",
+            LOG,
             "Crew/Data/Spot.md",
             "Ready room/Captain's log.md",
             "Sickbay/Medical log.md",
         ]
     );
-    let medical = &loaded.notes[5];
-    assert!(medical.text.contains("38\u{FFFD}C"), "{}", medical.text);
+    let medical = h
+        .query(test_sql!(
+            "SELECT text FROM markdown_files WHERE id = 'Sickbay/Medical log.md'"
+        ))
+        .await;
+    assert!(medical[0].contains("38\u{FFFD}C"), "{medical:?}");
     let problems = h.query(test_sql!("SELECT scope_key FROM problems")).await;
-    assert_eq!(problems, ["file:markdown/files:Sickbay/Medical log.md"]);
+    assert_eq!(
+        problems,
+        ["ingested_files:markdown/files:Sickbay/Medical log.md"]
+    );
 
-    let (_, root) = loaded.scan.clone().unwrap();
-    let log = note::render_note(SOURCE, &loaded.notes[2], Some(&root), &loaded.vault);
-    let page = join(&log.sections);
-    assert!(page.contains("source_path: \"Captain's log.md\""), "{page}");
-    assert!(page.contains("```yaml\ntags: [log, enterprise]"), "{page}");
-    assert!(
-        page.contains("Our destination is planet [[Deneb IV]]"),
-        "{page}"
-    );
-    // A link to nothing the folder holds is left as written; an embed of
-    // an image it holds shows the image from the blob store.
-    assert!(
-        page.contains("![earth_from_orbit.jpg](</data/")
-            && page.contains("/ref/markdown_attachments/Attachments%2Fearth_from_orbit.jpg>)"),
-        "{page}"
-    );
+    let made = rendered(&source(), &h.raw_dir).await.unwrap();
+    let log = made.node("Note", LOG);
+    // Its properties say `created: 2364-04-13`, centuries after the file
+    // was copied here, and that is its date: the mtime is the copy's.
+    assert_eq!(log.created_at.as_deref(), Some("2364-04-13T00:00:00Z"));
+    let page = &made.pages[&log.uuid];
+    for says in [
+        "source_path: \"Captain's log.md\"",
+        "```yaml\ntags: [log, enterprise]",
+        // A link to nothing the folder holds is left as written; an embed of
+        // an image it holds shows the image from the blob store.
+        "Our destination is planet [[Deneb IV]]",
+        "![earth_from_orbit.jpg](</data/notes/ingest/ref/markdown_attachments/Attachments%2Fearth_from_orbit.jpg>)",
+    ] {
+        assert!(page.contains(says), "no {says:?} in {page}");
+    }
 }
+
+const LOG: &str = "Captain's log.md";
 
 /// A link to a note is that note, read again under the link's path; a
 /// link to a folder is not followed, so nothing under `Crew/Data/Bridge/`
@@ -230,22 +249,20 @@ async fn a_link_to_a_note_is_a_second_note_and_a_link_to_a_folder_is_not_followe
     assert!(h.root.join("Crew/Data/Bridge/Warp core.md").is_file());
     h.scan().await;
 
-    let loaded = render::load(&h.raw_dir, SOURCE, RawRange::cold())
-        .await
-        .unwrap()
-        .unwrap();
-    let note = |id: &str| loaded.notes.iter().find(|n| n.id == id);
     assert_eq!(
-        note("Ready room/Captain's log.md").map(|n| &n.text),
-        note("Captain's log.md").map(|n| &n.text)
+        h.query(test_sql!(
+            "SELECT DISTINCT text FROM markdown_files WHERE id LIKE '%Captain''s log.md'"
+        ))
+        .await
+        .len(),
+        1
     );
-    assert!(
-        !ids(&loaded)
-            .iter()
-            .any(|id| id.starts_with("Crew/Data/Bridge/")),
-        "{:?}",
-        ids(&loaded)
-    );
+    let followed = h
+        .query(test_sql!(
+            "SELECT id FROM markdown_files WHERE id LIKE 'Crew/Data/Bridge/%'"
+        ))
+        .await;
+    assert!(followed.is_empty(), "{followed:?}");
 }
 
 /// A note moved out from under a link leaves the link pointing nowhere.
@@ -273,19 +290,20 @@ async fn a_link_left_pointing_nowhere_is_reported_and_deletes_nothing() {
     );
 }
 
-/// An unchanged folder costs a stat per file and commits nothing.
+/// An unchanged folder costs a stat per file and commits nothing but
+/// the scan's own `sync_runs` row.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_second_scan_of_an_unchanged_folder_commits_nothing() {
+async fn a_second_scan_of_an_unchanged_folder_commits_only_its_run() {
     let h = Harness::new();
     h.scan().await;
-    let before = h.head().await;
+    let before = h.head().await.unwrap();
     let s = h.scan().await;
     assert_eq!(
         (s.added, s.changed, s.removed, s.unchanged),
         (0, 0, 0, 10),
         "{s:?}"
     );
-    assert_eq!(h.head().await, before);
+    assert_eq!(h.changed_since(&before).await, ["sync_runs"]);
 }
 
 /// An image that is gone takes its row with it; its bytes stay in the
@@ -299,20 +317,34 @@ async fn a_deleted_image_leaves_the_store() {
     assert_eq!((s.removed, s.errors), (1, 0), "{s:?}");
     let left = h
         .query(test_sql!(
-            "SELECT path FROM markdown_attachments WHERE path = 'Attachments/warp_core.webp'"
+            "SELECT name FROM markdown_attachments WHERE name = 'Attachments/warp_core.webp'"
         ))
         .await;
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// An edit renders that note again, a move renders the new path and
-/// removes the old, a delete removes the note; nothing else is looked at.
+/// A move is a new note and the old one gone, and what a link names moves
+/// with it: a note that comes makes the link to its name one.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_edit_a_move_and_a_delete_render_only_those_notes() {
+async fn the_nodes_follow_an_edit_a_move_and_a_delete() {
     let h = Harness::new();
     h.scan().await;
-    let cursor = h.head().await.unwrap();
+    let made = Followed::new(source(), &h.raw_dir);
+    assert_eq!(
+        notes(made.catch_up().await),
+        [
+            "Note Captain's log",
+            "Note Captain's log < Ready room",
+            "Note Medical log < Sickbay",
+            "Note Roster < Away teams",
+            "Note Spot < Data",
+            "Note Warp core < Bridge",
+        ]
+    );
+    let page = |path| made.page(&note_id(SOURCE, NoteKey::Path(path)).uuid);
 
+    std::fs::create_dir_all(h.root.join("Planets")).unwrap();
+    h.write("Planets/Deneb IV.md", "# Deneb IV\n\nFarpoint Station.\n");
     h.write("Bridge/Warp core.md", "# Warp core\n\nEjected. Again.\n");
     std::fs::rename(
         h.root.join("Crew/Data/Spot.md"),
@@ -321,87 +353,75 @@ async fn an_edit_a_move_and_a_delete_render_only_those_notes() {
     .unwrap();
     std::fs::remove_file(h.root.join("Bridge/Away teams/Roster.markdown")).unwrap();
     let s = h.scan().await;
-    assert_eq!((s.added, s.changed, s.removed), (1, 1, 2), "{s:?}");
-
-    // The driver found nothing stale of its own: what renders is what the
-    // diff since the cursor names.
-    let stale = HashSet::new();
-    let range = RawRange {
-        cursor: Some(&cursor),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let loaded = render::load(&h.raw_dir, SOURCE, range)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(ids(&loaded), ["Bridge/Spot.md", "Bridge/Warp core.md"]);
+    assert_eq!((s.added, s.changed, s.removed), (2, 1, 2), "{s:?}");
     assert_eq!(
-        loaded.gone,
-        ["Bridge/Away teams/Roster.markdown", "Crew/Data/Spot.md"]
-    );
-    assert!(loaded.notes[1].text.contains("Ejected"));
-}
-
-/// A file that comes or goes renders again every note that may link to
-/// it by name: a note named `Deneb IV` makes `[[Deneb IV]]` in the
-/// captain's log (and the link to it in the ready room) a link, and a
-/// deleted picture renders the note that showed it. A picture with new
-/// bytes renders the notes that name it too, since a note carries each
-/// picture it shows by its bytes' BLAKE3.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_file_that_comes_or_goes_renders_the_notes_that_name_it() {
-    let h = Harness::new();
-    h.scan().await;
-    let cursor = h.head().await.unwrap();
-
-    std::fs::create_dir_all(h.root.join("Planets")).unwrap();
-    h.write("Planets/Deneb IV.md", "# Deneb IV\n\nFarpoint Station.\n");
-    std::fs::remove_file(h.root.join("Attachments/warp_core.webp")).unwrap();
-    std::fs::write(h.root.join("Attachments/spot.png"), b"a new picture").unwrap();
-    h.scan().await;
-
-    let stale = HashSet::new();
-    let range = RawRange {
-        cursor: Some(&cursor),
-        pin: None,
-        stale: Some(&stale),
-    };
-    let loaded = render::load(&h.raw_dir, SOURCE, range)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        ids(&loaded),
+        notes(made.catch_up().await),
         [
-            "Bridge/Away teams/Roster.markdown",
-            "Bridge/Warp core.md",
-            "Captain's log.md",
-            "Crew/Data/Spot.md",
-            "Planets/Deneb IV.md",
-            "Ready room/Captain's log.md",
+            "Note Captain's log",
+            "Note Captain's log < Ready room",
+            "Note Deneb IV < Planets",
+            "Note Medical log < Sickbay",
+            "Note Spot < Bridge",
+            "Note Warp core < Bridge",
         ]
     );
-    let log = loaded
-        .notes
-        .iter()
-        .find(|n| n.id == "Captain's log.md")
-        .unwrap();
-    let page = join(&note::render_note(SOURCE, log, None, &loaded.vault).sections);
-    assert!(page.contains("planet [Deneb IV](<datalib:node/"), "{page}");
+    assert!(page("Bridge/Warp core.md").contains("Ejected"));
+    for log in [LOG, "Ready room/Captain's log.md"] {
+        let page = page(log);
+        assert!(page.contains("planet [Deneb IV](<datalib:node/"), "{page}");
+    }
+}
 
-    let spot = loaded
-        .notes
-        .iter()
-        .find(|n| n.id == "Crew/Data/Spot.md")
-        .unwrap();
-    let carried = note::render_note(SOURCE, spot, None, &loaded.vault).images;
-    let new_picture = blake3::hash(b"a new picture").to_hex().to_string();
-    assert_eq!(
-        carried
-            .iter()
-            .map(|i| i.blake3.as_str())
-            .collect::<Vec<_>>(),
-        [new_picture.as_str()]
-    );
+/// A note whose file is gone stays, marked, when the person asked for that,
+/// and goes when they ask for it no longer. One that only moved is not a
+/// deleted one, and neither is one that is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_note_is_marked_or_gone_as_the_config_says() {
+    use WhenDeletedUpstream::{DeleteLocalCopy, KeepLocalCopy};
+    let h = Harness::new();
+    h.scan_where(KeepLocalCopy).await;
+    let made = Followed::new(source(), &h.raw_dir);
+    let marked = || async {
+        made.catch_up().await;
+        made.read(test_sql!(
+            "SELECT name FROM datalib_nodes WHERE is_document = 1
+                AND deleted_upstream_at_utc = '2364-04-13T15:45:00.000000+00:00'"
+        ))
+        .await
+    };
+    assert!(marked().await.is_empty());
+
+    let roster = h.root.join("Bridge/Away teams/Roster.markdown");
+    let text = std::fs::read_to_string(&roster).unwrap();
+    std::fs::remove_file(&roster).unwrap();
+    std::fs::remove_file(h.root.join("Attachments/warp_core.webp")).unwrap();
+    std::fs::rename(
+        h.root.join("Crew/Data/Spot.md"),
+        h.root.join("Bridge/Spot.md"),
+    )
+    .unwrap();
+    let s = h.scan_where(KeepLocalCopy).await;
+    assert_eq!((s.added, s.removed, s.kept_deleted), (1, 1, 2), "{s:?}");
+    assert_eq!(marked().await, ["Roster"]);
+    let page = made.page(&note_id(SOURCE, NoteKey::Path("Bridge/Away teams/Roster.markdown")).uuid);
+    assert!(page.contains("was deleted from its folder"), "{page}");
+    let kept = test_sql!("SELECT name FROM markdown_attachments WHERE name LIKE '%.webp'");
+    assert_eq!(h.query(kept).await, ["Attachments/warp_core.webp"]);
+
+    let before = h.head().await.unwrap();
+    let s = h.scan_where(KeepLocalCopy).await;
+    assert_eq!((s.removed, s.kept_deleted), (0, 2), "{s:?}");
+    assert_eq!(h.changed_since(&before).await, ["sync_runs"]);
+
+    std::fs::write(&roster, text).unwrap();
+    h.scan_where(KeepLocalCopy).await;
+    assert!(marked().await.is_empty(), "it is back");
+
+    std::fs::remove_file(&roster).unwrap();
+    h.scan_where(KeepLocalCopy).await;
+    assert_eq!(marked().await, ["Roster"]);
+    let s = h.scan_where(DeleteLocalCopy).await;
+    assert_eq!((s.removed, s.kept_deleted), (2, 0), "{s:?}");
+    assert!(marked().await.is_empty());
+    assert!(!notes(made.catch_up().await).contains(&"Note Roster < Away teams".to_string()));
 }

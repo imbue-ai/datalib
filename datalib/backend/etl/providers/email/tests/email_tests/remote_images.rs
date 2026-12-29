@@ -12,14 +12,11 @@ use app_schema::remote_media::{AllowScope, Kept};
 use datalib_blob_store::{held_refs, ref_address};
 use datalib_etl::blob_cas::{cas_path_for, edges_of, step_of_store, sync_refs, BlobCas, Since};
 use datalib_etl::control::DownloadControl;
+use datalib_etl::progress::Progress;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_email::ingest::db::{db_path_for, RawDb};
 use datalib_etl_email::ingest::remote_images::{list, unheld_threads};
 use datalib_etl_email::ingest::schema_raw::{RemoteMediaRow, REMOTE_MEDIA};
-use datalib_etl_email_render::render::parse::open;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::pages::PageSize;
-use datalib_etl_render::section::join;
 use datalib_etl_web::remote_media::{fetch_allowed, Options};
 use datalib_remote_fetch::RemotePolicy;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -92,7 +89,7 @@ async fn pass_keeping(
 ) -> (usize, usize, usize) {
     let db = RawDb::open(db_path).await.unwrap();
     let control = DownloadControl::default();
-    let scanned = list(&db).await.unwrap();
+    let scanned = list(&db, &Progress::noop()).await.unwrap();
     let threads = unheld_threads(&db, "star-trek-mbox").await.unwrap();
     let s = fetch_allowed::<RemoteMediaRow>(
         Options {
@@ -173,12 +170,8 @@ async fn an_image_a_person_let_load_is_fetched_once_and_its_key_resolves() {
         "nobody let the pixel load"
     );
 
-    let store = open(&db_path_for(&db_path), RawRange::cold(), &[])
-        .expect("open")
-        .expect("a committed store");
-    let (docs, _) = crate::jmap_mbox::render_paged(&store, PageSize::DEFAULT);
-    store.close();
-    let md = join(&docs[0].sections);
+    let mail = crate::jmap_mbox::render(&db_path).await;
+    let md = mail.pages.values().next().expect("one page");
     let step = step_of_store(&db_path_for(&db_path));
     let key = |url: &str| ref_address(&step, REMOTE_MEDIA, url);
     assert!(md.contains(&key(&shield)), "the image names its key:\n{md}");
@@ -263,7 +256,7 @@ async fn an_image_the_retired_proxy_kept_is_taken_from_its_copy() {
 
     let db = RawDb::open(&db_path).await.unwrap();
     let blake3: Option<String> =
-        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE url = ?")
+        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE name = ?")
             .query_scalar()
             .bind(&written)
             .fetch_one(db.pool())
@@ -315,7 +308,7 @@ async fn a_kept_row_whose_file_is_gone_is_fetched_from_its_host() {
 
     let db = RawDb::open(&db_path).await.unwrap();
     let blake3: Option<String> =
-        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE url = ?")
+        datalib_sql::test_sql!("SELECT blake3 FROM email_remote_media WHERE name = ?")
             .query_scalar()
             .bind(&shield)
             .fetch_one(db.pool())
@@ -324,4 +317,53 @@ async fn a_kept_row_whose_file_is_gone_is_fetched_from_its_host() {
     let held = db.cas().get(&blake3.expect("held")).await.unwrap();
     db.close().await;
     assert_eq!(held.expect("in the CAS").bytes, SHIELD, "the host's bytes");
+}
+
+/// Every batch of the listing costs what the first does. Each one used to
+/// start again from the first email and walk past every email already
+/// read, so a first sync of a large mailbox took the square of its size.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_batch_of_the_listing_starts_where_the_last_one_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let mbox_path = dir.path().join("many.mbox");
+    let messages: String = (0..1200)
+        .map(|i| {
+            format!(
+                "From picard@enterprise.starfleet Mon Jan 05 09:00:00 +0100 2026\n\
+                 Message-Id: <log-{i:04}@enterprise.starfleet>\n\
+                 From: Jean-Luc Picard <picard@enterprise.starfleet>\n\
+                 To: Data <data@enterprise.starfleet>\n\
+                 Subject: Captain's log {i}\n\
+                 Date: Mon, 5 Jan 2026 09:00:00 +0100\n\
+                 Content-Type: text/html; charset=utf-8\n\
+                 \n\
+                 <p>Stardate {i}.</p>\n\n"
+            )
+        })
+        .collect();
+    std::fs::write(&mbox_path, messages).unwrap();
+    let (tmp, db_path) = crate::jmap_mbox::fetch_into_tmp(mbox_path).await;
+
+    let recording = datalib_sql_work::record_under(tmp.path());
+    let db = RawDb::open(&db_path).await.unwrap();
+    let scanned = list(&db, &Progress::noop()).await.unwrap();
+    db.close().await;
+    let steps: Vec<u64> = recording
+        .take()
+        .into_iter()
+        .filter(|r| r.sql.contains("email.remote_images.list_unread_emls"))
+        .map(|r| r.work.vm_steps)
+        .collect();
+
+    assert_eq!(scanned, 1200);
+    assert_eq!(
+        steps.len(),
+        7,
+        "six batches of 200 and one empty: {steps:?}"
+    );
+    let (first, last) = (steps[0], steps[5]);
+    assert!(
+        last < first * 2,
+        "the sixth batch walked no more than the first: {steps:?}"
+    );
 }

@@ -1,19 +1,16 @@
 # What an upgrade costs on a real library
 
-When a new build of Datalib first starts on a library an older build
-wrote, it runs the prepare pass and then re-runs what that pass could not
-bring up to date in place (`datalib/backend/dag/README.md` §"Upgrading a
-root"). On a large library that can take the better part of an hour, and
-no test notices when it grows: the fixtures are too small. This page says
-how to measure it on a real library with `scripts/upgrade_timing.py`, and
-what each number in its report means.
+A new build's first start on a library an older build wrote runs the
+prepare pass, then re-runs what the pass could not bring up to date in
+place (`datalib/backend/dag/README.md` §"Upgrading a root"). On a large
+library that can take the better part of an hour, and the fixtures are
+too small for a test to notice it growing. `scripts/upgrade_timing.py`
+measures it, in one of three ways:
 
-The script does one of three things:
-
-1. **`run`** clones a library, starts a newer build's `datalib-http` on
-   the clone, waits until the upgrade is over, stops it and reports.
+1. **`run`** upgrades a clone of a library with a newer build's
+   `datalib-http`, waits until the upgrade is over, and reports.
 2. **`report`** reports on an upgrade that already happened, from copies
-   of a library's run store and request store. The live library's last
+   of a library's run store and request store: the live library's last
    upgrade is the "before" for a clone's "after".
 3. **`compare`** prints two reports' headline numbers side by side.
 
@@ -92,15 +89,15 @@ the stores the upgrade rewrote are real disk.
 
 ### Embedding
 
-The library's config may send `embed`'s work to Modal
-(`embed_on_modal_from_n_chunks`), which spends money and sends text off
-the machine. `--embed` decides what the clone does:
+The library's config may send the work of `embed` and `embed_images` to
+Modal (`embed_on_modal_from_n_chunks`, `embed_on_modal_from_n_pictures`),
+which spends money and sends text and pictures off the machine. `--embed` decides what the clone does:
 
 | `--embed` | what happens |
 |---|---|
-| `local` (default) | Removes `embed_on_modal_from_n_chunks` from the clone's config, so every chunk is embedded on this machine. |
-| `modal` | Leaves the config as it is: chunks go to Modal as they would from the app, and it costs what the app's would. |
-| `off` | Turns every `embed` step off in the clone, so the report times everything but the embedding. |
+| `local` (default) | Removes both parameters from the clone's config, so everything is embedded on this machine. |
+| `modal` | Leaves the config as it is: chunks and pictures go to Modal as they would from the app, and it costs what the app's would. |
+| `off` | Turns every `embed` and `embed_images` step off in the clone, so the report times everything but the embedding. |
 
 A clone holds the vectors its library had, so only chunks whose text
 the new build changed are embedded again.
@@ -143,11 +140,8 @@ start, end and peak RSS) and from the lines each step logs to `log`.
 - **Total** runs from the prepare pass opening to the upgrade's request
   closing (`run`: to when the loop went quiet).
 - **Upgrade screen up** runs from the pass opening to the upgrade's
-  end: the later of the `prepare` job's close and its request's, as long
-  as the app's upgrade pill is up and what it shows may be incomplete
-  (earlier builds put a screen in front of the library for it). A build
-  that keeps the job open until its re-runs are done closes the job
-  last; an earlier one closed it with the pass.
+  end, the later of the `prepare` job's close and its request's: as long
+  as what the app shows may be incomplete.
 - **Prepare pass**: from the `prepare` job's open to the upgrade's
   request opening, which the loop does as the pass ends (to the job's
   close when nothing needed a re-run), and for each step
@@ -170,14 +164,20 @@ start, end and peak RSS) and from the lines each step logs to `log`.
   | read+write rows | the process's start | `the index is built`, less the next phase |
   | search indexes | | the `took_ms` of every `built the search indexes over the new index` and `remade the search indexes` line: building the SQL indexes over the rows (`x2` when it built them twice) |
   | keywords | `the index is built` | the last `the source's keywords are done` |
-  | sweep | the last keywords line | `vectors no chunk names left the inference cache` |
-  | close | the last of those lines | the process's end (the WAL checkpoint and close) |
+  | sweep | the last keywords line | `vectors no chunk names left the inference cache`; the pass that removes the sources no longer searched is in here too |
+  | close | the last of those lines | the process's end (the WAL checkpoint and close; an older build also counts what search holds) |
+
+  The index step's lines for its passes after the keywords each carry
+  their own `took_ms` ([`logging.md`](logging.md)), which splits these
+  two further. An older build writes the sweep's line only when the
+  sweep deleted something, and then its time is under "close".
 
   A phase whose line is missing shows `-`. A build that rewords one of
   these lines leaves it blank, so a change to one of them should change
   `MSG_*` in the script. The run's slow-statement summary line follows.
-- **embed**: every later process of an `embed` step, and on Modal, the
-  chunks it sent and the step's estimate of their cost.
+- **embed**: every later process of an `embed` or `embed_images` step,
+  and on Modal, the chunks and pictures sent and the steps' estimate of
+  their cost.
 - **Peak RSS by step**: the largest `processes.peak_rss_bytes` of each
   step, over its `--prepare` and its runs.
 - **Sizes before and after**: every path whose size moved by a megabyte

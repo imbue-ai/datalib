@@ -2,24 +2,38 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-82f7-8292-b7262eb29af5  Step
+  title: garmin/ingest
+00000000-0000-8327-9665-bb5ae7d00b97  Step
+  title: garmin/render_markdown
+00000000-0000-86c9-85e0-07b7d77b0b5c  Source
+  title: garmin
+00000000-0000-87b6-91ef-957cb3f95c65  Source Data
+  title: garmin
+00000000-0000-89b7-b814-43d768297dc1  Step
+  title: garmin/render_time_series
 00000000-0000-80b6-a0f6-2a808ceb34db  Garmin Daily Log
   title: Daily log — Jean-Luc Picard
   author: Jean-Luc Picard
-00000000-0000-89c1-a2d8-721a560e2b1e  Garmin Day
-  author: Jean-Luc Picard
 00000000-0000-8272-b240-6bc269fe64ce  Garmin Day
+  author: Jean-Luc Picard
+00000000-0000-89c1-a2d8-721a560e2b1e  Garmin Day
   author: Jean-Luc Picard
 00000000-0000-81f8-a7be-7bc669836792  Garmin Records
   title: Records and badges — Jean-Luc Picard
   author: Jean-Luc Picard
 00000000-0000-8252-8e49-2a5eea9170ce  Garmin Record
   author: Jean-Luc Picard
+00000000-0000-8459-bfbf-509cece0e740  Garmin Workout
+  author: Jean-Luc Picard
 00000000-0000-8787-a9bf-fa3ecd707a65  Garmin Badge
   author: Jean-Luc Picard
 00000000-0000-8b30-a5d1-49daa3109a69  Garmin Gear
   author: Jean-Luc Picard
-00000000-0000-8459-bfbf-509cece0e740  Garmin Workout
-  author: Jean-Luc Picard
+00000000-0000-81e1-a125-a0c637c930fe  Part
+00000000-0000-8d41-8dbf-7e76aba9a549  Part
+00000000-0000-8cda-8448-c66cb0d56cd7  Part
+00000000-0000-8d4c-80fc-518e927b442c  Part
 00000000-0000-8268-9462-873bc68da239  Garmin Metrics
   title: Steps and activity — Jean-Luc Picard
   author: Jean-Luc Picard
@@ -30,8 +44,9 @@ expression: source.render()
   title: Stress and Body Battery — Jean-Luc Picard
   author: Jean-Luc Picard
 00000000-0000-8d0c-bb0a-d0b7f450753a  Garmin Weight
-  title: Garmin — Jean-Luc Picard
+  title: Weight and devices — Jean-Luc Picard
   author: Jean-Luc Picard
+00000000-0000-8212-97a2-a20e00d88697  Part
 00000000-0000-8909-ae68-923b6b55ace2  Garmin Device
 00000000-0000-8f72-b9b8-d48cd967b0a8  Garmin Metrics
   title: Sleep — Jean-Luc Picard
@@ -42,3 +57,4 @@ expression: source.render()
 0b75b6c5-de60-825f-9377-d4c871ea50f0  Garmin Activity
   title: Cycling: Deck 12 to Engineering
   author: Jean-Luc Picard
+00000000-0000-86ae-a8bd-3b3548bdf679  Problem

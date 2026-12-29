@@ -8,8 +8,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use datalib_dag::config_check::ConfigCheck;
-use datalib_dag::step::StepRun;
+use datalib_step_graph::config_check::ConfigCheck;
 
 /// The old shared directory, `~/.datalib/bin`.
 fn home_bin_dir() -> Option<PathBuf> {
@@ -23,10 +22,11 @@ fn home_bin_dir() -> Option<PathBuf> {
 /// Every program the config runs by a bare name, which `PATH` resolves.
 /// A package's programs and any path with a `/` are not looked up there.
 pub fn bare_programs(checked: &ConfigCheck) -> BTreeSet<String> {
-    let steps = checked.graph.steps.iter().filter_map(|s| match &s.run {
-        StepRun::Subprocess { argv, .. } => argv.first().cloned(),
-        StepRun::InProcess(_) => None,
-    });
+    let steps = checked
+        .graph
+        .steps
+        .iter()
+        .filter_map(|s| s.run.argv.first().cloned());
     let applets = checked
         .cfg
         .applets
@@ -114,7 +114,7 @@ mod tests {
     use super::*;
 
     fn checked(text: &str) -> ConfigCheck {
-        datalib_dag::config_check::check_text(text)
+        datalib_step_graph::config_check::check_text(text)
     }
 
     const CONFIG: &str = r#"

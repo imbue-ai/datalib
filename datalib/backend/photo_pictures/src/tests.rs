@@ -1,4 +1,26 @@
+use datalib_photo_schema::Crop;
+
 use super::*;
+
+fn no_original() -> Original {
+    Original::default()
+}
+
+fn original_at(path: &str, shown: Option<Shown>) -> Original {
+    Original {
+        absolute: Some(path.into()),
+        relative_to_catalog: None,
+        shown,
+    }
+}
+
+fn photo<'a>(original: &'a Original, pictures: &'a Pictures) -> Photo<'a> {
+    Photo {
+        kind: MediaKind::Photo,
+        original,
+        pictures,
+    }
+}
 
 fn level(level: i64, long_edge: i64) -> Level {
     Level { level, long_edge }
@@ -63,6 +85,7 @@ fn a_photo_is_what_its_app_drew_or_why_not() {
             .into(),
         )]
         .into(),
+        originals: HashMap::new(),
         unreachable: Vec::new(),
     };
     let missing = |why: &str| Lookup::Missing(why.into());
@@ -105,8 +128,86 @@ fn a_photo_is_what_its_app_drew_or_why_not() {
         (apple(Some("/unplugged"), "A1"), Lookup::Unreachable),
     ];
     for (pictures, want) in cases {
-        assert_eq!(found.lookup(&pictures), want, "{pictures:?}");
+        assert_eq!(
+            found.lookup(photo(&no_original(), &pictures)),
+            want,
+            "{pictures:?}"
+        );
     }
+}
+
+/// Guards when the original is drawn: where the app drew nothing, or
+/// nothing [`ENOUGH_LONG_EDGE`] long, and only for a photo; and why there
+/// is no picture when the original is not here either.
+#[test]
+fn the_original_is_drawn_where_the_app_drew_nothing_large_enough() {
+    let small = render(vec![level(1, 160), level(2, 360)], None);
+    let large = render(vec![level(1, 320), level(3, 1512)], None);
+    let shown = Some(Shown {
+        turn: 6,
+        crop: None,
+    });
+    let here = original_at("/O/here.jpg", shown);
+    let gone = original_at("/O/gone.jpg", None);
+    let found = Found {
+        renders: [(
+            "/C/c.lrcat".to_string(),
+            [(1, small.clone()), (2, large.clone())].into(),
+        )]
+        .into(),
+        originals: [
+            (
+                vec![PathBuf::from("/O/here.jpg")],
+                Some(on_disk("/O/here.jpg")),
+            ),
+            (vec![PathBuf::from("/O/gone.jpg")], None),
+        ]
+        .into(),
+        ..Found::default()
+    };
+    let original = Drawn::Original {
+        file: on_disk("/O/here.jpg"),
+        shown,
+    };
+    let lookup = |original: &Original, image: i64, kind: MediaKind| {
+        found.lookup(Photo {
+            kind,
+            original,
+            pictures: &lightroom(Some("/C/c.lrcat"), image),
+        })
+    };
+    if !datalib_image_decode::DRAWS_ORIGINALS {
+        assert_eq!(
+            lookup(&here, 9, MediaKind::Photo),
+            Lookup::Missing("Lightroom has drawn no preview of it".into()),
+            "an original is drawn on macOS alone"
+        );
+        return;
+    }
+    let Lookup::Drawn(drawn) = lookup(&here, 1, MediaKind::Photo) else {
+        panic!("small previews and the original");
+    };
+    assert_eq!(drawn.last(), Some(&original));
+    assert_eq!(drawn.len(), 3);
+    let Lookup::Drawn(drawn) = lookup(&here, 2, MediaKind::Photo) else {
+        panic!("a large preview");
+    };
+    assert!(!drawn.contains(&original), "a preview 1512 long is enough");
+    assert_eq!(
+        lookup(&here, 9, MediaKind::Photo),
+        Lookup::Drawn(vec![original.clone()])
+    );
+    assert_eq!(
+        lookup(&gone, 9, MediaKind::Photo),
+        Lookup::Missing(
+            "Lightroom has drawn no preview of it, and its original is not on this computer".into()
+        )
+    );
+    assert_eq!(
+        lookup(&here, 9, MediaKind::Video),
+        Lookup::Missing("Lightroom has drawn no preview of it".into()),
+        "a video's original is not drawn"
+    );
 }
 
 /// Guards which picture is read for a size: Lightroom's smallest size big
@@ -128,12 +229,25 @@ fn the_picture_read_is_the_smallest_big_enough_or_the_one_with_the_edits() {
             .map(|d| match d {
                 Drawn::Lightroom { level, .. } => level.long_edge,
                 Drawn::ApplePhotos { .. } => 0,
+                Drawn::Original { .. } => -1,
             })
             .collect()
     };
     assert_eq!(edge(&best_first(&sizes, 320)), [320]);
     assert_eq!(edge(&best_first(&sizes, 1024)), [1512]);
     assert_eq!(edge(&best_first(&sizes, i64::MAX)), [1512]);
+
+    let mut small: Vec<Drawn> = sizes[..2].to_vec();
+    small.push(Drawn::Original {
+        file: on_disk("/O/a.jpg"),
+        shown: None,
+    });
+    assert_eq!(edge(&best_first(&small, 320)), [320]);
+    assert_eq!(
+        edge(&best_first(&small, 1024)),
+        [-1, 756],
+        "the original, then the largest preview should it fail"
+    );
 
     let photos = vec![
         Drawn::ApplePhotos {
@@ -181,6 +295,27 @@ fn a_picture_is_named_by_what_drew_it_and_its_turn() {
         unknown.orientation(),
         Err("Lightroom turns it by \"ZZ\", a code this does not know".into())
     );
+    let original = Drawn::Original {
+        file: on_disk("/O/IMG_1.dng"),
+        shown: Some(Shown {
+            turn: 6,
+            crop: Some(Crop {
+                left: 0.25,
+                top: 0.0,
+                right: 1.0,
+                bottom: 0.5,
+                angle_degrees: -1.5,
+            }),
+        }),
+    };
+    assert_eq!(
+        (original.words(), original.orientation()),
+        (
+            "original:IMG_1.dng-10-7-turn6-crop0.25,0,1,0.5,-1.5-1".to_string(),
+            Ok(Some(1))
+        ),
+        "drawn turned, so handed on as it is"
+    );
 }
 
 /// Guards the read of a library: each picture Photos drew that is a
@@ -199,22 +334,24 @@ async fn a_library_is_read_for_the_files_photos_drew() {
     let gone = dir.path().join("gone.photoslibrary");
     let no_previews = dir.path().join("c.lrcat");
 
-    let found = Found::of_many(&[
+    let none = no_original();
+    let pictures = [
         apple(Some(lib), "A1"),
         apple(Some(lib), "A2"),
         apple(gone.to_str(), "A1"),
         lightroom(no_previews.to_str(), 1),
-    ])
-    .await
-    .unwrap();
+    ];
+    let photos: Vec<Photo<'_>> = pictures.iter().map(|p| photo(&none, p)).collect();
+    let found = Found::of_many(&photos).await.unwrap();
 
-    let Lookup::Drawn(drawn) = found.lookup(&apple(Some(lib), "A1")) else {
-        panic!("{:?}", found.lookup(&apple(Some(lib), "A1")));
+    let a1 = apple(Some(lib), "A1");
+    let Lookup::Drawn(drawn) = found.lookup(photo(&none, &a1)) else {
+        panic!("{:?}", found.lookup(photo(&none, &a1)));
     };
     let read: Vec<(bool, Option<Vec<u8>>)> = {
         let mut out = Vec::new();
         for d in &drawn {
-            out.push((d.as_shown(), d.bytes().await.unwrap()));
+            out.push((d.as_shown(), d.bytes(ENOUGH_LONG_EDGE).await.unwrap()));
         }
         out
     };
@@ -226,7 +363,7 @@ async fn a_library_is_read_for_the_files_photos_drew() {
         ]
     );
     assert!(matches!(
-        found.lookup(&apple(Some(lib), "A2")),
+        found.lookup(photo(&none, &apple(Some(lib), "A2"))),
         Lookup::Missing(_)
     ));
     assert_eq!(
@@ -239,13 +376,58 @@ async fn a_library_is_read_for_the_files_photos_drew() {
 
     std::fs::remove_file(derivatives.join("1/A1_1_102_o.jpeg")).unwrap();
     assert_eq!(
-        drawn[0].bytes().await.unwrap(),
+        drawn[0].bytes(ENOUGH_LONG_EDGE).await.unwrap(),
         None,
         "gone since it was found"
     );
-    let one = Found::of_one(&apple(Some(lib), "A1")).await.unwrap();
+    let one = Found::of_one(photo(&none, &a1)).await.unwrap();
     assert!(matches!(
-        one.lookup(&apple(Some(lib), "A1")),
+        one.lookup(photo(&none, &a1)),
         Lookup::Drawn(d) if d.len() == 1 && !d[0].as_shown()
     ));
+}
+
+/// Guards the read of an original: found where the photo's record says,
+/// else beside the catalog, and looked for only where the app drew
+/// nothing large enough.
+#[tokio::test]
+async fn an_original_is_found_where_its_record_says_or_beside_the_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = dir.path().join("Tng.photoslibrary");
+    std::fs::create_dir_all(library.join("resources/derivatives/1")).unwrap();
+    std::fs::create_dir_all(dir.path().join("photos")).unwrap();
+    std::fs::write(dir.path().join("photos/a.jpg"), b"original").unwrap();
+    let lib = library.to_str().unwrap();
+    let moved = Original {
+        absolute: Some("/old/disk/a.jpg".into()),
+        relative_to_catalog: Some("photos/a.jpg".into()),
+        shown: None,
+    };
+    let catalog = dir.path().join("c.lrcat");
+    let lightroom_photo = lightroom(catalog.to_str(), 1);
+    assert_eq!(
+        original_candidates(&moved, &lightroom_photo),
+        [
+            PathBuf::from("/old/disk/a.jpg"),
+            dir.path().join("photos/a.jpg")
+        ]
+    );
+
+    let at_absolute = original_at(dir.path().join("photos/a.jpg").to_str().unwrap(), None);
+    let nothing_drawn = apple(Some(lib), "A2");
+    let found = Found::of_one(photo(&at_absolute, &nothing_drawn))
+        .await
+        .unwrap();
+    let looked_up = found.lookup(photo(&at_absolute, &nothing_drawn));
+    if !datalib_image_decode::DRAWS_ORIGINALS {
+        assert!(matches!(looked_up, Lookup::Missing(_)), "{looked_up:?}");
+        return;
+    }
+    let Lookup::Drawn(drawn) = looked_up else {
+        panic!("{looked_up:?}");
+    };
+    assert!(
+        matches!(&drawn[..], [Drawn::Original { file, .. }] if file.len == 8),
+        "{drawn:?}"
+    );
 }

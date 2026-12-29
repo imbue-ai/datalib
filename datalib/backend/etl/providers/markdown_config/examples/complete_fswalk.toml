@@ -15,11 +15,8 @@ network = "any"
 ignore = ["templates/**", "**/archive/**"]  # gitignore-style patterns to skip, on top of any
                                             # .gitignore in the tree; default none
 max_bytes = "16 MiB"  # skip a larger file, with a warning naming it; the default
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
+when_deleted_upstream = "keep_local_copy"  # a note you delete stays, marked deleted; the
+                                           # default, "delete_local_copy", removes it here too
 
 [steps.params.fswalk]
 path = "~/Documents/Notes"  # the folder to scan, and everything under it
@@ -29,7 +26,7 @@ path = "~/Documents/Notes"  # the folder to scan, and everything under it
 [[steps]]
 id = "markdown/render_markdown"
 command = "datalib-step run render_markdown markdown"
-network = "any"
+network = "none"
 inputs = ["markdown/ingest"]
 reads = "pinned"
 

@@ -6,8 +6,8 @@ into the Rust build as a statically-linked dependency. After the build,
 every binary that touches sqlx-sqlite ships doltlite inside itself; no
 runtime `brew install`, no system libsqlite3 dependency.
 
-This page is about the vendoring. What the engine does, and what each
-pin brought, is [`docs/dev/doltlite.md`](../../docs/dev/doltlite.md).
+This page is about the vendoring, and what each pin brought us. What
+the engine does is [`docs/dev/doltlite.md`](../../docs/dev/doltlite.md).
 
 ## Dependency graph
 
@@ -80,6 +80,24 @@ test vectors, that the dispatcher has a SIMD kernel to pick, and that
 declares BLAKE3's functions with, is the version the amalgamation
 embeds.
 
+## Our one patch
+
+[`drain_waits_for_readers.patch`](drain_waits_for_readers.patch) makes a
+transaction of more than 64 MB wait for a reader. Doltlite writes such a
+transaction's chunks to the store before it commits, and upstream tries
+for the lock that takes for about 0.1 s and never asks the busy handler
+(dolthub/doltlite#6638). A reader catching up with a store that has grown
+by hundreds of megabytes holds the lock for longer, and the transaction
+failed with `database is locked`. Patched, it takes the lock the way
+`COMMIT` does. `MODULE.bazel` applies it to the amalgamation, so the
+library, the CLI, `libdoltlite` and the reader wheels all have it; the
+PyPI `doltlite` wheel is upstream's and does not.
+
+**A bump re-applies it.** Where it no longer applies, look at whether
+#6638 is fixed. If it is, delete the patch, and
+`locks::a_transaction_past_64_mb_waits_out_the_busy_timeout_for_a_reader`
+in `doltlite_facts_test` still has to pass.
+
 ## How caching works
 
 Each arrow above is a Bazel action with its own cache entry:
@@ -140,7 +158,8 @@ Steps:
    curl -fsSL <url> | shasum -a 256
    ```
 6. Update `urls` + `sha256` + `strip_prefix` in **both** `MODULE.bazel`
-   `http_archive`s, and the version line in the comment above them.
+   `http_archive`s, and the version line in the comment above them. If
+   the fetch then fails on [our one patch](#our-one-patch), see there.
 7. Bump the `DOLTLITE_VERSION` constant at the top of `BUILD.bazel`.
    It feeds `-DDOLTLITE_VERSION` into both the library and the CLI.
 8. `bazelisk test //tools:version_pins_test
@@ -160,8 +179,8 @@ Steps:
    ([`release_steps.md`](../../docs/dev/release_steps.md) §"The reader wheels").
    Where a fact moved, fix
    [`docs/dev/doltlite.md`](../../docs/dev/doltlite.md) first, then the
-   test, and add a row to its § Versions table saying what the new pin
-   brought.
+   test, and add a row to [What each pin brought](#what-each-pin-brought)
+   saying what the new pin gave us.
    A failed count assertion elsewhere may be upstream getting *more*
    right; check before calling it a regression.
 10. Classify every function the new engine registers.
@@ -182,6 +201,20 @@ Steps:
 12. Then `bazelisk test //...`: every store open goes through the new
    engine.
 
+## What each pin brought
+
+What the recent pins were taken for, newest first:
+
+| version | what it brought us |
+|---|---|
+| 0.51.20 | a bulk load takes about 20% less time than on 0.51.19; commits, an FTS5 build, reads, diffs and `dolt_gc` are the same within noise (2 runs each on a busy Mac, CLIs at `-O2`). Two processes creating one store at the same moment no longer race (dolthub/doltlite#6580), and an out-of-bounds read of a corrupt index record is fixed (#6597). It saves a checkpoint every 2,048 chunks of log again, as before 0.51.19. New table-valued functions: `dolt_json_diff` and `dolt_merge_bases` |
+| 0.51.19 | writes about 15% faster: a bulk load, 40 one-commit runs that each touch 1% of 200k rows, and an FTS5 build each took 14–18% less time than on 0.51.16, reads and `dolt_gc` the same (3 runs each, CLIs at `-O2`). An FTS5 query on a store another process commits to no longer reads half of a newer commit and fails `fts5: corruption found` (dolthub/doltlite#6494); our pinned readers were not exposed. `dolt_merge('--squash', b)` no longer commits, as in git; `draft.rs` passes `--no-commit` and is unchanged |
+| 0.51.16 | a read-only open replays the store without holding its read lock (dolthub/doltlite#5257), so a writer's commit does not wait for a reader to finish opening a large store. Its PyPI wheel's `import doltlite` raises `DoltliteLoadError` where it did not take over the `sqlite3` module |
+| 0.51.13 | the amalgamation compiles BLAKE3's SIMD kernels itself (dolthub/doltlite#4956) |
+| 0.51.12 | a plain SQLite file in WAL mode is checkpointed by itself (dolthub/doltlite#4402), and a writer waiting on one gets in between another process's transactions |
+| 0.50.16 | a plain SQLite file honours `journal_mode` (dolthub/doltlite#3740). It does not reuse chunks 0.50.14 or earlier wrote ([`docs/dev/doltlite.md` § Versions](../../docs/dev/doltlite.md#versions-the-storage-format-and-what-each-pin-brought)) |
+| 0.50.0 | the beta and its frozen format |
+
 ## Files in this package
 
 | Path                        | Purpose                                                                |
@@ -192,6 +225,7 @@ Steps:
 | `blake3_kernels_test.c`     | doltlite's BLAKE3 against BLAKE3's test vectors, with a SIMD kernel to dispatch to. |
 | `autoconf.BUILD`            | BUILD file injected into the `@doltlite_autoconf//` external repo; `:shell_c` is `shell.c` copied away from the tarball's own `sqlite3.h`. |
 | `cli_version_test.sh`       | Smoke-tests the built CLI: that it links, runs, and has a real dolt-SQL surface. Its `--version` check compares `DOLTLITE_VERSION` with itself, so pin drift is `//tools:version_pins_test`'s job. |
+| `drain_waits_for_readers.patch` | [Our one patch](#our-one-patch) to the amalgamation. |
 | `libsqlite3-sys.patch`      | Absolutize `$(BINDIR)`-derived paths inside libsqlite3-sys's build.rs. |
 | `LICENSE.md`, `APACHE_LICENSE` | Upstream's notices at the pinned version; shipped in every release's `licenses/doltlite/`. |
 | `README.md`                 | This file.                                                             |

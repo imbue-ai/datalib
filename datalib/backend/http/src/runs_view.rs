@@ -6,7 +6,6 @@
 
 use std::path::Path;
 
-use datalib_dag::supervisor::host::{job_reason, request_reason};
 use datalib_supervisor_store::store::{JobRow, RequestRow, Store};
 use serde::Serialize;
 
@@ -53,7 +52,7 @@ impl From<&RequestRow> for RunView {
             finished_at_utc: r.closed_at.as_deref().map(|c| utc(c).0),
             tz_offset,
             kind: Some(SYNC.into()),
-            reason: Some(request_reason(r)),
+            reason: Some(r.reason()),
             by: Some(r.opened_by.clone()),
             outcome: r
                 .closed
@@ -72,7 +71,7 @@ impl From<&JobRow> for RunView {
             finished_at_utc: j.closed_at.as_deref().map(|c| utc(c).0),
             tz_offset,
             kind: j.kind.map(|k| k.as_str().to_string()),
-            reason: Some(job_reason(j)),
+            reason: Some(j.reason()),
             by: Some(j.opened_by.clone()),
             outcome: j
                 .closed

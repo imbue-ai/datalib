@@ -1,140 +1,212 @@
-// A right-click menu whose entries depend on the row under the click,
-// on a grid whose menu is a fixed list: a bank of slots, each showing
-// whichever entry is at its index for the click in hand, and hidden
-// otherwise. The grid copies its options on the way in, so the slots
-// are made once and read their entry each time the menu opens.
+// The right-click menu's entries, and how a grid opens one. Every menu
+// in the app is drawn by `cards/ChipMenu.ce.vue`; this is what goes in it.
 //
-// The entries are worked out once, as the menu opens, and every later
-// call about that menu reads the same ones. The grid hands its callbacks
-// the row's *index*, and a live refresh moves rows while a menu is open:
-// worked out again at the click, an entry would act on whatever row now
-// sits there, or be a different entry altogether.
-import type {
-  MenuCommandItem,
-  MenuFromCellCallbackArgs,
-  SlickEventData,
-} from "@slickgrid-universal/common";
+// A grid's entries are worked out once, as the menu opens, from the row
+// under the click. A live refresh moves rows while a menu is open: worked
+// out again at the click, an entry would act on whatever row now sits
+// there, or be a different entry altogether.
+import { shallowRef, type ShallowRef } from "vue";
+import type { Column, SlickGrid } from "@slickgrid-universal/common";
 
+/// One of several small buttons an entry draws in a row: a star, a thumb.
+export type MenuChoice = {
+  id: string;
+  /// What a screen reader and a hover call it.
+  label: string;
+  glyph: string;
+  on: boolean;
+};
+
+/// An entry as the menu draws it. A pick is reported by `id`.
+export type MenuItem = {
+  id: string;
+  label: string;
+  /// A line above it.
+  separator?: boolean;
+  /// Why it cannot be taken now, shown on hover; null when it can.
+  disabled?: string | null;
+  /// It stops, empties or removes something.
+  danger?: boolean;
+  /// Ticked, not ticked, or ticked for only some of what it is about;
+  /// absent for an entry that is no tick box.
+  checked?: boolean | "mixed";
+  submenu?: MenuItem[];
+  /// Drawn in place of the label, in one row.
+  choices?: MenuChoice[];
+};
+
+/// An entry that carries what it does, as the grids write theirs.
 export type MenuEntry = {
   name: string;
-  /// Why the entry cannot be taken right now — shown on hover, and the
-  /// entry is drawn disabled. Null when it can.
   disabled?: string | null;
   danger?: boolean;
   /// A line between groups of entries, nothing else.
   separator?: boolean;
+  checked?: boolean | "mixed";
+  submenu?: MenuEntry[];
+  choices?: (Omit<MenuChoice, "id"> & { action: () => void })[];
   action?: () => void;
 };
 
-export type Box = { top: number; left: number; width: number; height: number };
+export type MenuAt = { x: number; y: number };
+export type OpenMenu = MenuAt & { items: MenuItem[]; run: (id: string) => void };
 
-/// Where a menu of `box` goes so all of it is inside `view`, `margin`
-/// clear of each edge: moved rather than cut off, and only as tall as the
-/// window when it is taller — past that, it scrolls. The grid flips a
-/// menu above or below its row but never moves or shrinks it, so a long
-/// menu on a low row in a short window would run off the top.
-export function fitInView(
-  box: Box,
-  view: { width: number; height: number },
-  margin = 8,
-): { top: number; left: number; maxHeight: number | null } {
-  const room = Math.max(0, view.height - 2 * margin);
-  const height = Math.min(box.height, room);
-  const clamp = (at: number, size: number, span: number) =>
-    Math.max(margin, Math.min(at, span - margin - size));
-  return {
-    top: clamp(box.top, height, view.height),
-    left: clamp(box.left, box.width, view.width),
-    maxHeight: box.height > room ? room : null,
+/// `entries` as the menu draws them, with `run` doing what a pick says.
+/// A separator with nothing above or below it draws no line.
+export function openedMenu(entries: readonly MenuEntry[], at: MenuAt): OpenMenu {
+  const actions = new Map<string, () => void>();
+  const itemsOf = (list: readonly MenuEntry[], path: string): MenuItem[] => {
+    const out: MenuItem[] = [];
+    let line = false;
+    list.forEach((e, i) => {
+      if (e.separator) {
+        line = out.length > 0;
+        return;
+      }
+      const id = `${path}${i}`;
+      if (e.action && !e.disabled) actions.set(id, e.action);
+      out.push({
+        id,
+        label: e.name,
+        ...(line ? { separator: true } : {}),
+        ...(e.disabled ? { disabled: e.disabled } : {}),
+        ...(e.danger ? { danger: true } : {}),
+        ...(e.checked !== undefined ? { checked: e.checked } : {}),
+        ...(e.submenu ? { submenu: itemsOf(e.submenu, `${id}.`) } : {}),
+        ...(e.choices
+          ? {
+              choices: e.choices.map(({ action, ...c }, n) => {
+                actions.set(`${id}.${n}`, action);
+                return { ...c, id: `${id}.${n}` };
+              }),
+            }
+          : {}),
+      });
+      line = false;
+    });
+    return out;
   };
+  return { ...at, items: itemsOf(entries, ""), run: (id) => actions.get(id)?.() };
 }
 
-/// `onAfterMenuShow` for a grid's `contextMenu` options: keeps the menu
-/// inside the window. The grid calls it just before placing the menu,
-/// so the fit waits for the placement.
-export function onAfterMenuShowFit(_e: Event | SlickEventData, args: MenuFromCellCallbackArgs) {
-  const uid = args.grid.getUID();
-  queueMicrotask(() => {
-    const el = document.body.querySelector<HTMLElement>(`.slick-context-menu.${uid}`);
-    if (!el) return;
-    const at = el.getBoundingClientRect();
-    const fit = fitInView(at, { width: window.innerWidth, height: window.innerHeight });
-    el.style.top = `${parseFloat(el.style.top || "0") + fit.top - at.top}px`;
-    el.style.left = `${parseFloat(el.style.left || "0") + fit.left - at.left}px`;
-    if (fit.maxHeight === null) return;
-    // The menu's padding and border are measured in `at`, so the cap has to include them.
-    el.style.boxSizing = "border-box";
-    el.style.maxHeight = `${fit.maxHeight}px`;
+/// The cell a right-click landed on.
+export type MenuCell = {
+  row: number;
+  column: Column | undefined;
+  /// The cell's element, and what in it was pressed.
+  el: HTMLElement | null;
+  target: EventTarget | null;
+};
+
+/// A menu's entries, or the way to make them when some of what they show
+/// has yet to be asked: the menu opens on what is known and is drawn again
+/// once `until` resolves. `entries` must answer for the rows the menu
+/// opened on, and offer the same entries both times.
+export type MenuMake = MenuEntry[] | { entries: () => MenuEntry[]; until: Promise<unknown> };
+
+/// Opens a menu in `open`, the ref the card draws (`ChipMenu`).
+export function showMenu(open: ShallowRef<OpenMenu | null>, make: MenuMake, at: MenuAt): void {
+  const draw = Array.isArray(make) ? () => make : make.entries;
+  const menu = openedMenu(draw(), at);
+  open.value = menu.items.length ? menu : null;
+  if (Array.isArray(make)) return;
+  void make.until.then(() => {
+    if (open.value === menu) open.value = openedMenu(draw(), at);
   });
 }
 
-/// What `compute` gave when the menu last opened, for every call about
-/// that opening. `onBeforeMenuShow` goes in the grid's `contextMenu`
-/// options; `read` is what the items call.
-export function perOpening<T>(compute: (args: MenuFromCellCallbackArgs) => T) {
-  let held: { row?: number; cell?: number; value: T } | null = null;
-  const open = (args: MenuFromCellCallbackArgs): T => {
-    held = { row: args.row, cell: args.cell, value: compute(args) };
-    return held.value;
-  };
+/// Opens `entries` for a right-click on one of the grid's cells, in place
+/// of the browser's menu.
+export function menuOnCells(
+  grid: SlickGrid,
+  open: ShallowRef<OpenMenu | null>,
+  entries: (cell: MenuCell) => MenuMake,
+): void {
+  grid.onContextMenu.subscribe((e) => {
+    const ev = e.getNativeEvent<MouseEvent>();
+    const cell = ev && grid.getCellFromEvent(ev);
+    if (!ev || !cell) return;
+    ev.preventDefault();
+    const make = entries({
+      row: cell.row,
+      column: grid.getColumns()[cell.cell],
+      el: grid.getCellNode(cell.row, cell.cell) ?? null,
+      target: ev.target,
+    });
+    showMenu(open, make, { x: ev.clientX, y: ev.clientY });
+  });
+}
+
+export const noMenu = (): ShallowRef<OpenMenu | null> => shallowRef(null);
+
+/// What a grid grouped by its columns offers on any of its rows.
+export function groupEntries(grouped: boolean, on: GroupActions): MenuEntry[] {
+  if (!grouped) return [];
+  return [
+    { name: "", separator: true },
+    { name: "Collapse all groups", action: on.collapse },
+    { name: "Expand all groups", action: on.expand },
+    { name: "Clear grouping", action: on.clear },
+  ];
+}
+export type GroupActions = { collapse: () => void; expand: () => void; clear: () => void };
+
+type Size = { width: number; height: number };
+const MARGIN = 8;
+
+/// Where a menu of `size` opens for a press at `at`: there, or moved left
+/// and up just enough to stay on screen.
+export function menuPlacement(
+  at: MenuAt,
+  size: Size,
+  viewport: Size,
+): { left: number; top: number } {
   return {
-    onBeforeMenuShow: (_e: Event | SlickEventData, args: MenuFromCellCallbackArgs) => {
-      open(args);
-    },
-    read: (args: MenuFromCellCallbackArgs): T =>
-      held && held.row === args.row && held.cell === args.cell ? held.value : open(args),
+    left: Math.max(0, Math.min(at.x, viewport.width - size.width - MARGIN)),
+    top: Math.max(0, Math.min(at.y, viewport.height - size.height - MARGIN)),
   };
 }
 
-/// Slickgrid `contextMenu` options for a menu of up to `slots` entries,
-/// read from `entries` as it opens. An entry past the bank's end is not
-/// shown; size the bank for the longest menu.
-export function menuSlots(
-  slots: number,
-  entries: (args: MenuFromCellCallbackArgs) => MenuEntry[],
-): {
-  commandItems: MenuCommandItem[];
-  onBeforeMenuShow: ReturnType<typeof perOpening>["onBeforeMenuShow"];
-  onAfterMenuShow: typeof onAfterMenuShowFit;
-} {
-  const opening = perOpening(entries);
-  const at = (args: unknown, i: number): MenuEntry | undefined =>
-    opening.read(args as MenuFromCellCallbackArgs)[i];
-  const commandItems = Array.from({ length: slots }, (_, i): MenuCommandItem => ({
-    command: `entry-${i}`,
-    itemVisibilityOverride: (args) => at(args, i) !== undefined,
-    itemUsabilityOverride: (args) => {
-      const e = at(args, i);
-      return !!e && !e.separator && !e.disabled;
-    },
-    slotRenderer: (_item, args) => {
-      const e = at(args, i);
-      const wrap = document.createElement("div");
-      // The item lays its text out itself; the wrapper only
-      // exists because a renderer returns one element.
-      wrap.style.display = "contents";
-      if (!e || e.separator) {
-        const line = document.createElement("div");
-        line.className = "menu-slot-separator";
-        wrap.appendChild(line);
-        return wrap;
-      }
-      const text = document.createElement("span");
-      text.className = "slick-menu-content";
-      if (e.danger) text.classList.add("menu-danger");
-      text.textContent = e.name;
-      if (e.disabled) text.title = e.disabled;
-      wrap.append(text);
-      return wrap;
-    },
-    action: (_e, args) => {
-      const e = at(args, i);
-      if (e && !e.disabled && !e.separator) e.action?.();
-    },
-  }));
-  return {
-    commandItems,
-    onBeforeMenuShow: opening.onBeforeMenuShow,
-    onAfterMenuShow: onAfterMenuShowFit,
-  };
+/// Where a submenu of `size` opens for the entry `box`: at its right,
+/// else at its left, level with it unless it would run off the bottom.
+export function submenuPlacement(
+  box: { left: number; right: number; top: number },
+  size: Size,
+  viewport: Size,
+): { left: number; top: number } {
+  const fitsRight = box.right + size.width + MARGIN <= viewport.width;
+  const x = fitsRight ? box.right : Math.max(0, box.left - size.width);
+  return menuPlacement({ x, y: box.top }, size, viewport);
+}
+
+/// What a key does in an open menu. `rows` is how many of the open
+/// panel's rows a person can land on, `at` the one they are on (-1 for
+/// none).
+export function stepInMenu(key: string, at: number, rows: number): number | null {
+  if (rows === 0) return null;
+  switch (key) {
+    case "ArrowDown":
+      return (at + 1) % rows;
+    case "ArrowUp":
+      return at <= 0 ? rows - 1 : at - 1;
+    case "Home":
+      return 0;
+    case "End":
+      return rows - 1;
+    default:
+      return null;
+  }
+}
+
+/// The entry typing `typed` lands on: the first after `at` whose name
+/// starts with it, going round; null for none.
+export function typedInMenu(typed: string, labels: readonly string[], at: number): number | null {
+  const want = typed.toLowerCase();
+  // One letter again moves on to the next; more letters may stay put.
+  const from = typed.length === 1 ? at + 1 : Math.max(at, 0);
+  for (let n = 0; n < labels.length; n++) {
+    const i = (from + n) % labels.length;
+    if (labels[i]!.toLowerCase().startsWith(want)) return i;
+  }
+  return null;
 }

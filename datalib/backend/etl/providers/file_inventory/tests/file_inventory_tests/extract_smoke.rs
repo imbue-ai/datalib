@@ -39,14 +39,15 @@ fn hex(bytes: Vec<u8>) -> String {
 /// Both tables, `dirs` first, each in id order.
 async fn dump_entries(db: &RawDb) -> String {
     let mut out = String::new();
-    let dirs = test_sql!("SELECT id, size, entries, blake3, identity_uuid FROM dirs ORDER BY id")
-        .query()
-        .fetch_all(db.pool())
-        .await
-        .unwrap();
+    let dirs =
+        test_sql!("SELECT id, size_bytes, entries, blake3, identity_uuid FROM dirs ORDER BY id")
+            .query()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
     for r in dirs {
         let id: String = r.try_get("id").unwrap();
-        let size: i64 = r.try_get("size").unwrap();
+        let size: i64 = r.try_get("size_bytes").unwrap();
         let entries: i64 = r.try_get("entries").unwrap();
         let blake3 = hex(r.try_get("blake3").unwrap());
         let identity_uuid: Option<String> = r.try_get("identity_uuid").unwrap();
@@ -54,15 +55,16 @@ async fn dump_entries(db: &RawDb) -> String {
             "dir     id={id:24} size={size:5} entries={entries:3} blake3={blake3} uuid={identity_uuid:?}\n"
         ));
     }
-    let files = test_sql!("SELECT id, kind, size, blake3, symlink_target FROM files ORDER BY id")
-        .query()
-        .fetch_all(db.pool())
-        .await
-        .unwrap();
+    let files =
+        test_sql!("SELECT id, kind, size_bytes, blake3, symlink_target FROM files ORDER BY id")
+            .query()
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
     for r in files {
         let id: String = r.try_get("id").unwrap();
         let kind: String = r.try_get("kind").unwrap();
-        let size: i64 = r.try_get("size").unwrap();
+        let size: i64 = r.try_get("size_bytes").unwrap();
         let blake3 = hex(r.try_get("blake3").unwrap());
         let symlink_target: Option<String> = r.try_get("symlink_target").unwrap();
         out.push_str(&format!(

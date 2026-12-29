@@ -5,7 +5,7 @@
 // - a title bar that does not scroll (`DocTitleBar`) offers what the
 //   document does as a whole (`documentMenu.ts`); this card runs it;
 // - navigation (edge clicks, a `datalib:` name a link carries) opens a new
-//   card via ctx.host.openCards — never a bus message;
+//   card via ctx.host.open — never a bus message;
 // - hovering an edge source advertises the destination on the bus
 //   (`edge.hover`); every doc card subscribes and puts a transient
 //   highlight on the target span when the destination is its own doc.
@@ -15,6 +15,7 @@ import {
   healthSnapshot,
   type AllowScope,
   type DocumentResponse,
+  type QuotedAt,
   type DocProblem,
   type EdgeOut,
   type RemoteAllow,
@@ -47,11 +48,13 @@ import {
   outlinkOf,
   type DocumentAction,
 } from "./documentMenu";
-import { problemLabel, severityWord, shownProblems } from "./problems";
+import { severityWord, shownProblems } from "./problems";
 import { ensureFrontend } from "./frontendRegistry";
+import { ctxInside } from "./cardInside";
 import { compileCardSource } from "./cardSource";
 import { photoViewSource } from "./photos";
-import { parsePhoto } from "@/uri";
+import { parsePhoto, writeNode } from "@/uri";
+import { useNodeTitle } from "./nodeChip";
 import { PHOTOS_APP, setApplet } from "@/config/builtinApplets";
 import {
   TOPIC_CONFIG_WRITTEN,
@@ -68,6 +71,7 @@ const {
   fetchConfig,
   fetchDocument,
   fetchDocumentBody,
+  fetchQuote,
   deleteRemoteAllow,
   saveConfig,
 } = useApi();
@@ -80,20 +84,14 @@ const props = defineProps<{
   // Section uuid inside the doc to highlight and scroll to. Matches
   // the renderer-emitted `data-section-uuid` attributes.
   sectionUuid: string | null;
-  // Read beside a list rather than as a card of its own
-  // (`documentPreview`): its title bar offers to open it as one.
-  preview?: boolean;
-  // Who the list titles it by, which the title bar draws as chips.
-  people?: { handle: string; shownAs: string }[];
+  // Where words quoted of that section, or of the document, are: to mark
+  // and scroll to.
+  quotedAt: QuotedAt | null;
 }>();
 
 function docSource(md: string, anchor: string | null): string {
   const args = [md, anchor].map((a) => JSON.stringify(a)).join(", ");
   return `documentView(${args})`;
-}
-
-function openDoc(md: string, anchor: string | null) {
-  props.ctx.host.openCards(docSource(md, anchor));
 }
 
 /// A link clicked in the document frame, which never navigates itself.
@@ -110,7 +108,7 @@ async function onFrameLink(link: ClickedLink) {
       return;
     }
     const card = await cardOfName(route.open);
-    if (card) props.ctx.host.openCards(card);
+    if (card) props.ctx.host.open(card);
     return;
   }
   const url = address ? new URL(address, location.href).href : link.resolved;
@@ -121,7 +119,7 @@ async function onFrameLink(link: ClickedLink) {
 /// A chip asked for everything with its person: a search card on that
 /// query, beside this one.
 function onOpenSearch(q: string) {
-  props.ctx.host.openCards(`searchView(${JSON.stringify({ q })})`);
+  props.ctx.host.open(`searchView(${JSON.stringify({ q })})`);
 }
 
 // Falsy anchor → "whole-doc destination", don't seed a highlight target.
@@ -130,7 +128,7 @@ function edgeSource(edge: EdgeOut): string {
 }
 
 function onOpenEdge(edge: EdgeOut) {
-  props.ctx.host.openCards(edgeSource(edge));
+  props.ctx.host.open(edgeSource(edge));
 }
 
 // The doc-level edge list draws real links: a plain click opens the
@@ -200,8 +198,9 @@ const error = ref<string | null>(null);
 
 // ── The problems banner: what render could not fully do to this
 // document, above the body, errors first. A line about a record that
-// survived as a section jumps to it; a dropped record has no section,
-// and its line says so instead. Past the first few lines the rest are
+// survived as a section jumps to it, and is drawn in that section too
+// (`sectionProblems.ts`); a dropped record has no section, and its line
+// says so instead. Past the first few lines the rest are
 // folded away until opened, so a long list leaves the body its room.
 const problems = computed<DocProblem[]>(() => chat.value?.problems ?? []);
 const problemErrors = computed<string[]>(() => chat.value?.errors ?? []);
@@ -255,6 +254,8 @@ const remoteRefs = ref<RemoteRef[]>([]);
 const remoteCovered = ref<Map<string, RemoteAllow>>(new Map());
 const remoteBusy = ref(false);
 const remoteError = ref<string | null>(null);
+/// What `quotedAt` says, read once: a later version may say it no longer.
+const quote = ref<string | null>(null);
 
 function contextOf(doc: DocumentResponse): RemoteContext {
   return { document: doc.document_uuid, source: doc.source_ref?.id ?? null };
@@ -270,7 +271,7 @@ function unique(items: string[]): string[] {
 async function askAbout(
   doc: DocumentResponse,
 ): Promise<{ covered: Map<string, RemoteAllow>; held: Set<string> }> {
-  const drawn = renderDocument(doc.pieces);
+  const drawn = renderDocument(doc.pieces, { document: doc.document_uuid });
   keysNamed.value = unique([...keysNamed.value, ...drawn.keys]);
   const [covered, held] = await Promise.all([
     checkRemote(contextOf(doc), unique(drawn.remote.flatMap((r) => (r.key ? [r.url] : [])))),
@@ -402,7 +403,7 @@ function deleteAllow(rule: RemoteAllow) {
 }
 
 function openRemoteTable(url: string, title: string) {
-  props.ctx.host.openCards(`tableView(${JSON.stringify({ url, title })})`);
+  props.ctx.host.open(`tableView(${JSON.stringify({ url, title })})`);
 }
 
 // Right-click in the body: what was pointed at, decided at the click —
@@ -500,10 +501,8 @@ async function onDocAction(id: DocumentAction) {
   const doc = chat.value;
   if (!doc) return;
   const root = healthSnapshot()?.root ?? null;
-  const target = outlinkOf(doc, { preview: !!props.preview, revealLabel, root })?.target ?? null;
+  const target = outlinkOf(doc, { revealLabel, root })?.target ?? null;
   switch (id) {
-    case "open-card":
-      return openDoc(doc.document_uuid, props.sectionUuid);
     case "open-url":
       if (target) await openExternal(target);
       return;
@@ -515,16 +514,16 @@ async function onDocAction(id: DocumentAction) {
       if (target) await copy(target);
       return;
     case "open-source":
-      if (doc.source_ref) props.ctx.host.openCards(sourceSource({ group: doc.source_ref.id }));
+      if (doc.source_ref) props.ctx.host.open(sourceSource({ group: doc.source_ref.id }));
       return;
     case "copy-link":
       return copy(outsideLink(documentLink(doc)), "the link");
     case "copy-id":
       return copy(doc.document_uuid);
     case "copy-name":
-      return copy(documentTitle(doc));
+      return copy(docTitle.value);
     case "copy-both":
-      return copy(documentCopyText(doc));
+      return copy(documentCopyText(doc, docTitle.value));
     case "copy-markdown":
       return copy(await fetchDocumentBody(doc.document_uuid), "the Markdown");
   }
@@ -540,7 +539,6 @@ function shown(outcome: "shown" | "failed", more = {}) {
   endWait("doc_shown", wait, {
     card: props.ctx.cardId,
     card_type: props.ctx.cardType,
-    preview: props.preview ?? false,
     outcome,
     ...more,
   });
@@ -588,7 +586,16 @@ watch(
       // render is already under it: a placeholder that then vanished
       // would read as a flicker, and a held image that then loaded as
       // a leak.
-      await showWindow(await windowOf(uuid, props.sectionUuid));
+      const at = props.quotedAt;
+      // A search for documents quotes a message and names no section.
+      const holding = props.sectionUuid ?? (at && at.node !== uuid ? at.node : null);
+      const [doc, words] = await Promise.all([
+        windowOf(uuid, holding),
+        // The document opens without its quote where that cannot be read.
+        at ? fetchQuote(uuid, at).catch(() => null) : null,
+      ]);
+      quote.value = words;
+      await showWindow(doc);
     } catch (e) {
       error.value = (e as Error).message;
       shown("failed");
@@ -750,15 +757,7 @@ watch(
       if (draw !== photoDraws) return;
       const root = el.shadowRoot ?? el.attachShadow({ mode: "open" });
       root.replaceChildren();
-      photoTeardown = render(root, {
-        cardId: `${props.ctx.cardId}:photo`,
-        cardType: "documentView",
-        initialState: "",
-        setTitle: () => {},
-        setHelp: () => {},
-        bus: props.ctx.bus,
-        host: { ...props.ctx.host, setState: () => {}, setSource: () => {}, close: () => {} },
-      });
+      photoTeardown = render(root, ctxInside(props.ctx, "photo", "documentView"));
       shown("shown");
     } catch (e) {
       if (draw !== photoDraws) return;
@@ -792,11 +791,18 @@ async function addPhotosApplet() {
   }
 }
 
+// What the document is called, as its chip is wherever it is drawn: a
+// conversation named after its people by what each is called now.
+const { title: docTitle, named: titlePeople } = useNodeTitle(
+  () => (chat.value ? writeNode(chat.value.document_uuid) : null),
+  () => (chat.value ? documentTitle(chat.value) : ""),
+);
+
 // Chrome title: generic while nothing is loaded (the uuid means
 // nothing to a human), the document's own name once the fetch lands.
 watch(
-  () => chat.value?.name,
-  (name) => props.ctx.setTitle(name || "Document"),
+  () => (chat.value ? docTitle.value : null),
+  (title) => props.ctx.setTitle(title || "Document"),
   { immediate: true },
 );
 </script>
@@ -811,9 +817,8 @@ watch(
     <DocTitleBar
       v-if="chat"
       :doc="chat"
-      :preview="!!preview"
+      :title="docTitle"
       :reveal-label="revealLabel"
-      :people="people ?? []"
       @act="onDocAction"
     />
     <div class="doc-scroll">
@@ -828,10 +833,10 @@ watch(
           </li>
           <li
             v-for="p in problemLines.problems"
-            :key="p.problem_uuid"
+            :key="p.uuid"
             :class="['problem', `problem-${p.severity}`, { 'problem-muted': p.muted }]"
-            :data-problem-uuid="p.problem_uuid"
-            :title="`${p.stage}: ${p.reason}, first seen ${p.first_seen_at_utc}`"
+            :data-problem-uuid="p.uuid"
+            :title="p.first_seen_at ? `${p.code}, first seen ${p.first_seen_at}` : p.code"
           >
             <span class="problem-severity">{{ severityWord(p.severity) }}</span>
             <span class="problem-text">
@@ -840,10 +845,9 @@ watch(
                 class="problem-jump"
                 href="#"
                 @click.prevent="onProblemJump(p)"
-                >{{ problemLabel(p) }}</a
+                >{{ p.message }}</a
               >
-              <template v-else>{{ problemLabel(p) }}</template>
-              <code v-if="p.sample" class="problem-sample">{{ p.sample }}</code>
+              <template v-else>{{ p.message }}</template>
             </span>
             <span v-if="p.muted" class="problem-muted-tag" title="Muted: it counts toward nothing"
               >muted</span
@@ -992,8 +996,10 @@ watch(
           <ChatBody
             :pieces="chat.pieces"
             :document-uuid="chat.document_uuid"
-            :doc-title="chat.name"
+            :doc-title="docTitle"
+            :title-people="titlePeople"
             :selected-section-uuid="jumpTo ?? sectionUuid"
+            :quote="jumpTo ? null : quote"
             :outgoing-edges="chat.outgoing_edges"
             :hover-anchor-uuid="hoverAnchor"
             @open-edge="onOpenEdge"
@@ -1003,12 +1009,13 @@ watch(
             :remote-accept="remoteAccept"
             :key-held="keyHeld"
             :source-id="chat.source_ref?.id ?? null"
+            :problems="problems"
             @remote-media="remoteRefs = $event"
             @remote-load="allow('url', $event)"
             @frame-link="onFrameLink"
             @frame-contextmenu="onPaneContextMenu"
             @open-search="onOpenSearch"
-            @open-card="props.ctx.host.openCards($event)"
+            @open-card="props.ctx.host.open($event)"
           />
         </div>
       </template>
@@ -1119,14 +1126,11 @@ watch(
 .problem-warning .problem-severity {
   color: var(--datalib-log-warn);
 }
-.problem-info .problem-severity {
-  color: var(--datalib-muted);
-}
 .problem-text {
   flex: 1 1 auto;
   min-width: 0;
 }
-/* Muted from the problems grid: still listed, faded. */
+/* Muted from a search: still listed, faded. */
 .problem-muted {
   opacity: 0.6;
 }
@@ -1151,17 +1155,6 @@ watch(
 .problem-jump {
   color: inherit;
   text-decoration: underline dotted;
-}
-.problem-sample {
-  display: inline-block;
-  margin-left: 0.4rem;
-  font-size: 0.75rem;
-  opacity: 0.8;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
 }
 /* The remote-images banner: above the body with the problems, since
    what the document would fetch from elsewhere is something to know

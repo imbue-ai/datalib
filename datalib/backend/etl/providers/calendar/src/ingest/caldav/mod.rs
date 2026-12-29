@@ -19,7 +19,7 @@ use tracing::info;
 
 use super::db::RawDb;
 use super::schema_raw::{AccountRow, CalendarRow, IcsObjectRow};
-use super::{recorded, select_calendars, FetchSummary, Window};
+use super::{select_calendars, summarized, FetchSummary, Window};
 use crate::ical;
 use dav::{CalendarProps, Multistatus};
 
@@ -43,19 +43,10 @@ pub struct FetchOptions {
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    let config = serde_json::json!({
-        "method": "caldav", "server_url": opts.server_url, "calendars": opts.calendars,
-        "window": opts.window
-    });
     let sealer = opts.sealer.clone();
     let now = opts.now.clone();
     run_problems::collecting_sealed(&pool, &stop, sealer.as_ref(), &now, |problems| {
-        recorded(
-            problems.clone(),
-            &pool,
-            &config,
-            sync_account(opts, problems),
-        )
+        summarized(problems.clone(), sync_account(opts, problems))
     })
     .await
 }

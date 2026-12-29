@@ -7,21 +7,24 @@ use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::db::build_where;
+use crate::kind_columns::{self, RowValue};
 use crate::query::ParsedQuery;
 use crate::search::SearchRow;
 
-/// One step of the way into a group: the column it groups by (a
-/// column's `SearchTable::sorts_by`) and the value its rows share, `None`
-/// for the rows with none.
+/// One step of the way into a group: what it groups by (for a column, its
+/// `SearchTable::sorts_by`) and the value its rows share, `None` for the
+/// rows with none.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Within<C = DatalibNodeColumn> {
-    pub column: C,
+    pub by: RowValue<C>,
     pub value: Option<String>,
 }
 
 /// One group: its value in each grouped column, how many rows it holds,
-/// and its newest row, which the grid shows the group's labels from
-/// before any of its rows are read.
+/// and one of its rows, which the grid shows the group's labels from
+/// before any of its rows are read: its newest, but where the count reads
+/// a kind's own table, which holds no time
+/// (`kind_columns::groups_off_the_kinds_table`).
 #[derive(Debug, Clone)]
 pub struct GroupCount<R = SearchRow> {
     pub values: Vec<Option<String>>,
@@ -57,13 +60,17 @@ pub fn where_within<C: Column>(q: &ParsedQuery<C>, within: &[Within<C>]) -> (Str
     let (where_sql, mut params) = build_where(q);
     let mut clauses: Vec<String> = Vec::new();
     for w in within {
-        let column = w.column.as_str();
-        match &w.value {
-            Some(v) => {
-                clauses.push(format!("{column} = ?"));
+        match (&w.value, w.by) {
+            (Some(v), RowValue::Column(c)) => {
+                clauses.push(format!("{} = ?", c.value_sql()));
                 params.push(v.clone());
             }
-            None => clauses.push(format!("{column} IS NULL")),
+            (Some(v), RowValue::OfKind(k)) => {
+                let (clause, bound) = kind_columns::clause(k, std::slice::from_ref(v), false);
+                clauses.push(clause);
+                params.extend(bound);
+            }
+            (None, by) => clauses.push(format!("{} IS NULL", by.sql())),
         }
     }
     if clauses.is_empty() {
@@ -82,13 +89,13 @@ pub fn where_within<C: Column>(q: &ParsedQuery<C>, within: &[Within<C>]) -> (Str
 
 /// The groups of the rows `where_sql` keeps in `table` (the pinned name
 /// of `C`'s table), by `by`: each group's values as text, its count, and
-/// its newest row by the table's own order (a bare column beside the one
-/// `max()` is taken from the row the maximum came from). At most one more
+/// its newest row, any of them where several are (a bare column beside the
+/// one `max()` is taken from a row the maximum came from). At most one more
 /// than [`MAX_GROUPS`], so the caller can tell there were more.
-pub fn group_sql<C: Column>(table: &str, where_sql: &str, by: &[C]) -> String {
+pub fn group_sql<C: Column>(table: &str, where_sql: &str, by: &[RowValue<C>]) -> String {
     let values: Vec<String> = by
         .iter()
-        .map(|c| format!("CAST({} AS TEXT)", c.as_str()))
+        .map(|v| format!("CAST({} AS TEXT)", v.sql()))
         .collect();
     let positions: Vec<String> = (1..=by.len()).map(|i| i.to_string()).collect();
     let (newest, _) = <C::Table as SearchTable>::ORDER[0];
@@ -142,16 +149,18 @@ mod tests {
     fn a_group_narrows_the_query_and_a_missing_value_is_null() {
         let within = [
             Within {
-                column: DatalibNodeColumn::Kind,
+                by: RowValue::Column(DatalibNodeColumn::Kind),
                 value: Some("Chat".into()),
             },
             Within {
-                column: DatalibNodeColumn::Author,
+                by: RowValue::Column(DatalibNodeColumn::Author),
                 value: None,
             },
         ];
         let (sql, params) = where_within(&parse_query(""), &within);
-        assert_eq!(sql, " WHERE kind = ? AND author IS NULL");
+        // An author with no name on the row is read off their card.
+        let author = DatalibNodeColumn::Author.value_sql();
+        assert_eq!(sql, format!(" WHERE kind = ? AND {author} IS NULL"));
         assert_eq!(params, ["Chat"]);
 
         let (sql, params) = where_within(&parse_query("source:bridge"), &within[..1]);
@@ -185,11 +194,12 @@ mod tests {
             group_sql(
                 "datalib_nodes",
                 " WHERE x = ?",
-                &[DatalibNodeColumn::Kind, DatalibNodeColumn::Author]
+                &[DatalibNodeColumn::Kind, DatalibNodeColumn::Author].map(RowValue::Column)
             ),
             format!(
-                "SELECT CAST(kind AS TEXT), CAST(author AS TEXT), count(*), uuid, max(touched_at_utc) \
+                "SELECT CAST(kind AS TEXT), CAST({} AS TEXT), count(*), uuid, max(touched_at_utc) \
                  FROM datalib_nodes WHERE x = ? GROUP BY 1, 2 LIMIT {}",
+                DatalibNodeColumn::Author.value_sql(),
                 MAX_GROUPS + 1
             )
         );

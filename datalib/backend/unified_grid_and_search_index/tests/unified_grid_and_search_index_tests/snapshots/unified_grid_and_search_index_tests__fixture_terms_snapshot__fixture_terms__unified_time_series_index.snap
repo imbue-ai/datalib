@@ -1,0 +1,8 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
+expression: source.render()
+---
+00000000-0000-8878-9f6d-a7e716d7d35f  Index
+  title: Time Series Index
+00000000-0000-89c1-8b6a-3207abdef2d4  Step
+  title: unified_time_series_index/time_series_index

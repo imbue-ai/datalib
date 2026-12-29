@@ -8,10 +8,12 @@
 Datalib is about ***personal data sovereignty***. It liberates your data from silos and helps you run powerful AI tools on it, locally, on your own terms.
 
 > [!NOTE]
-> **Datalib is alpha.** We don't promise stable bytes at rest yet: an
-> upgrade may change how your data is stored on disk, and now and then
-> one may ask you to re-download a source. We aim to carry every data
-> folder forward through upgrades, and to make that a promise soon.
+> **Datalib is beta.** An upgrade may still change how your data is
+> stored on disk, but it brings your existing library along: it
+> converts what each source downloaded to the new format, and at most
+> rebuilds the documents and the search index from that, which can take
+> a while on a large library. We aim never to ask you to re-download a
+> source.
 
 Datalib mirrors your personal data — chats, email, messages, contacts,
 documents, photos, health and fitness — out of the services that hold it and into one place
@@ -27,6 +29,59 @@ its own data, in laptop-sized packaging. Hat tips to
 Datalib is an early Imbue project. It is read-only today: it brings
 data in and never writes anything back to a source.
 
+## What it's for
+
+- **Gather, view, organize, search and annotate all your data in one place.**
+  Your mail, chats, documents, photos, and health and fitness data from
+  every service come into one folder on your computer, including data
+  with no good viewer of its own: a Takeout export of JSON files, an
+  encrypted Signal or WhatsApp backup, a Garmin activity's binary FIT
+  file. Datalib renders each as pages you can read and browse, and
+  keeps daily metrics such as sleep, heart rate and weigh-ins as charts
+  and time series you can query ([Time series](docs/dev/time_series.md)).
+  One search box reads every source at once, by words or by meaning
+  ([Searching your mirror](docs/user/searching.md)). Add labels, stars
+  and comments to anything, and file it into folders of your own
+  ([the Annotations app](docs/user/annotations_app.md)).
+- **Provide context to your agents.** An agent can search every source
+  from the command line and get JSON back, or query the stores with SQL
+  ([Agent user guide](docs/agent_user.md)), and cite any message,
+  document or photo by a `datalib:` link that survives edits to it. Its
+  labels, ratings and comments wait for you to accept or refuse them,
+  and every change is a commit you can undo. For an
+  [LLM Wiki](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f),
+  this is a more robust and queryable base than a folder of raw files:
+  the sources are everything you have, kept up to date; search keeps
+  working past the hundred or so sources an index file can hold; and
+  the wiki, kept as Markdown, can be a source searched beside the rest.
+  Datalib does not run the agent; you point your own at it. Read
+  [the warnings below](#read-this-before-you-point-an-agent-at-it)
+  before you do.
+- **Offline backup, and a way out in an emergency.** *Plan your cloud
+  exit strategy before you need it.* If an account is locked, a service
+  shuts down or is sold, or a phone is lost, your copy is still a folder
+  on your own disk. You can read it with no network, and get it out as
+  Markdown or SQLite ([Getting your data out again](#getting-your-data-out-again)).
+  A source can keep its copy of what you delete upstream, so you can
+  clear your history from a service and still have it here
+  ([Keeping what you deleted upstream](docs/dev/deleted_upstream.md)).
+  Datalib recovers what you can *read*: it cannot put the data back
+  into the service, and while it is beta it should sit beside your
+  other backups, not replace them.
+- **Building your own apps across sources.** An app can read your mail,
+  chat and calendar from the local mirror instead of calling each
+  service itself, and join them as it likes
+  ([Building an app on Datalib](docs/user/building_on_datalib.md)).
+- **Organizing historical documents and media for research.** PDFs,
+  photo libraries (Apple Photos, Lightroom) and Markdown notes become
+  searchable next to the mail and messages about them, and photos can
+  be searched by what is in them. Labels and folders let you arrange
+  them as the research needs.
+- **Handing down your digital legacy.** A library is one folder, and
+  the Markdown export is plain text that any editor will open decades
+  from now. Much of what is in it was written by other people, so
+  decide what to pass on with that in mind.
+
 ## Get started
 
 Three ways in, from least to most hands-on:
@@ -35,44 +90,42 @@ Three ways in, from least to most hands-on:
    [**Download the `.dmg`**](https://github.com/imbue-ai/datalib/releases/latest/download/Datalib-aarch64-apple-darwin.dmg)
    of the latest release. It asks which folder to keep your data in,
    then opens the app; you add your first source with **Add source** on
-   the **Manage** tab.
-2. **The command-line tools** (macOS or Linux). One line installs them:
+   the **Manage** tab. To update it later, open **Settings…** in the
+   Datalib menu and click **Check for Updates**.
+2. **The command-line tools** (macOS or Linux):
 
    ```sh
    curl -LsSf https://raw.githubusercontent.com/imbue-ai/datalib/main/scripts/install.sh | sh
    ```
 
-   It picks the build for your machine, checks its hash, and links the
-   tools into `~/.local/bin`. The
-   [**first-time user guide**](docs/user/first_time_user.md) walks
-   through the install's options, credentials, the config file, and
-   your first sync.
+   The [**first-time user guide**](docs/user/first_time_user.md) takes
+   it from there: credentials, the config file and your first sync.
 3. **Hand it to your agent.** Point an AI coding agent at this
    repository and ask it to set you up.
    [`docs/agent_user.md`](docs/agent_user.md) is written for an agent
    running Datalib on your behalf, and once the tools are installed
-   `datalib-step help` prints it and every doc it links to, no checkout
-   needed; [`AGENTS.md`](AGENTS.md) is for one working on the code.
+   `datalib-step help` prints it and every doc it links to;
+   [`AGENTS.md`](AGENTS.md) is for one working on the code.
 
 Just looking? Every release publishes a
 [**sample library**](docs/user/sample_library.md),
-[`star_trek_tng_demo_library.zip`](https://github.com/imbue-ai/datalib/releases/latest/download/star_trek_tng_demo_library.zip): made-up data from the world of *Star
-Trek: The Next Generation* across 27 sources, already synced. Unzip it
-and open the folder in the app to try search, the documents, contacts
-and annotations without handing Datalib anything of yours; syncing it
-reaches nothing outside the folder.
+[`pride_and_prejudice_library.zip`](https://github.com/imbue-ai/datalib/releases/latest/download/pride_and_prejudice_library.zip):
+Elizabeth Bennet's letters, chats, photographs, walks, calendar and
+Drive, made up from Jane Austen's novel and already synced, which read
+in date order tell the story from her side. Unzip it and open the folder
+in the app to try search, the documents, contacts and annotations
+without handing Datalib anything of yours; syncing it reaches nothing
+outside the folder.
 
-The sample library also shows that a library is nothing but its files.
-A release's build machine syncs it and zips the folder; you unzip it on
-another computer, at whatever path you like, and it opens with nothing
-to rebuild. Backing up, moving and restoring your own library is the
-same copy, made while the app is quit
-([Backing up a library](docs/user/backing_up.md)).
+A library is nothing but its files: the sample was synced on a build
+machine and opens on yours, at any path, with nothing to rebuild.
+Backing up, moving and restoring your own library is the same copy,
+made while the app is quit ([Backing up a library](docs/user/backing_up.md)).
 
 Cautious? The [Docker image](docs/user/docker.md) keeps the binaries
 and your credentials inside a container that sees only the folders
-you mount, and it comes with a demo library already loaded, so you can
-look before you hand it anything of yours.
+you mount, and it comes with the same library already loaded, so you
+can look before you hand it anything of yours.
 
 ## Read this before you point an agent at it
 
@@ -84,8 +137,17 @@ search model, its CUDA module on a Linux machine with an NVIDIA GPU, and (for
 the command-line install) the Node runtime that latchkey runs on. A sign-in
 that opens a browser also loads that service's pages, and may first download
 the browser. A package you add is fetched from the URL you gave it, and runs
-as you. The one exception is opt-in: a source you set to embed on Modal sends
-its text to your own Modal account, to be embedded there
+as you. The Places map draws the outlines it carries under your data. Its
+**OpenStreetMap** switch, off until you turn it on, draws OpenStreetMap's map
+there instead: opening the map then fetches the tiles for the area you look at
+from tile.openstreetmap.org, which learns that area and your IP address. The
+app keeps each tile for as long as OpenStreetMap says it is current, in a file
+of its own with no size limit until you set one in *Manage › Settings*, and
+with no network draws an area you looked at before from what it kept. The Mac app can ask GitHub whether there is a newer Datalib, which
+shows GitHub your IP address: when you click **Check for Updates** in its
+Settings, or each time it starts if you tick the box there, which is off until
+you do. The one thing that sends your data elsewhere is opt-in: a source you set to embed on Modal sends
+its text, its pictures or both to your own Modal account, to be embedded there
 ([what leaves the machine for Modal](docs/dev/security_posture.md#what-leaves-the-machine-for-modal)).
 
 What it produces, though, is a very valuable pile of private data in one
@@ -105,15 +167,17 @@ place — and most of it was written by other people. Three things follow:
   content. And remember that an agentic harness sends what it reads to a
   model provider: ask yourself whether the people who wrote you those
   messages would be fine with that.
-- **Terms of service.** The Claude.ai, ChatGPT and Garmin sources talk
-  to the same undocumented APIs those services' own apps use, signed in
-  as you.
-  It is your data, but check the terms of the services you use, and know
-  that those APIs can change without notice.
+- **Terms of service.** Discord's rules forbid automating a personal
+  account, and Discord can close an account that does
+  ([its page](docs/user/sources/discord.md#discord)). The Claude.ai,
+  ChatGPT, Garmin and Baby Connect sources, signed in as you, make the
+  same undocumented requests those services' own apps and web pages
+  make, and those can change without notice. It is your data, but check
+  the terms of the services you use.
 
 ## Supported data sources
 
-Every source links to its section of [**Getting your data**](docs/user/getting_your_data.md):
+Every source links to its page ([all of them](docs/user/getting_your_data.md#sources)):
 what it mirrors, and how to get at yours — a login kept by latchkey, an
 export, or a backup pulled off a phone.
 
@@ -125,25 +189,26 @@ The sources we rely on ourselves, and the ones we keep working first.
 
 <table>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#calendar-caldav"><img src="datalib/ui/src/assets/calendar.svg" width="40" height="40" alt=""><br><b>Calendar (CalDAV)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#chatgpt"><img src="datalib/ui/src/assets/chatgpt.svg" width="40" height="40" alt=""><br><b>ChatGPT</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#claude"><img src="datalib/ui/src/assets/claude.svg" width="40" height="40" alt=""><br><b>Claude</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#contacts-carddav"><img src="datalib/ui/src/assets/contacts.svg" width="40" height="40" alt=""><br><b>Contacts (CardDAV)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#email-mbox-or-jmap"><img src="datalib/ui/src/assets/email.svg" width="40" height="40" alt=""><br><b>Email (mbox or JMAP)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#fastmail"><img src="datalib/ui/src/assets/fastmail.svg" width="40" height="40" alt=""><br><b>Fastmail</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/calendar.md#calendar-caldav"><img src="datalib/ui/src/assets/calendar.svg" width="40" height="40" alt=""><br><b>Calendar (CalDAV)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/chatgpt.md#chatgpt"><img src="datalib/ui/src/assets/chatgpt.svg" width="40" height="40" alt=""><br><b>ChatGPT</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/claude.md#claude"><img src="datalib/ui/src/assets/claude.svg" width="40" height="40" alt=""><br><b>Claude</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/contacts.md#contacts-carddav"><img src="datalib/ui/src/assets/contacts.svg" width="40" height="40" alt=""><br><b>Contacts (CardDAV)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/email.md#email-mbox-or-jmap"><img src="datalib/ui/src/assets/email.svg" width="40" height="40" alt=""><br><b>Email (mbox or JMAP)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/email.md#fastmail"><img src="datalib/ui/src/assets/fastmail.svg" width="40" height="40" alt=""><br><b>Fastmail</b></a></td>
   </tr>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#fastmail-calendar"><img src="datalib/ui/src/assets/fastmail_calendar.svg" width="40" height="40" alt=""><br><b>Fastmail Calendar</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#fastmail-contacts"><img src="datalib/ui/src/assets/fastmail_contacts.svg" width="40" height="40" alt=""><br><b>Fastmail Contacts</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#gmail"><img src="datalib/ui/src/assets/gmail.svg" width="40" height="40" alt=""><br><b>Gmail</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-calendar"><img src="datalib/ui/src/assets/google_calendar.svg" width="40" height="40" alt=""><br><b>Google Calendar</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-contacts"><img src="datalib/ui/src/assets/google_contacts.svg" width="40" height="40" alt=""><br><b>Google Contacts</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-drive"><img src="datalib/ui/src/assets/google_drive.svg" width="40" height="40" alt=""><br><b>Google Drive</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/calendar.md#fastmail-calendar"><img src="datalib/ui/src/assets/fastmail_calendar.svg" width="40" height="40" alt=""><br><b>Fastmail Calendar</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/contacts.md#fastmail-contacts"><img src="datalib/ui/src/assets/fastmail_contacts.svg" width="40" height="40" alt=""><br><b>Fastmail Contacts</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/email.md#gmail"><img src="datalib/ui/src/assets/gmail.svg" width="40" height="40" alt=""><br><b>Gmail</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/calendar.md#google-calendar"><img src="datalib/ui/src/assets/google_calendar.svg" width="40" height="40" alt=""><br><b>Google Calendar</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/google_chat.md#google-chat"><img src="datalib/ui/src/assets/google_chat.svg" width="40" height="40" alt=""><br><b>Google Chat</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/contacts.md#google-contacts"><img src="datalib/ui/src/assets/google_contacts.svg" width="40" height="40" alt=""><br><b>Google Contacts</b></a></td>
   </tr>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#linear"><img src="datalib/ui/src/assets/linear.svg" width="40" height="40" alt=""><br><b>Linear</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#notion"><img src="datalib/ui/src/assets/notion.svg" width="40" height="40" alt=""><br><b>Notion</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#slack"><img src="datalib/ui/src/assets/slack.svg" width="40" height="40" alt=""><br><b>Slack</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/google_drive.md#google-drive"><img src="datalib/ui/src/assets/google_drive.svg" width="40" height="40" alt=""><br><b>Google Drive</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/linear.md#linear"><img src="datalib/ui/src/assets/linear.svg" width="40" height="40" alt=""><br><b>Linear</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/notion.md#notion"><img src="datalib/ui/src/assets/notion.svg" width="40" height="40" alt=""><br><b>Notion</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/slack.md#slack"><img src="datalib/ui/src/assets/slack.svg" width="40" height="40" alt=""><br><b>Slack</b></a></td>
   </tr>
 </table>
 
@@ -151,9 +216,9 @@ The sources we rely on ourselves, and the ones we keep working first.
 
 <table>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#claude-code-local"><img src="datalib/ui/src/assets/claude_code.svg" width="40" height="40" alt=""><br><b>Claude Code (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#codex-local"><img src="datalib/ui/src/assets/codex.svg" width="40" height="40" alt=""><br><b>Codex (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#markdown-local"><img src="datalib/ui/src/assets/markdown.svg" width="40" height="40" alt=""><br><b>Markdown (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/claude_code.md#claude-code-local"><img src="datalib/ui/src/assets/claude_code.svg" width="40" height="40" alt=""><br><b>Claude Code (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/codex.md#codex-local"><img src="datalib/ui/src/assets/codex.svg" width="40" height="40" alt=""><br><b>Codex (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/markdown.md#markdown-local"><img src="datalib/ui/src/assets/markdown.svg" width="40" height="40" alt=""><br><b>Markdown (Local)</b></a></td>
   </tr>
 </table>
 
@@ -167,17 +232,17 @@ welcome.
 
 <table>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#baby-connect"><img src="datalib/ui/src/assets/baby_connect.svg" width="40" height="40" alt=""><br><b>Baby Connect</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#calendly"><img src="datalib/ui/src/assets/calendar.svg" width="40" height="40" alt=""><br><b>Calendly</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#discord"><img src="datalib/ui/src/assets/discord.svg" width="40" height="40" alt=""><br><b>Discord</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#garmin"><img src="datalib/ui/src/assets/garmin.svg" width="40" height="40" alt=""><br><b>Garmin</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#github"><img src="datalib/ui/src/assets/github.svg" width="40" height="40" alt=""><br><b>GitHub</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#gitlab"><img src="datalib/ui/src/assets/gitlab.svg" width="40" height="40" alt=""><br><b>GitLab</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/baby_connect.md#baby-connect"><img src="datalib/ui/src/assets/baby_connect.svg" width="40" height="40" alt=""><br><b>Baby Connect</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/calendar.md#calendly"><img src="datalib/ui/src/assets/calendar.svg" width="40" height="40" alt=""><br><b>Calendly</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/discord.md#discord"><img src="datalib/ui/src/assets/discord.svg" width="40" height="40" alt=""><br><b>Discord</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/garmin.md#garmin"><img src="datalib/ui/src/assets/garmin.svg" width="40" height="40" alt=""><br><b>Garmin</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/github.md#github"><img src="datalib/ui/src/assets/github.svg" width="40" height="40" alt=""><br><b>GitHub</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/gitlab.md#gitlab"><img src="datalib/ui/src/assets/gitlab.svg" width="40" height="40" alt=""><br><b>GitLab</b></a></td>
   </tr>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#granola"><img src="datalib/ui/src/assets/granola.svg" width="40" height="40" alt=""><br><b>Granola</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#todoist"><img src="datalib/ui/src/assets/todoist.svg" width="40" height="40" alt=""><br><b>Todoist</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#yolink"><img src="datalib/ui/src/assets/yolink.png" width="40" height="40" alt=""><br><b>YoLink</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/granola.md#granola"><img src="datalib/ui/src/assets/granola.svg" width="40" height="40" alt=""><br><b>Granola</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/todoist.md#todoist"><img src="datalib/ui/src/assets/todoist.svg" width="40" height="40" alt=""><br><b>Todoist</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/yolink.md#yolink"><img src="datalib/ui/src/assets/yolink.png" width="40" height="40" alt=""><br><b>YoLink</b></a></td>
   </tr>
 </table>
 
@@ -185,16 +250,16 @@ welcome.
 
 <table>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#facebook"><img src="datalib/ui/src/assets/facebook.svg" width="40" height="40" alt=""><br><b>Facebook</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-chat-takeout"><img src="docs/assets/google_chat.svg" width="40" height="40" alt=""><br><b>Google Chat (Takeout)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-takeout"><img src="datalib/ui/src/assets/google_takeout.svg" width="40" height="40" alt=""><br><b>Google Takeout</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#google-voice-takeout"><img src="docs/assets/google_voice.png" width="40" height="40" alt=""><br><b>Google Voice (Takeout)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#linkedin"><img src="datalib/ui/src/assets/linkedin.svg" width="40" height="40" alt=""><br><b>LinkedIn</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#signal-backups"><img src="datalib/ui/src/assets/signal.svg" width="40" height="40" alt=""><br><b>Signal backups</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/facebook.md#facebook"><img src="datalib/ui/src/assets/facebook.svg" width="40" height="40" alt=""><br><b>Facebook</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/google_takeout.md#google-chat-takeout"><img src="datalib/ui/src/assets/google_chat.svg" width="40" height="40" alt=""><br><b>Google Chat (Takeout)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/google_takeout.md#google-takeout"><img src="datalib/ui/src/assets/google_takeout.svg" width="40" height="40" alt=""><br><b>Google Takeout</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/google_takeout.md#google-voice-takeout"><img src="docs/assets/google_voice.png" width="40" height="40" alt=""><br><b>Google Voice (Takeout)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/linkedin.md#linkedin"><img src="datalib/ui/src/assets/linkedin.svg" width="40" height="40" alt=""><br><b>LinkedIn</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/signal.md#signal-backups"><img src="datalib/ui/src/assets/signal.svg" width="40" height="40" alt=""><br><b>Signal backups</b></a></td>
   </tr>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#sms-backup-and-restore"><img src="datalib/ui/src/assets/sms.svg" width="40" height="40" alt=""><br><b>SMS Backup &amp; Restore</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#whatsapp-backups"><img src="datalib/ui/src/assets/whatsapp.svg" width="40" height="40" alt=""><br><b>WhatsApp backups</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/sms_backup_restore.md#sms-backup-and-restore"><img src="datalib/ui/src/assets/sms.svg" width="40" height="40" alt=""><br><b>SMS Backup &amp; Restore</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/whatsapp.md#whatsapp-backups"><img src="datalib/ui/src/assets/whatsapp.svg" width="40" height="40" alt=""><br><b>WhatsApp backups</b></a></td>
   </tr>
 </table>
 
@@ -202,18 +267,19 @@ welcome.
 
 <table>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#apple-mail-local"><img src="datalib/ui/src/assets/apple_mail.svg" width="40" height="40" alt=""><br><b>Apple Mail (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#apple-messages-local"><img src="datalib/ui/src/assets/apple_messages.svg" width="40" height="40" alt=""><br><b>Apple Messages (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#apple-photos-local"><img src="datalib/ui/src/assets/apple_photos.svg" width="40" height="40" alt=""><br><b>Apple Photos (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#beeper-local"><img src="datalib/ui/src/assets/beeper.png" width="40" height="40" alt=""><br><b>Beeper (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#file-inventory-local"><img src="datalib/ui/src/assets/file_inventory.svg" width="40" height="40" alt=""><br><b>File inventory (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#iqair-airvisual-local"><img src="datalib/ui/src/assets/airvisual.svg" width="40" height="40" alt=""><br><b>IQAir AirVisual (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/email.md#apple-mail-local"><img src="datalib/ui/src/assets/apple_mail.svg" width="40" height="40" alt=""><br><b>Apple Mail (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/apple_messages.md#apple-messages-local"><img src="datalib/ui/src/assets/apple_messages.svg" width="40" height="40" alt=""><br><b>Apple Messages (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/apple_photos.md#apple-photos-local"><img src="datalib/ui/src/assets/apple_photos.svg" width="40" height="40" alt=""><br><b>Apple Photos (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/beeper.md#beeper-local"><img src="datalib/ui/src/assets/beeper.png" width="40" height="40" alt=""><br><b>Beeper (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/file_inventory.md#file-inventory-local"><img src="datalib/ui/src/assets/file_inventory.svg" width="40" height="40" alt=""><br><b>File inventory (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/gpx.md#gps-tracks-local"><img src="datalib/ui/src/assets/gpx.svg" width="40" height="40" alt=""><br><b>GPS Tracks (Local)</b></a></td>
   </tr>
   <tr>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#lightroom-local"><img src="datalib/ui/src/assets/lightroom.svg" width="40" height="40" alt=""><br><b>Lightroom (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#media-local"><img src="datalib/ui/src/assets/media.svg" width="40" height="40" alt=""><br><b>Media (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#pdfs-local"><img src="datalib/ui/src/assets/pdf.svg" width="40" height="40" alt=""><br><b>PDFs (Local)</b></a></td>
-    <td align="center" width="16%"><a href="docs/user/getting_your_data.md#perseus-digital-library"><img src="datalib/ui/src/assets/perseus.svg" width="40" height="40" alt=""><br><b>Perseus Digital Library</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/airvisual.md#iqair-airvisual-local"><img src="datalib/ui/src/assets/airvisual.svg" width="40" height="40" alt=""><br><b>IQAir AirVisual (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/lightroom.md#lightroom-local"><img src="datalib/ui/src/assets/lightroom.svg" width="40" height="40" alt=""><br><b>Lightroom (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/media.md#media-local"><img src="datalib/ui/src/assets/media.svg" width="40" height="40" alt=""><br><b>Media (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/pdf.md#pdfs-local"><img src="datalib/ui/src/assets/pdf.svg" width="40" height="40" alt=""><br><b>PDFs (Local)</b></a></td>
+    <td align="center" width="16%"><a href="docs/user/sources/perseus.md#perseus-digital-library"><img src="datalib/ui/src/assets/perseus.svg" width="40" height="40" alt=""><br><b>Perseus Digital Library</b></a></td>
   </tr>
 </table>
 
@@ -281,65 +347,31 @@ Two mechanisms carry it here:
   source makes a *diff group*: the source's own renderer run at both
   commits and subtracted, written as an ordinary source. Its documents
   carry the changes marked — added and removed sections on green and
-  red, edited words inside a modified one — and its grid rows say
+  red, edited words inside a modified one — and its nodes say
   `added`, `removed` or `modified` and which columns moved, so
   everything that works on a source works on the difference.
 
 ## What we are aiming for
 
-Near term, we want to be able to ingest and understand many data sources:
-
-- **Big tent** — popular and unpopular sources alike, discovering each
-  one's schema rather than forcing it into ours.
-- **Local-first** — file-based storage; views and processing work
-  offline.
-- **Portable** — a library is one folder, so copying the folder backs
-  it up, moves it to another machine, or restores it. Every release's
-  sample library is such a copy, made on the build machine and opened
-  on yours.
-- **Incremental** — cheap to keep up to date.
-- **Stable identity** — a message keeps its id through content edits, so
-  links to it survive.
-- **Versioned** — notice when the upstream loses or edits data. The
-  history is in the stores, and a diff group renders what changed
-  between two syncs as a source of its own.
-- **Legible** — render raw data from many schemas into markdown.
-- **Findable** — search by metadata, keywords, and vectors.
-- **Read-only (for now)** — ingest-only views of every source.
-
-Longer term: all your data in one place instead of one app per data
-type; your own apps that join data across sources; as much of your data
-as possible in your own hands, in formats you can use; and publishing it
-back into other apps.
+Every source, popular or not, kept in its own schema on your own disk:
+incremental, versioned, with links that survive edits and one search
+over all of it. Read-only for now; later, your own apps across sources, and
+publishing your data back into other apps.
 
 ## Getting your data out again
 
-A mirror you can't leave is just another silo, so the exits are plain:
+A mirror you can't leave is just another silo, so the exits are plain
+([Getting your data back out](docs/user/first_time_user.md#8-getting-your-data-back-out)
+has the commands, and what an export leaves behind):
 
-- **Markdown** — `datalib-step markdown <data_root> --out <folder>`
-  writes every conversation or document as an ordinary `.md` file, one
-  each, from the render stores that keep them.
-- **Search** — `datalib-applet search <data_root> '<query>'` answers as
-  the app's search box does, as JSON, with no server: for scripts and
-  agents.
-- **SQL** — the grid's table, `unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
-  is plain SQLite. Each source's own stores are doltlite:
-  `datalib-doltlite` ships with the tools and is a `sqlite3` shell that
-  understands the versioned format, and one pipe writes a plain SQLite
-  file for any tool that wants one:
-
-  ```sh
-  datalib-doltlite -readonly slack/ingest/entities.doltlite_db .dump | sqlite3 slack.sqlite
-  ```
-
-  From Python, `uv add imbue-datalib-reader` reads a store directly
+- **Markdown**: `datalib-step markdown <data_root> --out <folder>`
+  writes every conversation or document as an ordinary `.md` file.
+- **Search**: `datalib-applet search <data_root> '<query>'` answers as
+  the app's search box does, in JSON, with no server running.
+- **SQL**: `datalib-doltlite`, installed with the tools, opens any store
+  or exports it to a plain SQLite file; from Python,
+  `imbue-datalib-reader` reads one in place
   ([Reading the raw stores](docs/user/raw_stores.md)).
-
-What an export carries and what it leaves behind, and the GUIs that open
-a store, are in the first-time user guide's
-[Getting your data back out](docs/user/first_time_user.md#8-getting-your-data-back-out);
-the commit history and per-sync diffs in
-[`docs/dev/doltlite.md`](docs/dev/doltlite.md).
 
 ## Documentation
 
@@ -347,8 +379,8 @@ the commit history and per-sync diffs in
   the CLI and mirror your own data.
 - [**Sample library**](docs/user/sample_library.md) — made-up data to
   try the app on, published with every release.
-- [**Getting your data**](docs/user/getting_your_data.md) — per-source
-  credentials and exports.
+- [**Getting your data**](docs/user/getting_your_data.md) — a page per
+  source: its credentials or export, what it misses, its raw store.
 - [**Backing up a library**](docs/user/backing_up.md) — what to copy,
   and what a sync rebuilds.
 - [**Running in Docker**](docs/user/docker.md) — the sandboxed way in:

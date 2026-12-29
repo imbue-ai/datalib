@@ -53,10 +53,10 @@ pub fn view(key: &str, at: Option<String>, detail: Option<String>) -> StatusView
     }
 }
 
-fn instant(stamp: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(stamp)
+fn instant(stamp: &str) -> Option<jiff::Timestamp> {
+    datalib_time::parse_strict(stamp)
         .ok()
-        .map(|d| d.timestamp_micros())
+        .map(|t| t.timestamp())
 }
 
 /// Instant order, with an absent stamp before any present one.

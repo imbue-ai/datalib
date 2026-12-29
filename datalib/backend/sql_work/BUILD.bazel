@@ -12,6 +12,7 @@ rust_library(
         "src/params.rs",
         "src/recording.rs",
         "src/rows_read.rs",
+        "src/running.rs",
         "src/stmt.rs",
         "src/totals.rs",
     ],
@@ -35,6 +36,12 @@ rust_test(
     size = "small",
     crate = ":datalib_sql_work",
     edition = "2021",
+    deps = [
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
 )
 
 rust_test(
@@ -95,6 +102,23 @@ rust_test(
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/sqlite_open:datalib_sqlite_open",
         "@datalib_crates//:futures",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+        "@datalib_crates//:tracing",
+        "@datalib_crates//:tracing-subscriber",
+    ],
+)
+
+rust_test(
+    name = "sql_work_running_test",
+    size = "small",
+    srcs = ["tests/running.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_sql_work",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/sqlite_open:datalib_sqlite_open",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",

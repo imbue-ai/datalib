@@ -1,7 +1,7 @@
 //! A document's references to media on another host: what its body loads
 //! from there when it is shown. Each is an edge of its source's blob
 //! store, `<source>_remote_media`, keyed by its URL, and a page names it by
-//! that key (`datalib/backend/blob_store/README.md` §"Keys"). One reader,
+//! that key (`datalib/backend/blob_store/README.md` §"The contract"). One reader,
 //! so what a download lists ([`urls`], [`list`]) and what a render points
 //! at its key ([`rewrite`]) are the same references:
 //!
@@ -220,11 +220,9 @@ pub async fn list<E: CasEdgeRow>(
         Sql::dynamic(
             sql_id!("etl.remote_media.insert"),
             format!(
-                "INSERT INTO {t} (id, {o}, {r}, blake3) VALUES (?, ?, ?, NULL) \
+                "INSERT INTO {} (id, owner_id, name, blake3) VALUES (?, ?, ?, NULL) \
                  ON CONFLICT(id) DO NOTHING",
-                t = E::TABLE,
-                o = E::OWNING_COLUMN,
-                r = E::REF_COLUMN,
+                E::TABLE
             ),
         )
         .query()

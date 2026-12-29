@@ -163,7 +163,7 @@ async fn gmail_live_one_label_roundtrip() {
 
     // ── every message has its bytes, and they are the bytes claimed ──
     let blob_rows: Vec<(String, Option<String>)> =
-        test_sql!("SELECT email_id, blake3 FROM email_blobs")
+        test_sql!("SELECT owner_id, blake3 FROM email_blobs")
             .query_as()
             .fetch_all(db.pool())
             .await

@@ -92,7 +92,7 @@ async fn a_bad_options_file_costs_its_folder_only() {
 
     let s = env.scan(true).await;
     assert_eq!(s.errors, 1, "{s:?}");
-    assert_eq!(env.problem_keys().await, ["record:dirs:engineering"]);
+    assert_eq!(env.problem_keys().await, ["dirs:engineering"]);
     let stamped: Vec<String> =
         test_sql!("SELECT id FROM dirs WHERE identity_uuid IS NOT NULL ORDER BY id")
             .query_scalar()
@@ -127,7 +127,7 @@ async fn a_folder_that_would_not_list_is_listed_again() {
     );
     env.scan(false).await;
     set_mode(&holodeck, 0o755);
-    assert_eq!(env.problem_keys().await, ["record:dirs:holodeck"]);
+    assert_eq!(env.problem_keys().await, ["dirs:holodeck"]);
     assert_eq!(env.ids("files").await, Vec::<String>::new());
 
     let s = env.scan(false).await;
@@ -177,7 +177,7 @@ async fn a_folder_that_would_not_list_keeps_its_rows() {
         .await
         .unwrap();
     assert_eq!(entries, 2, "the folder's own row is the last scan's");
-    assert_eq!(env.problem_keys().await, ["record:dirs:holodeck"]);
+    assert_eq!(env.problem_keys().await, ["dirs:holodeck"]);
 
     fs::remove_file(env.root.join("holodeck/program_data.txt")).unwrap();
     env.scan(false).await;
@@ -209,7 +209,7 @@ async fn a_file_that_would_not_read_keeps_its_row() {
     assert_eq!(env.ids("files").await, ["engineering/warp_core.txt"]);
     assert_eq!(
         env.problem_keys().await,
-        ["record:files:engineering/warp_core.txt"]
+        ["files:engineering/warp_core.txt"]
     );
 }
 

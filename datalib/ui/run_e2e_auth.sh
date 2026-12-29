@@ -6,17 +6,7 @@
 #
 #   bazel run //datalib/ui:e2e_auth [-- <playwright args>]   source tree, edit and re-run
 #   bazel test //datalib/ui:e2e_auth_test                     runfiles, as CI runs it
-set -eo pipefail
-
-# --- bazel runfiles bootstrap ---
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || { echo>&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
-set -u
+set -euo pipefail
 
 need_runfile() { # rlocationpath, test flag
   local out=""
@@ -43,14 +33,17 @@ if [[ -n "${BUILD_WORKSPACE_DIRECTORY:-}" ]]; then
   (cd "$UI_DIR" && pnpm exec playwright install chromium >/dev/null)
   PLAYWRIGHT_CMD=(pnpm exec playwright test)
 else
-  # Playwright skips symlinked spec files, so the runfiles copy is
-  # materialized first; see `e2e_inputs` in BUILD.bazel.
-  UI_RUNFILES="$(dirname "$(need_runfile _main/datalib/ui/package.json -f)")"
+  # Playwright skips symlinked spec files, so the declared inputs are
+  # copied, one file at a time for the reason run_e2e.sh gives.
   UI_DIR="$RUN_DIR/stage"
-  mkdir -p "$UI_DIR"
-  rsync -aL --exclude node_modules --exclude 'e2e*_test' --exclude 'run_e2e*.sh' \
-    "$UI_RUNFILES/" "$UI_DIR/"
-  ln -s "$UI_RUNFILES/node_modules" "$UI_DIR/node_modules"
+  for rloc in ${DATALIB_TEST_AUTH_INPUTS_RLOCS:?}; do
+    input="$(need_runfile "$rloc" -f)"
+    staged="$UI_DIR/${rloc#_main/datalib/ui/}"
+    mkdir -p "${staged%/*}"
+    cp "$input" "$staged"
+  done
+  PKG_RUNFILE="$(need_runfile _main/datalib/ui/package.json -f)"
+  ln -s "$(dirname "$PKG_RUNFILE")/node_modules" "$UI_DIR/node_modules"
   node "$UI_DIR/node_modules/@playwright/test/cli.js" install chromium >/dev/null
   PLAYWRIGHT_CMD=(node "$UI_DIR/node_modules/@playwright/test/cli.js" test)
 fi

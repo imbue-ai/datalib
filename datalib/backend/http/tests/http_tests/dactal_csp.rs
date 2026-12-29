@@ -43,16 +43,19 @@ async fn fetch_framed_by(
         // tree reports as absent — the state a root nobody has walked
         // is in.
         usage: Default::default(),
+        map_tiles: Default::default(),
         newer_root: Vec::new(),
         shutting_down: Default::default(),
         applets: Arc::new(datalib_http::applets::AppletRegistry::build(
             Vec::new(),
             (*root).clone(),
             None,
+            Default::default(),
         )),
         api_token: ApiToken::from_value(TOKEN, root.as_path()),
         frame_ancestors,
         allowed_hosts: Default::default(),
+        read_only: Default::default(),
     };
     let req = Request::get(path)
         .header("x-datalib-token", TOKEN)
@@ -155,7 +158,7 @@ async fn the_app_page_carries_its_csp() {
 async fn named_frame_ancestors_replace_none_and_nothing_else() {
     let (status, alone, _) = fetch_with_headers("/").await;
     assert_eq!(status, StatusCode::OK);
-    let studio = "http://localhost:* https://*.localhost:* https://studio.imbue.com";
+    let studio = "http://localhost:* https://*.localhost:* https://chrome.example";
     let (status, framed, html) = fetch_framed_by("/", FrameAncestors::parse(studio).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("<div id=\"app\">"), "not the app shell");

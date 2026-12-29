@@ -1,7 +1,7 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # Render half of the `lightroom` provider: a catalog's images as the
-# `NormalizedPhoto`s `photo-common` makes each a document from, and the
+# `NormalizedPhoto`s `photo-common` makes each a node from, and the
 # catalog's folders, keywords and collections as places. The side that
 # knows `datalib_schema`; //datalib/backend/etl/providers/lightroom is the
 # download half and deliberately does not.
@@ -15,23 +15,25 @@ rust_library(
         "@datalib_crates//:async-trait",
     ],
     deps = [
+        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/photo-common:datalib_etl_photo_common",
+        "//datalib/backend/etl/providers/lightroom:datalib_etl_lightroom",
         "//datalib/backend/etl/providers/lightroom_config:datalib_etl_lightroom_config",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/id:datalib_id",
+        "//datalib/backend/lightroom_previews:datalib_lightroom_previews",
         "//datalib/backend/photo_schema:datalib_photo_schema",
         "//datalib/backend/schema:datalib_schema",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
         "@datalib_crates//:flate2",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:quick-xml",
         "@datalib_crates//:regex",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sqlx",
-        "@datalib_crates//:tokio",
     ],
 )
 
@@ -40,6 +42,19 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_lightroom_render",
     edition = "2021",
+)
+
+rust_test(
+    name = "render_store_test",
+    size = "small",
+    srcs = ["tests/render_store.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_etl_lightroom_render",
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "//datalib/backend/etl/providers/lightroom:datalib_etl_lightroom",
+        "@datalib_crates//:tokio",
+    ],
 )
 
 # Catalog 03 of github.com/thadd3us/lightroom_db_diff, mirrored and read
@@ -59,13 +74,15 @@ rust_test(
     ],
     deps = [
         ":datalib_etl_lightroom_render",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl/photo-common:datalib_etl_photo_common",
         "//datalib/backend/etl/providers/lightroom:datalib_etl_lightroom",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/h3:datalib_h3",
         "//datalib/backend/photo_schema:datalib_photo_schema",
         "//datalib/backend/schema:datalib_schema",
-        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:tokio",
     ],

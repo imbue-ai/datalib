@@ -1,9 +1,9 @@
 //! Every hermetic Notion test, one binary: each module is one
 //! behaviour.
 
+mod attachments;
 mod blob_render;
 mod holes;
-mod incremental_render;
 mod interrupt;
 mod live;
 mod playback_roundtrip;

@@ -1,14 +1,26 @@
 <script setup lang="ts">
-// The newest documents in the library, each opening its document.
+// The newest documents in the library, each opening its document. Nothing
+// at all in a library with no index, which has none to list.
+import { onBeforeUnmount, ref } from "vue";
+import type { SearchRow } from "@/api";
 import { iconUrl } from "@/config/icons";
+import { writeNode } from "@/uri";
 import EntityChip from "./EntityChip.ce.vue";
+import { onNodeChipsMoved, titleOfNode } from "./nodeChip";
 import type { Dashboard } from "./useDashboard";
 
 defineProps<{ d: Dashboard }>();
+
+const namesMoved = ref(0);
+onBeforeUnmount(onNodeChipsMoved(() => namesMoved.value++));
+function titled(doc: SearchRow): string {
+  void namesMoved.value;
+  return titleOfNode(writeNode(doc.uuid), doc.name || doc.kind);
+}
 </script>
 
 <template>
-  <section class="panel" aria-label="Latest activity">
+  <section v-if="d.hasIndex" class="panel" aria-label="Latest activity">
     <h2 class="panel-head">
       <span class="section-title">Latest activity</span>
       <button class="link" @click="d.open('searchView()')">Search everything</button>
@@ -38,7 +50,7 @@ defineProps<{ d: Dashboard }>();
         :src="iconUrl(doc.source_ref?.icon)!"
         alt=""
       />
-      <strong class="recent-title">{{ doc.name || doc.kind }}</strong>
+      <strong class="recent-title">{{ titled(doc) }}</strong>
       <span class="recent-snippet">{{ doc.snippet }}</span>
       <span class="muted">{{ d.when(doc.touched_at) }}</span>
     </div>

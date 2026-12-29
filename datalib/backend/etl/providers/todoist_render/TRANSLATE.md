@@ -1,127 +1,100 @@
-# Todoist render
+# Todoist: what becomes what
 
-The raw store keeps each Todoist object as the API sent it
-([`../todoist/INGEST.md`](../todoist/INGEST.md)). This crate turns each
-**project** into one markdown document, kept by its id in the render
-store like every document, and gives the project, each task and each
-comment a grid row. Every table is read whole at the render's pin
-(`src/store.rs`); an account's tasks are few enough that reading them
-all costs less than working out which to read.
+One document per project. Its sections, its tasks and every comment are
+each a node of their own, built from one row of the raw store
+([`../todoist/INGEST.md`](../todoist/INGEST.md)).
 
-## What becomes what
+## Functions
 
-`src/render.rs`, top to bottom:
+[`organize.rs`](src/organize.rs) lists them, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
 
-- **The project**: its name as the title, linking to
-  `https://app.todoist.com/app/project/<id>`, then its description and
-  whether it is archived. Its comments (`project_notes`) come next,
-  under "Comments on the project".
-- **Sections**, in `section_order`, each a `##` heading. Tasks in no
-  section come first, under no heading; so do tasks whose section was
-  deleted.
-- **Open tasks** in each section as a tree: a task, then its comments,
-  then its subtasks one heading level down (`###` for a top-level
-  task, to `######`), siblings in `child_order`. A task whose parent is
-  completed, deleted or elsewhere is a top-level one. Each task is
-  `☐` and its text, then one line: its priority as the app shows it
-  (the API's 4 is `p1`), its due date (and the words of a recurring
-  one), its deadline and duration, its labels as `@name`, and who it is
-  assigned to as a chip; then its description.
-- **Comments** follow their task, each with the message header every
-  renderer uses: who wrote it, as a chip where their email is known,
-  and when. A file attachment is a link to Todoist's URL for it.
-- **Completed tasks** of each section, newest first, under a collapsed
-  `<details>` ("✓ 3 completed"), each `☑` with when it was done.
+| function | once for each | makes |
+|---|---|---|
+| `person` | row of `user` and `collaborators` | their row of `organize_people`: an address, else a name |
+| `place` | task | its row of `organize_tasks`: its project, section, parent and order |
+| `section` | row of `sections` | the section's heading |
+| `task` | task | the task |
+| `completed` | section with completed tasks, and project with some in no section | what they are folded under |
+| `comment` | row of `notes` | the comment, in its task |
+| `project_comment` | row of `project_notes` | the comment |
+| `project_comments` | project with comments | the heading over them |
+| `project` | row of `projects`, and project only a task or another project names | the document's own node |
+| `people`, `card` | source, and address | the `People` place, and a card in it |
 
-Each task and comment is a section with its own
-`data-section-uuid`, so a grid row opens at its place in the page.
+A task's place on the page is its section's order, then its own under
+each open task above it, so `task` and `comment` walk up `organize_tasks`
+by id and read no other task.
+
+## The page
+
+- **The project**: its name, linking to
+  `https://app.todoist.com/app/project/<id>`, whether it is archived, and
+  its description. Then its own comments, under "Comments on the project".
+- **Tasks in no section**, then **each section** in `section_order`, a
+  `##` heading. A task whose section was deleted is in none.
+- **Open tasks** as a tree: a task, its comments, then its subtasks one
+  heading level down (`###`, to `######`), siblings in `child_order`. A
+  task whose parent is completed, deleted or in another section is a
+  top-level one. Each is `☐` and its text, then one line: its priority as
+  the app shows it (the API's 4 is `p1`), its due date (and the words of a
+  recurring one), its deadline and duration, its labels as `@name`, and
+  who it is assigned to; then its description.
+- **Completed tasks** of each section, newest first, each with its
+  comments, folded under "✓ Completed".
+- A **comment** has the header every renderer uses. A file on it is a link
+  to Todoist's URL for it.
 
 Task text, descriptions and comments are Todoist markdown and go in as
-written, HTML included; each is a section of its own, and the app's
-sanitizer contains the rest
+written, HTML included; each is a section of its own
 ([`chat-common/README.md`](../../chat-common/README.md#plain-text-is-escaped-the-ui-sanitizes-the-rest)).
 A project's and a section's names are plain text and escaped as such.
 
-### Which row says what about a task
+### Which record says what about a task
 
-A task can be in `items` (from `/sync`), in `completed_items` (from
-the completed-tasks endpoint), or both. The `items` row wins when there
-is one: it is the more recent of the two, and it says when a completed
-task was opened again (`checked: false`). A task is completed when its `items`
-row says `checked`, or when only the completed list has it. A task
-whose winning row marks `is_deleted` is left out. A task is filed under the
-project its winning row names, so a task moved since it was completed
-renders once, where it is now.
-
-### Why completed tasks render
-
-They are rendered, folded under each section. A person searching their
-tasks is as often looking for when they did something as for what is
-left to do, and the completed tasks are most of an account's history:
-leaving them out of the documents would leave them out of search, since
-search reads the documents. They are folded so the open tasks still
-read as the list they are in the app. `completed = false` in the
-download's config stops them being fetched; any already stored still
-render.
+A task can be in `items` (from `/sync`), in `completed_items` (from the
+completed-tasks endpoint), or both. The `items` row wins: it is the more
+recent, and it says when a completed task was opened again (`checked:
+false`). A task is completed when that row says `checked`, or when only the
+completed list has it. One whose winning row says `is_deleted` is left out.
 
 ### A project the store does not hold
 
 The completed list can name a project the sync never sent: an archived
-one, whose row a full sync leaves out. Its tasks get a document of
-their own, titled `Project <id>`, saying the project was not sent. A
-project Todoist deleted (`is_deleted`) renders nothing, and its old
-document goes (`exclude_render_unit`).
+one, whose row a full sync leaves out. Its tasks get a document titled
+`Project <id>` that says so. A project Todoist deleted has no document; it
+is a bare place while a project that is one sits under it.
 
-## Grid rows
+## Nodes
 
 | kind | one per | `created_at` | `modified_at` | `item_count` |
 |---|---|---|---|---|
-| Todoist Project | project; the document row | the earliest stamp in the document | the latest | its tasks and comments |
+| Todoist Project | project; its document | the earliest stamp in the document | the latest | its tasks and comments |
+| Todoist Section | section | — | — | — |
 | Todoist Task | task, open or completed | `added_at` | `updated_at`, when it differs from `added_at` | 1 |
 | Todoist Comment | comment on a task or a project | `posted_at` | — | 1 |
+| Part | "Comments on the project"; "Completed", for each section | — | — | — |
+| Contact | address of the account or a collaborator | — | — | — |
 
-A task's or a comment's section is no column: it is the `Todoist
-section` node above the row, where there is one (below). The account's email from the `user` row is the
-`upstream_account` of the project's node and of each section's. A task's author
-is whoever added it (`added_by_uid`, else the task's `user_id`); a
-comment's is `posted_uid`. Either is named from the `user` row or the
-`collaborators`, with their email as the handle; a user neither names
-is "Todoist user <id>". A task's row links to
-`https://app.todoist.com/app/task/<id>`, the form the reference gives;
-a comment's links to its task, or to its project.
+A task's author is whoever added it (`added_by_uid`, else `user_id`), a
+comment's is `posted_uid`: by their address, whose card has their name. One
+with no address is named, and one no row describes is "Todoist user <id>".
+The account's own card says it is the account's. Its address is each
+section's `upstream_account`.
 
-Ids are minted through `datalib_id` under the `todoist` namespace
-(`src/ids.rs`): a project by its id alone, with no stamp, so a
-download problem naming the project finds its document; a task by its
-id and `added_at`; a comment by its id and `posted_at`, task and
-project comments as two kinds.
+A project sits in the project above it (`parent_id`). A task sits in its
+parent task where Todoist names one in the project, else in its section,
+else in the project; a comment sits in its task. Sections and tasks sort
+among their siblings by Todoist's order, not by time.
 
-**Where a row sits** (`datalib_nodes.md` §"`parent_uuid`…"). A project is
-a document and a place, of kind `Todoist Project`, which `project:`
-finds by name, inside the project above it (`parent_id`), which is its
-own document. One above it that is no document (Todoist
-deleted it, or the store holds no row of it) is emitted on its own,
-under the render unit `projects above a project`. A section is a
-row of its project's document, of kind `Todoist Section`, keyed by its id. A task sits in its parent
-task where Todoist names one in the project, else in its section, else
-in the project; a comment sits in its task, or in the project. Sections
-and tasks sort among their siblings by Todoist's own order
-(`section_order`, `child_order`), not by time.
-
-## Incrementality
-
-The render unit is the project, keyed by its id. Each render unit declares every
-row it read: the project, its sections, tasks, comments, the
-collaborators it looked up (found or not) and the account. A changed
-row names a project through the store as it is now (`Store::project_of`):
-a section or a task by its `project_id`, a comment by its task's. A
-task moved from one project to another re-renders both: the new one by
-that forward scan, the old one because it declared the task's row.
+Ids (`src/ids.rs`): a project by its id with no stamp, so that a download
+problem naming the project finds its document; a task by its id and
+`added_at`; a comment by its id and `posted_at`, task and project comments
+as two kinds; a card by its address.
 
 ## Not verified against the live API
 
-The render reads the fields the reference names. None of these was
-seen on a real account:
+None of these was seen on a real account:
 
 - that a completed task in `/sync`'s `items` keeps its `project_id` and
   `section_id`;

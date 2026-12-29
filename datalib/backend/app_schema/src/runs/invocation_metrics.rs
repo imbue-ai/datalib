@@ -11,20 +11,20 @@ use serde::{Deserialize, Serialize};
     primary_key = "invocation_id, step, name, labels"
 )]
 pub struct InvocationMetricRow {
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub invocation_id: String,
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub step: String,
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub name: String,
     /// As `metrics.labels`: `k=v` pairs joined with `,` in key order.
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub labels: String,
-    #[col(sql = "BIGINT")]
+    #[col(sql = "INTEGER")]
     pub value: i64,
     /// UTC.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub updated_at_utc: String,
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
 }

@@ -46,6 +46,7 @@ import os
 import shutil
 import sqlite3
 import sys
+from dataclasses import dataclass, field
 
 # Trimmed from a real library's `sqlite_master`. Column order and the
 # odd spellings (`Z_33ASSETS`, `Z_FOK_3ASSETS`) are Core Data's.
@@ -433,37 +434,88 @@ PICTURES = {
 ONLY_SMALL = {2}
 
 
-def derivatives() -> list[tuple[str, str]]:
+@dataclass
+class Library:
+    """What a Photos library holds, in the shapes the tables above take:
+    `ASSETS`, `CAPTIONS` and the rest. `pictures` maps an asset's Z_PK to
+    the JPEG Photos drew of it; `zones` an asset's to its clock, and every
+    other asset is on `default_zone`. `primary_keys` is Core Data's
+    `Z_PRIMARYKEY`: (entity, name, the highest Z_PK given)."""
+
+    t0: float
+    assets: list
+    pictures: dict
+    default_zone: tuple = ("America/Los_Angeles", -25_200)
+    zones: dict = field(default_factory=dict)
+    videos: dict = field(default_factory=dict)
+    trashed: set = field(default_factory=set)
+    only_small: set = field(default_factory=set)
+    captions: list = field(default_factory=list)
+    exif: list = field(default_factory=list)
+    keywords: list = field(default_factory=list)
+    asset_keywords: list = field(default_factory=list)
+    people: list = field(default_factory=list)
+    albums: list = field(default_factory=list)
+    album_assets: list = field(default_factory=list)
+    faces: list = field(default_factory=list)
+    primary_keys: list = field(default_factory=list)
+
+
+TNG = Library(
+    t0=T0,
+    assets=ASSETS,
+    pictures={pk: os.path.join(LOC_PHOTOS, name) for pk, name in PICTURES.items()},
+    zones=ZONES,
+    videos=VIDEOS,
+    trashed=TRASHED,
+    only_small=ONLY_SMALL,
+    captions=CAPTIONS,
+    exif=EXIF,
+    keywords=KEYWORDS,
+    asset_keywords=ASSET_KEYWORDS,
+    people=PEOPLE,
+    albums=ALBUMS,
+    album_assets=ALBUM_ASSETS,
+    faces=FACES,
+    primary_keys=[
+        (1, "AdditionalAssetAttributes", 104),
+        (3, "Asset", 6),
+        (23, "DetectedFace", 73),
+        (32, "GenericAlbum", 55),
+    ],
+)
+
+
+def derivatives(lib: Library = TNG) -> list[tuple[str, str]]:
     """Each picture's path under `resources/derivatives/` and the file it
     copies: `<dir>/<uuid>_1_105_c.jpeg` as Photos shows the photo, and
     `masters/<dir>/<uuid>_4_5005_c.jpeg`, the small one of its original."""
-    uuids = {pk: uuid for pk, uuid, *_ in ASSETS}
+    uuids = {pk: uuid for pk, uuid, *_ in lib.assets}
     out = []
-    for pk, name in sorted(PICTURES.items()):
+    for pk, picture in sorted(lib.pictures.items()):
         uuid = uuids[pk]
-        picture = os.path.join(LOC_PHOTOS, name)
-        if pk not in ONLY_SMALL:
+        if pk not in lib.only_small:
             out.append((f"{uuid[0]}/{uuid}_1_105_c.jpeg", picture))
         out.append((f"masters/{uuid[0]}/{uuid}_4_5005_c.jpeg", picture))
     return out
 
 
-def write_derivatives(bundle: str) -> None:
-    for path, picture in derivatives():
+def write_derivatives(bundle: str, lib: Library) -> None:
+    for path, picture in derivatives(lib):
         out = os.path.join(bundle, "resources", "derivatives", path)
         os.makedirs(os.path.dirname(out), exist_ok=True)
         shutil.copyfile(picture, out)
 
 
-def main(out_path: str) -> None:
+def main(out_path: str, lib: Library = TNG) -> None:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    write_derivatives(os.path.dirname(os.path.dirname(out_path)))
+    write_derivatives(os.path.dirname(os.path.dirname(out_path)), lib)
     con = sqlite3.connect(out_path)
     try:
         for stmt in SCHEMA:
             con.execute(stmt)
 
-        for pk, uuid, fav, w, h, created, lat, lon, filename, title in ASSETS:
+        for pk, uuid, fav, w, h, created, lat, lon, filename, title in lib.assets:
             ext = filename.rsplit(".", 1)[1]
             con.execute(
                 "INSERT INTO ZASSET (Z_PK, Z_ENT, Z_OPT, ZFAVORITE, ZHIDDEN, ZKIND, "
@@ -474,16 +526,16 @@ def main(out_path: str) -> None:
                 (
                     pk,
                     fav,
-                    1 if pk in VIDEOS else 0,
-                    1 if pk in TRASHED else 0,
+                    1 if pk in lib.videos else 0,
+                    1 if pk in lib.trashed else 0,
                     w,
                     h,
                     pk + 100,
                     float(created),
                     # Last changed when it was made, or, for a print
                     # scanned long after, when it came into the library.
-                    float(max(created, T0)),
-                    VIDEOS.get(pk, 0.0),
+                    float(max(created, lib.t0)),
+                    lib.videos.get(pk, 0.0),
                     lat,
                     lon,
                     uuid[0],
@@ -494,7 +546,7 @@ def main(out_path: str) -> None:
                     uuid,
                 ),
             )
-            description = next((d for d, a, _ in CAPTIONS if a == pk), None)
+            description = next((d for d, a, _ in lib.captions if a == pk), None)
             con.execute(
                 "INSERT INTO ZADDITIONALASSETATTRIBUTES (Z_PK, Z_ENT, Z_OPT, ZASSET, "
                 " ZASSETDESCRIPTION, ZORIGINALWIDTH, ZORIGINALHEIGHT, ZORIGINALFILENAME, "
@@ -508,7 +560,7 @@ def main(out_path: str) -> None:
                     h,
                     filename,
                     title,
-                    *ZONES.get(pk, ("America/Los_Angeles", -25_200)),
+                    *lib.zones.get(pk, lib.default_zone),
                 ),
             )
             if lat > -180.0:
@@ -519,54 +571,49 @@ def main(out_path: str) -> None:
         con.executemany(
             "INSERT INTO ZASSETDESCRIPTION (Z_PK, Z_ENT, Z_OPT, ZASSETATTRIBUTES, "
             " ZLONGDESCRIPTION) VALUES (?,2,1,?,?)",
-            [(pk, asset + 100, text) for pk, asset, text in CAPTIONS],
+            [(pk, asset + 100, text) for pk, asset, text in lib.captions],
         )
         con.executemany(
             "INSERT INTO ZEXTENDEDATTRIBUTES (Z_PK, Z_ENT, Z_OPT, ZASSET, ZISO, ZAPERTURE, "
             " ZFOCALLENGTH, ZSHUTTERSPEED, ZCAMERAMAKE, ZCAMERAMODEL, ZLENSMODEL) "
             "VALUES (?,30,1,?,?,?,?,?,?,?,?)",
-            EXIF,
+            lib.exif,
         )
         con.executemany(
             "INSERT INTO ZKEYWORD (Z_PK, Z_ENT, Z_OPT, ZTITLE, ZUUID) VALUES (?,52,1,?,?)",
-            KEYWORDS,
+            lib.keywords,
         )
         con.executemany(
             "INSERT INTO Z_1KEYWORDS (Z_1ASSETATTRIBUTES, Z_52KEYWORDS) VALUES (?,?)",
-            [(asset + 100, keyword) for asset, keyword in ASSET_KEYWORDS],
+            [(asset + 100, keyword) for asset, keyword in lib.asset_keywords],
         )
         con.executemany(
             "INSERT INTO ZPERSON (Z_PK, Z_ENT, Z_OPT, ZDISPLAYNAME, ZFULLNAME, ZPERSONUUID) "
             "VALUES (?,59,1,?,?,?)",
-            PEOPLE,
+            lib.people,
         )
         con.executemany(
             "INSERT INTO ZGENERICALBUM (Z_PK, Z_ENT, Z_OPT, ZKIND, ZTRASHEDSTATE, "
             " ZPARENTFOLDER, ZCREATIONDATE, ZTITLE, ZUUID) VALUES (?,32,1,?,0,?,?,?,?)",
             [
-                (pk, kind, parent, float(T0), title, uuid)
-                for pk, uuid, kind, parent, title in ALBUMS
+                (pk, kind, parent, float(lib.t0), title, uuid)
+                for pk, uuid, kind, parent, title in lib.albums
             ],
         )
         con.executemany(
             "INSERT INTO Z_33ASSETS (Z_33ALBUMS, Z_3ASSETS, Z_FOK_3ASSETS) VALUES (?,?,?)",
-            ALBUM_ASSETS,
+            lib.album_assets,
         )
         con.executemany(
             "INSERT INTO ZDETECTEDFACE (Z_PK, Z_ENT, Z_OPT, ZASSETFORFACE, "
             " ZPERSONFORFACE, ZCENTERX, ZCENTERY, ZSIZE, ZUUID) VALUES (?,23,1,?,?,?,?,?,?)",
-            FACES,
+            lib.faces,
         )
 
         # The bookkeeping a real library never stops writing.
         con.executemany(
             "INSERT INTO Z_PRIMARYKEY (Z_ENT, Z_NAME, Z_SUPER, Z_MAX) VALUES (?,?,0,?)",
-            [
-                (1, "AdditionalAssetAttributes", 104),
-                (3, "Asset", 6),
-                (23, "DetectedFace", 73),
-                (32, "GenericAlbum", 55),
-            ],
+            lib.primary_keys,
         )
         con.execute(
             "INSERT INTO Z_METADATA (Z_VERSION, Z_UUID, Z_PLIST) VALUES (1, ?, ?)",
@@ -580,7 +627,7 @@ def main(out_path: str) -> None:
         con.executemany(
             "INSERT INTO ATRANSACTION (Z_PK, Z_ENT, Z_OPT, ZAUTHORTS, ZTIMESTAMP, ZAUTHOR, "
             " ZQUERYGEN) VALUES (?,2,1,?,?,?,NULL)",
-            [(i, 1 + i % 2, float(T0 + i), "import") for i in range(1, 6)],
+            [(i, 1 + i % 2, float(lib.t0 + i), "import") for i in range(1, 6)],
         )
         con.executemany(
             "INSERT INTO ACHANGE (Z_PK, Z_ENT, Z_OPT, ZCHANGETYPE, ZENTITY, ZENTITYPK, "

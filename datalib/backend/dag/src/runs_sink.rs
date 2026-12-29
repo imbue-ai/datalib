@@ -7,7 +7,7 @@
 //! and coalescing deltas would lose work.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use datalib_runs::store::{now_split, split_stamp};
 use datalib_runs::{
@@ -148,14 +148,6 @@ impl RunStoreSink {
             writer: Arc::new(writer),
             steps: Mutex::new(HashMap::new()),
         })
-    }
-
-    /// For the runner's own `tracing` lines, through
-    /// [`datalib_runs::StoreLayer`]: they land about no invocation.
-    /// Weak, so the global subscriber never keeps the writer — and its
-    /// final flush — from happening when this sink is dropped.
-    pub fn log_sink(&self) -> Weak<LoopWriter> {
-        Arc::downgrade(&self.writer)
     }
 
     /// Returns once everything sent before it is written.

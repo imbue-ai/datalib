@@ -32,10 +32,12 @@ import {
 } from "./timeWindow";
 import { UTC } from "@/config/timeView";
 import EntityChip from "./EntityChip.ce.vue";
-import { uriFromEntity } from "./chipLinks";
 import type { CardCtx } from "./types";
+import type { TimeSeriesViewOpts } from "./cardSources";
+import { parseNode } from "@/uri";
+import { isAtOrUnder } from "./seriesNodes";
 
-const props = defineProps<{ ctx: CardCtx }>();
+const props = defineProps<{ ctx: CardCtx; of?: TimeSeriesViewOpts }>();
 props.ctx.setTitle("Time series");
 props.ctx.setHelp(`
 <p>Every time series your sources keep — a Garmin metric by day, a
@@ -65,7 +67,16 @@ each line; two dates do not apply, and each line is drawn whole.</p>
 
 const restored = decodeState(props.ctx.initialState);
 const listed = ref<Listed[] | null>([]);
-const all = computed(() => listed.value ?? []);
+const all = computed(() => {
+  const of = props.of;
+  if (!of) return listed.value ?? [];
+  const about = parseNode(of.node);
+  return (listed.value ?? []).filter((s) =>
+    of.source !== undefined
+      ? s.source_id === of.source
+      : about !== null && s.about_uuid !== null && isAtOrUnder(s.about_uuid, about),
+  );
+});
 const ids = ref<string[]>(restored.ids);
 /// A state string is stored in UTC (`storedText`), so it reads the same
 /// whatever the clock's zone; one this build cannot read is the default.
@@ -271,10 +282,10 @@ onBeforeUnmount(() => {
         <section v-for="g in groups" :key="g.source" class="ts-group">
           <h3 class="ts-source">
             <EntityChip
-              :uri="uriFromEntity('group', g.source)"
+              :entry="{ kind: 'group', id: g.source }"
               :shown="g.source"
               quiet
-              :open-card="(source) => props.ctx.host.openCards(source)"
+              :open-card="(source) => props.ctx.host.open(source)"
             />
             · {{ g.items.length + g.abouts.reduce((n, a) => n + a.items.length, 0) }}
           </h3>

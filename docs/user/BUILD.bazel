@@ -12,8 +12,17 @@ exports_files([
     "docker.md",
     "first_time_user.md",
     "getting_your_data.md",
+    "keeping_your_library_private.md",
     "raw_stores.md",
     "rendered_documents.md",
     "sample_library.md",
     "searching.md",
 ])
+
+# Every source's page, one per source type, compiled into `datalib-step
+# help <type>`; `datalib_agent_docs::sources` holds each to one shape.
+filegroup(
+    name = "source_pages",
+    srcs = glob(["sources/*.md"]),
+    visibility = ["//datalib:__subpackages__"],
+)

@@ -17,17 +17,14 @@ use anyhow::Result;
 /// its reasons, so the search applet and the app server pin the same way
 /// without linking this crate.
 pub use datalib_pin::{
-    generation, is_missing_table, missing_schema, open_reader, Missing, Pin, GENERATION_DDL,
+    generation, is_missing_table, missing_schema, open_reader_on_main, Missing, Pin, GENERATION_DDL,
 };
 
 /// The commit this store is at now, or `None` when there is nothing
 /// readable to pin: no commit, or none that holds a table.
 ///
-/// For a consumer driven by [`crate::doltlite_raw::scan_render_units`], prefer the
-/// `new_head` that scan already returned: the diff and the reads that follow
-/// it must name one commit, and sampling HEAD a second time can pick up a
-/// commit the diff did not see. This is for the consumers that do no diff at
-/// all.
+/// Sample it once: the diff and the reads that follow it must name one
+/// commit, and a second look can find a newer one.
 pub async fn head(pool: &sqlx::SqlitePool) -> Result<Option<Pin>> {
     let Some(commit) = datalib_pin::head(pool).await? else {
         // Every caller turns this into "nothing to read", which is not the

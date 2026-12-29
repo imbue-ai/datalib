@@ -2,7 +2,7 @@
 // here that they exist and when they show; the box reads and runs the query of
 // the one last used among those on screen. A layout can show two side by side,
 // so "the one showing" is not enough.
-import { computed, shallowRef, type Ref } from "vue";
+import { computed, ref, shallowRef, type Ref } from "vue";
 
 export type SearchCard = {
   id: string;
@@ -10,7 +10,12 @@ export type SearchCard = {
   query: Ref<string>;
   /** The query as last run. */
   lastRun: Ref<string>;
+  /** Whether the card runs `q` itself: a place's card runs only a query
+   *  that still searches its place (`library.ts::holdsPlace`). */
+  holds(q: string): boolean;
   run(q: string): void;
+  /** Opens `source` from the card, in its tab. */
+  open(source: string): void;
 };
 
 export type CardEntry = { card: SearchCard; shown: boolean; usedAt: number };
@@ -44,6 +49,22 @@ export function draftAfterMove(move: BoxMove): string {
   const typed = move.draft !== move.shown;
   return typed && (move.inBox || !move.hadCard) ? move.draft : move.query;
 }
+
+/// What the toolbar's box holds, run or not. A pick in the Library keeps its
+/// words, so words typed and then a place picked search that place.
+export const boxDraft = ref("");
+
+/// The node the pane in use shows, for the box to speak for while no
+/// search card is on screen: a document's page, a source's sync.
+export type PaneNode = {
+  /// The search of everything under the node, as a pick of it searches.
+  query: string;
+  /// Whether `q` still searches the node.
+  holds(q: string): boolean;
+  /// The source of the node searched for `q`, which holds it.
+  within(q: string): string;
+};
+export const paneNode = shallowRef<PaneNode | null>(null);
 
 const entries = shallowRef<CardEntry[]>([]);
 let clock = 0;

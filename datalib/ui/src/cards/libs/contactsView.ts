@@ -5,6 +5,8 @@ import ContactsCard from "../ContactsCard.ce.vue";
 import SuggestionItem from "../SuggestionItem.ce.vue";
 import SuggestionsList from "../SuggestionsList.ce.vue";
 import chipCss from "../chip.css?inline";
+import ChipMenu from "../ChipMenu.ce.vue";
+import NameDialog from "../NameDialog.ce.vue";
 import tableGridCss from "../tableGrid.css?inline";
 import slickCss from "@slickgrid-universal/common/dist/styles/css/slickgrid-theme-default.css?inline";
 import { vueCard } from "../vueCard";
@@ -14,6 +16,16 @@ export function contactsView(): CardRender {
   return vueCard(
     ContactsCard,
     {},
-    { styleSources: [SuggestionItem, SuggestionsList, slickCss, tableGridCss, chipCss] },
+    {
+      styleSources: [
+        SuggestionItem,
+        SuggestionsList,
+        slickCss,
+        tableGridCss,
+        chipCss,
+        ChipMenu,
+        NameDialog,
+      ],
+    },
   );
 }

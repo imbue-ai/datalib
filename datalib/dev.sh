@@ -22,16 +22,7 @@
 # Bazel sets BUILD_WORKSPACE_DIRECTORY when invoked via `bazel run`; we use it
 # to locate the (un-bazeled) Vite UI source tree.
 
-set -eo pipefail
-
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || { echo>&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
-set -u
+set -euo pipefail
 
 # The Node + latchkey trees a sync spawns (see dev_runtime.sh).
 # shellcheck disable=SC1090

@@ -18,7 +18,7 @@ the UI takes the built file (`datalib/ui/BUILD.bazel`, `vendor_vs_tree`).
 ## Where the code comes from
 
 The tree's code is **not checked in**. It is VS Code's own TypeScript
-(MIT, Microsoft), fetched by Bazel at the commit of the 1.145.0 release
+(MIT, Microsoft), fetched by Bazel at the commit of the 1.151.0 release
 (`vscode_source` in `MODULE.bazel`; `vscode_source.BUILD.bazel` names
 the files read: the `vs/base` layer and `vs/nls.ts`). Bazel fetches it
 with git rather than as GitHub's tarball, because a cloud session's
@@ -50,7 +50,7 @@ tree.viewState = saved;                 // optional, from an earlier `tree.viewS
 tree.dataSource = {
   // null asks for the top level
   async getChildren(node) {
-    return [{ id, label, icon, kind, description, hasChildren }];
+    return [{ id, label, icon, kind, description, count, countTitle, hasChildren }];
   },
 };
 tree.addEventListener('select', (e) => e.detail.nodes);
@@ -58,14 +58,17 @@ tree.addEventListener('viewstatechange', () => save(tree.viewState));
 ```
 
 `icon` is an image URL drawn before the label, at 16 pixels; `kind`
-and `description` are drawn after it, quieter. `viewState` is
+and `description` are drawn after it, quieter; `count`, a number, is
+drawn at the row's right edge with its digits grouped, and
+`countTitle` is what it says when pointed at. `viewState` is
 `{ expanded, focus, selection, scrollTop }`, the first
 three lists of node ids. `select` fires as the selection moves;
 `open`, with the node, on a double-click or Enter; and `menu`, with the
 node and where to draw a menu (`x`, `y`), on a right-click or the
-keyboard's menu key, the browser's own menu held back. `open` and `menu`
+keyboard's menu key, the browser's own menu held back. All three
 carry the browser's `event` too (none for Enter), so a page can tell
-which part of a row was clicked. The element sizes itself to its box,
+which part of a row was clicked, and a `select` with no `event` is the
+tree's own: a restored state, or `select(node)`. The element sizes itself to its box,
 so give it one.
 
 `refresh(node)` reads `node`'s children again, and every open level
@@ -117,7 +120,7 @@ or set `DATALIB_TEST_CHROMIUM` to a Chromium binary.
 ## Facts
 
 **The facts are tests**: one each in `tests/facts.test.mjs`, under the
-name given here. Checked against VS Code 1.145.0. After a bump,
+name given here. Checked against VS Code 1.151.0. After a bump,
 run the test: a fact that moved fails by name. Fix it here, then the
 test, then whatever in `src/vs-tree.js` leaned on it.
 
@@ -136,7 +139,7 @@ test, then whatever in `src/vs-tree.js` leaned on it.
   its own.
 - `a_click_opens_a_row_only_on_its_twistie` — `expandOnlyOnTwistieClick`
   defaults to true: a click on the label selects and does not open. The
-  element turns it off.
+  element keeps that, and turns `expandOnDoubleClick` off as well.
 - `fuzzy_type_navigation_needs_the_option` — typing moves the focus to
   a label the keys are a prefix of; to match inside a label ("ten" to
   `#ten-forward`) it needs `typeNavigationEnabled: true`, which the
@@ -163,6 +166,9 @@ test, then whatever in `src/vs-tree.js` leaned on it.
 
 ### What `<vs-tree>` does
 
+- `a_click_on_a_rows_name_shows_nothing_under_it` — a click or a
+  double-click on a row's name picks or opens the node and leaves what
+  is under it closed; only the twistie opens and closes it.
 - `children_load_a_level_at_a_time` — mounting asks for the top level
   only; opening a node asks for that node's children and nothing else.
 - `a_wide_level_draws_only_what_shows` — a level of 2,000 nodes draws
@@ -180,6 +186,9 @@ test, then whatever in `src/vs-tree.js` leaned on it.
   the node.
 - `a_node_draws_its_icon` — a node with an `icon` draws it before its
   label; one without draws none.
+- `a_row_with_nothing_to_open_has_a_dot` — a row with no children has a
+  small dot where the arrow would be. VS Code leaves a gap there, and the
+  row then reads as a child of the open row above it.
 - `colours_follow_the_pages_variables` — a selected row takes
   `--vs-tree-selected-bg` from the page.
 - `a_page_draws_a_rows_label` — with `renderLabel` set, a row's label
@@ -197,3 +206,5 @@ test, then whatever in `src/vs-tree.js` leaned on it.
 - `view_state_round_trips` — the open nodes, the selection and the
   scroll position read from one mount come back on the next, which asks
   once for the top level and once for each open node.
+- `only_a_person_selecting_carries_an_event` — a click's `select`
+  carries the click; the one a restored state fires carries none.

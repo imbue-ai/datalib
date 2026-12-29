@@ -1,5 +1,5 @@
 //! The `linear` source's download processor. It renders nothing, so
-//! there is no render processor (`ingest_only!` in `datalib_step`).
+//! there is no `linear_render` (`ingest_only!` in `datalib_step`).
 
 use std::path::PathBuf;
 

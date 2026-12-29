@@ -8,7 +8,9 @@
 //! with records that slide out of it is the source's to say
 //! (docs/dev/config_model.md, "Time windows").
 
-use chrono::{DateTime, Duration, FixedOffset, NaiveDate, TimeZone};
+use jiff::civil::{Date, Time};
+use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::IsoOffsetTimestamp;
 
@@ -17,9 +19,7 @@ use crate::IsoOffsetTimestamp;
 const LONGEST_DAYS: i64 = 5_000 * 365;
 
 /// The last day a bound can name: its midnight is in range on any clock.
-fn last_day() -> NaiveDate {
-    NaiveDate::from_ymd_opt(9999, 12, 29).expect("a real day")
-}
+const LAST_DAY: Date = jiff::civil::date(9999, 12, 29);
 
 /// The start of two windows that add up, `None` being no start at all: a
 /// thing two config sections select is fetched as far back as either asks.
@@ -28,7 +28,7 @@ pub fn widest_start(
     b: Option<IsoOffsetTimestamp>,
 ) -> Option<IsoOffsetTimestamp> {
     match (a, b) {
-        (Some(a), Some(b)) => Some(if a.inner() <= b.inner() { a } else { b }),
+        (Some(a), Some(b)) => Some(if a.timestamp() <= b.timestamp() { a } else { b }),
         _ => None,
     }
 }
@@ -39,12 +39,13 @@ pub enum TimeBound {
     /// `YYYY-MM-DD`. As an instant it is midnight in `now`'s offset, so
     /// across a daylight-saving change it is an hour off the zone's own
     /// midnight; as a day, itself.
-    Day(NaiveDate),
-    /// RFC 3339, its offset kept. As a day, its date in that offset.
-    Instant(DateTime<FixedOffset>),
+    Day(Date),
+    /// RFC 3339: the instant and the offset it was written in. As a day,
+    /// its date in that offset.
+    Instant(Timestamp, Offset),
     /// `-30d`, `+21d`: this far from the run's `now`. As a day, the date
     /// it lands on in `now`'s offset.
-    Relative(Duration),
+    Relative(SignedDuration),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -72,23 +73,24 @@ impl TimeBound {
                 return Err(unreadable());
             }
             let n: i64 = digits.parse().map_err(|_| unreadable())?;
-            let span = match unit {
-                'h' => Duration::try_hours(n),
-                'd' => Duration::try_days(n),
-                'w' => Duration::try_weeks(n),
+            let hours = match unit {
+                'h' => Some(1),
+                'd' => Some(24),
+                'w' => Some(24 * 7),
                 _ => None,
-            }
-            .filter(|span| *span <= Duration::days(LONGEST_DAYS))
-            .ok_or_else(unreadable)?;
+            };
+            let span = hours
+                .and_then(|h| n.checked_mul(h))
+                .and_then(SignedDuration::try_from_hours)
+                .filter(|span| *span <= SignedDuration::from_hours(24 * LONGEST_DAYS))
+                .ok_or_else(unreadable)?;
             return Ok(Self::Relative(span * sign));
         }
-        if let Ok(t) = DateTime::parse_from_rfc3339(s) {
-            IsoOffsetTimestamp::try_from(t).map_err(|_| unreadable())?;
-            return Ok(Self::Instant(t));
+        if let Ok(t) = crate::parse_strict(s) {
+            return Ok(Self::Instant(t.timestamp(), t.offset()));
         }
-        NaiveDate::parse_from_str(s, "%Y-%m-%d")
-            .ok()
-            .filter(|d| *d <= last_day())
+        crate::parse_day(s)
+            .filter(|d| *d <= LAST_DAY)
             .map(Self::Day)
             .ok_or_else(unreadable)
     }
@@ -97,31 +99,29 @@ impl TimeBound {
     /// day or an offset resolved against `now`.
     pub fn absolute(s: &str, now: &IsoOffsetTimestamp) -> Result<String, WindowError> {
         Ok(match Self::parse(s)? {
-            Self::Instant(_) => s.to_string(),
+            Self::Instant(..) => s.to_string(),
             b => b.instant(now).to_rfc3339(),
         })
     }
 
     pub fn instant(&self, now: &IsoOffsetTimestamp) -> IsoOffsetTimestamp {
-        let at = match *self {
-            Self::Day(d) => now
-                .inner()
-                .offset()
-                .from_local_datetime(&d.and_hms_opt(0, 0, 0).expect("midnight exists"))
-                .single()
-                .expect("a fixed offset has one reading of every local time"),
-            Self::Instant(t) => t,
-            Self::Relative(span) => now.inner() + span,
-        };
-        IsoOffsetTimestamp::try_from(at)
-            .expect("parse keeps a bound within a few thousand years of now")
+        let within = "parse keeps a bound within a few thousand years of now";
+        match *self {
+            Self::Day(d) => {
+                let offset = now.offset();
+                let at = offset.to_timestamp(d.to_datetime(Time::midnight()));
+                IsoOffsetTimestamp::new(at.expect(within), offset).expect(within)
+            }
+            Self::Instant(at, offset) => IsoOffsetTimestamp::new(at, offset).expect(within),
+            Self::Relative(span) => now.checked_add(span).expect(within),
+        }
     }
 
-    pub fn day(&self, now: &IsoOffsetTimestamp) -> NaiveDate {
+    pub fn day(&self, now: &IsoOffsetTimestamp) -> Date {
         match *self {
             Self::Day(d) => d,
-            Self::Instant(t) => t.date_naive(),
-            Self::Relative(span) => (now.inner() + span).date_naive(),
+            Self::Instant(at, offset) => offset.to_datetime(at).date(),
+            Self::Relative(_) => self.instant(now).wall().date(),
         }
     }
 
@@ -132,7 +132,7 @@ impl TimeBound {
         match (self, other) {
             (Self::Relative(a), Self::Relative(b)) => a > b,
             (Self::Day(a), Self::Day(b)) => a > b,
-            (Self::Instant(a), Self::Instant(b)) => a > b,
+            (Self::Instant(a, _), Self::Instant(b, _)) => a > b,
             _ => false,
         }
     }
@@ -185,7 +185,7 @@ impl TimeWindow {
         let since = self.since.map(|b| b.instant(now));
         let until = self.until.map(|b| b.instant(now));
         if let (Some(s), Some(u)) = (&since, &until) {
-            if s.inner() > u.inner() {
+            if s.timestamp() > u.timestamp() {
                 return Err(reversed(Some(&s.to_rfc3339()), Some(&u.to_rfc3339())));
             }
         }
@@ -196,7 +196,7 @@ impl TimeWindow {
     pub fn days(
         &self,
         now: &IsoOffsetTimestamp,
-    ) -> Result<(Option<NaiveDate>, Option<NaiveDate>), WindowError> {
+    ) -> Result<(Option<Date>, Option<Date>), WindowError> {
         let since = self.since.map(|b| b.day(now));
         let until = self.until.map(|b| b.day(now));
         if let (Some(s), Some(u)) = (since, until) {
@@ -247,8 +247,8 @@ mod tests {
         crate::parse_strict("2026-10-26T15:30:00-07:00").unwrap()
     }
 
-    fn day(s: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    fn day(s: &str) -> Date {
+        crate::parse_day(s).unwrap()
     }
 
     /// A day is the run's own midnight: `since = "2026-09-01"` means

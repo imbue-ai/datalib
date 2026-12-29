@@ -244,7 +244,7 @@ async fn a_label_walk_that_fails_costs_only_that_label() {
     assert_eq!(m.gmail_ids().await, ids(&[PICARD]));
     assert_eq!(problems(&m).await, ["listing:messages.list holodeck"]);
     assert_eq!(
-        listed_whole(&m).await,
+        messages_listings(&m).await,
         ["#threads", "Label_7"],
         "the walk that failed is owed"
     );
@@ -333,9 +333,9 @@ async fn severities(m: &Mirror) -> Vec<(String, String, String)> {
     .await
 }
 
-async fn listed_whole(m: &Mirror) -> Vec<String> {
+async fn messages_listings(m: &Mirror) -> Vec<String> {
     m.read(|db: RawDb| async move {
-        test_sql!("SELECT scope FROM listed_whole ORDER BY scope")
+        test_sql!("SELECT id FROM messages_listings ORDER BY id")
             .query_scalar()
             .fetch_all(db.pool())
             .await

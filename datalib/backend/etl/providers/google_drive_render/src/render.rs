@@ -1,532 +1,518 @@
-//! One document per Google Doc: its newest capture as markdown, each
-//! comment thread folded in after the text it was made on, and a grid
-//! row for the Doc and for every comment and reply.
+//! What a Doc, a Sheet or a deck says, as the nodes of one document: its
+//! newest capture cut at its headings and at the comments made on it.
+//! TRANSLATE.md says what becomes what.
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Read as _;
+use std::ops::Range;
 
-use datalib_blob_store::ref_address;
-use datalib_etl_google_drive::ingest::schema_raw::{image_pointer, CAPTURE_PARTS};
+use anyhow::Context as _;
+use datalib_etl_contact_common::{kinds::CONTACT, ContactRenderProfile};
+use datalib_etl_doc_common::outline::{outline_of, Document, Heading, HeadingNodes};
+use datalib_etl_doc_common::{drawn, Block};
+use datalib_etl_google_drive::ingest::api::kind_of_mime;
+use datalib_etl_google_drive_config::FileKind;
+use datalib_etl_organize::NodeParts;
+use datalib_etl_render::blocks::{self, note};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::section::Section;
+use datalib_etl_render::kinds::{FOLDER, HEADING};
+use datalib_etl_render::node_parts::DocumentFacts;
+use datalib_etl_render::order_key::OrderKey;
+use datalib_etl_render::parts;
+use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
 use datalib_etl_render::title::{first_line_name, Title};
 use datalib_handle::Handle;
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
-use datalib_schema::datalib_nodes::DatalibNode;
+use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeBuilder};
+use datalib_schema::kinds::Kind;
 use datalib_schema::node_filings::FilingRow;
-use datalib_schema::problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+use datalib_schema::problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-use crate::comments::{self, Thread};
-use crate::doc::{self, Block, BlockKind};
-use crate::ids;
-use crate::store::Capture;
-use crate::tree::{self, Places};
-use crate::unsupported;
+use crate::comments::{self, str_at, Thread};
+use crate::doc::DocBody;
+use crate::{doc, ids, kinds, sheet, slide, unsupported};
 
-/// v1: Docs only, with their comment threads.
-/// v2: a Doc's images link the blob store rather than a copy beside it.
-/// v3: the account's own comments mark its address as the account's, so
-///     search reads it as `me`.
-/// v4: the files that are not Docs are counted on record.
-/// v5: a comment's time, which Drive stamps in its own UTC, says it
-///     names no one's clock (`Z`).
-/// v6: the files that are not Docs are a note, not a warning.
-/// v7: a Doc sits under its folders, named, top first from My Drive or a
-///     shared drive, and is filed under every other folder that holds it.
-/// v8: every folder and drive a Doc is in is emitted once
-///     (tree.rs, `Places::containers`).
-/// v9: a comment thread's node is of the kind its first comment's row is,
-///     `Google Doc Comment`.
-/// v10: an image is linked by its key, held or not.
-/// v11: a Doc carries no record of its commenters; its own row names the
-///     account's address.
-/// v12: the account is one card under the source's `People`, and a Doc's
-///     row no longer names it.
-/// v13: a comment thread with no quote is named for its first comment.
-/// v14: a comment thread's first row is its node: named as the thread is;
-///      no node names the account.
-/// v15: a Doc's comments are numbered in the order the page shows them.
-/// v16: kinds in Title Case (`Shared Drive`).
-pub const RENDER_VERSION: u32 = 16;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 26;
 
 pub const SOURCE_LABEL: &str = "Google Drive";
 
-/// Everything one Doc renders from.
-pub struct DocInput<'a> {
-    pub file_id: &'a str,
-    pub entry: &'a Value,
-    pub capture: &'a Capture,
-    /// The native JSON, or why the store could not give it: the Doc
-    /// still renders its title and comments, with the problem on it.
-    pub native: Result<&'a Value, &'a Problem>,
-    /// The step whose blob store holds the capture's images.
-    pub blob_step: &'a str,
-    pub comments: &'a [(String, Value)],
-    /// Every folder and shared drive the store holds, and the folders
-    /// each file is in as of the newest listing.
-    pub places: &'a Places,
+/// What a file that renders is: a Doc, a Sheet or a deck.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rendered {
+    Doc,
+    Sheet,
+    Deck,
 }
 
-/// One Doc's document, as it goes in the store. `inputs` gets every raw
-/// row it read.
-pub fn render_doc(
-    source_id: &str,
-    input: &DocInput<'_>,
-    inputs: &Inputs,
-) -> anyhow::Result<RenderedDocument> {
-    let DocInput {
-        file_id,
-        entry,
-        capture,
-        native,
-        blob_step,
-        comments: comment_rows,
-        places,
-    } = *input;
-    inputs.read("files", file_id);
-    inputs.read("captures", &capture.id);
-    inputs.read_all(
-        "capture_parts",
-        capture.parts.iter().map(|(id, _, _)| id.as_str()),
-    );
-    inputs.read_all("comments", comment_rows.iter().map(|(id, _)| id.as_str()));
-
-    let image_paths: HashMap<String, String> = capture
-        .parts
-        .iter()
-        .filter_map(|(_, part, _)| {
-            let pointer = image_pointer(part, file_id)?;
-            let key = ref_address(blob_step, CAPTURE_PARTS, part);
-            Some((pointer.to_string(), key))
+impl Rendered {
+    /// `None` for a type of file Drive is not mirrored for.
+    pub fn of_mime(mime: Option<&str>) -> Option<Self> {
+        Some(match mime.and_then(kind_of_mime)? {
+            FileKind::Document => Rendered::Doc,
+            FileKind::Spreadsheet => Rendered::Sheet,
+            FileKind::Presentation => Rendered::Deck,
         })
-        .collect();
-
-    let nothing = Value::Null;
-    let file = FileFacts::of(source_id, file_id, entry, native.unwrap_or(&nothing));
-    let mut body = match native {
-        Ok(native) => doc::convert(native, &image_paths),
-        Err(_) => doc::DocBody::default(),
-    };
-    if native.is_err() {
-        body.blocks.push(Block {
-            md: "*The text of this Doc is not in the mirror.*".to_string(),
-            text: String::new(),
-            kind: BlockKind::Plain,
-        });
-    }
-    let threads = comments::threads(source_id, comment_rows, file.me.as_ref());
-    let placed = comments::place(&threads, &body.blocks);
-
-    let front = file.front();
-    let mut sections = vec![Section::unkeyed(file.head(&front))];
-    sections.extend(interleave(&body.blocks, &threads, &placed));
-
-    let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows: Vec<DatalibNode> = Vec::new();
-    let text = body
-        .blocks
-        .iter()
-        .map(|b| b.text.as_str())
-        .filter(|t| !t.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let tree = file.tree(places, inputs);
-    rows.extend(file.row(&text, &tree.file, &mut problems));
-    for (t, first) in threads.iter().zip(first_comment_indexes(&threads, &placed)) {
-        let thread = file.thread_node(t, &tree.inside);
-        rows.extend(comment_rows_of(
-            &file,
-            t,
-            first,
-            &thread,
-            &tree.inside.below(&thread),
-            &mut problems,
-        ));
     }
 
-    let problem_row = |item: Option<&str>, outcome, problem| {
-        ProblemRow::new(
-            source_id,
-            Stage::Render,
-            Scope::Markdown(&file.id.uuid),
-            item,
-            outcome,
-            problem,
-            Some(RENDER_VERSION),
-        )
-    };
-    for p in unsupported::problems(&body.unsupported) {
-        problems.push(problem_row(Some(&file.id.uuid), Outcome::Ok, p));
-    }
-    if let Err(p) = native {
-        problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p.clone()));
-    }
-    for pointer in &body.images_missing {
-        let p = Problem::field("image", Reason::BlobMissing, pointer).at(pointer.clone());
-        problems.push(problem_row(Some(&file.id.uuid), Outcome::Nulled, p));
+    fn noun(self) -> &'static str {
+        match self {
+            Rendered::Doc => "Doc",
+            Rendered::Sheet => "Sheet",
+            Rendered::Deck => "deck",
+        }
     }
 
-    let doc = RenderedDocument {
-        text_hash_blake3: None,
-        document_uuid: file.id.uuid.clone(),
-        source_id: source_id.to_string(),
-        upstream_cursor: None,
-        render_unit_key: Some(file_id.to_string()),
+    fn kind(self) -> Kind {
+        match self {
+            Rendered::Doc => kinds::GOOGLE_DOC,
+            Rendered::Sheet => kinds::GOOGLE_SHEET,
+            Rendered::Deck => kinds::GOOGLE_SLIDES,
+        }
+    }
+
+    fn comment_kind(self) -> Kind {
+        match self {
+            Rendered::Doc => kinds::GOOGLE_DOC_COMMENT,
+            Rendered::Sheet => kinds::GOOGLE_SHEET_COMMENT,
+            Rendered::Deck => kinds::GOOGLE_SLIDES_COMMENT,
+        }
+    }
+
+    /// Where the native JSON names the file's title.
+    fn title_pointer(self) -> &'static str {
+        match self {
+            Rendered::Doc | Rendered::Deck => "/title",
+            Rendered::Sheet => "/properties/title",
+        }
+    }
+}
+
+pub fn folder(source_id: &str, id: &str, name: Option<String>) -> DataNodeRow {
+    let node = DataNodeRow::new(ids::folder(source_id, id).uuid, source_id, FOLDER);
+    let node = node.named(name).upstream(ids::KIND_FOLDER, id, None);
+    node.place()
+}
+
+pub fn drive(source_id: &str, id: &str, name: String) -> DataNodeRow {
+    let uuid = ids::drive(source_id, id).uuid;
+    let node = DataNodeRow::new(uuid, source_id, kinds::SHARED_DRIVE);
+    let node = node.named(name).upstream(ids::KIND_DRIVE, id, None);
+    node.place()
+}
+
+pub fn people_profile() -> ContactRenderProfile {
+    ContactRenderProfile {
+        provider: Provider::GoogleDrive,
+        source_label: SOURCE_LABEL.to_string(),
+        contact_kind: CONTACT,
+        contact_entity_kind: ids::KIND_USER,
         render_version: RENDER_VERSION,
-        rows,
-        front,
-        sections,
-        edges: Vec::new(),
-        contact: None,
-        filings: tree.filings,
-        photos: Vec::new(),
-        images: Vec::new(),
-        problems,
-    };
-    Ok(doc)
+    }
 }
 
-/// The body with each thread after the block it was made on. A thread
-/// on a list item waits for the end of its list, so the list stays one
-/// list; threads placed nowhere go at the end, under a heading of their
-/// own.
-/// Where each thread's first comment falls among the document's comments
-/// in the order [`interleave`] lays them out: by the block each follows,
-/// then those tied to no text.
-fn first_comment_indexes(threads: &[Thread], placed: &[Option<usize>]) -> Vec<i64> {
-    let mut in_page_order: Vec<usize> = (0..threads.len()).collect();
-    in_page_order.sort_by_key(|&k| (placed[k].is_none(), placed[k]));
-    let mut first = vec![0; threads.len()];
-    let mut next = 0;
-    for k in in_page_order {
-        first[k] = next;
-        next += threads[k].messages.len() as i64;
-    }
-    first
-}
-
-fn interleave(blocks: &[Block], threads: &[Thread], placed: &[Option<usize>]) -> Vec<Section> {
-    let mut after: BTreeMap<usize, Vec<&Thread>> = BTreeMap::new();
-    let mut unplaced: Vec<&Thread> = Vec::new();
-    for (t, at) in threads.iter().zip(placed) {
-        match at {
-            Some(i) => after.entry(*i).or_default().push(t),
-            None => unplaced.push(t),
-        }
-    }
-    let mut out = Vec::new();
-    let mut pending: Vec<&Thread> = Vec::new();
-    let mut start = 0;
-    for i in 0..blocks.len() {
-        pending.extend(after.remove(&i).unwrap_or_default());
-        let list_goes_on = blocks[i].kind == BlockKind::ListItem
-            && blocks
-                .get(i + 1)
-                .is_some_and(|b| b.kind == BlockKind::ListItem);
-        if pending.is_empty() || list_goes_on {
-            continue;
-        }
-        out.push(Section::unkeyed(format!(
-            "{}\n\n",
-            doc::join_blocks(&blocks[start..=i])
-        )));
-        for t in pending.drain(..) {
-            out.extend(comments::sections(t));
-        }
-        start = i + 1;
-    }
-    if start < blocks.len() {
-        out.push(Section::unkeyed(format!(
-            "{}\n",
-            doc::join_blocks(&blocks[start..])
-        )));
-    }
-    if !unplaced.is_empty() {
-        out.push(Section::unkeyed(
-            "\n## Comments not tied to the text\n\n".to_string(),
-        ));
-        for t in unplaced {
-            out.extend(comments::sections(t));
-        }
-    }
-    out
-}
-
-/// The node one Doc is, what it is filed under, and where its rows sit.
-struct FileTree {
-    /// The node the file's own row is.
-    file: DataNodeRow,
-    filings: Vec<FilingRow>,
-    /// Inside the file: where a thread's first comment sits.
-    inside: Lineage,
-}
-
-/// What the rows and the head of one Doc share.
-struct FileFacts {
+/// One file as its newest capture has it, before its comments are put in.
+pub struct Page {
     source_id: String,
     file_id: String,
-    id: datalib_id::Identity,
-    title: String,
+    kind: Rendered,
     url: Option<String>,
-    created: Option<String>,
-    modified: Option<String>,
-    owner: Option<(String, Option<Handle>)>,
-    /// The folders the file was in when it was captured, by id, as the
-    /// download sorted them.
-    parents: Vec<String>,
-    /// The account, where this file names it: an owner, the last editor
-    /// or whoever shared it, marked `me`.
-    me: Option<Handle>,
+    /// Its listing entry.
+    entry: Value,
+    title: String,
+    body: DocBody,
+    /// Why its text is not there.
+    lost: Option<Problem>,
+    document: Document,
+    headings: HeadingNodes,
+    /// What each block says, for a comment to find the one it is on.
+    texts: Vec<String>,
 }
 
-impl FileFacts {
-    fn of(source_id: &str, file_id: &str, entry: &Value, native: &Value) -> Self {
-        let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-        let me = crate::store::account_of(entry).map(|a| a.handle);
-        let owner = entry.get("owners").and_then(|o| o.get(0)).and_then(|o| {
-            let name = s(o, "displayName")?;
-            let handle = o
-                .get("emailAddress")
-                .and_then(Value::as_str)
-                .and_then(Handle::email);
-            Some((name, handle))
-        });
-        Self {
+/// The gzipped JSON of a capture, unpacked.
+fn unpack(native: Result<&[u8], &str>) -> Result<Value, Box<Problem>> {
+    let lost = |reason, why: &str| Box::new(Problem::field("native", reason, why));
+    let native = native.map_err(|why| lost(Reason::BlobMissing, why))?;
+    let unreadable = |why: String| lost(Reason::Undeserializable, &why);
+    let mut json = Vec::new();
+    let mut gzip = flate2::read::GzDecoder::new(native);
+    let read = gzip.read_to_end(&mut json);
+    read.map_err(|e| unreadable(format!("not gzip: {e}")))?;
+    serde_json::from_slice(&json).map_err(|e| unreadable(format!("not JSON: {e}")))
+}
+
+/// The text from block `at` on, before the threads after that block; those
+/// tied to no text come last. The document's own text is before them all.
+fn text_at(at: Option<usize>) -> OrderKey {
+    let block = at.map_or(i64::MAX, |block| block as i64 + 1);
+    OrderKey::default().number(block).number(0)
+}
+
+fn threads_after(at: Option<usize>) -> OrderKey {
+    let block = at.map_or(i64::MAX, |block| block as i64 + 1);
+    OrderKey::default().number(block).number(1)
+}
+
+const UNPLACED: &str = "Comments not tied to the text";
+
+impl Page {
+    /// `native` is the capture's own bytes, or why there are none, and
+    /// `images` the address of each image it holds, by where the JSON names
+    /// it.
+    pub fn of(
+        source_id: &str,
+        file_id: &str,
+        kind: Rendered,
+        entry: &Value,
+        native: Result<&[u8], &str>,
+        images: &HashMap<String, String>,
+    ) -> Page {
+        let native = unpack(native);
+        let mut body = match (&native, kind) {
+            (Ok(native), Rendered::Doc) => doc::convert(native, images),
+            (Ok(native), Rendered::Sheet) => sheet::convert(native),
+            (Ok(native), Rendered::Deck) => slide::convert(native, images),
+            (Err(_), _) => DocBody::default(),
+        };
+        if native.is_err() {
+            let what = kind.noun();
+            let missing = note(format!("The text of this {what} is not in the mirror."));
+            body.blocks.push(Block::Page(missing));
+        }
+        let titled = native.as_ref().ok();
+        let titled = titled.and_then(|n| n.pointer(kind.title_pointer())?.as_str());
+        let title = entry.get("name").and_then(Value::as_str).or(titled);
+        let title = title.unwrap_or("(untitled)").to_string();
+        let id = ids::file(source_id, file_id);
+        let node = DataNodeRow::new(&id.uuid, source_id, kind.kind())
+            .named(Some(title.clone()))
+            .upstream(id.entity_kind, id.natural_key, None);
+        // What is in it does not depend on where it is itself.
+        let document = Document::new(node, &Lineage::top());
+        let headings = headings(source_id, file_id, kind, &body.blocks, &document);
+        let texts = body.blocks.iter().map(|b| comments::squash(&b.text()));
+        Page {
             source_id: source_id.to_string(),
             file_id: file_id.to_string(),
-            id: ids::file(source_id, file_id),
-            title: s(entry, "name")
-                .or_else(|| s(native, "title"))
-                .unwrap_or_else(|| "(untitled)".to_string()),
-            url: s(entry, "webViewLink"),
-            created: s(entry, "createdTime"),
-            modified: s(entry, "modifiedTime"),
-            owner,
-            parents: tree::parents(entry),
-            me,
+            kind,
+            url: str_at(entry, "webViewLink").map(String::from),
+            entry: entry.clone(),
+            title,
+            texts: texts.collect(),
+            lost: native.err().map(|why| *why),
+            body,
+            document,
+            headings,
         }
     }
 
-    /// The file under its folders.
-    fn tree(&self, places: &Places, inputs: &Inputs) -> FileTree {
-        let md = &self.id.uuid;
-        let parents = places.parents_of(&self.file_id, &self.parents, inputs);
-        let (filings, at) = places.tree(&self.source_id, md, &parents, inputs);
-        let file = DataNodeRow::new(md, &self.source_id, crate::kinds::GOOGLE_DOC)
-            .named(Some(self.title.clone()))
-            .upstream(self.id.entity_kind, self.id.natural_key.clone(), None)
-            .under(&at);
-        let inside = at.below(&file);
-        FileTree {
-            file,
-            filings,
-            inside,
+    fn uuid(&self) -> &str {
+        &self.document.node.uuid
+    }
+
+    /// The block a comment made on `quote` follows.
+    fn holding(&self, quote: Option<&str>) -> Option<usize> {
+        comments::place(quote?, &self.texts)
+    }
+
+    /// `row` as a node of this document, saying `section`.
+    fn part(&self, row: DatalibNodeBuilder, section: Section) -> anyhow::Result<NodeParts> {
+        let row = row
+            .provider(Provider::GoogleDrive)
+            .source_label(SOURCE_LABEL)
+            .document_uuid(Some(self.uuid().to_string()));
+        Ok(NodeParts {
+            section: Some(section),
+            ..NodeParts::built(row, &self.source_id, self.uuid())?
+        })
+    }
+
+    /// The document's nodes, sitting `at` and filed under `filings`, cut
+    /// after each block one of its `comments` follows: the title and the
+    /// text above the first heading are the document's own, a heading's part
+    /// up to the first thread in it is the heading's, and the text that goes
+    /// on after a thread is a part named for that thread.
+    pub fn parts(
+        &self,
+        at: &Lineage,
+        filings: Vec<FilingRow>,
+        comments: &[(String, Value)],
+    ) -> anyhow::Result<Vec<NodeParts>> {
+        // The last of the threads after each block, as they are drawn.
+        let mut last: BTreeMap<Option<usize>, (&str, &str)> = BTreeMap::new();
+        for (key, says) in comments {
+            let block = self.holding(comments::quote(says).as_deref());
+            let created = str_at(says, "createdTime").unwrap_or_default();
+            let thread = (created, comments::comment_id(key));
+            let latest = last.entry(block).or_insert(thread);
+            *latest = thread.max(*latest);
         }
+
+        let blocks = &self.body.blocks;
+        let starts = |i: &usize| {
+            *i == 0 || self.headings.starting_at(*i).is_some() || last.contains_key(&Some(i - 1))
+        };
+        let starts: Vec<usize> = (0..blocks.len()).filter(starts).collect();
+        let ends = starts.iter().skip(1).copied().chain([blocks.len()]);
+        let mut pieces: Vec<Range<usize>> = starts
+            .iter()
+            .copied()
+            .zip(ends)
+            .map(|(s, e)| s..e)
+            .collect();
+        let opens =
+            |piece: &Range<usize>| piece.start == 0 && self.headings.starting_at(0).is_none();
+        let own = match pieces.first() {
+            Some(first) if opens(first) => pieces.remove(0),
+            _ => 0..0,
+        };
+
+        let mut out = vec![self.own(at, filings, own)?];
+        for (node, whole) in self.headings.parts(blocks.len()) {
+            let first = pieces.iter().find(|p| p.start == whole.start);
+            let says = drawn(&blocks[first.context("a heading opens a piece")?.clone()]);
+            let class = msg_class(Provider::GoogleDrive, &[PAGE_PART]);
+            let section = Section::in_box(&node.uuid, class, says).at(text_at(Some(whole.start)));
+            let row = DatalibNode::builder().node(node);
+            out.push(self.part(row.words(text_of(&blocks[whole])), section)?);
+        }
+        for piece in pieces {
+            if self.headings.starting_at(piece.start).is_some() {
+                continue;
+            }
+            let (_, thread) = last[&Some(piece.start - 1)];
+            let text = text_of(&blocks[piece.clone()]);
+            let holding = self
+                .headings
+                .outline
+                .iter()
+                .rposition(|h| h.at <= piece.start);
+            let sort_key = format!("{:010}.{:010}", holding.map_or(0, |i| i + 1), piece.start);
+            let name = first_line_name(&text).unwrap_or_else(|| "Text".to_string());
+            let id = ids::part(&self.source_id, &self.file_id, &["after", thread]);
+            let within = self.headings.holding(piece.start, &self.document);
+            let node = parts::named(id, &self.source_id, within, &name, &sort_key);
+            let section = Section::says(Some(&node.uuid), drawn(&blocks[piece.clone()]));
+            let row = DatalibNode::builder().node(&node).words(text);
+            out.push(self.part(row, section.at(text_at(Some(piece.start))))?);
+        }
+        if last.contains_key(&None) {
+            let node = self.unplaced();
+            let heading = vec![blocks::heading(2, UNPLACED)];
+            let section = Section::says(Some(&node.uuid), heading).at(text_at(None));
+            let row = DatalibNode::builder()
+                .node(&node)
+                .words(UNPLACED.to_string());
+            out.push(self.part(row, section)?);
+        }
+        Ok(out)
     }
 
-    /// A comment thread inside the file. It is its first comment, and its
-    /// replies sit in it.
-    fn thread_node(&self, t: &Thread, in_file: &Lineage) -> DataNodeRow {
-        let first = &t.messages[0].id;
-        DataNodeRow::new(
-            &first.uuid,
-            &self.source_id,
-            crate::kinds::GOOGLE_DOC_COMMENT,
-        )
-        .named(
-            t.quote
-                .as_deref()
-                .and_then(first_line_name)
-                .or_else(|| first_line_name(&t.messages[0].text))
-                .unwrap_or_else(|| "(empty thread)".to_string()),
-        )
-        .upstream(first.entity_kind, first.natural_key.clone(), None)
-        .under(in_file)
-    }
-
-    fn front(&self) -> Front {
-        Front::new()
+    /// The document's own node, which says the blocks `says`.
+    fn own(
+        &self,
+        at: &Lineage,
+        filings: Vec<FilingRow>,
+        says: Range<usize>,
+    ) -> anyhow::Result<NodeParts> {
+        let of = |key: &str| str_at(&self.entry, key);
+        let owner = self.entry.pointer("/owners/0");
+        let author = owner.and_then(|o| str_at(o, "displayName"));
+        // With no name it is no one a person would know.
+        let address = owner.filter(|_| author.is_some());
+        let address = address.and_then(|o| Handle::email(str_at(o, "emailAddress")?));
+        let text = text_of(&self.body.blocks);
+        let row = DatalibNode::builder()
+            .node(&self.document.node.clone().under(at))
+            .is_document(true)
+            .item_count(Some(1))
+            .created_at(of("createdTime").map(String::from))
+            .modified_at(of("modifiedTime").map(String::from))
+            .author(author.map(String::from))
+            .author_handle(address.map(|h| h.as_str().to_string()))
+            .words(format!("{}\n{text}", self.title))
+            .source_url(self.url.clone());
+        let head = Title {
+            text: &self.title,
+            suffix: None,
+            document_uuid: Some(self.uuid()),
+            source_url: self.url.as_deref(),
+        };
+        let mut on_page = vec![head.block()];
+        on_page.extend(drawn(&self.body.blocks[says]));
+        let section = Section::says(Some(self.uuid()), on_page);
+        let front = Front::new()
             .name("name", &self.title)
             .plain("provider", Provider::GoogleDrive)
             .text("source_label", SOURCE_LABEL)
-            .plain("document_uuid", &self.id.uuid)
+            .plain("document_uuid", self.uuid())
             .text("file_id", &self.file_id)
-            .text_if("created_at", self.created.as_deref())
-            .text_if("modified_at", self.modified.as_deref())
-            .text_if("source_url", self.url.as_deref())
+            .text_if("created_at", of("createdTime"))
+            .text_if("modified_at", of("modifiedTime"))
+            .text_if("source_url", self.url.as_deref());
+        let mut node = self.part(row, section.at(OrderKey::default().number(0)))?;
+        node.filings = filings;
+        node.problems.extend(self.problems());
+        node.document = Some(DocumentFacts {
+            front,
+            ..DocumentFacts::default()
+        });
+        Ok(node)
     }
 
-    fn head(&self, front: &Front) -> String {
-        let mut s = front.draw();
-        s.push_str(
-            &Title {
-                text: &self.title,
-                suffix: None,
-                document_uuid: Some(&self.id.uuid),
-                source_url: self.url.as_deref(),
-            }
-            .render(),
+    /// What of the file could not be shown.
+    fn problems(&self) -> Vec<ProblemRow> {
+        let body = &self.body;
+        let mut found: Vec<(String, Problem)> = Vec::new();
+        let on_file = |p: Problem| (self.uuid().to_string(), p);
+        found.extend(
+            unsupported::problems(&body.unsupported)
+                .into_iter()
+                .map(on_file),
         );
-        s
-    }
-
-    fn row(
-        &self,
-        text: &str,
-        node: &DataNodeRow,
-        problems: &mut Vec<ProblemRow>,
-    ) -> Option<DatalibNode> {
-        let (author, handle) = match &self.owner {
-            Some((name, handle)) => (
-                Some(name.clone()),
-                handle.as_ref().map(|h| h.as_str().to_string()),
-            ),
-            None => (None, None),
-        };
-        DatalibNode::builder()
-            .node(node)
-            .provider(Provider::GoogleDrive)
-            .source_label(SOURCE_LABEL)
-            .is_document(true)
-            .item_count(Some(1))
-            .created_at(self.created.clone())
-            .modified_at(self.modified.clone())
-            .author(author)
-            .author_handle(handle)
-            .body(format!("{}\n{text}", self.title))
-            .source_url(self.url.clone())
-            .document_uuid(Some(self.id.uuid.clone()))
-            .build_or_record(&self.source_id, &self.file_id, RENDER_VERSION, problems)
-    }
-}
-
-/// The rows of `t`'s comments: the first is the thread's node, the
-/// replies sit in it.
-fn comment_rows_of(
-    file: &FileFacts,
-    t: &Thread,
-    first: i64,
-    thread: &DataNodeRow,
-    in_thread: &Lineage,
-    problems: &mut Vec<ProblemRow>,
-) -> Vec<DatalibNode> {
-    let url = file.url.as_deref().map(|u| {
-        format!(
-            "{u}{}disco={}",
-            if u.contains('?') { "&" } else { "?" },
-            t.comment_id
-        )
-    });
-    t.messages
-        .iter()
-        .enumerate()
-        .filter_map(|(i, m)| {
-            let mut body = m.text.clone();
-            if let (0, Some(q)) = (i, &t.quote) {
-                body = format!("{q}\n{body}");
+        found.extend(self.lost.clone().map(on_file));
+        if let Some(first) = body.headings_unkeyed.first() {
+            let n = body.headings_unkeyed.len();
+            let (what, id) = match self.kind {
+                Rendered::Deck => ("slide", "objectId"),
+                Rendered::Doc | Rendered::Sheet => ("heading", "headingId"),
+            };
+            let why = format!("{n} {what}(s) have no {id}, so none of them is a row of its own");
+            let p = Problem::explained(Reason::NoIdentity, Some(id.to_string()), &why);
+            found.push(on_file(p.at(first.clone())));
+        }
+        for image in &body.images_missing {
+            let mut p = Problem::field("image", Reason::BlobMissing, &image.name);
+            p = p.at(image.pointer.clone());
+            if let Some(id) = &image.id {
+                p = p.about(id.clone());
             }
+            let slide = image.slide.as_deref();
+            let slide = slide.map(|s| ids::slide(&self.source_id, &self.file_id, s).uuid);
+            found.push((slide.unwrap_or_else(|| self.uuid().to_string()), p));
+        }
+        let row = |(on, what): (String, Problem)| {
+            let scope = Scope::Markdown(self.uuid());
+            let (stage, severity) = (Stage::Render, Severity::Warning);
+            ProblemRow::new(&self.source_id, stage, scope, Some(&on), severity, what)
+        };
+        found.into_iter().map(row).collect()
+    }
+
+    /// What the threads tied to no text are under.
+    fn unplaced(&self) -> DataNodeRow {
+        let id = ids::part(&self.source_id, &self.file_id, &["unplaced"]);
+        let within = &self.document.inside;
+        parts::named(id, &self.source_id, within, UNPLACED, "9 unplaced")
+    }
+
+    /// A thread's nodes, after the text it was made on: it is its first
+    /// comment, and its replies sit in it.
+    pub fn thread(&self, t: &Thread) -> anyhow::Result<Vec<NodeParts>> {
+        let block = self.holding(t.quote.as_deref());
+        let within = match block {
+            Some(block) => self.headings.holding(block, &self.document).clone(),
+            None => self.document.inside.below(&self.unplaced()),
+        };
+        let first = &t.messages[0];
+        let name = t.quote.as_deref().and_then(first_line_name);
+        let name = name.or_else(|| first_line_name(&first.text));
+        let name = name.unwrap_or_else(|| "(empty thread)".to_string());
+        let kind = self.kind.comment_kind();
+        let id = &first.id;
+        let node = DataNodeRow::new(&id.uuid, &self.source_id, kind)
+            .named(name)
+            .upstream(id.entity_kind, id.natural_key.clone(), None)
+            .under(&within);
+        let within = within.below(&node);
+        let url = self.url.as_deref().map(|url| {
+            let and = if url.contains('?') { "&" } else { "?" };
+            format!("{url}{and}disco={}", t.comment_id)
+        });
+        let created = first.created.as_deref().unwrap_or_default();
+        let at = threads_after(block).text(created).text(&t.comment_id);
+        let messages = t.messages.iter().zip(comments::sections(t)).enumerate();
+        let of_message = |(i, (m, section)): (usize, (&comments::Message, Section))| {
             let row = match i {
-                0 => DatalibNode::builder().node(thread),
+                0 => DatalibNode::builder().node(&node),
                 _ => DatalibNode::builder()
                     .uuid(m.id.uuid.clone())
-                    .kind(crate::kinds::GOOGLE_DOC_COMMENT)
+                    .kind(kind)
                     .upstream_id(Some(m.id.natural_key.clone()))
                     .upstream_entity_kind(Some(m.id.entity_kind.to_string()))
-                    .lineage(in_thread),
+                    .lineage(&within),
             };
-            row.provider(Provider::GoogleDrive)
-                .source_label(SOURCE_LABEL)
+            let quote = t.quote.as_ref().filter(|_| i == 0);
+            let words = quote.map_or_else(|| m.text.clone(), |q| format!("{q}\n{}", m.text));
+            let row = row
                 .item_count(Some(1))
                 .created_at(m.created.clone())
                 .modified_at(m.modified.clone())
                 .author(Some(m.author.clone()))
                 .author_handle(m.handle.as_ref().map(|h| h.as_str().to_string()))
-                .message_index(Some(first + i as i64))
-                .body(body)
-                .source_url(url.clone())
-                .document_uuid(Some(file.id.uuid.clone()))
-                .build_or_record(&file.source_id, &t.key, RENDER_VERSION, problems)
-        })
-        .collect()
+                .words(words)
+                .source_url(url.clone());
+            self.part(row, section.at(at.clone().number(i as i64)))
+        };
+        messages.map(of_message).collect()
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use datalib_etl_render::section::join;
-    use serde_json::json;
-
-    fn blocks(spec: &[(&str, BlockKind)]) -> Vec<Block> {
-        spec.iter()
-            .map(|(t, kind)| Block {
-                md: t.to_string(),
-                text: t.to_string(),
-                kind: *kind,
+/// A Doc's headings and a deck's slides, each keyed by the id Google keeps
+/// through edits. One with no id is no node: its text is the part above's.
+/// A Sheet's tabs are none.
+fn headings(
+    source_id: &str,
+    file_id: &str,
+    kind: Rendered,
+    blocks: &[Block],
+    file: &Document,
+) -> HeadingNodes {
+    let keyed = blocks.iter().enumerate().filter_map(|(at, b)| match b {
+        Block::Heading {
+            level,
+            id: Some(id),
+            ..
+        } => Some((at, *level, b.text(), id)),
+        _ => None,
+    });
+    match kind {
+        Rendered::Sheet => HeadingNodes::new(HEADING, Vec::new(), source_id, file, |h| {
+            unreachable!("a Sheet has no heading {h:?}")
+        }),
+        Rendered::Doc => {
+            let outline = outline_of(keyed.map(|(at, level, text, _)| (at, level, text)));
+            HeadingNodes::new(HEADING, outline, source_id, file, |h| {
+                let Block::Heading { id: Some(id), .. } = &blocks[h.at] else {
+                    unreachable!("the outline holds only headings with an id")
+                };
+                ids::heading(source_id, file_id, id)
             })
-            .collect()
+        }
+        // Each directly in the deck, whatever it is called: `outline_of`
+        // would leave out one titled "?".
+        Rendered::Deck => {
+            let slide = |(at, level, name, id): (usize, u8, String, &String)| Heading {
+                at,
+                level,
+                name,
+                key: id.clone(),
+                nth: 1,
+                parent: None,
+            };
+            let outline = keyed.map(slide).collect();
+            HeadingNodes::new(kinds::SLIDE, outline, source_id, file, |h| {
+                ids::slide(source_id, file_id, &h.key)
+            })
+        }
     }
+}
 
-    fn thread(source: &str, key: &str, quote: &str) -> Thread {
-        comments::threads(
-            source,
-            &[(
-                key.to_string(),
-                json!({"author": {"displayName": "Data"}, "content": "Noted.",
-                       "quotedFileContent": {"value": quote}}),
-            )],
-            None,
-        )
-        .remove(0)
-    }
-
-    /// A thread on a list item waits for the list to end, so the list is
-    /// not cut in two.
-    #[test]
-    fn a_thread_on_a_list_item_follows_the_whole_list() {
-        let b = blocks(&[
-            ("Away team:", BlockKind::Plain),
-            ("- Riker", BlockKind::ListItem),
-            ("- Worf", BlockKind::ListItem),
-            ("Energize.", BlockKind::Plain),
-        ]);
-        let t = vec![thread("src", "f#1", "Riker")];
-        let placed = comments::place(&t, &b);
-        let md = join(&interleave(&b, &t, &placed));
-        let list = md.find("- Riker\n- Worf\n\n<details").expect(&md);
-        assert!(md[list..].contains("</details>\n\nEnergize.\n"), "{md}");
-    }
-
-    /// The TNG Doc's three threads each numbered their first comment 0.
-    #[test]
-    fn comments_are_numbered_in_the_order_the_page_shows_them() {
-        let b = blocks(&[
-            ("Captain's log.", BlockKind::Plain),
-            ("Engage.", BlockKind::Plain),
-        ]);
-        let t = vec![
-            thread("src", "f#1", "not in the text"),
-            thread("src", "f#2", "Engage."),
-            thread("src", "f#3", "Captain's log."),
-        ];
-        let placed = comments::place(&t, &b);
-        assert_eq!(first_comment_indexes(&t, &placed), [2, 1, 0]);
-        let md = join(&interleave(&b, &t, &placed));
-        let at = |k: usize| md.find(&t[k].messages[0].id.uuid).expect(&md);
-        assert!(at(2) < at(1) && at(1) < at(0), "{md}");
-    }
-
-    #[test]
-    fn a_thread_placed_nowhere_goes_at_the_end() {
-        let b = blocks(&[("Captain's log.", BlockKind::Plain)]);
-        let t = vec![thread("src", "f#1", "not in the text")];
-        let placed = comments::place(&t, &b);
-        let md = join(&interleave(&b, &t, &placed));
-        assert!(
-            md.starts_with("Captain's log.\n\n## Comments not tied to the text\n\n<details"),
-            "{md}"
-        );
-    }
+/// What search reads of `blocks`, a line each.
+fn text_of(blocks: &[Block]) -> String {
+    let texts = blocks.iter().map(Block::text).filter(|t| !t.is_empty());
+    texts.collect::<Vec<_>>().join("\n")
 }

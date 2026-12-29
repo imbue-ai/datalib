@@ -388,7 +388,8 @@ async fn an_internal_server_error_that_persists_is_given_up_after_three_sends() 
             "listing:attachments".to_string(),
             "fetch_failed".to_string(),
             "the walk of attachments stopped part-way, so older changes were not looked at; \
-             the next run carries on from there: Internal server error [INTERNAL_SERVER_ERROR]"
+             the next run carries on from there: Something went wrong. Please try again. \
+             [INTERNAL_SERVER_ERROR]"
                 .to_string()
         )]
     );

@@ -22,10 +22,10 @@ mod time_series;
 // The modules that name no provider, in their own crate so a provider
 // change recompiles only the modules above (`lib/src/lib.rs`).
 use datalib_step_lib::{
-    compact, config_backup, embed_prompts, embedding_map, events, exit_watchdog, function, hints,
-    index_steps, index_text, ingest, markdown, modal, planned_source, published, render,
-    render_diff, search_index, source, source_type, step_entry, topo_sort_config,
-    unified_grid_and_search_index,
+    compact, config_backup, embed_images, embed_pictures, embed_prompts, embedding_map, events,
+    exit_watchdog, function, hints, index_steps, index_text, ingest, markdown, modal, organize,
+    planned_source, published, render, render_diff, source, source_type, step_entry,
+    topo_sort_config, unified_grid_and_search_index,
 };
 
 #[cfg(test)]
@@ -125,6 +125,10 @@ const EXAMPLES: &[Example] = &[
         command: "datalib-step embed-prompts",
     },
     Example {
+        what: "embed the pictures piped to stdin, one {\"hash\", \"orientation\", \"picture\"} object a line, the picture in base64, as the embed_images step would",
+        command: "datalib-step embed-pictures",
+    },
+    Example {
         what: "say whether a config lists each step below the steps it reads",
         command: "datalib-step topo-sort-config ~/datalib/config.toml --check",
     },
@@ -163,10 +167,6 @@ struct Run {
     /// `DATALIB_HTTP_PLAYBACK` for every provider transport.
     #[arg(long)]
     playback_root: Option<PathBuf>,
-    /// `unified_grid_and_search_index` and `embed`: the directory holding the embedding
-    /// model, whose tokenizer cuts the chunks and whose weights embed them.
-    #[arg(long)]
-    models_dir: Option<PathBuf>,
     /// Appended by `datalib-pipeline reset`: empty what the step wrote and do
     /// nothing else (`step_protocol.md` § Verbs).
     #[arg(long, conflicts_with_all = ["prepare", "compact", "collect", "check"])]
@@ -266,22 +266,13 @@ enum Cmd {
     /// image projector in place, sha256-verified — what an `embed` or
     /// `embed_images` step does before it embeds, runnable ahead of time
     /// (an image build, a first-run warmup). Needs no data root.
-    PullModels {
-        /// Where the models go; default is the shared cache qmd used,
-        /// `$XDG_CACHE_HOME/qmd/models` or `~/.cache/qmd/models`.
-        #[arg(long)]
-        models_dir: Option<PathBuf>,
-    },
+    PullModels,
     /// Utility (not a pipeline step): embed prompts read from stdin, one
     /// `{"hash", "prompt"}` JSON object a line, and write one
     /// `{"hash", "vector", "cut", "model"}` object a line to stdout, in
     /// order, through the embedder the `embed` step uses; `model` is the
     /// key the inference cache files the vector under. Needs no data root.
     EmbedPrompts {
-        /// The model's directory, put in place as `pull-models` does;
-        /// default is the same shared cache.
-        #[arg(long, conflicts_with = "model")]
-        models_dir: Option<PathBuf>,
         /// A model file to load as it is, with no check that it is the
         /// pinned one.
         #[arg(long)]
@@ -293,6 +284,17 @@ enum Cmd {
         /// is the device's own.
         #[arg(long, value_parser = parse_batching)]
         batching: Option<datalib_embedder::Batching>,
+    },
+    /// Utility (not a pipeline step): embed pictures read from stdin, one
+    /// `{"hash", "webp"}` JSON object a line, with the pixels the model
+    /// reads as a lossless WebP in base64 and their BLAKE3, and write one
+    /// `{"hash", "vector", "model"}` object a line to stdout, in order,
+    /// through the embedder the `embed_images` step uses. Needs no data
+    /// root.
+    EmbedPictures {
+        /// Run on the CPU even where there is a GPU.
+        #[arg(long)]
+        cpu: bool,
     },
     /// Utility (not a pipeline step): put the Node runtime for latchkey in
     /// place — the tree beside the binaries when one is shipped, else the
@@ -378,6 +380,11 @@ enum Cmd {
         /// <hash>` and its prompt, instead of the pieces.
         #[arg(long)]
         chunks: bool,
+        /// Print each document as one line of JSON (`source_id`,
+        /// `document_uuid`, `title`, `context`, `sections`), for a program:
+        /// a document may hold lines that read like the headers above.
+        #[arg(long, conflicts_with = "chunks")]
+        json: bool,
     },
     /// Dev utility (not a pipeline step): build HTTP playback fixtures
     /// for one source from a raw fixture tree (`--params-file` naming a
@@ -471,6 +478,7 @@ async fn main() {
             document,
             at,
             chunks,
+            json,
         } => std::process::exit(index_text::run_cli(
             data_root,
             &index_text::Ask {
@@ -478,6 +486,7 @@ async fn main() {
                 document: document.as_deref(),
                 at: at.as_deref(),
                 chunks: *chunks,
+                json: *json,
             },
         )),
         Cmd::Examples {
@@ -534,18 +543,23 @@ async fn main() {
         probe::run_cli(source_type, method.as_deref(), list.as_deref()).await;
     }
     // `pull-models` likewise: nothing here is a step.
-    if let Cmd::PullModels { models_dir } = &cli.cmd {
-        let dir = models_dir
-            .clone()
-            .unwrap_or_else(datalib_embedding_models::shared_models_dir);
+    if let Cmd::PullModels = &cli.cmd {
+        let dir = match datalib_embedding_models::models_dir() {
+            Ok(dir) => dir,
+            Err(e) => {
+                datalib_obs::status_line!("error: {e:#}");
+                std::process::exit(1);
+            }
+        };
         // Off the async runtime: the fetch is blocking I/O, and reqwest's
         // blocking client refuses to be dropped on a runtime thread.
         let ensure = {
             let dir = dir.clone();
             tokio::task::spawn_blocking(move || {
                 datalib_embedding_models::ensure_models(
+                    datalib_embedding_models::HUGGINGFACE,
                     &dir,
-                    datalib_runtime::models::SHIPPED_MODELS,
+                    datalib_runtime::models::PINNED_MODELS,
                     datalib_embedding_models::Fetch::from_env(),
                 )
             })
@@ -554,14 +568,12 @@ async fn main() {
         };
         match ensure {
             Ok(outcomes) => {
-                for (model, outcome) in datalib_runtime::models::SHIPPED_MODELS
-                    .iter()
-                    .zip(&outcomes)
+                for (model, outcome) in datalib_runtime::models::PINNED_MODELS.iter().zip(&outcomes)
                 {
                     datalib_obs::status_line!(
                         "{:?}: {}",
                         outcome,
-                        dir.join(model.cache_name()).display()
+                        dir.join(model.relative_path()).display()
                     );
                 }
                 let all_present = outcomes
@@ -577,22 +589,33 @@ async fn main() {
     }
     // `embed-prompts` likewise; its stdout holds only vectors.
     if let Cmd::EmbedPrompts {
-        models_dir,
         model,
         cpu,
         batching,
     } = &cli.cmd
     {
-        let (models_dir, model, cpu, batching) =
-            (models_dir.clone(), model.clone(), *cpu, *batching);
-        let embedded = tokio::task::spawn_blocking(move || {
-            embed_prompts_cli(models_dir, model, cpu, batching)
-        })
-        .await
-        .expect("embed-prompts task panicked");
+        let (model, cpu, batching) = (model.clone(), *cpu, *batching);
+        let embedded = tokio::task::spawn_blocking(move || embed_prompts_cli(model, cpu, batching))
+            .await
+            .expect("embed-prompts task panicked");
         match embedded {
             Ok(n) => {
                 datalib_obs::status_line!("embedded {n} prompts");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                datalib_obs::status_line!("error: {e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if let Cmd::EmbedPictures { cpu } = cli.cmd {
+        let embedded = tokio::task::spawn_blocking(move || embed_pictures_cli(cpu))
+            .await
+            .expect("embed-pictures task panicked");
+        match embedded {
+            Ok(n) => {
+                datalib_obs::status_line!("embedded {n} pictures");
                 std::process::exit(0);
             }
             Err(e) => {
@@ -782,6 +805,19 @@ async fn main() {
     }
 }
 
+/// The fix-it hint for a failed step, with the source's page's sign-in
+/// commands, which only this crate can read.
+fn emit_hint_on_failure(
+    emitter: &Emitter,
+    source_type: source_type::SourceType,
+    res: &Result<Vec<events::OutputClaim>>,
+) {
+    if res.is_err() {
+        let sign_in = datalib_agent_docs::sources::sign_in(source_type.as_str());
+        hints::emit_hint_on_failure(emitter, source_type, &sign_in, res);
+    }
+}
+
 /// What every SQL statement this step ran did, by the name it carries, as
 /// the step's metrics (`datalib_metrics::SQL_RUNS` and its kin).
 fn report_statements(emitter: &Emitter) {
@@ -828,8 +864,9 @@ async fn run(
         Cmd::IndexText { .. } => unreachable!("index-text is answered in main"),
         Cmd::Markdown { .. } => unreachable!("markdown is answered in main"),
         Cmd::Examples { .. } => unreachable!("examples is answered in main"),
-        Cmd::PullModels { .. } => unreachable!("pull-models is answered in main"),
+        Cmd::PullModels => unreachable!("pull-models is answered in main"),
         Cmd::EmbedPrompts { .. } => unreachable!("embed-prompts is answered in main"),
+        Cmd::EmbedPictures { .. } => unreachable!("embed-pictures is answered in main"),
         Cmd::PullRuntime { .. } => unreachable!("pull-runtime is answered in main"),
         Cmd::PullCuda => unreachable!("pull-cuda is answered in main"),
         Cmd::TopoSortConfig { .. } => {
@@ -860,7 +897,6 @@ async fn run(
             run_function(
                 env,
                 run.playback_root,
-                run.models_dir,
                 params,
                 data_root,
                 now,
@@ -876,7 +912,6 @@ async fn run(
 async fn run_function(
     env: StepEnv,
     playback_root: Option<PathBuf>,
-    models_dir: Option<PathBuf>,
     params: serde_json::Value,
     data_root: &Path,
     now: &str,
@@ -897,20 +932,33 @@ async fn run_function(
                 params,
             )?;
             let res = ingest::run(&planned, data_root, &env.step, now, control, emitter).await;
-            hints::emit_hint_on_failure(emitter, planned.source_type, &res);
+            emit_hint_on_failure(emitter, planned.source_type, &res);
             res
         }
         Function::RenderMarkdown if env.is_diff_group() => {
             let raw_rel = env.raw_store_rel()?;
             let (pair, params) = render_diff::split_params(params)?;
+            let source_type = env.diff_source_type()?;
+            let pinned = prepare::pinned_raw(
+                &data_root.join(&raw_rel),
+                source_type,
+                &pair.from,
+                &pair.to,
+                &data_root.join(&env.step),
+            )
+            .await?;
+            let pair = pair.reading_at(pinned.from.clone(), pinned.to.clone());
             let planned = dispatch::plan(
-                env.diff_source_type()?,
+                source_type,
                 planned_source::Phase::Render,
                 &env.group,
-                data_root.join(&raw_rel),
+                pinned.tree.clone(),
                 params,
             )?;
-            render_diff::run(planned, &env, data_root, now, emitter, control, &pair).await
+            let res =
+                render_diff::run(planned, &env, data_root, now, emitter, control, &pair).await;
+            drop(pinned);
+            res
         }
         Function::RenderMarkdown => {
             let raw_rel = env.raw_store_rel()?;
@@ -928,7 +976,7 @@ async fn run_function(
                 render::run(planned, &env, &raw_rel, data_root, now, emitter, control).await
             }
             .await;
-            hints::emit_hint_on_failure(emitter, source_type, &res);
+            emit_hint_on_failure(emitter, source_type, &res);
             res
         }
         Function::UnifiedGridAndSearchIndex => {
@@ -945,11 +993,10 @@ async fn run_function(
             .await
         }
         Function::Embed => {
-            index_steps::run_embed(data_root, &env, params, models_dir, emitter, &control.stop)
-                .await
+            index_steps::run_embed(data_root, &env, params, emitter, &control.stop).await
         }
         Function::EmbedImages => {
-            datalib_step_lib::embed_images::run(data_root, &env, models_dir, emitter, &control.stop)
+            datalib_step_lib::embed_images::run(data_root, &env, params, emitter, &control.stop)
                 .await
         }
         Function::EmbeddingMap => {
@@ -1179,14 +1226,21 @@ fn parse_batching(s: &str) -> Result<datalib_embedder::Batching, String> {
     })
 }
 
+fn device(cpu: bool) -> datalib_embedder::Device {
+    if cpu {
+        datalib_embedder::Device::Cpu
+    } else {
+        datalib_embedder::Device::Best
+    }
+}
+
 fn embed_prompts_cli(
-    models_dir: Option<PathBuf>,
     model: Option<PathBuf>,
     cpu: bool,
     batching: Option<datalib_embedder::Batching>,
 ) -> anyhow::Result<usize> {
     let open = move || {
-        // The pinned model is sha256-verified as it is put in place; a file
+        // The pinned model is sha256-verified where it is found; a file
         // named by path is hashed here, so its key says what it is.
         let (model, key) = match model {
             Some(file) => {
@@ -1194,19 +1248,14 @@ fn embed_prompts_cli(
                 (file, key)
             }
             None => {
-                let dir = models_dir.unwrap_or_else(datalib_embedding_models::shared_models_dir);
-                index_steps::ensure_embed_model(&dir, datalib_embedding_models::Fetch::from_env())?;
+                let dir = datalib_embedding_models::models_dir()?;
                 (
-                    search_index::model_file(&dir),
+                    index_steps::embed_model(&dir)?,
                     datalib_search_index::model_key(),
                 )
             }
         };
-        let device = if cpu {
-            datalib_embedder::Device::Cpu
-        } else {
-            datalib_embedder::Device::Best
-        };
+        let device = device(cpu);
         let batching = batching.unwrap_or_else(|| {
             datalib_embedder::Batching::for_device(&datalib_embedder::device_for(device))
         });
@@ -1227,6 +1276,26 @@ fn embed_prompts_cli(
     let stdin = std::io::stdin().lock();
     let stdout = std::io::stdout().lock();
     embed_prompts::run(stdin, stdout, open)
+}
+
+fn embed_pictures_cli(cpu: bool) -> anyhow::Result<usize> {
+    let open = || {
+        let dir = datalib_embedding_models::models_dir()?;
+        let paths = datalib_embedding_models::find(&dir, &embed_images::IMAGE_MODELS)?;
+        let embedder = embed_images::open_embedder(&paths[0], &paths[1], device(cpu))?;
+        datalib_obs::status_line!(
+            "embedding on {} ({})",
+            embedder.device(),
+            datalib_embedder::cuda_module_report().unwrap_or("no CUDA module looked for"),
+        );
+        Ok(embed_prompts::Loaded {
+            embedder,
+            model: datalib_search_index::image_key(),
+        })
+    };
+    let stdin = std::io::stdin().lock();
+    let stdout = std::io::stdout().lock();
+    embed_pictures::run(stdin, stdout, open)
 }
 
 #[cfg(test)]

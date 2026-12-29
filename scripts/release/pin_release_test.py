@@ -19,6 +19,7 @@ from pin_release import (
     built_by_release_workflow,
     checked_image_digest,
     devcontainer_digest,
+    devcontainer_tag,
     pin_devcontainer,
     pin_docker_doc,
     pin_install,
@@ -156,22 +157,32 @@ class WhichReleasesTest(unittest.TestCase):
                 self.assertFalse(built_by_release_workflow([run], tag, commit))
                 self.assertTrue(built_by_release_workflow([run, good], tag, commit))
 
-    def test_ci_moves_only_to_the_image_tagged_for_this_release(self) -> None:
+    def test_ci_moves_only_to_the_one_image_with_the_tag(self) -> None:
         other = "sha256:" + "d" * 64
         versions = [
             {"name": other, "metadata": {"container": {"tags": ["9.9.8"]}}},
             {"name": IMAGE, "metadata": {"container": {"tags": ["9.9.9", "latest"]}}},
             {"name": "sha256:" + "e" * 64},
         ]
-        self.assertEqual(devcontainer_digest(versions, "v9.9.9"), IMAGE)
+        self.assertEqual(devcontainer_digest(versions, "9.9.9"), IMAGE)
         with self.assertRaises(ValueError):
-            devcontainer_digest(versions, "v9.9.7")
+            devcontainer_digest(versions, "9.9.7")
         with self.assertRaises(ValueError):
             devcontainer_digest(
                 versions
                 + [{"name": other, "metadata": {"container": {"tags": ["9.9.9"]}}}],
-                "v9.9.9",
+                "9.9.9",
             )
+
+    def test_ci_takes_the_releases_image_unless_a_commits_is_named(self) -> None:
+        """v0.63.0's own image failed its smoke test and was never pushed."""
+        self.assertEqual(devcontainer_tag("v9.9.9", None), "9.9.9")
+        self.assertEqual(
+            devcontainer_tag("v9.9.9", "sha-0123456789ab"), "sha-0123456789ab"
+        )
+        for moving in ["latest", "9.9.8", "sha-0123", "", "sha-0123456789ab\n"]:
+            with self.subTest(moving), self.assertRaises(ValueError):
+                devcontainer_tag("v9.9.9", moving)
 
     def test_a_tarball_without_a_digest_is_refused(self) -> None:
         assets = [

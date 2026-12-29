@@ -6,16 +6,22 @@
 
 use futures::future::BoxFuture;
 use std::path::Path;
+use std::time::Instant;
 
 use anyhow::{Context, Result};
+use datalib_contacts::read::ContactsReader;
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
-use datalib_etl_render::grid_index::{build_grid_index_for, open_index, IndexProgress};
-use datalib_schema::problems::{metric_label, Severity, METRIC};
+use datalib_etl_render::grid_index::{
+    build_grid_index_for, config_nodes, open_index, IndexProgress,
+};
+use datalib_search_index::Names;
+use datalib_step_protocol::ConfigEntries;
 use serde::Deserialize;
 
 use crate::events::{Emitter, OutputClaim};
 use crate::function::Function;
+use crate::search_index::Naming;
 use crate::source::StepEnv;
 
 /// The one tree this step writes, `unified_grid_and_search_index/unified_grid_and_search_index`, as the
@@ -28,6 +34,10 @@ pub fn out_rel() -> String {
     )
 }
 
+/// The step's status during each pass after the sources' keywords.
+const REMOVING: &str = "search index: removing sources no longer searched";
+const SWEEPING: &str = "search index: deleting vectors no longer used";
+
 /// What a config may say to `unified_grid_and_search_index`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +47,24 @@ pub struct Params {
     /// searched.
     #[serde(default)]
     pub not_searched: Vec<String>,
+    #[serde(default)]
+    pub resolve_names: ResolveNames,
+}
+
+/// The name a message is indexed and embedded under where its record names
+/// someone by handle alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolveNames {
+    /// None: words find what was said, `from:` finds who said it, and a
+    /// name that changes moves nothing here.
+    #[default]
+    Off,
+    /// The one on their card in that source. Words find them too, and a
+    /// name that changes files its source's documents again.
+    Source,
+    /// The one of the contact a person linked them to, else as `Source`.
+    ContactOrSource,
 }
 
 impl Params {
@@ -45,6 +73,22 @@ impl Params {
             return Ok(Params::default());
         }
         serde_json::from_value(params).context("read unified_grid_and_search_index's params")
+    }
+
+    async fn naming(&self, data_root: &Path) -> Result<Naming> {
+        Ok(match self.resolve_names {
+            ResolveNames::Off => Naming::Nobody,
+            ResolveNames::Source => Naming::BySource,
+            ResolveNames::ContactOrSource => {
+                let mut names = Names::default();
+                if let Some(contacts) = ContactsReader::open(data_root).await? {
+                    let named = contacts.names().await;
+                    contacts.close().await;
+                    names = named?.into_iter().collect();
+                }
+                Naming::ByContact(names)
+            }
+        })
     }
 
     /// `sources` less the ones kept out of search.
@@ -90,11 +134,11 @@ impl IndexProgress for Loading<'_> {
         self.progress.set_message(msg);
     }
 
-    fn loaded(&self, source: &str, documents: usize) {
+    fn loaded(&self, source: &str, nodes: usize) {
         let from = format!("{source}/{}", datalib_etl::layout::RENDER_MARKDOWN_DIR);
         if self.inputs.contains(&from) {
             self.progress
-                .metric(datalib_metrics::READ, &[("from", &from)], documents as i64);
+                .metric(datalib_metrics::READ, &[("from", &from)], nodes as i64);
         }
     }
 
@@ -127,13 +171,20 @@ pub fn run<'a>(
     emitter: &'a Emitter,
     stop: &'a StopFlag,
 ) -> BoxFuture<'a, Result<Vec<OutputClaim>>> {
-    Box::pin(run_unboxed(data_root, env, params, now, emitter, stop))
+    Box::pin(async move {
+        let entries = ConfigEntries::from_env().map_err(anyhow::Error::msg)?;
+        run_with_config(data_root, env, params, entries.as_ref(), now, emitter, stop).await
+    })
 }
 
-async fn run_unboxed(
+/// The step over the config `entries` names. Handed none (an entry without
+/// `config_entries = true`, or a run by hand), it leaves the config's rows
+/// as they are.
+pub(crate) async fn run_with_config(
     data_root: &Path,
     env: &StepEnv,
     params: &Params,
+    entries: Option<&ConfigEntries>,
     now: Option<&str>,
     emitter: &Emitter,
     stop: &StopFlag,
@@ -151,25 +202,24 @@ async fn run_unboxed(
     let sources = crate::index_steps::groups_from_inputs(&render_inputs);
     tracing::debug!(sources = %sources.join(", "), "the render stores the graph names");
     let progress = emitter.progress();
-    let summary = build_grid_index_for(
-        &pool,
-        data_root,
-        &sources,
-        Loading {
-            progress: &progress,
-            inputs: &render_inputs,
-        },
-        now,
-        stop,
-    )
-    .await
-    .context("stack the per-source render stores")?;
+    let loading = || Loading {
+        progress: &progress,
+        inputs: &render_inputs,
+    };
+    let mut config_rows = 0;
+    if let Some(entries) = entries {
+        config_rows += config_nodes::write(&pool, entries, &loading())
+            .await
+            .context("write the config's groups and steps as rows")?;
+    }
+    let summary = build_grid_index_for(&pool, data_root, &sources, loading(), now, stop)
+        .await
+        .context("stack the per-source render stores")?;
     tracing::info!(
         // `read` is the one that says whether the cursors are working:
         // it is how many documents were pulled out of the per-source
         // stores at all, and on a steady-state run it should be 0.
         read = summary.documents_read,
-        loaded = summary.documents_loaded,
         removed = summary.documents_removed,
         rows = summary.rows_inserted,
         problem_groups_read = summary.problems.groups_read,
@@ -182,7 +232,6 @@ async fn run_unboxed(
     // its own, so each is a gauge, and its name says which pass.
     for (name, n) in [
         ("last_pass_documents_read", summary.documents_read),
-        ("last_pass_documents_loaded", summary.documents_loaded),
         ("last_pass_documents_removed", summary.documents_removed),
         ("last_pass_rows_inserted", summary.rows_inserted),
         ("last_pass_search_terms_written", summary.terms_written),
@@ -193,67 +242,91 @@ async fn run_unboxed(
     ] {
         progress.metric(name, &[], n as i64);
     }
-    // The problems the index recorded itself, the way every step reports
-    // what it found: what the Manage row for the index shows.
-    let counts = datalib_etl_render::grid_index::own_problem_counts(&pool).await?;
-    for severity in [Severity::Error, Severity::Warning] {
-        progress.metric(
-            METRIC,
-            &[metric_label(severity)],
-            counts.get(&severity).copied().unwrap_or(0),
+    if let Some(entries) = entries {
+        config_rows += config_nodes::drop_gone(&pool, entries)
+            .await
+            .context("delete the rows of groups and steps the config no longer has")?;
+        progress.metric("last_pass_config_rows_changed", &[], config_rows as i64);
+    }
+    // After the config's rows, which a problem about a run is under.
+    if !stop.requested() {
+        let started = Instant::now();
+        let own = datalib_etl_render::grid_index::unread_stores(&summary);
+        let filed = datalib_etl_render::grid_index::problem_filing::file(&pool, entries, own, now)
+            .await
+            .context("file the steps' problems under what they are about")?;
+        tracing::info!(
+            written = filed.written,
+            removed = filed.removed,
+            took_ms = started.elapsed().as_millis() as u64,
+            "filed the problems no render files"
         );
     }
 
     datalib_etl_render::grid_index::close_index(pool).await?;
 
     let searched = params.searched(&sources);
+    if params.resolve_names == ResolveNames::ContactOrSource {
+        let contacts = datalib_contacts::store_path(Path::new(""));
+        emitter
+            .will_read_file(data_root, &contacts)
+            .context("hash the contacts store")?;
+    }
+    let naming = params
+        .naming(data_root)
+        .await
+        .context("read the contacts' names, for `params.resolve_names`")?;
+    if !stop.requested() && crate::search_index::empty_if_all_owed(data_root, &searched).await? {
+        tracing::info!("another version drew every document; emptied the keyword index");
+    }
     for source in &searched {
         if stop.requested() {
             break;
         }
-        let done = crate::search_index::update_keywords(data_root, source, &progress, stop)
-            .await
-            .with_context(|| format!("keyword-index {source}"))?;
-        progress.metric(
-            "search_index_unsettled",
-            &[("source", source.as_str())],
-            done.left_for_next_pass as i64,
-        );
+        // Its rows stay as they were, and so do its words; the step fails
+        // for it once the other sources are done.
+        if summary
+            .sources_failed
+            .iter()
+            .any(|(failed, _)| failed == source)
+        {
+            continue;
+        }
+        let done =
+            crate::search_index::update_keywords(data_root, source, &naming, &progress, stop)
+                .await
+                .with_context(|| format!("keyword-index {source}"))?;
         if done != crate::search_index::Done::default() {
             tracing::info!(
                 source = %source,
                 put = done.put,
                 removed = done.removed,
-                unsettled = done.left_for_next_pass,
                 "the source's keywords are done"
             );
         }
     }
     if !stop.requested() {
+        let started = Instant::now();
+        progress.set_message(REMOVING);
         let dropped = crate::search_index::keep_searched(data_root, &searched).await?;
-        if dropped > 0 {
-            tracing::info!(
-                dropped,
-                "documents of sources no longer searched left the search index"
-            );
-        }
+        tracing::info!(
+            dropped,
+            took_ms = started.elapsed().as_millis() as u64,
+            "documents of sources no longer searched left the search index"
+        );
         // No embed runs beside this step: each reads it, off disk, so the
         // runner keeps this step waiting while one does.
+        let started = Instant::now();
+        progress.set_message(SWEEPING);
         let swept = crate::search_index::sweep(data_root, &searched).await?;
-        if swept > 0 {
-            tracing::info!(swept, "vectors no chunk names left the inference cache");
-        }
-        let held = datalib_search_index::holdings(data_root, &searched).await?;
-        for h in &held {
-            let labels = [("source", h.source.as_str())];
-            progress.metric("search_documents", &labels, h.documents as i64);
-            progress.metric(
-                "search_documents_not_embedded",
-                &labels,
-                h.not_embedded as i64,
-            );
-        }
-        progress.set_message(&holdings_summary(&held));
+        tracing::info!(
+            swept,
+            took_ms = started.elapsed().as_millis() as u64,
+            "vectors no chunk names left the inference cache"
+        );
+        let documents = crate::search_index::documents(data_root).await?;
+        progress.metric("search_documents", &[], documents as i64);
+        progress.set_message(&summary_line(documents, searched.len()));
     }
 
     // The version, whether or not this pass changed anything: a pass that
@@ -287,13 +360,9 @@ async fn run_unboxed(
 }
 
 /// The step's one-line account of what search holds.
-fn holdings_summary(held: &[datalib_search_index::Holding]) -> String {
-    let documents: usize = held.iter().map(|h| h.documents).sum();
-    let left: usize = held.iter().map(|h| h.not_embedded).sum();
-    format!(
-        "{documents} documents in {} searched sources; {left} not embedded",
-        held.len()
-    )
+/// How many are embedded is each `embed`'s to say: they run after this.
+fn summary_line(documents: usize, sources: usize) -> String {
+    format!("{documents} documents in {sources} searched sources")
 }
 
 /// What the step has published: the grid's generation, which the builder
@@ -305,7 +374,7 @@ pub async fn version(data_root: &Path) -> Result<Option<String>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(&path).await?;
+    let pool = datalib_pin::open_reader_on_main(&path).await?;
     let grid = datalib_pin::generation(&pool).await;
     pool.close().await;
     let Some(grid) = grid? else {
@@ -333,18 +402,139 @@ pub async fn version(data_root: &Path) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
 
-    /// What the step's Manage row says about the whole search index.
-    #[test]
-    fn the_summary_adds_up_every_source() {
-        let h = |source: &str, documents, not_embedded| datalib_search_index::Holding {
-            source: source.to_string(),
-            documents,
-            not_embedded,
+    #[derive(Clone, Default)]
+    struct Printed(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Printed {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The setting as a config spells it, and the names each spelling asks
+    /// for: a contact's by any handle it holds.
+    #[tokio::test]
+    async fn the_config_says_whose_names_the_index_holds() {
+        let td = tempfile::tempdir().unwrap();
+        let said = |spelled: serde_json::Value| async {
+            let params: Params = serde_json::from_value(spelled)?;
+            params.naming(td.path()).await
         };
+        assert!(matches!(said(json!({})).await, Ok(Naming::Nobody)));
+        let by = |spelled: &str| said(json!({ "resolve_names": spelled }));
+        assert!(matches!(by("off").await, Ok(Naming::Nobody)));
+        assert!(matches!(by("source").await, Ok(Naming::BySource)));
+        let refused = by("contacts").await.unwrap_err().to_string();
+        assert!(refused.contains("`contact_or_source`"), "{refused}");
+        // No contact was ever made: nobody is linked to one.
+        let Naming::ByContact(names) = by("contact_or_source").await.unwrap() else {
+            panic!("not by contact");
+        };
+        assert!(names.is_empty());
+
+        let path = datalib_contacts::store_path(td.path());
+        let contacts = datalib_contacts::Store::open(&path).await.unwrap();
+        let riker = datalib_handle::Handle::discord("1702").unwrap();
+        let made = contacts
+            .create("Will Riker", std::slice::from_ref(&riker))
+            .await;
+        made.unwrap();
+        contacts.close().await;
+        let Naming::ByContact(names) = by("contact_or_source").await.unwrap() else {
+            panic!("not by contact");
+        };
+        assert_eq!(names.get(riker.as_str()).unwrap(), "Will Riker");
+    }
+
+    /// Guards an upgrade whose sweep ran for half an hour under the status
+    /// the last source's keyword pass had set.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_pass_after_the_keywords_has_a_status_of_its_own() {
+        let td = tempfile::tempdir().unwrap();
+        let printed = Printed::default();
+        let env = StepEnv {
+            step: out_rel(),
+            group: datalib_core::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR.into(),
+            group_type: None,
+            diff_source_type: None,
+            function: Function::UnifiedGridAndSearchIndex,
+            inputs: vec![
+                "sickbay/render_markdown".into(),
+                "ten-forward/render_markdown".into(),
+            ],
+        };
+        run_with_config(
+            td.path(),
+            &env,
+            &Params::default(),
+            None,
+            None,
+            &Emitter::to_writer("test".into(), printed.clone()),
+            &StopFlag::new(),
+        )
+        .await
+        .unwrap();
+
+        let printed = String::from_utf8(printed.0.lock().unwrap().clone()).unwrap();
+        let said: Vec<String> = printed
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+            .filter(|e| e["event"] == "progress_message")
+            .map(|e| e["msg"].as_str().unwrap().to_string())
+            .collect();
+        let keywords = said
+            .iter()
+            .rposition(|m| m == "search index: keywords for ten-forward")
+            .unwrap_or_else(|| panic!("no keyword pass in {said:#?}"));
         assert_eq!(
-            holdings_summary(&[h("mail", 12, 0), h("notes", 3, 7)]),
-            "15 documents in 2 searched sources; 7 not embedded"
+            said[keywords + 1..],
+            [REMOVING, SWEEPING, "0 documents in 2 searched sources"]
         );
+    }
+
+    /// The runner starts the step again for a contact only if it is told
+    /// the step reads them, and before there is any.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_step_says_it_reads_the_contacts_when_it_does() {
+        for (resolve_names, read) in [
+            (ResolveNames::Source, json!(null)),
+            (
+                ResolveNames::ContactOrSource,
+                json!({"datalib_curated/datalib_contacts/contacts.doltlite_db": null}),
+            ),
+        ] {
+            let td = tempfile::tempdir().unwrap();
+            let printed = Printed::default();
+            let env = StepEnv {
+                step: out_rel(),
+                group: datalib_core::layout::UNIFIED_GRID_AND_SEARCH_INDEX_DIR.into(),
+                group_type: None,
+                diff_source_type: None,
+                function: Function::UnifiedGridAndSearchIndex,
+                inputs: Vec::new(),
+            };
+            let params = Params {
+                resolve_names,
+                ..Params::default()
+            };
+            let (emitter, stop) = (
+                Emitter::to_writer("test".into(), printed.clone()),
+                StopFlag::new(),
+            );
+            let run = run_with_config(td.path(), &env, &params, None, None, &emitter, &stop);
+            emitter.outcome(&run.await.unwrap(), None);
+            let printed = String::from_utf8(printed.0.lock().unwrap().clone()).unwrap();
+            let last: serde_json::Value =
+                serde_json::from_str(printed.lines().last().unwrap()).unwrap();
+            assert_eq!(last["event"], "outcome");
+            assert_eq!(last["read_files"], read);
+        }
     }
 }

@@ -7,252 +7,74 @@ pub mod expansion;
 pub mod identity;
 pub mod schema_raw;
 
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 
 use datalib_etl::blob_cas::blake3_hex;
-use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
-use datalib_etl_files::file_changes_scan;
-use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_files::fswalk;
+use datalib_etl_files::in_place::{self, Folder};
 
-pub use db::{db_path_for, RawDb, RenderTarget};
-use schema_raw::{PdfDocumentRow, PdfKind, PdfPathRow, PdfScanMetaRow};
-
-/// Rows are flushed to the store in batches of this size so memory stays
-/// bounded. Nothing is committed until the scan ends, so a scan that is
-/// killed starts over. Document corpora are small enough that this is
-/// rarely reached.
-const BATCH_SIZE: usize = 2_000;
-
-pub struct FetchOptions {
-    pub db: RawDb,
-    /// The source's id, used as the `pdf_scan_meta` key.
-    pub source_id: String,
-    /// Tree to scan.
-    pub root: PathBuf,
-    pub ignore: Vec<String>,
-    pub max_bytes: Option<u64>,
-    /// This host's shared fingerprint cache. Host state, so it lives
-    /// outside the scan store — see [`datalib_etl_files::fingerprint_cache`].
-    pub cache: FingerprintCache,
-    /// Run-pinned "now", per AGENTS.md — steps prefer `DATALIB_DAG_NOW`
-    /// over sampling their own clock so one run's outputs agree. Every
-    /// stamp this scan writes is this instant, as UTC with its offset
-    /// beside it.
-    pub now: String,
-    pub progress: Progress,
-}
+pub use db::{db_path_for, RawDb};
+use schema_raw::{PdfDocumentRow, PdfKind, Pdfs};
 
 #[derive(Debug, Default, Clone)]
 pub struct FetchSummary {
-    pub pdfs_seen: usize,
-    /// Files whose bytes we actually read and hashed.
-    pub hashed: usize,
-    /// Files the host cache vouched for by their `(mtime, size, ctime,
-    /// inode, dev)`.
-    pub reused: usize,
-    /// Distinct documents (by content) behind those paths.
-    pub documents: usize,
-    /// Documents with at least one page an OCR engine would have to
-    /// read. Not the same as "skipped": a document can be on this list
-    /// and still render, for the pages that do carry text.
+    pub scan: in_place::Summary,
+    /// Documents this scan met with at least one page an OCR engine would
+    /// have to read. Not the same as "skipped": a document can be on this
+    /// list and still render, for the pages that do carry text.
     pub needs_ocr: usize,
-    /// Paths skipped for exceeding `max_bytes`.
-    pub too_large: usize,
-    /// Documents no path names any more.
-    pub documents_removed: usize,
-    pub errors: usize,
 }
 
-pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
-    fetch_with(opts, identify).await
+/// Scan `folder` into `db`. `now` is the run's.
+pub async fn fetch(db: &RawDb, folder: &Folder, now: &str) -> Result<FetchSummary> {
+    fetch_with(db, folder, now, identify).await
 }
 
 /// What reads one PDF into its row: [`identify`], or in a test, one
 /// that panics.
 type Identify = fn(&Path, &[u8]) -> Result<PdfDocumentRow>;
 
-async fn fetch_with(opts: FetchOptions, identify: Identify) -> Result<FetchSummary> {
-    let pool = opts.db.pool().clone();
+async fn fetch_with(
+    db: &RawDb,
+    folder: &Folder,
+    now: &str,
+    identify: Identify,
+) -> Result<FetchSummary> {
     // The scan has no stop to honour, so it always covers the whole tree.
     let never_stops = StopFlag::new();
-    let now = datalib_time::parse_strict(&opts.now)
-        .with_context(|| format!("parse the run's now {:?}", opts.now))?;
-    run_problems::collecting(&pool, &never_stops, &now, |found| {
-        scan_tree(opts, found, identify)
+    let now =
+        datalib_time::parse_strict(now).with_context(|| format!("parse the run's now {now:?}"))?;
+    run_problems::collecting(db.pool(), &never_stops, &now, |found| {
+        scan(db, folder, found, identify)
     })
     .await
 }
 
-async fn scan_tree(
-    opts: FetchOptions,
+async fn scan(
+    db: &RawDb,
+    folder: &Folder,
     found: RunProblems,
     identify: Identify,
 ) -> Result<FetchSummary> {
-    let mut summary = FetchSummary::default();
-
-    // Load the cache BEFORE truncating the path table, exactly as
-    // file_inventory does — the truncate is what makes deletions fall out, and
-    // the in-memory cache is what preserves the fast-rescan path across
-    // it.
-    let prev = opts.db.load_prev().await.context("load rescan cache")?;
-
-    // Written before the walk, so an interrupted scan still leaves the
-    // render step able to find the tree.
-    let now = found.now().clone();
-    opts.db
-        .write_scan_meta(
-            &PdfScanMetaRow {
-                id: opts.source_id.clone(),
-                abs_root: opts.root.to_string_lossy().to_string(),
-            },
-            &now,
-        )
-        .await
-        .context("record scan root")?;
-
-    // One walk and no read: a file the host's shared cache can vouch for,
-    // because a `media` or `file_inventory` scan of the same tree paid for it or
-    // because nothing has touched it, is known by its hash. The rest are read
-    // below, once, for both their hash and their classification.
-    let scan = file_changes_scan::list(
-        &opts.cache,
-        &opts.root,
-        &file_changes_scan::ScanOptions {
-            ignore: opts.ignore.clone(),
-            max_bytes: opts.max_bytes,
-            progress: opts.progress.clone(),
-            ..Default::default()
-        },
-        is_pdf,
-    )
+    let needs_ocr = AtomicUsize::new(0);
+    let scan = in_place::scan::<Pdfs>(db, folder, &found, is_pdf, |path, bytes| {
+        let row = identify(path, bytes)?;
+        needs_ocr.fetch_add(usize::from(row.needs_ocr), Ordering::Relaxed);
+        Ok(row)
+    })
     .await?;
-    summary.errors += scan.errors.len();
-    scan.report_problems(&found, "files");
-    // A walk that could not read part of the tree may only have failed to
-    // see a path, so the table is not truncated and nothing falls out:
-    // what the walk did see is upserted over what was there.
-    if scan.errors.is_empty() {
-        opts.db.reset_paths().await.context("reset pdf_paths")?;
-    }
-    // A file the scan found and did not read (over `max_bytes`) is still
-    // there, so it keeps the path row the last scan wrote.
-    let mut path_batch: Vec<PdfPathRow> = scan
-        .present_unread
-        .iter()
-        .filter_map(|rel| {
-            Some(PdfPathRow {
-                id: rel.clone(),
-                blake3: prev.paths.get(rel)?.clone(),
-            })
-        })
-        .collect();
-    summary.pdfs_seen = scan.files.len();
-    summary.too_large = scan.over_max_bytes.len();
-    opts.progress.set_length(Some(scan.files.len() as u64));
-
-    let mut doc_batch: Vec<PdfDocumentRow> = Vec::new();
-    // Documents identified during *this* scan, so N copies of one file
-    // are classified once rather than N times.
-    let mut seen_docs: HashSet<String> = HashSet::new();
-
-    for f in &scan.files {
-        opts.progress.inc(1);
-        // ── Classify the document, once per distinct content ─────────
-        // A hash from the cache only decides whether to look. A document
-        // read is named by the hash of the bytes it was classified from.
-        let held = |hash: &String| prev.known_docs.contains(hash) || seen_docs.contains(hash);
-        let known = f.known.map(|hash| fswalk::to_hex(&hash)).filter(held);
-        let hash_hex = if let Some(hash) = known {
-            summary.reused += 1;
-            hash
-        } else {
-            // A file the cache vouches for and no document holds, because it
-            // never classified, is read again without needing its hash.
-            if f.known.is_some() {
-                summary.reused += 1;
-            } else {
-                summary.hashed += 1;
-            }
-            let file = match scan.read(f).await {
-                Ok(file) => file,
-                Err(e) => {
-                    summary.errors += 1;
-                    found.record_failed("pdf_paths", &f.rel, format!("{e:#}"));
-                    // Still there, so it keeps the path row the last scan wrote.
-                    if let Some(hash) = prev.paths.get(&f.rel) {
-                        path_batch.push(PdfPathRow {
-                            id: f.rel.clone(),
-                            blake3: hash.clone(),
-                        });
-                    }
-                    continue;
-                }
-            };
-            let read_hash = fswalk::to_hex(&file.file.blake3);
-            if held(&read_hash) {
-                read_hash
-            } else {
-                // lopdf and pdf-inspector read untrusted bytes, so a panic
-                // in either is this file's failure, not the scan's.
-                match run_problems::catching_panics(|| identify(&f.path, &file.bytes)) {
-                    Ok(row) => {
-                        let read = row.blake3.clone();
-                        if seen_docs.insert(read.clone()) {
-                            summary.documents += 1;
-                            if row.needs_ocr {
-                                summary.needs_ocr += 1;
-                            }
-                            doc_batch.push(row);
-                        }
-                        read
-                    }
-                    // Retried every scan: a document that never identified
-                    // is not in `pdf_documents`.
-                    Err(e) => {
-                        summary.errors += 1;
-                        found.record_failed("pdf_paths", &f.rel, format!("{e:#}"));
-                        continue;
-                    }
-                }
-            }
-        };
-
-        path_batch.push(PdfPathRow {
-            id: f.rel.clone(),
-            blake3: hash_hex,
-        });
-
-        if path_batch.len() >= BATCH_SIZE {
-            opts.db.write_batch(&doc_batch, &path_batch, &now).await?;
-            doc_batch.clear();
-            path_batch.clear();
-        }
-    }
-
-    if !doc_batch.is_empty() || !path_batch.is_empty() {
-        opts.db.write_batch(&doc_batch, &path_batch, &now).await?;
-    }
-    scan.finish().await?;
-    // A document is reached only through a path, so after a clean walk one
-    // no path names is gone from the tree. A file moved within it is named
-    // at its new path by now, and keeps its document.
-    if scan.errors.is_empty() {
-        summary.documents_removed = opts.db.prune_unnamed().await? as usize;
-    }
     found.skipped(
         db::DOCUMENTS_WITHOUT_TEXT,
-        opts.db.documents_without_text().await?,
+        db.documents_without_text().await?,
     );
-    // Every scan retries every document it could not identify, so a row
-    // stands only on a path under an entry the walk could not read.
-    found.records_tried_all_but("pdf_paths", scan.unseen());
-    Ok(summary)
+    Ok(FetchSummary {
+        scan,
+        needs_ocr: needs_ocr.into_inner(),
+    })
 }
 
 fn is_pdf(p: &Path) -> bool {
@@ -317,7 +139,7 @@ fn identify_within(
 
     Ok(PdfDocumentRow {
         blake3: blake3_hex(bytes),
-        size: bytes.len() as i64,
+        size_bytes: bytes.len() as i64,
         page_count: i64::from(det.page_count),
         pdf_type: kind,
         confidence: f64::from(det.confidence),
@@ -343,6 +165,8 @@ mod tests {
     use super::content_hash::tests::doc;
     use super::*;
 
+    use datalib_etl::progress::Progress;
+    use datalib_etl_files::fingerprint_cache::FingerprintCache;
     use datalib_sql::{test_sql, Sql};
     fn panics_on_red_alert(path: &Path, bytes: &[u8]) -> Result<PdfDocumentRow> {
         if path.ends_with("red_alert.pdf") {
@@ -355,21 +179,18 @@ mod tests {
         let cache = FingerprintCache::open(&raw.join("fingerprints.sqlite"))
             .await
             .unwrap();
-        let summary = fetch_with(
-            FetchOptions {
-                db: db.clone(),
-                source_id: "tng_pdf".into(),
-                root: root.to_path_buf(),
-                ignore: vec![],
-                max_bytes: None,
-                cache: cache.clone(),
-                now: "2364-04-13T08:45:00-07:00".into(),
-                progress: Progress::noop(),
-            },
-            identify,
-        )
-        .await
-        .unwrap();
+        let folder = Folder {
+            source_id: "tng_pdf".into(),
+            root: root.to_path_buf(),
+            ignore: vec![],
+            max_bytes: None,
+            when_deleted: Default::default(),
+            cache: cache.clone(),
+            progress: Progress::noop(),
+        };
+        let summary = fetch_with(db, &folder, "2364-04-13T08:45:00-07:00", identify)
+            .await
+            .unwrap();
         cache.pool().close().await;
         summary
     }
@@ -397,7 +218,7 @@ mod tests {
         let db = RawDb::open(&db_path_for(&raw)).await.unwrap();
 
         let summary = scan(&root, &raw, &db, panics_on_red_alert).await;
-        assert_eq!((summary.documents, summary.errors), (2, 1));
+        assert_eq!((summary.scan.new_contents, summary.scan.errors), (2, 1));
         assert_eq!(
             column(&db, test_sql!("SELECT id FROM pdf_paths ORDER BY id")).await,
             ["bridge.pdf", "ten_forward.pdf"]
@@ -410,7 +231,7 @@ mod tests {
         assert_eq!(
             problems,
             [(
-                "record:pdf_paths:red_alert.pdf".to_string(),
+                "pdf_paths:red_alert.pdf".to_string(),
                 "panicked: a parser met bytes it did not expect".to_string()
             )]
         );
@@ -456,7 +277,7 @@ mod tests {
         let summary = scan(&root, &raw, &db, identify).await;
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        assert_eq!(summary.errors, 1);
+        assert_eq!(summary.scan.errors, 1);
         assert_eq!(
             column(&db, test_sql!("SELECT id FROM pdf_paths ORDER BY id")).await,
             ["bridge.pdf", "sickbay.pdf"]
@@ -498,7 +319,7 @@ mod tests {
         let db = RawDb::open(&db_path_for(&raw)).await.unwrap();
 
         let summary = scan(&root, &raw, &db, refuses_past_a_kilobyte).await;
-        assert_eq!((summary.documents, summary.errors), (1, 1));
+        assert_eq!((summary.scan.new_contents, summary.scan.errors), (1, 1));
         assert_eq!(
             column(&db, test_sql!("SELECT id FROM pdf_paths")).await,
             ["bridge.pdf"]
@@ -509,7 +330,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(problems.len(), 1);
-        assert_eq!(problems[0].0, "record:pdf_paths:crafted.pdf");
+        assert_eq!(problems[0].0, "pdf_paths:crafted.pdf");
         assert!(
             problems[0].1.contains("more than 1024 bytes"),
             "{}",

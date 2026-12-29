@@ -85,7 +85,7 @@ async fn table_rows(pool: &SqlitePool, t: &str) -> Vec<Value> {
         if name == "volatile_payload" {
             continue;
         }
-        let place: i64 = r.try_get("pk").unwrap_or(0);
+        let place: i64 = r.try_get("pk").expect("table_info pk");
         if place > 0 {
             key.push((place, name.clone()));
         }

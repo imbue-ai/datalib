@@ -3,7 +3,7 @@
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use datalib_dag::disk_space::Space;
+use datalib_disk_space::Space;
 use datalib_http::router;
 use tower::ServiceExt;
 

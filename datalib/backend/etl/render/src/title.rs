@@ -1,8 +1,7 @@
 //! Cross-provider title block used at the top of every rendered document.
 
-use std::fmt::Write;
-
-use crate::html::{escape_attr, escape_text, without_bidi_controls};
+use crate::blocks::{self, Block};
+use crate::html::without_bidi_controls;
 
 /// One title block. Pushed onto the rendered markdown body by every
 /// provider in lieu of an open-coded `# {title}` line.
@@ -58,42 +57,26 @@ fn clamp(text: &str, max: usize) -> (String, Option<&str>) {
 }
 
 impl<'a> Title<'a> {
-    /// Render the title block as an HTML-in-markdown chunk. The
-    /// returned string ends with `\n\n` so callers can splice it
-    /// straight into the body without worrying about blank-line
-    /// terminators.
-    pub fn render(&self) -> String {
-        let text = without_bidi_controls(self.text);
-        let (shown, full) = clamp(&text, MAX_TITLE_CHARS);
-        let mut out = String::new();
-        out.push_str("<h1 class=\"page-title\"");
-        if let Some(uuid) = self.document_uuid {
-            write!(out, " data-page-title-uuid=\"{}\"", escape_attr(uuid))
-                .expect("write to String");
-        }
-        if let Some(full) = full {
-            let whole = match self.suffix {
-                Some(suffix) => format!("{full} {suffix}"),
-                None => full.to_string(),
-            };
-            write!(out, " title=\"{}\"", escape_attr(&whole)).expect("write to String");
-        }
-        out.push('>');
-        out.push_str(&escape_text(&shown));
-        if let Some(suffix) = self.suffix {
-            out.push(' ');
-            out.push_str(&escape_text(suffix));
-        }
+    pub fn block(&self) -> Block {
+        let whole = without_bidi_controls(self.text);
+        let (shown, full) = clamp(&whole, MAX_TITLE_CHARS);
+        let suffixed = |t: &str| match self.suffix {
+            Some(suffix) => format!("{t} {suffix}"),
+            None => t.to_string(),
+        };
+        let hover = full.map(suffixed);
+        let mut attrs = vec![("class", "page-title")];
+        attrs.extend(self.document_uuid.map(|u| ("data-page-title-uuid", u)));
+        attrs.extend(hover.as_deref().map(|h| ("title", h)));
+        let mut text = vec![blocks::text(suffixed(&shown))];
         if let Some(url) = self.source_url {
-            write!(
-                out,
-                " <a class=\"source-link\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">↗</a>",
-                escape_attr(url),
-            )
-            .expect("write to String");
+            text.extend([blocks::text(" "), blocks::source_link(url)]);
         }
-        out.push_str("</h1>\n\n");
-        out
+        blocks::line("h1", &attrs, text)
+    }
+
+    pub fn render(&self) -> String {
+        blocks::draw(&[self.block()])
     }
 }
 

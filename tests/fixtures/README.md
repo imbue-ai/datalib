@@ -46,9 +46,12 @@ every source's raw stores, in two kinds:
   does in a person's library.
 
 The library has no record of having run anything, so the first sync
-runs every step, and each finds nothing new. The Docker image's demo is
-the same library, synced at image build
-([`docs/dev/docker.md`](../../docs/dev/docker.md) §"The demo library").
+runs every step, and each finds nothing new. The TNG sample library a
+release publishes (`:sample_library`) is the same library with Picard's
+curated stores, synced once
+([`docs/user/sample_library.md`](../../docs/user/sample_library.md)).
+The Docker image's demo is Elizabeth Bennet's library instead
+([`examples/pride_and_prejudice/`](../../examples/pride_and_prejudice/README.md)).
 
 ## Conventions
 
@@ -90,7 +93,12 @@ the same library, synced at image build
 
 [`run_sync_pipeline.py`](run_sync_pipeline.py) turns every fixture into
 a source in one data root, writes a config with a download step and a
-render step for each, and syncs it. A fixture gets in one of four ways:
+render step for each, and syncs it. What it shares with every other made-up
+library on the way from fixture files to a library a person opens (the
+config, staging the inputs, the playback tapes, packing the zip, curating
+through the applets' routes) is [`library_builder.py`](library_builder.py),
+which `make_sample_library.py`, `curated/` and the example libraries
+under [`examples/`](../../examples/) take too. A fixture gets in one of four ways:
 
 - **Recorded API answers.** For a source that talks to a web service,
   `datalib-step synthesize <type>` reads the fixture and writes the
@@ -155,6 +163,7 @@ table is in `:ingested_tng`.
 | `notion` | `P/notion/tests/fixtures/notion_web/` | recorded API answers, synced with two roots, so a database and a page above a root that is not mirrored are in the tree |
 | `garmin` | `P/garmin/tests/fixtures/garmin_tng/tng.json` | spec → recorded API answers |
 | `google_drive` | `P/google_drive/tests/fixtures/google_drive_tng/tng.json` | spec → recorded API answers |
+| `google_chat` | `P/google_chat/tests/fixtures/google_chat_tng/`, written by [`make_google_chat_fixtures.py`](make_google_chat_fixtures.py) | recorded API answers, from what the account can see; one direct message is with a deleted account, which refuses its members and its events, and one is with an app, whose membership gives no name |
 | `discord` | `P/discord/tests/fixtures/discord_tng/`, written by [`make_discord_fixtures.py`](make_discord_fixtures.py) and [`draw_discord_files.py`](draw_discord_files.py) | recorded API answers, from what the account can see; the crew are in 2024, the latest century a Discord id can name |
 | `granola` | `P/granola/tests/fixtures/granola_tng/` | recorded API answers: the account, four meetings and their transcript pages |
 | `contacts` | `P/contacts/tests/fixtures/carddav_tng/`, then `carddav_tng_v2/` | files; `v2` is the address books one sync later |
@@ -163,11 +172,12 @@ table is in `:ingested_tng`.
 | `linkedin` | `P/linkedin/tests/fixtures/linkedin_tng/` | files |
 | `sms_backup_restore` | `P/sms_backup_restore/tests/fixtures/sms_backup_restore_tng/` | files |
 | `facebook` | `P/facebook/tests/fixtures/facebook_tng/` | files |
+| `gpx` | `P/gpx/tests/fixtures/gpx_tng/` | files: five recordings, each as a different app writes GPX, and ten all-day ones the build writes with [`make_gpx_fixtures.py`](make_gpx_fixtures.py) |
 | `pdf` | `P/pdf/tests/fixtures/pdf_tng/` | files, written by [`make_pdf_fixtures.py`](make_pdf_fixtures.py) |
 | `markdown` | `P/markdown/tests/fixtures/markdown_tng/`, and the symbolic links `markdown_tng_links.json` lists beside it | files: notes, images and links; every file last modified at 1980-01-01T00:00:00 UTC (`VAULT_MTIME` in [`run_sync_pipeline.py`](run_sync_pipeline.py)) |
 | `claude_code` | `P/claude_code/tests/fixtures/claude_code_tng/` | files, written by [`make_claude_code_fixtures.py`](make_claude_code_fixtures.py) |
 | `codex` | `P/codex/tests/fixtures/codex_tng/` | files, written by [`make_codex_fixtures.py`](make_codex_fixtures.py) |
-| `calendar` | `P/calendar/tests/fixtures/calendar_tng/` | files (two `.ics` calendars) |
+| `calendar` | `P/calendar/tests/fixtures/calendar_tng/` | files (three `.ics` calendars, one event on all three) |
 | `calendar` | `P/calendar/tests/fixtures/google_calendar_tng/` | recorded API answers: Picard's Google calendar list and its events, as the source `google-calendar` |
 | `airvisual` | `P/airvisual/tests/fixtures/airvisual_tng/` | files (two monitors' data folders) |
 | `signal` | `P/signal/tests/fixtures/signal_tng/tng.json` | spec → encrypted backup |
@@ -230,20 +240,23 @@ it name its index themselves. One source is synced this way:
 | `time_series.tar` | the time-series stores and their index |
 | `config_body.toml` | the library's config: every source, the fan-ins and the embeds, with `@INPUTS@` where `materialize_tng_root` writes where the inputs are |
 | `library.tar` | every source's raw stores, and the copies of the files the synced sources read |
-| `sql_scans.jsonl` | every statement the sync ran, and whether its plan walks a whole table or index, for `sql_scans_test` |
+| `sql_scans.jsonl` | every statement the sync ran: whether its plan walks a whole table or index, the indexes it searches by and the tables it writes, for `sql_scans_test` |
+| `store_indexes.jsonl` | every index each store the sync opened declares, but the unique ones, and whether any statement read it, for `sql_scans_test` |
 
 Four more genrules build the search index over it, in steps that Bazel
 can cache apart, because embedding is the slow one:
-`:ingested_tng_search_index` (`search_index.sqlite`,
+`:ingested_tng_search_index` (`keyword_index.sqlite`,
 `search_prompts.tsv`), `:ingested_tng_vectors` (`vectors.tsv`),
 `:ingested_tng_inference_cache` (the text's vectors, in
 `text/inference_cache.sqlite`) and `:ingested_tng_pictures`
 (`inference_cache.sqlite`, with the pictures' vectors beside the
-text's).
+text's, and `search_index.sqlite`, the keyword index marked with what is
+embedded, as an `embed` step marks it).
 
 **The pictures' vectors are checked in**, in
 [`picture_vectors.tsv`](picture_vectors.tsv), one per picture of the
-fixture, keyed by the hash the `embed_images` step files it under.
+fixture, keyed by the hash of its pixels, which the `embed_images` step
+files it under.
 Embedding a picture takes seconds on a CPU, and `rendered.tar` changes
 on every build of the fixture (its stamps do), so
 `:ingested_tng_pictures` does not embed: it hands the step's own code
@@ -300,8 +313,9 @@ can agree by luck.
 | `//datalib/backend/datalib_step:step_tests` | `index_text`, the text search draws from each fixture document, as one snapshot per source |
 | each provider's own tests | its parse and render snapshots, over its own fixture |
 | `//datalib/ui:e2e_test` | the Playwright suite, against a root from `materialize_tng_root` |
-| `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores laid over the root `materialize_tng_root` builds: those this build's routes make ([`curated/`](curated/)`:tng`), whose every contact, merge, `me`, label, star, thumb, comment, mute and *Home* link fits the corpus; and each set a release left (`curated/shapes/`), which this build must bring to the same shape ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
-| `:sample_library_test` | the same as `:tng_library_test`, over the sample library a release publishes, unpacked as a person unpacks it: its config's paths are relative to the library ([`make_sample_library.py`](make_sample_library.py)) |
+| `//datalib/backend/curated_overlay:tng_overlay_test` | Picard's curated stores laid over the root `materialize_tng_root` builds: those this build's routes make ([`curated/`](curated/)`:tng`), whose every contact, merge, `me`, label, star, thumb, comment, mute and bookmark fits the corpus; and each set a release left (`curated/shapes/`), which this build must bring to the same shape ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)) |
+| `:tng_library_test` | the root `materialize_tng_root` lays down syncs as a person's library would: every source that reads files reads the library's own copy, the first sync runs every step and leaves the nodes as the fixture build made them, and a second sync redoes nothing ([`library_sync_test.py`](library_sync_test.py), which each library under [`examples/`](../../examples/) runs too) |
+| `:sample_library_test` | the same as `:tng_library_test`, over the sample library a release publishes, unpacked as a person unpacks it: its config's paths are relative to the library ([`make_sample_library.py`](make_sample_library.py)), and it ships the record of the sync its build ran, so its first sync redoes nothing |
 | `//datalib/backend/dag:sample_upgrade_test` | each sample library, this build's and each release's, synced by this build, holds what this build makes from the same inputs from nothing, compared store by store ([`store_diff/README.md`](../../datalib/backend/store_diff/README.md)) |
 | `:sync_drivers_test` | both sync drivers fail at once, naming the floor, when the loop holds their steps for disk space |
 | `:tng_fuzz_test` (manual) | random clicks and killed steps, then a full sync compared with a sync from nothing |

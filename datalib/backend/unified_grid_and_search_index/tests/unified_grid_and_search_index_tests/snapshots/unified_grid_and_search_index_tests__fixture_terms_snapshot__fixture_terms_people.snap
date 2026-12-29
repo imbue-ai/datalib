@@ -11,6 +11,8 @@ ai_model:gpt-5	gpt-5
 ai_model:gpt-5.2-codex	gpt-5.2-codex
 ai_model:gpt-5.3-codex	gpt-5.3-codex
 ai_model:gpt-5.6-terra	gpt-5.6-terra
+apple_photos:c1d2e3f4-0081-4000-8000-000000000081	Jean-Luc Picard
+apple_photos:c1d2e3f4-0082-4000-8000-000000000082	Data
 discord:170100000000000001	Jean-Luc Picard
 discord:170100000000000001	jlpicard
 discord:170100000000000002	William T. Riker
@@ -46,12 +48,17 @@ email:barclay@enterprise.starfleet	Reginald Barclay
 email:beverly.crusher@enterprise.starfleet.invalid	Beverly Crusher
 email:brand@starfleet.test	Admiral Brand
 email:command@starfleet.gov	Starfleet Command
+email:crusher.w@enterprise.test	Wesley Crusher
+email:crusher@enterprise.starfleet	Beverly Crusher
 email:data@enterprise.starfleet	Data
 email:data@enterprise.starfleet.invalid	Data
 email:data@enterprise.starfleet.test	Me
+email:data@enterprise.test	Data
 email:drone.4.of.12@unimatrix01.borg	drone.4.of.12@unimatrix01.borg
 email:geordi.laforge@enterprise.starfleet.invalid	Geordi La Forge
 email:glaforge@enterprise.starfleet	Geordi La Forge
+email:guinan@enterprise.starfleet	Guinan
+email:guinan@enterprise.test	Guinan
 email:guinan@tenforward.example	Guinan
 email:hello@risa.tourism	Risa Tourism Board
 email:jean-luc.picard@enterprise.starfleet.invalid	Jean-Luc Picard
@@ -72,6 +79,8 @@ email:prizes@quarks.example	Quark's Bar
 email:riker@enterprise.org	William T. Riker
 email:riker@enterprise.starfleet	William Riker
 email:riker@enterprise.starfleet	William T. Riker
+email:riker@enterprise.starfleet	riker@enterprise.starfleet
+email:riker@enterprise.test	William Riker
 email:seven.of.nine@unimatrix01.borg	Seven of Nine
 email:third.of.five@unimatrix01.borg	Hugh
 email:troi@enterprise.starfleet	Deanna Troi
@@ -80,6 +89,7 @@ email:vineyard@labarre.earth	Marie Picard
 email:vineyard@labarre.earth	Robert Picard
 email:will.riker@alaska.earth	William T. Riker
 email:worf@enterprise.starfleet	Worf
+email:worf@enterprise.test	Worf
 email:wriker@enterprise.starfleet	William T. Riker
 facebook:deleted/1000000002	Facebook user
 facebook:deleted/1000000003	Facebook user
@@ -105,9 +115,20 @@ gitlab:gitlab.com/geordi-laforge	Geordi La Forge
 gitlab:gitlab.com/jlpicard	Jean-Luc Picard
 gitlab:gitlab.com/worf-rozhenko	Worf
 gitlab:gitlab.com/wtriker	William T. Riker
+google:id/110000000000000001701	Jean-Luc Picard
+google:id/110000000000000001702	William Riker
+google:id/110000000000000001703	Deanna Troi
+google:id/110000000000000001704	Data
+google:id/110000000000000001705	Geordi La Forge
+google:id/110000000000000001706	Beverly Crusher
+google:id/110000000000000001707	Deleted User
+google:id/110000000000000001708	Guinan
+google:id/110000000000000001709	Ship's Computer
 google:name/Data	Data
 google:name/Deanna Troi	Deanna Troi
 google:name/Geordi La Forge	Geordi La Forge
+google:name/Guinan	Guinan
+google:name/William Riker	William Riker
 linkedin:datasoong	Data Soong
 linkedin:jlpicard	Jean-Luc Picard
 linkedin:wriker	William Riker
@@ -128,13 +149,19 @@ slack:T_NCC1701D/U_DATA	Lt. Cmdr. Data
 slack:T_NCC1701D/U_DATA	data
 slack:T_NCC1701D/U_PICARD	Captain Picard
 slack:T_NCC1701D/U_PICARD	Jean-Luc Picard
+slack:T_NCC1701D/U_PICARD	U_PICARD
 slack:T_NCC1701D/U_PICARD	picard
 slack:T_NCC1701D/U_RIKER	Number One
+slack:T_NCC1701D/U_RIKER	U_RIKER
 slack:T_NCC1701D/U_RIKER	William T. Riker
 slack:T_NCC1701D/U_RIKER	riker
 slack:T_NCC1701D/U_TROI	U_TROI
+slack:T_NCC1701D/U_WORF	U_WORF
 slack:T_NCC1701D/U_WORF	Worf
 slack:T_NCC1701D/U_WORF	worf
+slack:T_UTOPIA_PLANITIA/U_BRAHMS	Dr. Brahms
+slack:T_UTOPIA_PLANITIA/U_BRAHMS	Leah Brahms
+slack:T_UTOPIA_PLANITIA/U_BRAHMS	lbrahms
 tel:+12025550100	Me
 tel:+12025550101	Jean-Luc Picard
 tel:+12025550102	Worf
@@ -157,11 +184,12 @@ tel:+17015550102	Data Soong
 tel:+17015550103	Geordi La Forge
 tel:+17015550104	Worf
 tel:+17015550104	Worf Rozhenko
-tel:+17015550105	+17015550105
+tel:+17015550104	Worf, Son of Mogh
 tel:+17015550105	Deanna Troi
 tel:+17015550106	Beverly Crusher
 tel:+17015550107	Reginald Barclay
 tel:+33380550101	Robert Picard
+tel_local:2025550103	Deanna Troi
 whatsapp:100000000000108	WhatsApp user …0108
 
 # each source's own handles, what `me` finds
@@ -177,6 +205,8 @@ facebook	facebook:name/Jean-Luc Picard
 github	github:jlpicard
 gitlab	gitlab:gitlab.com/jlpicard
 google-calendar	email:picard@enterprise.starfleet
+google-chat	email:picard@enterprise.starfleet
+google-chat	google:id/110000000000000001701
 google-drive	email:picard@enterprise.starfleet
 google-takeout	email:picard@enterprise.starfleet
 granola	email:picard@enterprise.starfleet

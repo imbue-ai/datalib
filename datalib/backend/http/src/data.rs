@@ -53,7 +53,7 @@ pub async fn get_data(
 /// this config writes.
 fn is_a_groups_tree(s: &AppState, group: &str, function: &str) -> bool {
     datalib_config::usable_function(function)
-        && crate::supervisor::load_config(&s.root)
+        && datalib_step_graph::config_check::load_config(&s.root)
             .is_ok_and(|c| c.cfg.groups.iter().any(|g| g.id == group))
 }
 

@@ -4,7 +4,6 @@
 //! that failed behind it in `yolink_windows`; the ladder's first rung
 //! turns the two into coverage spans and drops them.
 
-use chrono::{TimeZone, Utc};
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::doltlite_raw::WirePayloadRow;
 use datalib_etl_web::coverage::{self, Span};
@@ -16,10 +15,7 @@ const DAY: i64 = 86_400_000;
 const FIVE_MIN: i64 = 300_000;
 
 fn day(n: i64) -> i64 {
-    Utc.with_ymd_and_hms(2369, 4, 1, 0, 0, 0)
-        .unwrap()
-        .timestamp_millis()
-        + n * DAY
+    datalib_etl_yolink::ingest::start_of_day_ms("2369-04-01").unwrap() + n * DAY
 }
 
 /// The earlier build's shape: the readings table and the sidecars as

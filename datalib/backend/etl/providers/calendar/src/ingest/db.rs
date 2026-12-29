@@ -18,18 +18,7 @@ use datalib_sql::{sql, sql_id, Sql};
 
 datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
-/// The account row, for render.
-#[derive(Debug, Clone, Default)]
-pub struct LoadedAccount {
-    pub id: String,
-    pub method: String,
-    pub server_url: Option<String>,
-    /// The CalDAV principal; the Calendly user's URI.
-    pub principal_href: Option<String>,
-    pub login: Option<String>,
-}
-
-/// A calendar, for render.
+/// A calendar, for the `render_occurrences` step, as the rest of these.
 #[derive(Debug, Clone)]
 pub struct LoadedCalendar {
     pub id: String,
@@ -37,7 +26,7 @@ pub struct LoadedCalendar {
     pub time_zone: Option<String>,
 }
 
-/// One `ics_objects` row, for render.
+/// One `ics_objects` row.
 #[derive(Debug, Clone)]
 pub struct LoadedIcsObject {
     pub id: String,
@@ -46,7 +35,7 @@ pub struct LoadedIcsObject {
     pub ics: String,
 }
 
-/// One `google_events` row, for render.
+/// One `google_events` row.
 #[derive(Debug, Clone)]
 pub struct LoadedGoogleEvent {
     pub id: String,
@@ -54,7 +43,7 @@ pub struct LoadedGoogleEvent {
     pub event: serde_json::Value,
 }
 
-/// One `calendly_events` row and the invitees stored for it, for render.
+/// One `calendly_events` row and the invitees stored for it.
 /// `invitees` is `None` until a fetch of them has landed.
 #[derive(Debug, Clone)]
 pub struct LoadedCalendlyEvent {
@@ -120,7 +109,9 @@ impl RawDb {
         .await
         .context("select sync_token")?;
         Ok(row
-            .and_then(|r| r.try_get::<Option<String>, _>("sync_token").ok().flatten())
+            .map(|r| r.try_get::<Option<String>, _>("sync_token"))
+            .transpose()?
+            .flatten()
             .filter(|t| !t.is_empty()))
     }
 
@@ -183,7 +174,7 @@ impl RawDb {
             .map(|u| super::schema_raw::event_pk(calendar_id, u))
             .collect();
         let mut tx = self.pool().begin().await.context("begin delete tx")?;
-        Self::delete_ids_in_tx(&mut tx, "ics_objects", &ids).await?;
+        datalib_etl::prune::delete_ids_in_tx(&mut tx, "ics_objects", &ids).await?;
         tx.commit().await.context("commit delete tx")
     }
 
@@ -205,7 +196,7 @@ impl RawDb {
         .fetch_all(&mut **tx)
         .await
         .context("select ics object for delete")?;
-        Self::delete_ids_in_tx(tx, "ics_objects", &ids).await?;
+        datalib_etl::prune::delete_ids_in_tx(tx, "ics_objects", &ids).await?;
         Ok(ids.len() as u64)
     }
 
@@ -280,7 +271,7 @@ impl RawDb {
         .fetch_all(&mut **tx)
         .await
         .context("select the calendar's calendly events")?;
-        Self::delete_calendly_invitees(tx, &invitees).await?;
+        datalib_etl::prune::delete_ids_in_tx(tx, "calendly_invitees", &invitees).await?;
         let mut events = 0;
         for (table, by_calendar) in [
             ("ics_objects", "ics_objects_by_href"),
@@ -356,7 +347,7 @@ impl RawDb {
     ) -> Result<HashMap<String, serde_json::Value>> {
         let rows: Vec<(String, String)> = sql!(
             "calendar.list_google_event_payloads",
-            "SELECT event_id, json(payload) FROM google_events WHERE calendar_id = ?"
+            "SELECT event_id, json(payload) FROM google_events INDEXED BY google_events_by_calendar WHERE calendar_id = ?"
         )
         .query_as()
         .bind(calendar_id)
@@ -372,30 +363,6 @@ impl RawDb {
             .collect()
     }
 
-    /// The stored occurrences of these series.
-    pub async fn google_occurrences_of(
-        tx: &mut Transaction<'_, Sqlite>,
-        calendar_id: &str,
-        series_ids: &[String],
-    ) -> Result<Vec<String>> {
-        let mut out = Vec::new();
-        for series in series_ids {
-            let ids: Vec<String> = sql!(
-                "calendar.list_google_occurrences_of_series",
-                "SELECT event_id FROM google_events
-                 WHERE calendar_id = ? AND recurring_event_id = ?"
-            )
-            .query_scalar()
-            .bind(calendar_id)
-            .bind(series)
-            .fetch_all(&mut **tx)
-            .await
-            .context("select google occurrences")?;
-            out.extend(ids);
-        }
-        Ok(out)
-    }
-
     pub async fn delete_google_events(
         tx: &mut Transaction<'_, Sqlite>,
         calendar_id: &str,
@@ -405,7 +372,8 @@ impl RawDb {
             .iter()
             .map(|e| super::schema_raw::event_pk(calendar_id, e))
             .collect();
-        Self::delete_ids_in_tx(tx, "google_events", &ids).await
+        datalib_etl::prune::delete_ids_in_tx(tx, "google_events", &ids).await?;
+        Ok(())
     }
 
     // ── calendly_events, calendly_invitees ──────────────────────────
@@ -467,77 +435,14 @@ impl RawDb {
     }
 
     /// Drop these Calendly events with their invitees, the sidecars of
-    /// both and the invitees' fetch problems.
+    /// both and their fetch problems.
     pub async fn delete_calendly_events(
         tx: &mut Transaction<'_, Sqlite>,
         keys: &[String],
     ) -> Result<()> {
-        Self::delete_calendly_invitees(tx, keys).await?;
-        Self::delete_ids_in_tx(tx, "calendly_events", keys).await
-    }
-
-    async fn delete_calendly_invitees(
-        tx: &mut Transaction<'_, Sqlite>,
-        keys: &[String],
-    ) -> Result<()> {
-        Self::delete_ids_in_tx(tx, "calendly_invitees", keys).await?;
-        for key in keys {
-            datalib_etl::prune::delete_record_problems_in_tx(tx, "calendly_invitees", key).await?;
-        }
+        datalib_etl::prune::delete_ids_in_tx(tx, "calendly_invitees", keys).await?;
+        datalib_etl::prune::delete_ids_in_tx(tx, "calendly_events", keys).await?;
         Ok(())
-    }
-
-    async fn delete_ids_in_tx(
-        tx: &mut Transaction<'_, Sqlite>,
-        table: &'static str,
-        ids: &[String],
-    ) -> Result<()> {
-        for id in ids {
-            // Audited: `table` is a `&'static str` at every callsite.
-            Sql::dynamic(
-                sql_id!("calendar.delete_row_by_id"),
-                format!("DELETE FROM {table} WHERE id = ?"),
-            )
-            .query()
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .with_context(|| format!("delete {table} {id}"))?;
-            Sql::dynamic(
-                sql_id!("calendar.delete_sidecar_by_id"),
-                format!("DELETE FROM {table}_bookkeeping WHERE id = ?"),
-            )
-            .query()
-            .bind(id)
-            .execute(&mut **tx)
-            .await
-            .with_context(|| format!("delete {table}_bookkeeping {id}"))?;
-        }
-        Ok(())
-    }
-
-    // ── render reads ────────────────────────────────────────────────
-
-    pub async fn load_account(&self) -> Result<Option<LoadedAccount>> {
-        let row = sql!(
-            "calendar.read_account",
-            "SELECT id, method, server_url, principal_href, login FROM accounts \
-             ORDER BY id LIMIT 1"
-        )
-        .query()
-        .fetch_optional(self.pool())
-        .await
-        .context("select account")?;
-        Ok(row.map(|r| LoadedAccount {
-            id: r.try_get("id").unwrap_or_default(),
-            method: r.try_get("method").unwrap_or_default(),
-            server_url: r.try_get::<Option<String>, _>("server_url").ok().flatten(),
-            principal_href: r
-                .try_get::<Option<String>, _>("principal_href")
-                .ok()
-                .flatten(),
-            login: r.try_get::<Option<String>, _>("login").ok().flatten(),
-        }))
     }
 
     pub async fn load_calendars(&self) -> Result<Vec<LoadedCalendar>> {
@@ -551,15 +456,14 @@ impl RawDb {
         .context("select calendars")?;
         Ok(rows
             .into_iter()
-            .map(|r| LoadedCalendar {
-                id: r.try_get("id").unwrap_or_default(),
-                display_name: r
-                    .try_get::<Option<String>, _>("display_name")
-                    .ok()
-                    .flatten(),
-                time_zone: r.try_get::<Option<String>, _>("time_zone").ok().flatten(),
+            .map(|r| {
+                Ok::<_, sqlx::Error>(LoadedCalendar {
+                    id: r.try_get("id")?,
+                    display_name: r.try_get::<Option<String>, _>("display_name")?,
+                    time_zone: r.try_get::<Option<String>, _>("time_zone")?,
+                })
             })
-            .collect())
+            .collect::<Result<_, _>>()?)
     }
 
     pub async fn load_ics_objects(&self) -> Result<(Vec<LoadedIcsObject>, Vec<UnreadableRow>)> {
@@ -575,8 +479,8 @@ impl RawDb {
         let mut out = Vec::with_capacity(rows.len());
         let mut unreadable = Vec::new();
         for r in rows {
-            let id: String = r.try_get("id").unwrap_or_default();
-            let ics: Option<String> = r.try_get::<Option<String>, _>("ics").ok().flatten();
+            let id: String = r.try_get("id")?;
+            let ics: Option<String> = r.try_get::<Option<String>, _>("ics")?;
             let Some(ics) = ics else {
                 unreadable.push(UnreadableRow {
                     id,
@@ -586,8 +490,8 @@ impl RawDb {
             };
             out.push(LoadedIcsObject {
                 id,
-                calendar_id: r.try_get("calendar_id").unwrap_or_default(),
-                uid: r.try_get("uid").unwrap_or_default(),
+                calendar_id: r.try_get("calendar_id")?,
+                uid: r.try_get("uid")?,
                 ics,
             });
         }
@@ -612,12 +516,10 @@ impl RawDb {
         let mut out = Vec::with_capacity(rows.len());
         let mut unreadable = Vec::new();
         for r in rows {
-            let id: String = r.try_get("id").unwrap_or_default();
-            let payload: Option<String> = r.try_get("payload").ok().flatten();
+            let id: String = r.try_get("id")?;
+            let payload: Option<String> = r.try_get("payload")?;
             let volatile: Option<serde_json::Value> = r
-                .try_get::<Option<String>, _>("volatile")
-                .ok()
-                .flatten()
+                .try_get::<Option<String>, _>("volatile")?
                 .and_then(|v| serde_json::from_str(&v).ok());
             let Some(event) = payload
                 .as_deref()
@@ -635,7 +537,7 @@ impl RawDb {
             };
             out.push(LoadedGoogleEvent {
                 id,
-                calendar_id: r.try_get("calendar_id").unwrap_or_default(),
+                calendar_id: r.try_get("calendar_id")?,
                 event,
             });
         }
@@ -660,8 +562,8 @@ impl RawDb {
         let mut out = Vec::with_capacity(rows.len());
         let mut unreadable = Vec::new();
         for r in rows {
-            let id: String = r.try_get("id").unwrap_or_default();
-            let payload: Option<String> = r.try_get("payload").ok().flatten();
+            let id: String = r.try_get("id")?;
+            let payload: Option<String> = r.try_get("payload")?;
             let Some(event) = payload
                 .as_deref()
                 .and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok())
@@ -673,14 +575,12 @@ impl RawDb {
                 continue;
             };
             let invitees = r
-                .try_get::<Option<String>, _>("invitees")
-                .ok()
-                .flatten()
+                .try_get::<Option<String>, _>("invitees")?
                 .and_then(|p| serde_json::from_str::<serde_json::Value>(&p).ok())
                 .and_then(|v| v.get("invitees").and_then(|i| i.as_array()).cloned());
             out.push(LoadedCalendlyEvent {
                 id,
-                calendar_id: r.try_get("calendar_id").unwrap_or_default(),
+                calendar_id: r.try_get("calendar_id")?,
                 event,
                 invitees,
             });

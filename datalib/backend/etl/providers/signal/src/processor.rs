@@ -1,7 +1,5 @@
-//! The `DataProcessor`s for the `signal` source. A signal source
-//! with a `backup` table contributes download + render; the
-//! render processor is always present (renders whatever is in the raw
-//! store). The source owns its raw store (open/commit/checkpoint); the
+//! The download `DataProcessor` for the `signal` source, planned when
+//! `backup` is present. The source owns its raw store (open/commit/checkpoint); the
 //! step's ingest driver (`datalib_step/lib/src/ingest.rs`) only calls `run`.
 
 use std::path::PathBuf;

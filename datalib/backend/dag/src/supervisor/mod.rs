@@ -5,7 +5,6 @@
 
 pub mod host;
 pub mod inputs;
-pub mod locks;
 pub mod loop_host;
 #[cfg(test)]
 pub(crate) mod recorded;

@@ -5,16 +5,17 @@
 use std::path::PathBuf;
 
 use datalib_etl::control::DownloadControl;
+use datalib_etl::doltlite_raw::StoreKind;
 use datalib_etl::progress::Progress;
 use datalib_etl_airvisual::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_airvisual_config::AirvisualDevice;
-use datalib_etl_airvisual_render::render::parse::{inputs, parse};
-use datalib_etl_airvisual_render::render::render::render_all;
+use datalib_etl_airvisual_render::sensors::SENSORS;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
+use datalib_etl_organize_replay::rendered;
+use datalib_etl_time_series::{read::decoded, store, EVER};
+use datalib_etl_timeseries_render::sensors::SensorSource;
 use datalib_sql::{test_sql, Sql};
+use datalib_time_series_schema::Values;
 
 const STANZA: &str = "ship-air";
 
@@ -113,7 +114,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     // and its short header left humidity NULL.
     let (pm, rh, src): (Option<f64>, Option<f64>, String) = test_sql!(
         "SELECT pm25_ugm3, humidity_pct, source_file FROM airvisual_samples \
-           WHERE device_id = 'SICKBAY01' AND ts_ms = 1725148800000"
+           WHERE device_id = 'SICKBAY01' AND wall_ms = 1725148800000"
     )
     .query_as()
     .fetch_one(pool)
@@ -124,7 +125,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     // A sensor-off line kept only the outdoor index; the -1 line kept its CO2.
     let (pm, out): (Option<f64>, Option<f64>) = test_sql!(
         "SELECT pm25_ugm3, outdoor_aqi_us FROM airvisual_samples \
-           WHERE device_id = 'SICKBAY01' AND ts_ms = 1725148810000"
+           WHERE device_id = 'SICKBAY01' AND wall_ms = 1725148810000"
     )
     .query_as()
     .fetch_one(pool)
@@ -133,7 +134,7 @@ async fn the_tng_fixture_ingests_and_renders() {
     assert_eq!((pm, out), (None, Some(16.0)));
     let (pm, co2): (Option<f64>, Option<f64>) = test_sql!(
         "SELECT pm25_ugm3, co2_ppm FROM airvisual_samples \
-           WHERE device_id = 'SICKBAY01' AND ts_ms = 1725148845000"
+           WHERE device_id = 'SICKBAY01' AND wall_ms = 1725148845000"
     )
     .query_as()
     .fetch_one(pool)
@@ -151,70 +152,52 @@ async fn the_tng_fixture_ingests_and_renders() {
         .unwrap();
     db.close().await;
 
-    let parsed = parse(&raw_path, RawRange::cold()).unwrap();
-    assert!(parsed.head.is_some(), "a committed store pins a commit");
-    assert_eq!(
-        inputs().len(),
-        4,
-        "the page declares the devices, samples, clock changes and files tables whole"
-    );
-    assert_eq!(parsed.devices.len(), 2);
-    assert_eq!(parsed.sample_count, 81);
     // Ten Forward's clock went back late: its count of the two stretches
     // interleaves, and real time puts one after the other, at UTC-7 and then
     // UTC-8. CO2 climbs through both, so the order shows.
-    let co2 = parsed
-        .series
-        .iter()
-        .find(|s| s.device == "TENFWD10X" && s.metric == "co2_ppm")
-        .unwrap();
-    let last = co2.ts_ms.len() - 6;
-    assert_eq!(
-        co2.values[last..],
-        [610.0, 620.0, 630.0, 640.0, 650.0, 660.0]
-    );
+    let series = raw_path.with_file_name(store::DB);
+    let series = store::open(&series, StoreKind::TimeSeries).await.unwrap();
+    let mut conn = series.acquire().await.unwrap();
+    SENSORS.follow(&mut conn, &raw_path, STANZA).await.unwrap();
+    let all = store::rows(&mut *conn).await.unwrap();
+    let co2 = all.iter().find(|s| s.name == "TENFWD10X/co2_ppm").unwrap();
+    assert_eq!(co2.about_name.as_deref(), Some("Ten Forward"));
+    let (id, (from, to)) = (&co2.time_series_id, EVER);
+    let points = store::chunks(&mut conn, id, from, to).await.unwrap();
+    let points = decoded(&points).unwrap();
+    drop(conn);
+    series.close().await;
     let at = |s: &str| {
-        chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S")
+        let wall = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", s).unwrap();
+        jiff::tz::Offset::UTC
+            .to_timestamp(wall)
             .unwrap()
-            .and_utc()
-            .timestamp_millis()
+            .as_millisecond()
     };
-    assert_eq!(co2.ts_ms[last], at("2024-11-03 09:30:10"));
-    assert_eq!(co2.ts_ms[last + 2], at("2024-11-03 10:30:10"));
-    assert_eq!(co2.ts_ms[last + 3], at("2024-11-03 10:45:09"));
-    let tenfwd = parsed.devices.iter().find(|d| d.id == "TENFWD10X").unwrap();
-    assert_eq!(tenfwd.last_ts_ms, Some(at("2024-11-03 11:45:09")));
-    let mut emitted = Vec::new();
-    let mut on_doc = |md: RenderedDocument| {
-        emitted.push(md);
-        Ok(())
-    };
-    let summary = render_all(&parsed, STANZA, &Progress::noop(), &mut on_doc).unwrap();
-    assert_eq!(
-        (summary.devices, summary.plots),
-        (2, 5),
-        "no VOC on these units"
-    );
-    assert_eq!(emitted.len(), 1);
-    assert_eq!(emitted[0].rows.len(), 3);
+    let last = points.len() - 6;
+    let values = points.values.slice(last..points.len());
+    let climbs = vec![610.0, 620.0, 630.0, 640.0, 650.0, 660.0];
+    assert_eq!(values, Values::Float(climbs));
+    let times = &points.t;
+    assert_eq!(times[last], at("2024-11-03 09:30:10"));
+    assert_eq!(times[last + 2], at("2024-11-03 10:30:10"));
+    assert_eq!(times[last + 3], at("2024-11-03 10:45:09"));
 
-    let md = join(&emitted[0].sections);
+    let source = SensorSource {
+        source_id: STANZA.to_string(),
+        sensors: &SENSORS,
+    };
+    let out = rendered(&source, &raw_path).await.unwrap();
+    assert_eq!(out.nodes.len(), 4, "the page, its Devices, and two");
+    let md = &out.pages[&SENSORS.profile.document_uuid(STANZA)];
+    let points: i64 = all.iter().map(|s| s.point_count).sum();
+    let count = format!("{points} points in {} series", all.len());
+    assert!(md.contains(&count), "{md}");
     assert!(md.contains("### Ten Forward"), "{md}");
     assert!(md.contains("### Sickbay"), "{md}");
     assert!(md.contains("serial `TENFWD10X`"), "{md}");
-    assert_eq!(super::render_e2e::charts(&md).len(), 5);
-    let named: Vec<String> =
-        datalib_etl_airvisual_render::render::time_series::read(&raw_path, STANZA)
-            .unwrap()
-            .into_iter()
-            .filter(|s| s.name.starts_with("TENFWD10X/"))
-            .filter_map(|s| s.about_name)
-            .collect();
-    assert!(!named.is_empty());
-    assert!(
-        named.iter().all(|n| n == "Ten Forward"),
-        "a device is named, not its serial: {named:?}"
-    );
+    let charts = md.matches("data-time-series=").count();
+    assert_eq!(charts, 5, "no VOC on these units");
 }
 
 /// The fixture stands in for a real device, so it has a real device's clock:
@@ -227,11 +210,14 @@ fn the_tng_fixture_has_the_clock_of_a_real_device() {
     use datalib_etl_airvisual::ingest::clock::{clock_model, parse_history};
 
     let wall = |date: &str, time: &str| {
-        let date = chrono::NaiveDate::parse_from_str(date, "%Y/%m/%d")
-            .or_else(|_| chrono::NaiveDate::parse_from_str(date, "%m/%d/%Y"))
+        let date = jiff::civil::Date::strptime("%Y/%m/%d", date)
+            .or_else(|_| jiff::civil::Date::strptime("%m/%d/%Y", date))
             .unwrap();
-        let time = chrono::NaiveTime::parse_from_str(time, "%H:%M:%S").unwrap();
-        date.and_time(time).and_utc().timestamp()
+        let time = jiff::civil::Time::strptime("%H:%M:%S", time).unwrap();
+        jiff::tz::Offset::UTC
+            .to_timestamp(date.to_datetime(time))
+            .unwrap()
+            .as_second()
     };
     for device in ["sickbay", "ten-forward"] {
         let dir = fixture_dir().join(device);

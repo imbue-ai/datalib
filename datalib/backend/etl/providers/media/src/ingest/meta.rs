@@ -460,8 +460,9 @@ fn read_bmff(src: &mut Src, visual: &mut VisualMeta, meta: &mut Meta) -> Result<
         // file has one — it carries a real offset.
         if let Some(c) = created.filter(|c| *c > QT_EPOCH_OFFSET) {
             visual.captured_at = visual.captured_at.take().or_else(|| {
-                chrono::DateTime::from_timestamp(c - QT_EPOCH_OFFSET, 0)
-                    .map(|dt| dt.format("%Y-%m-%dT%H:%M:%S+00:00").to_string())
+                jiff::Timestamp::from_second(c - QT_EPOCH_OFFSET)
+                    .ok()
+                    .map(|t| datalib_time::IsoOffsetTimestamp::utc(t).to_rfc3339_secs())
             });
         }
     }

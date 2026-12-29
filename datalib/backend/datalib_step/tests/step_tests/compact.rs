@@ -234,14 +234,14 @@ async fn compacting_rewrites_the_grid_index_without_its_free_pages() {
         .unwrap();
     test_sql!(
         "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) \
-         INSERT INTO documents (document_uuid, source_id) \
-         SELECT 'md-' || i || hex(randomblob(48)), 'enterprise' FROM n"
+         INSERT INTO node_filings (document_uuid, node_uuid, under_uuid) \
+         SELECT 'md-' || i || hex(randomblob(48)), 'n', 'folder' FROM n"
     )
     .query()
     .execute(&pool)
     .await
     .unwrap();
-    test_sql!("DELETE FROM documents")
+    test_sql!("DELETE FROM node_filings")
         .query()
         .execute(&pool)
         .await

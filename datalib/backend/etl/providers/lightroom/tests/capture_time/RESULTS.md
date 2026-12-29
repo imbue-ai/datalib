@@ -226,3 +226,28 @@ in Capture Date/Time, Date Time Original and Capture Time; E03's and
 V01's Date Time (their modify dates) and V01's Date Time Digitized
 (`xmp:CreateDate`, 12:00) were unchanged. All 84 photos in the media
 folders sorted by (clock time, file name), A01 now among the 14:00s.
+
+## Round 7: Edit Capture Time on an offset Lightroom put in `captureTime`
+
+Round 5's A11 lost the offset in its `captureTime` to Edit Capture Time,
+but that offset had been written straight into the catalog. D05's was
+written by Lightroom itself at import, from the file's EXIF `ModifyDate`
+and `OffsetTime` (round 1). D05 was shifted with **Shift by set number
+of hours (time zone adjust)**, +3, and the catalog read before the edit
+(its backups, and the main file without its WAL) and after (a copy with
+its WAL):
+
+| | before | after |
+|---|---|---|
+| `Adobe_images.captureTime` | `2024-07-03T14:00:00+02:00` | `2024-07-03T17:00:00.000` |
+| XMP `exif:DateTimeOriginal` | none | `2024-07-03T17:00:00.000` |
+| XMP `photoshop:DateCreated` | none | `2024-07-03T17:00:00.000` |
+
+- **The offset is gone from the catalog.** The clock time moved by the
+  three hours asked, and nothing in the catalog says +02:00 any more:
+  the edit added the two XMP dates, both without an offset.
+- **The file is untouched** and still says `+02:00` (EXIF `OffsetTime`,
+  `xmp:ModifyDate` `14:00:00+02:00`): the one place the offset is left.
+- So "time zone adjust" removed the time zone. A photo whose offset is
+  in `exif:DateTimeOriginal` keeps it through the same dialog (E01,
+  round 2).

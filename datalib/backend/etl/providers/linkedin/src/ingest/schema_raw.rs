@@ -1,6 +1,7 @@
 //! Raw-store schema for the LinkedIn data-export provider — the
 //! authoritative *manifest* of every file we try to ingest.
 
+use datalib_store_meta::Migration;
 use uuid::Uuid;
 
 /// One row per file we expect in a complete LinkedIn export.
@@ -16,6 +17,8 @@ pub struct KnownFile {
     /// Natural-key column(s) for the row PK, in priority order. When all
     /// are empty for a row we fall back to a uuidv5 row hash. Empty =
     /// always hash (the common case — most LinkedIn CSVs have no id).
+    /// Not read for a `message_shaped` file, whose key is
+    /// [`super::messages::message_ids`]'s.
     pub id_cols: &'static [&'static str],
     /// True for the conversation feeds that share the `messages.csv`
     /// schema (`CONVERSATION ID, FROM, TO, DATE, CONTENT, …`); render
@@ -25,13 +28,18 @@ pub struct KnownFile {
     pub note: &'static str,
 }
 
+/// Each rung runs once on a store from before it; the README beside the
+/// etl crate (§"The migration ladder") has the rules.
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "messages are keyed by conversation, time and text",
+    apply: |conn| Box::pin(super::messages::rekey_messages(conn)),
+}];
+
 /// Raw table that holds ingested `Articles/**/*.html` (the user's
 /// published long-form posts). Not a CSV, so it's handled specially by
 /// the walker, but enumerated in [`KNOWN_FILES`] like everything else.
 pub const ARTICLES_TABLE: &str = "articles";
-
-/// Raw table of `Connections.csv`, keyed by [`connection_key`].
-pub const CONNECTIONS_TABLE: &str = "connections";
 
 /// Every file a complete LinkedIn export can contain, as of the
 /// 06-2026 "Complete" export format. A row here gives its file a natural
@@ -93,13 +101,6 @@ pub const KNOWN_FILES: &[KnownFile] = &[
 
 pub fn known_file(table: &str) -> Option<&'static KnownFile> {
     KNOWN_FILES.iter().find(|f| f.table == table)
-}
-
-/// The raw `connections.id`: the member's profile URL, the export's
-/// one stable field for a connection, so the same connection keeps
-/// one row across re-exports.
-pub fn connection_key(url: &str) -> String {
-    url.to_string()
 }
 
 /// Canonical table names of the message-shaped feeds, in manifest order.

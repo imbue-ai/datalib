@@ -25,9 +25,9 @@ describe("growth", () => {
 describe("withPage", () => {
   const win = {
     pieces: [piece("b")],
-    before: 5,
-    after: 9,
-  } as unknown as DocumentResponse;
+    before: "c5",
+    after: "c9",
+  } as DocumentResponse;
 
   /// A page above takes its own cursor above; one below, its own below;
   /// the window's own nodes stay the same objects, so the body sees them
@@ -39,10 +39,14 @@ describe("withPage", () => {
       "above",
     );
     expect(above.pieces.map((p) => ("uuid" in p ? p.uuid : null))).toEqual(["a", "b"]);
-    expect([above.before, above.after]).toEqual([null, 9]);
+    expect([above.before, above.after]).toEqual([null, "c9"]);
     expect(above.pieces[1]).toBe(win.pieces[0]);
-    const below = withPage(win, { pieces: [piece("c")], after: 12 } as DocumentResponse, "below");
-    expect([below.before, below.after]).toEqual([5, 12]);
+    const below = withPage(
+      win,
+      { pieces: [piece("c")], after: "c12" } as DocumentResponse,
+      "below",
+    );
+    expect([below.before, below.after]).toEqual(["c5", "c12"]);
   });
 });
 

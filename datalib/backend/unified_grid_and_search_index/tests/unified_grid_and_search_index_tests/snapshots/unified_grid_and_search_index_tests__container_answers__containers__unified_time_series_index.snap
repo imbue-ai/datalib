@@ -1,0 +1,13 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/container_answers.rs
+expression: out
+---
+# the nodes that are not inside a document
+uuid="00000000-0000-8878-9f6d-a7e716d7d35f" source_id="unified_time_series_index" kind="Index" name="Time Series Index" parent_uuid="00000000-0000-8f59-b38d-2e00d97402fb" sort_key="" is_place=1 place_uuid="00000000-0000-8f59-b38d-2e00d97402fb" row_is_document=0 row_provider="datalib" row_source_label="Datalib"
+uuid="00000000-0000-89c1-8b6a-3207abdef2d4" source_id="unified_time_series_index" kind="Step" name="unified_time_series_index/time_series_index" parent_uuid="00000000-0000-8878-9f6d-a7e716d7d35f" sort_key="" is_place=0 place_uuid="00000000-0000-8878-9f6d-a7e716d7d35f" row_is_document=0 row_provider="datalib" row_source_label="Datalib"
+
+# The Library tree's places, level by level
+source:unified_time_series_index
+
+# at:<place>
+at:00000000-0000-8878-9f6d-a7e716d7d35f -> 00000000-0000-89c1-8b6a-3207abdef2d4

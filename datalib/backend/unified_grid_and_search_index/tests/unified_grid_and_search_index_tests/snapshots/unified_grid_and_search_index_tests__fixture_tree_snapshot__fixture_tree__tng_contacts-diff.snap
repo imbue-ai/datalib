@@ -3,9 +3,9 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: text
 ---
 Address Book "Bridge"  00000000-0000-865f-8ebb-f32b5314f4f0 [place]
-  Contact "Jean-Luc Picard"  00000000-0000-825c-a3c4-1fb84e9bfce6 [document]
-  Contact "Data"  00000000-0000-86be-a0a0-341fa48bbc80 [document]
-  Contact "Worf"  00000000-0000-8195-8ee2-d14cb601f004 [document]
+  Contact "Jean-Luc Picard"  00000000-0000-85dc-aab3-0120881e84fc [document]
+  Contact "Data"  00000000-0000-8893-943f-b4630edc4d5c [document]
+  Contact "Worf"  00000000-0000-8b5f-b216-2e2b489781de [document]
 Address Book "Maquis"  00000000-0000-8c7f-bd43-f865b549e521 [place]
-  Contact "Kalita"  00000000-0000-819d-aad9-cb628fc3bec0 [document]
-  Contact "Ro Laren"  00000000-0000-8429-b938-7d1e51384182 [document]
+  Contact "Kalita"  00000000-0000-8052-bb11-94d38d3437aa [document]
+  Contact "Ro Laren"  00000000-0000-8467-bc98-6c66e85294d0 [document]

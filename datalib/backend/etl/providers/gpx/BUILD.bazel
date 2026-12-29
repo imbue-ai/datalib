@@ -1,0 +1,38 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# Made-up GPX files: tests/fixtures/gpx_tng/README.md.
+filegroup(
+    name = "gpx_fixture",
+    srcs = glob(
+        ["tests/fixtures/gpx_tng/**/*.gpx"],
+        allow_empty = False,
+    ),
+    visibility = ["//visibility:public"],
+)
+
+rust_library(
+    name = "datalib_etl_gpx",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_etl_gpx",
+    edition = "2021",
+    proc_macro_deps = [
+        "@datalib_crates//:async-trait",
+    ],
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/files:datalib_etl_files",
+        "//datalib/backend/etl/providers/gpx_config:datalib_etl_gpx_config",
+        "//datalib/backend/gpx:datalib_gpx",
+        "//datalib/backend/time:datalib_time",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:sqlx",
+    ],
+)
+
+rust_test(
+    name = "gpx_unittests",
+    size = "small",
+    crate = ":datalib_etl_gpx",
+    edition = "2021",
+)

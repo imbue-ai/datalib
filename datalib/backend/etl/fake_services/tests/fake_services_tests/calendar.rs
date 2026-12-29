@@ -150,7 +150,7 @@ async fn a_window_keeps_only_the_events_in_its_days() {
     let _fakes = Fakes::start(&BTreeMap::from([(GOOGLE, seed())])).expect("the fakes serve");
     let store = tempfile::tempdir().unwrap();
     let window = Window {
-        start: Some(chrono::NaiveDate::from_ymd_opt(2026, 3, 15).unwrap()),
+        start: Some(jiff::civil::date(2026, 3, 15)),
         end: None,
     };
 

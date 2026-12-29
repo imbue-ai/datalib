@@ -74,7 +74,7 @@ async fn rows_at_main<T>(
     if !std::fs::metadata(&path).is_ok_and(|m| m.len() > 0) {
         return Ok(Vec::new());
     }
-    let main = datalib_pin::open_reader(&path)
+    let main = datalib_pin::open_reader_on_main(&path)
         .await
         .with_context(|| format!("open {}", path.display()))?;
     let head = datalib_pin::head(&main).await;

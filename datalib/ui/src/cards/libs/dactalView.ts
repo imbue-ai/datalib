@@ -1,6 +1,6 @@
 // `dactalView()` in card source returns a CardRender for the DACTAL
 // explorer — query your datalib_nodes with DACTAL's query language and table
-// UI (https://dactal.org). It sits alongside gridView/documentView as a
+// UI (https://dactal.org). It sits alongside searchView/documentView as a
 // view the user can open in any card; it does not touch the default grid.
 //
 // The page runs in a sandboxed iframe: `sandbox="allow-scripts"` with no
@@ -77,7 +77,7 @@ export function dactalView(opts?: { load?: string; q?: string }): CardRender {
     window.addEventListener("message", onMessage);
 
     // Future: a `dactal:open` message so a DACTAL row can open a
-    // Datalib document card via ctx.host.openCards(`documentView("<uuid>")`).
+    // Datalib document card via ctx.host.open(`documentView("<uuid>")`).
     return () => {
       window.removeEventListener("message", onMessage);
       frame.remove();

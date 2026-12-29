@@ -141,8 +141,8 @@ fn update_time_iso(v: &Value) -> Option<String> {
         Value::String(s) => Some(s.clone()),
         Value::Number(n) => {
             let secs = n.as_f64()?;
-            let t = chrono::DateTime::from_timestamp(secs.trunc() as i64, 0)?;
-            Some(t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            let t = jiff::Timestamp::from_second(secs.trunc() as i64).ok()?;
+            Some(datalib_time::IsoOffsetTimestamp::from_timestamp(t).to_rfc9557_secs())
         }
         _ => None,
     }

@@ -14,13 +14,11 @@
 //! - on one markdown line — a list item, a table cell, link text, a
 //!   heading, a paragraph: [`escape_md_inline`];
 //! - a multi-line plain-text body: [`escape_md_block`];
-//! - text in another markup that must not open markdown's own
-//!   constructs (Slack's mrkdwn): [`escape_md_syntax`];
 //! - markdown someone else wrote goes in as written: the page renders
 //!   each message alone and sanitizes it
 //!   (docs/dev/data_architecture_parse_and_render.md), and
 //!   [`close_open_blocks`] closes what it leaves open;
-//! - a link destination: [`md_link_dest`];
+//! - a link destination: [`md_link_dest`], and its title: [`md_link_title`];
 //! - inside a code span: [`md_code_span`].
 //!
 //! A subject, a name or a filename also goes through
@@ -121,41 +119,36 @@ pub fn escape_md_block(s: &str) -> String {
         .join("\n")
 }
 
-/// Text written in another markup — Slack's mrkdwn — with markdown's
-/// own syntax escaped, so only that markup's constructs survive: links
-/// and images (`[`, `]`), table cells (`|`), backslash escapes, and
-/// whatever would open a block at the start of a line, which the first
-/// line is only when `starts_line`. HTML entities, `*`, `_`, `~` and
-/// backticks are the other markup's and left alone.
-pub fn escape_md_syntax(text: &str, starts_line: bool) -> String {
-    let mut out = String::with_capacity(text.len() + 8);
-    for (n, line) in text.split('\n').enumerate() {
-        if n > 0 {
-            out.push('\n');
-        }
-        let at_line_start = n > 0 || starts_line;
-        let body = if at_line_start {
-            line.trim_start()
-        } else {
-            line
+/// Text as a person typed it ([`escape_md_block`]), its bare addresses
+/// links.
+pub fn typed_md(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < s.len() {
+        let rest = &s[i..];
+        let Some(url) = next_bare_url(rest) else {
+            out.push_str(&escape_md_block(rest));
+            break;
         };
-        push_indent(&mut out, &line[..line.len() - body.len()], body);
-        let marker = block_marker_at(body).filter(|_| at_line_start);
-        let chars: Vec<(usize, char)> = body.char_indices().collect();
-        for (k, &(i, c)) in chars.iter().enumerate() {
-            let next = chars.get(k + 1).map(|&(_, c)| c);
-            let syntax = match c {
-                '[' | ']' | '|' => true,
-                '\\' => next.is_none_or(|n| n.is_ascii_punctuation()),
-                _ => false,
-            };
-            if syntax || Some(i) == marker {
-                out.push('\\');
-            }
-            out.push(c);
-        }
+        out.push_str(&escape_md_block(&rest[..url.start]));
+        out.push('<');
+        out.push_str(&rest[url.clone()]);
+        out.push('>');
+        i += url.end;
     }
     out
+}
+
+/// Where the next bare web address in typed text is, less the punctuation
+/// a sentence puts after it.
+pub(crate) fn next_bare_url(s: &str) -> Option<std::ops::Range<usize>> {
+    let start = s.find("http://").or_else(|| s.find("https://"))?;
+    let after = &s[start..];
+    let end = after
+        .find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\''))
+        .unwrap_or(after.len());
+    let url = after[..end].trim_end_matches(['.', ',', ')', ']', '!', '?', ';', ':']);
+    Some(start..start + url.len())
 }
 
 /// A URL as a markdown link destination. One that markdown would read
@@ -163,9 +156,10 @@ pub fn escape_md_syntax(text: &str, starts_line: bool) -> String {
 /// spaces and parentheses, with the angle brackets and line breaks that
 /// would end it percent-encoded.
 pub fn md_link_dest(url: &str) -> String {
+    let url = &reference_ampersands_escaped(url);
     let bare = !url
         .chars()
-        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '\\'));
+        .any(|c| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '\\' | '`'));
     if bare && !url.is_empty() {
         return url.to_string();
     }
@@ -175,6 +169,8 @@ pub fn md_link_dest(url: &str) -> String {
         match c {
             '<' => out.push_str("%3C"),
             '>' => out.push_str("%3E"),
+            // It would pair with a code span's after the link.
+            '`' => out.push_str("%60"),
             '\n' => out.push_str("%0A"),
             '\r' => out.push_str("%0D"),
             _ => out.push(c),
@@ -182,6 +178,44 @@ pub fn md_link_dest(url: &str) -> String {
     }
     out.push('>');
     out
+}
+
+/// Text inside a link's double-quoted title: the quote and the
+/// backslash escaped, a line break a space, and a pipe escaped, since a
+/// chip may sit in a table cell. markdown-it HTML-escapes the attribute
+/// it makes of it.
+pub fn md_link_title(s: &str) -> String {
+    reference_ampersands_escaped(s)
+        .replace(['\r', '\n'], " ")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('|', "\\|")
+}
+
+/// `text` with the `&` of each character reference in it (`&lt;`) escaped,
+/// or markdown would read the reference as its character. Any other `&`
+/// stays as it is.
+fn reference_ampersands_escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        out.push_str(if starts_reference(rest) { "&amp;" } else { "&" });
+        rest = &rest[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether markdown would read the `&` that `text` begins with, and what
+/// follows it, as one character.
+pub(crate) fn starts_reference(text: &str) -> bool {
+    let name = &text[1..];
+    let len = name
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
+        .unwrap_or(name.len());
+    len > 0 && name[len..].starts_with(';')
 }
 
 /// Only a web or mail address becomes a link; anything else upstream
@@ -192,17 +226,6 @@ pub fn safe_url(url: &str) -> Option<&str> {
         .iter()
         .any(|scheme| lower.starts_with(scheme))
         .then_some(url)
-}
-
-/// A file the source knows of but has no key for, and does not hold, on
-/// one markdown line: `name — why`. The one spelling every render
-/// writes. A file with a key is written as its key address instead,
-/// and the page draws it missing while it is not held.
-pub fn missing_file(name: &str, why: &str) -> String {
-    format!(
-        "<span class=\"file-missing\">{} — {why}</span>",
-        escape_md_inline(name)
-    )
 }
 
 /// `md` as a block quote.
@@ -647,55 +670,6 @@ mod tests {
         assert_eq!(escape_md_block("-\t-\t-"), "\\-\t-\t-");
     }
 
-    /// The grid's Contents cell (`plain_text`) reads an escaped string
-    /// back as it was typed. Strings are drawn from markdown's
-    /// punctuation, less what `plain_text` drops on purpose whatever the
-    /// escaping: anything shaped like a tag, a run of punctuation with no
-    /// word in it (a divider), a bare `(http…)`, and runs of whitespace,
-    /// which it reads as one space. Emphasis is a block's to keep, so a
-    /// block's strings have no `*` or `_`.
-    #[test]
-    fn plain_text_reads_an_escaped_string_as_typed() {
-        const PUNCT: &[char] = &[
-            '[', ']', '(', ')', '!', '#', '-', '+', '=', '|', '\\', '~', '`', '*', '_', ':', '/',
-            '.', '&', ';', '"', '\'', '{', '}', '%', '$', '1',
-        ];
-        let plain = |md: &str| datalib_schema::plain_text::plain_text(md, usize::MAX);
-        let mut seed: u64 = 0x1701_d00d_5eed_cafe;
-        let mut next = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        let mut failures = Vec::new();
-        for _ in 0..5000 {
-            let words: Vec<String> = (0..1 + next() % 4)
-                .map(|_| {
-                    let mut w = String::from(if next() % 2 == 0 { "a" } else { "bm" });
-                    for _ in 0..next() % 6 {
-                        w.push(PUNCT[(next() % PUNCT.len() as u64) as usize]);
-                    }
-                    w
-                })
-                .collect();
-            let typed = words.join(" ");
-            if plain(&escape_md_inline(&typed)) != typed {
-                failures.push(("inline", typed.clone(), escape_md_inline(&typed)));
-            }
-            let block: String = words
-                .join("\n")
-                .chars()
-                .filter(|c| !matches!(c, '*' | '_'))
-                .collect();
-            let squashed = block.split_whitespace().collect::<Vec<_>>().join(" ");
-            if plain(&escape_md_block(&block)) != squashed {
-                failures.push(("block", block.clone(), escape_md_block(&block)));
-            }
-        }
-        failures.truncate(10);
-        assert!(failures.is_empty(), "{failures:#?}");
-    }
     /// A message that leaves a block open no longer takes the messages
     /// after it into that block.
     #[test]

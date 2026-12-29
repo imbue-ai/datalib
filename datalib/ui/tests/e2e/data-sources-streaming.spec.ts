@@ -7,7 +7,7 @@
 // has to be true while they are parked:
 //
 //   1. **The Pipeline table shows the whole chain in flight at once.**
-//      The index's Queue cell counts the work its producers handed it;
+//      The server counts the work the index's producers handed it;
 //      each render and the index behind it read Running, or Waiting for
 //      the next seal once it has read the last, *while the download is
 //      still Running* — not Queued behind it.
@@ -37,13 +37,14 @@ import {
   expandGroup,
   GRID,
   type GridApi,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   pipelineRow,
   readRow,
   savedConfig,
   SEARCH_ROWS,
   searchAndAwaitResults,
   searchHeader,
+  untilGridLoaded,
   selectRowByUuid,
   untilRowFinishesNewRun,
   untilNoSyncThenReload,
@@ -90,7 +91,7 @@ async function resolveDataRoot(request: APIRequestContext): Promise<string> {
 }
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 
@@ -106,14 +107,17 @@ async function writeConfig(page: Page, text: string) {
 }
 
 /// One reading of the Pipeline rows this spec watches — each row's
-/// status word and its Queue — so "at once" means one reading.
+/// status word and its queue — so "at once" means one reading. The queue is
+/// the server's number: the page draws none when it is 0.
 async function readRows(page: Page, ids: readonly string[]) {
   const status: Record<string, string> = {};
-  const queue: Record<string, string> = {};
+  const queue: Record<string, number | null> = {};
+  const { rows } = (await (await page.request.get("/api/manage/rows")).json()) as {
+    rows: { key: string; queue: { value: number | null } | null }[];
+  };
   for (const id of ids) {
-    const drawn = await readRow(page, id);
-    status[id] = drawn.status;
-    queue[id] = drawn.queue;
+    status[id] = (await readRow(page, id)).status;
+    queue[id] = rows.find((r) => r.key === id)?.queue?.value ?? null;
   }
   return { status, queue };
 }
@@ -232,6 +236,7 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "'${STEP_BIN}' run unified_grid_and_search_index"
+config_entries = true
 inputs = [${sources.map(([id]) => `"${id}/render_markdown"`).join(", ")}]
 reads = "pinned"
 locks = ["index"]
@@ -287,14 +292,22 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     ).toBe("running");
 
     // ── 4. the person's columns outlive a refresh ───────────────────
+    // Oldest first, so what arrives lands below: a row landing above
+    // renumbers every row under it, and the grid draws those again.
+    const touched = searchHeader(grid, "touched_at");
+    await expect(async () => {
+      if (!(await touched.locator(".slick-sort-indicator-asc").count())) await touched.click();
+      await expect(touched.locator(".slick-sort-indicator-asc")).toHaveCount(1, { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+    await untilGridLoaded(grid);
     // The grid hides Size until a person asks for it. Show it the way
     // the column picker does, and mark the rows' elements to see which
     // ones the refreshes below redraw.
-    expect(await hiddenColumns(grid)).toContain("byte_size");
+    expect(await hiddenColumns(grid)).toContain("size_bytes");
     await grid.evaluate(() =>
-      (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.showColumns(["byte_size"]),
+      (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.showColumns(["size_bytes"]),
     );
-    expect(await hiddenColumns(grid)).not.toContain("byte_size");
+    expect(await hiddenColumns(grid)).not.toContain("size_bytes");
     const explorePaints = await watchPaints(grid.locator(".grid-box"));
     await grid
       .locator(SEARCH_ROWS)
@@ -303,14 +316,14 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     // ── 1. the Pipeline table shows the whole chain in flight ───────
     // In one reading: both downloads Running, the render behind each and
     // the index behind both started (Running, or Waiting between passes),
-    // and a figure in the index's Queue: the scheduler keeps a `queued`
+    // and a count for the index's queue: the scheduler keeps a `queued`
     // gauge per producer.
     let last = await readRows(page, STEPS);
     const started = (id: string) =>
       INGESTS.includes(id)
         ? last.status[id] === "Running"
         : ["Running", "Waiting"].includes(last.status[id]);
-    const inFlight = () => STEPS.every(started) && /^[\d,]+$/.test(last.queue[INDEX]);
+    const inFlight = () => STEPS.every(started) && last.queue[INDEX] !== null;
     await expect
       .poll(
         async () => {
@@ -375,7 +388,7 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
     expect(
       await hiddenColumns(grid),
       "a refresh of the same query hid a column the person showed",
-    ).not.toContain("byte_size");
+    ).not.toContain("size_bytes");
     const keptSearch = await grid
       .locator(`${SEARCH_ROWS}[data-probe]`)
       .evaluateAll((els) => els.map((el) => el.getAttribute("data-row")));
@@ -402,13 +415,16 @@ ${sources.map(([id, type]) => source(id, type)).join("")}${applets()}`;
       .poll(() => statusOf(page, ingest), { timeout: 60_000, intervals: [250] })
       .toBe("Running");
 
-    await pipelineRow(page, ingest).locator('[col-id="status"] .tg-status').dblclick();
+    // Beside the table (⌥), which has to stay to show the run finish.
+    await pipelineRow(page, ingest)
+      .locator('[col-id="status"] .tg-status')
+      .dblclick({ modifiers: ["Alt"] });
     const log = shownCards(page).filter({ has: page.locator(".rl-panel") });
     const lines = log.locator(".rl-grid .slick-row:not(.slick-group)");
     await expect(lines.first()).toBeVisible({ timeout: 10_000 });
     const before = await logLineCount(log);
 
-    const menu = page.locator(".slick-context-menu");
+    const menu = page.locator(".chip-menu");
     await expect(async () => {
       await lines.first().locator(".slick-cell.l0").click({ button: "right", timeout: 1_000 });
       await expect(menu).toBeVisible({ timeout: 1_000 });

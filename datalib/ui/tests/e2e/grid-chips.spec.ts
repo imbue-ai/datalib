@@ -1,5 +1,13 @@
 import { test, expect } from "@playwright/test";
-import { SEARCH_MENU, cardOf, searchMenuItem, stubClipboard } from "./grid-helpers";
+import {
+  GRID,
+  TOP_MENU,
+  cardOf,
+  searchMenuItem,
+  stubClipboard,
+  entryChip,
+  backButton,
+} from "./grid-helpers";
 
 // The search grid's Author cell is the same chip a document draws
 // (docs/dev/chips.md § "In a grid"): a link with the handle, the
@@ -12,7 +20,7 @@ type Row = { uuid: string; author_handle: string | null; author_ref: { id: strin
 
 // Slack's authors all carry a handle, and the grid draws only the rows in
 // view, so the grid is opened on Slack rather than on everything.
-const SLACK_ROWS = "/searchView()::q%3Dsource_id%3Aslack";
+const SLACK_ROWS = `${GRID}::q%3Dsource%3Aslack`;
 
 async function anAuthorChip(page: import("@playwright/test").Page) {
   await page.goto(SLACK_ROWS);
@@ -24,7 +32,7 @@ async function anAuthorChip(page: import("@playwright/test").Page) {
 
 test("an author with a handle is drawn as a chip link", async ({ page, request }) => {
   const resp = await request.get(
-    "/applet/unified_grid_and_search_index/search?q=source_id%3Aslack&limit=200",
+    "/applet/unified_grid_and_search_index/search?q=source%3Aslack&limit=200",
   );
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: Row[] };
@@ -48,7 +56,7 @@ test("right-click on the chip offers its copies, and a double-click opens the pe
   await stubClipboard(page);
 
   await chip.click({ button: "right" });
-  await expect(page.locator(SEARCH_MENU)).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(TOP_MENU)).toBeVisible({ timeout: 5_000 });
   await searchMenuItem(page, `Copy ${value}`).click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied))
@@ -60,7 +68,9 @@ test("right-click on the chip offers its copies, and a double-click opens the pe
   const card = page.locator(".person");
   await expect(card.locator(".person-name")).not.toHaveText("", { timeout: 10_000 });
   await expect(card.locator(".person-section").first()).toHaveClass(/person-seen-here/);
-  // The grid's own search is left as it was.
+  // The person takes the grid's place, and Back brings the grid back on
+  // the search it was on.
+  await backButton(page).click();
   await expect(grid).toHaveAttribute("data-shown-query", query);
 });
 
@@ -72,9 +82,7 @@ test("a row's Source is a group chip that resolves, copies its id and opens its 
 }) => {
   await page.goto(SLACK_ROWS);
   await page.locator(".grid-box .slick-row").first().waitFor({ timeout: 10_000 });
-  const chip = page
-    .locator('.grid-box .slick-cell a.chip[data-entity="datalib:group/slack"]')
-    .first();
+  const chip = page.locator(`.grid-box .slick-cell ${entryChip("slack")}`).first();
   await expect(chip).toBeVisible({ timeout: 10_000 });
   // Resolved: the hover goes past the name to what the group is and its
   // status, which only `/api/entities` knows.
@@ -82,7 +90,7 @@ test("a row's Source is a group chip that resolves, copies its id and opens its 
 
   await stubClipboard(page);
   await chip.click({ button: "right" });
-  await expect(page.locator(SEARCH_MENU)).toBeVisible({ timeout: 5_000 });
+  await expect(page.locator(TOP_MENU)).toBeVisible({ timeout: 5_000 });
   await searchMenuItem(page, "Copy slack").click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as { __copied?: string }).__copied))

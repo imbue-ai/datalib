@@ -491,7 +491,7 @@ async fn what_a_sync_could_not_store_is_a_problem_row_until_it_is_stored() {
     );
 
     let unstored = format!(
-        "dav_resources:{}",
+        "listed_dav_resources:{}",
         datalib_etl_web::dav::state::resource_id(
             &datalib_etl_contacts::ingest::db::addressbook_pk("carddav.enterprise.test", BOOK),
             &format!("{BOOK}tng-data.vcf")
@@ -725,8 +725,8 @@ async fn an_address_book_the_server_no_longer_lists_goes_with_its_cards() {
     assert_eq!(stored_uids(&store).await, None);
     for sql in [
         test_sql!("SELECT CAST(count(*) AS TEXT) FROM addressbooks"),
-        test_sql!("SELECT CAST(count(*) AS TEXT) FROM dav_resources"),
-        test_sql!("SELECT CAST(count(*) AS TEXT) FROM dav_resources_bookkeeping"),
+        test_sql!("SELECT CAST(count(*) AS TEXT) FROM listed_dav_resources"),
+        test_sql!("SELECT CAST(count(*) AS TEXT) FROM listed_dav_resources_bookkeeping"),
     ] {
         assert_eq!(
             scalar(&store, sql.clone()).await.as_deref(),
@@ -783,7 +783,7 @@ async fn a_home_listing_that_names_nothing_deletes_no_address_book() {
     assert!(second.is_err(), "{second:?}");
     for sql in [
         test_sql!("SELECT CAST(count(*) AS TEXT) FROM addressbooks"),
-        test_sql!("SELECT CAST(count(*) AS TEXT) FROM dav_resources"),
+        test_sql!("SELECT CAST(count(*) AS TEXT) FROM listed_dav_resources"),
     ] {
         assert_eq!(
             scalar(&store, sql.clone()).await.as_deref(),

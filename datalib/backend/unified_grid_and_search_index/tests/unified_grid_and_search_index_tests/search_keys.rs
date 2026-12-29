@@ -1,7 +1,6 @@
-//! What the keys for where a row lives find in the TNG library, as
-//! `docs/dev/plans/containers_as_nodes.md` has them: `channel:` keeps
+//! What the keys for where a row lives find in the TNG library: `channel:` keeps
 //! every row under a channel of that name, `subject:` every row under a
-//! document of that name, and `datalib_node_id:` a node and every row
+//! document of that name, and `under:` a node and every row
 //! under it. Each case names rows it must find and rows it must not, by
 //! their source's own id.
 
@@ -17,7 +16,7 @@ use crate::container_answers::library;
 use crate::fixture_db_snapshot::fixture_db_path;
 use datalib_sql::test_sql;
 
-/// A grid row by `(source_id, kind, upstream_id)`.
+/// A node by `(source_id, kind, upstream_id)`.
 type Row = (&'static str, &'static str, &'static str);
 
 const SLACK_BRIDGE: Row = ("slack", "Slack Channel", "C_BRIDGE");
@@ -39,6 +38,28 @@ const DISCORD_BRIDGE_MESSAGE: Row = ("discord", "Discord Message", "123515374141
 const DISCORD_RIFT_THREAD: Row = ("discord", "Discord Chat", "1235156257996801702");
 const DISCORD_RIFT_MESSAGE: Row = ("discord", "Discord Message", "1235157767946241703");
 const DISCORD_TEN_FORWARD_MESSAGE: Row = ("discord", "Discord Message", "1235304736358401701");
+
+const GOOGLE_CHAT_SENIOR_STAFF: Row = ("google-chat", "Google Chat Space", "spaces/AAAAStaff01");
+const GOOGLE_CHAT_SENIOR_STAFF_MESSAGE: Row = (
+    "google-chat",
+    "Google Chat Message",
+    "spaces/AAAAStaff01/messages/m1.m1",
+);
+const GOOGLE_CHAT_SENIOR_STAFF_REACTION: Row = (
+    "google-chat",
+    "Google Chat Reaction",
+    "spaces/AAAAStaff01/messages/m1.m1#👍",
+);
+const GOOGLE_CHAT_GROUP: Row = ("google-chat", "Google Chat", "spaces/AAAAGroup01");
+const GOOGLE_CHAT_RIKER_DM_MESSAGE: Row = (
+    "google-chat",
+    "Google Chat Message",
+    "spaces/AAAARikerDM/messages/m1.m1",
+);
+const TAKEOUT_TEN_FORWARD: Row = ("google-takeout", "Google Chat Space", "AAAATenFwd");
+const TAKEOUT_TEN_FORWARD_MESSAGE: Row =
+    ("google-takeout", "Google Chat Message", "AAAATenFwd/N1/N1");
+const TAKEOUT_BRIDGE_DM: Row = ("google-takeout", "Google Chat", "TNG-BRIDGE");
 
 const NOTION_HANDBOOK: Row = (
     "notion",
@@ -75,10 +96,12 @@ const WHATSAPP_BRIDGE_CREW: Row = ("whatsapp", "WhatsApp Chat", "bridge-crew@g.u
 const CALENDAR_BRIDGE_EVENT: Row = (
     "tng_calendar",
     "Event",
-    "Bridge#tng-risa-shore-leave@enterprise.test",
+    "tng-risa-shore-leave@enterprise.test",
 );
-const CONTACTS_BRIDGE_CARD: Row = ("tng_contacts", "Contact", "Bridge#tng-riker");
+const CONTACTS_BRIDGE_CARD: Row = ("tng_contacts", "Contact", "tng-riker");
 const EMAIL_BRIDGE_LABEL: Row = ("tng_email", "Email Label", "mbox-5dfc09e7c0685f33299b3753");
+const EMAIL_BRIEFING: Row = ("tng_email", "Email", "19b8d627a801a2b0");
+const EMAIL_BRIEFING_2: Row = ("tng_email", "Email", "19b8db4e0401a2b1");
 
 /// A query, where `{node}` stands for the uuid of `node`.
 struct Case {
@@ -89,6 +112,27 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
+    // `id:` finds an email by the `Message-ID` its sender stamped on it,
+    // as well as by its source's own id; the same text pasted as free
+    // text does not.
+    Case {
+        query: "id:briefing-001@enterprise.starfleet",
+        node: None,
+        finds: &[EMAIL_BRIEFING],
+        misses: &[EMAIL_BRIEFING_2],
+    },
+    Case {
+        query: "id:19b8d627a801a2b0",
+        node: None,
+        finds: &[EMAIL_BRIEFING],
+        misses: &[EMAIL_BRIEFING_2],
+    },
+    Case {
+        query: "briefing-001@enterprise.starfleet",
+        node: None,
+        finds: &[],
+        misses: &[EMAIL_BRIEFING],
+    },
     // A channel's name is stored without Slack's and Discord's `#`, and
     // the key keeps what is under the channel, whatever its document is
     // called: Discord's threads under #bridge carry their own names.
@@ -125,6 +169,31 @@ const CASES: &[Case] = &[
             CONTACTS_BRIDGE_CARD,
             EMAIL_BRIDGE_LABEL,
         ],
+    },
+    // A named Google Chat space is one document, and `channel:` finds it
+    // and every row in it; a group chat or a direct message is no channel.
+    Case {
+        query: r#"channel:"Senior Staff""#,
+        node: None,
+        finds: &[
+            GOOGLE_CHAT_SENIOR_STAFF,
+            GOOGLE_CHAT_SENIOR_STAFF_MESSAGE,
+            GOOGLE_CHAT_SENIOR_STAFF_REACTION,
+        ],
+        misses: &[GOOGLE_CHAT_GROUP, GOOGLE_CHAT_RIKER_DM_MESSAGE],
+    },
+    // Takeout's copy of a named space is found the same way.
+    Case {
+        query: r#"channel:"Ten Forward regulars""#,
+        node: None,
+        finds: &[TAKEOUT_TEN_FORWARD, TAKEOUT_TEN_FORWARD_MESSAGE],
+        misses: &[TAKEOUT_BRIDGE_DM],
+    },
+    Case {
+        query: "channel:*",
+        node: None,
+        finds: &[GOOGLE_CHAT_SENIOR_STAFF, TAKEOUT_TEN_FORWARD],
+        misses: &[GOOGLE_CHAT_GROUP, TAKEOUT_BRIDGE_DM],
     },
     // A Discord thread is a document under its channel.
     Case {
@@ -170,7 +239,7 @@ const CASES: &[Case] = &[
     },
     // A container node and everything under it.
     Case {
-        query: "datalib_node_id:{node}",
+        query: "under:{node}",
         node: Some(SLACK_BRIDGE),
         finds: &[
             SLACK_BRIDGE,
@@ -180,9 +249,9 @@ const CASES: &[Case] = &[
         ],
         misses: &[SLACK_ENGINEERING_MESSAGE, SLACK_TEN_FORWARD_THREAD],
     },
-    // A document node and its rows: what `datalib_document_id:` keeps.
+    // A document node and its rows.
     Case {
-        query: "datalib_node_id:{node}",
+        query: "under:{node}",
         node: Some(DISCORD_RIFT_THREAD),
         finds: &[DISCORD_RIFT_THREAD, DISCORD_RIFT_MESSAGE],
         misses: &[DISCORD_BRIDGE_MESSAGE, DISCORD_ENTERPRISE_BRIDGE],

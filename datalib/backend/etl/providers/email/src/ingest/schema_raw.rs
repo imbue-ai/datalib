@@ -4,13 +4,17 @@
 //!
 //! The `.eml` in the CAS is the canonical body; everything here is metadata
 //! around it, and there is deliberately no `email_attachments` table. What
-//! each table holds, and why the `.eml` hash lives on `email_blobs` rather
-//! than on `emails`, is in this provider's INGEST.md.
+//! each table holds is in `docs/user/sources/email.md` §"The raw store";
+//! why the `.eml` hash lives on `email_blobs` rather than on `emails` is
+//! in this provider's INGEST.md.
 
 use std::borrow::Cow;
+use std::path::Path;
 
-use datalib_etl::blob_cas::CasEdgeRow as _;
+use anyhow::Context as _;
+use datalib_etl::blob_cas::{self, BlobCas, CasEdgeRow as _};
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload};
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, RawTable};
 use serde_json::Value;
@@ -231,7 +235,7 @@ pub struct EmailRow {
     pub references_header: Option<String>,
     pub received_at: Option<String>,
     pub sent_at: Option<String>,
-    pub size: Option<i64>,
+    pub size_bytes: Option<i64>,
     pub subject: Option<String>,
     pub from_json: Option<String>,
     pub to_json: Option<String>,
@@ -240,6 +244,29 @@ pub struct EmailRow {
     pub label_ids: Option<String>,
     pub preview: Option<String>,
 }
+
+/// The first message id in a column, in one form: without the angle brackets
+/// that JMAP leaves off, a header has, and `In-Reply-To` with two ids in it
+/// still has between them. The columns themselves hold what upstream sent.
+#[macro_export]
+macro_rules! first_message_id {
+    ($column:literal) => {
+        concat!(
+            "nullif(substr(trim(replace(replace({",
+            $column,
+            "}, '<', ' '), '>', ' ')), 1, instr(trim(replace(replace({",
+            $column,
+            "}, '<', ' '), '>', ' ')) || ' ', ' ') - 1), '')"
+        )
+    };
+}
+
+/// An email by its message id, which is what a reply calls it.
+pub const EMAILS_BY_MESSAGE_ID: RawIndex = RawIndex::new(
+    "emails_by_message_id",
+    "emails",
+    first_message_id!("message_id"),
+);
 
 /// What `_source.via` says of a row the Gmail API answered for.
 pub const GMAIL_API_VIA: &str = "gmail.googleapis.com";
@@ -323,7 +350,7 @@ impl EmailRow {
             references_header,
             received_at,
             sent_at,
-            size,
+            size_bytes: size,
             subject,
             from_json,
             to_json,
@@ -487,18 +514,16 @@ impl EmailKeywordRow {
 
 // ── CAS edge ────────────────────────────────────────────────────────
 
-/// `email_blobs` — CAS edge from an email to its `.eml` bytes: one row
-/// per email, for the `blobId` its payload names, the last `.eml` written
-/// for it. `blake3` is NULL until the blob download pass stores the bytes
-/// and backfills the hash. The universal `(ref, blake3)` index supports
-/// the "have we stored this `.eml`?" skip-check and render's
-/// `blob_id IN (…) AND blake3 IS NOT NULL` projection.
+/// `email_blobs` — CAS edge from an email (`owner_id`) to its `.eml`
+/// bytes, named by the `blobId` its payload names (`name`): one row per
+/// email, the last `.eml` written for it. `blake3` is NULL until the
+/// blob download pass stores the bytes.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "email_blobs")]
 pub struct EmlBlobRow {
     pub id: String,
-    pub email_id: String,
-    pub blob_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -506,8 +531,8 @@ impl EmlBlobRow {
     pub fn new(email_id: &str, blob_id: &str) -> Self {
         Self {
             id: Self::pk_recipe(email_id, blob_id),
-            email_id: email_id.to_string(),
-            blob_id: blob_id.to_string(),
+            owner_id: email_id.to_string(),
+            name: blob_id.to_string(),
             blake3: None,
         }
     }
@@ -515,15 +540,15 @@ impl EmlBlobRow {
 
 /// `email_remote_media` — CAS edge from an email to a remote image its
 /// HTML loads (`datalib_etl::remote_media`), keyed by the URL as it is fetched. One row
-/// per `(email_id, url)`, listed once the email's `.eml` is held;
+/// per email and URL, listed once the email's `.eml` is held;
 /// `blake3` is NULL until a person lets it load and the download fetches
 /// it (`remote_images`).
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "email_remote_media")]
 pub struct RemoteMediaRow {
     pub id: String,
-    pub email_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -531,8 +556,8 @@ impl RemoteMediaRow {
     pub fn new(email_id: &str, url: &str) -> Self {
         Self {
             id: Self::pk_recipe(email_id, url),
-            email_id: email_id.to_string(),
-            url: url.to_string(),
+            owner_id: email_id.to_string(),
+            name: url.to_string(),
             blake3: None,
         }
     }
@@ -663,7 +688,75 @@ pub const LADDER: &[Migration] = &[
         name: "every mbox is read again, to keep its labels out of the stored .eml",
         apply: |conn| Box::pin(forget_mbox_read_stamps(conn)),
     },
+    Migration {
+        version: 15,
+        name: "emails.size is size_bytes",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "emails",
+                &[("size", "size_bytes")],
+            ))
+        },
+    },
+    Migration {
+        version: 16,
+        name: "a kept listing's stamp is its version; listed_whole is messages_listings",
+        apply: |conn| {
+            Box::pin(async move {
+                dr::rename_columns(conn, "listed_messages", &[("stamp", "version")]).await?;
+                dr::rename_record_table(conn, "listed_whole", "messages_listings").await?;
+                dr::rename_columns(conn, "messages_listings", &[("scope", "id")]).await
+            })
+        },
+    },
+    Migration {
+        version: 17,
+        name: "a whole read's settings are kept in read_settings, not as a file named ''",
+        apply: |conn| Box::pin(keep_read_settings_apart(conn)),
+    },
+    Migration {
+        version: 18,
+        name: "every stored .eml is typed message/rfc822",
+        apply: |conn| Box::pin(type_every_eml_as_a_message(conn)),
+    },
 ];
+
+/// A JMAP download stored each `.eml` under the type the server answered
+/// with, and Fastmail answers `text/plain`; the blob store takes apart
+/// only a row typed as a message, so no picture or attachment in one
+/// could be read. Every `.eml` an edge names is typed as one in the blob
+/// store beside this store, the one file a rung here writes besides its
+/// own.
+async fn type_every_eml_as_a_message(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    let emls: Vec<String> = sql!(
+        "email.migrate_type_emls.list_eml_hashes",
+        "SELECT DISTINCT blake3 FROM email_blobs WHERE blake3 IS NOT NULL"
+    )
+    .query_scalar()
+    .fetch_all(&mut *conn)
+    .await
+    .context("list the stored .eml files")?;
+    if emls.is_empty() {
+        return Ok(());
+    }
+    let main: String = sql!(
+        "email.migrate_type_emls.locate_store_file",
+        "SELECT file FROM pragma_database_list WHERE name = 'main'"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await
+    .context("find the file this store is")?;
+    let cas = BlobCas::open(&blob_cas::cas_path_for(Path::new(&main))).await?;
+    let retyped = cas.retype(&emls, "message/rfc822").await;
+    cas.close().await;
+    tracing::info!(
+        retyped = retyped?,
+        "typed every stored .eml as message/rfc822"
+    );
+    Ok(())
+}
 
 /// The edge an email's `blob_id` named is its `.eml`; one a relabel left
 /// behind goes, with its sidecar row and its problems. The column goes
@@ -674,8 +767,8 @@ async fn keep_one_eml_edge_per_email(conn: &mut SqliteConnection) -> anyhow::Res
         "DELETE FROM problems
           WHERE scope_kind = ?
             AND scope_key IN (SELECT 'email_blobs:' || b.id FROM email_blobs b
-                                JOIN emails e ON e.id = b.email_id
-                               WHERE b.blob_id != e.blob_id)"
+                                JOIN emails e ON e.id = b.owner_id
+                               WHERE b.name != e.blob_id)"
     )
     .query()
     .bind(datalib_problems::ScopeKind::Entity.as_str())
@@ -689,14 +782,14 @@ const ONE_EML_EDGE_PER_EMAIL: [dr::Statement; 3] = [
     dr::Statement {
         what: "deleting the sidecar rows of the .eml edges an email no longer names",
         sql: "DELETE FROM email_blobs_bookkeeping
-       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.email_id
-                     WHERE b.blob_id != e.blob_id)",
+       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.owner_id
+                     WHERE b.name != e.blob_id)",
     },
     dr::Statement {
         what: "deleting the .eml edges an email no longer names",
         sql: "DELETE FROM email_blobs
-       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.email_id
-                     WHERE b.blob_id != e.blob_id)",
+       WHERE id IN (SELECT b.id FROM email_blobs b JOIN emails e ON e.id = b.owner_id
+                     WHERE b.name != e.blob_id)",
     },
     dr::Statement {
         what: "dropping emails.blob_id",
@@ -760,6 +853,38 @@ async fn forget_mbox_read_stamps(conn: &mut SqliteConnection) -> anyhow::Result<
         )
         .query()
         .bind(super::mbox::READ_SCOPE)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Only the settings' hash was kept, as a file with an empty path (no
+/// scanned file has one), so the next read of every mbox and Takeout seed
+/// is made again to record them.
+async fn keep_read_settings_apart(conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    // `READ_SETTINGS_DDL` stays plain text: a store's recorded shape is a
+    // hash over its DDL.
+    Sql::ddl(
+        sql_id!("email.migrate.create_read_settings"),
+        datalib_etl_files::read_stamp::READ_SETTINGS_DDL,
+    )
+    .query()
+    .execute(&mut *conn)
+    .await?;
+    let has_stamps: bool = sql!(
+        "email.migrate.read_settings.has_ingested_files",
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ingested_files')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if has_stamps {
+        sql!(
+            "email.migrate.delete_settings_file_rows",
+            "DELETE FROM ingested_files WHERE rel_path = ''"
+        )
+        .query()
         .execute(&mut *conn)
         .await?;
     }
@@ -837,6 +962,7 @@ pub fn full_ddl() -> Vec<String> {
     out.extend(MailboxRow::all_ddl());
     out.extend(ThreadRow::all_ddl());
     out.extend(EmailRow::all_ddl());
+    out.push(EMAILS_BY_MESSAGE_ID.create_sql());
     out.extend(EmailMailboxRow::all_ddl());
     out.extend(EmailKeywordRow::all_ddl());
     out.extend(ReadMarkRow::all_ddl());
@@ -844,11 +970,27 @@ pub fn full_ddl() -> Vec<String> {
     out.extend(RemoteMediaRow::all_ddl());
     out.push(REMOTE_SCANS_DDL.to_string());
     out.push(datalib_etl_files::file_checkpoint::INGESTED_FILES_DDL.to_string());
+    out.push(datalib_etl_files::read_stamp::READ_SETTINGS_DDL.to_string());
     out.extend(super::listed::DDL.iter().map(|ddl| ddl.to_string()));
     for table in DATA_TABLES {
         out.push(dr::bookkeeping_ddl_for(table));
     }
     out
+}
+
+/// [`full_ddl`] with the listing tables as rung 16 finds them, for a test
+/// that builds a store from before that rung.
+#[cfg(test)]
+pub(crate) fn full_ddl_before_rung_16() -> Vec<String> {
+    let (now, then) = (super::listed::DDL, super::listed::SECOND_RUNG_DDL);
+    full_ddl()
+        .into_iter()
+        .map(|ddl| match ddl {
+            d if d == now[0] => then[0].to_string(),
+            d if d == now[1] => then[2].to_string(),
+            d => d,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -888,7 +1030,7 @@ mod tests {
         for sql in [
             test_sql!("DELETE FROM email_mailboxes WHERE email_id = ?"),
             test_sql!("DELETE FROM email_keywords WHERE email_id = ?"),
-            test_sql!("DELETE FROM email_blobs WHERE email_id = ?"),
+            test_sql!("DELETE FROM email_blobs WHERE owner_id = ?"),
             test_sql!(
                 "SELECT id FROM email_mailboxes WHERE email_id IN (SELECT value FROM json_each(?))"
             ),

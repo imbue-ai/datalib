@@ -55,7 +55,7 @@ only what cannot be rebuilt, back up:
 - `system/frontend/user/`, if you or an agent wrote components there;
 - the input folder of a source that reads files where they lie. Such a
   source keeps a fingerprint of each file rather than its bytes, and
-  reads the file itself when it renders. The PDF source is one.
+  reads the file itself when it renders. The PDF and GPX sources are two.
 
 Leave out everything else, **including the rest of `system/`**.
 `system/` records which steps are up to date. Put back without the
@@ -76,14 +76,15 @@ trying ([A source that no longer downloads](../dev/config_model.md#a-source-that
 
 ## An encrypted library
 
-A library the desktop app made with **Encrypt it** (macOS) is a folder
-holding `library.sparsebundle`, the encrypted disk image the library
-lives in, and `unlock.json`, which lets this Mac open it with your
-fingerprint or login password. Close the library or quit the app, then
-copy the whole folder: the copy stays encrypted. `unlock.json` works
-only on the Mac that made it, so on another Mac the copy opens only
-with the recovery key the app showed you: double-click
-`library.sparsebundle` in Finder and type it.
+A library the desktop app made with **Encrypt it** (macOS) is a
+`.datalib` folder holding `library.sparsebundle`, the encrypted disk
+image the library lives in, and `unlock.json`, which lets this Mac open
+it with your fingerprint or login password. Close the library or quit
+the app, then copy the whole folder: the copy stays encrypted.
+`unlock.json` works only on the Mac that made it, so on another Mac the
+copy opens only with the recovery key the app showed you: in Finder,
+Control-click the library, choose **Show Package Contents**,
+double-click `library.sparsebundle` and type the key.
 
 A smaller backup, as above, would copy files out of the open volume,
 unencrypted; copy the whole folder instead.
@@ -91,14 +92,14 @@ unencrypted; copy the whole folder instead.
 ## What is tested
 
 Datalib's tests (`copy_restore.rs`) sync the TNG library, the made-up
-data the Docker demo and the sample library hold, and copy it each way
+data Datalib's own tests run on, and copy it each way
 above: whole to a new path, an older copy put back, only
 what nothing rebuilds, and through a tool that skips caches. Each
 restored copy has to answer the same searches and `from:me` as the
 original, and hold the same rows in every store under
 `datalib_curated/`.
 
-A second test (`sample_upgrade_test`) takes the sample library as a
+A second test (`sample_upgrade_test`) takes the TNG sample library as a
 release zips it, unzips it into another folder and syncs it there. The
 sync has to succeed, a second sync has to redo nothing, and every store
 has to match one this build makes from nothing.

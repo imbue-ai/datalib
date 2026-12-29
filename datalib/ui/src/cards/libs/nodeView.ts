@@ -1,27 +1,25 @@
-// `nodeView({ node, name, doc })` in card source: one node of the
-// library's tree as the Search card held to it (`scopeOf`): what is
-// directly in it, newest first, beside a preview, with a box that searches
-// within it. A node that is a document itself (a page, a chat) leads with
-// that document.
+// `nodeView({ node, name, q, view })` in card source: one node of the
+// library's tree as a Search card whose query starts with the place's
+// term (`placeTerm`): the place and everything under it, a source's data
+// all of the source. The term is in the toolbar's box
+// like any other, so taking it out searches all your data. `q` is the
+// search it opens on, its documents when none is given.
 import GridCard from "../GridCard.ce.vue";
-import { DEFAULT_QUERY } from "../searchDefaults";
 import { vueCard } from "../vueCard";
 import type { NodeViewOpts } from "../cardSources";
-import { nodeCardProps, scopeOf } from "../library";
+import { nodeCardProps, placeQuery } from "../library";
 import type { CardRender } from "../types";
-import { STYLES } from "./gridView";
+import { STYLES, searchViewArg } from "./searchView";
 
 export function nodeView(opts?: Partial<NodeViewOpts>): CardRender {
-  const { node, name, doc } = nodeCardProps(opts);
+  const { node, name, q } = nodeCardProps(opts);
+  const place = { node, name: name ?? "Library" };
   return vueCard(
     GridCard,
     {
-      q: DEFAULT_QUERY,
-      scope: scopeOf(node),
-      name: name ?? "Library",
-      lead: doc ?? undefined,
-      view: "list",
-      oneSource: true,
+      q: q ?? placeQuery(place, null),
+      place,
+      view: searchViewArg(opts?.view),
     },
     STYLES,
   );

@@ -2,8 +2,8 @@ load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
 # The config file, `config.toml`: its entries, reading and checking its
 # text, the diagnostics, and editing it as text. Every program that reads
-# or writes a config links it; the runner (//datalib/backend/dag) turns
-# its steps into the graph it runs. Nothing here links the runner.
+# or writes a config links it; //datalib/backend/step_graph turns its
+# steps into the graph the runner runs. Nothing here links the runner.
 rust_library(
     name = "datalib_config",
     srcs = glob(["src/**/*.rs"]),

@@ -4,6 +4,7 @@ import { test, expect, type Page } from "@playwright/test";
 import {
   EVERY_ROW,
   GRID,
+  SEARCH_ROWS,
   actOnRowByUuid,
   firstRowUuid,
   untilGridLoaded,
@@ -11,14 +12,16 @@ import {
   selectRowByUuid,
   shownCards,
   type GridApi,
+  firstPane,
+  viewTab as paneTab,
 } from "./grid-helpers";
 
 const SEARCH_PATH = "/applet/unified_grid_and_search_index/search";
-const viewTab = (page: Page, name: string) =>
-  shownCards(page).getByRole("tab", { name, exact: true });
+// A view tab of the leftmost pane, which is the search's in this spec.
+const viewTab = (page: Page, name: string) => paneTab(firstPane(page), name);
 const sortPick = (page: Page) => shownCards(page).getByTestId("search-sort");
 const results = (page: Page) =>
-  shownCards(page).getByRole("list", { name: "Results" }).locator(".sc-result");
+  shownCards(page).getByRole("listbox", { name: "Results" }).locator(".sc-result");
 
 const isSelected = (page: Page, uuid: string) =>
   page.evaluate(
@@ -49,7 +52,6 @@ const focusIs = (page: Page) =>
 
 async function openTable(page: Page) {
   await page.goto(GRID);
-  await viewTab(page, "Table").click();
   await firstRowUuid(page);
 }
 
@@ -269,6 +271,53 @@ test("Tab leaves the table's rows, and comes back to the selected one", async ({
   await expect.poll(() => isSelected(page, uuid), { message: "↓ moved on" }).toBe(false);
 });
 
+/// Click the first row, then the second, whose uuid this returns.
+async function clickTwoRows(page: Page): Promise<string> {
+  await page.goto(EVERY_ROW);
+  await selectRowByUuid(page, await firstRowUuid(page));
+  const second = await page.evaluate(() =>
+    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.uuidAt(1),
+  );
+  await selectRowByUuid(page, second!);
+  return second!;
+}
+
+/// The regression: a click left the keyboard on a cell of the row clicked
+/// before it, and a scroll that dropped that row took the keyboard along.
+test("Enter opens the selected row after a scroll drops the one clicked before", async ({
+  page,
+}) => {
+  await clickTwoRows(page);
+  await page.evaluate(() =>
+    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.scrollToRow(150),
+  );
+  await expect(page.locator(`${SEARCH_ROWS}[data-row="0"]`)).toHaveCount(0);
+
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".chat-preview")).toBeVisible();
+});
+
+/// The same loss with nothing scrolled: a refresh, or a column shown,
+/// replaces every row's element.
+test("the arrows go on from the selected row after the rows are drawn again", async ({ page }) => {
+  const second = await clickTwoRows(page);
+  const drawn = await page.locator(`${SEARCH_ROWS}[data-row="0"]`).elementHandle();
+  await page.evaluate(() => {
+    const api = (window as unknown as { __fwGridApi: GridApi }).__fwGridApi;
+    api.showColumns(api.hiddenColumns().slice(0, 1));
+  });
+  await expect
+    .poll(() => drawn!.evaluate((row) => row.isConnected), { message: "the first row's element" })
+    .toBe(false);
+
+  const third = await page.evaluate(() =>
+    (window as unknown as { __fwGridApi: GridApi }).__fwGridApi.uuidAt(2),
+  );
+  expect(third).not.toBe(second);
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => isSelected(page, third!), { message: "the row below" }).toBe(true);
+});
+
 /// With several rows selected, ↓ and ↑ move among them alone and keep
 /// them all selected, as Lightroom's filmstrip does; the grid's own ↓
 /// selected the next row alone.
@@ -308,9 +357,12 @@ test("the arrows move among several selected rows and keep them", async ({ page 
 /// every one of them was a Tab stop.
 test("the arrows move the list's pick, and Tab leaves the list", async ({ page }) => {
   await page.goto(GRID);
-  await viewTab(page, "List and preview").click();
+  await viewTab(page, "List").click();
   await expect(results(page).nth(2)).toBeVisible({ timeout: 10_000 });
-  await results(page).first().click();
+  // Beside the list, which a plain click would put the result in place of.
+  await results(page)
+    .first()
+    .click({ modifiers: ["Alt"] });
   await expect(results(page).first()).toHaveClass(/is-picked/);
 
   await page.keyboard.press("ArrowDown");

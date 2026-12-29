@@ -6,12 +6,12 @@
 export const LIBRARY_AREAS = {
   "sources": "datalib:node/00000000-0000-81db-a20e-8812f4f04165",
   "applets": "datalib:node/00000000-0000-844b-afde-172c1da73113",
-  "home": "datalib:node/00000000-0000-8d10-8fad-bc83b65724c2",
   "manage": "datalib:node/00000000-0000-8046-8ab0-c5a53bf5c7e2",
   "manage/sources": "datalib:node/00000000-0000-8c04-acc1-f902c45270fc",
   "manage/comparisons": "datalib:node/00000000-0000-8ee8-9712-b65de489b6ba",
   "manage/indexes": "datalib:node/00000000-0000-8f59-b38d-2e00d97402fb",
   "manage/applets": "datalib:node/00000000-0000-8ea2-8767-b3a945de5994",
   "manage/packages": "datalib:node/00000000-0000-865f-951b-3f6363013aa2",
+  "manage/settings": "datalib:node/00000000-0000-8817-a263-60f6da474fc5",
   "manage/config": "datalib:node/00000000-0000-8577-8ce7-0a172049d455",
 } as const;

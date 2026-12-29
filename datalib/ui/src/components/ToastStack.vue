@@ -3,7 +3,7 @@
 // level `toasts` array from `@/toasts`. No props — every consumer pushes
 // via `pushToast(...)`.
 //
-// A toast is drawn over everything and owns none of it: only its two
+// A toast is drawn over everything and owns none of it: only its
 // buttons take the pointer, so a click on whatever it happens to cover
 // — a dialog's submit button, say — still lands there. That is also
 // why there is a Copy button: the text cannot be selected.
@@ -33,6 +33,17 @@ async function copy(id: number, message: string) {
         :aria-live="t.level === 'error' ? 'assertive' : 'polite'"
       >
         <span class="datalib-toast__msg">{{ t.message }}</span>
+        <button
+          v-if="t.action"
+          class="datalib-toast__act"
+          type="button"
+          @click="
+            t.action.run();
+            dismissToast(t.id);
+          "
+        >
+          {{ t.action.label }}
+        </button>
         <button
           class="datalib-toast__copy"
           type="button"
@@ -100,6 +111,7 @@ async function copy(id: number, message: string) {
   word-break: break-word;
   white-space: pre-wrap;
 }
+.datalib-toast__act,
 .datalib-toast__copy,
 .datalib-toast__close {
   pointer-events: auto;
@@ -110,6 +122,13 @@ async function copy(id: number, message: string) {
   cursor: pointer;
   padding: 0 0.2rem;
   opacity: 0.7;
+}
+.datalib-toast__act {
+  align-self: center;
+  font: inherit;
+  font-weight: 600;
+  color: var(--datalib-accent);
+  opacity: 1;
 }
 .datalib-toast__copy {
   font-size: var(--datalib-font-size-small);

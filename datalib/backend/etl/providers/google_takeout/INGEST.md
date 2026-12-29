@@ -5,6 +5,12 @@ A [Google Takeout](https://takeout.google.com) export, read off
 the `.zip` or `.tgz` parts of one export as Google sent them. The feed
 switches sit beside it in the same table. There is no API and no
 network: the download step walks files the user exported themselves.
+What to export, what is left out, and each table's columns are on the
+source's page,
+[`docs/user/sources/google_takeout.md`](../../../../../docs/user/sources/google_takeout.md)
+(`datalib-step help google_takeout`); this file is how the download
+works. What becomes of the rows is in
+[`../google_takeout_render/TRANSLATE.md`](../google_takeout_render/TRANSLATE.md).
 
 A feed **stamps** a file once it has read it: it writes the file's path
 under `Takeout/` and the hash of its bytes to the `ingested_files`
@@ -19,17 +25,14 @@ stamp is not read again.
 Takeout's parts with it too). When `export.path` holds archive parts directly
 (`takeout-<stamp>-<n>-<nnn>.zip`, `.tgz` or `.tar.gz`), they are the
 export, and anything else in the folder, an unpacked `Takeout/`
-included, is ignored. Parts of two exports in one folder are refused:
-they are two snapshots, and read as one they would hide what the newer
-one deleted.
+included, is ignored. Parts of two exports in one folder are refused.
 
 Each run hashes the parts through the fingerprint cache, so an unchanged
 part costs a `stat`. The `google_takeout/archives` cursor holds the
 parts each feed last finished reading, keyed `<feed>/<part>`. If every
 feed that is on finished reading these very parts, the run reads
-nothing. Otherwise the files those feeds read, and nothing else (no
-Drive, no Photos, no YouTube uploads, no `Voice/Spam/` unless asked
-for), are unpacked into a temporary directory, which is walked like an
+nothing. Otherwise the files those feeds read, and nothing else (never
+Drive, Mail's messages, Google Photos or YouTube uploads), are unpacked into a temporary directory, which is walked like an
 unpacked export and deleted at the end of the run, its paths deleted
 from the fingerprint cache. The feeds' own cursors are keyed by the path
 under `Takeout/`, so a feed whose file is unchanged reads nothing, and
@@ -53,13 +56,12 @@ and like any walk error it keeps the cursor from being written.
 
 `SyncFlags` (`src/ingest/mod.rs`) is one boolean per feed, mirrored by
 the `export` table in `google_takeout_config`, and `Default` sets every
-one of them to `false`. A config that names no feed reads nothing, so a
-feed is never read because a key was left out.
+one of them to `false`, so a feed is never read because a key was left
+out.
 
-The "Add source" form ticks every box, spam included, and writes each
-flag out, because an export holds what its owner asked Google for and
-reading all of it is what they expect; unticking is how to leave a
-product out. `google_voice_include_spam` stays a second switch under
+The "Add source" form writes each flag out, ticked, because an export
+holds what its owner asked Google for and reading all of it is what
+they expect. `google_voice_include_spam` stays a second switch under
 `google_voice`: spam is bulky and rarely worth searching.
 
 `tests/fixture_walk.rs`'s `sync_flags_default_disables_everything` is
@@ -70,20 +72,6 @@ form's.
 
 ## The feeds and what they write
 
-| flag | raw tables |
-|---|---|
-| `maps_reviews` | `maps_reviews` |
-| `maps_saved_places` | `maps_saved_places` |
-| `maps_photos` | `maps_photos`, `maps_photo_files` (the media's edge; bytes in the blob CAS) |
-| `youtube_watch_history` | `youtube_watch_history` |
-| `youtube_subscriptions` | `youtube_subscriptions` |
-| `google_chat` | `chat_groups`, `chat_users`, `chat_messages`, `chat_attachments` |
-| `gemini_apps` | `gemini_activity`, `gemini_attachments` |
-| `google_voice` | `voice_messages`, `voice_bills`, `voice_greetings`, `voice_attachments` |
-| `maps_saved_lists` | `maps_saved_lists` |
-| `my_maps` | `my_maps_placemarks` |
-| `play_books` | `play_books_annotations` |
-
 `DATA_TABLES` and `EDGE_TABLES` in `src/ingest/schema_raw.rs` list the
 tables the store is created with. Google Voice keeps its own
 `schema_raw` under `src/ingest/google_voice/`.
@@ -92,6 +80,44 @@ Ids are uuidv5 under a per-provider namespace, minted from a recipe
 string (`"maps_review:{ftid}:{date}"`, `"youtube:watch:{id}:{ts}"`);
 see `ns_id` in `schema_raw.rs` and
 [`docs/dev/entity_ids.md`](../../../../../docs/dev/entity_ids.md).
+
+**An id must come out the same from the next export of the same
+record**, or the record is deleted and added again, and what a person
+linked to it is lost. What two real exports, two months apart, wrote
+differently for one record:
+
+- the zone of every date in YouTube's history and My Activity: Google
+  writes them all in the zone the account is in on the day of the export
+  (`PDT` in summer, `PST` in winter), so an id takes the moment
+  (`time::instant_key`), never the text;
+- a Keep note's time, to the microsecond in one and cut to the
+  millisecond in the other;
+- an app's title, which its maker changes;
+- a notebook's `id`, which the older export leaves out.
+
+`tests/fixtures/Takeout_v2/` is the fixture's next export, with each of
+these, and `a_later_export_of_the_same_records_keeps_their_ids` reads
+one after the other. The shared TNG library reads both too. A new feed
+gets its records in both trees.
+
+## Products that share one table
+
+`src/ingest/export_records.rs`. Keep, Tasks, My Activity, NotebookLM,
+Google Play and Meet each write whole records to `export_records`; none
+needs columns of its own. `ExportFeed` names them, says which files each
+reads, and calls the module that turns one file into `Record`s (a key, a
+payload and a time). They are read as a list, a map or a book is
+(below), except:
+
+- **My Activity** has a folder per product, each ticked on its own, so
+  an export without one deletes nothing of it (`Feed::products_inside`).
+  `Gemini Apps` is its own feed.
+- **A Keep note's picture** is a `keep_attachments` edge, found on disk
+  under another extension where Google wrote one (`.jpeg` in the note,
+  `.jpg` in the folder).
+- **A NotebookLM chat** is written newest turn first, with no dates and
+  no ids. It is kept oldest first, so a turn keeps its place as the chat
+  grows.
 
 ## A list, a map, a book: a file is the whole of its records
 
@@ -102,10 +128,10 @@ and none has an id upstream. A changed file is read whole; its rows
 replace what it held, and a file gone takes its rows, unless its whole
 product folder is gone. A row is keyed by its file, what it says (a
 place's title and URL; a placemark's layer, name and geometry; an
-entry's section, quote, note and date) and how many times the same
+entry's section, quote, note and the moment of its date) and how many times the same
 came before it in the file, so two identical entries keep two rows.
 Each row keeps what the export said whole, by the names the export
-gives it, so render can say what it leaves out:
+gives it:
 
 - **A Saved list** is a row per place, keyed by Google's header
   (`Title,Note,URL,Tags,Comment`). A list's description is on the lines
@@ -120,27 +146,60 @@ gives it, so render can say what it leaves out:
   three lines, `Last modified on`, the date and the zone in words
   (`Pacific Time`), read as that place's clock
   (`time::parse_play_books_stamp`), with that place's daylight rules
-  however far ahead the date is. The book itself (a PDF or EPUB beside the page) is left out.
+  however far ahead the date is.
+
+## What no row holds is kept whole
+
+A person should be able to delete an export once it is read. So every
+file is either held in rows or kept as it is, but for four kinds
+(`other_files::left_to`): Drive's files, Mail's `.mbox`, Google Photos,
+and the videos uploaded to YouTube. They would be most of the export over
+again, and the first two have sources of their own.
+
+**A file is held in rows only when its rows are compared with it**
+(`src/ingest/held.rs`), in the read that made them: every value of a
+JSON file, every cell of a CSV, and every entry of an activity page must
+be in some row. The file is then stamped in the `google_takeout/held_in_rows`
+scope, in the transaction that writes its rows. A file whose reader
+passed over an entry, or left out a field, is not stamped. Neither is a
+file of any other kind: a Voice record, a My Maps map, a Play Books page
+and a NotebookLM chat are read into rows that say less than the file.
+
+**The last feed, `other_files`, keeps every file with no such stamp**
+(`src/ingest/other_files.rs`): its bytes in the blob store, under an
+`export_files` row named by its path. So a file is kept twice where the
+comparison is wrong, and never lost. A picture an entry names is a row
+here too, and its bytes are stored once. A file whose rows come to hold it
+all, because its feed was turned on or its reader fixed, loses its
+`export_files` row.
+
+An entry of an activity page (Gemini, YouTube, My Activity) keeps the
+page's own HTML as `html`, beside the fields read out of it. A reader that
+is fixed can then read the entry again from the store.
+
+**An export that is gone deletes nothing.** A folder that is missing or
+empty is a `listing:export` warning, to a store that holds records; to one
+that holds none it is an error, since it is the config that is wrong.
 
 ## What no feed reads is a problem row
 
 `src/ingest/coverage.rs`. Every run that reads the export compares its
 files with what the feeds read (`feed_of`), and files a
-`skipped:unread_files:<hash>` row for each kind of file no feed that is
-on reads. A kind is the file's path with every name that might be the
-account's replaced (`shape_rel`): `Keep/<name>.json`,
+`skipped:unread_files:<hash>` warning for each kind of file no feed reads
+at all: what a run over a new export says is still missing. With
+`other_files` on, that is only what it leaves out and no other source
+reads. A kind is the file's path with every name that might be the
+account's replaced (`shape_rel`): `Drive/<name>.json`,
 `Google Chat/Groups/DM <id>/<name>.png`,
 `Voice/Calls/<name> - Text - <stamp>-N-N.jpg`. Product folders and
-Google's own file names stay. The row counts the files and their bytes,
-and says why:
+Google's own file names stay. The row counts the files and their bytes.
 
-- **a warning** where no feed reads that kind of file at all: what a run
-  over a new export says is still missing;
-- **a note** where the feed that reads it is off;
-- **a note** where the source leaves it out on purpose (`left_out`):
-  mail, calendars and contacts, which their own sources read; Chrome,
-  payments, health, location, home devices and account settings, which
-  are not something a person wrote.
+What a feed that is off would read, and what the source leaves out on
+purpose (`left_out`), is no problem. The run logs it once, as
+`google_takeout_files_left_out`, with the same counts and why. Left out
+are mail, calendars and contacts, which their own sources read, and
+Chrome, payments, health, location, home devices and account settings,
+which are not something a person wrote.
 
 The rows are replaced whole by every run that reads the export, the
 zipped one included (the unpacker lists every entry it passes over); a
@@ -151,10 +210,10 @@ run that finds the parts unchanged reads nothing and keeps them.
 The export is private, and its problems table should be safe to read.
 `src/ingest/shape.rs` is what a row may say: a file by `shape_rel` or
 `shape_name`, never by its path; a URL by `url_kind`, its host and first
-word; an entry by its size, never by its text. The render's rows give a
-value's JSON shape (`string(12 chars)`, `object{a,b}`). The rows the
+word; an entry by its size, never by its text; a value by its JSON shape
+(`string(12 chars)`, `object{a,b}`). The rows the
 shared file walk writes are the exception: a file that will not open
-is keyed `record:files:<path>`, and a walk error's `listing:files` row
+is keyed `files:<path>`, and a walk error's `listing:files` row
 starts with the path it stopped at, both by the path under `Takeout/`.
 
 ## A feed that fails costs only itself
@@ -166,8 +225,8 @@ Inside a feed read file by file (`per_file.rs`), a file whose parse
 panics is skipped the way one that will not parse is, and the rest of
 the feed goes on.
 The export is someone else's HTML and JSON, so one odd entry must not
-stop the other feeds from syncing; the row is what puts the failure on
-the Manage screen. `feeds_failed` in the step summary counts them. A
+stop the other feeds from syncing. `feeds_failed` in the step summary
+counts them. A
 feed that failed stamped nothing, so the next run tries it again and the
 row goes with the run that succeeds.
 
@@ -180,10 +239,9 @@ or stamped with its problem. Each kind is a `problems` row:
 - **An entry read but not stored** — a review with no place id or
   date, a saved place with no date or nothing to key it on (a place id,
   a `cid`, or for a pin dropped on an address, its `q=` query), a
-  subscription row short of columns or with no channel id, a
-  watch-history entry that is not a video, a Gemini entry with no date
-  line — is a `skipped:<feed>:<hash>` row (`RunProblems::skipped`). Watch-history
-  entries with no link, as for a video since removed, share one row with a count.
+  subscription row short of columns or with no channel id, a Gemini
+  entry with no date line — is a `skipped:<feed>:<hash>` row
+  (`RunProblems::skipped`), and its file is kept whole.
   A feed replaces only its own rows, and only when it read its file, so
   an unchanged file keeps last run's rows. A single-file feed's file in
   a layout the reader does not know (a Maps file with no `features`
@@ -223,8 +281,10 @@ or stamped with its problem. Each kind is a `problems` row:
   reading the file again is the only way to add one. A real export can
   name audio and images it does not hold, and only a new export can add
   them.
-- **A file that will not open** is `record:files:<path>`. It is there,
+- **A file that will not open** is `files:<path>`. It is there,
   so a Maps photo whose sidecar will not open keeps its row.
+- **A file to be kept whole that will not open**, or is too large for
+  SQLite to hold (990 MB), is a `skipped:other_files:<hash>` error.
 - **Nothing is deleted** when a walk had errors (`listing:files`)
   or, for Voice, when files were removed or rewritten but one could not
   be read or would not open (`listing:removed_records`). A rewritten Voice file keeps its
@@ -246,11 +306,8 @@ follows Google:
 
 - A timestamp in an HTML page or in Chat ends with the name the
   account's English locale has for its zone (`PDT`, `CEST`, `AEST`),
-  or, for a zone with no name, its offset (`GMT+2`, `GMT+5:30`). A name
-  two zones share (`IST`) is not guessed (`src/ingest/time.rs`). An
-  entry whose date does not read is stored with no `when_ts` and its
-  date as written, and the render reports it on the entry's document;
-  Chat's render reads `created_date` with the same parser.
+  or, for a zone with no name, its offset (`GMT+2`, `GMT+5:30`).
+  `src/ingest/time.rs` reads them; the page says which it knows.
 - A Voice file is named `<who> - <Type> - <stamp>.html`, except where
   Google leaves the type out (`<who> - <stamp>.html`, mostly placed
   calls; `Group Conversation - <stamp>.html`) or cuts a long name short
@@ -260,15 +317,12 @@ follows Google:
   `rel="tag"` links name (`…/voice#placed`), else its title's first
   word. A file that is neither is a `skipped:google_voice` row.
 - A Chat attachment's or a Voice picture's file is not always named as
-  its record names it (`src/ingest/attachment_path.rs`). Google writes
-  `?` and `%` as `_` (a Chat name that was a URL's query), cuts a long
-  name short and keeps its extension, and adds an extension to a name
-  that has none (a Voice picture's `<img src>`). The file is the one
-  whose name, so rewritten, is the longest prefix of the record's. Where
-  two names were cut to one, Google numbers the later files (`x.jpg`,
-  `x(1).jpg`) and nothing says which file was which; that attachment is
-  a `not_found` warning saying how many files it could be, rather than
-  a guess.
+  its record names it (`src/ingest/attachment_path.rs`; the page lists
+  how Google rewrites a name). A `?` or `%` comes from a Chat name that
+  was a URL's query, and a name with no extension from a Voice
+  picture's `<img src>`. The file is the one whose name, so rewritten,
+  is the longest prefix of the record's; a numbered one is never
+  guessed.
 - A Maps photo's sidecar is named after its media, extension and all:
   `<photo>.jpg.json` describes `<photo>.jpg`.
 - A Gemini entry's links are percent-encoded (`Prime%20Directive.pdf`), and
@@ -285,34 +339,6 @@ fix to what a reader makes of an unchanged file reaches nobody's store
 on its own. It needs a rung on `schema_raw::LADDER` that deletes that
 feed's stamps from `ingested_files` (`read_again`); the next sync then
 reads those files whole. `tests/fixture_walk.rs`'s `rung_1_…` is the test to copy.
-
-## What renders
-
-`datalib_etl_google_takeout_render` draws every feed through
-chat-common. A Google Chat space or a Voice conversation is one page,
-under the conversation's own uuid; a Saved list, a My Maps map and a Play Books book are a page
-each (`google_takeout_render/src/pages.rs`), every key a row holds that
-the render does not read a warning on its entry. A Maps review draws
-the questions Maps asked after it, with the answers; a review's or
-saved place's `Comment` is the sentence Google writes where it has no
-location for the place, and is a note, not text. A named Chat space is titled by its `group_info.json` name, a DM
-by its members. A Chat message (`google_takeout_render/src/chat.rs`)
-draws its text, the message it quotes (as a quote only: the export
-names the quoted message by its author and text, never its id, so no
-reply edge can point at it), whose thread it answers, the
-links, Drive files, videos and Meet links its annotations name that its
-text does not show, a call, its attachments, its reactions, its labels
-and the account's star, and says when it was edited. Its earlier
-versions fold in above it. Every key of a message, `group_info.json` or
-`user_info.json` the render does not read is a warning on the message
-(or the conversation's first one), by the value's shape; a message with
-nothing to show is a note. Gemini, YouTube history and Google Maps are each one activity
-feed (`google_takeout_render/src/feeds.rs`), one page each, oldest
-first, and YouTube subscriptions, which have no dates, one page. A Gemini entry is two
-items, the prompt by the account and the response by Gemini, its HTML
-turned to markdown; the files the prompt attached are the prompt
-item's attachments, and the images Gemini generated are the response
-item's. Voice bills and greetings are not rendered.
 
 ## Tests
 

@@ -14,7 +14,7 @@ use datalib_etl::stop::StopFlag;
 use datalib_etl_files::archive;
 use datalib_etl_files::file_changes_scan::{self, FileScanCursor, ScannedFile};
 
-use super::SyncFlags;
+use super::{other_files, SyncFlags};
 
 /// The parts each feed last finished reading, keyed `<feed>/<part file name>`.
 pub const SCOPE: &str = "google_takeout/archives";
@@ -84,20 +84,59 @@ const FEEDS: &[Feed] = &[
         dir: "Google Play Books",
     },
     Feed {
+        name: "keep",
+        on: |s| s.keep,
+        dir: super::keep::FEED.dir,
+    },
+    Feed {
+        name: "tasks",
+        on: |s| s.tasks,
+        dir: super::tasks::FEED.dir,
+    },
+    Feed {
+        name: "my_activity",
+        on: |s| s.my_activity,
+        dir: super::my_activity::FEED.dir,
+    },
+    Feed {
+        name: "notebooklm",
+        on: |s| s.notebooklm,
+        dir: super::notebooklm::FEED.dir,
+    },
+    Feed {
+        name: "play_store",
+        on: |s| s.play_store,
+        dir: super::play_store::FEED.dir,
+    },
+    Feed {
+        name: "google_meet",
+        on: |s| s.google_meet,
+        dir: super::google_meet::FEED.dir,
+    },
+    Feed {
         name: "google_voice_include_spam",
         on: |s| s.google_voice && s.google_voice_include_spam,
         dir: "Voice/Spam",
     },
 ];
 
-fn feeds_on(sync: &SyncFlags) -> impl Iterator<Item = &'static Feed> + '_ {
-    FEEDS.iter().filter(move |f| (f.on)(sync))
+/// Every feed that is on, by name.
+fn feeds_on(sync: &SyncFlags) -> impl Iterator<Item = &'static str> + '_ {
+    FEEDS
+        .iter()
+        .filter(move |f| (f.on)(sync))
+        .map(|f| f.name)
+        .chain(sync.other_files.then_some(other_files::NAME))
 }
 
 /// Whether a feed that is on reads the file at `rel` (under `Takeout/`).
 /// The deepest folder holding it decides, so `Voice/Spam` stays packed
 /// while Voice is on and its spam is not.
+/// The files kept whole are in no one folder.
 pub fn admits(sync: &SyncFlags, rel: &str) -> bool {
+    if sync.other_files && other_files::keeps(rel) {
+        return true;
+    }
     let holding: Vec<&Feed> = FEEDS
         .iter()
         .filter(|f| file_changes_scan::is_under(rel, f.dir))
@@ -115,7 +154,7 @@ pub fn stamps(sync: &SyncFlags, parts: &[ScannedFile]) -> Vec<ScannedFile> {
     feeds_on(sync)
         .flat_map(|feed| {
             parts.iter().map(move |p| ScannedFile {
-                rel: format!("{}/{}", feed.name, p.rel),
+                rel: format!("{feed}/{}", p.rel),
                 ..p.clone()
             })
         })
@@ -125,7 +164,7 @@ pub fn stamps(sync: &SyncFlags, parts: &[ScannedFile]) -> Vec<ScannedFile> {
 /// Whether the feeds that are on last finished reading exactly these parts.
 /// A feed turned off since does not count; one turned on has no stamps yet.
 pub fn unchanged(sync: &SyncFlags, prev: &FileScanCursor, stamps: &[ScannedFile]) -> bool {
-    let on: BTreeSet<&str> = feeds_on(sync).map(|f| f.name).collect();
+    let on: BTreeSet<&str> = feeds_on(sync).collect();
     let was: FileScanCursor = prev
         .iter()
         .filter(|(rel, _)| {
@@ -247,6 +286,12 @@ mod tests {
             "Voice/Calls/x.html",
             "Voice/Spam/x.html",
             "Voice/Bills.html",
+            "Keep/Away team.json",
+            "Tasks/Tasks.json",
+            "My Activity/Search/MyActivity.html",
+            "NotebookLM/Warp theory/Warp theory metadata.json",
+            "Google Play Store/Installs.json",
+            "Google Meet/ConferenceHistory/conference_history_records.csv",
         ] {
             assert!(admits(&all, rel), "{rel}");
         }

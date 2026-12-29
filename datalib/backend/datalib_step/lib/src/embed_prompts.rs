@@ -1,7 +1,8 @@
 //! `datalib-step embed-prompts`: prompts on stdin, vectors on stdout,
 //! through the embedder the `embed` step uses, so a vector made here is
 //! the one the step would have made. What a rented GPU runs for a source
-//! embedded elsewhere (docs/dev/embed_on_modal.md). One JSON object
+//! embedded elsewhere (docs/dev/embed_on_modal.md), as
+//! `embed_pictures.rs` is for its pictures. One JSON object
 //! a line each way, `{"hash", "prompt"}` in and `{"hash", "vector", "cut",
 //! "model"}` out, in order; stdout holds nothing else. `model` is the key
 //! the inference cache files the vector under, of the model this process
@@ -237,14 +238,13 @@ mod tests {
 
     /// A model file loaded by path is named by its content: the pinned
     /// model under the key the cache files it by, whatever the file is
-    /// called on disk (the models dir calls it `hf_<owner>_<file>`), and
-    /// any other file by its own name and sha256.
+    /// called on disk, and any other file by its own name and sha256.
     #[test]
     fn a_model_file_is_keyed_by_its_sha256() {
         use datalib_runtime::models::{EMBED_MODELS, KEPT_EMBED_MODELS};
         let pinned = &EMBED_MODELS[0];
         assert_eq!(
-            key_of(&pinned.cache_name(), pinned.sha256),
+            key_of("renamed.gguf", pinned.sha256),
             datalib_search_index::model_key()
         );
         let kept = &KEPT_EMBED_MODELS[0];

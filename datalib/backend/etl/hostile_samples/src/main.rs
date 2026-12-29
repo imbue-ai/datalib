@@ -17,32 +17,35 @@
 //! (`edges.rs`), for `text_edges.test.ts` to judge the same way.
 
 mod kinds;
-use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{bail, Context, Result};
 use datalib_contact_schema::{ContactKind, Detail, NormalizedContact};
-use datalib_etl::progress::Progress;
-use datalib_etl_calendar_common::types::{
-    Attendee, EventLink, EventShape, GuestAnswers, NormalizedEvent, OccurrenceRef, Person,
-    QuestionAnswer,
-};
-use datalib_etl_calendar_common::{CalendarRenderProfile, EventTime};
+use datalib_etl::blob_cas::BlobBundle;
+use datalib_etl_calendar_common::{Calendar, EventDocument};
 use datalib_etl_chat_common::render::ENTITY_KIND_CONVERSATION;
 use datalib_etl_chat_common::types::{AuthorKind, OrphanReactions, Recipient, RecipientRole};
+use datalib_etl_chat_common::whole::{made_up, WholeChat};
 use datalib_etl_chat_common::{
-    ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedDoc,
-    NormalizedReaction, RecordStampPrecision, RenderProfile, TextFormat,
+    ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem, NormalizedReaction,
+    RecordStampPrecision, RenderProfile,
 };
 use datalib_etl_contact_common::{ContactDoc, ContactRenderProfile};
-use datalib_etl_forge_render_common::{ChangeRequest, Comment, ForgeProfile, Parsed};
-use datalib_etl_github_render::render::PROFILE as GITHUB;
+use datalib_etl_forge_render_common::organize::Forge;
+use datalib_etl_forge_render_common::page::whole_page;
+use datalib_etl_forge_render_common::{Author, ChangeRequest, Comment, List};
+use datalib_etl_github_render::raw::GITHUB;
+use datalib_etl_organize::Known;
+use datalib_etl_render::blocks::{draw, typed};
+use datalib_etl_render::event::{
+    Attendee, Changed, Event, EventLink, EventPage, EventTime, GuestAnswers, Person, QuestionAnswer,
+};
 use datalib_etl_render::grid_index::RenderedDocument;
 use datalib_etl_render::html;
-use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::indexed_markdown::DocumentSum;
 use datalib_etl_render::message::MessageHeader;
-use datalib_etl_render::section::join;
 use datalib_etl_render::title::Title;
-use datalib_etl_slack_render::render::mrkdwn::{to_commonmark, Labels};
+use datalib_etl_slack_render::{mrkdwn, raw, raw::Names};
+use datalib_id::Identity;
 use datalib_schema::providers::Provider;
 use serde::Serialize;
 
@@ -202,7 +205,7 @@ fn header_and_title() -> Vec<Document> {
 /// Each document as `(name, markdown)`, named by its family and uuid.
 fn named(docs: Vec<RenderedDocument>, family: &str) -> Vec<(String, String)> {
     docs.into_iter()
-        .map(|d| (format!("{family}: {}", d.document_uuid), join(&d.sections)))
+        .map(|d| (format!("{family}: {}", d.document_uuid), d.markdown()))
         .collect()
 }
 
@@ -217,34 +220,14 @@ fn chat_common() -> Result<Vec<Document>> {
         chat_entity_kind: ENTITY_KIND_CONVERSATION,
         stamp_precision: RecordStampPrecision::Seconds,
         render_version: 1,
-        text_format: TextFormat::Plain,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     };
     let item = |uuid: &str, author: String, text: Option<String>| NormalizedChatItem {
-        reply_to: None,
-        message_uuid: uuid.to_string(),
-        author_handle: None,
         author_kind: AuthorKind::Named,
         author_display: author,
-        date_ms: Some(12_602_794_200_000),
-        date_offset_secs: None,
-        text,
-        kind: ItemKind::Text,
-        attachments: vec![],
-        reactions: vec![],
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
-        kind_label: None,
-        source_ref: None,
-        is_aside: false,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
+        text: typed(&text.unwrap_or_default()),
+        ..NormalizedChatItem::new(made_up(uuid), Some(12_602_794_200_000))
     };
     let reaction = |uuid: &str, emoji: String, who: String| NormalizedReaction {
         count: 1,
@@ -297,47 +280,30 @@ fn chat_common() -> Result<Vec<Document>> {
             Some(f.hostile("unfetched attachment url")),
         ),
     ];
-    let chat = NormalizedChat {
-        named_after: Vec::new(),
-        account_handles: Vec::new(),
-        inputs: Vec::new(),
-        id: "hostile-chat".into(),
-        containers: Vec::new(),
-        filed_under: Vec::new(),
-        chat_uuid: "00000000-0000-8000-8000-0000000000c1".into(),
-        display: f.hostile("chat display"),
-        title: Some(f.hostile("chat title")),
-        author: None,
-        external_id: Some(f.hostile("chat external id")),
-        upstream_account: None,
-        source_url: None,
-        render_units: vec![NormalizedDoc {
-            document_uuid: "00000000-0000-8000-8000-0000000000d1".into(),
-            source_ref: None,
-            items: vec![said, system, files],
-            orphan_reactions: vec![OrphanReactions {
-                target_native_id: f.hostile("orphan target id"),
-                reactions: vec![reaction(
-                    "r2",
-                    f.hostile("orphan reaction emoji"),
-                    f.hostile("orphan reactor"),
-                )],
-            }],
+    let id = made_up("00000000-0000-8000-8000-0000000000d1");
+    let mut head = NormalizedChat::new(id, f.hostile("chat display"));
+    head.title = Some(f.hostile("chat title"));
+    head.external_id = Some(f.hostile("chat external id"));
+    let chat = WholeChat {
+        chat: head,
+        items: vec![said, system, files],
+        absent: vec![OrphanReactions {
+            target_native_id: f.hostile("orphan target id"),
+            target_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
+            reactions: vec![reaction(
+                "r2",
+                f.hostile("orphan reaction emoji"),
+                f.hostile("orphan reactor"),
+            )],
         }],
     };
-    let mut docs = Vec::new();
-    datalib_etl_chat_common::render_all(
+    let said = chat.said(
         &profile,
-        &[chat],
         "hostile",
         "hostile/ingest",
-        &HashMap::new(),
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
+        &BlobBundle::default(),
     )?;
+    let docs = vec![chat.document(&profile, "hostile", said, DocumentSum::default())?];
     let expect = [
         "item author",
         "item text (plain)",
@@ -368,83 +334,81 @@ fn chat_common() -> Result<Vec<Document>> {
 fn calendar() -> Result<Vec<Document>> {
     let mut f = Fields::default();
     let at = |v: &str| EventTime::from_ical(v, Some("America/Los_Angeles")).expect("a time");
-    let event = NormalizedEvent {
-        event_uuid: "00000000-0000-8000-8000-0000000000e1".into(),
-        shape: EventShape::Series {
-            rules: vec!["FREQ=WEEKLY;BYDAY=MO".into()],
-            rdates: Vec::new(),
-            cancelled: Vec::new(),
-            changed: vec![OccurrenceRef {
-                uuid: "00000000-0000-8000-8000-0000000000e2".into(),
-                original_start: at("20260112T090000"),
-                start: Some(at("20260112T110000")),
-                title: Some(f.hostile("changed occurrence title")),
-            }],
-        },
-        calendar_uuid: "00000000-0000-8000-8000-0000000000e3".into(),
-        calendar_label: f.hostile("calendar label"),
-        calendar_entity_kind: "calendar",
-        calendar_upstream_id: "bridge".into(),
-        calendar_time_zone: Some("America/Los_Angeles".into()),
-        upstream_id: f.hostile("event upstream id"),
-        upstream_entity_kind: "event",
-        title: Some(f.hostile("event title")),
-        start: Some(at("20260105T090000")),
-        end: Some(at("20260105T100000")),
-        status: Some("confirmed".into()),
-        busy: Some(true),
-        location: Some(f.hostile("event location")),
-        description: Some(f.hostile("event description")),
-        organizer: Some(Person {
-            name: Some(f.hostile("organizer name")),
-            email: Some("picard@enterprise.test".into()),
-        }),
-        attendees: vec![Attendee {
-            person: Person {
-                name: Some(f.hostile("attendee name")),
-                email: Some("troi@enterprise.test".into()),
-            },
-            response: Some("tentative".into()),
-            optional: false,
-            resource: false,
-        }],
-        links: vec![EventLink {
-            label: f.hostile("event link label"),
-            url: "https://x.test/join".into(),
-        }],
-        answers: vec![GuestAnswers {
-            person: Person {
-                name: Some(f.hostile("booking guest name")),
-                email: None,
-            },
-            answers: vec![QuestionAnswer {
-                question: f.hostile("booking question"),
-                answer: f.hostile("booking answer"),
-            }],
-        }],
-        source_url: None,
-        created: Some(f.hostile("event created")),
-        modified_at: Some("2026-09-02T16:00:00+00:00".into()),
-        inputs: Vec::new(),
-        problems: Vec::new(),
+    let person = |name: String, email: Option<&str>| Person {
+        name: Some(name),
+        email: email.map(str::to_string),
     };
-    let profile = CalendarRenderProfile {
-        provider: Provider::Calendar,
-        source_label: "Calendar".into(),
-        account: None,
-        render_version: 1,
+    let changed = Changed {
+        uuid: "00000000-0000-8000-8000-0000000000e2".into(),
+        was: at("20260112T090000"),
+        now: Some(at("20260112T110000")),
+        title: Some(f.hostile("changed occurrence title")),
     };
-    let mut docs = Vec::new();
-    datalib_etl_calendar_common::render_all(
-        &profile,
-        &[event],
-        "hostile",
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
+    let id = |uuid: &str, entity_kind, natural_key: String| Identity {
+        uuid: uuid.into(),
+        natural_key,
+        entity_kind,
+        at: None,
+    };
+    let calendar = Calendar {
+        id: id(
+            "00000000-0000-8000-8000-0000000000e3",
+            "calendar",
+            "bridge".into(),
+        ),
+        name: f.hostile("calendar label"),
+        time_zone: Some("America/Los_Angeles".into()),
+    };
+    let document = EventDocument {
+        id: id(
+            "00000000-0000-8000-8000-0000000000e1",
+            "event",
+            f.hostile("event upstream id"),
+        ),
+        page: EventPage {
+            event: Event {
+                rules: vec!["FREQ=WEEKLY;BYDAY=MO".into()],
+                title: Some(f.hostile("event title")),
+                start: Some(at("20260105T090000")),
+                end: Some(at("20260105T100000")),
+                status: Some("confirmed".into()),
+                busy: Some(true),
+                location: Some(f.hostile("event location")),
+                description: Some(f.hostile("event description")),
+                organizer: Some(person(
+                    f.hostile("organizer name"),
+                    Some("picard@enterprise.test"),
+                )),
+                attendees: vec![Attendee {
+                    person: person(f.hostile("attendee name"), Some("troi@enterprise.test")),
+                    response: Some("tentative".into()),
+                    ..Attendee::default()
+                }],
+                links: vec![EventLink {
+                    label: f.hostile("event link label"),
+                    url: "https://x.test/join".into(),
+                }],
+                answers: vec![GuestAnswers {
+                    person: person(f.hostile("booking guest name"), None),
+                    answers: vec![QuestionAnswer {
+                        question: f.hostile("booking question"),
+                        answer: f.hostile("booking answer"),
+                    }],
+                }],
+                created: Some(f.hostile("event created")),
+                modified_at: Some("2026-09-02T16:00:00+00:00".into()),
+                ..Event::default()
+            },
+            calendar: calendar.name.clone(),
+            time_zone: calendar.time_zone.clone(),
+            changed: vec![changed],
+            ..EventPage::default()
         },
-    )?;
+        also_on: Vec::new(),
+        calendar,
+    };
+    let node = document.node("hostile", "Calendar")?;
+    let docs = vec![RenderedDocument::of_parts(&document.id.uuid, [node])?];
     let expect = [
         "changed occurrence title",
         "event title",
@@ -482,14 +446,13 @@ fn contacts() -> Result<Vec<Document>> {
     contact.members = vec![f.hostile("contact member")];
     contact.created_at = Some("2024-01-02T00:00:00+00:00".into());
     let doc = ContactDoc {
+        differs_in: Vec::new(),
         contact,
         doc_uuid: "00000000-0000-8000-8000-0000000000f1".into(),
-        group_label: f.hostile("contact group"),
         address_book: None,
         groups: Vec::new(),
         member_handles: Vec::new(),
         upstream_account: None,
-        inputs: Vec::new(),
         problems: Vec::new(),
     };
     let profile = ContactRenderProfile {
@@ -499,17 +462,8 @@ fn contacts() -> Result<Vec<Document>> {
         contact_entity_kind: "contact",
         render_version: 1,
     };
-    let mut docs = Vec::new();
-    datalib_etl_contact_common::render_all(
-        &profile,
-        &[doc],
-        "hostile",
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-    )?;
+    let node = datalib_etl_contact_common::card(&profile, &doc, "hostile")?;
+    let docs = vec![RenderedDocument::of_parts(&doc.doc_uuid, [node])?];
     let expect = [
         "contact name",
         "contact org",
@@ -531,31 +485,10 @@ fn contacts() -> Result<Vec<Document>> {
 
 fn forge() -> Result<Vec<Document>> {
     let mut f = Fields::default();
-    let profile = ForgeProfile {
-        provider: Provider::Github,
-        tag: "github",
-        source_label: "GitHub",
-        doc_kind: crate::kinds::GITHUB_PR,
-        doc_entity_kind: "pull_request",
-        user_entity_kind: "user",
-        table: "pull_requests",
-        container_key: "repo",
-        number_key: "pr_number",
-        from_ref_key: "head_ref",
-        to_ref_key: "base_ref",
-        number_sigil: '#',
-        reviews: true,
-        hosts: GITHUB.hosts,
-        attachments: GITHUB.attachments,
-        remote_media: GITHUB.remote_media,
-        render_version: 1,
-    };
+    let at = || Some("2369-04-15T08:30:00+00:00".to_string());
     let cr = ChangeRequest {
-        uuid: "00000000-0000-8000-8000-000000000101".into(),
-        row_id: "r".into(),
-        container: "o/repo".into(),
-        container_node: None,
-        number: 7,
+        id: made_up("00000000-0000-8000-8000-000000000101"),
+        container: None,
         title: f.hostile("change request title"),
         // Authored markdown, shown as markdown.
         body: "**Engage**".into(),
@@ -565,50 +498,33 @@ fn forge() -> Result<Vec<Document>> {
         base_sha: None,
         from_ref: Some(f.hostile("from ref")),
         to_ref: Some(f.hostile("to ref")),
-        author: Some(f.hostile("change request author")),
-        // A chip, whose text is the name as typed.
-        author_handle: datalib_handle::Handle::github("data-soong"),
-        created_at: Some(f.hostile("created at")),
+        author: Author {
+            shown: Some(f.hostile("change request author")),
+            // A chip, whose text is the name as typed.
+            handle: datalib_handle::Handle::github("data-soong"),
+        },
+        created_at: at(),
         updated_at: None,
         merged_at: None,
     };
     let comment = Comment {
-        uuid: "00000000-0000-8000-8000-000000000102".into(),
-        table: "review_comments",
-        row_id: "c1".into(),
-        parent_row_id: "r".into(),
+        id: made_up("00000000-0000-8000-8000-000000000102"),
         kind: crate::kinds::REVIEW_COMMENT,
-        entity_kind: "review_comment",
-        section: datalib_etl_forge_render_common::Section::Inline,
-        external_id: 1,
-        in_reply_to_id: None,
-        author: Some(f.hostile("comment author")),
-        author_handle: None,
+        list: List::Inline,
+        in_reply_to: None,
+        author: Author {
+            shown: Some(f.hostile("comment author")),
+            handle: None,
+        },
         body: "*looks good*".into(),
         url: Some("https://x.test/c".into()),
         path: Some(f.hostile("comment path")),
         line: Some(3),
-        created_at: Some(f.hostile("comment created at")),
+        created_at: at(),
         updated_at: None,
         state: Some(f.hostile("comment state")),
     };
-    let parsed = Parsed {
-        change_requests: vec![cr],
-        comments: vec![comment],
-        ..Default::default()
-    };
-    let mut docs = Vec::new();
-    datalib_etl_forge_render_common::render_all(
-        &profile,
-        &parsed,
-        "hostile",
-        "github/ingest",
-        &Progress::noop(),
-        &mut |doc| {
-            docs.push(doc);
-            Ok(())
-        },
-    )?;
+    let doc = whole_page(&github("hostile"), ("o/repo", 7), &cr, &[comment])?;
     let expect = [
         "change request title",
         "change request state",
@@ -617,10 +533,9 @@ fn forge() -> Result<Vec<Document>> {
         "change request author",
         "comment author",
         "comment path",
-        "comment created at",
         "comment state",
     ];
-    Ok(named(docs, "forge-render-common")
+    Ok(named(vec![doc], "forge-render-common")
         .into_iter()
         .map(|(name, md)| Document {
             name,
@@ -630,6 +545,15 @@ fn forge() -> Result<Vec<Document>> {
         .collect())
 }
 
+/// GitHub, as the forge that stands for them all.
+fn github(source_id: &str) -> Forge {
+    Forge {
+        profile: &GITHUB,
+        source_id: source_id.into(),
+        files_in: "github/ingest".into(),
+    }
+}
+
 fn slack() -> Vec<Document> {
     let mut f = Fields::default();
     let body = f.tag("slack text");
@@ -637,16 +561,18 @@ fn slack() -> Vec<Document> {
     let label = f.tag("slack mention label");
     let channel = f.tag("slack channel name");
     let link = f.tag("slack link label");
-    let users = BTreeMap::from([("U1".to_string(), hostile(&user))]);
-    let channels = BTreeMap::from([("C1".to_string(), hostile(&channel))]);
-    let inputs = Inputs::default();
-    // A workspace id, so each mention is a chip link: the hostile name
-    // then appears in a link's text and its title too.
-    let labels = Labels {
-        users: inputs.lookup("users", &users),
-        channels: inputs.lookup("channels", &channels),
+    // The hostile name is said in the text, as a thread's name says it, and
+    // so in a link's text and its title too.
+    let named = serde_json::json!({ "real_name": hostile(&user) }).to_string();
+    let known = Known::holding([
+        raw::USERS.row("U1").set("payload", named),
+        raw::CHANNELS.row("C1").set("name", hostile(&channel)),
+    ]);
+    let names = Names {
+        known: &known,
         team_id: "T1",
-        emoji: None,
+        files_in: "slack/ingest",
+        spelled: true,
     };
     let text = format!(
         "{}\nby <@U1> and <@U2|{}> in <#C1>, see <https://x.test/a|{}>",
@@ -677,8 +603,8 @@ fn slack() -> Vec<Document> {
         },
     ];
     vec![Document {
-        name: "slack to_commonmark".into(),
-        md: to_commonmark(&text, labels),
+        name: "slack mrkdwn".into(),
+        md: draw(&mrkdwn::read(&text, names)),
         expect,
     }]
 }
@@ -726,17 +652,15 @@ fn slack_code() -> Document {
         field: "slack link label beside code",
         typed: format!("{label}`b <img src=x>"),
     });
-    let inputs = Inputs::default();
-    let none = BTreeMap::new();
-    let labels = Labels {
-        users: inputs.lookup("users", &none),
-        channels: inputs.lookup("channels", &none),
+    let names = Names {
+        known: &Known::default(),
         team_id: "T1",
-        emoji: None,
+        files_in: "slack/ingest",
+        spelled: false,
     };
     Document {
         name: "slack code".into(),
-        md: to_commonmark(&text.join("\n\n"), labels),
+        md: draw(&mrkdwn::read(&text.join("\n\n"), names)),
         expect,
     }
 }

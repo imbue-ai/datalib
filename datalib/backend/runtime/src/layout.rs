@@ -67,6 +67,16 @@ pub const REMOTE_MEDIA_DB: &str = "remote_media.doltlite_db";
 /// What the server's retired remote-media proxy kept: one file per URL it
 /// fetched, named by its sha256. Nothing writes it; a download reads it.
 pub const REMOTE_MEDIA_DIR: &str = "remote_media";
+/// The map tiles the places map drew, as OpenStreetMap served them, with
+/// what upstream said about each: plain SQLite, written only by the
+/// server (`http/src/map_tiles/`).
+pub const OPEN_STREET_MAP_CACHE_DB: &str = "open_street_map_cache.sqlite";
+/// Where a build before [`OPEN_STREET_MAP_CACHE_DB`] kept the tiles, one
+/// `<z>/<x>/<y>.png` each. The server moves them into the store at boot.
+pub const MAP_TILES_DIR: &str = "map_tiles";
+/// Whether the places map may fetch those tiles at all: `{"on": bool}`,
+/// beside the tiles so that deleting them keeps it.
+pub const MAP_TILES_SETTING: &str = "map_tiles.json";
 /// The run store's own directory, relative to `system/`: the store and
 /// the WAL SQLite keeps beside it are then one tree to whatever
 /// measures disk, and one watch to whatever watches it.
@@ -80,7 +90,7 @@ pub const RUNS_DIR_REL: &str = "system/runs";
 /// The supervisor's store, relative to `system/`: open requests, the
 /// steps turned off, and what the loop decided about them. Plain SQLite,
 /// and the UI and the CLI steer one root at once by writing rows into
-/// its `requests`, `turned_off` and `wipes` tables (`dag/README.md`
+/// its `requests`, `turned_off` and `jobs` tables (`dag/README.md`
 /// §"The record").
 pub const SUPERVISOR_DB: &str = "supervisor.sqlite";
 /// The server's exclusive claim on this root, relative to `system/`.
@@ -175,6 +185,18 @@ pub fn remote_media_db(data_root: &Path) -> PathBuf {
 
 pub fn remote_media_dir(data_root: &Path) -> PathBuf {
     system_dir(data_root).join(REMOTE_MEDIA_DIR)
+}
+
+pub fn open_street_map_cache_db(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(OPEN_STREET_MAP_CACHE_DB)
+}
+
+pub fn map_tiles_dir(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(MAP_TILES_DIR)
+}
+
+pub fn map_tiles_setting(data_root: &Path) -> PathBuf {
+    system_dir(data_root).join(MAP_TILES_SETTING)
 }
 
 pub fn library_id_file(data_root: &Path) -> PathBuf {

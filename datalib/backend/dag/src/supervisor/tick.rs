@@ -155,6 +155,8 @@ pub struct StepFacts {
     /// Its `--prepare` run at the loop's start reported `needs_rerun`, and
     /// it has not succeeded since: due whatever it read.
     pub needs_rerun: bool,
+    /// A file it read beside its inputs has moved since its last success.
+    pub read_file_moved: bool,
     /// The prepare pass has not yet seen its `--prepare`, or that of a step
     /// it reads, exit: wanted, it waits rather than read or write a store
     /// in an older shape.
@@ -367,7 +369,7 @@ pub fn tick(shape: &Shape, intent: &Intent, facts: &Facts) -> Tick {
             states[i] = StepState::Off;
             continue;
         }
-        let stale = f.needs_rerun || stale_by_inputs(f, &now);
+        let stale = f.needs_rerun || f.read_file_moved || stale_by_inputs(f, &now);
         if wanting[i].is_empty() {
             states[i] = match (&f.last_attempt, stale) {
                 (Some(a), _) if a.failed => StepState::Failed,
@@ -710,6 +712,7 @@ mod tests {
                     running: None,
                     streams_output: false,
                     needs_rerun: false,
+                    read_file_moved: false,
                     preparing: false,
                 }
             })
@@ -1455,6 +1458,15 @@ mod tests {
 
         let t = tick(&s, &request(&[3], 5), &facts);
         assert_eq!(started(&t), vec![3]);
+    }
+
+    #[test]
+    fn a_step_is_due_once_a_file_it_read_moves() {
+        let s = shape(&[&[], &[0], &[1]]);
+        let mut facts = all_fresh(&s, 1);
+        assert!(started(&tick(&s, &request(&[1], 5), &facts)).is_empty());
+        facts.steps[1].read_file_moved = true;
+        assert_eq!(started(&tick(&s, &request(&[1], 5), &facts)), vec![1]);
     }
 
     #[test]

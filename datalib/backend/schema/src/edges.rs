@@ -4,67 +4,73 @@
 // anchor_uuid, where anchor_uuid is the same value emitted by the
 // renderer as `data-section-uuid` on the wrapping element). Edges are
 // how Datalib records discovered linkages between documents — e.g.
-// URL-in-slack-message → notion-page, or first-word-of-greek-section ↔
-// first-word-of-english-section. The table is intentionally generic:
+// first-word-of-greek-section ↔ first-word-of-english-section. The table is intentionally generic:
 // src and dst are symmetric in shape (both can be whole docs or spans).
 // A render that records no edges leaves the table empty.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// One directed edge from a source anchor to a destination anchor. Both
-/// anchors are described by (document_uuid, anchor_uuid?) where the
-/// anchor_uuid is null for whole-document anchors. The optional `label`
-/// carries a free-form discriminator (e.g. 'cross-language',
-/// 'url-target') that producers may set; the document card shows it as
-/// the link's text when it is set.
+/// A link from one place to another: a reply to the message it answers, a
+/// sentence to its translation. Each end is a document, or a node or passage
+/// in one.
+///
+/// Both anchors are described by (document_uuid, anchor_uuid?) where the
+/// anchor_uuid is null for whole-document anchors.
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "edges", primary_key = "edge_uuid")]
 pub struct EdgeRow {
-    /// Stable identifier for one edge: `datalib_id::edge_id` over
-    /// (src_document_uuid, src_anchor_uuid, dst_document_uuid,
-    /// dst_anchor_uuid, label), so a re-render writes the same edge. The document card stamps it, as
-    /// `data-edge-id`, on the element its source anchor names (when
+    /// The edge's id, worked out from the two ends and the label, so reading
+    /// the source again gives the same one.
+    ///
+    /// `datalib_id::edge_id` over (src_document_uuid, src_anchor_uuid,
+    /// dst_document_uuid, dst_anchor_uuid, label). The document card stamps
+    /// it, as `data-edge-id`, on the element its source anchor names (when
     /// src_anchor_uuid is set), so a click resolves back to the edge.
-    #[col(sql = "VARCHAR(96)")]
+    #[col(sql = "TEXT")]
     pub edge_uuid: String,
-    /// FK into `documents.document_uuid` — the rendered document the
-    /// source anchor lives in. A re-render of that document replaces its
-    /// edges, found by this column.
-    #[col(sql = "VARCHAR(96)")]
+    /// The document the edge starts in, a `datalib_nodes.uuid`.
+    ///
+    /// The node the edge starts at is stored with its edges, which replace
+    /// the ones it had, found by this column.
+    #[col(sql = "TEXT")]
     pub src_document_uuid: String,
-    /// Identifies the source anchor inside `src_document_uuid`. NULL
-    /// means the source is the whole document. Otherwise this value MUST
-    /// match a `data-section-uuid` attribute the renderer emits in the
-    /// markdown body (either an existing datalib_node section anchor, or a
-    /// sub-section span the renderer wraps specifically for this edge).
-    #[col(sql = "VARCHAR(96)")]
+    /// The node in that document it starts at, or a passage its text marks
+    /// with this uuid. NULL means the whole document.
+    ///
+    /// This value MUST match a `data-section-uuid` attribute the renderer
+    /// emits in the markdown body (either an existing datalib_node section
+    /// anchor, or a sub-section span the renderer wraps specifically for this
+    /// edge).
+    #[col(sql = "TEXT")]
     pub src_anchor_uuid: Option<String>,
-    /// FK into `documents.document_uuid` — the rendered document the
-    /// destination anchor lives in. Cross-document edges have dst != src;
-    /// same-document edges (allowed) have dst == src.
-    #[col(sql = "VARCHAR(96)")]
+    /// The document it leads to: the same one, or another.
+    #[col(sql = "TEXT")]
     pub dst_document_uuid: String,
-    /// Identifies the destination anchor inside `dst_document_uuid`. NULL
-    /// means the destination is the whole document and the UI just opens
-    /// it. When set, the UI passes this value as `selectedSectionUuid` so
-    /// ChatBody.vue scrolls to and highlights `[data-section-uuid=...]` —
-    /// the same mechanism datalib_node clicks already use.
-    #[col(sql = "VARCHAR(96)")]
+    /// The node in that document it leads to, or a passage its text marks
+    /// with this uuid. NULL means the whole document.
+    ///
+    /// The UI passes this value as `selectedSectionUuid` so ChatBody.vue
+    /// scrolls to and highlights `[data-section-uuid=...]` — the same
+    /// mechanism datalib_node clicks already use.
+    #[col(sql = "TEXT")]
     pub dst_anchor_uuid: Option<String>,
-    /// Optional free-form label describing the edge's semantics (e.g.
-    /// 'cross-language', 'url-target', 'bilingual-alignment'). The
-    /// document card shows it as the link's text, ahead of the
-    /// destination's title.
-    #[col(sql = "VARCHAR(64)")]
+    /// The words shown for the link, where it has its own (`cross-language`,
+    /// `url-target`).
+    ///
+    /// The document card shows it ahead of the destination's title.
+    #[col(sql = "TEXT")]
     pub label: Option<String>,
-    /// What the edge means, an [`EdgeKind`] stored as its number.
+    /// What the edge means, as a number; `edge_kinds` says the word for each.
+    ///
+    /// An [`EdgeKind`].
     #[col(sql = "INTEGER")]
     pub kind: i64,
 }
 
-/// The words beside `edges.kind`'s numbers, in the grid index alone: one
-/// row per [`EdgeKind`], written from the enum each time the index opens.
+/// The words beside `edges.kind`'s numbers, in the grid index and in every
+/// render store: one row per [`EdgeKind`], written from the enum each time
+/// the store's owner opens it.
 pub const EDGE_KINDS_DDL: &str =
     "CREATE TABLE IF NOT EXISTS edge_kinds (kind INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE)";
 
@@ -87,7 +93,7 @@ impl EdgeKind {
         self as i64
     }
 
-    /// The word for it, as the grid index's `edge_kinds` spells it.
+    /// The word for it, as `edge_kinds` spells it.
     pub fn name(self) -> &'static str {
         self.into()
     }

@@ -2,28 +2,49 @@
 //! the render store keeps of it (docs/dev/plans/documents_to_blocks.md,
 //! step 3b). An item is its envelope line (who, to whom, when), then its
 //! body. A page, a document whose first piece is kept whole, opens with a
-//! line of the facts its front matter holds, then its pieces without their
-//! front matter. A body and a piece alike are drawn as the words a person
-//! reads: no tags, link targets or escapes. Plain on purpose: a change here re-embeds every chunk it
-//! touches, so nothing for show goes in, and [`INDEX_TEXT_VERSION`] moves
-//! with every change to what is drawn.
+//! line of the facts its front matter holds, then its pieces. What a piece
+//! says comes as its words, with the marks that say what a line or a run is
+//! (`datalib_etl_render::blocks::structured_words`); nothing here reads them. A change here re-embeds every chunk it touches, so
+//! nothing for show goes in, and [`INDEX_TEXT_VERSION`] moves with every
+//! change to what is drawn.
 
+use std::ops::Range;
+
+use crate::chunk::{floor_boundary, Chunk};
 use crate::IndexSection;
 
-/// Raised with every change to what [`draw`] makes of any piece, or to
-/// where its chunks fall (`chunk.rs`). The index keeps the version a
-/// document was drawn with and draws it again when this moves;
-/// `text_tests::the_golden_draw_is_this_versions` fails when the drawing
-/// changes and this does not.
-pub const INDEX_TEXT_VERSION: u32 = 9;
+/// Raised with every change to what [`draw`] makes of any piece, to
+/// where its chunks fall (`chunk.rs`), or to what the keyword index files
+/// of a section ([`crate::without_symbols`]) or beside it ([`context`]).
+/// The index keeps the version a document was drawn with and draws it
+/// again when this moves; `text_tests::the_golden_draw_is_this_versions`
+/// fails when the drawing changes and this does not.
+pub const INDEX_TEXT_VERSION: u32 = 14;
+
+/// Where a piece's words are not what a person reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    /// The bytes that hold a mark and no word, such as a heading's `#`.
+    pub at: Range<usize>,
+    /// What a person reads there: for the `@` that stands for someone with
+    /// no name in the text, who it is.
+    pub reads: String,
+}
 
 /// One piece of a document as the render store keeps it, with the facts
 /// its item's row adds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Piece {
     pub uuid: Option<String>,
-    pub text: String,
-    /// `text` is the piece whole, header and all: drawn as it is.
+    pub order_key: String,
+    /// What it says, as its reader made it of the value the store keeps
+    /// (`datalib_etl_render::blocks::structured_words`).
+    pub words: String,
+    /// Where in `words` each heading of the top two levels starts.
+    pub parts: Vec<usize>,
+    /// In order (`datalib_etl_render::words::Words::marks`).
+    pub marks: Vec<Mark>,
+    /// `words` are the piece whole, header and all.
     pub framed: bool,
     pub author: Option<String>,
     /// The author as an identifier (`email:…`, `tel:…`, `slack:…`).
@@ -103,28 +124,125 @@ pub fn title(name: Option<String>, facts: &Facts) -> String {
         .unwrap_or_default()
 }
 
-/// What every chunk of a document repeats: a page's facts line. `None`
-/// for a conversation, whose chunks repeat their item's envelope instead.
-pub fn head(pieces: &[Piece], facts: &Facts) -> Option<String> {
-    let page = pieces.first().is_some_and(|p| p.framed);
-    Some(facts_line(facts)).filter(|line| page && !line.is_empty())
+/// What every section of a document is also found by, beside its own
+/// words: the document's title, then the names of the places it sits in
+/// and is filed under, top down, a line apiece. Names only, never a
+/// place's text, and nothing here is embedded (`IndexDoc::context`).
+pub fn context(title: &str, facts: &Facts) -> String {
+    std::iter::once(title)
+        .chain(
+            facts
+                .places
+                .iter()
+                .flat_map(|p| p.path.iter().map(String::as_str)),
+        )
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A page's facts line: what every chunk of it repeats, and the piece
+/// whose text it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    pub line: String,
+    /// The first piece with words, so the facts share its chunk.
+    pub on: Option<String>,
+}
+
+/// `None` for a conversation, whose chunks repeat their item's envelope
+/// instead. `pieces` are the document's from its first, as far as the
+/// first with words ([`has_words`]).
+pub fn head(pieces: &[Piece], facts: &Facts) -> Option<Head> {
+    let (at, line) = opening(pieces, facts)?;
+    Some(Head {
+        line,
+        on: pieces[at].uuid.clone(),
+    })
+}
+
+fn opening(pieces: &[Piece], facts: &Facts) -> Option<(usize, String)> {
+    let line = facts_line(facts);
+    if line.is_empty() || !pieces.first()?.framed {
+        return None;
+    }
+    Some((pieces.iter().position(has_words).unwrap_or(0), line))
+}
+
+pub fn has_words(piece: &Piece) -> bool {
+    !draw_one(piece).text.is_empty()
 }
 
 /// A document's pieces as the sections the index takes.
 pub fn draw(pieces: &[Piece], facts: &Facts) -> Vec<IndexSection> {
-    let mut drawn: Vec<IndexSection> = pieces
-        .iter()
-        .enumerate()
-        .map(|(i, p)| draw_one(p, i == 0))
-        .collect();
-    if let Some(line) = head(pieces, facts) {
-        // A page whose opening piece was its front matter alone opens its
-        // first piece with words instead, so the facts share its chunk.
-        let at = drawn.iter().position(|s| !s.text.is_empty()).unwrap_or(0);
-        let opening = &mut drawn[at];
-        opening.text = format!("{line}\n\n{}", opening.text);
+    let mut drawn: Vec<IndexSection> = pieces.iter().map(draw_one).collect();
+    if let Some((at, line)) = opening(pieces, facts) {
+        open_with(&mut drawn[at], &line);
     }
     drawn
+}
+
+/// Some of a document's pieces, each as [`draw`] makes it of them all.
+pub fn draw_some(pieces: &[Piece], head: Option<&Head>) -> Vec<IndexSection> {
+    let mut drawn: Vec<IndexSection> = pieces.iter().map(draw_one).collect();
+    if let Some(head) = head {
+        if let Some(on) = drawn.iter_mut().find(|s| s.uuid == head.on) {
+            open_with(on, &head.line);
+        }
+    }
+    drawn
+}
+
+fn open_with(section: &mut IndexSection, line: &str) {
+    let prefix = format!("{line}\n\n");
+    section.parts.iter_mut().for_each(|p| *p += prefix.len());
+    section.text.insert_str(0, &prefix);
+}
+
+/// What `pieces`, one node's from its first, say where `chunk` of the node
+/// falls: their words alone, without what [`draw`] put around them (the
+/// facts line, an envelope, the labels) or the marks in them. `drawn` is
+/// what [`draw`] made of the same pieces.
+pub fn passage(pieces: &[Piece], drawn: &[IndexSection], chunk: &Chunk) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for (piece, section) in pieces.iter().zip(drawn) {
+        // Every drawing ends in the piece's words and a line break or two.
+        let body = piece.words.trim_end();
+        let from = at + section.text.trim_end().len().saturating_sub(body.len());
+        at += section.text.len();
+        let within = |byte: usize| floor_boundary(body, byte.saturating_sub(from));
+        let (start, end) = (next_word(body, within(chunk.start)), within(chunk.end));
+        if start >= end {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push_str("\n\n");
+        }
+        let mut next = start;
+        for mark in &piece.marks {
+            if mark.at.start >= end {
+                break;
+            }
+            out.push_str(body.get(next..mark.at.start).unwrap_or_default());
+            if mark.at.start >= start {
+                out.push_str(&mark.reads);
+            }
+            next = next.max(mark.at.end);
+        }
+        out.push_str(body.get(next..end).unwrap_or_default());
+    }
+    out
+}
+
+/// `at`, or the end of the word it falls inside: a long text is cut between
+/// the model's tokens, and a token can be part of a word.
+fn next_word(text: &str, at: usize) -> usize {
+    let inside = text[..at].ends_with(char::is_alphanumeric);
+    let rest = &text[at..];
+    let word = rest.find(|c: char| !c.is_alphanumeric());
+    at + word.filter(|_| inside).unwrap_or(0)
 }
 
 /// `In: Enterprise-D Engineering › Warp core (Folder)`; a kind the
@@ -175,16 +293,17 @@ fn facts_line(facts: &Facts) -> String {
         .join("\n")
 }
 
-fn draw_one(piece: &Piece, first: bool) -> IndexSection {
+fn draw_one(piece: &Piece) -> IndexSection {
     if piece.framed {
-        let text = if first {
-            without_front_matter(&piece.text)
-        } else {
-            &piece.text
+        let text = match piece.words.trim_end() {
+            "" => String::new(),
+            words => format!("{words}\n"),
         };
         return IndexSection {
             uuid: piece.uuid.clone(),
-            text: words(text),
+            order_key: piece.order_key.clone(),
+            text,
+            parts: piece.parts.clone(),
             lead: None,
         };
     }
@@ -196,20 +315,23 @@ fn draw_one(piece: &Piece, first: bool) -> IndexSection {
         .filter(|l| !l.is_empty())
         .collect();
     let labels = (!labels.is_empty()).then(|| format!("Labels: {}", labels.join(", ")));
-    // `flatten` alone, not `words`: a body keeps its whitespace as written,
-    // which says nothing to the model, so that tidying it re-embeds no
-    // message.
-    let body = flatten(piece.text.trim());
-    let body = body.trim();
-    let text: String = [lead.as_deref(), labels.as_deref(), Some(body)]
+    let body = piece.words.trim_end();
+    let mut text: String = [lead.as_deref(), labels.as_deref()]
         .into_iter()
         .flatten()
         .filter(|part| !part.is_empty())
         .map(|part| format!("{part}\n\n"))
         .collect();
+    let parts = piece.parts.iter().map(|p| p + text.len()).collect();
+    if !body.is_empty() {
+        text.push_str(body);
+        text.push_str("\n\n");
+    }
     IndexSection {
         uuid: piece.uuid.clone(),
+        order_key: piece.order_key.clone(),
         text,
+        parts,
         lead,
     }
 }
@@ -257,7 +379,9 @@ fn person(name: &str, handle: Option<&str>) -> Option<String> {
         .filter(|h| {
             matches!(
                 h.kind(),
-                datalib_handle::HandleKind::Email | datalib_handle::HandleKind::Tel
+                datalib_handle::HandleKind::Email
+                    | datalib_handle::HandleKind::Tel
+                    | datalib_handle::HandleKind::TelLocal
             )
         })
         .map(|h| h.value().to_string());
@@ -274,451 +398,13 @@ fn person(name: &str, handle: Option<&str>) -> Option<String> {
     }
 }
 
-/// A page's piece as the words a person reads on it: [`flatten`], then a
-/// table's rule rows and empty header gone, and runs of blank lines made
-/// one.
-fn words(text: &str) -> String {
-    let flat = flatten(text);
-    let lines: Vec<&str> = flat
-        .lines()
-        .map(str::trim_end)
-        .filter(|l| !is_table_rule(l))
-        .collect();
-    let mut joined = lines.join("\n");
-    while joined.contains("\n\n\n") {
-        joined = joined.replace("\n\n\n", "\n\n");
-    }
-    let joined = joined.trim();
-    if joined.is_empty() {
-        String::new()
-    } else {
-        format!("{joined}\n")
-    }
-}
-
-/// `| --- | :-: |` or `| | |`: layout, not words.
-fn is_table_rule(line: &str) -> bool {
-    let t = line.trim();
-    t.starts_with('|') && t.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
-}
-
-/// The YAML block a rendered document opens with, cut off: the facts line
-/// says what of it is worth reading.
-fn without_front_matter(text: &str) -> &str {
-    text.strip_prefix("---\n")
-        .and_then(|rest| rest.find("\n---\n").map(|end| &rest[end + 5..]))
-        .unwrap_or(text)
-}
-
-/// Markdown as its text. A link says its text
-/// (`[@Jean-Luc Picard](slack://user?… "…")` says `@Jean-Luc Picard`), an
-/// image its alt text, and an email or phone link `Name <address>`, the
-/// address one would type; the rest of a link (an id, a URL, a hover) is
-/// for show. A tag goes and its text stays (`<summary>Tool use</summary>`
-/// says `Tool use`, `<br>` is a line break). `&amp;`-style references and
-/// markdown's backslash escapes are read. Code is left as written: a fenced
-/// block, and an inline span.
-fn flatten(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut fenced = false;
-    let mut after_dropped = false;
-    let lines: Vec<&str> = body.split_inclusive('\n').collect();
-    let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i];
-        i += 1;
-        let trimmed = line.trim_start();
-        if is_fence(trimmed) {
-            fenced = !fenced;
-            out.push_str(line);
-        } else if fenced {
-            out.push_str(line);
-        } else {
-            let joined = with_its_link_closed(line, &lines[i..]);
-            i += joined.1;
-            let line = joined.0.as_str();
-            let mut flat = String::new();
-            flatten_line(line, &mut flat);
-            let blank = flat.trim().is_empty();
-            // A line that held only tags (`<audio …>`, `</details>`) goes
-            // whole, and so does the blank line after it where one is
-            // already before it: no blank lines appear where none were
-            // written.
-            if blank && !line.trim().is_empty() {
-                after_dropped = true;
-                continue;
-            }
-            if !(blank && after_dropped && (out.is_empty() || out.ends_with("\n\n"))) {
-                out.push_str(&flat);
-            }
-            after_dropped = false;
-        }
-    }
-    out
-}
-
-fn is_fence(trimmed: &str) -> bool {
-    trimmed.starts_with("```") || trimmed.starts_with("~~~")
-}
-
-/// The most lines a link's text is followed across.
-const LINK_SPAN: usize = 6;
-
-/// `line`, and the lines after it a `[` it opens needs to close: a link
-/// whose text spans lines (`[[\n\nFollow](…)](…)`, as a mail's HTML
-/// converts) is then read as one. Lines are joined only up to
-/// [`LINK_SPAN`], never into a fence, and only when they close every
-/// bracket; otherwise `line` stands alone. Returns the text and how many
-/// lines after `line` it took.
-fn with_its_link_closed(line: &str, after: &[&str]) -> (String, usize) {
-    let mut depth = bracket_depth(line);
-    if depth <= 0 {
-        return (line.to_string(), 0);
-    }
-    let mut joined = line.to_string();
-    for (n, next) in after.iter().take(LINK_SPAN).enumerate() {
-        if is_fence(next.trim_start()) {
-            break;
-        }
-        joined.push_str(next);
-        depth += bracket_depth(next);
-        if depth <= 0 {
-            return (joined, n + 1);
-        }
-    }
-    (line.to_string(), 0)
-}
-
-/// `[` minus `]`, leaving out escaped ones and those in inline code.
-fn bracket_depth(text: &str) -> i32 {
-    let mut depth = 0;
-    let mut chars = text.chars();
-    let mut in_code = false;
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '`' => in_code = !in_code,
-            '[' if !in_code => depth += 1,
-            ']' if !in_code => depth -= 1,
-            _ => {}
-        }
-    }
-    depth
-}
-
-fn flatten_line(line: &str, out: &mut String) {
-    let mut rest = line;
-    while let Some(at) = rest.find(['`', '[', '<', '\\']) {
-        let (before, from) = rest.split_at(at);
-        push_words(before, out);
-        if let Some(after) = from.strip_prefix('<') {
-            rest = match tag_at(from) {
-                Some(tag) => {
-                    out.push_str(tag.says);
-                    &from[tag.len..]
-                }
-                None => {
-                    out.push('<');
-                    after
-                }
-            };
-            continue;
-        }
-        if let Some(escaped) = from.strip_prefix('\\') {
-            match escaped.chars().next().filter(char::is_ascii_punctuation) {
-                Some(c) => {
-                    out.push(c);
-                    rest = &escaped[1..];
-                }
-                None => {
-                    out.push('\\');
-                    rest = escaped;
-                }
-            }
-            continue;
-        }
-        if from.starts_with('`') {
-            let ticks = from.len() - from.trim_start_matches('`').len();
-            let fence = &from[..ticks];
-            match from[ticks..].find(fence) {
-                Some(end) => {
-                    out.push_str(&from[..ticks + end + ticks]);
-                    rest = &from[ticks + end + ticks..];
-                }
-                None => {
-                    out.push_str(from);
-                    return;
-                }
-            }
-            continue;
-        }
-        match link_at(from) {
-            Some((text, dest, len)) => {
-                if out.ends_with('!') {
-                    out.pop();
-                }
-                flatten_line(text, out);
-                let typed = dest
-                    .strip_prefix("mailto:")
-                    .or_else(|| dest.strip_prefix("tel:"))
-                    .filter(|a| !a.is_empty() && *a != text);
-                if let Some(address) = typed {
-                    out.push_str(&format!(" <{address}>"));
-                }
-                rest = &from[len..];
-            }
-            None => {
-                out.push('[');
-                rest = &from[1..];
-            }
-        }
-    }
-    push_words(rest, out);
-}
-
-/// Text outside code, links and tags, its `&amp;`-style references read.
-fn push_words(text: &str, out: &mut String) {
-    out.push_str(&datalib_html_entities::decode(text));
-}
-
-struct Tag {
-    /// What the tag says in the text: nothing; a line break for `<br>`;
-    /// `: ` after a `<dt>`'s term, which its `<dd>` defines.
-    says: &'static str,
-    len: usize,
-}
-
-/// HTML's elements, by name. A `<word>` that names none (`<unnamed>` in a
-/// panic message, `Vec<String>`, `<T>`) is text a person wrote, not a tag.
-const HTML_ELEMENTS: &[&str] = &[
-    "a",
-    "abbr",
-    "address",
-    "area",
-    "article",
-    "aside",
-    "audio",
-    "b",
-    "base",
-    "bdi",
-    "bdo",
-    "blockquote",
-    "body",
-    "br",
-    "button",
-    "canvas",
-    "caption",
-    "center",
-    "cite",
-    "code",
-    "col",
-    "colgroup",
-    "data",
-    "datalist",
-    "dd",
-    "del",
-    "details",
-    "dfn",
-    "dialog",
-    "div",
-    "dl",
-    "dt",
-    "em",
-    "embed",
-    "fieldset",
-    "figcaption",
-    "figure",
-    "font",
-    "footer",
-    "form",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "head",
-    "header",
-    "hgroup",
-    "hr",
-    "html",
-    "i",
-    "iframe",
-    "img",
-    "input",
-    "ins",
-    "kbd",
-    "label",
-    "legend",
-    "li",
-    "link",
-    "main",
-    "map",
-    "mark",
-    "menu",
-    "meta",
-    "meter",
-    "nav",
-    "noscript",
-    "object",
-    "ol",
-    "optgroup",
-    "option",
-    "output",
-    "p",
-    "param",
-    "picture",
-    "pre",
-    "progress",
-    "q",
-    "rp",
-    "rt",
-    "ruby",
-    "s",
-    "samp",
-    "script",
-    "search",
-    "section",
-    "select",
-    "slot",
-    "small",
-    "source",
-    "span",
-    "strike",
-    "strong",
-    "style",
-    "sub",
-    "summary",
-    "sup",
-    "svg",
-    "table",
-    "tbody",
-    "td",
-    "template",
-    "textarea",
-    "tfoot",
-    "th",
-    "thead",
-    "time",
-    "title",
-    "tr",
-    "track",
-    "tt",
-    "u",
-    "ul",
-    "var",
-    "video",
-    "wbr",
-];
-
-/// The HTML tag `s` opens with: `<name …>`, `</name>` or `<!-- … -->`,
-/// where `name` is one of [`HTML_ELEMENTS`]. A `<` that opens no tag
-/// (`<https://…>`, `<picard@…>`, `< 9`, `<unnamed>`) is `None`.
-/// `<a class="source-link" …>↗</a>`, the page's link to its upstream, goes
-/// whole.
-fn tag_at(s: &str) -> Option<Tag> {
-    if let Some(comment) = s.strip_prefix("<!--") {
-        let end = comment.find("-->")?;
-        return Some(Tag {
-            says: "",
-            len: 4 + end + 3,
-        });
-    }
-    let name = s[1..].strip_prefix('/').unwrap_or(&s[1..]);
-    let name_len = name
-        .find(|c: char| !c.is_ascii_alphanumeric())
-        .unwrap_or(name.len());
-    if name_len == 0 || !name.as_bytes()[0].is_ascii_alphabetic() {
-        return None;
-    }
-    if !matches!(
-        name[name_len..].chars().next(),
-        Some('>' | '/' | ' ' | '\t')
-    ) {
-        return None;
-    }
-    let element = name[..name_len].to_ascii_lowercase();
-    if !HTML_ELEMENTS.contains(&element.as_str()) {
-        return None;
-    }
-    let close = s.find('>')?;
-    let tag = &s[..=close];
-    if tag.starts_with("<a ") && tag.contains("source-link") {
-        let end = s.find("</a>").map(|e| e + 4).unwrap_or(close + 1);
-        return Some(Tag { says: "", len: end });
-    }
-    let closing = s[1..].starts_with('/');
-    let says = match element.as_str() {
-        "br" => "\n",
-        "dt" if closing => ": ",
-        _ => "",
-    };
-    Some(Tag {
-        says,
-        len: close + 1,
-    })
-}
-
-/// The markdown link `s` opens with, `[text](dest "title")`: its text, its
-/// destination and its length. `None` for a `[` that opens no link.
-fn link_at(s: &str) -> Option<(&str, &str, usize)> {
-    let mut depth = 0;
-    let mut close = None;
-    let mut chars = s.char_indices().skip(1);
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '[' => depth += 1,
-            ']' if depth == 0 => {
-                close = Some(i);
-                break;
-            }
-            ']' => depth -= 1,
-            _ => {}
-        }
-    }
-    let close = close?;
-    let after = &s[close + 1..];
-    if !after.starts_with('(') {
-        return None;
-    }
-    let mut quoted = false;
-    let mut end = None;
-    let mut chars = after.char_indices().skip(1);
-    while let Some((i, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
-            }
-            '"' => quoted = !quoted,
-            ')' if !quoted => {
-                end = Some(i);
-                break;
-            }
-            '\n' => return None,
-            _ => {}
-        }
-    }
-    let end = end?;
-    let inside = after[1..end].trim();
-    let dest = inside
-        .strip_prefix('<')
-        .and_then(|d| d.split_once('>').map(|(d, _)| d))
-        .unwrap_or_else(|| inside.split_whitespace().next().unwrap_or(""));
-    Some((&s[1..close], dest, close + 1 + end + 1))
-}
-
 /// The weekday and month as words, on the clock the source wrote: a search
 /// for "a Tuesday in March" has words to meet, and the same stamp draws
 /// the same way on every machine. A stamp that does not parse is kept as
 /// written.
 fn when(stamp: &str) -> String {
-    match chrono::DateTime::parse_from_rfc3339(stamp) {
-        Ok(t) => t.format("%a %-d %b %Y %H:%M").to_string(),
+    match datalib_time::parse_strict(stamp) {
+        Ok(t) => t.wall().strftime("%a %-d %b %Y %H:%M").to_string(),
         Err(_) => stamp.to_string(),
     }
 }

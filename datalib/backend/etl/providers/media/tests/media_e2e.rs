@@ -1,5 +1,6 @@
 //! End-to-end over the fixture corpus: scan → store.
 
+use datalib_etl_test_support::copy_tree;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -8,6 +9,7 @@ use sqlx::Row;
 
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_media::ingest::{self, RawDb};
+use datalib_etl_media_config::WhenDeletedUpstream;
 use datalib_sql::{test_sql, Sql};
 
 const NOW: &str = "2364-04-13T08:45:00-07:00";
@@ -54,7 +56,7 @@ impl Harness {
     async fn on_a_copy() -> Result<Self> {
         let tmp = tempfile::tempdir()?;
         let root = tmp.path().join("corpus");
-        copy_tree(&fixture_dir(), &root)?;
+        copy_tree(&fixture_dir(), &root);
         Self::at(tmp, root).await
     }
 
@@ -101,6 +103,7 @@ impl Harness {
             payload_max_bytes: None,
             playlists: true,
             skip_dataless: true,
+            when_deleted: WhenDeletedUpstream::DeleteLocalCopy,
             now: NOW.to_string(),
             progress: datalib_etl::progress::Progress::noop(),
         }))
@@ -175,12 +178,13 @@ async fn assert_metadata_only_variant(db: &RawDb, a: &str, b: &str, scheme: &str
 }
 
 /// Scanning an unchanged tree again, five minutes later, changes
-/// nothing in the store, its sidecars included. Under one `now` a
-/// re-stamped sidecar would hide — the same stamp is written twice — so
-/// the second scan gets a later one. A commit here means a stamp moved,
-/// and the store grows on every sync.
+/// nothing in the store but its own `sync_runs` row, its sidecars
+/// included. Under one `now` a re-stamped sidecar would hide — the same
+/// stamp is written twice — so the second scan gets a later one. Any
+/// other table changed here means a stamp moved, and the store grows on
+/// every sync.
 #[tokio::test]
-async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
+async fn a_second_scan_of_an_unchanged_tree_commits_only_its_run() -> Result<()> {
     let h = Harness::new().await?;
     h.scan().await?;
     let first = datalib_etl::doltlite_raw::commit_run(h.db.pool(), "test: first scan").await?;
@@ -190,10 +194,16 @@ async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
     })
     .await?;
     let second = datalib_etl::doltlite_raw::commit_run(h.db.pool(), "test: second scan").await?;
-    assert!(first.is_some());
+    let changed = datalib_etl::doltlite_raw::tables_changed(
+        h.db.pool(),
+        &first.expect("the first scan commits"),
+        &second.expect("the second scan commits its run's row"),
+    )
+    .await?;
     assert_eq!(
-        second, None,
-        "scanning an unchanged tree again changes nothing in the store"
+        changed,
+        ["sync_runs"],
+        "scanning an unchanged tree again changes nothing in the store but its run's row"
     );
     Ok(())
 }
@@ -1263,8 +1273,8 @@ async fn a_file_that_would_not_open_is_a_row_until_it_does() -> Result<()> {
     assert_eq!(
         problem_keys(&h.db).await?,
         [
-            "record:media_files:music/untagged_hum.mp3",
-            "record:media_playlists:playlists/bridge_ambience.m3u",
+            "media_files:music/untagged_hum.mp3",
+            "media_playlists:playlists/bridge_ambience.m3u",
         ]
     );
     let n: i64 = test_sql!(
@@ -1283,7 +1293,7 @@ async fn a_file_that_would_not_open_is_a_row_until_it_does() -> Result<()> {
     h.scan().await?;
     assert_eq!(
         problem_keys(&h.db).await?,
-        ["listing:files", "record:media_files:music/untagged_hum.mp3"]
+        ["listing:files", "media_files:music/untagged_hum.mp3"]
     );
     std::fs::remove_file(&media)?;
     std::fs::rename(&aside, &media)?;
@@ -1319,20 +1329,6 @@ fn id3v2_with_title(title: &str) -> Vec<u8> {
     tag
 }
 
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let dst = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_tree(&entry.path(), &dst)?;
-        } else {
-            std::fs::copy(entry.path(), &dst)?;
-        }
-    }
-    Ok(())
-}
-
 /// A path the scan did not read is not a path that is gone. A file now over `max_bytes`, a file evicted to the
 /// cloud (a size and no blocks, which the scan must not read), and a
 /// removed file seen through a walk that reported an error each used to
@@ -1361,7 +1357,7 @@ async fn a_path_the_scan_passed_over_keeps_its_row() -> Result<()> {
     .query_scalar()
     .fetch_all(h.db.pool())
     .await?;
-    assert!(warned.contains(&"record:files:music/ode_to_spot.mp3".to_string()));
+    assert!(warned.contains(&"files:music/ode_to_spot.mp3".to_string()));
 
     let evicted = h.root.join("music/ode_to_spot.mp3");
     let size = std::fs::metadata(&evicted)?.len();
@@ -1427,7 +1423,7 @@ async fn cloud_placeholders_are_one_warning_with_a_count() -> Result<()> {
 /// it were gone, and said nothing. It keeps the row and says so.
 #[tokio::test]
 async fn a_playlist_too_large_to_read_keeps_its_row_and_says_so() -> Result<()> {
-    const KEY: &str = "record:media_playlists:playlists/bridge_ambience.m3u";
+    const KEY: &str = "media_playlists:playlists/bridge_ambience.m3u";
     let h = Harness::on_a_copy().await?;
     h.scan().await?;
     let stored = test_sql!(
@@ -1487,12 +1483,65 @@ async fn a_file_that_will_not_open_is_its_own_row_and_deletes_go_on() -> Result<
     let s = s?;
     assert_eq!(s.removed, 1, "the deleted playlist goes: {s:?}");
     assert!(files(&h.db).await?.contains_key("music/untagged_hum.mp3"));
-    assert_eq!(
-        problem_keys(&h.db).await?,
-        ["record:files:music/untagged_hum.mp3"]
-    );
+    assert_eq!(problem_keys(&h.db).await?, ["files:music/untagged_hum.mp3"]);
 
     h.scan().await?;
     assert_eq!(problem_keys(&h.db).await?, Vec::<String>::new());
+    Ok(())
+}
+
+/// What was recorded of a file that is gone stays, marked, when the person
+/// asked for that, and goes when they ask for it no longer.
+#[tokio::test]
+async fn a_deleted_file_is_marked_or_gone_as_the_config_says() -> Result<()> {
+    let h = Harness::on_a_copy().await?;
+    let keep = |o| ingest::FetchOptions {
+        when_deleted: WhenDeletedUpstream::KeepLocalCopy,
+        ..o
+    };
+    let marked = || async {
+        test_sql!("SELECT id FROM media_deleted_files ORDER BY id")
+            .query_scalar::<String>()
+            .fetch_all(h.db.pool())
+            .await
+    };
+    h.scan_with(keep).await?;
+    let (hum, list) = ("music/untagged_hum.mp3", "playlists/bridge_ambience.m3u");
+    let hash = files(&h.db).await?[hum].clone();
+    let bytes = std::fs::read(h.root.join(hum))?;
+    std::fs::remove_file(h.root.join(hum))?;
+    std::fs::remove_file(h.root.join(list))?;
+    std::fs::rename(
+        h.root.join("photos/bridge.jpg"),
+        h.root.join("archive/bridge.jpg"),
+    )?;
+
+    let s = h.scan_with(keep).await?;
+    assert_eq!((s.removed, s.kept_deleted), (1, 2), "{s:?}");
+    assert_eq!(marked().await?, [hum, list]);
+    assert!(!files(&h.db).await?.contains_key("photos/bridge.jpg"));
+    assert!(items(&h.db).await?.contains_key(&hash));
+
+    // Leaving playlists out deletes those in the folder, and is no reason to
+    // call one deleted from it.
+    let without = |o| ingest::FetchOptions {
+        playlists: false,
+        ..keep(o)
+    };
+    h.scan_with(without).await?;
+    assert_eq!(marked().await?, [hum, list]);
+    let left = test_sql!("SELECT id FROM media_playlists").query_scalar::<String>();
+    assert_eq!(left.fetch_all(h.db.pool()).await?, [list]);
+
+    std::fs::write(h.root.join(hum), bytes)?;
+    h.scan_with(keep).await?;
+    assert_eq!(marked().await?, [list], "the file is back");
+
+    std::fs::remove_file(h.root.join(hum))?;
+    h.scan_with(keep).await?;
+    let s = h.scan().await?;
+    assert_eq!((s.removed, s.kept_deleted), (2, 0), "{s:?}");
+    assert!(marked().await?.is_empty());
+    assert!(!items(&h.db).await?.contains_key(&hash));
     Ok(())
 }

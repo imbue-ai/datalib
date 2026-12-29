@@ -3,12 +3,20 @@
 // over the query it still is.
 
 import { test, expect, type Page } from "@playwright/test";
-import { cardOf, GRID, SEARCH_TIMEOUT, tabLabels, typeInto } from "./grid-helpers";
+import {
+  tabLabels,
+  cardOf,
+  GRID,
+  SEARCH_TIMEOUT,
+  typeInto,
+  entryChip,
+  shownQueryOf,
+} from "./grid-helpers";
 
 const field = (page: Page) => page.getByTestId("search-input");
 const menu = (page: Page) => page.locator(".cm-tooltip-autocomplete");
 const onSearchCard = (page: Page) => page.locator(".command-box");
-const shownQuery = (page: Page) => cardOf(page, "searchView()").locator(".grid-wrap");
+const shownQuery = (page: Page) => cardOf(page, "searchView(").locator(".grid-wrap");
 
 /// The toolbar's box is up before the app's first read of the config lands,
 /// and no card mounts until it does. Holding that read keeps the search card
@@ -63,8 +71,7 @@ test("what is typed while the app loads stays after a click away", async ({ page
 
 /// Enter before there is a card opens one on the search, and the box then shows
 /// what ran; what is typed after that Enter is a new draft, and stays.
-const ownCard = (page: Page) =>
-  cardOf(page, 'searchView({"q":"source:slack"})').locator(".grid-wrap");
+const ownCard = (page: Page) => shownQueryOf(cardOf(page, 'searchView({"q":"source:slack"})'));
 
 test("Enter while the app loads opens the search, and the box shows what ran", async ({ page }) => {
   const letThrough = await holdTheCards(page);
@@ -96,23 +103,6 @@ test("what is typed after an Enter while the app loads stays too", async ({ page
   await expect(field(page)).toHaveAttribute("data-query", "source:slack warp");
 });
 
-/// A draft typed with no search on screen goes with the person to the Search
-/// tab, where Enter would run it; Escape puts back what that tab shows.
-test("what is typed off a search tab stays when the Search tab is clicked", async ({ page }) => {
-  await page.goto("/");
-  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "false");
-  await typeInto(field(page), "warp");
-  await tabLabels(page)
-    .filter({ hasText: /^Search$/ })
-    .click();
-  await expect(onSearchCard(page)).toHaveAttribute("data-on-search-card", "true");
-  await expect(field(page)).toHaveAttribute("data-query", "warp");
-  // The first closes any suggestions; the next puts back what is shown.
-  await field(page).press("Escape");
-  await field(page).press("Escape");
-  await expect(field(page)).toHaveAttribute("data-query", "is:document");
-});
-
 /// Someone who has clicked in and not typed yet gets the card's query, and
 /// typing replaces it rather than landing on the end of it.
 test("typing replaces the query a search card brought to a box already clicked in", async ({
@@ -141,18 +131,18 @@ test("a key, then a source picked from its values, is drawn as the source's chip
   // Tab takes the first suggestion, and taking a key asks for its values.
   await field(page).press("Tab");
   await expect(field(page)).toHaveAttribute("data-query", "is:document source:");
-  const slack = menu(page).locator('a.chip[data-entity="datalib:group/slack"]');
+  const slack = menu(page).locator(entryChip("slack"));
   await expect(slack).toBeVisible();
 
   // Most documents first: slack's 12 ahead of slack-diff's 3.
   await field(page).pressSequentially("slac");
   await expect(menu(page).locator("li").first().locator("a.chip")).toHaveAttribute(
     "data-entity",
-    "datalib:group/slack",
+    /^datalib:node\/slack-00000000-/,
   );
   await field(page).press("Tab");
   await expect(field(page)).toHaveAttribute("data-query", "is:document source:slack ");
-  await expect(field(page).locator('a.chip[data-entity="datalib:group/slack"]')).toBeVisible();
+  await expect(field(page).locator(entryChip("slack"))).toBeVisible();
 
   // Backspace at the chip's end takes it whole; the key stays.
   await field(page).press("End");
@@ -174,7 +164,7 @@ test("Enter with no suggestion chosen leaves the typed value as it is", async ({
   await expect(menu(page)).toBeHidden();
 });
 
-const slackChip = (page: Page) => field(page).locator('a.chip[data-entity="datalib:group/slack"]');
+const slackChip = (page: Page) => field(page).locator(entryChip("slack"));
 
 /// One click selects a chip whole: typing replaces it, and what was
 /// typed stays text until the cursor leaves it.
@@ -285,7 +275,7 @@ test("a Tab while the values are on their way takes the first of them", async ({
   });
   await page.goto(GRID);
   await typeInto(field(page), "source:");
-  await expect(menu(page).locator('a.chip[data-entity="datalib:group/slack"]')).toBeVisible();
+  await expect(menu(page).locator(entryChip("slack"))).toBeVisible();
   await field(page).pressSequentially("slac");
   await field(page).press("Tab");
   await expect(field(page)).toHaveAttribute("data-query", "source:slack ");
@@ -299,4 +289,78 @@ test("a date typed for a date key is drawn as a date chip", async ({ page }) => 
   await field(page).pressSequentially("after:2026-01-05 ");
   await expect(field(page)).toHaveAttribute("data-query", "after:2026-01-05 ");
   await expect(field(page).locator("time.date-chip")).toHaveText("Mon, Jan 5, 2026");
+});
+
+/// On a document's page the box was empty, so words typed there searched
+/// everything and there was no way to search the document from the box.
+test("on a document the box holds its term: words added search it, the box cleared searches all", async ({
+  page,
+  request,
+}) => {
+  const r = await request.get(
+    "/applet/unified_grid_and_search_index/search?q=" +
+      encodeURIComponent('kind:"Slack Thread"') +
+      "&limit=1",
+  );
+  const [doc] = ((await r.json()) as { rows: { uuid: string }[] }).rows;
+  await page.goto("/" + encodeURIComponent(`documentView("${doc!.uuid}")`));
+  await expect(field(page)).toHaveAttribute("data-query", `under:${doc!.uuid}`, {
+    timeout: SEARCH_TIMEOUT,
+  });
+
+  // Words after the term search the document, in a tab of their own.
+  await field(page).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" shields");
+  await field(page).press("Enter");
+  const within = cardOf(page, `nodeView({"node":"datalib:node/${doc!.uuid}"`);
+  await expect(shownQueryOf(within)).toHaveAttribute(
+    "data-shown-query",
+    `under:${doc!.uuid} shields`,
+    { timeout: SEARCH_TIMEOUT },
+  );
+
+  // Back on the document's tab, the box holds its term again; with the
+  // term taken out the same words search everything.
+  // The second tab: the address opened the document in front of the Dashboard.
+  await tabLabels(page).nth(1).click();
+  await expect(field(page)).toHaveAttribute("data-query", `under:${doc!.uuid}`);
+  await field(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("shields");
+  await field(page).press("Enter");
+  await expect(shownQueryOf(cardOf(page, 'searchView({"q":"shields"})'))).toHaveAttribute(
+    "data-shown-query",
+    "shields",
+    { timeout: SEARCH_TIMEOUT },
+  );
+});
+
+/// An `under:` id is drawn as its node's chip, by the node's name; one no
+/// node of this library has is drawn as typed and struck through, so a
+/// search that finds nothing under it shows why.
+test("an under: id is its node's chip, struck through where no node has it", async ({
+  page,
+  request,
+}) => {
+  const r = await request.get(
+    "/applet/unified_grid_and_search_index/search?q=" +
+      encodeURIComponent('kind:"Slack Channel"') +
+      "&limit=1",
+  );
+  const [channel] = ((await r.json()) as { rows: { uuid: string }[] }).rows;
+  await page.goto(GRID);
+
+  await typeInto(field(page), `under:${channel!.uuid} `);
+  const named = field(page).locator(`a.chip[data-node="datalib:node/${channel!.uuid}"]`);
+  await expect(named).toBeVisible();
+  await expect(named).not.toHaveAttribute("data-label", channel!.uuid);
+  await expect(named).not.toHaveClass(/node-chip-absent/);
+
+  const nowhere = "00000000-0000-8000-a000-0000000000ff";
+  await typeInto(field(page), `under:${nowhere} `);
+  const absent = field(page).locator(`a.chip[data-node="datalib:node/${nowhere}"]`);
+  await expect(absent).toHaveClass(/node-chip-absent/);
+  await expect(absent).toHaveAttribute("data-label", nowhere);
+  await expect(absent).toHaveAttribute("title", /Not in this library/);
 });

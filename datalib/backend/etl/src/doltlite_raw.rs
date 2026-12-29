@@ -11,7 +11,6 @@
 //! self-healing" and §"The migration ladder": a change `ADD COLUMN`
 //! cannot absorb is refused at open until a rung handles it.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
@@ -26,6 +25,8 @@ use serde_json::Value;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool, SqlitePoolOptions};
 use sqlx::Row;
 
+pub use datalib_store_meta::retype::copy_into_declared;
+
 pub fn bookkeeping_ddl_for(table: &str) -> String {
     // No `DEFAULT` on any column here; writers bind every value
     // explicitly. The stamps are UTC; `tz_offset` is the offset the
@@ -39,7 +40,7 @@ pub fn bookkeeping_ddl_for(table: &str) -> String {
             attempt_count INTEGER NOT NULL,
             last_attempt_at_utc TEXT NULL,
             last_error TEXT NULL,
-            volatile_payload TEXT NULL,
+            volatile_payload BLOB NULL,
             tz_offset TEXT NULL,
             held_version TEXT NULL
         )"
@@ -78,7 +79,7 @@ pub fn wire_payload_table_ddl(table: &str, promoted_columns: &[&str]) -> String 
     format!(
         "CREATE TABLE IF NOT EXISTS {table} (
     id             TEXT PRIMARY KEY,
-    payload        TEXT NULL{promoted_block}
+    payload        BLOB NULL{promoted_block}
 )"
     )
 }
@@ -102,7 +103,7 @@ pub fn wire_payload_clustered_table_ddl(
     format!(
         "CREATE TABLE IF NOT EXISTS {table} (
     id             TEXT NOT NULL,
-    payload        TEXT NULL{promoted_block},
+    payload        BLOB NULL{promoted_block},
     PRIMARY KEY ({cluster_by}, id)
 )"
     )
@@ -278,15 +279,12 @@ pub const SYNC_SCOPE_STATE_DDL: &str = "CREATE TABLE IF NOT EXISTS sync_scope_st
     CHECK ((token IS NULL) <> (last_seen_at_utc IS NULL))
 )";
 
-/// DDL every provider gets for free, appended inside [`open`].
-/// The raw store's `problems`: what a download could not do with one
-/// record, keyed `<table>:<id>` under the entity scope. `source_id` is
-/// left empty here — a download does not know its group's id — and the
-/// render step, which does, mints the rows again with it as it carries
-/// them into its own store. This copy is staging; nothing reads it but
-/// render.
+/// What a store that writes no nodes could not do, a record's problem
+/// keyed `<table>:<id>` under the entity scope. The render and the index
+/// file a node for each row.
 pub const PROBLEMS_DDL: &str = datalib_problems::DDL[0].1;
 
+/// DDL every provider gets for free, appended inside [`open`].
 pub const SHARED_DDL: &[&str] = &[SYNC_RUNS_DDL, SYNC_SCOPE_STATE_DDL, PROBLEMS_DDL];
 
 /// [`SHARED_DDL`]'s lookup indexes, created on every open of a raw store
@@ -295,11 +293,12 @@ pub const SHARED_LOOKUP_INDEXES: &[&str] = &[datalib_problems::BY_SCOPE_INDEX_DD
 
 /// The framework's ladder, for the tables stores share rather than own:
 /// `problems`, which every raw and render store holds, and the raw
-/// stores' `_bookkeeping` sidecars. Every store this
-/// module opens runs the rungs of it the store has not had, before its
-/// owner's ladder, and records how many it has had in
-/// `_datalib_meta.shared_schema_version`. A rung checks the
-/// shape it changes, since a store may not hold the table.
+/// stores' `_bookkeeping` sidecars. Every store this module opens but a
+/// curated one, which holds none of them, runs the rungs of it the store
+/// has not had, before its owner's ladder, and records how many it has
+/// had in `_datalib_meta.shared_schema_version`; a curated store records
+/// 0. A rung checks the shape it changes, since a store may not hold the
+/// table.
 pub const SHARED_LADDER: &[Migration] = &[
     Migration {
         version: 1,
@@ -354,7 +353,334 @@ pub const SHARED_LADDER: &[Migration] = &[
         name: "a fetched record's sidecar keeps its offset in tz_offset",
         apply: |conn| Box::pin(put_fetch_offsets_back(conn)),
     },
+    Migration {
+        version: 4,
+        name: "a record's problem is keyed <table>:<id>",
+        apply: |conn| Box::pin(one_key_per_record(conn)),
+    },
+    Migration {
+        version: 5,
+        name: "every blob edge table names its owner owner_id and its file name",
+        apply: |conn| Box::pin(name_edge_columns(conn)),
+    },
+    Migration {
+        version: 6,
+        name: "a read mark is read_through or read, never both and never neither",
+        apply: |conn| Box::pin(one_kind_of_read_mark(conn)),
+    },
+    Migration {
+        version: 7,
+        name: "problems keeps errors and warnings, and no column nothing reads",
+        apply: |conn| Box::pin(only_what_a_problem_is_read_for(conn)),
+    },
 ];
+
+/// Rung 7. A finding at `info` said nothing was lost.
+const PROBLEMS_READ: [Statement; 4] = [
+    Statement {
+        what: "deleting the findings that are no problem",
+        sql: "DELETE FROM problems WHERE severity = 'info' OR reason = 'noted'",
+    },
+    Statement {
+        what: "dropping problems.stage",
+        sql: "ALTER TABLE problems DROP COLUMN stage",
+    },
+    Statement {
+        what: "dropping problems.outcome",
+        sql: "ALTER TABLE problems DROP COLUMN outcome",
+    },
+    Statement {
+        what: "dropping problems.render_version",
+        sql: "ALTER TABLE problems DROP COLUMN render_version",
+    },
+];
+
+async fn only_what_a_problem_is_read_for(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    let to_do: bool = sql!(
+        "etl.doltlite_raw.has_problems_to_narrow",
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('problems') WHERE name = 'stage')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if !to_do {
+        return Ok(());
+    }
+    run_statements(conn, &PROBLEMS_READ).await
+}
+
+/// Rung 6. A row breaking the rule is read the way `ReadMarkRow::mark`
+/// reads it: `read_through` wins, and a row with neither says nothing.
+const READ_MARKS_OF_ONE_KIND: [Statement; 2] = [
+    Statement {
+        what: "deleting the read marks that say nothing",
+        sql: "DELETE FROM read_marks WHERE read_through IS NULL AND read IS NULL",
+    },
+    Statement {
+        what: "keeping read_through where a mark had both",
+        sql:
+            "UPDATE read_marks SET read = NULL WHERE read_through IS NOT NULL AND read IS NOT NULL",
+    },
+];
+
+async fn one_kind_of_read_mark(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    if !table_exists(&mut *conn, crate::read_marks::TABLE).await? {
+        return Ok(());
+    }
+    run_statements(&mut *conn, &READ_MARKS_OF_ONE_KIND).await?;
+    copy_into_declared(
+        conn,
+        &crate::read_marks::ReadMarkRow::ddl(),
+        crate::read_marks::TABLE,
+    )
+    .await
+}
+
+/// Rung 4. A problem about one record was keyed `<table>:<id>` by a
+/// fetch attempt, `record:<table>:<id>` by a run's report, and
+/// `file:<scope>:<rel>` by a file read with a problem, whose row is
+/// `ingested_files`'s. Each is `<table>:<id>` now, its id minted again.
+async fn one_key_per_record(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    use crate::download_problems::ProblemKey;
+    if !table_exists(&mut *conn, "problems").await? {
+        return Ok(());
+    }
+    rekey_problems_of_any_stage(&mut *conn, "record:", |rest| rest.to_string()).await?;
+    rekey_problems_of_any_stage(&mut *conn, "file:", |rest| {
+        ProblemKey::record("ingested_files", rest)
+            .as_str()
+            .to_string()
+    })
+    .await?;
+    Ok(())
+}
+
+/// Rung 5. A blob edge table (four columns, `id` first, `blake3` last
+/// with its hash check) named its owner and its name for the file as its
+/// source chose: Slack's `(message_uuid, file_id)`, Notion's `(page_id,
+/// ref_id)`. Each becomes `(owner_id, name)`.
+async fn name_edge_columns(conn: &mut sqlx::SqliteConnection) -> Result<()> {
+    let edges: Vec<(String, String, String)> = sql!(
+        "etl.doltlite_raw.list_edges_with_their_own_column_names",
+        "SELECT m.name, o.name, n.name
+           FROM sqlite_master m, pragma_table_info(m.name) o, pragma_table_info(m.name) n
+          WHERE m.type = 'table' AND m.sql LIKE '%blake3 IS NULL OR length(blake3) = 64%'
+            AND (SELECT count(*) FROM pragma_table_info(m.name)) = 4
+            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 0) = 'id'
+            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 3) = 'blake3'
+            AND o.cid = 1 AND n.cid = 2
+            AND (o.name != 'owner_id' OR n.name != 'name')
+          ORDER BY m.name"
+    )
+    .query_as()
+    .fetch_all(&mut *conn)
+    .await
+    .context("find the edge tables to rename the columns of")?;
+    for (table, owner, name) in edges {
+        rename_columns(conn, &table, &[(&owner, "owner_id"), (&name, "name")]).await?;
+    }
+    Ok(())
+}
+
+/// Gives every record problem keyed under `old` the key `new_key` makes
+/// of the rest of its key, its id minted again: in the shape `problems`
+/// had at rung 4, when a render store kept one too.
+async fn rekey_problems_of_any_stage(
+    conn: &mut sqlx::SqliteConnection,
+    old: &str,
+    new_key: impl Fn(&str) -> String,
+) -> Result<()> {
+    #[derive(sqlx::FromRow)]
+    struct Named {
+        problem_uuid: String,
+        source_id: String,
+        stage: String,
+        scope_key: String,
+        item_uuid: Option<String>,
+        field: Option<String>,
+        reason: String,
+        rule: Option<String>,
+    }
+    let end = crate::key_range::prefix_end(old).context("a prefix with an end")?;
+    let rows: Vec<Named> = sql!(
+        "etl.doltlite_raw.list_problems_under_old_record_prefix",
+        "SELECT * FROM problems \
+          WHERE scope_kind = 'entity' AND scope_key >= ? AND scope_key < ? \
+          ORDER BY problem_uuid"
+    )
+    .query_as()
+    .bind(old)
+    .bind(&end)
+    .fetch_all(&mut *conn)
+    .await?;
+    for row in &rows {
+        let key = new_key(&row.scope_key[old.len()..]);
+        let uuid = datalib_id::problem_id(
+            &row.source_id,
+            &row.stage,
+            "entity",
+            &key,
+            row.item_uuid.as_deref(),
+            row.field.as_deref(),
+            &row.reason,
+            row.rule.as_deref(),
+            None,
+        );
+        move_problem(&mut *conn, &row.problem_uuid, &uuid, &key).await?;
+    }
+    Ok(())
+}
+
+/// Gives each problem about a record of `table` the key `new_key` makes of
+/// the record's id, its own id minted again; `None` leaves it as it is.
+pub async fn rekey_problems_of(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    new_key: impl Fn(&str) -> Option<crate::download_problems::ProblemKey>,
+) -> Result<()> {
+    use datalib_problems::ProblemRow;
+    if !table_exists(&mut *conn, "problems").await? {
+        return Ok(());
+    }
+    let prefix = crate::download_problems::ProblemKey::records_of(table);
+    let end = crate::key_range::prefix_end(&prefix).context("a prefix with an end")?;
+    let rows = sql!(
+        "etl.doltlite_raw.list_problems_of_table",
+        "SELECT * FROM problems WHERE scope_key >= ? AND scope_key < ? ORDER BY problem_uuid"
+    )
+    .query()
+    .bind(&prefix)
+    .bind(&end)
+    .fetch_all(&mut *conn)
+    .await?;
+    for r in &rows {
+        let row = ProblemRow::from_row(r)?;
+        let Some(key) = new_key(&row.scope_key[prefix.len()..]) else {
+            continue;
+        };
+        let old = row.problem_uuid.clone();
+        let source = row.source_id.clone();
+        let new = row.of_download_moved(&source, key.as_str());
+        move_problem(&mut *conn, &old, &new.problem_uuid, &new.scope_key).await?;
+    }
+    Ok(())
+}
+
+async fn move_problem(
+    conn: &mut sqlx::SqliteConnection,
+    old_uuid: &str,
+    new_uuid: &str,
+    new_key: &str,
+) -> Result<()> {
+    sql!(
+        "etl.doltlite_raw.rekey_problem",
+        "UPDATE OR REPLACE problems SET problem_uuid = ?, scope_key = ? WHERE problem_uuid = ?"
+    )
+    .query()
+    .bind(new_uuid)
+    .bind(new_key)
+    .bind(old_uuid)
+    .execute(&mut *conn)
+    .await
+    .with_context(|| format!("rekey a problem to {new_key}"))?;
+    Ok(())
+}
+
+/// Renames record table `old` to `new`, with its `_bookkeeping` sidecar
+/// and the key of every problem about one of its records
+/// (`<old>:<id>` becomes `<new>:<id>`). Drops the indexes made on either,
+/// as [`rename_columns`] does. A store without `old` is left alone.
+pub async fn rename_record_table(
+    conn: &mut sqlx::SqliteConnection,
+    old: &str,
+    new: &str,
+) -> Result<()> {
+    if !table_exists(&mut *conn, old).await? {
+        return Ok(());
+    }
+    for (from, to) in [
+        (old.to_string(), new.to_string()),
+        (format!("{old}_bookkeeping"), format!("{new}_bookkeeping")),
+    ] {
+        if !table_exists(&mut *conn, &from).await? {
+            continue;
+        }
+        rename_columns(&mut *conn, &from, &[]).await?;
+        // Audited: both names are quoted and came from a rung's literals.
+        Sql::dynamic(
+            sql_id!("etl.doltlite_raw.migrate_rename_table"),
+            format!(
+                "ALTER TABLE {} RENAME TO {}",
+                quote_ident(&from),
+                quote_ident(&to)
+            ),
+        )
+        .query()
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("rename {from} to {to}"))?;
+    }
+    rekey_problems_of(conn, old, |id| {
+        Some(crate::download_problems::ProblemKey::record(new, id))
+    })
+    .await
+}
+
+/// Renames each `(from, to)` column of `table`, in order, that it still
+/// has under `from`, and drops every index made on it, since an index is
+/// named for its columns: the open after the ladder makes the ones this
+/// build declares. A rung reads none of `table`'s indexes after this.
+pub async fn rename_columns(
+    conn: &mut sqlx::SqliteConnection,
+    table: &str,
+    renames: &[(&str, &str)],
+) -> Result<()> {
+    let mut columns: Vec<String> = sql!(
+        "etl.doltlite_raw.list_columns_to_rename",
+        "SELECT name FROM pragma_table_info(?)"
+    )
+    .query_scalar()
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("list the columns of {table}"))?;
+    let indexes: Vec<String> = sql!(
+        "etl.doltlite_raw.list_made_indexes",
+        "SELECT name FROM pragma_index_list(?) WHERE origin = 'c' ORDER BY name"
+    )
+    .query_scalar()
+    .bind(table)
+    .fetch_all(&mut *conn)
+    .await
+    .with_context(|| format!("list the indexes of {table}"))?;
+    let quoted = quote_ident(table);
+    let mut statements = vec![];
+    for (from, to) in renames.iter().filter(|(from, to)| from != to) {
+        if let Some(column) = columns.iter_mut().find(|c| c == from) {
+            *column = to.to_string();
+            let (from, to) = (quote_ident(from), quote_ident(to));
+            statements.push(format!("ALTER TABLE {quoted} RENAME COLUMN {from} TO {to}"));
+        }
+    }
+    let statements = statements.into_iter().chain(
+        indexes
+            .iter()
+            .map(|i| format!("DROP INDEX {}", quote_ident(i))),
+    );
+    for statement in statements {
+        // Audited: every name is quoted, and came from the store's catalog
+        // or a rung's literals.
+        Sql::dynamic(
+            sql_id!("etl.doltlite_raw.migrate_rename_columns"),
+            statement.clone(),
+        )
+        .query()
+        .execute(&mut *conn)
+        .await
+        .with_context(|| format!("rename {table}'s columns: {statement}"))?;
+    }
+    Ok(())
+}
 
 /// Rung 3. A fetch with no error bound three values to four
 /// placeholders, so its sidecar holds the writer's offset in
@@ -921,40 +1247,27 @@ pub async fn open_derived_indexed(
     lookup_indexes: &[&str],
     kind: StoreKind,
 ) -> Result<SqlitePool> {
-    open_inner(
-        db_path,
-        ddl,
-        lookup_indexes,
-        false,
-        kind,
-        OnSchemaBreak::Rebuild,
-        &[],
-    )
-    .await
+    open_derived_laddered(db_path, ddl, lookup_indexes, kind, &[]).await
 }
 
-/// [`open_derived_indexed`] for a derived store with a migration ladder:
-/// the rungs above its `schema_version` run first, one commit each, as
-/// [`open_migrating`]'s do, on a store that records `written_for` of its
-/// version; any other store is rebuilt. A ladder lets a table filled
-/// from what the store already holds reach a store without rebuilding it.
+/// [`open_derived_indexed`] for a derived store with a migration ladder.
+/// The rungs run on whatever is there, so the caller has checked that the
+/// store is in the shape they start from.
 pub async fn open_derived_laddered(
     db_path: &Path,
     ddl: &[&str],
     lookup_indexes: &[&str],
     kind: StoreKind,
     ladder: &[Migration],
-    written_for: fn(u32) -> datalib_store_meta::Shape,
 ) -> Result<SqlitePool> {
-    open_climbing(
+    open_inner(
         db_path,
         ddl,
         lookup_indexes,
-        false,
+        Shared::InOwnDdl,
         kind,
         OnSchemaBreak::Rebuild,
         ladder,
-        Some(written_for),
     )
     .await
 }
@@ -970,26 +1283,27 @@ pub fn recorded_shape<'a>(ddl: impl IntoIterator<Item = &'a str>) -> String {
 /// `ddl` and `lookup_indexes`: what a reader of that store requires
 /// (`datalib_store_meta::require`).
 pub fn derived_shape(ddl: &[&str], lookup_indexes: &[&str]) -> datalib_store_meta::Shape {
-    shape_opened_with(ddl, lookup_indexes, false, &[])
-}
-
-/// [`derived_shape`] for a store at rung `ladder_version` of its ladder,
-/// `ddl` being what it holds there: what [`open_derived_laddered`]
-/// recorded for it, when that was the ladder's top.
-pub fn derived_shape_at(
-    ddl: &[&str],
-    lookup_indexes: &[&str],
-    ladder_version: u32,
-) -> datalib_store_meta::Shape {
-    let mut shape = derived_shape(ddl, lookup_indexes);
-    shape.versions.schema = ladder_version;
-    shape
+    shape_opened_with(ddl, lookup_indexes, Shared::InOwnDdl, &[])
 }
 
 /// The whole shape [`open_curated`] gives a store opened with `ddl` and
 /// `ladder`: what a reader of that store requires.
 pub fn curated_shape(ddl: &[&str], ladder: &[Migration]) -> datalib_store_meta::Shape {
-    shape_opened_with(ddl, &[], false, ladder)
+    shape_opened_with(ddl, &[], Shared::None, ladder)
+}
+
+/// Which of the framework's shared tables a store holds, and so whether
+/// its open climbs [`SHARED_LADDER`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shared {
+    /// A raw store: the open adds [`SHARED_DDL`] to the owner's DDL.
+    Added,
+    /// Any other store: whatever its own DDL holds of them (`problems`,
+    /// in a render store). A rung checks for the table it changes.
+    InOwnDdl,
+    /// A curated store: none of them. It never climbs the shared ladder,
+    /// and records 0 on it.
+    None,
 }
 
 /// The shape [`open_inner`] records for its arguments, and the one place
@@ -997,10 +1311,10 @@ pub fn curated_shape(ddl: &[&str], ladder: &[Migration]) -> datalib_store_meta::
 fn shape_opened_with(
     extra_ddl: &[&str],
     lookup_indexes: &[&str],
-    include_shared: bool,
+    shared_tables: Shared,
     ladder: &[Migration],
 ) -> datalib_store_meta::Shape {
-    let (shared, shared_indexes): (&[&str], &[&str]) = if include_shared {
+    let (shared, shared_indexes): (&[&str], &[&str]) = if shared_tables == Shared::Added {
         (SHARED_DDL, SHARED_LOOKUP_INDEXES)
     } else {
         (&[], &[])
@@ -1015,7 +1329,10 @@ fn shape_opened_with(
         indexes: (!indexes.is_empty()).then(|| datalib_store_meta::schema_hash(indexes)),
         versions: datalib_store_meta::Versions {
             schema: datalib_store_meta::ladder::top(ladder),
-            shared: datalib_store_meta::ladder::top(SHARED_LADDER),
+            shared: match shared_tables {
+                Shared::None => 0,
+                Shared::Added | Shared::InOwnDdl => datalib_store_meta::ladder::top(SHARED_LADDER),
+            },
         },
     }
 }
@@ -1039,7 +1356,7 @@ pub async fn open_migrating(
         db_path,
         extra_ddl,
         &[],
-        true,
+        Shared::Added,
         StoreKind::Raw,
         OnSchemaBreak::Refuse,
         ladder,
@@ -1060,21 +1377,12 @@ pub async fn open_curated(
         db_path,
         ddl,
         &[],
-        false,
+        Shared::None,
         kind,
         OnSchemaBreak::Refuse,
         ladder,
     )
     .await
-}
-
-/// [`open`] with the policy said rather than taken from the process.
-pub async fn open_with(
-    db_path: &Path,
-    extra_ddl: &[&str],
-    on_break: OnSchemaBreak,
-) -> Result<SqlitePool> {
-    open_inner(db_path, extra_ddl, &[], true, StoreKind::Raw, on_break, &[]).await
 }
 
 /// The error [`OnSchemaBreak::Refuse`] fails an open with: every table
@@ -1236,39 +1544,10 @@ async fn open_inner(
     db_path: &Path,
     extra_ddl: &[&str],
     lookup_indexes: &[&str],
-    include_shared: bool,
+    shared_tables: Shared,
     kind: StoreKind,
     on_break: OnSchemaBreak,
     ladder: &[Migration],
-) -> Result<SqlitePool> {
-    open_climbing(
-        db_path,
-        extra_ddl,
-        lookup_indexes,
-        include_shared,
-        kind,
-        on_break,
-        ladder,
-        None,
-    )
-    .await
-}
-
-/// [`open_inner`], where `written_for` says the shape the store records at
-/// each rung of `ladder`: its rungs then run only on a store that records
-/// exactly that shape, since each was written for it. Any other store is
-/// rebuilt by the open ([`OnSchemaBreak::Rebuild`]), which fills what the
-/// rungs would have.
-#[allow(clippy::too_many_arguments)]
-async fn open_climbing(
-    db_path: &Path,
-    extra_ddl: &[&str],
-    lookup_indexes: &[&str],
-    include_shared: bool,
-    kind: StoreKind,
-    on_break: OnSchemaBreak,
-    ladder: &[Migration],
-    written_for: Option<fn(u32) -> datalib_store_meta::Shape>,
 ) -> Result<SqlitePool> {
     // Logged at every call so a stray second open against an already-open
     // file is attributable in the run log.
@@ -1309,12 +1588,21 @@ async fn open_climbing(
     // — a new one — has no rung to run: the DDL below creates it at
     // the ladder's top. And a caller with no DDL (`open_index`, a reset)
     // does no schema work at all, the ladder included.
-    let shared: &[&str] = if include_shared { SHARED_DDL } else { &[] };
+    let shared: &[&str] = if shared_tables == Shared::Added {
+        SHARED_DDL
+    } else {
+        &[]
+    };
     let bare = extra_ddl.is_empty() && shared.is_empty();
     let has_tables = !user_tables(&pool).await?.is_empty();
     // The shared ladder first: the framework's tables are below the
     // owner's, and an owner's rung may read them.
     for (which, rungs_of) in [(Ladder::Shared, SHARED_LADDER), (Ladder::Own, ladder)] {
+        // A curated store that an older build stepped up the shared
+        // ladder records a rung of it; the open below records 0.
+        if which == Ladder::Shared && shared_tables == Shared::None {
+            continue;
+        }
         let stored = datalib_store_meta::ladder::stored_version(&pool, which).await?;
         let top = datalib_store_meta::ladder::top(rungs_of);
         if bare {
@@ -1328,20 +1616,6 @@ async fn open_climbing(
             );
         }
         if !has_tables {
-            continue;
-        }
-        let climbs_from_here = match (which, written_for) {
-            (Ladder::Own, Some(at)) => {
-                written_by.as_ref().map(|m| m.schema_hash.as_str())
-                    == Some(at(stored).tables.as_str())
-            }
-            _ => true,
-        };
-        if !climbs_from_here {
-            tracing::info!(
-                store,
-                "the store is not in the shape its ladder starts from; it is rebuilt instead"
-            );
             continue;
         }
         for rung in datalib_store_meta::ladder::pending(rungs_of, stored)? {
@@ -1372,7 +1646,7 @@ async fn open_climbing(
                 .with_context(|| format!("commit migration v{}", rung.version))?;
         }
     }
-    if include_shared {
+    if shared_tables == Shared::Added {
         for table in RETIRED_SHARED_TABLES {
             // Audited: `table` is one of the `&'static str` names above.
             Sql::dynamic(
@@ -1445,7 +1719,7 @@ async fn open_climbing(
     }
     // Indexes last, so they see the reconciled columns — and so a
     // recreate costs no index.
-    let shared_indexes: &[&str] = if include_shared {
+    let shared_indexes: &[&str] = if shared_tables == Shared::Added {
         SHARED_LOOKUP_INDEXES
     } else {
         &[]
@@ -1472,7 +1746,7 @@ async fn open_climbing(
     if bare {
         return Ok(pool);
     }
-    let shape = shape_opened_with(extra_ddl, lookup_indexes, include_shared, ladder);
+    let shape = shape_opened_with(extra_ddl, lookup_indexes, shared_tables, ladder);
     let meta_moved = datalib_store_meta::write(&pool, kind, &shape)
         .await
         .with_context(|| format!("write _datalib_meta for {}", db_path.display()))?;
@@ -1579,16 +1853,17 @@ pub async fn column_exists(pool: &SqlitePool, table: &str, column: &str) -> Resu
         .any(|c| c.name == column))
 }
 
-/// Whether the store has `table`, for a reader of a store whose tables
-/// vary with what upstream had — a mirrored file from an older app.
-pub async fn table_exists(pool: &SqlitePool, table: &str) -> Result<bool> {
+/// Whether the store has `table`: for a reader of a store whose tables
+/// vary with what upstream had (a mirrored file from an older app), or a
+/// rung.
+pub async fn table_exists<'e>(db: impl sqlx::SqliteExecutor<'e>, table: &str) -> Result<bool> {
     let n: i64 = sql!(
         "etl.doltlite_raw.find_table_by_name",
         "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
     )
     .query_scalar()
     .bind(table)
-    .fetch_one(pool)
+    .fetch_one(db)
     .await
     .with_context(|| format!("look for table {table}"))?;
     Ok(n > 0)
@@ -1639,13 +1914,13 @@ async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<ColumnInfo>
     .with_context(|| format!("table_xinfo({table})"))?;
     let mut cols = Vec::with_capacity(rows.len());
     for r in &rows {
-        let name: String = r.try_get("name").unwrap_or_default();
+        let name: String = r.try_get("name")?;
         if name.is_empty() {
             continue;
         }
-        let not_null: i64 = r.try_get("notnull").unwrap_or(0);
-        let hidden: i64 = r.try_get("hidden").unwrap_or(0);
-        let decl_type: String = r.try_get("type").unwrap_or_default();
+        let not_null: i64 = r.try_get("notnull")?;
+        let hidden: i64 = r.try_get("hidden")?;
+        let decl_type: String = r.try_get("type")?;
         cols.push(ColumnInfo {
             name,
             decl_type: decl_type
@@ -1655,11 +1930,9 @@ async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<ColumnInfo>
                 .to_ascii_uppercase(),
             not_null: not_null != 0,
             default: r
-                .try_get::<Option<String>, _>("dflt_value")
-                .ok()
-                .flatten()
+                .try_get::<Option<String>, _>("dflt_value")?
                 .map(|d| d.trim().to_string()),
-            pk: r.try_get("pk").unwrap_or(0),
+            pk: r.try_get("pk")?,
             generated: hidden == 2 || hidden == 3,
             stored_generated: hidden == 3,
         });
@@ -1779,8 +2052,52 @@ enum TablePlan {
     /// Present, and reachable by `ALTER TABLE … ADD COLUMN` with these
     /// clauses, verbatim from the DDL.
     Add(Vec<String>),
-    /// Present, and not reachable additively: what differs.
+    /// Present, and reachable by copying every row into the declared
+    /// table: the columns differ only in declared types whose copy
+    /// changes no value, and in declared columns the file lacks.
+    Copy,
+    /// Present, and not reachable without losing rows: what differs.
     Break(String),
+}
+
+/// The type affinity SQLite gives a declared type (§3.1 of its datatype
+/// page): it decides what a value written into the column is stored as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Affinity {
+    Integer,
+    Text,
+    Blob,
+    Real,
+    Numeric,
+}
+
+fn affinity(decl_type: &str) -> Affinity {
+    let t = decl_type.to_ascii_uppercase();
+    if t.contains("INT") {
+        Affinity::Integer
+    } else if t.contains("CHAR") || t.contains("CLOB") || t.contains("TEXT") {
+        Affinity::Text
+    } else if t.contains("BLOB") || t.is_empty() {
+        Affinity::Blob
+    } else if t.contains("REAL") || t.contains("FLOA") || t.contains("DOUB") {
+        Affinity::Real
+    } else {
+        Affinity::Numeric
+    }
+}
+
+/// Whether a row copied from `stored` into `declared` keeps every value
+/// as it was: the two differ in nothing but the declared type, and the
+/// new affinity is the old one or converts nothing (BLOB).
+fn copies_unchanged(stored: &ColumnInfo, declared: &ColumnInfo) -> bool {
+    let retyped = ColumnInfo {
+        decl_type: declared.decl_type.clone(),
+        ..stored.clone()
+    };
+    retyped == *declared
+        && !stored.generated
+        && (affinity(&stored.decl_type) == affinity(&declared.decl_type)
+            || affinity(&declared.decl_type) == Affinity::Blob)
 }
 
 /// Whether a column clause can go through `ALTER TABLE … ADD COLUMN`.
@@ -1808,6 +2125,19 @@ async fn plan_table_schema(pool: &SqlitePool, create_sql: &str, table: &str) -> 
             .filter(|d| !actual.iter().any(|a| a.name == d.name))
             .all(can_be_added);
     if !additive {
+        // A copy fills a declared column the file lacks with its
+        // default, so that column has to take one.
+        let copyable = actual.iter().all(|a| {
+            declared
+                .iter()
+                .any(|d| d.name == a.name && (d == a || copies_unchanged(a, d)))
+        }) && declared
+            .iter()
+            .filter(|d| !actual.iter().any(|a| a.name == d.name))
+            .all(|d| d.pk == 0 && (d.generated || !d.not_null || d.default.is_some()));
+        if copyable {
+            return Ok(TablePlan::Copy);
+        }
         return Ok(TablePlan::Break(drift));
     }
     let mut clauses = Vec::new();
@@ -1925,6 +2255,15 @@ async fn apply_table_plan(
             if added_all {
                 return Ok(Reconciled::Kept);
             }
+        }
+        TablePlan::Copy => {
+            let mut conn = pool.acquire().await?;
+            copy_into_declared(&mut conn, create_sql, table).await?;
+            tracing::info!(
+                table,
+                "doltlite_raw: copied the rows into the declared table"
+            );
+            return Ok(Reconciled::Kept);
         }
         TablePlan::Break(what) => {
             tracing::warn!(
@@ -2217,7 +2556,7 @@ fn stamp_invocation_with(msg: &str, invocation: Option<&str>) -> String {
 /// an empty `source`. Uncommitted: the run's seal commits it.
 pub async fn adopt_sourceless_problems(pool: &SqlitePool, source: &str) -> Result<usize> {
     use crate::bulk::BulkUpsertable as _;
-    use datalib_problems::{Problem, ProblemRow, Scope, ScopeKind};
+    use datalib_problems::ProblemRow;
     if source.is_empty() {
         return Ok(0);
     }
@@ -2238,36 +2577,7 @@ pub async fn adopt_sourceless_problems(pool: &SqlitePool, source: &str) -> Resul
         crate::bulk::insert_sql::<ProblemRow>(),
     );
     for old in &rows {
-        let scope = match old.scope_kind {
-            ScopeKind::Markdown => Scope::Markdown(&old.scope_key),
-            ScopeKind::Entity => Scope::Entity(&old.scope_key),
-        };
-        let problem = Problem {
-            reason: old.reason,
-            field: old.field.clone(),
-            path: old.path.clone(),
-            rule: old.rule.clone(),
-            sample: old.sample.clone(),
-            severity: Some(old.severity),
-        };
-        let fresh = ProblemRow::new(
-            source,
-            old.stage,
-            scope,
-            old.item_uuid.as_deref(),
-            old.outcome,
-            problem,
-            old.render_version.and_then(|v| u32::try_from(v).ok()),
-        );
-        let adopted = ProblemRow {
-            first_seen_at_utc: old.first_seen_at_utc.clone(),
-            changed_at_utc: old.changed_at_utc.clone(),
-            tz_offset: old.tz_offset.clone(),
-            upstream_entity_kind: old.upstream_entity_kind.clone(),
-            upstream_id: old.upstream_id.clone(),
-            upstream_account: old.upstream_account.clone(),
-            ..fresh
-        };
+        let adopted = old.clone().of_download_moved(source, &old.scope_key);
         sql!(
             "etl.doltlite_raw.delete_sourceless_problem",
             "DELETE FROM problems WHERE problem_uuid = ?"
@@ -2455,6 +2765,29 @@ pub async fn resolve_commit(
     .context("find a commit by its tree")
 }
 
+/// Every table whose rows or shape differ between two commits, or that
+/// one has and the other does not, sorted. A run that read an unchanged
+/// input changes `sync_runs` alone; anything else is a stamp the store
+/// mints moving on every sync. `sqlite_sequence`, the counter behind
+/// `sync_runs`' `AUTOINCREMENT`, moves with it and is left out.
+pub async fn tables_changed(pool: &SqlitePool, from: &str, to: &str) -> Result<Vec<String>> {
+    let mut tables: Vec<String> = sql!(
+        "etl.doltlite_raw.list_tables_changed", // A table added or dropped has `''` on the side it is missing from.
+        "SELECT name FROM (SELECT coalesce(nullif(to_table_name, ''), from_table_name) AS name \
+         FROM dolt_diff_summary WHERE from_ref = ? AND to_ref = ? \
+         AND (data_change = 1 OR schema_change = 1)) WHERE name != 'sqlite_sequence'"
+    )
+    .query_scalar()
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await
+    .context("dolt_diff_summary")?;
+    tables.sort();
+    tables.dedup();
+    Ok(tables)
+}
+
 /// The content tables whose rows differ between two commits: every
 /// table that `datalib_history::holds_records` — all but the
 /// `*_bookkeeping` sidecars, [`SHARED_TABLES`] and `ingested_files`,
@@ -2543,50 +2876,12 @@ async fn read_at_path(
     if !db_path.exists() {
         return Ok(None);
     }
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(datalib_sqlite_open::file(db_path).read_only(true))
+    let pool = datalib_pin::open_reader_on_main(db_path)
         .await
         .with_context(|| format!("open read-only {}", db_path.display()))?;
     let read = read(&pool).await;
     pool.close().await;
     read
-}
-
-/// The raw store's whole-store problem counts by severity, read-only,
-/// for the step's report. Empty for a store that is not there yet.
-pub async fn problem_counts_at_path(
-    db_path: &Path,
-) -> Result<HashMap<datalib_problems::Severity, i64>> {
-    if !db_path.exists() {
-        return Ok(HashMap::new());
-    }
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .idle_timeout(None)
-        .max_lifetime(None)
-        .connect_with(datalib_sqlite_open::file(db_path).read_only(true))
-        .await
-        .with_context(|| format!("open read-only {}", db_path.display()))?;
-    let rows = sql!(
-        "etl.doltlite_raw.count_problems_by_severity_at_path",
-        "SELECT severity, COUNT(*) FROM problems GROUP BY severity"
-    )
-    .query()
-    .fetch_all(&pool)
-    .await;
-    pool.close().await;
-    let rows = rows.context("count the store's problems")?;
-    let mut out = HashMap::new();
-    for r in rows {
-        let word: String = r.try_get(0)?;
-        let severity = datalib_problems::Severity::parse(&word)
-            .with_context(|| format!("problems.severity: unknown spelling {word:?}"))?;
-        out.insert(severity, r.try_get::<i64, _>(1)?);
-    }
-    Ok(out)
 }
 
 // ── Reset ───────────────────────────────────────────────────────────
@@ -2606,7 +2901,7 @@ pub async fn reset_store(db_path: &Path) -> Result<()> {
         db_path,
         &[],
         &[],
-        false,
+        Shared::InOwnDdl,
         StoreKind::Raw,
         OnSchemaBreak::Refuse,
         &[],
@@ -2681,6 +2976,29 @@ pub async fn collect_garbage(db_path: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Put a copy of a raw store back at `commit`: its writer branch, its
+/// working set and `main` all name that commit, so the next writer's open
+/// climbs the ladders from the shape that commit holds. Only for a copy no
+/// one else reads: every reader of `main` would be moved back with it.
+pub async fn rewind_copy_to(db_path: &Path, commit: &str) -> Result<()> {
+    let pool = open_bare(db_path).await?;
+    let result = async {
+        sql!(
+            "etl.doltlite_raw.rewind_copy_to_commit",
+            "SELECT dolt_reset('--hard', ?)"
+        )
+        .query()
+        .bind(commit)
+        .execute(&pool)
+        .await
+        .context("dolt_reset --hard")?;
+        publish_to_main(&pool).await
+    }
+    .await;
+    pool.close().await;
+    result.with_context(|| format!("rewind {} to {commit}", db_path.display()))
+}
+
 /// The writer's open with no schema work: the lock, the working set
 /// discarded and a stranded seal published, and nothing else. For a
 /// caller that is not the store's owner and so knows neither its DDL nor
@@ -2691,7 +3009,7 @@ pub async fn open_bare(db_path: &Path) -> Result<SqlitePool> {
         db_path,
         &[],
         &[],
-        false,
+        Shared::InOwnDdl,
         StoreKind::Raw,
         OnSchemaBreak::Refuse,
         &[],
@@ -2784,40 +3102,6 @@ async fn fold_on(pool: &SqlitePool) -> Result<Option<Folded>> {
 
 // ── Generic object-table ops ────────────────────────────────────────
 
-/// Pre-seed an `id`-only row (NULL payload) and its sidecar, for an entity
-/// we know exists upstream but haven't fetched. Existing rows are untouched.
-/// Takes a transaction so both inserts land atomically.
-///
-/// `table` is interpolated; callers pass a trusted identifier.
-pub async fn ensure_object_row(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    table: &str,
-    id: &str,
-) -> Result<()> {
-    let data_sql = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.insert_object_stub"),
-        format!("INSERT INTO {table} (id) VALUES (?) ON CONFLICT(id) DO NOTHING"),
-    );
-    // Audited: `table` interpolated per the contract above; `id` is bound.
-    data_sql
-        .query()
-        .bind(id)
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("ensure_object_row data {table}={id}"))?;
-
-    let bk_sql = Sql::dynamic(sql_id!("etl.doltlite_raw.insert_object_stub_bookkeeping"), format!(
-        "INSERT INTO {table}_bookkeeping (id, attempt_count) VALUES (?, 0) ON CONFLICT(id) DO NOTHING"
-    ));
-    bk_sql
-        .query()
-        .bind(id)
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("ensure_object_row bookkeeping {table}={id}"))?;
-    Ok(())
-}
-
 /// What an upsert of `bk_table` sets `attempt_count` to: one more for a
 /// sync that has not tried the record yet. Every write a sync makes is
 /// stamped with that sync's one now, so the writes of one fetch (the
@@ -2834,8 +3118,6 @@ pub(crate) fn attempt_count_after(bk_table: &str) -> String {
 /// `Some(err)` is failure (leaves `fetched_at_utc`, sets `last_error`). Both
 /// set `last_attempt_at_utc`, and count the attempt once per sync
 /// ([`attempt_count_after`]).
-///
-/// Upserts, so it is safe even when [`ensure_object_row`] hasn't pre-seeded.
 pub async fn record_object_attempt(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     table: &str,
@@ -2952,7 +3234,7 @@ async fn record_object_bookkeeping(
 ///
 /// The bookkeeping is a failed attempt's, deliberately: `last_error`
 /// carries what the rule measured, and keeps the record among the
-/// unfetched ones ([`failed_ids`]). That alone fetches nothing: only a
+/// unfetched ones. That alone fetches nothing: only a
 /// provider that tries those records again — Slack's attachment retry —
 /// picks the file up once the limit allows it. Only the `problems` row
 /// differs: a warning with the rule's own reason, because nothing
@@ -2971,22 +3253,29 @@ pub async fn record_object_skipped(
     record_fetch_problem(tx, table, id, Some(skipped), now).await
 }
 
-/// A record that was fetched and stored with part of it lost — a file
-/// that will not decode, a body cut short by a rule. The bookkeeping
-/// carries what was lost in `last_error`; the `problems` row is a
-/// warning with the reason, since the mirror holds the record. The
-/// caller has already stamped the fetch.
+/// A record that was fetched and held at its version with something
+/// lost: a body cut short by a rule, an image left out, or all of it, as
+/// a file that will not decode.
+/// The bookkeeping carries what was lost in `last_error`, and each loss
+/// is a warning of its own. The caller has already stamped the fetch.
 pub async fn record_object_unusable(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     table: &str,
     id: &str,
-    reason: datalib_problems::Reason,
-    detail: &str,
+    lost: &[datalib_problems::Problem],
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    record_object_bookkeeping(tx, table, id, Some(detail), OnRepeat::Count, now).await?;
-    let skipped = NotFetched::Skipped { reason, detail };
-    record_fetch_problem(tx, table, id, Some(skipped), now).await
+    use crate::download_problems::{take_fetch_problems, write_fetch_problems, ProblemKey};
+    anyhow::ensure!(
+        !lost.is_empty(),
+        "{table}:{id} is unusable and names no loss"
+    );
+    let said: Vec<&str> = lost.iter().map(|p| p.sample.as_str()).collect();
+    record_object_bookkeeping(tx, table, id, Some(&said.join("; ")), OnRepeat::Count, now).await?;
+    let key = ProblemKey::record(table, id);
+    let earlier = take_fetch_problems(tx, &key).await?;
+    let warning = datalib_problems::Severity::Warning;
+    write_fetch_problems(tx, &key, warning, lost.iter().cloned(), &earlier, now).await
 }
 
 /// Why a record has no payload after this run touched it. A failure is
@@ -3014,11 +3303,8 @@ impl NotFetched<'_> {
 }
 
 /// The `problems` row behind a failed attempt, or its absence behind a
-/// successful one. A failure on a record that has never fetched is a
-/// dropped record — an error; one on a record that fetched before
-/// leaves the earlier copy in place, and is a warning: what the reader
-/// sees is stale, not missing. A skip is `Ok` and a `Warning` whatever
-/// came before: nothing failed, but the file is not in the mirror.
+/// successful one. It is an error only when a fetch failed and nothing is held, since what a
+/// reader sees is then missing rather than stale or declined.
 async fn record_fetch_problem(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     table: &str,
@@ -3026,41 +3312,13 @@ async fn record_fetch_problem(
     result: Option<NotFetched<'_>>,
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
-    use crate::bulk::BulkUpsertable;
-    use datalib_problems::{
-        Outcome, Problem, ProblemRow, Reason, Scope, ScopeKind, Severity, Stage,
-    };
-    let entity_id = format!("{table}:{id}");
-    let earlier = sql!(
-        "etl.doltlite_raw.find_fetch_problem_of_entity",
-        "SELECT * FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
-    )
-    .query()
-    .bind(ScopeKind::Entity.as_str())
-    .bind(&entity_id)
-    .bind(Stage::Fetch.as_str())
-    .fetch_optional(&mut **tx)
-    .await
-    .with_context(|| format!("read the fetch problem of {entity_id}"))?
-    .map(|r| ProblemRow::from_row(&r))
-    .transpose()?;
-    sql!(
-        "etl.doltlite_raw.delete_fetch_problem_of_entity",
-        "DELETE FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ? AND scope_key = ? AND stage = ?"
-    )
-    .query()
-    .bind(ScopeKind::Entity.as_str())
-    .bind(&entity_id)
-    .bind(Stage::Fetch.as_str())
-    .execute(&mut **tx)
-    .await
-    .with_context(|| format!("clear the fetch problem of {entity_id}"))?;
+    use crate::download_problems::{take_fetch_problems, write_fetch_problems, ProblemKey};
+    use datalib_problems::{Problem, Reason, Severity};
+    let key = ProblemKey::record(table, id);
+    let earlier = take_fetch_problems(tx, &key).await?;
     let Some(not_fetched) = result else {
         return Ok(());
     };
-    let err = not_fetched.detail();
     // An earlier successful fetch — the sidecar's `fetched_at_utc`,
     // which every table has, payload-bearing or CAS edge — means the
     // reader still has something, just not the latest. The row above
@@ -3076,158 +3334,23 @@ async fn record_fetch_problem(
         .bind(id)
         .fetch_optional(&mut **tx)
         .await
-        .with_context(|| format!("probe {entity_id} for an earlier fetch"))?
+        .with_context(|| format!("probe {key} for an earlier fetch"))?
         .unwrap_or(false);
-    let (outcome, severity, reason) = match not_fetched {
-        NotFetched::Skipped { reason, .. } => (Outcome::Ok, Severity::Warning, reason),
-        NotFetched::Failed(_) if fetched_before => {
-            (Outcome::Ok, Severity::Warning, Reason::FetchFailed)
-        }
-        NotFetched::Failed(_) => (Outcome::Dropped, Severity::Error, Reason::FetchFailed),
+    let (severity, reason) = match not_fetched {
+        NotFetched::Skipped { reason, .. } => (Severity::Warning, reason),
+        NotFetched::Failed(_) if fetched_before => (Severity::Warning, Reason::FetchFailed),
+        NotFetched::Failed(_) => (Severity::Error, Reason::FetchFailed),
     };
-    let (now, tz_offset) = now.to_utc_and_offset();
-    let row = ProblemRow::new(
-        datalib_problems::step_source(),
-        Stage::Fetch,
-        Scope::Entity(&entity_id),
-        None,
-        outcome,
-        Problem::explained(reason, None, err).severity(severity),
-        None,
-    )
-    .stamped(earlier.as_ref(), &now, Some(&tz_offset));
-    let sql = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.insert_fetch_problem"),
-        crate::bulk::insert_sql::<ProblemRow>(),
-    );
-    // Audited: `sql` is built from `ProblemRow`'s associated consts,
-    // never from row data; all values bound.
-    row.bind_into(sql.query())
-        .execute(&mut **tx)
-        .await
-        .with_context(|| format!("record the fetch problem of {entity_id}"))?;
-    if row.is_news(earlier.as_ref()) {
-        datalib_problems::note_recorded([&row]);
-    }
-    Ok(())
+    let problem = Problem::explained(reason, None, not_fetched.detail());
+    write_fetch_problems(tx, &key, severity, [problem], &earlier, now).await
 }
 
-/// The single chokepoint a provider calls once its own
-/// `INSERT … ON CONFLICT(id) DO UPDATE` has run inside `tx`: stamp
-/// bookkeeping, commit, then mirror the row to the wire tape.
-///
-/// The tape append fires only after the commit succeeds, so a rolled-back tx
-/// leaves no orphan line. A tape failure logs at `error!` but does not fail
-/// the caller — the doltlite row is the source of truth, and failing here
-/// would lie about whether the data landed.
-pub async fn write_event_to_raw_storage_layer(
-    tx: sqlx::Transaction<'_, sqlx::Sqlite>,
-    tape: Option<&crate::event_tape::EventTape>,
-    table: &str,
-    id: &str,
-    payload: &serde_json::Value,
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    write_events_to_raw_storage_layer(tx, tape, &[(table, id, payload)], now).await
-}
-
-pub async fn write_events_to_raw_storage_layer(
-    mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
-    tape: Option<&crate::event_tape::EventTape>,
-    events: &[(&str, &str, &serde_json::Value)],
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    for (table, id, _) in events {
-        record_object_attempt(&mut tx, table, id, None, now).await?;
-    }
-    tx.commit()
-        .await
-        .context("commit write_events_to_raw_storage_layer tx")?;
-    if let Some(t) = tape {
-        for (table, id, payload) in events {
-            if let Err(e) = t.append(table, id, payload) {
-                tracing::error!(
-                    event = "event_tape_append_failed",
-                    table = *table,
-                    id = *id,
-                    error = %format!("{e:#}"),
-                    "event tape append failed after doltlite commit; row IS persisted, tape is missing a line — investigate"
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-// Defined in `crate::bulk` (a primitive of the bulk write path), re-exported
-// here because providers reach for it next to the chokepoint.
-pub use crate::bulk::EventBatch;
-
-/// Bulk sibling of [`write_event_to_raw_storage_layer`], for a provider that
-/// has already issued its chunked entity upserts inside `tx`: stamps one
-/// bookkeeping batch per [`EventBatch`], commits, then appends to the tape.
-///
-/// Non-event tables (sidecars, file-imported data with no wire) want
-/// [`crate::bulk::bulk_upsert_bookkeeping`] directly, with no tape.
-pub async fn bulk_upsert_events(
-    mut tx: sqlx::Transaction<'_, sqlx::Sqlite>,
-    tape: Option<&crate::event_tape::EventTape>,
-    batches: &[EventBatch<'_>],
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    for b in batches {
-        crate::bulk::bulk_upsert_bookkeeping(
-            &mut tx,
-            b.table,
-            b.rows.iter().map(|(id, _)| *id),
-            now,
-        )
-        .await?;
-    }
-    tx.commit().await.context("commit bulk_upsert_events tx")?;
-    if let Some(t) = tape {
-        for b in batches {
-            if b.rows.is_empty() {
-                continue;
-            }
-            if let Err(e) = t.append_batch(b) {
-                tracing::error!(
-                    event = "event_tape_append_failed",
-                    table = b.table,
-                    count = b.rows.len(),
-                    error = %format!("{e:#}"),
-                    "event tape append_batch failed after doltlite commit; rows ARE persisted, tape is missing lines — investigate"
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-/// [`bulk_upsert_events`] for the common case where the caller has a
-/// [`crate::bulk::BulkUpsertable`] row vec rather than rows already written
-/// into a transaction. `payloads` carries one `(id, &Value)` per row so the
-/// tape line can mirror the upstream JSON.
-pub async fn bulk_upsert_with_tape<T: crate::bulk::BulkUpsertable>(
+/// [`crate::bulk::bulk_upsert`] for rows whose per-fetch fields
+/// [`split_volatile`] took out: `volatile` goes to the sidecar in the same
+/// transaction, and an id absent from it leaves `volatile_payload` NULL.
+pub async fn bulk_upsert_split<T: crate::bulk::BulkUpsertable>(
     pool: &sqlx::SqlitePool,
-    tape: Option<&crate::event_tape::EventTape>,
     rows: &[T],
-    payloads: &[(&str, &serde_json::Value)],
-    now: &datalib_time::IsoOffsetTimestamp,
-) -> Result<()> {
-    bulk_upsert_with_tape_split(pool, tape, rows, payloads, &[], now).await
-}
-
-/// [`bulk_upsert_with_tape`] where the caller has already run
-/// [`split_volatile`]: `rows` carry the content half, `volatile` the split-out
-/// fields (written to the sidecar in the same tx), and `tape_payloads` the
-/// full reconstructed wire object. Ids absent from `volatile` leave
-/// `volatile_payload` NULL.
-pub async fn bulk_upsert_with_tape_split<T: crate::bulk::BulkUpsertable>(
-    pool: &sqlx::SqlitePool,
-    tape: Option<&crate::event_tape::EventTape>,
-    rows: &[T],
-    tape_payloads: &[(&str, &serde_json::Value)],
     volatile: &[(&str, &serde_json::Value)],
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
@@ -3237,28 +3360,12 @@ pub async fn bulk_upsert_with_tape_split<T: crate::bulk::BulkUpsertable>(
     let mut tx = pool
         .begin()
         .await
-        .with_context(|| format!("begin bulk_upsert_with_tape {} tx", T::TABLE))?;
+        .with_context(|| format!("begin bulk_upsert_split {} tx", T::TABLE))?;
     crate::bulk::bulk_upsert_in_tx(&mut tx, rows, now).await?;
     set_volatile_payloads_in_tx(&mut tx, T::TABLE, volatile).await?;
     tx.commit()
         .await
-        .with_context(|| format!("commit bulk_upsert_with_tape {} tx", T::TABLE))?;
-    if let Some(t) = tape {
-        let batch = EventBatch {
-            table: T::TABLE,
-            rows: tape_payloads,
-        };
-        if let Err(e) = t.append_batch(&batch) {
-            tracing::error!(
-                event = "event_tape_append_failed",
-                table = T::TABLE,
-                count = tape_payloads.len(),
-                error = %format!("{e:#}"),
-                "event tape append_batch failed after doltlite commit; rows ARE persisted, tape is missing lines — investigate"
-            );
-        }
-    }
-    Ok(())
+        .with_context(|| format!("commit bulk_upsert_split {} tx", T::TABLE))
 }
 
 pub async fn set_volatile_payloads_in_tx(
@@ -3328,169 +3435,7 @@ pub async fn merge_volatile_payloads_in_tx(
     set_volatile_payloads_in_tx(tx, table, &merged).await
 }
 
-// ── dolt_diff incremental-render scan ───────────────────────────────
-
-/// Result of a [`scan_render_units`] scan.
-///
-/// Two sets, because "what to render" and "what the diff named" part ways
-/// when a fan-out table changed: then every render unit renders, but the ones
-/// the diff named are still the only ones that can have vanished, and a
-/// provider that did not probe them would leave every document deleted
-/// in that range in the store for good.
-#[derive(Debug, Clone, Default)]
-pub struct DiffScan {
-    /// The render units to load and render. `None` → every render unit: no cursor,
-    /// a cursor this store cannot resolve, the `fanout_query` found a
-    /// change, or no doltlite extension.
-    pub render: Option<std::collections::HashSet<String>>,
-    /// The render units the diff named as added, modified or removed since
-    /// the cursor — the ones to probe for removal. `None` only when there
-    /// is no range to diff over.
-    pub changed_render_units: Option<std::collections::HashSet<String>>,
-    /// HEAD at scan time, to stamp into the render cursor on success. `None`
-    /// leaves the cursor unwritten so the next run cold-starts again.
-    pub new_head: Option<String>,
-    /// Time in the union query; `None` if we cold-started before running it.
-    pub scan_elapsed: Option<std::time::Duration>,
-}
-
-/// Spec for [`scan_render_units`].
-pub struct DiffScanSpec<'a> {
-    /// SQL that returns a row when the range changed something every
-    /// render unit depends on, so every render unit renders; refs bound as in
-    /// `render_unit_query`. Name the columns that matter rather than a whole
-    /// table: a row that changed only in a key nothing reads would
-    /// otherwise re-render the whole source.
-    pub fanout_query: Option<&'a str>,
-    /// SQL projecting render unit keys for changed rows, with `last_render_hash`
-    /// bound at parameter index 1, the commit being scanned to at index 2,
-    /// and the render unit key in column 0.
-    ///
-    /// By convention a `UNION` across `dolt_diff_<table>` vtabs with
-    /// `WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'`.
-    /// See any provider's `parse.rs`.
-    ///
-    /// **`?2`, never the literal `'HEAD'`.** `HEAD` is symbolic and resolves
-    /// when the query runs, while `new_head` below was sampled a statement
-    /// earlier — so against a store somebody is still committing to, the two
-    /// name different commits and the caller ends up hunting for rows its pin
-    /// does not have. Binding the hash makes the scan and the reads that
-    /// follow it agree by construction.
-    pub render_unit_query: &'a str,
-}
-
-/// Look up HEAD, short-circuit if [`DiffScanSpec::fanout_query`] finds a
-/// change, then project the per-render-unit changed set.
-///
-/// Any failure short of "no last hash" falls back to cold start:
-/// render-everything is always safe, partial-render against a stale diff is
-/// not.
-pub async fn scan_render_units(
-    pool: &sqlx::SqlitePool,
-    last_render_hash: Option<&str>,
-    pin: &crate::pin::Pin,
-    spec: &DiffScanSpec<'_>,
-) -> Result<DiffScan> {
-    // The caller opened its reader at a commit and hands us that commit,
-    // rather than us sampling HEAD here, so the diff and the content reads
-    // that follow it name one commit by construction.
-    let to_ref = pin.commit().to_string();
-    let new_head = Some(to_ref.clone());
-
-    let Some(from_ref) = last_render_hash else {
-        return Ok(DiffScan {
-            render: None,
-            changed_render_units: None,
-            new_head,
-            scan_elapsed: None,
-        });
-    };
-
-    let started = std::time::Instant::now();
-    // Audited: `render_unit_query` is a fixed projection from provider source;
-    // both refs are bound, at parameter indexes 1 and 2.
-    let res = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.list_changed_render_units"),
-        spec.render_unit_query,
-    )
-    .query()
-    .bind(from_ref)
-    .bind(&to_ref)
-    .fetch_all(pool)
-    .await;
-    let elapsed = started.elapsed();
-    // A failed scan must not cold-start unconditionally, logging at `info`
-    // through `tracing`, which the tests that would catch it do not
-    // capture. That is the AGENTS.md hazard exactly: it *succeeds*,
-    // re-rendering everything and reaching the right answer the slow way, so
-    // a render unit query broken by a rename goes unnoticed.
-    //
-    // But the two causes are not the same thing, and only one is a bug.
-    //
-    // A `from_ref` this store has never heard of — a cursor left by a reset,
-    // a rebuild, a store replaced wholesale — is a real condition, and
-    // re-reading everything is the correct answer to it.
-    //
-    // A query naming a table or column that does not exist is a bug in the
-    // query. Absorbing it means every render silently does the most expensive
-    // possible thing, forever, and nothing ever says why.
-    let rows = match res {
-        Ok(r) => r,
-        Err(e) if crate::pin::missing_schema(&e).is_some() => {
-            return Err(anyhow::Error::new(e).context(
-                "dolt_diff render-unit scan names a table or column this store does \
-                 not have. That is a bug in the query, not a stale cursor: \
-                 cold-starting past it would re-render everything on every run \
-                 and never say why.",
-            ))
-        }
-        // Datalib never replaces a store file, so a cursor the store cannot
-        // resolve means somebody did it by hand. Loud, every run, until
-        // the next successful pass writes a cursor this store knows.
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                from_ref,
-                "dolt_diff scan could not use this cursor — cold-starting (render everything)"
-            );
-            return Ok(DiffScan {
-                render: None,
-                changed_render_units: None,
-                new_head,
-                scan_elapsed: Some(elapsed),
-            });
-        }
-    };
-    // After the render unit query, which has already cold-started on a cursor
-    // this store cannot resolve: an error here is a broken query.
-    let fanout_changed = match spec.fanout_query {
-        None => false,
-        // Audited: `fanout_query` is a fixed query from provider source;
-        // both refs are bound.
-        Some(sql) => Sql::dynamic(sql_id!("etl.doltlite_raw.check_fanout_changed"), sql)
-            .query_scalar::<i64>()
-            .bind(from_ref)
-            .bind(&to_ref)
-            .fetch_optional(pool)
-            .await
-            .context("the fan-out query")?
-            .is_some(),
-    };
-
-    use sqlx::Row;
-    let set: std::collections::HashSet<String> =
-        rows.iter().map(|r| r.get::<String, _>(0)).collect();
-    Ok(DiffScan {
-        render: if fanout_changed {
-            None
-        } else {
-            Some(set.clone())
-        },
-        changed_render_units: Some(set),
-        new_head,
-        scan_elapsed: Some(elapsed),
-    })
-}
+// ── what dolt_diff says changed ─────────────────────────────────────
 
 /// The primary-key columns of `table`, in the order the key names them.
 pub async fn primary_key_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>> {
@@ -3551,8 +3496,8 @@ pub struct ChangedKey {
 
 /// The primary keys of every row of `table` that is not `unchanged`
 /// between `from_ref` and `to_ref`, with what happened to it, the key
-/// rendered as text the way `render_inputs.input_id` is: a composite
-/// key's columns in the key's order, joined by `|`. A removed
+/// rendered as text: a composite key's columns in the key's order, joined
+/// by `|`. A removed
 /// row's key comes from its `from_` side, so a deletion names the row
 /// that left.
 pub async fn changed_keys(
@@ -3601,136 +3546,6 @@ pub async fn changed_keys(
         .collect()
 }
 
-/// Whether `table` held a row at `from` and holds none at `to`: every
-/// row it had left. Two one-row reads whatever the table's size, where
-/// [`changed_keys`] would read every row that left.
-pub async fn emptied_between(
-    pool: &SqlitePool,
-    table: &str,
-    from: &crate::pin::Pin,
-    to: &crate::pin::Pin,
-) -> Result<bool> {
-    let holds_a_row = |pin: &crate::pin::Pin| {
-        // Audited: `Pin::table` quotes the module name and checked the hash.
-        Sql::dynamic(
-            sql_id!("etl.doltlite_raw.check_table_held_row_at"),
-            format!("SELECT EXISTS (SELECT 1 FROM {})", pin.table(table)),
-        )
-        .query_scalar::<bool>()
-    };
-    let held = holds_a_row(from)
-        .fetch_one(pool)
-        .await
-        .with_context(|| format!("does {table} hold a row at {}", from.commit()))?;
-    if !held {
-        return Ok(false);
-    }
-    let holds = holds_a_row(to)
-        .fetch_one(pool)
-        .await
-        .with_context(|| format!("does {table} hold a row at {}", to.commit()))?;
-    Ok(!holds)
-}
-
-/// Asks whether a table held a row, by the key [`changed_keys`] names it
-/// with, at one commit: a primary-key equality, which `dolt_at_<table>`
-/// seeks rather than scans.
-pub struct KeyLookup<'p> {
-    pool: &'p SqlitePool,
-    columns: Vec<KeyColumn>,
-    sql: String,
-}
-
-/// How a key column compares with a bound value. SQLite converts a text
-/// value compared with a column of INTEGER, REAL or NUMERIC affinity, so
-/// `'007'` would find row 7; a REAL or NUMERIC key is not looked up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum KeyColumn {
-    /// Bound as the integer its text renders, and only text that is
-    /// how `CAST(n AS TEXT)` renders one.
-    Integer,
-    /// TEXT or BLOB affinity: bound as text, compared exactly.
-    Exact,
-}
-
-impl KeyColumn {
-    /// SQLite's affinity rules, in their order, from the declared type.
-    fn of(declared: &str) -> Option<Self> {
-        let ty = declared.to_ascii_uppercase();
-        if ty.contains("INT") {
-            Some(Self::Integer)
-        } else if ["CHAR", "CLOB", "TEXT"].iter().any(|t| ty.contains(t))
-            || ty.is_empty()
-            || ty.contains("BLOB")
-        {
-            Some(Self::Exact)
-        } else {
-            None
-        }
-    }
-}
-
-impl<'p> KeyLookup<'p> {
-    pub async fn new(pool: &'p SqlitePool, table: &str, at: &crate::pin::Pin) -> Result<Self> {
-        let declared: Vec<(String, String)> = sql!(
-            "etl.doltlite_raw.list_primary_key_types",
-            "SELECT name, type FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk"
-        )
-        .query_as()
-        .bind(table)
-        .fetch_all(pool)
-        .await
-        .with_context(|| format!("pragma_table_info({table})"))?;
-        if declared.is_empty() {
-            bail!("{table} has no primary key to look a row up by");
-        }
-        let mut columns = Vec::new();
-        let mut equal = Vec::new();
-        for (i, (name, ty)) in declared.iter().enumerate() {
-            let Some(column) = KeyColumn::of(ty) else {
-                bail!("{table}.{name} is {ty}, which a text key cannot be looked up in exactly");
-            };
-            columns.push(column);
-            equal.push(format!("{} = ?{}", quote_ident(name), i + 1));
-        }
-        let sql = format!(
-            "SELECT EXISTS (SELECT 1 FROM {} WHERE {})",
-            at.table(table),
-            equal.join(" AND ")
-        );
-        Ok(Self { pool, columns, sql })
-    }
-
-    /// The first of `keys` the table held. A key that does not split
-    /// into the key's columns, or names an integer the way `CAST` never
-    /// renders one, is not found: a `Some` is always a row that held.
-    pub async fn first_held(&self, keys: &[String]) -> Result<Option<String>> {
-        'keys: for key in keys {
-            let parts: Vec<&str> = key.split('|').collect();
-            if parts.len() != self.columns.len() {
-                continue;
-            }
-            // Audited: every name is quoted and the hash checked by
-            // `Pin::table`; each key part is bound.
-            let mut q = Sql::dynamic(sql_id!("etl.doltlite_raw.check_key_held_at_pin"), &self.sql)
-                .query_scalar::<bool>();
-            for (part, column) in parts.iter().zip(&self.columns) {
-                q = match column {
-                    KeyColumn::Exact => q.bind(*part),
-                    KeyColumn::Integer => match part.parse::<i64>() {
-                        Ok(n) if n.to_string() == *part => q.bind(n),
-                        _ => continue 'keys,
-                    },
-                };
-            }
-            if q.fetch_one(self.pool).await.context("look a key up")? {
-                return Ok(Some(key.clone()));
-            }
-        }
-        Ok(None)
-    }
-}
-
 pub async fn record_object_error(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     table: &str,
@@ -3739,28 +3554,6 @@ pub async fn record_object_error(
     now: &datalib_time::IsoOffsetTimestamp,
 ) -> Result<()> {
     record_object_attempt(tx, table, id, Some(err), now).await
-}
-
-pub async fn failed_ids(pool: &SqlitePool, table: &str) -> Result<Vec<String>> {
-    let sql = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.list_failed_object_ids"),
-        format!(
-            "SELECT t.id FROM {table} t \
-         LEFT JOIN {table}_bookkeeping b ON b.id = t.id \
-         WHERE b.last_error IS NOT NULL \
-            OR (t.payload IS NULL AND COALESCE(b.attempt_count, 0) > 0)"
-        ),
-    );
-    // Audited: `table` interpolated as an identifier; no runtime values.
-    let rows = sql
-        .query()
-        .fetch_all(pool)
-        .await
-        .with_context(|| format!("select failed_ids({table})"))?;
-    rows.iter()
-        .map(|r| r.try_get::<String, _>("id"))
-        .collect::<Result<_, _>>()
-        .with_context(|| format!("decode failed_ids({table})"))
 }
 
 pub async fn load_payloads(pool: &SqlitePool, table: &str) -> Result<Vec<Value>> {
@@ -3786,42 +3579,6 @@ pub async fn load_payloads(pool: &SqlitePool, table: &str) -> Result<Vec<Value>>
         })
         .collect::<Result<_>>()
         .with_context(|| format!("read {table} payloads"))
-}
-
-/// [`load_payloads_with_id`] for a store whose tables vary with what the
-/// input held: a table the store does not have is no rows, and any other
-/// failure is an error. A load error read as "no rows" renders the
-/// table's documents from nothing, and the render's sweep deletes them.
-pub async fn load_payloads_with_id_if_present(
-    pool: &SqlitePool,
-    table: &str,
-) -> Result<Vec<(String, Value)>> {
-    if !table_exists(pool, table).await? {
-        return Ok(Vec::new());
-    }
-    load_payloads_with_id(pool, table).await
-}
-
-pub async fn load_payloads_with_id(pool: &SqlitePool, table: &str) -> Result<Vec<(String, Value)>> {
-    let sql = Sql::dynamic(
-        sql_id!("etl.doltlite_raw.list_payloads_with_id"),
-        format!(
-        "SELECT id, json(payload) AS payload FROM {table} WHERE payload IS NOT NULL ORDER BY id"
-    ),
-    );
-    let rows = sql
-        .query()
-        .fetch_all(pool)
-        .await
-        .with_context(|| format!("select {table} id+payloads"))?;
-    rows.iter()
-        .map(|r| {
-            let id: String = r.try_get("id")?;
-            let payload: String = r.try_get("payload")?;
-            Ok((id, serde_json::from_str::<Value>(&payload)?))
-        })
-        .collect::<Result<_>>()
-        .with_context(|| format!("read {table} id+payloads"))
 }
 
 // ── sync_scope_state ────────────────────────────────────────────────
@@ -3897,7 +3654,6 @@ pub async fn scope_token<'e>(
 mod tests {
 
     use super::*;
-    use crate::pin::Pin;
     use serde_json::json;
     use tempfile::tempdir;
 
@@ -3962,14 +3718,15 @@ mod tests {
             .await
             .unwrap();
         for sql in [
-            test_sql!("CREATE TABLE crew (id ANY, payload TEXT)"),
+            test_sql!("CREATE TABLE crew (id TEXT, payload TEXT)"),
+            // SQLite's `json()` passes `1e999`, which overflows an f64.
             test_sql!(
-                r#"INSERT INTO crew VALUES ('picard', '{"rank":"captain"}'), (1701, '{"rank":"ensign"}')"#
+                r#"INSERT INTO crew VALUES ('picard', '{"rank":"captain"}'), ('data', '{"warp":1e999}')"#
             ),
         ] {
             sql.query().execute(&pool).await.unwrap();
         }
-        let err = load_payloads_with_id(&pool, "crew").await.unwrap_err();
+        let err = load_payloads(&pool, "crew").await.unwrap_err();
         assert!(format!("{err:#}").contains("crew"), "{err:#}");
         pool.close().await;
     }
@@ -4045,7 +3802,7 @@ mod tests {
     #[tokio::test]
     async fn a_problem_naming_no_source_is_minted_again_under_the_steps() {
         use crate::bulk::BulkUpsertable as _;
-        use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Stage};
+        use datalib_problems::{Problem, ProblemRow, Reason, Scope, Severity, Stage};
         let dir = tempdir().unwrap();
         let pool = open_test(&dir.path().join("s.doltlite_db")).await;
         let mint = |source: &str, key: &str| {
@@ -4054,9 +3811,8 @@ mod tests {
                 Stage::Fetch,
                 Scope::Entity(key),
                 None,
-                Outcome::Dropped,
+                Severity::Error,
                 Problem::record(Reason::FetchFailed, "404"),
-                None,
             )
             .stamped(None, "2370-01-01T00:00:00.000000+00:00", Some("+02:00"))
         };
@@ -4798,10 +4554,27 @@ mod tests {
         assert_eq!(overlay(&base_v, &vol_v), full);
     }
 
+    async fn failed_widgets(pool: &SqlitePool) -> Vec<String> {
+        test_sql!("SELECT id FROM widgets_bookkeeping WHERE last_error IS NOT NULL")
+            .query_scalar()
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    }
+
+    /// `w1` as a listing leaves it: known, and never fetched.
+    async fn seed(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) {
+        test_sql!("INSERT INTO widgets (id) VALUES ('w1') ON CONFLICT (id) DO NOTHING")
+            .query()
+            .execute(&mut **tx)
+            .await
+            .unwrap();
+    }
+
     /// A record the config told us not to fetch is not a failure. It
-    /// reads `warning` / `ok` with the rule's own reason, where a failure
-    /// on a never-fetched record reads `error` / `dropped` — and it
-    /// stays in `failed_ids`, where a provider's retry finds it.
+    /// reads `warning` with the rule's own reason, where a failure on a
+    /// never-fetched record reads `error`. Its sidecar keeps `last_error`, where
+    /// a provider's retry finds it.
     #[tokio::test]
     async fn a_skip_the_config_asked_for_is_not_a_failed_fetch() {
         use datalib_problems::{Reason, Severity};
@@ -4822,20 +4595,18 @@ mod tests {
         .unwrap();
         tx.commit().await.unwrap();
 
-        let row =
-            test_sql!("SELECT severity, outcome, reason, sample FROM problems WHERE scope_key = ?")
-                .query()
-                .bind("widgets:w1")
-                .fetch_one(&pool)
-                .await
-                .unwrap();
+        let row = test_sql!("SELECT severity, reason, sample FROM problems WHERE scope_key = ?")
+            .query()
+            .bind("widgets:w1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(row.get::<String, _>(0), Severity::Warning.as_str());
-        assert_eq!(row.get::<String, _>(1), "ok", "nothing failed");
-        assert_eq!(row.get::<String, _>(2), Reason::OverSizeLimit.as_str());
-        assert_eq!(row.get::<String, _>(3), "size 25107330 > limit 5000000");
+        assert_eq!(row.get::<String, _>(1), Reason::OverSizeLimit.as_str());
+        assert_eq!(row.get::<String, _>(2), "size 25107330 > limit 5000000");
 
         assert_eq!(
-            failed_ids(&pool, "widgets").await.unwrap(),
+            failed_widgets(&pool).await,
             vec!["w1".to_string()],
             "a skip stays among the unfetched records"
         );
@@ -5281,80 +5052,6 @@ mod tests {
         pool.close().await;
     }
 
-    /// A reset store's tables read as emptied, and the keys `changed_keys`
-    /// named their rows by are found at the commit before — an integer
-    /// key and a composite one included, which a lookup by the key's
-    /// text alone would miss.
-    #[tokio::test]
-    async fn an_emptied_table_finds_the_keys_it_held() {
-        let d = tempdir().unwrap();
-        let p = d.path().join("entities.doltlite_db");
-        let pool = open(
-            &p,
-            &[
-                "CREATE TABLE IF NOT EXISTS ints (n INTEGER PRIMARY KEY, v TEXT)",
-                "CREATE TABLE IF NOT EXISTS pairs (a TEXT, b INTEGER, v TEXT, PRIMARY KEY (a, b))",
-                "CREATE TABLE IF NOT EXISTS kept (id TEXT PRIMARY KEY)",
-                "CREATE TABLE IF NOT EXISTS never (id TEXT PRIMARY KEY)",
-            ],
-        )
-        .await
-        .unwrap();
-        assert!(
-            has_dolt_extensions(&pool).await,
-            "this build links doltlite"
-        );
-        for sql in [
-            test_sql!("INSERT INTO ints (n, v) VALUES (7, 'x'), (12, 'y')"),
-            test_sql!("INSERT INTO pairs (a, b, v) VALUES ('p', 3, 'x')"),
-            test_sql!("INSERT INTO kept (id) VALUES ('k')"),
-        ] {
-            sql.query().execute(&pool).await.unwrap();
-        }
-        let from = Pin::at(commit_run(&pool, "rows").await.unwrap().unwrap()).unwrap();
-        for sql in [
-            test_sql!("DELETE FROM ints"),
-            test_sql!("DELETE FROM pairs"),
-        ] {
-            sql.query().execute(&pool).await.unwrap();
-        }
-        let to = Pin::at(commit_run(&pool, "emptied").await.unwrap().unwrap()).unwrap();
-
-        for (table, emptied) in [
-            ("ints", true),
-            ("pairs", true),
-            ("kept", false),
-            ("never", false),
-        ] {
-            assert_eq!(
-                emptied_between(&pool, table, &from, &to).await.unwrap(),
-                emptied,
-                "{table}"
-            );
-        }
-        for (table, missing) in [("ints", ["8", "007"]), ("pairs", ["p|4", "p"])] {
-            let held: Vec<String> = changed_keys(&pool, table, from.commit(), to.commit())
-                .await
-                .unwrap()
-                .into_iter()
-                .map(|k| k.key)
-                .collect();
-            assert!(!held.is_empty(), "{table}");
-            let lookup = KeyLookup::new(&pool, table, &from).await.unwrap();
-            let mut keys: Vec<String> = missing.iter().map(|k| k.to_string()).collect();
-            assert_eq!(lookup.first_held(&keys).await.unwrap(), None, "{table}");
-            keys.extend(held.iter().cloned());
-            assert_eq!(
-                lookup.first_held(&keys).await.unwrap().as_ref(),
-                held.first(),
-                "{table}"
-            );
-            let at_the_pin = KeyLookup::new(&pool, table, &to).await.unwrap();
-            assert_eq!(at_the_pin.first_held(&held).await.unwrap(), None);
-        }
-        pool.close().await;
-    }
-
     async fn count(pool: &SqlitePool, table: &str) -> i64 {
         Sql::dynamic(test_sql_id!(), format!("SELECT COUNT(*) FROM \"{table}\""))
             .query_scalar()
@@ -5644,13 +5341,241 @@ mod tests {
         pool.close().await;
     }
 
+    /// Rung 4: a record's problem written as `record:<table>:<id>` or
+    /// `file:<scope>:<rel>` is keyed `<table>:<id>` with the id a fetch
+    /// attempt mints for that key today; a listing's row stays.
+    #[tokio::test]
+    async fn the_shared_ladder_keys_a_records_problem_one_way() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open_test(&p).await;
+            problems_before_rung_7(&pool).await;
+            for sql in [
+                test_sql!(
+                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                     reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                     VALUES \
+                     ('p1', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                      'record:widgets:w9', 'HTTP 500', '2369-04-01', '2369-04-01'), \
+                     ('p2', '', 'fetch', 'warning', 'dropped', 'undeserializable', 'entity', \
+                      'file:tng/notes:Bridge.md', 'bad', '2369-04-01', '2369-04-01'), \
+                     ('p4', '', 'fetch', 'warning', 'ok', 'not_found', 'entity', \
+                      'widgets:held', 'gone', '2369-04-01', '2369-04-01'), \
+                     ('p5', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                      'listing:widgets', 'HTTP 500', '2369-04-01', '2369-04-01')"
+                ),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '3' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                sql.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "an earlier build").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open_test(&p).await;
+        let rows = || async {
+            test_sql!("SELECT scope_key, problem_uuid FROM problems ORDER BY scope_key")
+                .query_as::<(String, String)>()
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+        };
+        let migrated = rows().await;
+        let keys: Vec<&str> = migrated.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            [
+                "ingested_files:tng/notes:Bridge.md",
+                "listing:widgets",
+                "widgets:held",
+                "widgets:w9",
+            ]
+        );
+        let now = datalib_time::parse_strict("2369-04-15T09:00:00+02:00").unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        record_object_error(&mut tx, "widgets", "w9", "HTTP 500", &now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let w9 = |rows: &[(String, String)]| {
+            rows.iter()
+                .filter(|(k, _)| k == "widgets:w9")
+                .map(|(_, uuid)| uuid.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            w9(&rows().await),
+            w9(&migrated),
+            "the id a fetch mints today"
+        );
+        pool.close().await;
+    }
+
+    /// `problems` as it was before rung 7, when a render store kept one.
+    const PROBLEMS_BEFORE_RUNG_7: &str = "CREATE TABLE problems (
+        problem_uuid TEXT NOT NULL PRIMARY KEY, source_id TEXT NOT NULL,
+        stage TEXT NOT NULL, severity TEXT NOT NULL, outcome TEXT NOT NULL,
+        reason TEXT NOT NULL, scope_kind TEXT NOT NULL,
+        scope_key TEXT NOT NULL, item_uuid TEXT, field TEXT,
+        path TEXT, rule TEXT, sample TEXT NOT NULL,
+        first_seen_at_utc TEXT NOT NULL, changed_at_utc TEXT NOT NULL,
+        tz_offset TEXT, render_version INT, upstream_entity_kind TEXT,
+        upstream_id TEXT, upstream_account TEXT)";
+
+    /// Takes a store this build made back to `problems` as rung 6 left it.
+    async fn problems_before_rung_7(pool: &SqlitePool) {
+        test_sql!("DROP TABLE problems")
+            .query()
+            .execute(pool)
+            .await
+            .unwrap();
+        Sql::ddl(test_sql_id!(), PROBLEMS_BEFORE_RUNG_7)
+            .query()
+            .execute(pool)
+            .await
+            .unwrap();
+        test_sql!("UPDATE _datalib_meta SET value = '6' WHERE key = 'shared_schema_version'")
+            .query()
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    /// Rung 7 keeps what is wrong, under its own id and stamps, and drops
+    /// what was never a problem.
+    #[tokio::test]
+    async fn rung_7_drops_the_findings_and_the_columns_nothing_reads() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        let pool = open_test(&p).await;
+        problems_before_rung_7(&pool).await;
+        test_sql!(
+            "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+             reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc, \
+             upstream_id) VALUES \
+             ('p1', 'tng', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+              'widgets:w1', 'HTTP 500', '2369-04-01', '2369-04-02', 'w1'), \
+             ('p2', 'tng', 'fetch', 'info', 'ok', 'noted', 'entity', \
+              'skipped:files', 'left out on purpose', '2369-04-01', '2369-04-01', NULL)"
+        )
+        .query()
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut conn = pool.acquire().await.unwrap();
+        only_what_a_problem_is_read_for(&mut conn).await.unwrap();
+        drop(conn);
+
+        let kept = test_sql!(
+            "SELECT problem_uuid || ' ' || first_seen_at_utc || ' ' || changed_at_utc \
+             || ' ' || coalesce(upstream_id, '-') FROM problems ORDER BY problem_uuid"
+        )
+        .query_scalar::<String>()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let p1 = "p1 2369-04-01 2369-04-02 w1".to_string();
+        assert!(!column_exists(&pool, "problems", "stage").await.unwrap());
+        assert_eq!(kept, [p1]);
+        pool.close().await;
+
+        let pool = open_test(&p).await;
+        let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
+        assert_eq!(meta.shared_schema_version, 7);
+        pool.close().await;
+    }
+
+    /// A diff group compares two commits of a raw store, and one made
+    /// before an upgrade holds the older shape. A copy rewound to it climbs
+    /// this build's ladder on the next open, from that commit's rows.
+    #[tokio::test]
+    async fn a_copy_rewound_to_an_older_commit_climbs_the_ladder_from_it() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        let older = {
+            let pool = open_test(&p).await;
+            problems_before_rung_7(&pool).await;
+            for sql in [
+                test_sql!(
+                    "INSERT INTO problems (problem_uuid, source_id, stage, severity, outcome, \
+                     reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                     VALUES ('p1', '', 'fetch', 'error', 'dropped', 'fetch_failed', 'entity', \
+                     'record:widgets:w9', 'HTTP 500', '2369-04-01', '2369-04-01')"
+                ),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '3' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                sql.query().execute(&pool).await.unwrap();
+            }
+            let older = commit_run(&pool, "an earlier build")
+                .await
+                .unwrap()
+                .unwrap();
+            pool.close().await;
+            older
+        };
+        open_test(&p).await.close().await;
+        let migrated = head_commit_at_path(&p).await.unwrap().unwrap();
+        assert_ne!(migrated, older, "the open climbed the ladder");
+
+        rewind_copy_to(&p, &older).await.unwrap();
+        assert_eq!(head_commit_at_path(&p).await.unwrap().unwrap(), older);
+        let pool = open_test(&p).await;
+        let keys: Vec<String> = test_sql!("SELECT scope_key FROM problems")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        assert_eq!(keys, ["widgets:w9"]);
+        assert_ne!(head_commit_at_path(&p).await.unwrap().unwrap(), older);
+    }
+
+    /// A curated store holds none of the shared tables, so it is at 0 on
+    /// the shared ladder, including one an older build stepped up it.
+    #[tokio::test]
+    async fn a_curated_store_records_no_shared_rung() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("curated.doltlite_db");
+        const DDL: &str = "CREATE TABLE IF NOT EXISTS t (k TEXT PRIMARY KEY)";
+        let pool = open_curated(&p, &[DDL], StoreKind::Contacts, &[])
+            .await
+            .unwrap();
+        let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
+        assert_eq!(meta.shared_schema_version, 0, "a new store");
+        test_sql!("UPDATE _datalib_meta SET value = '5' WHERE key = 'shared_schema_version'")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        commit_run(&pool, "as an older build left it")
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let pool = open_curated(&p, &[DDL], StoreKind::Contacts, &[])
+            .await
+            .unwrap();
+        let meta = datalib_store_meta::read(&pool).await.unwrap().unwrap();
+        assert_eq!(
+            meta.shared_schema_version, 0,
+            "a store an older build opened"
+        );
+        assert_eq!(meta.shape(), curated_shape(&[DDL], &[]));
+        pool.close().await;
+    }
+
     /// A store from before the shared ladder holds `problems` with
     /// `last_seen_at_utc`. Without the rung a raw store would refuse to
     /// open and a render store would rebuild the table empty; with it,
     /// both keep their rows under `changed_at_utc` and record the rung.
     #[tokio::test]
     async fn the_shared_ladder_carries_problems_across_its_rename() {
-        let old_ddl = PROBLEMS_DDL.replace("changed_at_utc", "last_seen_at_utc");
+        let old_ddl = PROBLEMS_BEFORE_RUNG_7.replace("changed_at_utc", "last_seen_at_utc");
         let d = tempdir().unwrap();
         for (name, kind) in [("raw", StoreKind::Raw), ("render", StoreKind::Render)] {
             let p = d.path().join(format!("{name}.doltlite_db"));
@@ -5712,6 +5637,198 @@ mod tests {
             );
             pool.close().await;
         }
+    }
+
+    /// A record table renamed by a rung keeps its rows, its sidecar's and
+    /// its problems, each problem under the key and id a fetch of the
+    /// renamed table mints, so a new failure lands on the same row.
+    #[tokio::test]
+    async fn a_renamed_record_table_keeps_its_sidecar_and_problems() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        let pool = open_test(&p).await;
+        for sql in [
+            test_sql!(
+                "INSERT INTO widgets_bookkeeping (id, fetched_at_utc, attempt_count) \
+                 VALUES ('w1', '2369-04-14T09:00:00+00:00', 1)"
+            ),
+            test_sql!(
+                "INSERT INTO problems (problem_uuid, source_id, severity, reason, scope_kind, scope_key, sample, first_seen_at_utc, changed_at_utc) \
+                 VALUES \
+                 ('p1', '', 'error', 'fetch_failed', 'entity', \
+                  'widgets:w1', 'HTTP 500', '2369-04-01', '2369-04-01'), \
+                 ('p2', '', 'error', 'fetch_failed', 'entity', \
+                  'listing:widgets', 'HTTP 500', '2369-04-01', '2369-04-01')"
+            ),
+        ] {
+            sql.query().execute(&pool).await.unwrap();
+        }
+        let mut conn = pool.acquire().await.unwrap();
+        rename_record_table(&mut conn, "widgets", "gizmos")
+            .await
+            .unwrap();
+        rename_record_table(&mut conn, "widgets", "gizmos")
+            .await
+            .unwrap();
+        drop(conn);
+        for (table, there) in [
+            ("widgets", false),
+            ("widgets_bookkeeping", false),
+            ("gizmos", true),
+            ("gizmos_bookkeeping", true),
+        ] {
+            assert_eq!(table_exists(&pool, table).await.unwrap(), there, "{table}");
+        }
+        let now = datalib_time::parse_strict("2369-04-15T09:00:00+02:00").unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        record_object_error(&mut tx, "gizmos", "w1", "HTTP 500", &now)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let keys: Vec<String> = test_sql!("SELECT scope_key FROM problems ORDER BY scope_key")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(keys, ["gizmos:w1", "listing:widgets"]);
+        pool.close().await;
+    }
+
+    /// A blob edge table an older build made, its columns named by its
+    /// source, comes out of the shared ladder as `(owner_id, name)` with
+    /// its rows and this build's indexes; a table without the hash check
+    /// keeps its names.
+    #[tokio::test]
+    async fn the_shared_ladder_names_every_edge_tables_owner_and_name() {
+        const OLD: [&str; 6] = [
+            "CREATE TABLE IF NOT EXISTS slack_attachments (id TEXT PRIMARY KEY, \
+             message_uuid TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+             CHECK (blake3 IS NULL OR length(blake3) = 64))",
+            "CREATE INDEX IF NOT EXISTS slack_attachments_by_message_uuid \
+             ON slack_attachments(message_uuid)",
+            "CREATE INDEX IF NOT EXISTS slack_attachments_by_file_id \
+             ON slack_attachments(file_id, blake3)",
+            // The owner was already `owner_id` (Facebook's), and the table
+            // has no index on it.
+            "CREATE TABLE IF NOT EXISTS media_blobs (id TEXT PRIMARY KEY, \
+             owner_id TEXT NOT NULL, uri TEXT NOT NULL, blake3 TEXT NULL, \
+             CHECK (blake3 IS NULL OR length(blake3) = 64))",
+            "CREATE INDEX IF NOT EXISTS media_blobs_by_uri ON media_blobs(uri, blake3)",
+            "CREATE TABLE IF NOT EXISTS kinds (id TEXT PRIMARY KEY, \
+             activity_id TEXT NOT NULL, file_kind TEXT NOT NULL, blake3 TEXT NULL)",
+        ];
+        let new = OLD.map(|ddl| {
+            ddl.replace("message_uuid", "owner_id")
+                .replace("file_id", "name")
+                .replace("uri", "name")
+        });
+        let new: Vec<&str> = new.iter().map(String::as_str).collect();
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open(&p, &OLD).await.unwrap();
+            for row in [
+                test_sql!("INSERT INTO slack_attachments VALUES ('m1#F1', 'm1', 'F1', NULL)"),
+                test_sql!("INSERT INTO media_blobs VALUES ('p1#a.jpg', 'p1', 'a.jpg', NULL)"),
+                test_sql!("INSERT INTO kinds VALUES ('a1#fit', 'a1', 'fit', NULL)"),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '4' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                row.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "rows").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open(&p, &new).await.unwrap();
+        let rows: Vec<(String, String)> = test_sql!(
+            "SELECT owner_id, name FROM slack_attachments \
+             UNION ALL SELECT owner_id, name FROM media_blobs"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [("m1".into(), "F1".into()), ("p1".into(), "a.jpg".into())]
+        );
+        let indexes: Vec<String> = test_sql!(
+            "SELECT name FROM sqlite_master WHERE type = 'index' \
+             AND sql IS NOT NULL AND tbl_name IN ('slack_attachments', 'media_blobs') ORDER BY name"
+        )
+        .query_scalar()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            indexes,
+            [
+                "media_blobs_by_name",
+                "slack_attachments_by_name",
+                "slack_attachments_by_owner_id"
+            ]
+        );
+        let kept: String = test_sql!("SELECT file_kind FROM kinds")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, "fit", "a table with no hash check is no edge");
+        pool.close().await;
+    }
+
+    /// Shared rung 6: a store's `read_marks` takes the CHECK that a mark
+    /// is `read_through` or `read`. A mark with both keeps
+    /// `read_through`, one with neither goes, and the rest are kept.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_shared_ladder_gives_read_marks_one_kind_of_mark() {
+        let declared = crate::read_marks::ReadMarkRow::ddl();
+        assert!(declared.contains("CHECK ((read_through IS NULL) <> (read IS NULL))"));
+        let old = "CREATE TABLE IF NOT EXISTS read_marks (id TEXT PRIMARY KEY, \
+                   read_through TEXT, read INTEGER, muted INTEGER)";
+        let d = tempdir().unwrap();
+        let p = d.path().join("raw.doltlite_db");
+        {
+            let pool = open(&p, &[old]).await.unwrap();
+            for row in [
+                test_sql!("INSERT INTO read_marks VALUES ('through', '5.0', NULL, NULL)"),
+                test_sql!("INSERT INTO read_marks VALUES ('read', NULL, 1, 0)"),
+                test_sql!("INSERT INTO read_marks VALUES ('neither', NULL, NULL, 1)"),
+                test_sql!("INSERT INTO read_marks VALUES ('both', '7.0', 0, NULL)"),
+                test_sql!(
+                    "UPDATE _datalib_meta SET value = '5' WHERE key = 'shared_schema_version'"
+                ),
+            ] {
+                row.query().execute(&pool).await.unwrap();
+            }
+            commit_run(&pool, "rows").await.unwrap();
+            pool.close().await;
+        }
+
+        let pool = open(&p, &[declared.as_str()]).await.unwrap();
+        type Mark = (String, Option<String>, Option<i64>, Option<i64>);
+        let rows: Vec<Mark> =
+            test_sql!("SELECT id, read_through, read, muted FROM read_marks ORDER BY id")
+                .query_as()
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("both".into(), Some("7.0".into()), None, None),
+                ("read".into(), None, Some(1), Some(0)),
+                ("through".into(), Some("5.0".into()), None, None),
+            ]
+        );
+        let refused = test_sql!("INSERT INTO read_marks VALUES ('neither', NULL, NULL, 1)")
+            .query()
+            .execute(&pool)
+            .await;
+        assert!(refused.is_err(), "the CHECK holds: {refused:?}");
+        pool.close().await;
     }
 
     /// A rename the reconcile would refuse goes through when the owner
@@ -5870,6 +5987,68 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A declared type that changes no stored value (`VARCHAR(16)` to
+    /// `TEXT`, `TEXT` to `BLOB`) is reached by copying the rows: every
+    /// row is kept, with its value's storage class, under the declared
+    /// types, with its index, and the copy changes no row in the diff.
+    #[tokio::test]
+    async fn a_retype_that_changes_no_value_copies_every_row() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("retype.doltlite_db");
+        const BEFORE: &str =
+            "CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY, stage VARCHAR(16) NOT NULL, \
+             payload TEXT NULL, n INT NULL)";
+        const AFTER: &str =
+            "CREATE TABLE IF NOT EXISTS t (id TEXT PRIMARY KEY, stage TEXT NOT NULL, \
+             payload BLOB NULL, n INTEGER NULL, note TEXT NULL)";
+        const INDEX: &str = "CREATE INDEX IF NOT EXISTS t_by_stage ON t(stage)";
+        {
+            let pool = open(&p, &[BEFORE, INDEX]).await.unwrap();
+            test_sql!(
+                "INSERT INTO t (id, stage, payload, n) VALUES \
+                 ('a', 'render', jsonb('{\"k\":1}'), 7), ('b', 'download', NULL, NULL)"
+            )
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+            commit_run(&pool, "setup").await.unwrap();
+            pool.close().await;
+        }
+        let pool = open(&p, &[AFTER, INDEX]).await.expect("a retype is copied");
+        let rows: Vec<(String, String, Option<String>, Option<i64>)> = test_sql!(
+            "SELECT id, stage, typeof(payload), n FROM t INDEXED BY t_by_stage \
+             WHERE stage > '' ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("a".into(), "render".into(), Some("blob".into()), Some(7)),
+                ("b".into(), "download".into(), Some("null".into()), None),
+            ]
+        );
+        let types: Vec<String> = test_sql!("SELECT type FROM pragma_table_info('t') ORDER BY cid")
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(types, ["TEXT", "TEXT", "BLOB", "INTEGER", "TEXT"]);
+        let changes: i64 = test_sql!("SELECT COUNT(*) FROM dolt_diff_t")
+            .query_scalar()
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            changes, 2,
+            "the two inserts, and no row changed by the copy"
+        );
+        pool.close().await;
     }
 
     /// The additive changes an existing store absorbs without a refusal
@@ -6099,9 +6278,17 @@ mod tests {
         let p = d.path().join("recreate_cursors.doltlite_db");
         store_with_cursors(&p, &[STALE_WIDGETS_DDL]).await;
 
-        let pool = open_with(&p, &[WIDGETS_DDL], OnSchemaBreak::Rebuild)
-            .await
-            .unwrap();
+        let pool = open_inner(
+            &p,
+            &[WIDGETS_DDL],
+            &[],
+            Shared::Added,
+            StoreKind::Raw,
+            OnSchemaBreak::Rebuild,
+            &[],
+        )
+        .await
+        .unwrap();
         let rows: i64 = test_sql!("SELECT COUNT(*) FROM widgets")
             .query_scalar()
             .fetch_one(&pool)
@@ -6303,7 +6490,7 @@ mod tests {
         // syncs.
         {
             let mut tx = pool.begin().await.unwrap();
-            ensure_object_row(&mut tx, "widgets", "w1").await.unwrap();
+            seed(&mut tx).await;
             tx.commit().await.unwrap();
         }
         let later = datalib_time::parse_strict("2369-04-16T09:00:00+02:00").unwrap();
@@ -6314,7 +6501,7 @@ mod tests {
                 .unwrap();
             tx.commit().await.unwrap();
         }
-        let failed = failed_ids(&pool, "widgets").await.unwrap();
+        let failed = failed_widgets(&pool).await;
         assert_eq!(failed, vec!["w1".to_string()]);
 
         let attempts: i64 =
@@ -6347,16 +6534,14 @@ mod tests {
             record_object_attempt(&mut tx, "widgets", "w1", None, &at)
                 .await
                 .unwrap();
-            record_object_unusable(
-                &mut tx,
-                "widgets",
-                "w1",
+            let cut = datalib_problems::Problem::explained(
                 datalib_problems::Reason::OverSizeLimit,
+                None,
                 "cut short",
-                &at,
-            )
-            .await
-            .unwrap();
+            );
+            record_object_unusable(&mut tx, "widgets", "w1", &[cut], &at)
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             let attempts: i64 =
                 test_sql!("SELECT attempt_count FROM widgets_bookkeeping WHERE id = 'w1'")
@@ -6366,6 +6551,54 @@ mod tests {
                     .unwrap();
             assert_eq!(attempts, expected, "after the sync at {at:?}");
         }
+    }
+
+    /// A record held with parts left out for two causes has a row for
+    /// each; the same cause twice is one row, and a cause the next fetch
+    /// no longer has goes.
+    #[tokio::test]
+    async fn each_cause_of_a_loss_is_a_row_of_its_own() {
+        use datalib_problems::{Problem, Reason};
+        let d = tempdir().unwrap();
+        let pool = open_test(&d.path().join("a.doltlite_db")).await;
+        let too_big = |at: &str| {
+            Problem::explained(Reason::OverSizeLimit, None, "an image over the cap").at(at)
+        };
+        let off_host = Problem::lossy_explained("only_these_hosts", None, "https://x.example/a");
+        let rows = |pool: sqlx::SqlitePool| async move {
+            test_sql!(
+                "SELECT reason || ' ' || severity || ' ' || \
+                 coalesce(rule, '-') FROM problems ORDER BY reason"
+            )
+            .query_scalar::<String>()
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+        };
+        for lost in [
+            vec![too_big("/a"), too_big("/b"), off_host.clone()],
+            vec![off_host],
+        ] {
+            let mut tx = pool.begin().await.unwrap();
+            seed(&mut tx).await;
+            record_object_unusable(&mut tx, "widgets", "w1", &lost, &now())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            if lost.len() == 3 {
+                assert_eq!(
+                    rows(pool.clone()).await,
+                    [
+                        "deliberate_loss warning only_these_hosts",
+                        "over_size_limit warning -",
+                    ]
+                );
+            }
+        }
+        assert_eq!(
+            rows(pool.clone()).await,
+            ["deliberate_loss warning only_these_hosts"]
+        );
     }
 
     /// Regression guard for "pool size 1 against doltlite" (see the README).
@@ -6537,125 +6770,6 @@ mod tests {
             opts.get_max_lifetime(),
             None,
             "a max lifetime would retire the connection carrying the active branch"
-        );
-        pool.close().await;
-    }
-
-    /// What the setting above defends against: a *different* connection to
-    /// the same file does not inherit the active branch.
-    /// A fan-out hit renders everything and *still* names what the diff
-    /// saw: a render unit deleted in the same range as a fan-out row is
-    /// probed for removal, not lost. Found by the render model test on
-    /// its first seed — every diff-narrowed provider had the hole.
-    #[tokio::test]
-    async fn a_fanout_hit_renders_everything_but_keeps_the_named_render_units() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pool = open(
-            &tmp.path().join("scan.doltlite_db"),
-            &[
-                "CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, render_unit TEXT)",
-                "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT)",
-            ],
-        )
-        .await
-        .unwrap();
-        assert!(
-            has_dolt_extensions(&pool).await,
-            "this build links doltlite"
-        );
-        for sql in [
-            test_sql!("INSERT INTO notes VALUES ('n1', 'b1')"),
-            test_sql!("INSERT INTO notes VALUES ('n2', 'b2')"),
-            test_sql!("INSERT INTO users VALUES ('u1', 'ann')"),
-        ] {
-            sql.query().execute(&pool).await.unwrap();
-        }
-        let first = commit_run(&pool, "two notes").await.unwrap().unwrap();
-        for sql in [
-            test_sql!("DELETE FROM notes WHERE id = 'n2'"),
-            test_sql!("UPDATE users SET name = 'anne' WHERE id = 'u1'"),
-        ] {
-            sql.query().execute(&pool).await.unwrap();
-        }
-        let second = commit_run(&pool, "n2 gone, ann renamed")
-            .await
-            .unwrap()
-            .unwrap();
-        let pin = crate::pin::Pin::at(&second).unwrap();
-        let spec = DiffScanSpec {
-            fanout_query: Some(
-                "SELECT 1 FROM dolt_diff_users \
-                  WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged' LIMIT 1",
-            ),
-            render_unit_query:
-                "SELECT DISTINCT coalesce(to_render_unit, from_render_unit) FROM dolt_diff_notes \
-                           WHERE from_ref = ?1 AND to_ref = ?2 AND diff_type != 'unchanged'",
-        };
-        let scan = scan_render_units(&pool, Some(&first), &pin, &spec)
-            .await
-            .unwrap();
-        assert!(scan.render.is_none(), "a user changed: every note renders");
-        let named = scan
-            .changed_render_units
-            .expect("the range is still there to probe");
-        assert_eq!(
-            named,
-            ["b2".to_string()].into_iter().collect(),
-            "the deleted note's render unit is still named for the removal probe"
-        );
-        pool.close().await;
-    }
-
-    /// A render unit query naming a table that does not exist must fail, where a
-    /// cursor naming a commit that does not exist must cold-start. Both used
-    /// to cold-start, which is how a query broken by a table rename rendered
-    /// everything on every run and said so only through a `tracing` line no
-    /// test captured.
-    #[tokio::test]
-    async fn a_broken_render_unit_query_fails_where_a_stale_cursor_cold_starts() {
-        let tmp = tempfile::tempdir().unwrap();
-        let pool = open(
-            &tmp.path().join("scan.doltlite_db"),
-            &["CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, render_unit TEXT)"],
-        )
-        .await
-        .unwrap();
-        assert!(
-            has_dolt_extensions(&pool).await,
-            "this build links doltlite"
-        );
-        test_sql!("INSERT INTO notes VALUES ('n1', 'b1')")
-            .query()
-            .execute(&pool)
-            .await
-            .unwrap();
-        let commit = commit_run(&pool, "one note").await.unwrap().unwrap();
-        let pin = crate::pin::Pin::at(&commit).unwrap();
-
-        let good = DiffScanSpec {
-            fanout_query: None,
-            render_unit_query: "SELECT DISTINCT to_render_unit FROM dolt_diff_notes                            WHERE from_ref = ?1 AND to_ref = ?2 AND to_render_unit IS NOT NULL",
-        };
-        // A cursor this store never had: a reset, a rebuild, a replaced store.
-        let stale = "0000000000000000000000000000000000000000";
-        let scan = scan_render_units(&pool, Some(stale), &pin, &good)
-            .await
-            .expect("a stale cursor cold-starts rather than failing");
-        assert!(
-            scan.render.is_none() && scan.changed_render_units.is_none(),
-            "cold start means `None`, i.e. render everything, and no range to probe"
-        );
-
-        let broken = DiffScanSpec {
-            fanout_query: None,
-            render_unit_query: "SELECT DISTINCT to_render_unit FROM dolt_diff_notes_renamed_away                            WHERE from_ref = ?1 AND to_ref = ?2",
-        };
-        let err = scan_render_units(&pool, Some(&commit), &pin, &broken)
-            .await
-            .expect_err("a query naming a table that is not there must fail");
-        assert!(
-            format!("{err:#}").contains("bug in the query"),
-            "the error should say it is a query bug, got: {err:#}"
         );
         pool.close().await;
     }
@@ -6966,8 +7080,10 @@ mod tests {
             .fetch_one(reader.pool())
             .await
             .unwrap();
-        // Seven, and `index_hash` for the shared lookup indexes.
-        assert_eq!(pinned, 8, "every meta row is at HEAD");
+        // Seven, and `index_hash` for the shared lookup indexes, less
+        // `git_hash` when this build cannot name its commit.
+        let rows = 8 - i64::from(datalib_runtime::build_id::git_hash().is_none());
+        assert_eq!(pinned, rows, "every meta row is at HEAD");
         reader.close().await;
 
         // The shape moves: the hash moves with it, and the commit says so.

@@ -155,6 +155,12 @@
       "reach": "origin"
     }
   ],
+  "google_chat": [
+    {
+      "path": "api",
+      "reach": "origin"
+    }
+  ],
   "google_drive": [
     {
       "path": "api",
@@ -164,6 +170,12 @@
   "google_takeout": [
     {
       "path": "export",
+      "reach": "local"
+    }
+  ],
+  "gpx": [
+    {
+      "path": "fswalk",
       "reach": "local"
     }
   ],

@@ -12,13 +12,15 @@ use anyhow::{bail, Result};
 use serde_json::{Map, Value};
 
 /// Tables of the index's own bookkeeping: its record of itself, of the
-/// commit of each store it read, and its counter of rebuilds.
+/// commit of each store it read, its counter of rebuilds, and the documents
+/// its tree has yet to count.
 const BOOKKEEPING: &[&str] = &[
     "store_generation",
     "source_cursors",
     "contact_cursors",
     "search_sources",
     "search_state",
+    "search_uncounted",
     "step_problem_reads",
     // SQLite's planner statistics, which `ANALYZE` writes.
     "sqlite_stat1",
@@ -34,16 +36,20 @@ const AS_THEY_STAND: &[&str] = &[
     "_datalib_meta",
     "account_handles",
     "datalib_nodes",
-    "documents",
     "edge_kinds",
     "edges",
+    "indexed_names",
     "names",
+    "node_counts",
+    "node_descendants",
     "node_filings",
-    "problems",
+    "problem_nodes",
+    "problems_filed_here",
     "row_images",
     "source_photos",
     "step_problems",
     "term_kinds",
+    "track_cells",
 ];
 
 /// A table numbered in load order, read with its own number left out and
@@ -78,6 +84,11 @@ const NUMBERED: &[Numbered] = &[
         refers: &[("row_id", Id::Row)],
     },
     Numbered {
+        table: "row_sources",
+        own: "",
+        refers: &[("row_id", Id::Row)],
+    },
+    Numbered {
         table: "contact_records",
         own: "record_id",
         refers: &[],
@@ -98,8 +109,8 @@ const NUMBERED: &[Numbered] = &[
         refers: &[],
     },
     Numbered {
-        table: "search_sections",
-        own: "section_id",
+        table: "search_nodes",
+        own: "node_id",
         refers: &[("doc_id", Id::SearchDocument)],
     },
 ];

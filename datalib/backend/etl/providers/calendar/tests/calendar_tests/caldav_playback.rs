@@ -324,8 +324,8 @@ async fn a_window_queries_the_time_range_and_keeps_no_token() {
     std::fs::create_dir_all(&store).unwrap();
     account_fixtures(&one);
     let window = datalib_etl_calendar::ingest::Window {
-        start: chrono::NaiveDate::from_ymd_opt(2026, 9, 1),
-        end: chrono::NaiveDate::from_ymd_opt(2026, 10, 1),
+        start: Some(jiff::civil::date(2026, 9, 1)),
+        end: Some(jiff::civil::date(2026, 10, 1)),
     };
     let body = dav::body_query_window(&window);
     assert!(
@@ -535,7 +535,7 @@ async fn a_whole_listing_cut_short_prunes_only_once_a_later_run_finishes_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_window_listing_cut_short_deletes_nothing_until_one_completes() {
     let window = datalib_etl_calendar::ingest::Window {
-        start: chrono::NaiveDate::from_ymd_opt(2026, 1, 1),
+        start: Some(jiff::civil::date(2026, 1, 1)),
         end: None,
     };
     let d = tempfile::tempdir().expect("tempdir");
@@ -740,8 +740,8 @@ async fn a_calendar_the_server_no_longer_lists_goes_with_its_events() {
     assert_eq!(stored_uids(&store).await, None);
     for sql in [
         test_sql!("SELECT CAST(count(*) AS TEXT) FROM calendars"),
-        test_sql!("SELECT CAST(count(*) AS TEXT) FROM dav_resources"),
-        test_sql!("SELECT CAST(count(*) AS TEXT) FROM dav_resources_bookkeeping"),
+        test_sql!("SELECT CAST(count(*) AS TEXT) FROM listed_dav_resources"),
+        test_sql!("SELECT CAST(count(*) AS TEXT) FROM listed_dav_resources_bookkeeping"),
     ] {
         assert_eq!(
             scalar(&store, sql.clone()).await.as_deref(),
@@ -793,7 +793,7 @@ async fn a_home_listing_that_names_nothing_deletes_no_calendar() {
     assert_eq!(
         scalar(
             &store,
-            test_sql!("SELECT CAST(count(*) AS TEXT) FROM dav_resources")
+            test_sql!("SELECT CAST(count(*) AS TEXT) FROM listed_dav_resources")
         )
         .await
         .as_deref(),

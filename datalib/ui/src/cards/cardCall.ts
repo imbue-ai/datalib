@@ -1,12 +1,12 @@
 // Card source: what a card's header, a saved layout and a URL all hold.
 // It is one call of a view or component the app already has, with JSON5
-// values, like `gridView({ q: "picard" })` or `comp.user.tetris()`.
+// values, like `searchView({ q: "picard" })` or `comp.user.tetris()`.
 // Nothing else parses, so nothing a link or a layout carries can become
 // code (docs/dev/cards.md § "Card source").
 import JSON5 from "json5";
 
 export type CardCall = {
-  /** `gridView`, or `comp.<namespace>.<name>` for a component. */
+  /** `searchView`, or `comp.<namespace>.<name>` for a component. */
   name: string;
   args: unknown[];
 };
@@ -19,7 +19,7 @@ export function parseCardSource(source: string): CardCall {
   const m = CALL.exec(source);
   if (!m) {
     throw new CardSourceError(
-      'card source is a view or component called with values, like gridView({ q: "picard" })',
+      'card source is a view or component called with values, like searchView({ q: "picard" })',
     );
   }
   const [, name, inner] = m;

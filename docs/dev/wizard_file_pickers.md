@@ -47,7 +47,10 @@ Three pieces, one per layer:
    to the `main` and `card-*` windows, plus
    `core:path:allow-resolve-directory` so the page can expand a `~`. `tauri-plugin-dialog` is
    registered in [`main.rs`](../../datalib/tauri/src/main.rs), which
-   also uses it for the launcher's own folder picker (`launcher_pick`).
+   also uses it for the launcher's "Create elsewhere…" picker
+   (`launcher_choose_folder`). The launcher's **Open…** calls `rfd`
+   itself on macOS (`pick_library`): its panel chooses a folder or a
+   `.datalib` package, which a folder-only panel greys out as a file.
 2. **`pickPath()`** in
    [`ui/src/desktop.ts`](../../datalib/ui/src/desktop.ts) — calls the
    dialog through `@tauri-apps/plugin-dialog` and returns one of three

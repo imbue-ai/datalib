@@ -278,6 +278,8 @@ cc_library(
             "-framework",
             "MetalKit",
         ],
+        # The CPU's name, which ggml reads from the registry.
+        "@platforms//os:windows": ["-ladvapi32"],
         "//conditions:default": [],
     }),
     additional_linker_inputs = ["@@//third-party/llama_cpp:ggml_exports.dynlist"],
@@ -356,6 +358,7 @@ cc_library(
         "vendor/stb/stb_image.h",
     ],
     includes = ["vendor"],
+    visibility = ["//visibility:public"],
 )
 
 # The multimodal library (tools/mtmd/CMakeLists.txt): an image projector's

@@ -3,8 +3,6 @@
 //! and what a file's first bytes say it is. No I/O; `mod.rs` reads what
 //! this names, and `datalib_photo_pictures` which pictures a photo has.
 
-use std::path::{Path, PathBuf};
-
 use serde::Deserialize;
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
@@ -133,20 +131,6 @@ pub fn drawable(content_type: &str) -> bool {
     )
 }
 
-/// Where the original may be: its absolute path, then its path relative
-/// to the catalog, for a library that moved with its catalog.
-pub fn original_candidates(
-    absolute: Option<&str>,
-    relative_to_catalog: Option<&str>,
-    catalog: Option<&Path>,
-) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = absolute.map(PathBuf::from).into_iter().collect();
-    if let (Some(rel), Some(dir)) = (relative_to_catalog, catalog.and_then(Path::parent)) {
-        out.push(dir.join(rel));
-    }
-    out
-}
-
 /// One byte range of a file, from a `Range: bytes=a-b` header; `None` for
 /// no range or one this does not serve (several, or a suffix past the
 /// start), which is answered with the whole file.
@@ -187,21 +171,6 @@ mod tests {
         assert_eq!(sniff(b"\0\0\0\x18ftypheic\0\0"), Some("image/heic"));
         assert!(!drawable("image/heic"));
         assert_eq!(sniff(b"II*\0"), None, "a TIFF or a RAW is not drawn");
-    }
-
-    #[test]
-    fn an_original_moved_with_its_catalog_is_found_beside_it() {
-        assert_eq!(
-            original_candidates(
-                Some("/old/disk/a.jpg"),
-                Some("../../photos/a.jpg"),
-                Some(Path::new("/lib/cat/c.lrcat"))
-            ),
-            [
-                PathBuf::from("/old/disk/a.jpg"),
-                PathBuf::from("/lib/cat/../../photos/a.jpg")
-            ]
-        );
     }
 
     #[test]

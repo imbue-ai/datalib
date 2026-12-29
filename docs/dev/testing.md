@@ -5,31 +5,25 @@ test surface.
 
 ## Source of truth: `bazelisk test //...`
 
-"Build green" means `bazelisk test //...` passes — nothing less. It runs the
-Rust unit + integration tests, the cross-language goldens, the `//:lint`
-gate (ruff / pyright / vue-tsc / prettier / zizmor, all sandboxed), and the Playwright
-e2e suite, the same way CI does. Formatting is checked in every language,
-never fixed by the gate: `bazelisk run //:rustfmt -- <file or directory>...`
-for Rust (it runs the aspect's rustfmt with the aspect's flags, and works
-from a checkout whose path has spaces, which `@rules_rust//:rustfmt` does not),
-`uv run ruff format .` for Python, and `pnpm exec prettier --write .` from
-`datalib/ui` for TypeScript and Vue — `.prettierrc` sets 100 columns and
-`.prettierignore` keeps it to what `//datalib/ui:format_test` checks. Bazel's action cache makes re-runs cheap, so for a
-tight inner loop narrow the *bazel* invocation to what you're touching
-(e.g. `bazelisk test //datalib/backend/etl/...`). Bazel is the only
-supported build/test driver — don't shell out to `cargo` / `pnpm`, which
-bypass (and never warm) the cache and can disagree with CI.
-
-The complete local gate is `bazelisk run //:precommit` (the hygiene lint,
+What "build green" means, the command to run before pushing, and why
+Bazel is the only driver: [`AGENTS.md`](/AGENTS.md) §"Running tests".
+`bazelisk test //...` runs the Rust unit and integration tests, the
+cross-language goldens, the `//:lint` gate (ruff, pyright, vue-tsc,
+prettier and zizmor, all sandboxed) and the Playwright suite, the same
+way CI does. `bazelisk run //:precommit` runs the hygiene lint,
 `//:lint`, a `build //...` for the fmt and clippy aspects, and every
-hermetic test). On x86_64 Linux with a BuildBuddy key it passes CI's
-pull-request flags to every one of those, so it can reuse the entries CI
-wrote and CI can reuse its; elsewhere it builds in fastbuild, and so
-does a plain `bazelisk test //...`. Which flags and why:
-[`ci.md`](ci.md) §"The local gate and CI's cache". Never put `--test_tag_filters=-manual,-external` on the
-full run: `-external` silently drops `//datalib/ui:e2e_test`. Coverage:
-[`/docs/dev/coverage.md`](/docs/dev/coverage.md); why a run was slow:
-[`/docs/dev/ci.md`](/docs/dev/ci.md).
+hermetic test; which flags it passes, and why: [`ci.md`](ci.md) §"The
+local gate and CI's cache". Coverage: [`coverage.md`](coverage.md);
+why a run was slow: [`ci.md`](ci.md) §"Reading a run".
+
+Formatting is checked in every language, never fixed by the gate:
+`bazelisk run //:rustfmt -- <file or directory>...` for Rust (it runs
+the aspect's rustfmt with the aspect's flags, and works from a checkout
+whose path has spaces, which `@rules_rust//:rustfmt` does not),
+`uv run ruff format .` for Python, and `pnpm exec prettier --write .`
+from `datalib/ui` for TypeScript and Vue — `.prettierrc` sets 100
+columns and `.prettierignore` keeps it to what
+`//datalib/ui:format_test` checks.
 
 ## Tests run with no network
 
@@ -67,6 +61,25 @@ there. The runner's own hold is tested by
 `no-sandbox` for that reason. On Linux the seccomp filter stacks on
 Bazel's sandbox, and a step with `"none"` cannot reach even a fake
 service on `127.0.0.1`: give its entry `network = "any"`.
+
+## A test's temporary files
+
+Every test runs with `TMPDIR` set to its `TEST_TMPDIR` (`.bazelrc`'s
+`test --run_under=//tools:test_tmpdir`), so `tempfile::tempdir()`,
+Python's `tempfile` and Node's `tmpdir()` all write there. Bazel sets
+`TEST_TMPDIR` for every test but no `TMPDIR`, and before this a test that
+kept its folder left it in the machine's temp folder for good.
+
+- **A sandboxed test's `TEST_TMPDIR` is deleted with its sandbox**; a
+  `no-sandbox` test's is emptied before that test runs again. Still hold
+  the `TempDir` for as long as you need it: a test that writes gigabytes
+  should not keep them until the end of the run.
+- **A Unix socket does not fit there.** A socket's path may be at most
+  104 bytes on macOS and 108 on Linux, and a sandbox's `TEST_TMPDIR` is
+  longer than that by itself. Make a socket's folder with
+  `tempfile::Builder::new().tempdir_in("/tmp")`, as the applet gateway
+  does.
+- **`//tools:test_tmpdir_test` fails** if a test runs without it.
 
 ## Updating insta goldens (`.update` targets)
 
@@ -130,8 +143,8 @@ insta_update(
 named `<name>` over `tests/<name>/*.rs`. Not one target per file: a
 `rust_test` is a whole opt-mode link of everything the crate reaches,
 which is most of what a test here costs, and a shared-crate edit pays
-it once per target ([`ci.md`](ci.md) § "Reading a run" has the
-measurement).
+it once per target (#664, #665; the measurement is in
+[`audits/2026-12-15_ci_speed.md`](audits/2026-12-15_ci_speed.md)).
 
 Two things follow from sharing a process:
 
@@ -252,8 +265,8 @@ test here does.
 Bazel runs them as three tests, each with its own timeout, and
 `//datalib/ui:e2e_test` is the `test_suite` of all three:
 `e2e_chromium_test` runs `warmup` and `chromium`, `e2e_sandboxes_test`
-the `chromium-<spec>` projects, and `e2e_webkit_test` `warmup` and
-`webkit`. `DATALIB_TEST_E2E_PART` tells `playwright.config.ts` which
+the `chromium-<spec>` projects and `webkit-bulk-select` (it drags, where
+the engines differ most), and `e2e_webkit_test` `warmup` and `webkit`. `DATALIB_TEST_E2E_PART` tells `playwright.config.ts` which
 part it is, and it starts only that part's backends; unset, as under
 `bazel run //datalib/ui:e2e`, it runs everything. A new spec lands in a
 part by the project it lands in, with nothing to choose.
@@ -314,30 +327,33 @@ the spec's own, not as a collision.
 
 `.github/workflows/test.yml` runs each part in a job of its own, and
 `e2e-gate`, green only when all three are, is the check the merge
-ruleset requires ([`ci.md`](ci.md) §"What runs where"). Two things make
-it work in the CI image:
+ruleset requires, `bazel test //datalib/ui:e2e_test` (the jobs:
+[`ci.md`](ci.md) §"What runs where"). Two things make it work in the CI
+image:
 
 * **The embedding model is a bazel input.** A build action
   (`//third-party/embedding_models`) fetches it into the remote cache, and
-  it reaches the materializer and the fixture's index genrules as
-  runfiles; the image has no `/root/.cache/qmd/models`. The e2e suite
-  runs on the runner itself, so its runfiles *are* downloaded before it
-  starts — which is why `materialize_tng_root` carries the embedding
-  model alone: it is all a search loads, and the other two pins are
-  1.8 GB. The suite sets `DATALIB_MODELS_NO_FETCH` so the applet reports
-  a missing model absent instead of fetching it into the fixture root.
+  it reaches the e2e suite and the fixture's index genrules as runfiles;
+  the image has no `/root/.cache/datalib/models`. The e2e suite runs on
+  the runner itself, so its runfiles *are* downloaded before it starts,
+  which is why it takes the embedding model alone: it is all a search
+  loads. `run_e2e.sh` links it into a models folder of its own and
+  names that folder in `DATALIB_MODELS_DIR`, and sets
+  `DATALIB_MODELS_NO_FETCH` so the runner fails a step whose model is
+  missing instead of downloading it.
 * **`--test_env=PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright`.**
   GitHub forces `HOME=/github/home` for container steps, while the image
   bakes its browsers under `/root`; without the flag `run_e2e.sh`'s
   `playwright install` re-downloads ~400 MB of chromium + webkit every
   run.
 
-Each part is `no-sandbox` + `requires-network` + `cpu:4` and takes two
-to five minutes on CI, so unlike the rest of a warm `main` run it is
-real work on the critical path rather than a cache replay. It catches what a build
-cannot: in #252 a Vite 8 `outDir` change let the `dist` action succeed
-with an empty output, and this suite was what said so (60 tests
-reporting "UI bundle not embedded in this binary").
+Each part is `no-sandbox` + `requires-network` + `cpu:4`. `cpu:4`
+claims a whole CI runner, so each part gets one of its own and the
+slowest sets the time; on one machine the parts run one after another.
+A part takes two to five minutes on CI, so unlike the rest of a warm
+`main` run it is real work on the critical path rather than a cache
+replay. It catches what a build cannot: an action that succeeds with an
+empty UI bundle, say.
 
 ### It needs a `long` timeout, and that is not slack
 
@@ -345,19 +361,15 @@ Each part sets `timeout = "long"` (900 s). Bazel's default for a test
 with no `size` or `timeout` is `medium`, **300 s**, and a part has
 needed more than a third of that on a slow runner. Bazel enforces the
 ceiling but does not wait for it, so the larger budget costs nothing.
-Whole, the suite took 600 to 850 s on CI and once timed out at 900 s,
-which is why it is three tests.
 
 ### Writing a spec that does not flake
 
 The page under test keeps changing on its own. The Manage grid is drawn
-again after every remount, whenever `system/supervisor.sqlite`
-changes, and on a
-clock, and a real `datalib-pipeline` runs the syncs. A month of CI
-(September 2026) had about a hundred flaky e2e failures, and nearly all
-of them were one of two mistakes: the test looked at the page between
-two drawings, or it expected to catch a state the backend was free to
-leave. The rules below are how to avoid both.
+again after every remount, whenever `system/supervisor.sqlite` changes,
+and on a clock, and a real `datalib-pipeline` runs the syncs. Nearly
+every flake has been one of two mistakes: the test looked at the page
+between two drawings, or it expected to catch a state the backend was
+free to leave.
 
 **Assert with a retrying expectation.** `await expect(locator).toHaveText(…)`,
 `toBeVisible()` and `toHaveAttribute()` keep retrying until they match or
@@ -396,17 +408,16 @@ stopped. `sampleRow` reads every cell in one pass. Likewise, once a poll
 has matched, use the value the poll saw rather than reading again:
 `readRow` and `untilRowFinishesNewRun` both do this.
 
-**Hold a state before asserting it.** `Running`, `Queued` and a toast are
-states the page passes through, and a fast step on a fast runner can
-finish between two samples. CI failed about two dozen times on "expected
-Running, got Succeeded". Either hold the step in that state until the
+**Hold a state before asserting it.** `Running`, `Queued` and a toast
+are states the page passes through, and a fast step on a fast runner can
+finish between two samples. Either hold the step in that state until the
 test lets go — the taped sources replay recorded HTTP, and `hold()` /
 `release()` in the `data-sources-*` specs make every replayed request
-wait while a file exists — or assert the end state instead. A banner is a passing
-state too: "Queued a sync for …" comes down when its request closes, and
-a sync nothing holds (the local PDF folder) can close before the check
-for the banner first looks. When a banner only stands for something
-else, wait for that thing instead: `start()` in
+wait while a file exists — or assert the end state instead. A banner is
+a passing state too: "Queued a sync for …" comes down when its request
+closes, and a sync nothing holds (the local PDF folder) can close before
+the check for the banner first looks. When a banner only stands for
+something else, wait for that thing instead: `start()` in
 `data-sources-control.spec.ts` waits for the `POST /api/requests`
 response rather than the banner.
 
@@ -421,24 +432,20 @@ it after, which turns "usually first" into "always this order" and is
 how `grid-search-bar.spec.ts` checks the menu survives the page.
 
 **Drive the app, not a gesture, when the gesture is not what is under
-test.** A hand-driven header drag failed 23 times in one day; the
-run-log spec groups through the panel's API instead. When
+test.** The run-log spec groups through the panel's API instead. When
 a click is the subject, retry the click and its visible effect as a pair
 (`pickRowMenu`, `run-log.spec.ts`'s `rightClick`), because the row the
 click landed on can be replaced by a redraw. Retry only as far as what
 the click itself shows. An entry that writes, such as Remove or Reset,
-shows its result only once the server answers, which on a loaded runner
-took longer than one attempt's two seconds. The retry then went back for
-a row the write had removed, and failed five times on `main` in two days.
+shows its result only once the server answers, which can outlast an
+attempt, and the retry then goes back for a row the write has removed.
 Such an entry asks a confirm first, so pick it with
 `pickRowMenuAndConfirm`: it stops retrying once the confirm is asked,
 and the spec then waits for the server's answer.
 
 **Compare like with like.** The run log's line counter counts the lines
-*loaded*, not the lines in the log: after a load it holds the newest
-page plus whatever has arrived since. Two counts taken either side of a
-reload therefore compared how long each had been open, and failed as
-538 < 569 once the log outgrew a page (#835). Before comparing a reading
+*loaded*, not the lines in the log, so two counts taken either side of a
+reload compare how long each had been open. Before comparing a reading
 from before an action with one from after it, check that both measure
 the same thing. A store's size on disk is not what it holds: a doltlite
 store can carry up to 1 MiB of zeros that a later sync gives back, so
@@ -468,9 +475,7 @@ from a scratch file with `base.extend`, give it an `auto` fixture that does
 `route.fallback()`, and point the specs' imports at that file. Leave
 `search-warmup.setup.ts` as it is, or its timeout stops the run. A routed
 request loses its `sec-fetch-*` headers, so `links-from-elsewhere` and
-`document-sandbox` fail for that reason alone. This found a real bug as well
-as loose specs: Add source writing a config that held nothing but the new
-source.
+`document-sandbox` fail for that reason alone.
 
 The suite runs with no retries (`playwright.config.ts` sets none), on
 purpose: a flake turns the run red and gets fixed rather than hidden. To
@@ -491,29 +496,25 @@ third-party sites faked. It is `manual`, not part of the merge gate; run it with
 ## The downloaders against fake services
 
 `//datalib/backend/etl/fake_services:fake_services_tests_*` (one crate,
-run as several targets with test-name filters, since its tests run one at a
-time within a process) run the real
-`slack`, `linear`, `email` (Gmail) and `calendar` (Google) downloads
-against the fake Slack, Linear and Google of
+run as several targets with test-name filters, since its tests run one
+at a time within a process) run the real `slack`, `linear`, `email`
+(Gmail) and `calendar` (Google) downloads against the fake Slack, Linear
+and Google of
 [imbue-ai/fake-services](https://github.com/imbue-ai/fake-services),
 through the real latchkey. Where a playback test answers each request
 from a tape the test wrote, these tests seed a service with a small
-Starfleet workspace and let the fake answer as the real one would: Linear
-validates every query against Linear's own public schema, each service
-keeps the real one's rate limits, and an update between two syncs is
-what a later sync has to notice. A test may also mark a phase with a
-fault schedule per service (`Fakes::mark_phase_with_faults`): from that mark
-the service answers every Nth request with its own rate limit refusal
-and `Retry-After`, its own transient server error, or an HTML error page
-with a 503. That is how the retries of the shared HTTP loop
-(`datalib/backend/etl/web/src/http.rs`) are tested against each
+Starfleet workspace and let the fake answer as the real one would:
+Linear validates every query against Linear's own public schema, each
+service keeps the real one's rate limits, and an update between two
+syncs is what a later sync has to notice. A test may also mark a phase
+with a fault schedule per service (`Fakes::mark_phase_with_faults`):
+from that mark the service answers every Nth request with its own rate
+limit refusal and `Retry-After`, its own transient server error, or an
+HTML error page with a 503. That is how the retries of the shared HTTP
+loop (`datalib/backend/etl/web/src/http.rs`) are tested against each
 service's real error shapes: `Fakes::assert_each_fault_retried` and
 `Fakes::assert_each_refusal_waited_out` read the access log for the
-sends that followed each fault. They are where a downloader's reading of a service's contract
-is checked, and they are what found the reply-edit gap in the Slack
-download (`an_edited_reply_in_a_quiet_thread_is_not_re_read` holds the
-download to what INGEST.md documents, and should turn around when the
-gap is closed).
+sends that followed each fault.
 
 The harness is `datalib_fake_services` (`datalib/backend/etl/fake_services/src/lib.rs`):
 `Fakes::start` stages the pinned launcher and its packages out of the
@@ -624,264 +625,91 @@ curl -sL <url> | shasum -a 256
 
 ## Manual e2e live-sync golden
 
-`//datalib/backend/dag:manual_e2e_live_sync_golden` runs the whole pipeline
-against **real** provider APIs and snapshots what it produces. It is the only
-test that catches render-side drift against real payloads — upstream shape
-changes, schema-projection bugs, timestamp fabrication, attachment-handling
-gaps — with a human-reviewable diff.
+`//datalib/backend/dag:manual_e2e_live_sync_golden` runs the whole
+pipeline against **real** provider APIs and snapshots what it produces.
+It is the only test that catches render-side drift against real
+payloads — upstream shape changes, schema-projection bugs, timestamp
+fabrication, attachment-handling gaps — with a diff a person reads. It
+syncs three times: cold, incremental (which must not re-fetch the
+world) and after a `reset` (whose content must come back
+byte-identical); the test's `//!` header says what each run asserts.
 
-Manual and host-bound: it needs latchkey credentials for Thad's accounts, so
-only that host can run it. Never runs on CI (`manual` + `external` tags).
-
-Its config, file-based source data, and golden snapshots live in the private
-`data_liberation_manual_e2e_test_data` directory, outside this repo — it holds
-slightly sensitive personal data. Point `DATALIB_MANUAL_E2E_DIR` at it (the
-runner defaults to `~/data_liberation_manual_e2e_test_data`).
-
-`dag.toml` names the files its sources read relative to the library
-(`path = "sources/takeout"`), and the bake copies that directory's
-`sources/` into the root it syncs, so a bake reads the inputs of the
-checkout `DATALIB_MANUAL_E2E_DIR` names and no other. A `path` that is
-absolute or starts with `~` fails the bake before it fetches anything.
+It is `manual` and `external`, so CI never runs it, and host-bound: it
+needs latchkey credentials for Thad's accounts. Its config (`dag.toml`),
+the files its sources read and its goldens live in the private
+`data_liberation_manual_e2e_test_data` repo, outside this one, because
+they hold slightly sensitive personal data. `DATALIB_MANUAL_E2E_DIR`
+names it (default `~/data_liberation_manual_e2e_test_data`). That
+`dag.toml` is the "tiny" config, a handful of sources; the script below
+points the runner at it, so you rarely do by hand.
 
 ```bash
 datalib/backend/dag/manual_e2e_run.sh --config   # validate config only: offline, no creds
 datalib/backend/dag/manual_e2e_run.sh            # bake: run the pipeline, write new goldens
 ```
 
-**There is no compare mode, on purpose.** These snapshots are a diff to
-read, not a gate to pass. They record what real upstreams looked like at
-the last bake, and upstream moves whether or not our code does — so a
-comparison run spends three full pipeline passes and real API quota to
-report a diff that was always going to be accepted. The test refuses to
-start without `INSTA_UPDATE` set to a writing mode, before it fetches
-anything, so the waste can't happen by accident.
+Start with `--config`: in seconds and with no network it parses the
+config, builds the graph and checks every step's params against the
+provider schemas, which are all `deny_unknown_fields`. There is no
+compare mode: read a bake with `git diff` in `$DATALIB_MANUAL_E2E_DIR`
+and put the triage (deliberate, accidental or noise, per cluster) in
+that repo's commit message. A failed step, a wrong layout or run 3's
+stability check still fails the run. The script's header lists the
+credentials and how to tell a lost latchkey service from an expired
+token.
 
-The snapshots are for a person to read. The other checks do fail the
-run, and are why the exit code still means something: every step must succeed,
-the `data_root` layout is asserted, and run 3's content-stability check
-is a plain `assert!`. Those hold in update mode exactly as they would in
-compare mode.
-
-Read the bake with `git diff` in `$DATALIB_MANUAL_E2E_DIR` — it is a git
-repo, and the commit message is where the triage goes (deliberate /
-accidental / noise, per cluster).
-
-Both start by upgrading `dag.toml` as `datalib-http` would
-(`datalib_migrate_config::upgrade_unattended`): the bake runs
-`datalib-pipeline`, which loads a config but never upgrades one, so a rename
-the app makes on sight would otherwise fail the bake. The bake writes the
-upgraded text back over `dag.toml`, so the rename shows in the data repo's
-diff; a rewrite that refuses fails it by name.
-
-Start with `--config`. It parses the config, builds the graph, and round-trips
-every step's params against the provider schemas in seconds, without touching
-the network. Every provider's config schema is `deny_unknown_fields`, so a
-misplaced knob fails here rather than during the live run.
-
-The test makes three pipeline runs, each asserting something different:
-
-1. **Cold** — snapshots the produced data tree, one `.snap` per file
-   (each group's `ingest/`, `render_markdown/` and, for a time-series
-   source, `render_time_series/`, plus the time-series index), one per
-   document a render store holds, as the store spells it, at
-   `<group>/render_markdown/<id>.md`, a manifest, and
-   the layout invariants. A snapshot of a file the bake no
-   longer writes is deleted, and so is the folder of a group that is no
-   longer in the root, which is what renaming a group leaves. Then it
-   opens the curated stores it laid over the root before the run, the
-   `datalib_curated/` checked in beside the config (your contacts, the
-   problems you muted), as their applets would, and checks they fit the
-   data: every contact and linked handle finds rows, a merged contact
-   finds what its survivor does, `from:me` covers the "me" contact's
-   handles, every mute names a problem the root has, and every link
-   under *Home* finds what it names
-   ([`curated_overlay/README.md`](../../datalib/backend/curated_overlay/README.md)).
-   It snapshots each store and what each reaches (`overlay.snap`), and
-   the Library tree with every level opened as the app opens it, *Home*
-   and a person's labels included, each place's items counted by kind
-   (`library_tree.snap`, from `datalib-applet tree --counted`; the TNG
-   golden of the same tree names them).
-2. **Incremental** — re-runs against the now-populated `data_root` and
-   snapshots each source's `sync_runs.summary`, whose `deltas` prove the run
-   didn't re-fetch the world. A broken-incrementality regression shows up as
-   `deltas.<table>.added` back at first-run scale. Only the API-backed
-   providers stamp `sync_runs`; file-backed sources record an explicit
-   "no rows" marker, since there is no upstream to be incremental about.
-   It also asserts that no store's `problems` table changed: run 1's
-   problems are still standing, and a problem recorded again unchanged
-   keeps its row.
-3. **`reset`, then sync** — empties the store and re-downloads it, then
-   asserts the content tables come back byte-identical. This is what catches a
-   per-fetch field leaking into a content payload (it belongs in the
-   `volatile_payload` sidecar instead). It also asserts that the curated
-   stores came through unchanged and fit the re-downloaded data as they
-   fit run 1's. A store this build changed as it opened it (a rung on its
-   ladder) is written back over the checked-in file at the end, as the
-   config's upgrade is, so the next bake starts from it.
-
-The bake leaves its data root behind under `$TMPDIR/datalib-e2e-runs/run-<millis>/data`
-(the newest three runs are kept; the test prints the path as `[test]
-data_root = …`). The config is written inside it, so it is a complete
-root the app can serve as it stands:
+The bake leaves its root under
+`/tmp/datalib-e2e-runs/run-<millis>/data` (the newest three are
+kept, and the test prints the path as `[test] data_root = …`), with the
+three runs' NDJSON event streams beside it. The config is inside it, so
+the app serves it as it stands:
 
 ```bash
-bazel-bin/datalib/backend/bin/datalib-http "$TMPDIR/datalib-e2e-runs/run-<millis>/data"
+bazel-bin/datalib/backend/bin/datalib-http /tmp/datalib-e2e-runs/run-<millis>/data
 ```
 
-Run it from there, not from a copy: `:bin` stages a `git-hash` beside
-the binaries, which is what gives the log card's source links their
-commit (`logging.md` § "Every line has an author").
-
-The three runs' NDJSON event streams sit beside it in `run-<millis>/`.
-Free-text search works there: the golden config keyword-indexes every
-source and embeds two small ones (whatsapp, google_calendar_window), so
-semantic search reaches those two alone. The search index is not
-snapshotted.
-
-The normalization machinery — the volatile keys the snapshots redact, each
-commented with why — is in the test's source.
-
+Run it from `bazel-bin`, not a copy: `:bin` stages a `git-hash` beside
+the binaries, which gives the log card's source links their commit
+([`logging.md`](logging.md) §"Every line has an author"). Every source
+is keyword-indexed there, and only whatsapp and google_calendar_window
+are embedded, so search by meaning reaches those two alone.
 
 ## Search quality on a real library
 
-`scripts/search_eval.py` scores the search box against an eval set: target
-rows of a library, each with queries a person might type to find it (a
-few remembered words, search keys like `from:` and `after:`, or a
-description in other words). It asks every query once per setting (`on`,
-the search as it opens, `off`, with `semantic:off`, and any cutoff named in
-`--modes`, such as `0.3`), records where the target ranked and how long
-each answer took, and prints hit rates at 1, 3 and 10, the mean
-reciprocal rank and latency percentiles, by query style and by source.
-A row counts as the target when it is in the same document, unless the
-target is marked `exact`: then only a hit that lands on the target itself
-counts, for one message of a chat so long that finding the chat says
-little. For a
-target that is one message of a page, it also says where the first hit on that
-page lands, read from the row's `link`: on the message, how many
-messages off, and whether the snippet shown came from it. A target may
-also name a `region`, a passage copied from its page, for a page that is
-one long section (a Notion page of weekly notes): the report then says
-whether the words shown came from within about a screen of that passage,
-and how far off they were. A target's `at`, where it sits in its page as a
-fraction, splits the scores by the page's first, middle and last third, so
-a search that finds the start of a long page but not its end shows up.
+`//examples/pride_and_prejudice/search_quality:search_quality_test` scores
+the search on Elizabeth Bennet's small, made-up library, and fails when it
+finds much less than it did, or does more work in the database to find it
+([its README](../../examples/pride_and_prejudice/search_quality/README.md)).
+No test scores it on a real library; `scripts/search_eval.py`
+does, by hand, on a clone of one. It asks queries whose answers are
+known and reports where each target ranked, how long each answer took,
+the SQL work and the memory it took (the work is what to compare when the
+machine is busy), times the first page of a search no index helps (`first-pages`),
+and keeps runs to compare a change against. Run it after a change to
+how search ranks, matches or reads. Its eval set is the library's data
+and never goes in this repo. How to run it and read it: its docstring
+(`uv run python scripts/search_eval.py --help`); how search is
+measured: [`search.md`](search.md) §"Measuring".
 
-`--modes app` asks each query the way the search card does, and is the
-number to quote for how long a search takes. The card sends two requests
-at once: the rows of the list (`limit=50`) and the groups behind the source
-chips. `ms` is how long until the
-rows arrive; the report also gives each request's time and how long until
-all of them answered. Run it on its own, with `--http`: each answer leaves
-work cached for the next, so a time taken after another answer of the
-same query says little, and the time in a plain run is too low.
+`scripts/filter_eval.py` asks the other question, also by hand on a
+clone: whether a search narrowed by keys and words answers with every row
+or document it should and no other, in every order, group and page of the
+grid, and how long it takes. Only search by meaning is out of it. It works each
+answer out a second time from `searching.md` and the nodes alone,
+checks every step of a search narrowed a filter at a time, and asks the
+same filters in every order. Run it after a change to what a key keeps,
+to the words index, to filings or the tables `under:` reads, or to the
+indexes a search plans with. It can draw its own searches from any library
+(`--random`, `--trees`, `--views`), and its docstring is its manual too.
 
-What these times leave out, measured against the real card in a browser:
-the card then loads the first row's document into the preview. A run asks one query straight after
-another, which came out about 20% faster than the same requests three
-seconds apart, the gap a person leaves. On a server just started, the
-query `run` warms up with is the first search after a launch, and the
-report keeps its time apart.
-
-A run also keeps what the search applet logged about its statements
-while each query was asked: a statement that did much work for the rows
-it answered, and one that took over a second (`docs/dev/logging.md`).
-Each goes under the query being asked when it was written, in the
-result's `statements` (statement, file, parameter shapes, steps or
-seconds); the report lists the queries whose statements did the most
-work. A query that ranks well but is slow points to a plan this way. The
-applet `run` starts hands them over through its log; with `--http` they
-are read from the root's run store afterwards. Lines written outside any
-query, chiefly the warm-up's, are kept apart.
-
-`--rankings N` keeps, for each query, every ranking the search merged
-(`/search`'s `rankings=`, docs/user/applets.md), so another way of merging
-them can be scored offline without asking again. Run it with `--modes 0`:
-meaning's rankings then go below the cutoff, and the search as it opens
-is that run with meaning cut at 0.65. Asked for its first 1,000, which is
-as deep as the search merges, the rankings reproduce the search's own
-order exactly.
-
-`first-pages` asks a different question: how long a person waits for the first
-page of a search that sorts many rows with no index to help, by size, author or
-title, say. It asks each of the eval set's `orderings` from a freshly started
-applet, times its first page, its next page and the first page again, checks
-the rows come in that order with blanks last and no row repeated, and exits 1
-when one is wrong or takes over a second. Like `run`, it keeps what each
-request's SQL statements did, and the report names each search's costliest
-statement on its first page and the loop that walked the most rows, which
-says whether it read the table or an index. It uses no search by meaning, so it
-takes a minute, not half an hour, and needs no models. Build with `-c opt` first:
-a plain build's SQLite sorts far slower than a release's.
-Times on a busy machine move several times over between runs, so compare
-repeated runs, and read a wrong order as a failure and a slow page as a question.
-
-Every query searches the whole library, as the search box does, unless
-it names a source itself; `--scope source` asks each one again narrowed
-to its target's source. `--leave-out-source <id>`, repeatable, asks every
-query whose target is in another source with `-source:<id>`: for a source
-that quotes the eval set itself, such as the coding sessions that wrote
-it, whose copy of a query would otherwise outrank its target. A run records how many rows the library held,
-since a larger library is a bigger haystack: compare scores only
-between runs on the same clone. A bare date in a query is read in the
-applet's zone, so an eval set names one (`"tz": "America/New_York"`) and the
-applet `run` starts reads its dates there wherever the laptop is.
-
-An eval set built from a real library is that library's data, so it
-never goes in this repo; Thad's lives in the private
-`data_liberation_manual_e2e_test_data` directory, under `search_eval/`.
-Run against a clone of the root (`cp -cR` on APFS costs no disk), so a
-sync does not move the answers between two runs:
-
-```bash
-bazelisk build //datalib/backend:bin
-DATALIB_BIND=127.0.0.1:0 bazel-bin/datalib/backend/bin/datalib-http <clone> --no-open --url-file url &
-uv run python scripts/search_eval.py run --root <clone> --evals <evals.json> --http <base url> --out before.json
-uv run python scripts/search_eval.py run --root <clone> --evals <evals.json> --http <base url> --modes app --out app.json
-uv run python scripts/search_eval.py compare before.json after.json   # what moved
-uv run python scripts/search_eval.py show after.json --missed words   # what a query found
-uv run python scripts/search_eval.py audit-me --root <clone> --name "<owner>"  # where `me` is tagged
-```
-
-A run is worth keeping when it measures a change or a new baseline.
-`keep` cuts it to its scores and each query's rank and time per answer,
-without the rows found, and files it in a history directory as
-`<date>-<commit>-<note>.json`. `history` prints every kept run, oldest
-first, marking where the eval set changed, since scores compare only
-within one set. A run records the commit of the checkout it ran from,
-whether that checkout was clean, the machine, its load average as the
-run started and ended (times taken on a busy machine compare with
-nothing), and the eval set's hash;
-build the applet from that same checkout, or the commit says nothing.
-Thad's history is beside his eval set, in `search_eval/history/`:
-
-```bash
-uv run python scripts/search_eval.py keep after.json --history <dir> --note "what this measured"
-uv run python scripts/search_eval.py history <dir>
-```
-
-Without `--http` it starts its own `datalib-applet unified_grid_and_search_index`
-and asks it directly, which skips the gateway. Either way it times the
-answers warm, after one query of each kind. A plain `bazelisk build`
-compiles Rust unoptimized; time what ships with binaries built `-c opt`.
-A root last synced by an older build may have no index this build can
-read; `run` refuses a root with no rows rather than score an empty one.
-
-**Across languages.** Measured 2026-11-04 on a real library of 450,000 rows,
-with the embedding model then pinned in `runtime/src/models.rs`
-(EmbeddingGemma 300M, which is multilingual; search has run EmbeddingGemma
-2 since). German and Italian wordings of English
-descriptions the Meaning tab already found: 28 of 28 in its top 10 and 27
-in its top 3, against 14 of 14 at top 3 for the English. Two-to-four-word
-fragments: 16 of 16 in the top 10, 15 in the top 3. A German or Italian
-question about a document in the other language, or an English one about
-either: 8 of 8 in the top 10. The Words tab found none of these 52: it matches
-what was typed. Because of that the fused answer is the Meaning tab's
-here, and it ranked translations first more often than the English
-descriptions it was translated from (20 of 28 against 2 of 14), since the
-English ones' stray word matches push the target down. The set is small and
-was picked where English already worked, so read it as "crossing languages
-costs little", not as a hit rate.
+A large library shows what is slow; the TNG library shows, the same way
+every time, what is wrong. `//:filter_eval_tng_test` runs the eval over
+it with the shipped applet and the searches in
+`tests/fixtures/filter_eval_tng.json`: a key given twice, holes cut out
+of a time, a subtree and a box, filings, one document, words, and what a
+document hands down to its messages. Add a search there
+when a filter turns out wrong. The eval's own reading of the query
+language and its checks are `//:filter_eval_test`.
 
 ## A statement that walks a whole table needs a reason
 
@@ -922,6 +750,33 @@ the table stays small. A statement that reads only the catalog
 what the fixture sync runs: the server's routes and the applets'
 searches are not in it.
 
+The plan gives three more things, which the same test checks against
+the same file:
+
+1. **Every index a plan searches by is named in the statement**
+   (`INDEXED BY`), other than a table's own key
+   (`datalib/backend/etl/README.md` §"Indexes: the planner has no
+   statistics, so test the plan"). An `[[index_unnamed]]` entry exempts
+   statements by name, with a reason; there are none.
+2. **Every index is read.** `sql_scans.py` also lists every index each
+   store the sync opened declares, but the unique ones, in
+   `ingested/store_indexes.jsonl`, and whether a statement on a store
+   there searched it, walked it or named it. An index nothing reads
+   fails until it is dropped with a rung or has an `[[index_unread]]`
+   entry saying what reads it: the app, or a path the fixture does not
+   take. An entry whose reason starts "Suspect:" names one nobody has
+   found a reader for.
+3. **Only shared code writes a store's `problems` table.** A statement
+   that writes it from a package the `[[problems_writer]]` entries do
+   not list fails, so a source cannot key a problem its own way
+   (`datalib/backend/etl/README.md` §"Problems stay in the step that
+   found them").
+
+The statement's text gives one more, with no exceptions: **a set of
+values to match is one bound JSON array**. A statement whose `IN (…)`
+holds more than one `?` fails (`datalib/backend/etl/README.md`
+§"Binding a set of values").
+
 The plan is read with no values bound, and that makes it wrong two
 ways. A `LIKE` or `GLOB` whose pattern is a parameter reads as a scan,
 though once a pattern is bound SQLite seeks its literal prefix: write
@@ -935,18 +790,27 @@ stops; such a statement gets an entry saying so.
 
 A scan census cannot see a statement that reads everything through an
 index that hardly narrows it, and a plan test only checks the statements
-someone thought to check. The grid index's
-`work_tests::a_small_sources_pass_costs_the_same_beside_a_large_source`
-checks the pass itself: it indexes a small source twice, alone and beside
-a large one, changes three of its documents, and records the next pass
-with `datalib_sql_work::record_under`, which hands back every statement
-run on a file under one folder with SQLite's counters. Each statement's
-costliest run, and how often it ran, must stay within twice what it was
-alone. It counts SQLite's VM steps, not time, so it fails the same way on
-every machine. A statement that reads the whole index once a pass by
-design is listed in the test's `ONCE_A_PASS`, with the constant the code
-runs. Write the same test for another store's per-record pass: a small
-input, a large one beside it, and a recording of the pass between.
+someone thought to check. So a test does the same small piece of work
+twice, where little else is held and where much is, and compares every
+statement it ran (`datalib_sql_work::grew`): none may run more than twice
+as often, or take more than twice the steps at its costliest. Steps are
+SQLite's own instructions, not time, so it fails the same way on every
+machine.
+
+| the work | the test |
+|---|---|
+| a source's render, after one change | `costs_the_same_in_a_larger_store` of `organize_replay`, called from the source's `render_store.rs` |
+| the index's pass over a small source | `work_tests::a_small_sources_pass_costs_the_same_beside_a_large_source` in `grid_index.rs` |
+| one request | a `datalib_sql_work::Budget` |
+
+**The larger store must hold more of whatever a statement could read.**
+The index's test once passed beside a statement that read every
+row with an author, because none of its rows had one.
+
+A new source gives its `render_store.rs` such a test: the rows of the
+`i`th thing the store held before, and one change. Where the history is
+in the changed document itself, it passes `ADDS_UP`, the statements that
+read a whole document by design to say when it began and who took part.
 
 ## What an upgrade costs on a real library
 
@@ -957,41 +821,32 @@ an APFS clone of a library and reports each phase, and reports on an
 upgrade a library already went through, for a before and an after:
 [`upgrade_timing.md`](upgrade_timing.md).
 
+## Incremental against full, on a real library
+
+The contract tests compare an incremental render with a full one on a
+small library. `scripts/delta_replay.py` does it on a copy of a real one,
+for the renders and the index, at every raw commit the library holds and
+at states it never had: [`delta_replay.md`](delta_replay.md). Run it
+after changing what a renderer reads, or the drivers of either step.
+
 ## Auditing a real sync's logs
 
-Some problems pass every test. A sync can be correct and still slow. It
-can re-fetch what it already holds, or fetch one file at a time where
-it could fetch several. Its ETA can sit still for half an hour, a
-rate-limit wait can stretch a step, and old files can be left behind
-after a layout change. A fixture is too small and too fresh to show any
-of these. The run store of a real root, after a large sync, shows all of
+Some problems pass every test. A sync can be correct and still slow: it
+can re-fetch what it already holds, fetch one file at a time where it
+could fetch several, show an ETA that sits still for half an hour,
+stretch a step with rate-limit waits, or leave old files behind after a
+layout change. A fixture is too small and too fresh to show any of
+these; the run store of a real root after a large sync shows all of
 them. So after changing a download, a render, an index or a stored
 layout, sync a real root and read its logs as well as running the
-suite. Write what you find as a dated audit under `audits/`. Write counts and timings only, never what the records say
-(AGENTS.md §"Real data stays out of the repo").
+suite. Which line answers which question:
+[`logging.md`](logging.md) §"After a large sync". Beside the logs, look
+for what was left behind: a directory under the root that no
+`[[groups]]` entry names.
 
-Everything is plain SQLite. Open it with `sqlite3 -readonly`, the
-grid index (with the search index's `search_*` tables) included.
-Invocations are in `invocations`, and which request each served in
-`invocation_requests`; the requests are in `supervisor.sqlite`. What to
-look at, and where:
-
-| question | where it shows |
-|---|---|
-| how long each step really took | the run store's `invocations`, one row per process, `started_at_utc` to `finished_at_utc`. |
-| did a step redo everything, and why | `msg = 'rendering every document'`: `why`, and `changed`, which names the params that moved. `"the source's keywords are done"`, one line per source the index step re-keyed: a `put` far above what the sync changed means its documents' content churned. |
-| did an incremental pass stay small | render's `reverse lookup from the changed rows to the render units`: `stale_render_units` far above `changed_rows` is a fan-out. Each download's `the download is done` summary, compared run to run. |
-| who a step reached | `target = 'http.outbound'` at `info`: per host, at the first request, each minute and in all |
-| why an invocation started | its first line, `started for <request ids>`, and those requests' rows in `supervisor.sqlite` (`opened_by`, `roots`) |
-| where a render's time went | `msg LIKE 'where the render%'` (`load_ms`, `parse_ms`, `render_ms`, `write_ms`; each page at `debug`), and `msg LIKE 'the render took%'` for any source |
-| where a step's time went | `event = 'http_request'` (debug), one line per request with its `url` (without the query), `status` and `duration_ms`, from every source that reaches a web service. Summed per ten minutes, a sum close to the wall time means one request at a time. A Slack download also logs each batch of threads and of files with its `elapsed_ms`. An embed's last line, `the search index's embeddings are done`, gives its chunks and KB per second. |
-| what rate limits cost | `msg LIKE 'HTTP 429%'`, with its `retry_after_ms` |
-| would the ETA have been right | `event = 'eta_shown'` (debug): what a running step's Manage row showed, once a minute. `metric_samples` for `queued` and `done_total` say why: a flat `queued` while `done_total` climbs never converges, and a jump in `done_total` is free work inflating the pace. |
-| is a migration repeating | `msg = 'migrated'` per store, across runs |
-| what is slow to read | `msg LIKE '%slow statement%took %'`, one line per attempt (`top_statement`, `total_ms`), and `msg LIKE 'slow statement%'` at `debug` for each (`db.statement`, `elapsed`); `GET /api/manage/rows` request times; the size of each `-wal` beside its file |
-| which statements walk many rows for few | `msg LIKE '%heavy statement%did%'`, one line per attempt (`top_statement`, `top_file`, `top_params`), and `target = 'datalib::sql_work'` for each (`statement`, `file`, `params`, `vm_steps`, `rows`, `fullscan_steps`). Steps count work, not time, so a cold disk does not move them. |
-| which requests read far more than they answer with | `target = 'http.request'` (debug): `rows_read` beside `bytes`. A high count is right for a cache loaded whole; the ones to look at answer with little ([`logging.md`](logging.md) has the query). |
-| what was left behind | files under each `render_markdown/` against its documents; a directory under the root that no `[[groups]]` names |
+Write what you find as a dated audit under `audits/`, with counts and
+timings only, never what the records say (AGENTS.md §"Real data stays
+out of the repo").
 
 ## macOS permissions in the desktop app (by hand)
 

@@ -1,0 +1,26 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# `datalib-pipeline`'s command line and the config `init` writes. The
+# runner's binary parses its arguments with it; `datalib-step`'s tests
+# check their `datalib-pipeline` examples and appends against it.
+rust_library(
+    name = "datalib_pipeline_cli",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "datalib_pipeline_cli",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "//datalib/backend/cli_help:datalib_cli_help",
+        "//datalib/backend/config:datalib_config",
+        "//datalib/backend/runtime:datalib_runtime",
+        "@datalib_crates//:clap",
+    ],
+)
+
+rust_test(
+    name = "pipeline_cli_unittests",
+    size = "small",
+    crate = ":datalib_pipeline_cli",
+    edition = "2021",
+    deps = ["@datalib_crates//:tempfile"],
+)

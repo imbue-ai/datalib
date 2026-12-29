@@ -79,7 +79,7 @@ fn push_column(cols: &mut Vec<String>, clause: &str) {
 /// Every store, as `(store label, its DDL statements)`.
 ///
 /// The label is the *store*, not the provider tag: `email` writes one
-/// raw store whichever of its three download modes ran, and the two
+/// raw store whichever of its four download modes ran, and the two
 /// Claude source types share one. Providers absent from this list
 /// declare no raw store of their own.
 fn stores() -> Vec<(&'static str, Vec<String>)> {
@@ -138,6 +138,7 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "notion/raw",
             datalib_etl_notion::ingest::schema_raw::full_ddl(),
         ),
+        ("gpx/raw", datalib_etl_gpx::ingest::schema_raw::full_ddl()),
         ("pdf/raw", datalib_etl_pdf::ingest::schema_raw::full_ddl()),
         (
             "signal/raw",
@@ -184,14 +185,15 @@ fn stores() -> Vec<(&'static str, Vec<String>)> {
             "unified_grid_and_search_index/grid",
             portable(&[
                 datalib_schema::datalib_nodes::DDL,
-                datalib_schema::documents::DDL,
+                datalib_schema::node_renders::DDL,
                 datalib_schema::edges::DDL,
                 datalib_schema::problems::DDL,
                 datalib_schema::source_cursors::DDL,
                 datalib_schema::render_cursor::DDL,
-                datalib_schema::render_inputs::DDL,
                 datalib_schema::source_photos::DDL,
+                datalib_schema::track_cells::DDL,
                 datalib_schema::row_images::DDL,
+                datalib_schema::problem_nodes::DDL,
             ]),
         ),
         ("system", portable(&[app_schema::DISK_STATS_DDL])),

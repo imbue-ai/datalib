@@ -1,0 +1,53 @@
+[
+  {
+    "timestamp": 12597865200,
+    "label_values": [
+      {
+        "label": "Text",
+        "value": "Enjoy the chair, Number One."
+      },
+      {
+        "label": "Caption"
+      },
+      {
+        "label": "Content state",
+        "value": ""
+      }
+    ],
+    "media": []
+  },
+  {
+    "timestamp": 12597865226,
+    "label_values": [
+      {
+        "label": "Text",
+        "value": "Enjoy the chair, Will."
+      },
+      {
+        "label": "Caption"
+      },
+      {
+        "label": "Content state",
+        "value": ""
+      }
+    ],
+    "media": []
+  },
+  {
+    "timestamp": 12699000100,
+    "label_values": [
+      {
+        "label": "Text",
+        "value": "Enjoy the chair, Will. Mind the armrests."
+      },
+      {
+        "label": "Caption"
+      },
+      {
+        "label": "Content state",
+        "value": ""
+      }
+    ],
+    "media": []
+  }
+]

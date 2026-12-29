@@ -1,0 +1,19 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# The resident memory of a process and every process below it. The
+# runner samples its steps' with it, and the server its applets'.
+rust_library(
+    name = "datalib_process_memory",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_process_memory",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = ["@datalib_crates//:sysinfo"],
+)
+
+rust_test(
+    name = "process_memory_unittests",
+    size = "small",
+    crate = ":datalib_process_memory",
+    edition = "2021",
+)

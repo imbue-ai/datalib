@@ -6,6 +6,7 @@
 
 use std::marker::PhantomData;
 
+use datalib_etl::account;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, VolatilePath};
 use sqlx::query::Query;
@@ -22,16 +23,15 @@ pub struct Kind {
     pub secret: &'static [&'static str],
 }
 
-/// `get_account_info`, under the one key [`ACCOUNT_ROW`]. Its
+/// `get_account_info`, keyed by its `email`: it names no other id. Its
 /// `current_time` is the server's clock at the call. The sign-out link
 /// signs the account out of every client sharing latchkey's
 /// authorization, and is no business of a mirror's.
 pub const ACCOUNT: Kind = Kind {
-    table: "account",
+    table: account::TABLE,
     volatile: &[&["current_time"]],
     secret: &["sign_out_url"],
 };
-pub const ACCOUNT_ROW: &str = "me";
 
 /// `meetings`: one row per meeting, keyed by the id Granola's MCP server
 /// gives it. The payload is `{"meeting": "<meeting …>…</meeting>"}`, the
@@ -91,10 +91,6 @@ impl<T: Table> BulkUpsertable for Row<T> {
     }
 }
 
-pub enum AccountT {}
-impl Table for AccountT {
-    const KIND: Kind = ACCOUNT;
-}
 pub enum MeetingsT {}
 impl Table for MeetingsT {
     const KIND: Kind = MEETINGS;
@@ -104,7 +100,11 @@ impl Table for TranscriptsT {
     const KIND: Kind = TRANSCRIPTS;
 }
 
-pub const LADDER: &[Migration] = &[];
+pub const LADDER: &[Migration] = &[Migration {
+    version: 1,
+    name: "the account is keyed by its address",
+    apply: |conn| Box::pin(account::rekey_me(conn, "email")),
+}];
 
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = KINDS

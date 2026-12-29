@@ -1,14 +1,17 @@
 //! End-to-end over the fixture corpus: scan → store → render.
 
+use datalib_etl_test_support::copy_tree;
 use std::path::PathBuf;
 
 use anyhow::Result;
 use sqlx::Row;
 
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
+use datalib_etl_files::in_place::Folder;
+use datalib_etl_organize_replay::{rendered, Followed, Rendered};
 use datalib_etl_pdf::ingest::{self, RawDb};
-use datalib_etl_pdf_render::render;
-use datalib_etl_render::section::join;
+use datalib_etl_pdf_render::{convert, ids, organize::Pdf};
+use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_sql::test_sql;
 
 const NOW: &str = "2364-04-13T08:45:00-07:00";
@@ -33,6 +36,12 @@ fn fixture_dir() -> PathBuf {
 /// The stanza name this harness renders under: the render's
 /// `source_id`, as the step wires it (`processor.rs`).
 const STANZA: &str = "logs";
+
+fn source() -> Pdf {
+    Pdf {
+        source_id: STANZA.to_string(),
+    }
+}
 
 struct Harness {
     _tmp: tempfile::TempDir,
@@ -68,6 +77,21 @@ impl Harness {
         Ok(head)
     }
 
+    /// The tables changed since `before`. A scan that found nothing new
+    /// changes its own `sync_runs` row alone.
+    async fn changed_since(&self, before: &Option<String>) -> Result<Vec<String>> {
+        let db = self.db().await;
+        let after = datalib_etl::doltlite_raw::head_commit(db.pool()).await?;
+        let changed = datalib_etl::doltlite_raw::tables_changed(
+            db.pool(),
+            before.as_deref().expect("a commit before"),
+            after.as_deref().expect("a commit after"),
+        )
+        .await?;
+        db.close().await;
+        Ok(changed)
+    }
+
     async fn scan(&self) -> Result<ingest::FetchSummary> {
         self.scan_at(NOW).await
     }
@@ -81,17 +105,16 @@ impl Harness {
         // A temp cache per harness: tests must never read or write this
         // host's real one.
         let cache = FingerprintCache::open(&self.raw_dir.join("fingerprints.sqlite")).await?;
-        let summary = ingest::fetch(ingest::FetchOptions {
-            db: db.clone(),
+        let folder = Folder {
             source_id: STANZA.to_string(),
             root: self.root.clone(),
             ignore: vec![],
-            cache: cache.clone(),
             max_bytes,
-            now: now.to_string(),
+            when_deleted: Default::default(),
+            cache: cache.clone(),
             progress: datalib_etl::progress::Progress::noop(),
-        })
-        .await;
+        };
+        let summary = ingest::fetch(&db, &folder, now).await;
         // Commit what the scan wrote, the way the processor's
         // `RawStoreSession::run` does in production: render pins HEAD, so
         // an uncommitted row is invisible to it.
@@ -104,25 +127,8 @@ impl Harness {
         summary
     }
 
-    async fn render(
-        &self,
-    ) -> Result<(
-        render::RenderSummary,
-        Vec<datalib_etl_render::grid_index::RenderedDocument>,
-    )> {
-        let mut emitted = Vec::new();
-        let mut sink = |md| {
-            emitted.push(md);
-            Ok(())
-        };
-        let s = render::render(
-            &self.raw_dir,
-            STANZA,
-            &datalib_etl::progress::Progress::noop(),
-            &mut sink,
-        )
-        .await?;
-        Ok((s, emitted))
+    async fn render(&self) -> Result<Rendered> {
+        rendered(&source(), &self.raw_dir).await
     }
 
     /// A handle for the assertions. Close it before any further `scan`
@@ -135,15 +141,16 @@ impl Harness {
 }
 
 /// Scanning an unchanged tree again, five minutes later, changes
-/// nothing in the store, its sidecars included. Under one `now` a
-/// re-stamped sidecar would hide — the same stamp is written twice — so
-/// the second scan gets a later one. A commit here means a stamp moved:
+/// nothing in the store but its own `sync_runs` row, its sidecars
+/// included. Under one `now` a re-stamped sidecar would hide — the same
+/// stamp is written twice — so the second scan gets a later one. Any
+/// other table changed here means a stamp moved:
 /// the store grows on every sync, and a stamp in a content table sends
 /// render, which diffs these tables to decide what to re-convert, back
 /// over every document. The corrupt fixture stays: a problem recorded
 /// again unchanged changes nothing either.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
+async fn a_second_scan_of_an_unchanged_tree_commits_only_its_run() -> Result<()> {
     let h = Harness::new();
     h.scan().await?;
     let db = h.db().await;
@@ -151,13 +158,10 @@ async fn a_second_scan_of_an_unchanged_tree_commits_nothing() -> Result<()> {
     db.close().await;
 
     h.scan_at("2364-04-13T08:50:00-07:00").await?;
-    let db = h.db().await;
-    let second = datalib_etl::doltlite_raw::head_commit(db.pool()).await?;
-    db.close().await;
-    assert!(first.is_some());
     assert_eq!(
-        second, first,
-        "scanning an unchanged tree again changes nothing in the store"
+        h.changed_since(&first).await?,
+        ["sync_runs"],
+        "scanning an unchanged tree again changes nothing in the store but its run's row"
     );
     Ok(())
 }
@@ -168,7 +172,7 @@ async fn scan_dedups_by_content_and_records_scanned_docs() -> Result<()> {
     let s = h.scan().await?;
 
     // 9 .pdf files in the tree; readme.txt must not be among them.
-    assert_eq!(s.pdfs_seen, 9, "walker should find exactly the .pdf files");
+    assert_eq!(s.scan.files, 9, "walker should find exactly the .pdf files");
 
     // captains_log.pdf and its two copies under archive/ are byte-identical,
     // so the 9 paths collapse to 7 distinct contents — minus the corrupt
@@ -249,48 +253,29 @@ async fn a_mixed_document_renders_its_readable_pages() -> Result<()> {
     assert_eq!(r.get::<i64, _>("has_encoding_issues"), 0);
     db.close().await;
 
-    let (_, emitted) = h.render().await?;
-    let survey = emitted
-        .iter()
-        .find(|m| {
-            m.rows
-                .iter()
-                .any(|x| x.name.as_deref() == Some("Hull Integrity Survey"))
-        })
-        .expect("the mixed document must render");
+    let made = h.render().await?;
+    let named = |n: &&DatalibNode| n.name.as_deref() == Some("Hull Integrity Survey");
+    let survey = made.nodes.iter().find(named).expect("it renders");
+    // Each page is a node; only page 1 has text.
+    let blake3 = survey.upstream_id.as_deref().unwrap();
+    let page = |number| {
+        let uuid = ids::page(STANZA, blake3, number, survey.created_at.as_deref()).uuid;
+        made.nodes.iter().find(|n| n.uuid == uuid).expect("a page")
+    };
+    assert!(page(1).preview.contains("Ablative plating"));
+    assert_eq!(page(2).preview, "", "no search finds the note");
 
-    // Page 1 converted and carries a grid row.
-    let page_rows: Vec<_> = survey
-        .rows
-        .iter()
-        .filter(|x| x.kind == "PDF Page")
-        .collect();
-    assert_eq!(page_rows.len(), 1, "only page 1 has text");
-    assert_eq!(page_rows[0].message_index, Some(1));
-    assert!(page_rows[0].preview.contains("Ablative plating"));
-
-    // Page 2 is in the markdown as a note, not as a hole. The note gets
-    // no section anchor, because there is nothing to navigate to.
-    let body = join(&survey.sections);
+    // Page 2 is on the document's page as a note, not as a hole.
+    let body = &made.pages[&survey.uuid];
     assert!(body.contains("Ablative plating"), "page 1 body missing");
-    assert!(
-        body.contains(&datalib_etl_pdf_render::render::convert::note_for_page(2)),
-        "page 2 must leave a note; got:\n{body}"
-    );
-    assert!(
-        !body.contains(&format!(
-            r#"data-section-uuid="{}""#,
-            datalib_etl_pdf_render::render::datalib_nodes::page(
-                STANZA,
-                &survey.rows[0].upstream_id.clone().unwrap(),
-                2,
-                survey.rows[0].created_at.as_deref(),
-            )
-            .uuid
-        )),
-        "an unreadable page must not get a section anchor"
-    );
+    assert!(body.contains(&convert::note_for_page(2)), "{body}");
+    assert!(body.contains(&anchor(page(2))), "{body}");
     Ok(())
+}
+
+/// Where a page's section begins: a node opens its document there.
+fn anchor(node: &DatalibNode) -> String {
+    format!(r#"data-section-uuid="{}""#, node.uuid)
 }
 
 /// The payoff of `ingest::content_hash`, asserted against the store
@@ -476,8 +461,8 @@ async fn revisions_are_distinct_documents_joined_by_lineage() -> Result<()> {
 async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
     let h = Harness::new();
     let first = h.scan().await?;
-    assert!(first.hashed > 0);
-    assert_eq!(first.reused, 0, "nothing to reuse on a cold scan");
+    assert!(first.scan.hashed > 0);
+    assert_eq!(first.scan.reused, 0, "nothing to reuse on a cold scan");
 
     let second = h.scan().await?;
     // Nothing is re-read — the host fingerprint cache vouches for every
@@ -487,12 +472,12 @@ async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
     // again. A PDF that failed to parse must not be cached as permanently
     // broken.
     assert_eq!(
-        second.hashed, 0,
+        second.scan.hashed, 0,
         "the shared cache should vouch for every byte on a rescan"
     );
-    assert!(second.reused > 0, "the rescan cursor should have hit");
+    assert!(second.scan.reused > 0, "the rescan cursor should have hit");
     assert!(
-        second.errors >= 1,
+        second.scan.errors >= 1,
         "the unparseable file must be retried, not cached as broken"
     );
 
@@ -505,134 +490,38 @@ async fn rescan_reuses_hashes_and_is_idempotent() -> Result<()> {
         .get("c");
     assert_eq!(
         n as usize,
-        second.pdfs_seen - second.too_large - 1 /* corrupt */
+        second.scan.files - second.scan.too_large - 1 /* corrupt */
     );
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn render_emits_markdown_with_page_anchors_matching_datalib_nodes() -> Result<()> {
+async fn every_page_is_a_node_in_its_document() -> Result<()> {
     let h = Harness::new();
     h.scan().await?;
-    let (s, emitted) = h.render().await?;
+    let made = h.render().await?;
 
-    // Exactly the four renderable documents, and 5 pages between them.
     // Pinned rather than bounded: every page here is embedded when the
     // fixture's search index is built, so growth should be a deliberate
-    // edit rather than silent drift.
-    assert_eq!(s.converted, 4, "four renderable documents");
-    assert_eq!(s.failed, 0);
-    let total_pages: usize = emitted
-        .iter()
-        .map(|m| m.rows.iter().filter(|r| r.kind == "PDF Page").count())
-        .sum();
-    assert_eq!(total_pages, 5, "the corpus is budgeted at 5 rendered pages");
-
-    // The load-bearing invariant, checked across every document: each
-    // page row's uuid must appear as a section anchor in its markdown,
-    // or row→preview navigation silently breaks (see `etl::section`).
-    for m in &emitted {
-        let body = join(&m.sections);
+    // edit rather than silent drift. Neither scanned blueprint renders.
+    assert_eq!(made.pages.len(), 4, "four renderable documents");
+    let pages = || made.nodes.iter().filter(|n| n.kind == "PDF Page");
+    let read = pages().filter(|n| !n.preview.is_empty()).count();
+    assert_eq!(read, 5, "the corpus is budgeted at 5 rendered pages");
+    for page in pages() {
+        let body = &made.pages[page.document_uuid.as_ref().unwrap()];
         assert!(body.contains("provider: pdf"), "frontmatter missing");
-        let page_rows: Vec<_> = m.rows.iter().filter(|r| r.kind == "PDF Page").collect();
-        assert!(!page_rows.is_empty(), "a rendered doc must have pages");
-        for r in &page_rows {
-            assert!(
-                body.contains(&format!(r#"data-section-uuid="{}""#, r.uuid)),
-                "page row {} has no anchor in {}",
-                r.uuid,
-                m.document_uuid
-            );
-        }
-        // What the `unified_grid_and_search_index` step consumes rides on the emitted
-        // document itself.
-        assert!(!m.rows.is_empty(), "{} projected no rows", m.document_uuid);
+        assert!(body.contains(&anchor(page)), "no {} in {body}", page.uuid);
     }
 
-    // The two-page v2 log specifically: it is the revision, so it has
-    // the addendum that v1 does not. Selected by page count, since the
-    // two revisions share a title.
-    let v2 = emitted
-        .iter()
-        .find(|m| m.rows.iter().filter(|r| r.kind == "PDF Page").count() == 2)
-        .expect("the two-page captains log revision should have rendered");
-    let body = join(&v2.sections);
-    assert!(body.contains("Deneb IV"), "body text missing");
-    assert!(body.contains("Addendum filed"), "v2's second page missing");
-
-    // ...and the one-page v1 must NOT have it.
-    let v1 = emitted
-        .iter()
-        .find(|m| {
-            m.rows.iter().filter(|r| r.kind == "PDF Page").count() == 1
-                && m.rows
-                    .iter()
-                    .any(|r| r.name.as_deref() == Some("Captain's Log"))
-        })
-        .expect("the one-page captains log should have rendered");
-    let body1 = join(&v1.sections);
-    assert!(
-        !body1.contains("Addendum filed"),
-        "v1 must not carry v2 content"
-    );
+    // The two revisions of the log share a title; the later has a page more.
+    let logs = made.nodes.iter().filter(|n| n.is_document);
+    let logs = logs.filter(|n| n.name.as_deref() == Some("Captain's Log"));
+    let has_addendum = |n: &DatalibNode| made.pages[&n.uuid].contains("Addendum filed");
+    let mut found: Vec<bool> = logs.map(has_addendum).collect();
+    found.sort();
+    assert_eq!(found, [false, true]);
     Ok(())
-}
-
-/// Regression: every row a document emits names that document.
-#[tokio::test(flavor = "multi_thread")]
-async fn every_row_names_the_document_it_rides_on() -> Result<()> {
-    let h = Harness::new();
-    h.scan().await?;
-    let (_, emitted) = h.render().await?;
-    assert!(
-        !emitted.is_empty(),
-        "nothing rendered; the test proves nothing"
-    );
-
-    for m in &emitted {
-        assert!(!m.rows.is_empty(), "a rendered doc must emit rows");
-        for r in &m.rows {
-            assert_eq!(
-                r.document_uuid.as_deref(),
-                Some(m.document_uuid.as_str()),
-                "{} row {} names a different document",
-                r.kind,
-                r.uuid
-            );
-        }
-    }
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn scanned_documents_are_recorded_but_not_rendered() -> Result<()> {
-    let h = Harness::new();
-    h.scan().await?;
-    let (_, emitted) = h.render().await?;
-
-    // No emitted document may come from the image-only fixture.
-    for m in &emitted {
-        let body = join(&m.sections);
-        assert!(
-            !body.contains("scanned_blueprint"),
-            "the scanned fixture must not render until OCR lands"
-        );
-    }
-    Ok(())
-}
-
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dest = to.join(entry.file_name());
-        // Bazel's runfiles are symlinks; follow them.
-        if std::fs::metadata(entry.path()).unwrap().is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).unwrap();
-        }
-    }
 }
 
 async fn problems(h: &Harness) -> Result<Vec<(String, String)>> {
@@ -655,15 +544,14 @@ async fn problem_keys(h: &Harness) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The severity, reason, outcome and sample of the row on this key.
-async fn problem_row(h: &Harness, key: &str) -> Result<Option<(String, String, String, String)>> {
+/// The severity, reason and sample of the row on this key.
+async fn problem_row(h: &Harness, key: &str) -> Result<Option<(String, String, String)>> {
     let db = h.db().await;
-    let row =
-        test_sql!("SELECT severity, reason, outcome, sample FROM problems WHERE scope_key = ?")
-            .query_as()
-            .bind(key)
-            .fetch_optional(db.pool())
-            .await?;
+    let row = test_sql!("SELECT severity, reason, sample FROM problems WHERE scope_key = ?")
+        .query_as()
+        .bind(key)
+        .fetch_optional(db.pool())
+        .await?;
     db.close().await;
     Ok(row)
 }
@@ -708,11 +596,11 @@ async fn a_document_that_will_not_identify_is_a_row_until_it_does() -> Result<()
     let rows = problems(&h).await?;
     let rows: Vec<_> = rows
         .into_iter()
-        .filter(|r| r.0.starts_with("record:"))
+        .filter(|r| r.0.starts_with("pdf_paths:"))
         .collect();
     assert_eq!(
         rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
-        ["record:pdf_paths:holodeck/corrupt.pdf"]
+        ["pdf_paths:holodeck/corrupt.pdf"]
     );
     assert!(rows[0].1.starts_with("classify: "), "{}", rows[0].1);
     assert!(
@@ -726,7 +614,7 @@ async fn a_document_that_will_not_identify_is_a_row_until_it_does() -> Result<()
         h.root.join("holodeck/corrupt.pdf"),
     )?;
     let s = h.scan().await?;
-    assert_eq!(s.errors, 0, "{s:?}");
+    assert_eq!(s.scan.errors, 0, "{s:?}");
     assert_eq!(problem_keys(&h).await?, Vec::<String>::new());
     Ok(())
 }
@@ -742,10 +630,7 @@ async fn an_unseen_document_keeps_its_row() -> Result<()> {
     std::os::unix::fs::symlink(h.root.join("nowhere.pdf"), &corrupt)?;
     h.scan().await?;
     let keys: Vec<String> = problem_keys(&h).await?;
-    assert_eq!(
-        keys,
-        ["listing:files", "record:pdf_paths:holodeck/corrupt.pdf"]
-    );
+    assert_eq!(keys, ["listing:files", "pdf_paths:holodeck/corrupt.pdf"]);
     Ok(())
 }
 
@@ -764,10 +649,7 @@ async fn a_walk_with_errors_drops_no_path() -> Result<()> {
     h.scan().await?;
     assert_eq!(paths(&h).await?, before);
     let keys: Vec<String> = problem_keys(&h).await?;
-    assert_eq!(
-        keys,
-        ["listing:files", "record:pdf_paths:holodeck/corrupt.pdf"]
-    );
+    assert_eq!(keys, ["listing:files", "pdf_paths:holodeck/corrupt.pdf"]);
 
     std::fs::remove_file(&dead)?;
     h.scan().await?;
@@ -775,7 +657,7 @@ async fn a_walk_with_errors_drops_no_path() -> Result<()> {
     assert!(!after.contains(&"engineering/hull_survey.pdf".to_string()));
     assert_eq!(after.len(), before.len() - 1);
     let keys: Vec<String> = problem_keys(&h).await?;
-    assert_eq!(keys, ["record:pdf_paths:holodeck/corrupt.pdf"]);
+    assert_eq!(keys, ["pdf_paths:holodeck/corrupt.pdf"]);
     Ok(())
 }
 
@@ -790,7 +672,7 @@ async fn a_file_over_max_bytes_keeps_its_path() -> Result<()> {
 
     // `captains_log_v2.pdf` is the one fixture over 1900 bytes.
     let s = h.scan_with(NOW, Some(1900)).await?;
-    assert_eq!(s.too_large, 1, "{s:?}");
+    assert_eq!(s.scan.too_large, 1, "{s:?}");
     assert_eq!(paths(&h).await?, before);
     Ok(())
 }
@@ -801,7 +683,7 @@ async fn a_file_over_max_bytes_keeps_its_path() -> Result<()> {
 /// when the file shrinks and when the file goes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_over_max_bytes_says_so_until_it_is_read() -> Result<()> {
-    const OVER: &str = "record:files:captains_log_v2.pdf";
+    const OVER: &str = "files:captains_log_v2.pdf";
     let h = Harness::on_a_copy();
 
     // `captains_log_v2.pdf` is the one fixture over 1900 bytes.
@@ -817,11 +699,15 @@ async fn a_file_over_max_bytes_says_so_until_it_is_read() -> Result<()> {
         (row.0.as_str(), row.1.as_str()),
         ("warning", "over_size_limit")
     );
-    assert!(row.3.contains("max_bytes"), "{}", row.3);
+    assert!(row.2.contains("max_bytes"), "{}", row.2);
 
     let before = h.head().await?;
     h.scan_with(NOW, Some(1900)).await?;
-    assert_eq!(h.head().await?, before, "a standing row commits nothing");
+    assert_eq!(
+        h.changed_since(&before).await?,
+        ["sync_runs"],
+        "a standing row commits nothing"
+    );
 
     h.scan_with(NOW, None).await?;
     assert_eq!(problem_row(&h, OVER).await?, None, "the limit rose");
@@ -875,7 +761,11 @@ async fn documents_that_never_render_are_one_warning_with_a_count() -> Result<()
 
     let before = h.head().await?;
     h.scan().await?;
-    assert_eq!(h.head().await?, before, "a standing row commits nothing");
+    assert_eq!(
+        h.changed_since(&before).await?,
+        ["sync_runs"],
+        "a standing row commits nothing"
+    );
 
     std::fs::remove_file(h.root.join("holodeck/scanned_blueprint_retitled.pdf"))?;
     h.scan().await?;
@@ -922,25 +812,23 @@ async fn a_folder_is_one_a_pdf_is_in() -> Result<()> {
     std::fs::create_dir_all(h.root.join("sickbay"))?;
     std::fs::write(h.root.join("sickbay/notes.txt"), b"not a PDF")?;
     h.scan().await?;
+    let made = Followed::new(source(), &h.raw_dir);
     let folders = || async {
-        let db = h.db().await;
-        let folders = db.folders().await;
-        db.close().await;
-        folders
+        let nodes = made.catch_up().await;
+        let folders = nodes.into_iter().filter(|n| n.starts_with("Folder "));
+        folders.collect::<Vec<_>>()
     };
-    assert_eq!(
-        folders().await?,
-        [
-            "archive",
-            "archive/2364",
-            "archive/2364/stardate_41153",
-            "engineering",
-            "holodeck",
-        ]
-    );
+    let archived = [
+        "Folder 2364 < archive",
+        "Folder archive",
+        "Folder engineering",
+        "Folder holodeck",
+        "Folder stardate_41153 < 2364",
+    ];
+    assert_eq!(folders().await, archived);
     std::fs::remove_dir_all(h.root.join("engineering"))?;
     h.scan().await?;
-    assert!(!folders().await?.contains(&"engineering".to_string()));
+    assert!(!folders().await.contains(&archived[2].to_string()));
     Ok(())
 }
 
@@ -992,30 +880,20 @@ async fn a_document_whose_file_changed_since_the_download_is_a_stand_in() -> Res
     bytes.extend_from_slice(b"\n");
     std::fs::write(&path, &bytes)?;
 
-    let (s, emitted) = h.render().await?;
-    assert_eq!(
-        s.changed, 1,
-        "converted={} failed={}",
-        s.converted, s.failed
-    );
-    assert_eq!(s.failed, 0);
-    let doc = emitted
-        .iter()
-        .find(|d| d.render_unit_key.as_deref() == Some(hull.as_str()))
-        .expect("the document is still emitted");
-    assert_eq!(doc.rows.len(), 1, "its document row, and no pages");
-    assert_eq!(doc.problems.len(), 1);
-    assert!(
-        doc.problems[0]
-            .sample
-            .starts_with("engineering/hull_survey.pdf: "),
-        "{}",
-        doc.problems[0].sample
-    );
-    let page = join(&doc.sections);
+    let source = source();
+    let made = Followed::new(source, &h.raw_dir);
+    made.catch_up().await;
+    let found = h.render().await?;
+    let document = found.node("PDF Document", &hull);
+    let of = |n: &&DatalibNode| n.document_uuid.as_ref() == Some(&document.uuid);
+    let mut kinds = found.nodes.iter().filter(of).map(|n| n.kind.as_str());
+    assert!(kinds.all(|kind| kind != "PDF Page"), "it has no pages");
+    let page = made.page(&document.uuid);
     assert!(
         page.contains("has changed since the last sync read it"),
         "{page}"
     );
+    let said = format!("render_failed of {}", document.uuid);
+    assert_eq!(made.problems().await, [said].into());
     Ok(())
 }

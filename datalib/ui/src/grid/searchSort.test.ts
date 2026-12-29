@@ -28,13 +28,13 @@ describe("the order control", () => {
     expect(chosenSort("touched_at:desc", true)).toBe("touched_at:desc");
     expect(chosenSort("score:desc", true)).toBe("");
     expect(chosenSort(null, true)).toBe("");
-    expect(chosenSort("byte_size:asc", false)).toBe("byte_size:asc");
+    expect(chosenSort("size_bytes:asc", false)).toBe("size_bytes:asc");
   });
 
   it("offers an order only the headers can ask for, rather than claim another", () => {
     const choices = sortChoices("channel:asc", false);
     expect(choices.at(-1)).toEqual({ label: "By the table's columns", sort: "channel:asc" });
-    expect(sortChoices("byte_size:asc", false).map((c) => c.sort)).not.toContain("channel:asc");
+    expect(sortChoices("size_bytes:asc", false).map((c) => c.sort)).not.toContain("channel:asc");
   });
 });
 
@@ -59,8 +59,8 @@ describe("a sort as the headers hold it", () => {
 });
 
 it("knows when a list has to show each row's size", () => {
-  expect(sortsBySize("byte_size:desc,author_ref")).toBe(true);
-  expect(sortsBySize("author_ref,byte_size:desc")).toBe(false);
+  expect(sortsBySize("size_bytes:desc,author_ref")).toBe(true);
+  expect(sortsBySize("author_ref,size_bytes:desc")).toBe(false);
   expect(sortsBySize(null)).toBe(false);
 });
 

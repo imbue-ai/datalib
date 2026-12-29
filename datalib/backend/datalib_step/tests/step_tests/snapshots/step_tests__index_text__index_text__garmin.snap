@@ -24,7 +24,6 @@ Daily log — Jean-Luc Picard
 title: Records and badges — Jean-Luc Picard | text: Source: Garmin
 
 Records and badges — Jean-Luc Picard
-
 ## Personal records
 **Fastest 5 km** · 21:30 · Running · in Holodeck run: Dixon Hill
 ## Badges
@@ -76,11 +75,11 @@ Stress and Body Battery — Jean-Luc Picard
 | Mon Apr 14th, 2369 | 29 | 94 | 18 |
 | Sun Apr 13th, 2369 | 24 | 96 | 31 |
 
-=== garmin 00000000-0000-8d0c-bb0a-d0b7f450753a Garmin — Jean-Luc Picard
+=== garmin 00000000-0000-8d0c-bb0a-d0b7f450753a Weight and devices — Jean-Luc Picard
 --- chunk 0
-title: Garmin — Jean-Luc Picard | text: Source: Garmin
+title: Weight and devices — Jean-Luc Picard | text: Source: Garmin
 
-Garmin — Jean-Luc Picard
+Weight and devices — Jean-Luc Picard
 
 ## Weight
 
@@ -94,44 +93,13 @@ Garmin — Jean-Luc Picard
 | Sat Apr 5th, 2369 at 06:45 | 78.1 | 24.6 | 15.0 % | INDEX_SCALE |
 | Wed Apr 2nd, 2369 at 06:45 | 78.4 | 24.7 | 15.2 % | INDEX_SCALE |
 
-
 --- chunk 1
-title: Garmin — Jean-Luc Picard | text: Source: Garmin
+title: Weight and devices — Jean-Luc Picard | text: Source: Garmin
 
 ## Devices
 ### Forerunner 265
 
 *device 3654926501 · last synced 2369-04-15T05:12:44.0*
-## Store
-
-| Weigh-ins | 4 |
-| Activities | 2 |
-| Activity FIT files | 2 |
-| Account listings (records, gear, badges, workouts, goals) | 4 |
-
-### Per-day metrics
-
-| Metric | Days walked | Days with data |
-| `body_battery` | 15 | 0 |
-| `body_battery_events` | 15 | 0 |
-| `daily_events` | 15 | 0 |
-| `daily_summary` | 15 | 2 |
-| `endurance_score` | 15 | 0 |
-| `fitness_age` | 15 | 0 |
-| `floors` | 15 | 0 |
-| `heart_rate` | 15 | 1 |
-| `hill_score` | 15 | 0 |
-| `hrv` | 15 | 1 |
-| `hydration` | 15 | 0 |
-| `intensity_minutes` | 15 | 0 |
-| `max_metrics` | 15 | 0 |
-| `respiration` | 15 | 0 |
-| `sleep` | 15 | 1 |
-| `spo2` | 15 | 0 |
-| `steps_chart` | 15 | 0 |
-| `stress` | 15 | 0 |
-| `training_readiness` | 15 | 0 |
-| `training_status` | 15 | 0 |
 
 === garmin 00000000-0000-8f72-b9b8-d48cd967b0a8 Sleep — Jean-Luc Picard
 --- chunk 0

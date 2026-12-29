@@ -60,6 +60,11 @@ impl Mirror {
         Ok(last_run(&self.root).await)
     }
 
+    /// The blob store beside the mirror's raw store.
+    pub fn cas_path(&self) -> PathBuf {
+        datalib_etl::blob_cas::cas_path_for(&db_path_for(&self.root))
+    }
+
     /// Runs one download against the fixtures: the store is opened here,
     /// handed to `download`, committed if the download returned `Ok`, as
     /// the processor does, and closed.

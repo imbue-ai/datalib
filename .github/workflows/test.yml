@@ -268,7 +268,7 @@ jobs:
     # moves all of these, and the PR that does it is what tries the new image.
     # A dispatch can name a `sha-<commit>` tag to try one first.
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:7365604edde67ac529e20d0ab8e1600c7ff1745f7b9f8ca07f1276e1bd5cce7e' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:87be3f63967c525331af23f6d01fc7ce3f5863ed27b04c92ee93b74c758455cb' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -311,11 +311,8 @@ jobs:
           buildbuddy-config: ${{ github.event_name == 'push' && 'buildbuddy-release' || 'buildbuddy' }}
 
       # `-c opt --config=release` mirrors the build mode `release.yml`'s
-      # dist build uses. On a `push` to main that warms exactly the
-      # entries a tag-time release build will hit, because a main push
-      # writes the *release* BuildBuddy org (see docs/dev/ci.md § "Two
-      # caches"), and the tests run against the same binaries we ship,
-      # so an opt-mode-only bug reds `main`. A PR run writes the
+      # dist build uses, so on a `push` to main the tests run against
+      # the binaries we ship and an opt-mode-only bug reds `main`. A PR run writes the
       # contributor org, which the release never reads, and adds
       # `pr-tests` (above), so our own crates build at opt-level 1: a
       # PR's tests check correctness, not the shipped binaries.
@@ -515,7 +512,7 @@ jobs:
         shell: bash
 
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:7365604edde67ac529e20d0ab8e1600c7ff1745f7b9f8ca07f1276e1bd5cce7e' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:87be3f63967c525331af23f6d01fc7ce3f5863ed27b04c92ee93b74c758455cb' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -733,7 +730,7 @@ jobs:
         shell: bash
 
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:7365604edde67ac529e20d0ab8e1600c7ff1745f7b9f8ca07f1276e1bd5cce7e' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:87be3f63967c525331af23f6d01fc7ce3f5863ed27b04c92ee93b74c758455cb' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
@@ -810,7 +807,7 @@ jobs:
         shell: bash
 
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:7365604edde67ac529e20d0ab8e1600c7ff1745f7b9f8ca07f1276e1bd5cce7e' }}
+      image: ghcr.io/imbue-ai/datalib_devcontainer${{ inputs.devcontainer_tag && format(':{0}', inputs.devcontainer_tag) || '@sha256:87be3f63967c525331af23f6d01fc7ce3f5863ed27b04c92ee93b74c758455cb' }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}

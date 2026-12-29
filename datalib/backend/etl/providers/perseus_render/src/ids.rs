@@ -55,7 +55,7 @@ pub fn chapter(source_id: &str, book_n: &str, ch_n: &str, version: &str) -> Iden
     )
 }
 
-/// One (book, chapter, section, edition) — the per-paragraph grid rows
+/// One (book, chapter, section, edition) — the per-paragraph nodes
 /// that deep-link into the chapter doc. The same uuid lands on the
 /// `<div data-section-uuid="…">` wrapped around the section in the
 /// chapter md, so the UI's lookup matches byte-for-byte and the

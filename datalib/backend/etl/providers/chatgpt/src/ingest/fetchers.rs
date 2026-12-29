@@ -162,7 +162,7 @@ impl Attachments<'_> {
     async fn one(&self, key: &str) -> Result<Outcome<Blob>, BatchError> {
         let ctx = self.0;
         let (Some(conv_id), Some((_, file_id))) = (
-            ConversationAttachmentRow::owning_id_of(key),
+            ConversationAttachmentRow::owner_id_of(key),
             key.rsplit_once('#'),
         ) else {
             return Ok(Outcome::Failed(format!("{key}: not an attachment key")));
@@ -246,5 +246,12 @@ impl Attachments<'_> {
 /// A file chatgpt.com no longer has: the edge is held, with a warning,
 /// and asked for again only when its conversation changes.
 fn gone(why: String) -> Outcome<Blob> {
-    Outcome::Unusable(Blob::Missing, Reason::NotFound, why)
+    Outcome::Unusable(
+        Blob::Missing,
+        vec![datalib_problems::Problem::explained(
+            Reason::NotFound,
+            None,
+            &why,
+        )],
+    )
 }

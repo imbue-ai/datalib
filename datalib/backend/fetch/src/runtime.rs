@@ -67,7 +67,7 @@ fn refuse_musl_host() -> Result<()> {
         if name.starts_with("ld-musl-") && name.ends_with(".so.1") {
             bail!(
                 "this is a musl host (/lib/{name}), and the runtime asset holds a glibc Node; \
-                 install Node yourself and set DATALIB_RUNTIME_DIR, or run the docker image"
+                 run the docker image, or the gnu tarball on a glibc host"
             );
         }
     }

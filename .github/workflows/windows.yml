@@ -152,11 +152,11 @@ jobs:
           name: windows-licenses
           path: ${{ runner.temp }}/licenses
 
-      - name: Install Rust (1.99.1, the version Bazel builds with)
+      - name: Install Rust (1.100.1, the version Bazel builds with)
         run: |
           set -euo pipefail
-          rustup toolchain install 1.99.1 --profile minimal --no-self-update
-          rustup default 1.99.1
+          rustup toolchain install 1.100.1 --profile minimal --no-self-update
+          rustup default 1.100.1
           rustc --version
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

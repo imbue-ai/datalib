@@ -193,8 +193,8 @@ impl GoogleEventRow {
 
 /// Google bumps an event's `etag` and `updated` without changing
 /// anything else, hundreds of events at a time, so they live in the
-/// sidecar where the diff does not see them. Render still reads
-/// `updated` as the event's `modified_at`.
+/// sidecar where the diff does not see them, and nothing that follows the
+/// diff may read them.
 pub const GOOGLE_EVENT_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["etag"], &["updated"]];
 
 /// `calendly_events` — one Calendly scheduled event, verbatim.
@@ -288,6 +288,29 @@ pub const LADDER: &[Migration] = &[
                 sql!(
                     "calendar.migrate_drop_ics_objects_by_calendar",
                     "DROP INDEX IF EXISTS ics_objects_by_calendar"
+                )
+                .query()
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        },
+    },
+    Migration {
+        version: 3,
+        name: "dav_resources is listed_dav_resources, its etag the version",
+        apply: |conn| Box::pin(datalib_etl_web::dav::state::rung_rename_listing(conn)),
+    },
+    // Earlier builds dropped the confirmed occurrences of a cancelled
+    // series, which a listing of changes never names again.
+    Migration {
+        version: 4,
+        name: "Google calendars are listed whole once more",
+        apply: |conn| {
+            Box::pin(async move {
+                sql!(
+                    "calendar.migrate_clear_google_sync_tokens",
+                    "UPDATE calendars SET sync_token = NULL WHERE account_id = 'google'"
                 )
                 .query()
                 .execute(&mut *conn)

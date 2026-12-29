@@ -60,6 +60,9 @@ pub fn source_docs(t: SourceType) -> SourceDocs {
         T::Discord => {
             docs::<datalib_etl_discord_config::DiscordConfig>(datalib_etl_discord_config::EXAMPLES)
         }
+        T::GoogleChat => docs::<datalib_etl_google_chat_config::GoogleChatConfig>(
+            datalib_etl_google_chat_config::EXAMPLES,
+        ),
         T::Email => {
             docs::<datalib_etl_email_config::EmailConfig>(datalib_etl_email_config::EXAMPLES)
         }
@@ -105,6 +108,7 @@ pub fn source_docs(t: SourceType) -> SourceDocs {
         T::Markdown => docs::<datalib_etl_markdown_config::MarkdownConfig>(
             datalib_etl_markdown_config::EXAMPLES,
         ),
+        T::Gpx => docs::<datalib_etl_gpx_config::GpxConfig>(datalib_etl_gpx_config::EXAMPLES),
         T::Pdf => docs::<datalib_etl_pdf_config::PdfConfig>(datalib_etl_pdf_config::EXAMPLES),
         T::Perseus => {
             docs::<datalib_etl_perseus_config::PerseusConfig>(datalib_etl_perseus_config::EXAMPLES)
@@ -142,7 +146,7 @@ fn docs<C: schemars::JsonSchema>(examples: &'static [ConfigExample]) -> SourceDo
 /// One option the params take, as `help <type> <method>` lists it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Field {
-    /// Dotted, from the params' root: `api.channels`, `common.event_tape.enabled`.
+    /// Dotted, from the params' root: `api.channels`, `common.download_params.maximum_sequential_failed_requests`.
     /// A table in a list of tables is written `devices[].name`.
     pub path: String,
     pub kind: String,
@@ -588,7 +592,8 @@ mod tests {
         let schema = source_docs(SourceType::Yolink).schema;
         let paths: Vec<String> = fields(&schema).into_iter().map(|f| f.path).collect();
         assert!(
-            paths.contains(&"common.event_tape.enabled".to_string()),
+            paths
+                .contains(&"common.download_params.maximum_sequential_failed_requests".to_string()),
             "{paths:?}"
         );
         assert!(

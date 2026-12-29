@@ -5,18 +5,15 @@ import {
   parseContact,
   parseFile,
   parseHandle,
-  parseGroup,
   parseNode,
-  parseStep,
   writeAnnotation,
   writeApplet,
   writeContact,
-  writeGroup,
   writeHandle,
-  writeStep,
   parsePhoto,
   splitLibrary,
   titleSlug,
+  uuidAtEnd,
   withLibrary,
   writeFile,
   writeNode,
@@ -33,8 +30,6 @@ type Fixture = {
   title?: string;
   photo?: string;
   node?: string;
-  group?: string;
-  step?: string;
   applet?: string;
   contact?: string;
   annotation?: string;
@@ -54,9 +49,7 @@ describe("datalib names", () => {
       expect(parseNode(name)).toEqual(f.node ?? null);
     });
     const inLibrary = (written: string) => (f.library ? withLibrary(written, f.library) : written);
-    it(`reads ${f.name} as a group, a step or an applet, or none`, () => {
-      expect(parseGroup(name)).toEqual(f.group ?? null);
-      expect(parseStep(name)).toEqual(f.step ?? null);
+    it(`reads ${f.name} as an applet or not`, () => {
       expect(parseApplet(name)).toEqual(f.applet ?? null);
     });
     it(`reads ${f.name} as a contact, a handle, or neither`, () => {
@@ -68,8 +61,6 @@ describe("datalib names", () => {
       expect(parseFile(name)).toEqual(f.file ?? null);
     });
     for (const [id, write] of [
-      [f.group, writeGroup],
-      [f.step, writeStep],
       [f.applet, writeApplet],
       [f.contact, writeContact],
       [f.annotation, writeAnnotation],
@@ -82,17 +73,7 @@ describe("datalib names", () => {
         });
       }
     }
-    if (
-      f.photo ||
-      f.node ||
-      f.group ||
-      f.step ||
-      f.applet ||
-      f.contact ||
-      f.annotation ||
-      f.file ||
-      f.handle
-    ) {
+    if (f.photo || f.node || f.applet || f.contact || f.annotation || f.file || f.handle) {
       it(`reads ${f.name}'s library`, () => {
         expect(split?.library ?? null).toEqual(f.library ?? null);
       });
@@ -124,6 +105,35 @@ describe("datalib names", () => {
     const slack = "slack://user?team=T1701D&id=U0RIKER";
     expect(withLibrary(slack, LIB)).toBe(slack);
     expect(splitLibrary(slack)).toEqual({ name: slack, library: null });
+  });
+});
+
+/// The same cases as `datalib_uuid_text`'s
+/// `a_uuid_is_found_at_the_end_of_a_slug_or_a_link`, so the search field
+/// reads an `at:` or `under:` value as the search does.
+describe("uuidAtEnd", () => {
+  const ID = "1701d000-abcd-4e00-a000-0000000000ef";
+  it.each([
+    ID,
+    "1701d000abcd4e00a0000000000000ef",
+    "Shift-Roster-1701d000abcd4e00a0000000000000ef",
+    "picard-jean-luc-1701d000-abcd-4e00-a000-0000000000ef",
+    "https://www.notion.so/ws/Away-Team-1701d000abcd4e00a0000000000000ef?pvs=4",
+    "https://www.notion.so/1701d000abcd4e00a0000000000000ef#h1",
+    "https://claude.ai/chat/1701d000-abcd-4e00-a000-0000000000ef/",
+    " 1701D000ABCD4E00A0000000000000EF ",
+    "datalib:node/Ten-Forward-1701d000-abcd-4e00-a000-0000000000ef?library=9b1d0000-0000-4000-8000-0000000000aa",
+  ])("reads %s", (word) => {
+    expect(uuidAtEnd(word)).toBe(ID);
+  });
+  it.each([
+    "plain-name",
+    "short",
+    "xxx1701d000-abcd-4e00-a000-0000000000ef",
+    "deadbeef1701d000abcd4e00a0000000000000ef",
+    "https://www.notion.so/ws/Away-Team",
+  ])("finds none in %s", (word) => {
+    expect(uuidAtEnd(word)).toBeNull();
   });
 });
 

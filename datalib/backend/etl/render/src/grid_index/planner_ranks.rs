@@ -1,7 +1,7 @@
 //! What SQLite's planner is told of each of `datalib_nodes`' indexes: how many
 //! rows one value is taken to have. Written into `sqlite_stat1`, the same in
 //! every library, where `ANALYZE` would write what it measured. Why:
-//! docs/dev/search.md § "How SQLite chooses".
+//! docs/dev/search.md § "What the planner is told".
 
 use std::sync::OnceLock;
 
@@ -46,16 +46,18 @@ const RANKS: &[(&str, Rank)] = &[
     ("nodes_by_touched", Rank::One),
     ("nodes_by_source_id", Rank::Source),
     ("nodes_by_is_document", Rank::Flag),
+    ("documents_by_source", Rank::Source),
     ("nodes_by_kind", Rank::Many),
     ("nodes_by_diff_status", Rank::Many),
+    ("nodes_by_deleted_upstream", Rank::Many),
     ("nodes_by_place", Rank::Some),
     ("nodes_by_author", Rank::Some),
+    ("nodes_by_author_name", Rank::Some),
     ("nodes_by_author_last_digits", Rank::Some),
     ("nodes_in_document", Rank::Few),
     ("nodes_by_parent", Rank::Few),
     ("nodes_that_are_places", Rank::Few),
     ("nodes_outside_documents_by_name", Rank::Few),
-    ("nodes_outside_documents_by_parent", Rank::Few),
     ("nodes_by_h3", Rank::Few),
     // Read by no search, only by name: said to hold more than
     // `nodes_in_document`, whose order a search of a document's rows
@@ -182,7 +184,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("db.sqlite");
         let writer = crate::grid_index::open_index(&db).await.unwrap();
-        let reader = datalib_etl::pin::open_reader(&db).await.unwrap();
+        let reader = datalib_etl::pin::open_reader_on_main(&db).await.unwrap();
         // Which, with no ranks, starts at the source.
         let plan = || async {
             // An EXPLAIN reads no page, so it would not see the schema move.

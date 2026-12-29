@@ -326,7 +326,7 @@ impl Files<'_> {
     async fn one(&self, key: &str) -> Result<Outcome<Blob>, BatchError> {
         let ctx = self.0;
         let (Some(conv_uuid), Some((_, file_uuid))) = (
-            ConversationAttachmentRow::owning_id_of(key),
+            ConversationAttachmentRow::owner_id_of(key),
             key.rsplit_once('#'),
         ) else {
             return Ok(Outcome::Failed(format!("{key}: not an attachment key")));
@@ -424,7 +424,14 @@ pub(crate) fn file_url(file: &Value, org: Option<&str>, file_uuid: &str) -> Opti
 /// Nothing to fetch: the edge is held, with a warning, and asked for
 /// again only when its conversation changes.
 fn gone(why: String) -> Outcome<Blob> {
-    Outcome::Unusable(Blob::Missing, Reason::NotFound, why)
+    Outcome::Unusable(
+        Blob::Missing,
+        vec![datalib_problems::Problem::explained(
+            Reason::NotFound,
+            None,
+            &why,
+        )],
+    )
 }
 
 /// The file object with `file_uuid` among `files`.

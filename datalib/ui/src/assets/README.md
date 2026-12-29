@@ -25,6 +25,8 @@ the light and dark backgrounds.
   commit `dafdf2df`:
   - `gmail.svg`, `google_calendar.svg` and `google_drive.svg`: the
     current (2020) product icons, `google-*-2020.svg` there;
+  - `google.svg`: the four-colour G, `google-icon.svg` there. It marks
+    a `google:` handle, a Google account seen from any Google product;
   - `gitlab.svg`: `gitlab-icon.svg`.
 
   `slack.svg` is Simple Icons' shape with each part filled in Slack's
@@ -43,6 +45,9 @@ the light and dark backgrounds.
   - `garmin.svg`: the Simple Icons mark is Garmin's black wordmark,
     unreadable at 18px. This is the delta from it on its own, in Garmin
     blue.
+  - `google_chat.svg`: on neither set. This is the product icon Google
+    serves (`productlogos/chat_2020q4/v8/192px.svg` on fonts.gstatic.com),
+    cropped to a square around the mark.
   - `google_contacts.svg`: on neither set. This is the product icon Google
     serves (`productlogos/contacts_2022/v2/192px.svg` on fonts.gstatic.com),
     cropped to a square around the mark.
@@ -53,7 +58,7 @@ the light and dark backgrounds.
   `fastmail_contacts.svg` take Fastmail's blue and yellow from
   `fastmail.svg`, so they sit beside Fastmail but read as what they hold.
 - **Generic glyphs** (`baby_connect`, `calendar`, `contacts`, `file_inventory`,
-  `granola`, `markdown`, `media`, `pdf`, `perseus`, `search`, `system`) are
+  `gpx`, `granola`, `markdown`, `media`, `pdf`, `perseus`, `search`, `system`) are
   [Material Design Icons](https://pictogrammers.com/library/mdi/)
   (Apache-2.0) in a mid grey that reads on both themes. Baby Connect publishes no mark (`baby_connect` is
   MDI's `baby-bottle-outline`), Granola is on neither set (`granola` is

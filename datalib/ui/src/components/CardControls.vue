@@ -1,13 +1,10 @@
 <script setup lang="ts">
-// The common controls every card carries in its chrome bar, regardless
-// of layout: the agent hand-off button (🤖, only on cards backed by a
-// user component), the help popup (?), a link to open the card alone
-// (↗), and the close button (✕). All are pure functions of the card's
-// source and its CardCtx. Close goes through ctx.host.close() — the
-// host command built for exactly this — so nothing here knows the
-// layout.
+// The controls a card carries in the bar above it: the agent hand-off
+// button (🤖, only on cards backed by a user component), the help popup
+// (?), and, where the card can be closed on its own, the close button
+// (✕). All are pure functions of the card's source and its CardCtx.
+// Close goes through ctx.host.close(), so nothing here knows the layout.
 import { computed, ref, watch } from "vue";
-import { encodeColumns } from "@/router/columns";
 import { modifyComponentWithAgent } from "@/handoff";
 import { ensureFrontend, frontendManifest } from "@/cards/frontendRegistry";
 import { cardHelp } from "@/cards/help";
@@ -16,9 +13,8 @@ import type { CardCtx } from "@/cards/types";
 const props = defineProps<{
   source: string;
   ctx: CardCtx;
-  // Drawn in a tab's sidebar row, which has its own pop-out and close:
-  // only the hand-off and the help, then.
-  sidebar?: boolean;
+  // Whether the card can be closed on its own: one of several panes.
+  closable?: boolean;
 }>();
 
 // ---- agent hand-off (🤖) ----
@@ -39,12 +35,6 @@ function handOff() {
   if (!aliasName.value) return;
   modifyComponentWithAgent(aliasName.value, props.source, props.ctx.initialState);
 }
-
-// Standalone view: a URL naming just this card at its current state,
-// which a new window opens as a tab of its own.
-const aloneHref = computed(() =>
-  encodeColumns([{ code: props.source, state: props.ctx.initialState }]),
-);
 
 // ---- help (?) ----
 //
@@ -81,7 +71,10 @@ watch(helpOpen, (open) => {
     :aria-expanded="helpOpen"
     @click="helpOpen = !helpOpen"
   >
-    ?
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" />
+    </svg>
   </button>
   <Teleport to="body">
     <div v-if="helpOpen && help" class="card-help-backdrop" @click.self="helpOpen = false">
@@ -94,22 +87,13 @@ watch(helpOpen, (open) => {
       </div>
     </div>
   </Teleport>
-  <a
-    v-if="!sidebar && source.trim() !== ''"
-    class="card-control card-control--alone"
-    :href="aloneHref"
-    target="_blank"
-    rel="noopener"
-    title="open this card alone, in a new tab or window"
-    >↗</a
-  >
   <button
-    v-if="!sidebar"
+    v-if="closable"
     class="card-control card-control--close"
-    title="close card"
+    title="Close this pane"
     @click="ctx.host.close()"
   >
-    ✕
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
   </button>
 </template>
 
@@ -119,17 +103,33 @@ watch(helpOpen, (open) => {
    as siblings — so they keep the bar's existing gap and alignment. */
 .card-control {
   flex: 0 0 auto;
+  min-width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: none;
+  border-radius: var(--datalib-radius);
   background: transparent;
   color: var(--datalib-muted);
   cursor: pointer;
-  font-size: var(--datalib-font-size-small);
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1;
   text-decoration: none;
-  padding: 0.2rem 0;
 }
 .card-control:hover {
+  background: var(--datalib-hover);
   color: var(--datalib-fg);
+}
+.card-control svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 </style>
 

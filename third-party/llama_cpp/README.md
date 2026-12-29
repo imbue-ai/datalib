@@ -32,17 +32,26 @@ busy processes took 166 s before and 70 s after; beside 6, 286 s and
 `datalib/backend/embedder/README.md` § "Threads" has the rest. A bump
 re-applies it; if it no longer applies, re-read upstream's barrier first.
 
-[`mtmd_gemma_image_size.patch`](mtmd_gemma_image_size.patch) changes the
-size Gemma's image projector scales an image to before cutting it into
-patches. Upstream rounds each side to the nearest multiple of 48 pixels
-and scales up only an image under 70 tokens, so a 480×300 image becomes
-81 tokens. The model's reference processor (transformers'
-`get_aspect_ratio_preserving_size`) scales every image, up or down, to
-the most pixels its token budget holds and rounds each side down: 277
-tokens for the same image, and a vector of its own. Patched, mtmd does
-what the reference does. The resize itself is upstream's, Pillow's
-bicubic. A bump re-applies it; if it no longer applies, compare
-upstream's `calc_size_preserved_ratio` with the reference again.
+[`mtmd_gemma_image_size.patch`](mtmd_gemma_image_size.patch) takes the
+scaling of an image out of Gemma's image projector and makes it a function
+of its own, `mtmd_scale_image_to_fill`, which needs no model loaded. Two
+things need that:
+
+1. **The size.** Upstream rounds each side to the nearest multiple of 48
+   pixels and scales up only an image under 70 tokens, so a 480×300 image
+   becomes 81 tokens. The model's reference processor (transformers'
+   `get_aspect_ratio_preserving_size`) scales every image, up or down, to
+   the most pixels its token budget holds and rounds each side down: 277
+   tokens for the same image, and a vector of its own. The function does
+   what the reference does.
+2. **Scaling once.** A picture's vector is kept under the hash of the
+   pixels the model reads, and those pixels may be embedded on another
+   machine. So they are scaled before anything is hashed or sent, and the
+   projector takes the image at the size it comes.
+
+The resize itself is upstream's, Pillow's bicubic. A bump re-applies it;
+if it no longer applies, compare upstream's `calc_size_preserved_ratio`
+with the reference again.
 
 **Bumping it.** Change the tag, URL and `sha256` in `MODULE.bazel`, then
 re-read `ggml/src/CMakeLists.txt`, `ggml/src/ggml-cpu/CMakeLists.txt`,

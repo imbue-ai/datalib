@@ -8,11 +8,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, PortableTable)]
 #[portable_table(table = "time_series_sources", primary_key = "source_id")]
 pub struct TimeSeriesSourceRow {
-    #[col(sql = "VARCHAR(128)")]
+    #[col(sql = "TEXT")]
     pub source_id: String,
     /// The store's path under the data root, `/`-separated.
     #[col(sql = "TEXT")]
     pub store: String,
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub commit_hash: String,
 }

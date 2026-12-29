@@ -7,11 +7,12 @@ use anyhow::{Context, Result};
 use sqlx::Row;
 
 use datalib_etl::bulk::{bulk_upsert_entity_in_tx, bulk_upsert_first_seen_in_tx};
+use datalib_etl_files::deleted_files::{self, Settled};
 use datalib_time::IsoOffsetTimestamp;
 
 use super::schema_raw::{
     full_ddl, MediaAudioRow, MediaFileRow, MediaItemRow, MediaPlaylistEntryRow, MediaPlaylistRow,
-    MediaScanMetaRow, MediaVisualRow,
+    MediaScanMetaRow, MediaVisualRow, LADDER, MEDIA_DELETED_FILES,
 };
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -31,12 +32,12 @@ pub struct PrevCache {
     /// we reused *and* whose item row exists needs no work at all — no
     /// read, no container parse, no payload hash.
     pub known_items: HashSet<String>,
-    /// Playlists recorded by a previous scan, by root-relative path.
-    /// Consumed the same way [`Self::paths`] is.
-    pub playlists: HashSet<String>,
+    /// Playlists recorded by a previous scan, by root-relative path, with
+    /// the hash of each. Consumed the same way [`Self::paths`] is.
+    pub playlists: HashMap<String, String>,
 }
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), LADDER);
 
 /// One scan's worth of rows, accumulated and written together so that
 /// an item and the path pointing at it land in the same transaction.
@@ -102,15 +103,27 @@ impl RawDb {
             cache.known_items.insert(r.get::<String, _>("blake3"));
         }
 
-        let playlists = sql!("media.list_playlist_ids", "SELECT id FROM media_playlists")
-            .query()
-            .fetch_all(self.pool())
-            .await
-            .context("load media_playlists ids")?;
+        let playlists = sql!(
+            "media.list_playlist_hashes",
+            "SELECT id, blake3 FROM media_playlists"
+        )
+        .query()
+        .fetch_all(self.pool())
+        .await
+        .context("load media_playlists")?;
         for r in playlists {
-            cache.playlists.insert(r.get::<String, _>("id"));
+            cache.playlists.insert(r.get("id"), r.get("blake3"));
         }
         Ok(cache)
+    }
+
+    pub async fn mark_deleted(&self, settled: &Settled, now: &IsoOffsetTimestamp) -> Result<()> {
+        if settled.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.pool().begin().await.context("begin marks tx")?;
+        deleted_files::write(&mut tx, MEDIA_DELETED_FILES, settled, now).await?;
+        tx.commit().await.context("commit marks tx")
     }
 
     pub async fn delete_files(&self, ids: &[String]) -> Result<u64> {
@@ -171,28 +184,18 @@ impl RawDb {
         if ids.is_empty() {
             return Ok(0);
         }
-        let mut removed = 0u64;
-        let mut tx = self.pool().begin().await.context("begin delete tx")?;
-        // Chunked so a library that lost a hundred thousand files does
-        // not build one statement with a hundred thousand placeholders.
-        for chunk in ids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            let mut sql = format!("DELETE FROM {table} WHERE {column} IN (");
-            datalib_etl::bulk::push_placeholder_list(&mut sql, chunk.len());
-            sql.push(')');
-            // Audited: `table` and `column` are literals at every callsite; the IN-list
-            // is a placeholder run and every id is bound.
-            let mut q = Sql::dynamic(sql_id!("media.delete_rows_by_column"), sql).query();
-            for id in chunk {
-                q = q.bind(id);
-            }
-            let r = q
-                .execute(&mut *tx)
-                .await
-                .with_context(|| format!("delete from {table}"))?;
-            removed += r.rows_affected();
-        }
-        tx.commit().await.context("commit delete tx")?;
-        Ok(removed)
+        // Audited: `table` and `column` are literals at every callsite; the
+        // ids are bound.
+        let r = Sql::dynamic(
+            sql_id!("media.delete_rows_by_column"),
+            format!("DELETE FROM {table} WHERE {column} IN (SELECT value FROM json_each(?))"),
+        )
+        .query()
+        .bind(serde_json::to_string(ids)?)
+        .execute(self.pool())
+        .await
+        .with_context(|| format!("delete from {table}"))?;
+        Ok(r.rows_affected())
     }
 
     pub async fn write_scan_meta(
@@ -206,18 +209,6 @@ impl RawDb {
             .context("upsert media_scan_meta")?;
         tx.commit().await.context("commit scan_meta tx")?;
         Ok(())
-    }
-
-    pub async fn scan_root(&self) -> Result<Option<PathBuf>> {
-        let row = sql!(
-            "media.read_scan_root",
-            "SELECT abs_root FROM media_scan_meta ORDER BY id LIMIT 1"
-        )
-        .query()
-        .fetch_optional(self.pool())
-        .await
-        .context("read media_scan_meta")?;
-        Ok(row.map(|r| PathBuf::from(r.get::<String, _>("abs_root"))))
     }
 
     /// One transaction per batch, items before files: the FK direction

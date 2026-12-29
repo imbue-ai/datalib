@@ -3,8 +3,8 @@
 //! document, so a new element Google adds reaches the reader and the
 //! Manage row rather than vanishing.
 
-use datalib_etl_render::html::{escape_text, md_code_block};
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_etl_render::blocks::{code, element, line, text, Block, Inline};
+use datalib_schema::problems::{Problem, Reason};
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,12 +27,11 @@ impl Unsupported {
     }
 
     /// Collapsed, so a page full of them still reads as the document.
-    pub fn details(&self) -> String {
-        format!(
-            "<details class=\"unsupported-json\">\n<summary>Not rendered: <code>{}</code></summary>\n\n{}\n\n</details>",
-            escape_text(&self.key),
-            md_code_block("json", &self.json),
-        )
+    pub fn details(&self) -> Block {
+        let what = vec![text("Not rendered: "), Inline::Code(self.key.clone())];
+        let mut inside = vec![line("summary", &[], what)];
+        inside.extend(code("json", &self.json));
+        element("details", &[("class", "unsupported-json")], inside)
     }
 }
 
@@ -43,10 +42,6 @@ pub fn problems(found: &[Unsupported]) -> Vec<Problem> {
     found
         .iter()
         .filter(|u| seen.insert(u.key.as_str()))
-        .map(|u| {
-            Problem::field(&u.key, Reason::UnsupportedJson, &u.json)
-                .at(&u.pointer)
-                .severity(Severity::Warning)
-        })
+        .map(|u| Problem::field(&u.key, Reason::UnsupportedJson, &u.json).at(&u.pointer))
         .collect()
 }

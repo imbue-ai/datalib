@@ -1,11 +1,10 @@
 // Shapes for cards and the host that lays them out.
 //
-// A card is defined by a piece of JS source — an expression like
-// `gridView()` or `documentView("abcd…")` — that the host shows in
-// the card's header in edit mode and evaluates with the view factories
-// in scope (see cardSource.ts). The expression must produce a
+// A card is defined by its source — a call like `searchView()` or
+// `documentView("abcd…")` — that the host compiles with the view
+// factories in scope (see cardSource.ts). The call must produce a
 // CardRender: a function that takes a ShadowRoot and a CardCtx and
-// returns a Teardown. The host (ContainersView) mounts each card
+// returns a Teardown. The host (views/BrowserView.vue) mounts each card
 // inside its own Shadow DOM and runs the render function there.
 
 export type Teardown = () => void;
@@ -18,44 +17,38 @@ export type Bus = {
   subscribe(topic: string, handler: BusHandler): Teardown;
 };
 
+import type { QuotedAt } from "@/api";
+
 // Commands a card can issue against the host. Each card gets its own
 // instance, pre-bound to that card. Where an opened card goes is the
-// host's call (docs/dev/cards.md § "The containers layout"): the
-// nearest container above this card that is not solidified, placed by
-// that container's layout.
+// host's call (docs/dev/cards.md § "The browser").
 export type HostCommands = {
-  // Open a chain of cards. The first source opens "from" this card;
-  // each subsequent source opens from the card the previous source
-  // produced — i.e. `openCards(a, b, c)` is `openCard(a)` from this
-  // card, then `openCard(b)` from a, then `openCard(c)` from b.
-  // The whole chain lands in one container: in Columns as consecutive
-  // columns to the right of this card's (replacing what was further
-  // right, so re-opening swaps the panels), in Tabs as tabs each under
-  // the one before. Returns the new cards' ids in chain order. Calling
-  // with a single source opens one card, the common case (a grid row →
-  // its document).
-  openCards(...sources: string[]): string[];
-  // The URL `openCards(...sources)` would land on, so a card can draw a
-  // real link: a plain click goes through openCards, and a modified
-  // click, a middle click, the context menu and a drag are the
-  // browser's — a new tab, a copied link, a bookmark. The link is the
-  // chain alone (chainHref.ts), which a new window opens as a tab.
-  hrefFor(...sources: string[]): string;
+  // Show the card `source`. Where is the host's: the pane this card's pane
+  // feeds, or else this card's own; a new tab or a pane beside this one
+  // when the click that asked held ⌘ or ⌥ (openHow.ts).
+  open(source: string): void;
+  // Whether a plain open goes to another pane, so this card stays. A list
+  // opens what the arrows stop on only then.
+  feeds(): boolean;
+  // The records selected in this card, told to the host on every change,
+  // and those selected in the card this one took the place of as another
+  // view of the same node. A selection can be every result of a search,
+  // which is too much for the card's state.
+  keepSelection(ids: ReadonlySet<string>): void;
+  selectionKept(): ReadonlySet<string> | null;
+  // The URL `open(source)` lands on, so a card can draw a real link
+  // (chainHref.ts): a plain click goes through open, and the context
+  // menu and a drag are the browser's — a copied link, a bookmark.
+  hrefFor(source: string): string;
   // Replace THIS card's own source (and clear its state, since the old
   // state no longer applies to new code). Used by the agent hand-off to
-  // repoint a card at a freshly minted component alias.
+  // repoint a card at a freshly minted component alias, and by the
+  // new-card gallery once a card is picked.
   setSource(source: string): void;
-  // Replace THIS card with a fresh copy of the composite `name` — a
-  // container of cards kept under a name, such as the Dashboard
-  // (views/composites.ts). The new-card gallery's composite entries.
-  becomeComposite(name: string): void;
-  // Pin a card of `source`, called `name`, to the sidebar: the tab
-  // already showing it, pinned, or a new pinned tab. Shows it.
-  pin(source: string, name: string): void;
-  // Close this card.
+  // Close this card's pane, or the tab when it is the only one.
   close(): void;
   // Replace this card's persisted state string. The string is opaque
-  // to the host, which keeps it with the card in the layout it saves to
+  // to the host, which keeps it with the card in the tabs it saves to
   // the library; the card decides the format. Setting "" clears it.
   setState(state: string): void;
 };
@@ -71,11 +64,10 @@ export type CardCtx = {
   // (or "" when absent). Opaque to the host; same string the card
   // last passed to host.setState.
   initialState: string;
-  // Replace the card's human-readable title, shown in the chrome bar
-  // instead of the source when edit mode is off (see editMode.ts). This
-  // is the ONLY title channel: a card typically calls it first thing
+  // Replace the card's human-readable title, shown on its tab and at the
+  // end of the breadcrumbs. This is the ONLY title channel: a card typically calls it first thing
   // in its render (computing the title from its arguments — e.g.
-  // `gridView({ q: "kraken" })` titles itself "Search: kraken") and
+  // `searchView({ q: "kraken" })` titles itself "Search: kraken") and
   // again whenever a better title emerges — the grid retitles as the
   // user searches, the document view switches from "Document" to the
   // document's actual name once fetched. The host resets the title on
@@ -109,12 +101,12 @@ export const TOPIC_CONFIG_WRITTEN = "config.written";
 // transient highlight on the `sectionUuid` span.
 export const TOPIC_EDGE_HOVER = "edge.hover";
 
-// Bus topic: an open went to a card already showing instead of adding
-// one (`sameCard`), asked for by this source, which may say more than the
-// card's own — a sync dashboard's `step`. The card it names shows that.
-export const TOPIC_CARD_REOPENED = "card.reopened";
+// Bus topic: show the node named `name` where it lives in the Library
+// tree down the sidebar, opening the levels above it ("Show in canonical
+// location"). Payload `LibraryRevealPayload`.
+export const TOPIC_LIBRARY_REVEAL = "library.reveal";
 
-export type CardReopenedPayload = { cardId: string; source: string };
+export type LibraryRevealPayload = { name: string };
 
 export type EdgeHoverPayload = {
   documentUuid: string;
@@ -125,32 +117,28 @@ export type EdgeHoverPayload = {
 
 // A view factory takes view-specific arguments and returns a
 // CardRender. These are the names in scope when card source is
-// evaluated; `gridView()` in a card's source calls ViewLibs.gridView.
+// evaluated; `searchView()` in a card's source calls ViewLibs.searchView.
 export type ViewLibs = {
-  // The Dashboard's sections, each a card of its own; the Dashboard
-  // composite lays them out as a Page (libs/dashboardSections.ts).
+  // The Dashboard, and each of its sections as a card of its own
+  // (libs/dashboardSections.ts).
+  dashboardView: () => CardRender;
   syncStatusView: () => CardRender;
   needsYouView: () => CardRender;
   libraryView: () => CardRender;
   sourcesOverviewView: () => CardRender;
   latestActivityView: () => CardRender;
   // The Search card: results as a list, the picked one read in place.
-  // The Search card, and the general-purpose grid over another
-  // endpoint's table (libs/gridView.ts).
   searchView: (opts?: {
     q?: string;
     columns?: string[];
     name?: string;
     view?: "list" | "table";
   }) => CardRender;
-  gridView: (opts?: {
-    url: string;
-    q?: string;
-    columns?: string[];
-    name?: string;
-    placeholder?: string;
-  }) => CardRender;
-  documentView: (documentUuid?: string | null, sectionUuid?: string | null) => CardRender;
+  documentView: (
+    documentUuid?: string | null,
+    sectionUuid?: string | null,
+    quotedAt?: QuotedAt | null,
+  ) => CardRender;
   // Parameter-less gallery stand-in for documentView: lists every
   // rendered document (the unified_grid_and_search_index applet's /docs) and, on
   // pick, replaces this card
@@ -158,8 +146,7 @@ export type ViewLibs = {
   documentPickerView: () => CardRender;
   // The new-card gallery: parameter-less components with short
   // descriptions (builtins first, then described aliases, then the
-  // create-with-an-agent entry); picking one replaces this card via
-  // host.setSource. This is what every layout's "add card" opens.
+  // create-with-an-agent entry); picking one opens it.
   galleryView: () => CardRender;
   // The in-card hand-off instructions a freshly minted, agent-bound
   // component is seeded with: `() => agentSeedView("<name>")` (see
@@ -175,7 +162,7 @@ export type ViewLibs = {
   // Scaife-like control panel over the Perseus corpus: togglable
   // versions (editions in various languages) + a book→chapter→section
   // locator tree. Clicking a locator opens one reader panel per enabled
-  // version via host.openCards. See cards/libs/perseusView.ts.
+  // version via host.open. See cards/libs/perseusView.ts.
   perseusView: () => CardRender;
   // Visualize the sync pipeline's step DAG, with live run states.
   sourceDagView: () => CardRender;
@@ -187,8 +174,14 @@ export type ViewLibs = {
   // The Manage screen as a card: every source and step config.toml
   // declares, with status, actions and the panels they open.
   sourcesView: (opts?: { add?: boolean }) => CardRender;
+  // The packages the config lists: add, update, remove. See
+  // cards/PackagesCard.ce.vue.
+  packagesView: () => CardRender;
   // config.toml itself, edited directly.
   configView: () => CardRender;
+  // The library's own settings: the places map's OpenStreetMap tiles.
+  // See cards/SettingsCard.ce.vue.
+  settingsView: () => CardRender;
   // The run log: one process's lines — a step's newest attempt, the
   // runner, a launch of the server — or a whole run's, with pickers
   // to move between them. Double-clicking a line opens `logLineView`
@@ -216,13 +209,24 @@ export type ViewLibs = {
   // step so like sits near like; filter with the grid's grammar, colour
   // by a field, hover to preview, click to open. See cards/UmapCard.ce.vue.
   umapView: (opts?: { q?: string; by?: string }) => CardRender;
-  // A source's card on its Sync tab: the older name of `sourceView`,
-  // kept so a saved layout or a link still opens.
-  syncDashboardView: (opts: { group: string; step?: string }) => CardRender;
-  // One source: its row's status and actions, then its documents and its
-  // sync (each step's section, charts over the run, the group's log); a
-  // step opens Sync at its section. See cards/SourceCard.ce.vue.
-  sourceView: (opts: { group: string; step?: string; tab?: "documents" | "sync" }) => CardRender;
+  // A search's located rows counted in H3 cells on a map; click a cell to
+  // see the cards of what is in it, double-click to search it. See
+  // cards/PlacesCard.ce.vue.
+  placesView: (opts?: {
+    q?: string;
+    node?: string;
+    at?: { lat: number; lng: number };
+    name?: string;
+  }) => CardRender;
+  // A recording's tracks and waypoints on a map, with the time to select,
+  // open on `part` when it is a track, a segment or a waypoint of it. See
+  // cards/TrackCard.ce.vue.
+  trackView: (document: string, part?: string | null) => CardRender;
+  // One source: its row's status and actions, then how it syncs (each
+  // step's section, charts over the run, the group's log); a step opens
+  // at its section. What it holds is its place, a `nodeView`. See
+  // cards/SourceCard.ce.vue.
+  sourceView: (opts: { group: string; step?: string }) => CardRender;
   // A person: your contact when the handle is linked to one, and each
   // source's record of them, the one the chip was seen in first.
   // Opened by double-clicking a person chip. See cards/PersonCard.ce.vue.
@@ -236,13 +240,19 @@ export type ViewLibs = {
   // app's row and a chip's Annotate… open it. See
   // cards/AnnotationsCard.ce.vue.
   annotationsView: (opts?: { label?: string; target?: string; name?: string }) => CardRender;
-  // Every time series in the time-series index, picked from a list and
-  // drawn on one chart, one axis per unit. Browse on the time-series
+  // Every time series in the time-series index, or with `node` those of
+  // one source or about one node, picked from a list and drawn on one
+  // chart, one axis per unit. Browse on the time-series
   // applet's row opens it. See cards/TimeSeriesCard.ce.vue.
-  timeSeriesView: () => CardRender;
-  // The library as a tree, its sources and their places; the node
-  // opened in it shown beside. See cards/LibraryCard.ce.vue.
-  libraryTreeView: (opts?: import("./cardSources").LibraryOpts) => CardRender;
+  timeSeriesView: (opts?: { node: string; name?: string; source?: string }) => CardRender;
+  // The library as a tree, its sources and their places, down the
+  // sidebar. See cards/LibraryCard.ce.vue.
+  libraryTreeView: () => CardRender;
   // One node of that tree: the search held to it. See libs/nodeView.ts.
-  nodeView: (opts?: { node?: string; name?: string | null; doc?: string | null }) => CardRender;
+  nodeView: (opts?: {
+    node?: string;
+    name?: string | null;
+    q?: string;
+    view?: "list" | "table";
+  }) => CardRender;
 };

@@ -1,0 +1,20 @@
+{
+  "media": [],
+  "label_values": [
+    {
+      "title": "Browser",
+      "dict": [
+        {
+          "title": "",
+          "dict": [
+            {
+              "label": "Browser cookie",
+              "value": "tng-browser-cookie-not-a-real-one"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "fbid": "170100000000401"
+}

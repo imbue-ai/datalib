@@ -1,27 +1,19 @@
 import { test, expect } from "@playwright/test";
-import {
-  cardOf,
-  GRID,
-  PINNED,
-  SHOWN_CARDS,
-  shownCards,
-  shownTabName,
-  tabLabels,
-} from "./grid-helpers";
+import { cardOf, GRID, SHOWN_CARDS, shownTabName, tabLabels, lastPane } from "./grid-helpers";
 
 // A URL naming cards — a link, a popped-out card, a `/chat/<uuid>` link
 // every renderer writes into a document body — opens those cards as a
-// tab of their own. What is open is kept in the layout, not the URL, so
+// tab of their own. What is open is kept in the browser, not the URL, so
 // the address goes back to "/".
 
-// In the tab shown: a tab switched away from keeps its cards mounted.
 const chatPreview = `${SHOWN_CARDS} .chat-preview`;
 
 test("a URL naming cards opens them as a tab, and the address goes back to /", async ({ page }) => {
   await page.goto(GRID);
-  await expect(cardOf(page, "searchView()")).toHaveCount(1);
-  // The pinned tabs, then the grid's, which also calls itself Search.
-  await expect(tabLabels(page)).toHaveText([...PINNED, "Search"]);
+  await expect(cardOf(page, "searchView(")).toHaveCount(1);
+  // The Dashboard a window opens on, then the grid's, in front.
+  await expect(tabLabels(page)).toHaveText(["Data · Dashboard", "Search"]);
+  await expect(shownTabName(page)).toHaveText("Search");
   await expect.poll(() => page.evaluate(() => location.pathname)).toBe("/");
 });
 
@@ -29,10 +21,10 @@ test("the page title names the tab shown", async ({ page }) => {
   await page.goto(GRID);
   await expect(page).toHaveTitle("Search · Datalib");
   await tabLabels(page).first().click();
-  await expect(page).toHaveTitle("Dashboard · Datalib");
+  await expect(page).toHaveTitle("Data · Dashboard · Datalib");
 });
 
-test("a /chat/<uuid> link is the document alone", async ({ page, request }) => {
+test("a /chat/<uuid> link opens the document", async ({ page, request }) => {
   const resp = await request.get("/applet/unified_grid_and_search_index/search?q=&limit=20");
   expect(resp.ok()).toBeTruthy();
   const { rows } = (await resp.json()) as { rows: { document_uuid: string | null }[] };
@@ -42,8 +34,9 @@ test("a /chat/<uuid> link is the document alone", async ({ page, request }) => {
   for (const href of [`/chat/${md}`, `/#/chat/${md}`]) {
     await page.goto(href);
     await expect(page.locator(chatPreview)).toBeVisible({ timeout: 10_000 });
-    await expect(cardOf(page, `documentView("${md}")`)).toHaveCount(1);
-    await expect(shownCards(page)).toHaveCount(1);
+    await expect(lastPane(page).locator(`[data-card-source='documentView("${md}")']`)).toHaveCount(
+      1,
+    );
   }
 });
 

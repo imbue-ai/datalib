@@ -14,10 +14,11 @@ use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::export_files::is_regular_file;
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use serde_json::Value;
 
 use super::db::RawDb;
+use super::held;
 use super::schema_raw::{MapsPhotoFileRow, MapsPhotoRow};
 use datalib_etl::bulk::BulkUpsertable as _;
 use datalib_etl::doltlite_raw::WirePayload;
@@ -67,7 +68,8 @@ pub async fn ingest(
     let mut complete: Vec<MapsPhotoRow> = Vec::new();
     let mut without_media: Vec<(MapsPhotoRow, MediaProblem)> = Vec::new();
     let mut cas_inserts_owned: Vec<PendingCas> = Vec::new();
-    let mut done: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    // Each sidecar finished with, and whether its row holds all of it.
+    let mut done: Vec<(file_changes_scan::ScannedFile, bool)> = Vec::new();
     let mut skipped: Vec<SkippedRecord> = Vec::new();
     for &f in changes.to_read() {
         let file = match changes.read_if_changed(f).await {
@@ -77,10 +79,12 @@ pub async fn ingest(
         };
         let photo = file.and_then(|file| {
             let photo = ingest_one(&f.path, &file.bytes)?;
-            Ok((file.file, photo))
+            let rows = photo.as_ref().map(|p| std::slice::from_ref(&p.row));
+            let held = held::by_rows(&f.rel, &file.bytes, rows.unwrap_or_default());
+            Ok((file.file, held, photo))
         });
         match photo {
-            Ok((file, Some(photo))) => {
+            Ok((file, held, Some(photo))) => {
                 if let Some(c) = photo.cas {
                     cas_inserts_owned.push(c);
                 }
@@ -89,16 +93,17 @@ pub async fn ingest(
                 match photo.media_problem {
                     None => {
                         complete.push(photo.row);
-                        done.push(file);
+                        done.push((file, held));
                     }
                     Some(problem) => without_media.push((photo.row, problem)),
                 }
             }
-            Ok((file, None)) => done.push(file),
+            Ok((file, held, None)) => done.push((file, held)),
             // Not stamped, so it is read again next run, and its row is
             // re-reported until it reads.
             Err(e) => skipped.push(SkippedRecord {
                 entry: f.rel.clone(),
+                severity: Severity::Error,
                 problem: Problem::record(
                     Reason::FetchFailed,
                     &format!("{}: {}", super::shape::shape_rel(&f.rel), e.root_cause()),
@@ -149,8 +154,9 @@ pub async fn ingest(
             }
         }
     }
-    for f in &done {
+    for (f, held) in &done {
         file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
+        held::record(&mut tx, f, *held, now).await?;
     }
     tx.commit().await.context("commit maps_photos tx")?;
     found.skipped("maps_photos", skipped);
@@ -210,11 +216,11 @@ fn ingest_one(json_path: &Path, bytes: &[u8]) -> Result<Option<Photo>> {
     if stem.is_empty() {
         return Ok(None);
     }
-    let when_ts = payload
+    let occurred_at = payload
         .get("creationTime")
         .and_then(|v| v.get("timestamp"))
         .and_then(|v| v.as_str())
-        .map(str::to_string);
+        .map(unix_seconds_as_rfc9557);
     let (cas, media_problem) = match media_beside(json_path) {
         None => (
             None,
@@ -244,7 +250,7 @@ fn ingest_one(json_path: &Path, bytes: &[u8]) -> Result<Option<Photo>> {
                 id: stem,
                 payload: payload_str,
             },
-            when_ts,
+            occurred_at,
         },
         cas,
         media_problem,
@@ -270,4 +276,33 @@ fn content_type_for(path: &Path) -> Option<String> {
         _ => return None,
     };
     Some(ct.to_string())
+}
+
+/// The export's `creationTime.timestamp`, Unix seconds written as text,
+/// as the RFC 9557 time every other `occurred_at` holds: `Z`, since a Unix
+/// stamp names no clock. Text that is not a whole number of seconds is
+/// kept as written, and the render reports it.
+pub fn unix_seconds_as_rfc9557(written: &str) -> String {
+    written
+        .parse::<i64>()
+        .ok()
+        .and_then(|secs| secs.checked_mul(1000))
+        .and_then(datalib_time::IsoOffsetTimestamp::from_unix_millis)
+        .map_or_else(|| written.to_string(), |t| t.to_rfc9557_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unix_seconds_as_rfc9557;
+
+    /// A Maps photo's time is stored as RFC 9557 like every other
+    /// `occurred_at`, and the rung's SQL writes the same text.
+    #[test]
+    fn a_unix_time_is_written_as_rfc9557_with_no_clock() {
+        assert_eq!(
+            unix_seconds_as_rfc9557("1693526400"),
+            "2023-09-01T00:00:00Z"
+        );
+        assert_eq!(unix_seconds_as_rfc9557("soon"), "soon");
+    }
 }

@@ -44,7 +44,7 @@ class CheckBuildPathsTest(unittest.TestCase):
             [
                 str(self.doltlite),
                 str(store),
-                "CREATE TABLE pdf_scan_meta (id TEXT PRIMARY KEY, abs_root TEXT);"
+                "CREATE TABLE pdf_scan_meta (id TEXT PRIMARY KEY, root TEXT);"
                 + f"INSERT INTO pdf_scan_meta VALUES ('tng_pdfs', '{root}');",
             ],
             check=True,
@@ -67,7 +67,7 @@ class CheckBuildPathsTest(unittest.TestCase):
     def test_a_store_holding_the_builds_folder_fails_the_build(self):
         """2026-12-04: the TNG library carried the bazel sandbox's path,
         with the builder's home directory in it, in five raw stores and
-        nine grid rows."""
+        nine nodes."""
         store = self.doltlite_store(f"{self.build_dir}/datalib/fixtures/pdf_tng")
         done = self.check(store)
         self.assertEqual(done.returncode, 1, done.stderr)

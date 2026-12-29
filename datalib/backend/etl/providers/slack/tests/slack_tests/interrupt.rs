@@ -62,7 +62,7 @@ async fn a_stop_ends_the_walk_at_the_next_channel_boundary() {
 
     // The channels the run never started have no coverage, which is all
     // the next run needs to walk them.
-    let reader = datalib_pin::open_reader(&db_path_for(&t.out))
+    let reader = datalib_pin::open_reader_on_main(&db_path_for(&t.out))
         .await
         .unwrap();
     let covered: Vec<String> = test_sql!("SELECT scope FROM coverage ORDER BY scope")

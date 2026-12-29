@@ -9,7 +9,6 @@
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
-use datalib_etl::prune::OwnedBy;
 use datalib_etl_macros::{CasEdgeRow, WirePayloadRow};
 use datalib_sql::{sql, sql_id, Sql};
 
@@ -34,7 +33,6 @@ pub const DATA_TABLES: &[&str] = &[
     ATTACHMENTS,
     REMOTE_MEDIA,
     COWORK_SESSIONS,
-    COWORK_EVENTS,
 ];
 
 /// `users` — one row per Anthropic user UUID.
@@ -98,16 +96,13 @@ pub struct ProjectDocRow {
 pub const PROJECT_DOCS_LISTINGS_DDL: &str =
     "CREATE TABLE IF NOT EXISTS project_docs_listings (id TEXT PRIMARY KEY)";
 
+/// The projects of an org, by which the render names the orgs there are.
+pub const PROJECTS_BY_ORG_INDEX_DDL: &str =
+    "CREATE INDEX IF NOT EXISTS projects_by_org ON projects(org_uuid)";
+
 pub const CONVERSATIONS_BY_ORG: &str = "conversations_org";
 pub const CONVERSATIONS_ORG_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS conversations_org ON conversations(org_uuid)";
-
-/// The project each conversation is in, read off its payload: the render
-/// lists them by seeks over this index alone (docs/dev/doltlite.md, "An
-/// expression index over a payload field").
-pub const CONVERSATIONS_BY_PROJECT_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS conversations_by_project \
-     ON conversations (json_extract(payload, '$.project.uuid'))";
 
 /// `cowork_sessions` — one row per Cowork task run in the cloud, keyed
 /// by its `cse_…` id: the session as `/v1/code/sessions` lists it. Held
@@ -141,24 +136,15 @@ pub struct CoworkEventRow {
     pub sequence_num: Option<i64>,
 }
 
-/// A session's events, by the key `(session_id, id)`: SQLite names a
-/// table's key index `sqlite_autoindex_<table>_1`.
-pub const COWORK_EVENTS_OWNED_BY: OwnedBy<'static> = OwnedBy {
-    index: "sqlite_autoindex_cowork_events_1",
-    column: "session_id",
-};
-
-/// `claude_attachments` — N:M edge between one conversation's
-/// attachment slot and a `cas_objects` blob, written with the
-/// conversation that names the file. `blake3` is null until the CAS
-/// write lands; an edge without bytes is what the attachment loop owes.
-/// Universal CAS-edge shape; see [`datalib_etl::blob_cas::CasEdgeRow`].
+/// `claude_attachments` — a file a conversation or a Cowork task
+/// (`owner_id`) names by its `file_uuid` (`name`), written with its
+/// owner. An edge without bytes is what the attachment loop owes.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "claude_attachments")]
 pub struct ConversationAttachmentRow {
     pub id: String,
-    pub conversation_uuid: String,
-    pub file_uuid: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -171,8 +157,8 @@ pub struct ConversationAttachmentRow {
 #[cas_edge_row(table = "claude_remote_media")]
 pub struct ClaudeRemoteMediaRow {
     pub id: String,
-    pub conversation_uuid: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -199,7 +185,38 @@ pub const LADDER: &[Migration] = &[
         name: "the indexes no statement reads are dropped",
         apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
     },
+    Migration {
+        version: 5,
+        name: "a project's docs listing is aged by its sidecar; cowork events keep no sidecar",
+        apply: |conn| Box::pin(dr::run_statements(conn, &RUNG_5)),
+    },
+    Migration {
+        version: 6,
+        name: "the index of conversations by project is dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &RUNG_6)),
+    },
 ];
+
+/// Rung 5. A project's docs listing is held by its
+/// `project_docs_listings_bookkeeping` row, whose `fetched_at_utc` is
+/// when it was last listed, so the sweep marker that said the same goes.
+/// A Cowork event comes inside its session's fetch, and its sidecar was
+/// never written.
+const RUNG_5: [dr::Statement; 2] = [
+    dr::Statement {
+        what: "deleting the project docs sweep markers",
+        sql: "DELETE FROM sync_scope_state WHERE scope LIKE 'claude:sweep:project\\_docs:%' ESCAPE '\\'",
+    },
+    dr::Statement {
+        what: "dropping cowork_events_bookkeeping",
+        sql: "DROP TABLE IF EXISTS cowork_events_bookkeeping",
+    },
+];
+
+const RUNG_6: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping conversations_by_project",
+    sql: "DROP INDEX IF EXISTS conversations_by_project",
+}];
 
 /// Rung 4.
 const UNREAD_INDEXES: [dr::Statement; 3] = [
@@ -265,7 +282,7 @@ const COWORK_EVENTS_BY_SESSION: [dr::Statement; 6] = [
         what: "a cowork_events table keyed by session",
         sql: "CREATE TABLE cowork_events_by_session (
     id             TEXT NOT NULL,
-    payload        TEXT NULL,
+    payload        BLOB NULL,
     session_id     TEXT NOT NULL,
     sequence_num   INTEGER NULL,
     PRIMARY KEY (session_id, id)
@@ -367,7 +384,7 @@ async fn held_into_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Res
     .await?;
     sql!("claude.migrate.insert_held_attachment_bookkeeping", "INSERT INTO claude_attachments_bookkeeping (id, attempt_count, fetched_at_utc, held_version) \
          SELECT a.id, 0, ?, b.held_version FROM claude_attachments a \
-         JOIN conversations_bookkeeping b ON b.id = a.conversation_uuid \
+         JOIN conversations_bookkeeping b ON b.id = a.owner_id \
          WHERE a.blake3 IS NOT NULL \
             OR a.id IN (SELECT substr(scope_key, length('claude_attachments:') + 1) FROM problems \
                         WHERE scope_kind = ? AND reason = ? AND scope_key LIKE 'claude_attachments:%') \
@@ -387,11 +404,11 @@ pub fn full_ddl() -> Vec<String> {
         UserRow::ddl(),
         OrgRow::ddl(),
         ProjectRow::ddl(),
+        PROJECTS_BY_ORG_INDEX_DDL.to_string(),
         ProjectDocRow::ddl(),
         PROJECT_DOCS_LISTINGS_DDL.to_string(),
         ConversationRow::ddl(),
         CONVERSATIONS_ORG_INDEX_DDL.to_string(),
-        CONVERSATIONS_BY_PROJECT_INDEX_DDL.to_string(),
         CoworkSessionRow::ddl(),
         COWORK_SESSIONS_BY_ORG_INDEX_DDL.to_string(),
         CoworkEventRow::ddl(),

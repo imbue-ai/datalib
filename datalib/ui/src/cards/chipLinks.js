@@ -11,6 +11,7 @@
 const KINDS = new Set([
   "email",
   "tel",
+  "tel_local",
   "slack",
   "discord",
   "signal_aci",
@@ -21,9 +22,15 @@ const KINDS = new Set([
   "gitlab",
   "notion",
   "whatsapp",
+  "apple_photos",
+  "lightroom",
   "me",
   "ai_model",
 ]);
+
+/** Kinds whose value is a uuid, spelled lowercase with dashes: a Signal
+ *  account, a Notion user, a person tagged in Apple Photos or Lightroom. */
+const UUID_KINDS = new Set(["signal_aci", "notion", "apple_photos", "lightroom"]);
 
 // A character that changes how a handle shows without showing itself:
 // a bidi control reorders the text around it, and a zero-width one makes
@@ -47,7 +54,7 @@ export function handleFromUri(href) {
 
 /** The handle a display name spells out, if it is one: an address, a
  *  number in international form, or a handle's URI. Mirrors
- *  `handle_named_by` in `unified_grid_and_search_index/src/people.rs`.
+ *  `Handle::spelled_by` in `datalib/backend/handle`.
  *  @param {string} name
  *  @returns {string | null} */
 export function handleNamedBy(name) {
@@ -85,6 +92,7 @@ function readHandle(href) {
     } catch {
       return null;
     }
+    if (kind === "tel_local") return localTelHandle(value);
     if (kind === "facebook") return facebookHandle(value);
     if (kind === "google") return googleHandle(value);
     if (kind === "linkedin") return linkedinHandle(value);
@@ -104,9 +112,7 @@ function readHandle(href) {
       // A linked id's digits (`Handle::whatsapp_lid`).
       return /^\d+$/.test(value) ? `whatsapp:${value}` : null;
     }
-    if (kind === "signal_aci" || kind === "notion") {
-      // A Signal account id or a Notion user id: a UUID, spelled
-      // lowercase with dashes (`Handle::signal_aci`, `Handle::notion_user`).
+    if (UUID_KINDS.has(kind)) {
       const dashed = dashedUuid(value);
       return dashed ? `${kind}:${dashed}` : null;
     }
@@ -138,15 +144,15 @@ export function uriFromHandle(handle) {
     const [team, user] = value.split("/");
     return `slack://user?team=${team}&id=${user}`;
   }
-  if (kind === "signal_aci") return `datalib:handle/signal_aci/${value}`;
+  if (UUID_KINDS.has(kind)) return `datalib:handle/${kind}/${value}`;
   if (kind === "facebook") return `datalib:handle/facebook/${percentEncode(value)}`;
   if (kind === "linkedin") return `https://www.linkedin.com/in/${percentEncode(value)}`;
   if (
+    kind === "tel_local" ||
     kind === "discord" ||
     kind === "google" ||
     kind === "github" ||
     kind === "gitlab" ||
-    kind === "notion" ||
     kind === "whatsapp" ||
     kind === "me" ||
     kind === "ai_model"
@@ -175,6 +181,16 @@ function telHandle(raw) {
     ? digits.length === 11
     : digits.length >= 7 && digits.length <= 15 && !digits.startsWith("0");
   return plausible ? `tel:+${digits}` : null;
+}
+
+/** `Handle::tel_local`: a number with no country code, by its digits less
+ *  what is dialled before it (any leading zero, the 1 before ten digits).
+ *  @param {string} value
+ *  @returns {string | null} */
+function localTelHandle(value) {
+  if (!/^\d+$/.test(value)) return null;
+  const digits = value.replace(/^0+/, "").replace(/^1(?=[1-9]\d{9}$)/, "");
+  return digits.length >= 7 && digits.length <= 15 ? `tel_local:${digits}` : null;
 }
 
 /** `rest` (what follows the `+`) without a `(0)` after the country code.
@@ -267,11 +283,16 @@ function facebookHandle(value) {
   return null;
 }
 
-/** A Google account by the name it shows, `name/<name>` with its
- *  whitespace collapsed (`Handle::google_name`).
+/** A Google account by its id, `id/<digits>` (`Handle::google_id`), or
+ *  by the name it shows, `name/<name>` with its whitespace collapsed
+ *  (`Handle::google_name`).
  *  @param {string} value
  *  @returns {string | null} */
 function googleHandle(value) {
+  if (value.startsWith("id/")) {
+    const id = value.slice("id/".length).trim();
+    return /^\d{1,30}$/.test(id) ? `google:id/${id}` : null;
+  }
   if (!value.startsWith("name/")) return null;
   const name = collapseWhitespace(value.slice("name/".length));
   // eslint-disable-next-line no-control-regex
@@ -297,26 +318,6 @@ function percentEncode(value) {
   return encodeURIComponent(value)
     .replace(/%2F/g, "/")
     .replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-
-/** The group or step a `datalib:group/<id>` or `datalib:step/<id>` URI
- *  names, or null. Plain JavaScript (above), so it cannot use `uri.ts`;
- *  what reads a name to act on it (the Library, the router) goes through
- *  `uri.ts` and `datalib_uri::Name`, which check the id.
- *  @param {string} href
- *  @returns {{ kind: "group" | "step", id: string } | null} */
-export function entityFromUri(href) {
-  const m = /^datalib:(group|step)\/(.+)$/.exec(href.trim());
-  if (!m) return null;
-  return { kind: /** @type {"group" | "step"} */ (m[1]), id: m[2] };
-}
-
-/** The URI a group or step is named by; `entityFromUri` reads it back.
- *  @param {"group" | "step"} kind
- *  @param {string} id
- *  @returns {string} */
-export function uriFromEntity(kind, id) {
-  return `datalib:${kind}/${id}`;
 }
 
 /** The contact a `datalib:contact/<id>` URI names, or null. Mirrors
@@ -346,8 +347,7 @@ export function writeContactPage(page) {
 }
 
 /** The markdown-it plugin: an explicit link whose href names a handle
- *  gets `class="chip"` and `data-handle`; one naming a group or a step,
- *  `class="chip"` and `data-entity` (its URI); one naming a contact's page,
+ *  gets `class="chip"` and `data-handle`; one naming a contact's page,
  *  `class="chip"` and `data-contact-page`. A link linkify made from a bare
  *  address in running text is left alone — its token says so — so a
  *  signature's address stays an address. With `env.chipMark`, each mark
@@ -363,12 +363,10 @@ export function chipLinks(md) {
     const href = token.attrGet("href");
     if (token.markup !== "linkify" && typeof href === "string") {
       const handle = handleFromUri(href);
-      const entity = handle ? null : entityFromUri(href);
       const page = contactPageFromUri(href);
-      if (handle || entity || page) {
+      if (handle || page) {
         token.attrJoin("class", "chip");
         if (handle) token.attrSet("data-handle", handle);
-        else if (entity) token.attrSet("data-entity", href.trim());
         else token.attrSet("data-contact-page", page);
         if (typeof env?.chipMark === "string") token.attrSet("data-chip-mark", env.chipMark);
       }

@@ -76,6 +76,7 @@ impl NotShown {
             .collect();
         Some(SkippedRecord {
             entry: PART.to_string(),
+            severity: Severity::Warning,
             problem: Problem::explained(
                 Reason::DeliberateLoss,
                 None,
@@ -83,8 +84,7 @@ impl NotShown {
                     "In the last backup read, stored and not shown: {}",
                     said.join(", ")
                 ),
-            )
-            .severity(Severity::Warning),
+            ),
         })
     }
 }

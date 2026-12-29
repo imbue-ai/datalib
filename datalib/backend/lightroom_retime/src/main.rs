@@ -98,7 +98,10 @@ async fn main() -> Result<ExitCode> {
             return Ok(ExitCode::FAILURE);
         }
     };
-    let stamp = chrono::Local::now().format("%Y%m%dT%H%M%S").to_string();
+    let stamp = datalib_time::IsoOffsetTimestamp::now_local()
+        .wall()
+        .strftime("%Y%m%dT%H%M%S")
+        .to_string();
     let report = run(&cli.catalog, edits, cli.write, &stamp).await?;
     if cli.json {
         print_json(&report);

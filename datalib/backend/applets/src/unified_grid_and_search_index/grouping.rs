@@ -4,10 +4,11 @@
 //! columns by id; one no table column holds (Score) cannot group.
 
 use datalib_unified_grid_and_search_index::group::Within;
-use datalib_unified_grid_and_search_index::view::{group_column, View};
+use datalib_unified_grid_and_search_index::kind_columns::RowValue;
+use datalib_unified_grid_and_search_index::view::{group_value, View};
 
-pub fn parse_by<V: View>(spelled: &str) -> Result<Vec<V::Column>, String> {
-    spelled.split(',').map(group_column::<V>).collect()
+pub fn parse_by<V: View>(spelled: &str) -> Result<Vec<RowValue<V::Column>>, String> {
+    spelled.split(',').map(group_value::<V>).collect()
 }
 
 pub fn parse_within<V: View>(spelled: &str) -> Result<Vec<Within<V::Column>>, String> {
@@ -17,7 +18,7 @@ pub fn parse_within<V: View>(spelled: &str) -> Result<Vec<Within<V::Column>>, St
         .into_iter()
         .map(|(id, value)| {
             Ok(Within {
-                column: group_column::<V>(&id)?,
+                by: group_value::<V>(&id)?,
                 value,
             })
         })
@@ -29,16 +30,24 @@ mod tests {
     use super::*;
     use datalib_schema::datalib_nodes::DatalibNodeColumn;
     use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
+    use datalib_unified_grid_and_search_index::kind_columns;
 
     #[test]
     fn columns_are_named_by_the_grids_ids() {
         assert_eq!(
             parse_by::<GridColumn>("source_ref,kind"),
-            Ok(vec![DatalibNodeColumn::SourceId, DatalibNodeColumn::Kind])
+            Ok(vec![
+                RowValue::Column(DatalibNodeColumn::SourceId),
+                RowValue::Column(DatalibNodeColumn::Kind)
+            ])
         );
         assert_eq!(
             parse_by::<GridColumn>("created_at"),
-            Ok(vec![DatalibNodeColumn::CreatedAtUtc])
+            Ok(vec![RowValue::Column(DatalibNodeColumn::CreatedAtUtc)])
+        );
+        assert_eq!(
+            parse_by::<GridColumn>("severity"),
+            Ok(vec![RowValue::OfKind(&kind_columns::SEVERITY)])
         );
         assert!(parse_by::<GridColumn>("score")
             .unwrap_err()
@@ -52,11 +61,11 @@ mod tests {
             parse_within::<GridColumn>(r#"[["kind","Chat"],["author",null]]"#),
             Ok(vec![
                 Within {
-                    column: DatalibNodeColumn::Kind,
+                    by: RowValue::Column(DatalibNodeColumn::Kind),
                     value: Some("Chat".into())
                 },
                 Within {
-                    column: DatalibNodeColumn::Author,
+                    by: RowValue::Column(DatalibNodeColumn::Author),
                     value: None
                 },
             ])

@@ -1,61 +1,42 @@
 # photo-common — one way every photo source renders a photo
 
-Lightroom and Apple Photos each read their own database into a
-`NormalizedPhoto` (`datalib/backend/photo_schema`) and hand it to this
-crate. This crate makes the photo's grid row, the words it answers to
-in search, and the `RenderedDocument` the render store keeps. A third
-photo source fills the same struct and gets the same grid, search and
-`photos` applet without writing any of that again.
+A photo source reads its own database and says what each photo is; this
+crate makes the nodes. A source has two things to give:
 
-What each source still does itself:
+- **Each photo**, as a [`PhotoDoc`](src/document.rs): the
+  `NormalizedPhoto` (`datalib/backend/photo_schema`), its time and offset
+  and where its pictures are included, the path of each album it is in,
+  the place it sits in and those it is filed under. `PhotoSource::photo`
+  makes the photo's node: a document that is one thing, with one section.
+- **Each place**, a folder, an album, a keyword or a person: its name and
+  what it is in. `PhotoSource::place` makes its node, and `library` that
+  of the library and the sections it lists the others under
+  ([`places.rs`](src/places.rs)).
 
-- reads its tables (`lightroom_render/src/read.rs`,
-  `apple_photos_render/src/read.rs`);
-- fills the `NormalizedPhoto`, its time and offset included, and says
-  where its pictures are (`Pictures::Lightroom`,
-  `Pictures::ApplePhotos`), which the `photos` applet reads;
-- lays out its own Library tree: the folders, albums, keywords and
-  people a photo is filed under (`src/tree.rs` in each), with
-  [`Places`](src/places.rs) to emit each container once.
+A photo with no time zone the source can name is read as UTC, answers
+to `time_zone:unknown`, and carries a warning on its own document
+(`problems::assumed_utc`).
 
-## What a source hands over
-
-A [`PhotoDoc`](src/document.rs) is the photo, the path of each album or
-collection it is in (the folders or sets above it, then its own name),
-and the source's own id for it. `build` returns the photo with its
-`albums` written as those paths joined by ` › `, its grid row, its
-front matter and its one section. `document` makes the
-`RenderedDocument`: the row is the photo's own node, so a photo is one
-row in the grid, filed where its source's tree puts it.
-
-A photo with no time zone the source can name is read as UTC.
-`problems::assumed_utc` writes the one warning row that counts them, and
-each such photo answers to `time_zone:unknown`.
+Both sources mirror a SQLite database whose columns take any type, so
+[`rows.rs`](src/rows.rs) reads a column as text or a number, or as
+nothing where it is neither.
 
 ## What a photo answers to in search
 
-`terms` lists them; each is a key of the search language
-(`docs/user/searching.md`):
+`terms` lists them, and the keys that read them are in
+[`searching.md`](../../../../docs/user/searching.md). What is not plain from
+the names: a keyword brings every keyword above it in a keyword tree; an
+album or collection, each folder or set above it and the whole path;
+`label:` finds each keyword, person and album path; the people in it are
+the row's `people`, by the handle their source has for them; and the place is its
+place names, beside the row's own `h3` column.
 
-| key | from |
-| --- | --- |
-| `keyword:` | each keyword, and every keyword above it in a keyword tree |
-| `pictured:` (read by `with:` too) | each person named in it |
-| `collection:` | each album or collection, each folder or set above it, and the whole path |
-| `label:` | each keyword, person and album path |
-| `rating:`, `pick:` | its stars; `up` or `down` for a Lightroom pick flag |
-| `place:` | its place names, and its location's H3 cells through the row's own column |
-| `title:` | its title and headline |
-| `time_zone:unknown` | a time read as UTC |
-
-Its caption has no key of its own: it is in the photo's one section,
-which free text and the embeddings read.
-
-A favourite in Apple Photos is a heart on the photo's page and no search
-key yet.
+Its caption is no term: it is in the photo's one section. A favourite in
+Apple Photos is a heart on the photo's page and no search key yet.
 
 ## Changing it
 
 A change to what this crate writes changes every photo source's
-documents: bump `RENDER_VERSION` in each of `lightroom_render/src/photo.rs`
-and `apple_photos_render/src/photo.rs`, so each re-renders.
+documents: bump `RENDER_VERSION` in each of
+`lightroom_render/src/organize.rs` and
+`apple_photos_render/src/organize.rs`.

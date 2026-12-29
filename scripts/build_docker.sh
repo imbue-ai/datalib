@@ -33,9 +33,10 @@
 #   REPO          owner/name on GitHub (default imbue-ai/datalib)
 #   IMAGE_NAME    registry image ref (default ghcr.io/imbue-ai/datalib)
 #
-# The demo library is this checkout's TNG library, built with
-# `bazelisk build //tests/fixtures:ingested_tng`, which runs every
-# source's sync over the fixtures and so takes a few minutes cold.
+# The demo library is this checkout's Pride and Prejudice sample library,
+# built with `bazelisk build //examples/pride_and_prejudice:library`,
+# which syncs every source over the story's files and so takes a few
+# minutes cold.
 #
 # Requires: docker (with buildx), bazelisk, gh, tar. The tarballs come via
 # `gh release download`, so `gh auth login` must have been run; the
@@ -85,9 +86,9 @@ trap 'rm -rf "${ctx}"' EXIT INT TERM
 cp datalib/docker/Dockerfile "${ctx}/Dockerfile"
 cp datalib/docker/entrypoint.sh "${ctx}/entrypoint.sh"
 cp third-party/embedding_models/NOTICE "${ctx}/gemma-NOTICE"
-bazelisk build //tests/fixtures:ingested_tng //tests/fixtures/curated:tng
-datalib/docker/stage_demo.sh "${ctx}" bazel-bin/tests/fixtures/ingested \
-    bazel-bin/tests/fixtures/curated/datalib_curated.tar
+bazelisk build //examples/pride_and_prejudice:library
+unzip -q bazel-bin/examples/pride_and_prejudice/pride_and_prejudice_library.zip -d "${ctx}"
+mv "${ctx}"/*.datalib "${ctx}/demo"
 mkdir -p "${ctx}/dist/amd64" "${ctx}/dist/arm64"
 
 # The binaries tarball, and the CPU runtime asset the Dockerfile unpacks

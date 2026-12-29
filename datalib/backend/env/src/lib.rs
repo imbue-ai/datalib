@@ -30,6 +30,15 @@ names! { APPLET_PROTOCOL:
     DATALIB_APPLET_SECRET_FILE,
 }
 
+/// The flag, without its `--`, the gateway of a library served read-only
+/// adds to each applet's command line. Not a variable, but named here with
+/// the rest of what the gateway and an applet both spell.
+pub const APPLET_READ_ONLY_FLAG: &str = "read-only";
+
+/// What an applet started with [`APPLET_READ_ONLY_FLAG`] adds to its ready
+/// line, after a space, to say it refuses every route but its reads.
+pub const APPLET_READY_READ_ONLY: &str = "read_only";
+
 /// The header the gateway sends an applet's secret in, the value of the
 /// file [`DATALIB_APPLET_SECRET_FILE`] names. Lower-case, as axum and the
 /// applets' hand-rolled parser present header names.
@@ -41,16 +50,18 @@ names! { LATCHKEY:
     LATCHKEY_KEYRING_SERVICE_NAME,
 }
 
-/// macOS's allocator setting the runner turns to `0` for every step:
+/// macOS's allocator setting the runner turns to `0` for every step and
+/// the server for every applet, and what they start inherits:
 /// otherwise it keeps freed large blocks for reuse, and a step that churns
 /// big buffers holds gigabytes it no longer uses.
 pub const MALLOC_LARGE_CACHE: &str = "MallocLargeCache";
 
 /// The variables WhatsApp's and Signal's ingests read their backup secret
-/// from when their params name none. A step is handed them only when its
-/// params name them, as the wizard writes.
+/// from, and Beeper's its API token, when their params name none. A step
+/// is handed them only when its params name them, as the wizard writes.
 pub const WHATSAPP_BACKUP_DECRYPTION_KEY: &str = "WHATSAPP_BACKUP_DECRYPTION_KEY";
 pub const SIGNAL_BACKUP_PASSPHRASE: &str = "SIGNAL_BACKUP_PASSPHRASE";
+pub const BEEPER_API_TOKEN: &str = "BEEPER_API_TOKEN";
 
 /// Set by the desktop app on the server of a library in the protected
 /// folder, whose latchkey store a person's terminal cannot reach. Children
@@ -74,12 +85,13 @@ pub const DATALIB_OUTER_SANDBOX: &str = "DATALIB_OUTER_SANDBOX";
 pub const DATALIB_STEP_SANDBOX: &str = "DATALIB_STEP_SANDBOX";
 
 /// Names of more variables every child is handed, comma-separated: for a
-/// custom step or applet that reads one of its own, or a test harness.
+/// custom step or applet that reads one of its own, a switch a person
+/// debugging sets, a checkout's launcher, or a test harness.
 pub const DATALIB_CHILD_ENV: &str = "DATALIB_CHILD_ENV";
 
 /// Set to anything but empty to log a heavy statement with its parameters'
 /// values in place (`datalib_sql_work`), for debugging one's own library.
-/// Handed to every child, so one switch reaches every step and applet.
+/// It reaches a step or an applet only where [`DATALIB_CHILD_ENV`] names it.
 pub const DATALIB_SQL_VALUES: &str = "DATALIB_SQL_VALUES";
 
 /// A folder `datalib_sql_work` records every statement a process runs in,
@@ -107,14 +119,17 @@ pub enum Child {
     Applet,
     /// latchkey itself, run by the server's sign-in wizard.
     Latchkey,
-    /// The `embed` step's driver of Modal's SDK, run on the bundled Node
-    /// (`datalib_step::modal`).
+    /// The driver of Modal's SDK that the `embed` and `embed_images` steps
+    /// run on the bundled Node (`datalib_step::modal`).
     Modal,
 }
 
 /// What every child needs to run at all: where programs, home and
 /// scratch space are, the locale and zone, the proxy and certificates a
-/// network may require, and how this build logs and finds its runtime.
+/// network may require, and how this build logs. No variable of Datalib's
+/// own is here: a launcher, a test or a person debugging names the ones
+/// it sets in [`DATALIB_CHILD_ENV`], and what a step or an applet must be
+/// told, such as the models folder, its parent sets on it.
 const EVERY_CHILD: &[&str] = &[
     "PATH",
     "HOME",
@@ -148,15 +163,7 @@ const EVERY_CHILD: &[&str] = &[
     "RUST_LOG",
     "RUST_BACKTRACE",
     "RUST_LIB_BACKTRACE",
-    "DATALIB_RUNTIME_DIR",
-    "DATALIB_ALLOW_NPX",
-    "NPX_BIN",
-    "DATALIB_GIT_HASH",
-    "DATALIB_POOL_ACQUIRE_SECS",
-    DATALIB_SQL_VALUES,
-    "DATALIB_MODELS_NO_FETCH",
-    "DATALIB_QMD_MODELS_NO_FETCH",
-    "DATALIB_NO_FETCH",
+    MALLOC_LARGE_CACHE,
     // Bazel's, so a child of a test finds its runfiles and keeps out of
     // the host's caches.
     "RUNFILES_DIR",
@@ -282,8 +289,8 @@ mod tests {
         assert!(!hands_down("LATCHKEY_ENCRYPTION_KEY", Child::Modal, &[]));
     }
 
-    /// A switch only tests set reaches no child of a real install: the
-    /// test that sets it names it in `DATALIB_CHILD_ENV`.
+    /// A variable of Datalib's own reaches no child unless whoever set it
+    /// names it in `DATALIB_CHILD_ENV`.
     #[test]
     fn a_test_s_switch_reaches_a_child_only_when_named() {
         let switches = [
@@ -295,8 +302,15 @@ mod tests {
             "DATALIB_SEARCH_NOW",
             "DATALIB_SEARCH_NO_WARM",
             "DATALIB_CACHE_DIR",
+            "DATALIB_RUNTIME_DIR",
+            "DATALIB_GIT_HASH",
+            "DATALIB_POOL_ACQUIRE_SECS",
+            "DATALIB_MODELS_DIR",
+            "DATALIB_MODELS_NO_FETCH",
+            "DATALIB_NO_FETCH",
             DATALIB_EMBED_THREADS,
             DATALIB_SQL_CENSUS,
+            DATALIB_SQL_VALUES,
         ];
         for name in switches {
             for child in [Child::Step, Child::Applet, Child::Latchkey, Child::Modal] {

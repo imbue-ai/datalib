@@ -11,7 +11,7 @@
 //
 // `selectedSectionUuid` picks which section to scroll to and visually
 // highlight via the `.msg.selected` CSS rule. The value must match the
-// grid row's `uuid` exactly — for messages that's the message UUID;
+// node's `uuid` exactly — for messages that's the message UUID;
 // for block rows it's the prefixed form (`tu-…`/`tr-…`/`th-…`) the
 // renderer emits.
 
@@ -19,7 +19,8 @@
 // inside a shadow root, so document-head styles don't reach it. The
 // body's stylesheet (`documentBody.css`) goes in with the frame's document.
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
-import type { BodyNode, EdgeOut } from "@/api";
+import type { BodyNode, DocProblem, EdgeOut, NamedPerson } from "@/api";
+import { decoratePageTitle } from "./nodeChip";
 import { decorateRemoteMedia, type RemoteRef } from "./remoteMedia";
 import { copyWithHandles, decorateHandles, people } from "./contacts";
 import { contactPages, decorateContactPages, movesPages } from "./contactPages";
@@ -37,8 +38,11 @@ import {
 } from "./chipActions";
 import { decorateChatDays, decorateDates, rewriteDatesForCopy } from "./dates";
 import { decorateLabels } from "./labelChip";
+import { decorateSectionProblems, dropSectionProblemsForCopy } from "./sectionProblems";
+import { decoratePlaces } from "./placeChip";
 import { timeView } from "@/config/timeView";
 import { decorateEntities, entities } from "./entities";
+import { rangeOfQuote } from "./quotePlace";
 import { renderDocument } from "./renderDocument";
 import { NEAR_END_PX, growth } from "./pieceWindow";
 import { mountTimeSeries } from "./timeSeriesEmbed";
@@ -58,6 +62,7 @@ import {
   injectCopyLinkButtons,
   openEnclosingDetails,
   scrollSectionToTop,
+  scrollIntoSight,
   sectionEl,
 } from "./chatSections.js";
 
@@ -65,6 +70,9 @@ const props = defineProps<{
   /** The body as the renderer's pieces (`renderDocument`). */
   pieces: BodyNode[];
   selectedSectionUuid?: string | null;
+  /** What a search result quoted of the selected section, or of the body
+   *  when none is: marked, and scrolled to where it is out of sight. */
+  quote?: string | null;
   /**
    * Outgoing edges for the doc we're rendering. ChatBody decorates
    * every `[data-section-uuid]` whose value appears as the
@@ -90,6 +98,9 @@ const props = defineProps<{
   documentUuid?: string | null;
   /** The document's title, written into a 🔗 link for a person to read. */
   docTitle?: string | null;
+  /** Who a conversation with no name of its own is named after: its
+   *  heading is drawn as their chips (`nodeChip.ts::decoratePageTitle`). */
+  titlePeople?: NamedPerson[];
   /**
    * Which of the body's remote references a person let load: the
    * allow-list applied by the server (`remoteMedia.ts`). Absent: none.
@@ -105,6 +116,9 @@ const props = defineProps<{
   /** The source this document came from: a person card opened from one
    *  of its chips leads with that source's record. */
   sourceId?: string | null;
+  /** The document's problems: each that names a section is drawn there
+   *  (`sectionProblems.ts`). */
+  problems?: readonly DocProblem[];
 }>();
 
 const emit = defineEmits<{
@@ -157,6 +171,7 @@ function render(nodes: readonly BodyNode[]) {
   return renderDocument(nodes, {
     accept: props.remoteAccept,
     held: props.keyHeld,
+    document: props.documentUuid ?? undefined,
   });
 }
 
@@ -200,6 +215,16 @@ const stopPagePeople = people.subscribe((handles) => {
 onBeforeUnmount(stopPagePeople);
 onBeforeUnmount(stopPages);
 
+/// The heading over a conversation named after its people, as their chips.
+function redrawPageTitle() {
+  const root = body.value;
+  if (root && props.documentUuid) {
+    decoratePageTitle(root, props.documentUuid, props.titlePeople ?? []);
+  }
+}
+watch(() => props.titlePeople, redrawPageTitle);
+onBeforeUnmount(people.subscribe(redrawPageTitle));
+
 // The same for the group and step chips, answered by `entities`.
 const stopEntities = entities.subscribe((uris) => {
   const root = body.value;
@@ -242,11 +267,17 @@ function onHandleChipClick(ev: MouseEvent) {
   if (chipAt(ev) && !isBrowserClick(ev)) ev.preventDefault();
 }
 
+/// A click on a place chip is safe too: its `geo:` href is never
+/// followed, even with a modifier; the map is its double-click.
+function onPlaceChipClick(ev: MouseEvent) {
+  if (asElement(ev.target)?.closest("a.chip[data-geo]")) ev.preventDefault();
+}
+
 /// Double-click opens the chip's card: a person's, led by this
 /// document's source, or a group's or a step's (docs/dev/chips.md § Clicks).
 function onChipDblClick(ev: MouseEvent) {
   const el = chipElAt(asElement(ev.target));
-  const chip = el ? chipOf(el) : null;
+  const chip = el ? chipOf(el, ev.target) : null;
   if (!el || !chip || (chip.ref.kind === "person" && isBrowserClick(ev))) return;
   ev.preventDefault();
   ev.stopPropagation();
@@ -418,15 +449,63 @@ function applySelection(scroll = true) {
   for (const el of body.value.querySelectorAll(".msg.selected")) {
     el.classList.remove("selected");
   }
-  if (!props.selectedSectionUuid) return;
-  const target = sectionEl(body.value, props.selectedSectionUuid);
-  if (!target) return;
-  target.classList.add("selected");
-  openEnclosingDetails(target);
-  // A clamped message shows only its first screenful, so a selection
-  // deeper than that would be highlighted where nobody can see it.
-  target.closest(".msg--clamped")?.classList.remove("msg--clamped");
-  if (scroll) scrollSectionToTop(target);
+  const target = props.selectedSectionUuid
+    ? sectionEl(body.value, props.selectedSectionUuid)
+    : null;
+  if (target) {
+    target.classList.add("selected");
+    reveal(target);
+    if (scroll) scrollSectionToTop(target);
+  }
+  markQuote(scroll);
+  if (scroll) holdQuote();
+}
+
+/// Open what hides `el`: the folds around it, and its message's clamp,
+/// which shows only the first screenful.
+function reveal(el: HTMLElement) {
+  openEnclosingDetails(el);
+  el.closest(".msg--clamped")?.classList.remove("msg--clamped");
+}
+
+function quotedElement(): HTMLElement | null {
+  if (!body.value || !props.selectedSectionUuid) return body.value;
+  return sectionEl(body.value, props.selectedSectionUuid);
+}
+
+/// Mark what was quoted, unless all of its section is on the screen at
+/// once: it is then found by eye, and the section's own highlight is enough.
+function markQuote(scroll: boolean) {
+  const within = quotedElement();
+  const win = within?.ownerDocument.defaultView as (Window & typeof globalThis) | null | undefined;
+  // Safari before 17.2 has no highlights: the quote is then only scrolled to.
+  const marks: HighlightRegistry | undefined = win?.CSS?.highlights;
+  marks?.delete("quoted");
+  if (!win || !within || !props.quote) return;
+  if (within.getBoundingClientRect().height <= win.innerHeight) return;
+  const range = rangeOfQuote(within, props.quote);
+  const holder = range?.startContainer.parentElement;
+  if (!range || !holder) return;
+  reveal(holder);
+  marks?.set("quoted", new win.Highlight(range));
+  if (scroll) scrollIntoSight(holder, range);
+}
+
+/// Pictures, chips and charts take their height after the body is drawn,
+/// and push the quote down or make its section taller than the screen: it
+/// is placed again at each, until the reader moves.
+let quoteHeld: ResizeObserver | null = null;
+function letGoOfQuote() {
+  quoteHeld?.disconnect();
+  quoteHeld = null;
+}
+function holdQuote() {
+  letGoOfQuote();
+  const within = quotedElement();
+  const win = within?.ownerDocument.defaultView as (Window & typeof globalThis) | null | undefined;
+  if (!win || !within || !props.quote) return;
+  quoteHeld = new win.ResizeObserver(() => markQuote(true));
+  quoteHeld.observe(within);
 }
 
 /// Fill the frame and decorate.
@@ -491,18 +570,23 @@ function paint() {
   const anchor = topOnScreen(el);
   const kind = draw(el);
   if (kind === "new") emit("painted");
+  // What was held is gone, or is the body and grew by a page.
+  if (kind === "new" || (kind === "grew" && !props.selectedSectionUuid)) letGoOfQuote();
   chartStops.push(mountTimeSeries(el));
   // The document card's title bar has the page's own ID button.
   injectCopyLinkButtons(el, { pageTitle: false });
   decorateRemoteMedia(el);
   decorateLongMessages(el);
+  redrawPageTitle();
   void redrawHandles();
   void redrawContactPages();
   void decorateEntities(el);
   decorateDates(el);
   decorateChatDays(el);
   decorateLabels(el);
+  decoratePlaces(el);
   decorateEdgeSources();
+  decorateSectionProblems(el, props.problems ?? []);
   if (kind === "grew" && anchor) {
     // A page drawn above pushed what the reader was looking at down; put
     // it back where it was, decorations and all.
@@ -531,6 +615,7 @@ function onFrameLinkClick(ev: MouseEvent) {
 }
 
 function releaseFrame() {
+  letGoOfQuote();
   unmountCharts();
   for (const stop of frameStops) stop();
   frameStops = [];
@@ -552,6 +637,7 @@ function onFrameLoad() {
   on("click", (ev) => {
     onEntityChipClick(ev);
     onHandleChipClick(ev);
+    onPlaceChipClick(ev);
     onBodyEdgeClick(ev);
     onCopyClick(ev);
     onRemoteChipClick(ev);
@@ -562,6 +648,7 @@ function onFrameLoad() {
     // A right button's auxclick belongs to the context menu, not the link.
     if (ev.button === 2) return;
     onEntityChipClick(ev);
+    onPlaceChipClick(ev);
     onFrameLinkClick(ev);
     finishFrameClick(ev);
   });
@@ -570,12 +657,16 @@ function onFrameLoad() {
   on("mouseover", onBodyMouseOver);
   on("mouseout", onBodyMouseOut);
   on("scroll", askNearEnds);
+  for (const input of ["wheel", "touchmove", "keydown", "pointerdown"] as const) {
+    on(input, letGoOfQuote);
+  }
   on("copy", (ev) => {
     const title = props.docTitle ?? "";
     copyWithHandles(ev, doc.body, (f) => {
       const dates = rewriteDatesForCopy(f);
       const links = rewriteLinkButtonsForCopy(f, title);
-      return dates || links;
+      const problems = dropSectionProblemsForCopy(f);
+      return dates || links || problems;
     });
   });
   on("contextmenu", (ev) => {
@@ -609,7 +700,7 @@ watch(timeView, () => {
   decorateChatDays(body.value);
 });
 watch(
-  () => props.selectedSectionUuid,
+  () => [props.selectedSectionUuid, props.quote],
   async () => {
     // nextTick guards against a parent setting the prop in the same
     // tick that it loads a new conversation: the new body must be painted
@@ -623,6 +714,13 @@ watch(
   async () => {
     await nextTick();
     decorateEdgeSources();
+  },
+);
+watch(
+  () => props.problems,
+  async () => {
+    await nextTick();
+    if (body.value) decorateSectionProblems(body.value, props.problems ?? []);
   },
 );
 watch(

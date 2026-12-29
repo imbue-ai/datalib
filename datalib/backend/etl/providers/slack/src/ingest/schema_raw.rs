@@ -193,8 +193,8 @@ pub struct MessageRow {
     pub channel_id: String,
     pub ts: String,
     pub thread_ts: Option<String>,
-    pub thread_root_uuid: String,
-    pub is_thread_root: i64,
+    pub thread_key: String,
+    pub is_top_level: i64,
     pub user_id: Option<String>,
 }
 
@@ -218,12 +218,12 @@ pub const MESSAGE_VOLATILE_PATHS: &[dr::VolatilePath] =
 pub const MESSAGES_BY_CHANNEL_TS_INDEX_DDL: &str =
     "CREATE INDEX IF NOT EXISTS messages_by_channel_ts ON messages(channel_id, ts)";
 
-/// Index on `messages(thread_root_uuid)` — supports per-thread loads
+/// Index on `messages(thread_key)` — supports per-thread loads
 /// on the render side, and a thread's prune.
 pub const MESSAGES_BY_THREAD: &str = "messages_by_thread";
 
 pub const MESSAGES_BY_THREAD_INDEX_DDL: &str =
-    "CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread_root_uuid)";
+    "CREATE INDEX IF NOT EXISTS messages_by_thread ON messages(thread_key)";
 
 /// `threads` — one row per thread whose replies have been asked for,
 /// keyed like its root message ([`slack_thread_key`]). The row is only
@@ -236,20 +236,14 @@ pub const THREADS: &str = "threads";
 
 pub const THREADS_DDL: &str = "CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY)";
 
-/// `slack_attachments` — N:M edge between one Slack message's
-/// attachment slot and a `cas_objects` blob. Replaces this provider's
-/// use of the shared `blob_refs` table. Universal CAS-edge shape:
-/// `id` (synth `"{message_uuid}#{file_id}"`), owning FK
-/// (`message_uuid`, indexed so per-thread loads on the render side
-/// stay cheap), upstream ref (`file_id`, also indexed for the
-/// `blake3 IS NOT NULL` skip-check), `blake3` (null until the CAS
-/// write lands). See [`datalib_etl::blob_cas::CasEdgeRow`].
+/// `slack_attachments` — a file a message carries: `owner_id` is the
+/// message's `messages.id`, `name` Slack's file id (`F…`).
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "slack_attachments")]
 pub struct SlackAttachmentRow {
     pub id: String,
-    pub message_uuid: String,
-    pub file_id: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -279,15 +273,15 @@ pub fn custom_emoji_payload(name: &str, value: &str) -> serde_json::Value {
 }
 
 /// The image of a `custom_emoji` row with a `url`: an edge from the
-/// emoji's name to the bytes at that address, fetched by
-/// `datalib_etl_web::remote_media::fetch_own`. A page names the image by
-/// its key, the URL, held or not.
+/// emoji's name (`owner_id`) to the bytes at that address (`name`),
+/// fetched by `datalib_etl_web::remote_media::fetch_own`. A page names
+/// the image by its key, the URL, held or not.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "custom_emoji_images")]
 pub struct CustomEmojiImageRow {
     pub id: String,
+    pub owner_id: String,
     pub name: String,
-    pub url: String,
     pub blake3: Option<String>,
 }
 
@@ -329,14 +323,6 @@ pub fn split_read_mark(payload: &serde_json::Value) -> (serde_json::Value, Optio
         .as_object_mut()
         .and_then(|fields| fields.remove("last_read"));
     (rest, mark.and_then(|m| m.as_str().map(String::from)))
-}
-
-/// The `read_marks` id of a conversation's mark is its conversation id,
-/// as in `channels`; of a followed thread's, its [`slack_thread_key`].
-/// They cannot collide: a thread key has two `#`, and a Slack
-/// conversation id is letters and digits.
-pub fn is_thread_mark(id: &str) -> bool {
-    id.contains('#')
 }
 
 /// `bookmarks` — the links and pinned messages in a conversation's
@@ -453,6 +439,20 @@ pub const LADDER: &[Migration] = &[
         name: "custom_emoji and the edges to their images",
         apply: |conn| Box::pin(custom_emoji_tables(conn)),
     },
+    Migration {
+        version: 5,
+        name: "a message's thread_key and is_top_level say what they hold",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "messages",
+                &[
+                    ("thread_root_uuid", "thread_key"),
+                    ("is_thread_root", "is_top_level"),
+                ],
+            ))
+        },
+    },
 ];
 
 async fn table_exists(conn: &mut sqlx::SqliteConnection, table: &str) -> sqlx::Result<bool> {
@@ -531,8 +531,8 @@ async fn replies_pages_into_threads(conn: &mut sqlx::SqliteConnection) -> anyhow
 /// Rung 2. A conversation's `last_read` sat in
 /// `channel_read_states_bookkeeping.volatile_payload`, and a followed
 /// thread's in its root's `messages_bookkeeping.volatile_payload`. Each
-/// becomes a `read_marks` row, keyed as [`is_thread_mark`] says, and
-/// leaves the sidecar. The table is made here rather than by the DDL,
+/// becomes a `read_marks` row, keyed by the conversation's id or the
+/// thread's [`slack_thread_key`], and leaves the sidecar. The table is made here rather than by the DDL,
 /// which would clear the store-wide cursors for a new table.
 async fn read_marks_out_of_sidecars(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
     for ddl in datalib_etl::read_marks::ReadMarkRow::all_ddl() {

@@ -6,8 +6,9 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, LocalResult};
 use datalib_time::NamedZone;
+use jiff::tz::{AmbiguousOffset, Offset};
+use jiff::Timestamp;
 use serde_json::Value;
 
 /// What a clock change moves by when a time zone moved it.
@@ -84,20 +85,20 @@ pub struct ClockModel {
 }
 
 fn local_offset_s(zone: &NamedZone, wall_s: i64, went_back: bool) -> Option<i32> {
-    let local = DateTime::from_timestamp(wall_s, 0)?.naive_utc();
-    let at = match zone.from_local(&local) {
-        LocalResult::Single(at) => at,
+    let local = Offset::UTC.to_datetime(Timestamp::from_second(wall_s).ok()?);
+    let offset = match zone.from_local(local).offset() {
+        AmbiguousOffset::Unambiguous { offset } => offset,
         // The clocks going back: a change landing here is on its second pass.
-        LocalResult::Ambiguous(earlier, later) => {
+        AmbiguousOffset::Fold { before, after } => {
             if went_back {
-                later
+                after
             } else {
-                earlier
+                before
             }
         }
-        LocalResult::None => return None,
+        AmbiguousOffset::Gap { .. } => return None,
     };
-    Some(at.offset().local_minus_utc())
+    Some(offset.seconds())
 }
 
 /// The model for a device's changes, and a sentence for each thing that
@@ -188,6 +189,18 @@ impl ClockModel {
         }
     }
 
+    /// The furthest [`ClockModel::real_ms`] moves a reading.
+    pub fn reach_ms(&self) -> i64 {
+        let latest = match self.latest {
+            Latest::Fixed(offset) => offset,
+            Latest::Zone(_) => Offset::MAX.seconds(),
+            Latest::Unknown => 0,
+        };
+        let offsets = self.archives.values().copied().chain([latest]);
+        let furthest = offsets.map(|o| i64::from(o).abs()).max();
+        furthest.unwrap_or_default() * 1000
+    }
+
     /// A sentence for each `archive<N>/` folder among `files` that
     /// `history.txt` has no change for, so no offset.
     pub fn unplaced_archives<'a>(&self, files: impl Iterator<Item = &'a str>) -> Vec<String> {
@@ -223,10 +236,8 @@ mod tests {
 
     fn change(archive: i64, previous: &str, after: &str, zone: &str) -> ClockChange {
         let wall = |s: &str| {
-            chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S")
-                .unwrap()
-                .and_utc()
-                .timestamp()
+            let wall = jiff::civil::DateTime::strptime("%Y-%m-%d %H:%M:%S", s).unwrap();
+            Offset::UTC.to_timestamp(wall).unwrap().as_second()
         };
         ClockChange {
             archive,

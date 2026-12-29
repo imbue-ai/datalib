@@ -7,6 +7,7 @@ use axum::http::{Request, StatusCode};
 use datalib_http::applets::AppletRegistry;
 use datalib_http::frontend::frontend_dir;
 use datalib_http::request_log::AppletWork;
+use datalib_http::ReadOnly;
 use datalib_http::{router, AppState};
 use std::path::Path;
 use tower::ServiceExt;
@@ -17,7 +18,7 @@ use crate::support::{get_json, state_with_applets, TEST_TOKEN};
 async fn state_with(root: &Path, config_toml: &str) -> AppState {
     let cfg = datalib_config::parse(config_toml).expect("fixture config parses");
     datalib_config::validate_applets(&cfg).expect("fixture config is valid");
-    let applets = AppletRegistry::build(cfg.applets, root.to_path_buf(), None);
+    let applets = AppletRegistry::build(cfg.applets, root.to_path_buf(), None, ReadOnly::Off);
     state_with_applets(root, applets).await
 }
 

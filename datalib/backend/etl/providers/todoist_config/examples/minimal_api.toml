@@ -17,6 +17,6 @@ network = "any"
 [[steps]]
 id = "todoist/render_markdown"
 command = "datalib-step run render_markdown todoist"
-network = "any"
+network = "none"
 inputs = ["todoist/ingest"]
 reads = "pinned"

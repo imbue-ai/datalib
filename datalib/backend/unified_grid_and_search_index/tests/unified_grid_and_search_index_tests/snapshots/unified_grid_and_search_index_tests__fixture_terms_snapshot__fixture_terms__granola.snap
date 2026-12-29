@@ -2,6 +2,14 @@
 source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
 expression: source.render()
 ---
+00000000-0000-8000-b0ed-f3b95eb75769  Step
+  title: granola/render_markdown
+00000000-0000-8c9e-983c-8e1069fab21b  Source Data
+  title: granola
+00000000-0000-8e9c-af1e-7f9d7a648a8f  Step
+  title: granola/ingest
+00000000-0000-8fb7-b502-f4940a1fe294  Source
+  title: granola
 00000000-0000-8598-80dd-5b1cacaf5065  Granola Meeting
   title: Senior staff: the Dyson sphere
   author: Jean-Luc Picard
@@ -35,21 +43,21 @@ expression: source.render()
   from: me:self
   to: email:barclay@enterprise.starfleet
   author: Me
-00000000-0000-8b3c-8aa5-fc6776c9d9aa  Granola Summary
 00000000-0000-86ea-8ee9-7f68fc97f043  Granola Notes
+00000000-0000-8b3c-8aa5-fc6776c9d9aa  Granola Summary
 00000000-0000-8c28-b543-44e24cae971b  Granola Meeting
   title: Ten Forward: poker night
   author: William Riker
   participant: Guinan
   participant: email:riker@enterprise.starfleet
   participant: email:troi@enterprise.starfleet
+00000000-0000-8752-a798-5918e2d2d75a  Granola Summary
 00000000-0000-87b3-8e6a-a4cadec3cdc9  Granola Invitation
   from: email:riker@enterprise.starfleet
   to: email:riker@enterprise.starfleet
   to: email:troi@enterprise.starfleet
   to: me:self
   author: William Riker
-00000000-0000-8752-a798-5918e2d2d75a  Granola Summary
 0b7569ef-cf38-8a12-8e37-36962e2e4db0  Granola Transcript Line
   author: Speaker A
 0b7569ef-e6a8-8ebc-b4ed-163d04f56a03  Granola Transcript Line

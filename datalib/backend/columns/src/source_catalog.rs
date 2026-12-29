@@ -23,6 +23,7 @@ struct Entry {
 const CATALOG: &[Entry] = &[
     e("slack", None, "Slack", Some("slack")),
     e("discord", None, "Discord", Some("discord")),
+    e("google_chat", None, "Google Chat", Some("google_chat")),
     e("claude", Some("api"), "Claude", Some("claude")),
     e("claude", Some("export"), "Claude (export)", Some("claude")),
     e(
@@ -124,6 +125,7 @@ const CATALOG: &[Entry] = &[
     e("baby_connect", None, "Baby Connect", Some("baby_connect")),
     e("beeper", None, "Beeper (Local)", Some("beeper")),
     e("markdown", None, "Markdown (Local)", Some("markdown")),
+    e("gpx", None, "GPS Tracks (Local)", Some("gpx")),
     e("pdf", None, "PDFs (Local)", Some("pdf")),
     e(
         "file_inventory",
@@ -194,6 +196,8 @@ pub fn source_type(r#type: &str, params: &serde_json::Value) -> Identity {
             icon: c.icon.map(str::to_string),
             detail: None,
             entity: None,
+            group: None,
+            step: None,
         },
         None => Identity {
             id: r#type.to_string(),
@@ -201,6 +205,8 @@ pub fn source_type(r#type: &str, params: &serde_json::Value) -> Identity {
             icon: None,
             detail: None,
             entity: None,
+            group: None,
+            step: None,
         },
     }
 }

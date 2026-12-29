@@ -51,9 +51,9 @@ pub enum Provider {
     Contacts,
     /// Discord: the channels, threads and direct messages an account reads.
     Discord,
-    /// All three download modes — JMAP, Gmail API, mbox — write this
-    /// one tag. Named for the thing, not for whichever protocol a
-    /// particular mirror happens to use.
+    /// All four download modes — JMAP, Gmail API, mbox, Apple Mail —
+    /// write this one tag. Named for the thing, not for whichever
+    /// protocol a particular mirror happens to use.
     Email,
     /// A "Download your information" export, the JSON flavour.
     Facebook,
@@ -61,9 +61,14 @@ pub enum Provider {
     Garmin,
     Github,
     Gitlab,
+    /// Google Chat through its API: spaces, group chats and direct
+    /// messages. A Takeout's copy of the same is `GoogleTakeout`'s.
+    GoogleChat,
     /// Docs, Sheets and Slides through Drive's and each editor's API.
     GoogleDrive,
     GoogleTakeout,
+    /// A folder of GPX files: recorded tracks and their waypoints.
+    Gpx,
     /// Granola: one meeting's notes, AI summary and transcript.
     Granola,
     /// Adobe Lightroom Classic: a catalog's photos and videos.
@@ -81,6 +86,9 @@ pub enum Provider {
     Todoist,
     Whatsapp,
     Yolink,
+    /// Datalib itself: the rows the grid index makes from the config, a
+    /// group, a step and a source's data.
+    Datalib,
     /// Fixtures and unit tests only. A real row never carries it; it
     /// exists so the builder's setter can stay typed instead of taking
     /// a free-form string for the benefit of tests.
@@ -119,8 +127,10 @@ impl Provider {
             Provider::Garmin => "Garmin",
             Provider::Github => "GitHub",
             Provider::Gitlab => "GitLab",
+            Provider::GoogleChat => "Google Chat",
             Provider::GoogleDrive => "Google Drive",
             Provider::GoogleTakeout => "Google Takeout",
+            Provider::Gpx => "GPX",
             Provider::Granola => "Granola",
             Provider::Lightroom => "Lightroom",
             Provider::Linkedin => "LinkedIn",
@@ -134,6 +144,7 @@ impl Provider {
             Provider::Todoist => "Todoist",
             Provider::Whatsapp => "WhatsApp",
             Provider::Yolink => "YoLink",
+            Provider::Datalib => "Datalib",
             Provider::Test => "Test",
         }
     }

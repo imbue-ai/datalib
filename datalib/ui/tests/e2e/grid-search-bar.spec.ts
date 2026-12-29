@@ -8,7 +8,7 @@ import {
   actOnRowByUuid,
   firstRowUuid,
   untilGridLoaded,
-  SEARCH_MENU,
+  TOP_MENU,
   SEARCH_ROWS,
   searchHeader,
   searchMenuItem,
@@ -79,15 +79,15 @@ test("a column dropped on the search bar keeps the rows with a value in it", asy
 });
 
 /// A column pinned from its header menu is still pinned after a reload:
-/// the card keeps the pin in its layout, and carries it across the
+/// the card keeps the pin in its state, and carries it across the
 /// grid's own re-layouts, which rebuild columns without it. Under e2e the
-/// layout is kept in this tab's session storage, which a reload keeps.
+/// browser is kept in this tab's session storage, which a reload keeps.
 test("a column pinned from its header menu stays pinned across a reload", async ({ page }) => {
   const source = searchHeader(page, "source_ref");
   // The columns the saved layout pins, read off every card's `cols`.
   const savedPins = () =>
     page.evaluate(() => {
-      const tree = sessionStorage.getItem("datalib-layout") ?? "";
+      const tree = sessionStorage.getItem("datalib-browser") ?? "";
       return [...tree.matchAll(/cols(?:=|%3D)([A-Za-z0-9_-]+)/g)].flatMap((m) => {
         const json = decodeURIComponent(escape(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))));
         const layout = JSON.parse(json) as { cols: { id: string; pinned?: string }[] };
@@ -140,9 +140,8 @@ test("a cell's right-click keeps only its value, in any column", async ({ page }
   expect(new Set(held)).toEqual(new Set([touched]));
 });
 
-/// The top row's right-click asks for the page above it, and the grid
-/// scrolls to hold that row in place when the page lands. The menu
-/// closed on any scroll of the grid, so a page that landed after the
+/// The last row's right-click asks for the page below it. The menu
+/// closed when the grid moved under it, so a page that landed after the
 /// menu opened — as it does on a loaded runner — closed it before Keep
 /// only could be clicked. The page is held here until the menu is open.
 test("a page landing while the menu is open leaves it open", async ({ page }) => {
@@ -154,15 +153,18 @@ test("a page landing while the menu is open leaves it open", async ({ page }) =>
     else void r.continue();
   });
   await openGrid(page);
-  const uuid = await firstRowUuid(page);
+  const uuid = await page.evaluate(() => {
+    const a = (window as unknown as { __fwGridApi: GridApi }).__fwGridApi;
+    return a.uuidAt(a.rows().length - 1)!;
+  });
   await actOnRowByUuid(
     page,
     uuid,
     (row) => row.locator('[col-id="touched_at"]').click({ button: "right", timeout: 3_000 }),
     "touched_at",
   );
-  await expect(page.locator(SEARCH_MENU)).toBeVisible();
-  expect(held.length, "the page above the top row was asked for").toBeGreaterThan(0);
+  await expect(page.locator(TOP_MENU)).toBeVisible();
+  expect(held.length, "the page below the last row was asked for").toBeGreaterThan(0);
   holding = false;
   for (const r of held.splice(0)) await r.continue();
   await untilGridLoaded(page);

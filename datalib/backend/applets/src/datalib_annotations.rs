@@ -47,7 +47,7 @@ struct App {
 
 type AppState = State<Arc<App>>;
 
-pub fn serve(socket: PathBuf) -> Result<()> {
+pub fn serve(socket: PathBuf, read_only: bool) -> Result<()> {
     let root = std::env::var_os(DATA_ROOT_ENV)
         .map(PathBuf::from)
         .with_context(|| {
@@ -66,13 +66,13 @@ pub fn serve(socket: PathBuf) -> Result<()> {
         })?;
         let app = Arc::new(App { store, root });
         let listener = crate::listen(&socket)?;
-        let gate = Arc::new(crate::gate::Gate::from_env()?);
+        let gate = Arc::new(crate::gate::Gate::from_env(read_only, api().reads())?);
         let router = routes(app).layer(middleware::from_fn_with_state(
-            gate,
+            gate.clone(),
             crate::gate::require_gateway,
         ));
         tracing::info!(socket = %socket.display(), "listening");
-        crate::print_ready();
+        crate::print_ready(&gate);
         axum::serve(listener, router).await.context("serve")
     })
 }
@@ -150,7 +150,8 @@ fn api() -> Api<Arc<App>> {
             "`{targets, label_uuid | role | label, in, shown_as?}`: file each target under the \
              label (`in: true`), say it is not (`false`), or neither again (`null`). `label`, a \
              name, finds the label called that or makes it at the top; `shown_as` is what the \
-             target is called, drawn for it once it is gone. Answers `{changed}`",
+             targets are called, one name or a list of one each, drawn for a target once it is \
+             gone. Answers `{changed}`",
             file,
         )
         .add(
@@ -410,7 +411,9 @@ fn one_person<'a>(said: Vec<&'a Annotation>, survivor: &str) -> Vec<&'a Annotati
         }
     }
     out.extend(held.into_values());
-    out.sort_by(|a, b| (a.kind, &a.decided_at_utc).cmp(&(b.kind, &b.decided_at_utc)));
+    out.sort_by(|a, b| {
+        (a.kind, &a.decision.decided_at_utc).cmp(&(b.kind, &b.decision.decided_at_utc))
+    });
     out
 }
 
@@ -484,21 +487,40 @@ struct FileBody {
     #[serde(rename = "in")]
     applies: Option<bool>,
     #[serde(default)]
-    shown_as: Option<String>,
+    shown_as: Option<ShownAs>,
+}
+
+/// What the targets are called: one name for them all, or each its own.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ShownAs {
+    All(String),
+    Each(Vec<Option<String>>),
+}
+
+/// The name of each of `n` targets; none given is none.
+fn names_of(shown_as: &Option<ShownAs>, n: usize) -> Result<Vec<Option<&str>>, ApiError> {
+    match shown_as {
+        None => Ok(Vec::new()),
+        Some(ShownAs::All(name)) => Ok(vec![Some(name); n]),
+        Some(ShownAs::Each(names)) if names.len() == n => {
+            Ok(names.iter().map(Option::as_deref).collect())
+        }
+        Some(ShownAs::Each(names)) => Err(refused(Refused(format!(
+            "`shown_as` lists {} names for {n} targets",
+            names.len()
+        )))),
+    }
 }
 
 async fn file(
     State(app): AppState,
     Json(body): Json<FileBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let shown_as = names_of(&body.shown_as, body.targets.len())?;
     let changed = answer(
         app.store
-            .file(
-                &body.targets,
-                &body.label,
-                body.applies,
-                body.shown_as.as_deref(),
-            )
+            .file(&body.targets, &body.label, body.applies, &shown_as)
             .await,
     )?;
     Ok(Json(json!({ "changed": changed })))
@@ -509,18 +531,15 @@ struct RateBody {
     targets: Vec<String>,
     stars: Option<i64>,
     #[serde(default)]
-    shown_as: Option<String>,
+    shown_as: Option<ShownAs>,
 }
 
 async fn rate(
     State(app): AppState,
     Json(body): Json<RateBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let changed = answer(
-        app.store
-            .rate(&body.targets, body.stars, body.shown_as.as_deref())
-            .await,
-    )?;
+    let shown_as = names_of(&body.shown_as, body.targets.len())?;
+    let changed = answer(app.store.rate(&body.targets, body.stars, &shown_as).await)?;
     Ok(Json(json!({ "changed": changed })))
 }
 
@@ -529,18 +548,15 @@ struct PickBody {
     targets: Vec<String>,
     pick: Option<i64>,
     #[serde(default)]
-    shown_as: Option<String>,
+    shown_as: Option<ShownAs>,
 }
 
 async fn pick(
     State(app): AppState,
     Json(body): Json<PickBody>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let changed = answer(
-        app.store
-            .pick(&body.targets, body.pick, body.shown_as.as_deref())
-            .await,
-    )?;
+    let shown_as = names_of(&body.shown_as, body.targets.len())?;
+    let changed = answer(app.store.pick(&body.targets, body.pick, &shown_as).await)?;
     Ok(Json(json!({ "changed": changed })))
 }
 
@@ -778,6 +794,45 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["mailto:q@continuum.test"]
         );
+    }
+
+    /// Many things rated or given a thumb at once keep each its own name;
+    /// a list of the wrong length is refused before anything is written.
+    #[tokio::test]
+    async fn many_targets_keep_a_name_each() {
+        let root = tempfile::tempdir().unwrap();
+        let (router, _) = served(root.path()).await;
+        let other = "mailto:riker@enterprise.org";
+        for (path, what, value) in [("/rate", "stars", 4), ("/pick", "pick", 1)] {
+            let body = |names: serde_json::Value| {
+                let mut body = json!({"targets": [THREAD, other], "shown_as": names});
+                body[what] = json!(value);
+                body
+            };
+            let (s, why) = call(&router, "POST", path, body(json!(["Warp core log"]))).await;
+            assert_eq!(s, StatusCode::CONFLICT, "{path}");
+            assert!(why["error"].as_str().unwrap().contains("1 names for 2"));
+            let (s, done) = call(
+                &router,
+                "POST",
+                path,
+                body(json!(["Warp core log", "Riker"])),
+            )
+            .await;
+            assert_eq!(s, StatusCode::OK, "{path}: {done}");
+        }
+        let (_, said) = call(
+            &router,
+            "POST",
+            "/about",
+            json!({"targets": [THREAD, other]}),
+        )
+        .await;
+        for (target, name) in [(THREAD, "Warp core log"), (other, "Riker")] {
+            let of = said["about"][target].as_array().unwrap();
+            assert_eq!(of.len(), 2, "stars and a thumb: {said}");
+            assert!(of.iter().all(|a| a["shown_as"] == name), "{said}");
+        }
     }
 
     /// `GET /` lists every route the router serves, each with what calling

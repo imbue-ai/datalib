@@ -1,7 +1,6 @@
-//! The `DataProcessor`s for the slack source (download + render).
+//! The slack source's download `DataProcessor`.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -27,7 +26,6 @@ pub fn plan_ingest(ctx: PlanContext, config: SlackConfig) -> Result<Vec<Box<dyn 
     let name = ctx.name;
     let raw_path = config.common.raw_path().to_path_buf();
     let blob_size_limit_bytes = config.common.blob_size_limit_bytes;
-    let event_tape_enabled = config.common.event_tape_enabled();
     let latchkey = config.latchkey_settings.clone();
     let mut procs: Vec<Box<dyn DataProcessor>> = Vec::new();
     if let Some(sync) = config.api {
@@ -36,7 +34,6 @@ pub fn plan_ingest(ctx: PlanContext, config: SlackConfig) -> Result<Vec<Box<dyn 
             raw_path,
             sync,
             blob_size_limit_bytes,
-            event_tape_enabled,
             latchkey,
         }));
     }
@@ -48,7 +45,6 @@ struct SlackIngest {
     raw_path: PathBuf,
     sync: SlackApiSync,
     blob_size_limit_bytes: Option<u64>,
-    event_tape_enabled: bool,
     /// Which latchkey identity to authenticate as, forwarded whole from
     /// the source's `latchkey_settings:` block.
     latchkey: LatchkeySettings,
@@ -69,27 +65,14 @@ impl DataProcessor for SlackIngest {
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let run_at = datalib_time::parse_strict(ctx.now)
             .with_context(|| format!("slack: run stamp {:?}", ctx.now))?;
-        let now = run_at.inner().with_timezone(&chrono::Utc);
+        let now = run_at.timestamp();
         let since = match &self.sync.since {
             Some(s) => datalib_time::TimeBound::absolute(s, &run_at)?,
             None => ingest::DEFAULT_SINCE.into(),
         };
         let entity_db = ingest::db_path_for(&self.raw_path);
-        let mut db = ingest::RawDb::open(&entity_db).await?;
+        let db = ingest::RawDb::open(&entity_db).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
-        // Slack owns its wire-event tape: mirror every upsert to JSONL when the
-        // resolved shared config leaves it enabled.
-        if self.event_tape_enabled {
-            let tape = Arc::new(datalib_etl::event_tape::EventTape::new(
-                datalib_etl::raw_layout::events_dir(&self.raw_path),
-            ));
-            tracing::info!(
-                source = %ctx.name,
-                events_dir = %tape.dir().display(),
-                "event tape enabled — mirroring upserts to JSONL",
-            );
-            db.attach_event_tape(tape);
-        }
         let store = db.clone();
         ctx.run_store(pool, Some(cas_pool), |sealer| async move {
             let s = ingest::fetch(ingest::FetchOptions {

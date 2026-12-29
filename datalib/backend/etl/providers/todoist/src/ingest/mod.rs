@@ -18,7 +18,6 @@ pub mod schema_raw;
 pub mod windows;
 
 use anyhow::Result;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::upstream::Upstream;
@@ -29,7 +28,7 @@ use datalib_etl_web::owed;
 use datalib_etl_web::run_ended::{self, RunEnded};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub use api::TodoistError;
 pub use db::{db_path_for, RawDb};
@@ -337,11 +336,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({
-        "completed": opts.sync.completed,
-        "since": opts.sync.since,
-    });
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let now = windows::stamp(found.now().to_unix_millis()).expect("now is a representable instant");
     let mut ctx = Ctx {
         opts: &opts,
@@ -355,7 +349,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     let result = run_ended::record_run_ended(result, "Todoist", s.syncs > 0, &found);
     s.requests = ctx.requests;
     let result = ctx.writes.finish_or_roll_back(result).await;
-    run.summarize(&s);
+    found.summarize_run(&s);
     result.map(|()| s)
 }
 
@@ -367,6 +361,7 @@ async fn run_phases(ctx: &mut Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn the_account_comes_as_one_object_and_the_rest_as_lists() {

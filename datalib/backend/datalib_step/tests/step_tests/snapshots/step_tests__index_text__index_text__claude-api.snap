@@ -32,12 +32,6 @@ Tool use: web_fetch — Fetching: Klingon language reference
 --- chunk 3
 title: Klingon Diplomatic Greeting Drafting | text: claude-opus-4-7 — Mon 14 Apr 2369 10:01
 
-For a dispatch to Chancellor K'mpec, open with "qaleghneS, Chancellor — nuqneH?" ("I am honored to see you — what do you want?"). The honorific softens the bluntness of nuqneH; together they read as warm-but-direct, which Klingons respect.
-
-
---- chunk 4
-title: Klingon Diplomatic Greeting Drafting | text: claude-opus-4-7 — Mon 14 Apr 2369 10:01
-
 Tool result: web_fetch
 
 ```json
@@ -52,6 +46,12 @@ Tool result: web_fetch
   "url": "https://memory-alpha.test/wiki/Klingon_language"
 }
 ```
+
+
+--- chunk 4
+title: Klingon Diplomatic Greeting Drafting | text: claude-opus-4-7 — Mon 14 Apr 2369 10:01
+
+For a dispatch to Chancellor K'mpec, open with "qaleghneS, Chancellor — nuqneH?" ("I am honored to see you — what do you want?"). The honorific softens the bluntness of nuqneH; together they read as warm-but-direct, which Klingons respect.
 
 
 --- chunk 5
@@ -118,6 +118,7 @@ title: Warp Field Recalibration | text: Me — Fri 18 Apr 2369 09:02
 Write me a script that checks these coil readings.
 
 **[attachment: Pasted text]**
+
 > Coil 1: 98.2%
 > Coil 2: 97.1%
 
@@ -129,7 +130,7 @@ Tool use: artifacts — Creating the coil check
 
 Create artifact: **Coil check** (`application/vnd.ant.code`)
 
-````python
+```python
 """Coil check for the Enterprise-D."""
 REPORT = """
 ```
@@ -139,7 +140,7 @@ warp 9.6 for 12h
 
 def ok(efficiency):
     return efficiency >= 97.5
-````
+```
 
 
 --- chunk 8
@@ -177,7 +178,9 @@ title: Warp Field Recalibration | text: claude-opus-4-7 — Fri 18 Apr 2369 09:0
 
 Tool use: create_file — Writing the report
 
-Create `/mnt/user-data/outputs/coil_report.md` — Coil report for the chief engineer
+Create `/mnt/user-data/outputs/coil_report.md`
+
+Coil report for the chief engineer
 
 ```markdown
 # Coil report
@@ -235,6 +238,16 @@ Tool use: starfleet_db_query — Querying Starfleet tactical DB
 
 
 --- chunk 2
+title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2369 09:01
+
+Tool result: starfleet_db_query (error)
+
+```
+ERROR: connection to tactical-db.sf.test refused (subspace relay 4 offline)
+```
+
+
+--- chunk 3
 title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2369 09:00
 
 Tool use: starfleet_db_query — Retrying via backup relay
@@ -248,23 +261,7 @@ Tool use: starfleet_db_query — Retrying via backup relay
 ```
 
 
---- chunk 3
-title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2369 09:01
-
-Yes — we have a counter on file. Rotating phaser modulation at 257.4 MHz (±0.6) gives roughly two effective rounds before the Borg re-adapt. Recommend pre-loading the rotation pattern before engagement.
-
-
 --- chunk 4
-title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2369 09:01
-
-Tool result: starfleet_db_query (error)
-
-```
-ERROR: connection to tactical-db.sf.test refused (subspace relay 4 offline)
-```
-
-
---- chunk 5
 title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2369 09:01
 
 Tool result: starfleet_db_query
@@ -272,6 +269,12 @@ Tool result: starfleet_db_query
 ```
 Signature 7-of-9-alpha registered 2368-11-02. Counter: rotating phaser modulation 257.4 MHz ± 0.6. Effective rounds: 2 before re-adaptation.
 ```
+
+
+--- chunk 5
+title: Borg Encryption Signature Lookup | text: claude-opus-4-7 — Wed 16 Apr 2369 09:01
+
+Yes — we have a counter on file. Rotating phaser modulation at 257.4 MHz (±0.6) gives roughly two effective rounds before the Borg re-adapt. Recommend pre-loading the rotation pattern before engagement.
 
 
 === claude-api 00000000-0000-89b3-8bed-0eecc97d45ce Tricorder Image Diagnostic
@@ -396,7 +399,6 @@ Replace:
 
 ```markdown
 - Lieutenant Commander Geordi La Forge: chief engineer
-
 ```
 
 with:
@@ -404,7 +406,6 @@ with:
 ```markdown
 - Lieutenant Commander Geordi La Forge: chief engineer
 - Lieutenant Worf: chief of security
-
 ```
 
 

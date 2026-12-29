@@ -301,11 +301,8 @@ pub fn ingest(
 }
 
 fn internal_date_to_iso(ms: i64) -> String {
-    use chrono::TimeZone;
-    match chrono::Utc.timestamp_millis_opt(ms).single() {
-        Some(dt) => dt.fixed_offset().to_rfc3339(),
-        None => String::new(),
-    }
+    datalib_time::IsoOffsetTimestamp::from_unix_millis(ms)
+        .map_or_else(String::new, |t| t.to_rfc3339())
 }
 
 #[cfg(test)]

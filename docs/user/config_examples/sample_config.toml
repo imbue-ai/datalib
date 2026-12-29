@@ -22,10 +22,17 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
-network = "any"
+config_entries = true
+network = "none"
 reads = "pinned"
 locks = ["index"]
 inputs = ["*/render_markdown"]
+
+# Search finds people a message holds only an id for (Slack's, Signal's)
+# by the name you gave them in the contacts app, else by what the source
+# calls them.
+[steps.params]
+resolve_names = "contact_or_source"
 
 # Google Takeout Gmail export. The `mbox` table is the method: it puts
 # the email provider in file-backed mode, reading the file at its
@@ -45,7 +52,7 @@ path = "~/backups/Takeout/Mail/All mail Including Spam and Trash.mbox"
 [[steps]]
 id = "gmail-takeout/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 reads = "pinned"
 inputs = ["gmail-takeout/ingest"]
 
@@ -100,7 +107,7 @@ channels = ["project-data-liberation"]
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
-network = "any"
+network = "none"
 reads = "pinned"
 inputs = ["slack/ingest"]
 
@@ -135,7 +142,7 @@ network = "any"
 [[steps]]
 id = "claude-api/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "any"
+network = "none"
 reads = "pinned"
 inputs = ["claude-api/ingest"]
 
@@ -150,7 +157,7 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 # The app's own surface: `unified_grid_and_search_index` serves the grid, the document
 # view and the document picker. Without it the UI has no search — it is
 # an applet rather than a built-in so the backend does not have to know
-# what a grid row is.
+# what a node is.
 [[applets]]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
@@ -163,7 +170,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "any"
+network = "none"
 
 # The Annotations app: labels, stars, thumbs and comments on anything, the
 # contacts' labels among them. `datalib-step help annotations-app`.
@@ -171,7 +178,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "any"
+network = "none"
 
 # The verbs `datalib-step` takes (docs/dev/step_protocol.md § Verbs).
 [[programs]]

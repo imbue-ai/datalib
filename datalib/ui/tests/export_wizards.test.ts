@@ -101,6 +101,13 @@ describe("Google Takeout", () => {
     "maps_saved_lists",
     "my_maps",
     "play_books",
+    "keep",
+    "tasks",
+    "my_activity",
+    "notebooklm",
+    "play_store",
+    "google_meet",
+    "other_files",
   ];
 
   /// `GoogleTakeoutSync` in google_takeout_config: a feed with no box

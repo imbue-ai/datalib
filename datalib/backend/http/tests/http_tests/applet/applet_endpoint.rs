@@ -6,6 +6,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use datalib_http::applets::AppletRegistry;
 use datalib_http::frontend::frontend_dir;
+use datalib_http::ReadOnly;
 use datalib_http::{router, AppState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -74,7 +75,7 @@ async fn state_bounded(
     start_timeout: std::time::Duration,
 ) -> AppState {
     std::fs::write(root.join("config.toml"), config_toml).unwrap();
-    let applets = AppletRegistry::from_data_root_bounded(root, None, start_timeout);
+    let applets = AppletRegistry::from_data_root_bounded(root, None, start_timeout, ReadOnly::Off);
     state_with_applets(root, applets).await
 }
 
@@ -732,7 +733,11 @@ async fn concurrent_requests_after_a_saved_config_all_succeed() {
     let state = state_with(tmp.path(), "").await;
     std::fs::remove_file(tmp.path().join("config.toml")).unwrap();
     let app = router(AppState {
-        applets: Arc::new(AppletRegistry::from_data_root(tmp.path(), None)),
+        applets: Arc::new(AppletRegistry::from_data_root(
+            tmp.path(),
+            None,
+            ReadOnly::Off,
+        )),
         ..state
     });
     let (status, _) = get_json(&app, "/applet/a/channels").await;
@@ -780,7 +785,11 @@ async fn concurrent_reloads_of_one_edit_start_the_applet_once() {
     let cmd = start_logging_command(tmp.path(), &log);
     let state = state_with(tmp.path(), "").await;
     std::fs::remove_file(tmp.path().join("config.toml")).unwrap();
-    let registry = Arc::new(AppletRegistry::from_data_root(tmp.path(), None));
+    let registry = Arc::new(AppletRegistry::from_data_root(
+        tmp.path(),
+        None,
+        ReadOnly::Off,
+    ));
     let app = router(AppState {
         applets: registry.clone(),
         ..state
@@ -827,20 +836,31 @@ async fn concurrent_reloads_of_one_edit_start_the_applet_once() {
     );
 }
 
-/// Card scripts and agents written before a rename call
-/// `/applet/unified_index/` or `/applet/unified_document_index/`; the
-/// gateway still answers them from the index's applet.
+/// A renamed applet's old id is refused, not answered (AGENTS.md
+/// §"Keep a forward path for existing data": no aliases), and the
+/// refusal lists the ids there are. Its `error` stays exactly
+/// `no applet "<id>"`: the UI's `appletAbsent` matches it, and a longer
+/// message once made every card read a missing applet as a broken one.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_old_index_prefixes_reach_the_index_applet() {
+async fn an_old_index_prefix_is_refused_and_the_refusal_names_the_index() {
     let tmp = tempfile::tempdir().unwrap();
     seed_tree(tmp.path());
     let app = router(state_with(tmp.path(), &config_for(&["unified_grid_and_search_index"])).await);
-    let (status, new) = get_json(&app, "/applet/unified_grid_and_search_index/channels").await;
+    let (status, _) = get_json(&app, "/applet/unified_grid_and_search_index/channels").await;
     assert_eq!(status, StatusCode::OK);
     for old_prefix in ["unified_index", "unified_document_index"] {
-        let (status, old) = get_json(&app, &format!("/applet/{old_prefix}/channels")).await;
-        assert_eq!(status, StatusCode::OK, "{old_prefix}: {old}");
-        assert_eq!(old, new, "{old_prefix}");
+        let (status, body) = get_json(&app, &format!("/applet/{old_prefix}/channels")).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{old_prefix}: {body}");
+        assert_eq!(
+            body["error"],
+            format!("no applet \"{old_prefix}\""),
+            "{body}"
+        );
+        assert_eq!(
+            body["applets"],
+            serde_json::json!(["unified_grid_and_search_index"]),
+            "{body}"
+        );
     }
 }
 

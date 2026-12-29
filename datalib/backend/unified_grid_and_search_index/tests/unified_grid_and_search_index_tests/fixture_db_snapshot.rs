@@ -28,7 +28,7 @@ pub(crate) fn fixture_db_path() -> PathBuf {
 
 /// What a row says beside the text it stands for: a document's text is the
 /// render preview's to show, and the terms have a snapshot of their own
-/// (`fixture_terms_snapshot`). A row's text is in its `body_hash_blake3`.
+/// (`fixture_terms_snapshot`).
 const NOT_SHOWN: &[&str] = &["preview", "front", "supplied_terms"];
 
 /// `row` as the snapshot has it. A field that is not there is null; one
@@ -39,7 +39,7 @@ fn shown(row: &Map<String, Value>) -> Value {
         .filter(|(k, v)| !v.is_null() && !NOT_SHOWN.contains(&k.as_str()));
     let cells = cells.map(|(k, v)| {
         let v = match (k.as_str(), v.as_str()) {
-            ("body_hash_blake3" | "text_hash_blake3", Some(hash)) => {
+            ("text_hash_blake3", Some(hash)) => {
                 json!(hash.get(..16).unwrap_or(hash))
             }
             _ => v.clone(),
@@ -53,10 +53,10 @@ fn shown(row: &Map<String, Value>) -> Value {
 /// sync of real accounts into goldens) dumps its stores. `git diff
 /// --word-diff` shows which field of a row moved.
 #[tokio::test]
-async fn snapshot_datalib_nodes_and_documents() {
+async fn snapshot_datalib_nodes() {
     let path = fixture_db_path().canonicalize().expect("the fixture index");
     let dump = dump(&path, |t| match t {
-        "datalib_nodes" | "documents" => Keep::Rows,
+        "datalib_nodes" => Keep::Rows,
         _ => Keep::Nothing,
     })
     .await;
@@ -69,7 +69,6 @@ async fn snapshot_datalib_nodes_and_documents() {
     };
     let snapshot = json!({
         "datalib_nodes": rows("datalib_nodes").map(shown).collect::<Vec<_>>(),
-        "documents": rows("documents").map(shown).collect::<Vec<_>>(),
     });
     insta::assert_snapshot!("fixture_backend_index", store_as_jsonl(&snapshot));
 }

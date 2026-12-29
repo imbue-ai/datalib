@@ -20,7 +20,7 @@ pub const STARTER_CONFIG: &str = r##"# ── the unified grid and search index 
 # `*/render_markdown` is each source's render, those added later too.
 # `command` is the program a step runs, and `datalib-step` is the one
 # Datalib ships: `datalib-step run <function>`. `network` is what the
-# step may reach: "any", or "none" to hold it to no internet socket.
+# step may reach: "none", or "any" for a step that downloads.
 #
 # Sources go above this block: a [[groups]] entry with a `type`, then
 # its steps. The file then reads in the order data flows, each step
@@ -45,10 +45,20 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
-network = "any"
+config_entries = true
+network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
+
+# Some sources' messages (Slack's, Signal's, WhatsApp's) hold their
+# people's ids and no names. "contact_or_source" has search find those
+# people by the name you gave them in the contacts app, or by what the
+# source calls them where you gave none; "source" by the source's name
+# alone; "off" by neither, and then only `from:` finds who wrote a
+# message.
+[steps.params]
+resolve_names = "contact_or_source"
 
 # The applet that serves the grid: the app has no search, no document
 # view and no document picker without it. It is an applet like any
@@ -60,6 +70,7 @@ locks = ["index"]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
 command = "datalib-applet unified_grid_and_search_index"
+# It fetches the search model the first time it searches by meaning.
 network = "any"
 
 # The contacts app: the contacts a person makes and the handles they
@@ -71,7 +82,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "any"
+network = "none"
 
 # The Annotations app: labels a person makes and nests, and the stars,
 # thumbs and comments they give anything, the contacts' labels among
@@ -81,7 +92,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "any"
+network = "none"
 "##;
 
 /// Write [`STARTER_CONFIG`] as `root`'s config, creating the root, unless
@@ -91,5 +102,12 @@ network = "any"
 /// never reads this one half-written.
 pub fn write_starter_config(root: &Path) -> std::io::Result<bool> {
     datalib_runtime::layout::create_data_root(root)?;
-    datalib_runtime::atomic::create_owner_only(&root_config_path(root), STARTER_CONFIG.as_bytes())
+    let created = datalib_runtime::atomic::create_owner_only(
+        &root_config_path(root),
+        STARTER_CONFIG.as_bytes(),
+    )?;
+    if created {
+        crate::watch::announce_config(root);
+    }
+    Ok(created)
 }

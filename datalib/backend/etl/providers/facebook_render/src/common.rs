@@ -2,47 +2,24 @@
 //! shapes (`timestamp`, `data[]`, `attachments[].data[]`, `label_values`),
 //! the mention markup, and one attachment per media file.
 
-use datalib_etl::blob_cas::CasEdgeRow as _;
-use datalib_etl::bulk::BulkUpsertable as _;
-pub use datalib_etl_chat_common::findings::{noted, shape_of, unread_keys};
-use datalib_etl_chat_common::render::{RenderProfile, TextFormat};
+pub use datalib_etl_chat_common::findings::{shape_of, unread_keys};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
+    AuthorKind, ItemKind, NormalizedAttachment, NormalizedChat, NormalizedChatItem,
 };
 use datalib_etl_facebook::ingest::schema_raw::MediaBlobRow;
-use datalib_etl_render::inputs::Inputs;
+use datalib_etl_render::blocks::Block;
 use datalib_handle::Handle;
 use datalib_id::Identity;
-use datalib_schema::problems::{Problem, Reason, Severity};
+use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 use serde_json::Value;
 
-/// Bump when the item shape or column mapping changes meaningfully.
-/// v2: ids are minted through `datalib_id`, every row carries its
-///     backpointer, and an item's id carries its stamp in its leading
-///     bits (`datalib_id`'s v8 layout). Every uuid moved.
-/// v4: the comments and reactions feeds are one document per year.
-/// v5: a friend is their own conversation, and the friends list is the
-///     channel alone.
-/// v6: Messenger conversations, one document per year; a comment's link;
-///     a problem row for every field render leaves unread.
-/// v7: a post's and a comment's earlier versions, from the edit files.
-/// v8: group posts in the posts feed, group comments in the comments feed.
-/// v9: a friend's page is led by their chip; the owner is a chip on
-///     their posts, albums, comments, reactions and edits.
-/// v10: a life event's edits are its versions; a friend's Contents
-///     leaves out their `name/` handle; a post on another page repeating
-///     its own stamp is no problem.
-/// v11: a post's "Edited" is a `<time>` stamp.
-/// v12: the owner is marked as the account's own, by their name and the
-///     profile's address, so search reads both as `me`.
-/// v13: the tables no feed reads are counted on record.
-/// v14: a Messenger conversation and the comments and reactions feeds are
-///     one document each, under the chat's own uuid, not one per year.
-/// v15: the tables no feed reads are a note, not a warning.
-/// v16: a post's "Edited", which names no clock, is written `Z`.
-/// v18: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 18;
+use crate::owner::Owner;
+
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 24;
 
 pub const SOURCE_LABEL: &str = "Facebook";
 
@@ -52,7 +29,6 @@ pub fn profile(
     chat_kind: datalib_schema::kinds::Kind,
     message_kind: datalib_schema::kinds::Kind,
     chat_entity_kind: &'static str,
-    text_format: TextFormat,
 ) -> RenderProfile {
     RenderProfile {
         stamp_precision: crate::ids::STAMP_PRECISION,
@@ -63,7 +39,6 @@ pub fn profile(
         reaction_kind: crate::kinds::FACEBOOK_REACTION,
         chat_entity_kind,
         render_version: RENDER_VERSION,
-        text_format,
         layout: datalib_etl_chat_common::Layout::Conversation,
         remote_media: None,
     }
@@ -140,18 +115,10 @@ pub fn strip_mentions(text: &str) -> String {
         .join("\n")
 }
 
-/// One attachment for a `media` object: the export-relative `uri` is the
-/// CAS ref, and the bytes are resolved through the chat's bundle. The
-/// `media_blobs` edge from `owner_id` (the record's row) to the uri is
-/// declared read, so the bytes arriving, changing or going re-renders
-/// the document that shows them.
-pub fn media_attachment(
-    media: &Value,
-    owner_id: &str,
-    inputs: &Inputs,
-) -> Option<NormalizedAttachment> {
+/// One attachment for a `media` object, known by its export-relative
+/// `uri`.
+pub fn media_attachment(media: &Value) -> Option<NormalizedAttachment> {
     let uri = str_field(media, "uri")?;
-    inputs.read(MediaBlobRow::TABLE, &MediaBlobRow::pk_recipe(owner_id, uri));
     Some(NormalizedAttachment {
         href: None,
         file_name: uri.rsplit('/').next().map(str::to_string),
@@ -178,17 +145,13 @@ pub fn chat_item(
     item_id: Identity,
     (author_display, author_handle, author_kind): (String, Option<Handle>, AuthorKind),
     date_ms: Option<i64>,
-    text: Option<String>,
+    text: Vec<Block>,
     attachments: Vec<NormalizedAttachment>,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
-        reply_to: None,
-        message_uuid: item_id.uuid,
         author_handle,
         author_kind,
         author_display,
-        date_ms,
-        date_offset_secs: None,
         text,
         kind: if attachments.is_empty() {
             ItemKind::Text
@@ -196,23 +159,20 @@ pub fn chat_item(
             ItemKind::Attachment
         },
         attachments,
-        reactions: Vec::new(),
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
-        kind_label: None,
-        source_ref: Some(UpstreamRef::new(item_id.entity_kind, item_id.natural_key)),
-        is_aside: false,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
+        ..NormalizedChatItem::new(item_id, date_ms)
     }
 }
 
-fn mime_for(uri: &str) -> Option<String> {
+/// A document of what the owner wrote.
+pub fn owners_chat(id: Identity, display: String, owner: &Owner) -> NormalizedChat {
+    NormalizedChat {
+        account_handles: owner.account_handles(),
+        author: Some(owner.name.clone()),
+        ..NormalizedChat::new(id, display)
+    }
+}
+
+pub fn mime_for(uri: &str) -> Option<String> {
     let ext = uri.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
     let mime = match ext.as_str() {
         "jpg" | "jpeg" => "image/jpeg",
@@ -306,7 +266,6 @@ pub fn unread_labels(record: &Value, read: &[&str]) -> Vec<Problem> {
                     &shape_of(lv),
                 )
                 .at(format!("/label_values/{i}"))
-                .severity(Severity::Warning)
             })
         })
         .collect()
@@ -323,12 +282,13 @@ fn is_own_stamp(record: &Value, lv: &Value) -> bool {
 }
 
 /// A `label_values` entry with no value: every key but its `label` or
-/// `title` empty, or absent.
+/// `title` empty, or absent. A time of zero is one that was never set.
 fn is_empty_entry(lv: &Value) -> bool {
     lv.as_object().is_some_and(|m| {
         m.iter()
             .filter(|(k, _)| *k != "label" && *k != "title")
-            .all(|(_, v)| match v {
+            .all(|(k, v)| match v {
+                Value::Number(n) => k == "timestamp_value" && n.as_i64() == Some(0),
                 Value::Null => true,
                 Value::String(s) => s.trim().is_empty(),
                 Value::Array(a) => a.is_empty(),
@@ -373,8 +333,8 @@ mod tests {
         );
         // The life-event form, seen in a real export.
         assert_eq!(
-            strip_mentions("Project Data Liberation is on!\n\n2048:Thad Hughes"),
-            "Project Data Liberation is on!\n\nThad Hughes"
+            strip_mentions("Promoted to full commander.\n\n2048:Will Riker"),
+            "Promoted to full commander.\n\nWill Riker"
         );
     }
 
@@ -404,6 +364,7 @@ mod tests {
             {"label": "Files", "media": []},
             {"title": "Shares", "dict": []},
             {"label": "Feeling", "value": " "},
+            {"label": "Publish time", "timestamp_value": 0},
             {"label": "Mood", "value": "curious"},
         ]});
         let fields: Vec<String> = unread_labels(&r, &[])

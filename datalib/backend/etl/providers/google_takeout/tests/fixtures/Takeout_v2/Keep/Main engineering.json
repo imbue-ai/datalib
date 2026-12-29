@@ -1,0 +1,18 @@
+{
+  "color": "DEFAULT",
+  "isTrashed": false,
+  "isPinned": false,
+  "isArchived": false,
+  "annotations": [
+    {
+      "description": "How a warp core is kept stable",
+      "source": "WEBLINK",
+      "title": "Warp core",
+      "url": "https://memory-alpha.example/wiki/Warp_core"
+    }
+  ],
+  "textContent": "Ask Geordi about the warp core.\nBring tea, Earl Grey, hot.",
+  "title": "Main engineering",
+  "userEditedTimestampUsec": 1796100000000000,
+  "createdTimestampUsec": 1780387200375703
+}

@@ -33,10 +33,8 @@ use crate::stop::StopFlag;
 /// Run a download's `body` with a collector, and write what it collected
 /// when the body returns, whichever way it returns. Writing never fails
 /// the run: a store that cannot take the rows is said and passed over.
-/// The row the body opened in `sync_runs` ([`DownloadRun::start`])
-/// closes after that, so its deltas count those rows too.
-///
-/// [`DownloadRun::start`]: crate::download_run::DownloadRun::start
+/// The run's row in `sync_runs` opens before the body starts and closes
+/// after those rows are written, so its deltas count them too.
 pub async fn collecting<T, Fut>(
     pool: &sqlx::SqlitePool,
     stop: &StopFlag,
@@ -62,11 +60,46 @@ pub async fn collecting_sealed<T, Fut>(
 where
     Fut: Future<Output = Result<T>>,
 {
+    collect(pool, stop, sealer, now, true, body).await
+}
+
+/// [`collecting_sealed`] for work a step does after its download's
+/// collector has closed, on the same store: fetching the files the
+/// download listed. It writes its problems and adds no row to
+/// `sync_runs`, so the download's row stays the newest, and its status
+/// says how the download ended.
+pub async fn collecting_after_the_run<T, Fut>(
+    pool: &sqlx::SqlitePool,
+    stop: &StopFlag,
+    sealer: Option<&Sealer>,
+    now: &IsoOffsetTimestamp,
+    body: impl FnOnce(RunProblems) -> Fut,
+) -> Result<T>
+where
+    Fut: Future<Output = Result<T>>,
+{
+    collect(pool, stop, sealer, now, false, body).await
+}
+
+async fn collect<T, Fut>(
+    pool: &sqlx::SqlitePool,
+    stop: &StopFlag,
+    sealer: Option<&Sealer>,
+    now: &IsoOffsetTimestamp,
+    opens_a_row: bool,
+    body: impl FnOnce(RunProblems) -> Fut,
+) -> Result<T>
+where
+    Fut: Future<Output = Result<T>>,
+{
     let problems = RunProblems {
         state: Arc::default(),
         stop: stop.clone(),
         now: now.clone(),
     };
+    if opens_a_row {
+        crate::download_run::open(&problems, pool).await?;
+    }
     if let Some(sealer) = sealer {
         sealer.carry(Some(problems.clone()));
     }
@@ -329,7 +362,10 @@ impl RunProblems {
 
     /// This run tried every record of `table`, so a row of an earlier
     /// run that is not among this run's failures is one that fetched.
-    /// A stopped run did not try them all, and clears none.
+    /// A stopped run did not try them all, and clears none. Every row
+    /// keyed `<table>:` is cleared, a fetch attempt's included, so a
+    /// table's records are reported here or through
+    /// `record_object_attempt`, never both.
     pub fn records_tried_all(&self, table: &str) {
         self.changed()
             .records
@@ -423,7 +459,7 @@ impl RunProblems {
             }
             out.extend(rows::run_rows(&state.run));
             for (table, records) in &state.records {
-                let prefix = rows::record_prefix(table);
+                let prefix = rows::ProblemKey::records_of(table);
                 match &records.tried {
                     Tried::OnlyTheFailed => {}
                     Tried::All if stopped => {}
@@ -456,16 +492,15 @@ impl RunProblems {
         &self.now
     }
 
-    pub(crate) fn open_run(&self, run: OpenRun) -> Result<()> {
-        let mut state = self.lock();
-        if state.open_run.is_some() {
-            anyhow::bail!("this download already has a run open in `sync_runs`");
-        }
-        state.open_run = Some(run);
-        Ok(())
+    pub(crate) fn open_run(&self, run: OpenRun) {
+        self.lock().open_run = Some(run);
     }
 
-    pub(crate) fn summarize_run(&self, summary: serde_json::Value) {
+    /// What the run's `sync_runs` row's `summary` says, besides the
+    /// fields every run's has. A body that returns before it gets here
+    /// leaves only those.
+    pub fn summarize_run<S: serde::Serialize>(&self, summary: &S) {
+        let summary = serde_json::to_value(summary).unwrap_or(serde_json::Value::Null);
         if let Some(run) = self.lock().open_run.as_mut() {
             run.summary = summary;
         }
@@ -726,10 +761,7 @@ mod tests {
         .await;
         assert_eq!(
             keys(&pool).await,
-            [
-                "record:contacts:/dav/worf.vcf",
-                "record:media_files:holodeck/b.mp4"
-            ]
+            ["contacts:/dav/worf.vcf", "media_files:holodeck/b.mp4"]
         );
 
         // A stopped run did not try them all.
@@ -739,7 +771,7 @@ mod tests {
         assert_eq!(keys(&pool).await.len(), 2);
 
         run(&pool, |p| p.records_tried_all("media_files")).await;
-        assert_eq!(keys(&pool).await, ["record:contacts:/dav/worf.vcf"]);
+        assert_eq!(keys(&pool).await, ["contacts:/dav/worf.vcf"]);
         pool.close().await;
     }
 
@@ -768,12 +800,12 @@ mod tests {
             rows,
             [
                 (
-                    "record:gmail_messages:1a0b".to_string(),
+                    "gmail_messages:1a0b".to_string(),
                     Severity::Error.as_str().to_string(),
                     "HTTP 404".to_string()
                 ),
                 (
-                    "record:gmail_messages:1a0c".to_string(),
+                    "gmail_messages:1a0c".to_string(),
                     Severity::Error.as_str().to_string(),
                     "HTTP 500".to_string()
                 ),
@@ -792,6 +824,7 @@ mod tests {
         let pool = store(&d).await;
         let keyless = |entry: &str| SkippedRecord {
             entry: entry.to_string(),
+            severity: Severity::Error,
             problem: Problem::record(Reason::NoIdentity, entry),
         };
         let long = format!("https://maps.example/?q={}", "x".repeat(500));
@@ -897,7 +930,6 @@ mod tests {
         let pool = store(&d).await;
         let ((), ended) = noting_run_end(run(&pool, |p| {
             p.push(RunProblem::forbidden("org Section 31", "HTTP 403"));
-            p.push(RunProblem::not_asked("counts", "unknown_method"));
             p.push(RunProblem::listing_cut_off("search", "1000 results"));
             p.record_failed("messages", "1a0b", "HTTP 404");
             p.config([DownloadProblem::not_found("calendars", "x", "no such")]);

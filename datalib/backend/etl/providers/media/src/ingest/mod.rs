@@ -8,25 +8,29 @@ pub mod payload;
 pub mod playlist;
 pub mod schema_raw;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
 use datalib_etl::download_problems::{RecordProblem, SkippedRecord};
 use datalib_etl::progress::Progress;
+use datalib_etl::prune;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
+use datalib_etl_files::deleted_files::{self, ByPath};
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 use datalib_etl_files::fswalk;
 
+use datalib_etl_media_config::WhenDeletedUpstream;
 use datalib_problems::{Problem, Reason, Severity};
 
 pub use db::{db_path_for, RawDb, WriteBatch};
 use kind::{Container, MediaClass};
 use schema_raw::{
     MediaAudioRow, MediaFileRow, MediaItemRow, MediaPlaylistEntryRow, MediaPlaylistRow,
-    MediaScanMetaRow, MediaVisualRow,
+    MediaScanMetaRow, MediaVisualRow, MEDIA_DELETED_FILES,
 };
 
 /// Rows flushed to the store at a time. Bounded so memory stays flat on
@@ -52,6 +56,7 @@ pub struct FetchOptions {
     pub payload_max_bytes: Option<u64>,
     pub playlists: bool,
     pub skip_dataless: bool,
+    pub when_deleted: WhenDeletedUpstream,
     /// Run-pinned "now", per AGENTS.md — steps prefer `DATALIB_DAG_NOW`
     /// over sampling their own clock so one run's outputs agree. Every
     /// stamp this scan writes is this instant, as UTC with its offset
@@ -100,6 +105,9 @@ pub struct FetchSummary {
     /// Path rows dropped because this scan did not see them — files and
     /// playlists that are gone from the tree.
     pub removed: usize,
+    /// Files and playlists that are gone and whose rows are kept, whenever
+    /// they went.
+    pub kept_deleted: usize,
     /// Items no path names any more, dropped with their class rows.
     pub items_removed: usize,
     pub errors: usize,
@@ -145,7 +153,7 @@ async fn scan_tree(
         .write_scan_meta(
             &MediaScanMetaRow {
                 id: opts.source_id.clone(),
-                abs_root: opts.root.to_string_lossy().to_string(),
+                root: opts.root.to_string_lossy().to_string(),
             },
             &now,
         )
@@ -186,10 +194,13 @@ async fn scan_tree(
     // A file the scan found and did not read — evicted to the cloud, or
     // over `max_bytes` — is still there, so its rows stay.
     let declined = scan.present_unread.clone();
+    let mut there: HashMap<String, String> = HashMap::with_capacity(scan.files.len());
     for rel in &declined {
-        prev.paths.remove(rel);
-        prev.playlists.remove(rel);
+        let held = [prev.paths.remove(rel), prev.playlists.remove(rel)];
+        there.extend(held.into_iter().flatten().map(|hash| (rel.clone(), hash)));
     }
+    let hashed = scan.files.iter();
+    there.extend(hashed.map(|f| (f.rel.clone(), fswalk::to_hex(&f.blake3))));
     summary.entries_scanned = scan.files.len();
     summary.too_large = scan.over_max_bytes.len();
     summary.hashed = scan.stats.hashed;
@@ -280,13 +291,28 @@ async fn scan_tree(
     // Reconcile last. Whatever is still in the cache was never visited,
     // so it is a path that is gone — unless the walk reported errors, when
     // an unreadable folder's files look gone too, and nothing is deleted.
-    if scan.errors.is_empty() {
-        let gone_files: Vec<String> = prev.paths.into_keys().collect();
-        let gone_playlists: Vec<String> = prev.playlists.into_iter().collect();
-        summary.removed = (opts.db.delete_files(&gone_files).await?
+    let is_whole = scan.errors.is_empty();
+    // A playlist still in the folder and not visited is one the settings
+    // leave out now.
+    let left_out = prev.playlists.keys().filter(|rel| there.contains_key(*rel));
+    let left_out: Vec<String> = left_out.cloned().collect();
+    let gone = is_whole.then(|| {
+        prev.paths
+            .into_iter()
+            .chain(prev.playlists)
+            .collect::<ByPath>()
+    });
+    let marked = deleted_files::load(opts.db.pool(), MEDIA_DELETED_FILES).await?;
+    let settled = deleted_files::settle(marked, &there, gone, opts.when_deleted);
+    opts.db.mark_deleted(&settled, &now).await?;
+    summary.kept_deleted = settled.kept;
+    prune::record_kept("media_files", settled.kept);
+    if is_whole {
+        let playlists = [settled.delete.as_slice(), &left_out].concat();
+        summary.removed = (opts.db.delete_files(&settled.delete).await?
             + opts
                 .db
-                .delete_playlists(&gone_playlists)
+                .delete_playlists(&playlists)
                 .await
                 .context("delete vanished playlists")?) as usize;
         // An item is reached only through a path, so one no path names is
@@ -316,12 +342,12 @@ fn cloud_placeholders(dataless: &[String]) -> Option<SkippedRecord> {
     };
     Some(SkippedRecord {
         entry: "cloud_placeholders".to_string(),
+        severity: Severity::Warning,
         problem: Problem::explained(
             Reason::DeliberateLoss,
             None,
             &format!("{count} in the cloud and not on this computer, so not read. One is {first}"),
-        )
-        .severity(Severity::Warning),
+        ),
     })
 }
 
@@ -367,7 +393,7 @@ fn identify(path: &Path, size: i64, blake3: &str, opts: &FetchOptions) -> Result
     let m = meta::extract(path, class, container);
     let item = MediaItemRow {
         blake3: blake3.to_string(),
-        size,
+        size_bytes: size,
         media_class: class,
         container,
         codec: m.codec.clone(),
@@ -547,6 +573,7 @@ mod tests {
                 payload_max_bytes: None,
                 playlists: true,
                 skip_dataless: false,
+                when_deleted: WhenDeletedUpstream::default(),
                 now: "2364-04-13T08:45:00-07:00".into(),
                 progress: Progress::noop(),
             },
@@ -598,7 +625,7 @@ mod tests {
         assert_eq!(
             problems,
             [(
-                "record:media_files:red_alert.jpg".to_string(),
+                "media_files:red_alert.jpg".to_string(),
                 "panicked: a parser met bytes it did not expect".to_string()
             )]
         );

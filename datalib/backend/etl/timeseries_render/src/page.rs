@@ -1,33 +1,35 @@
-//! The one page a sensor source renders to: a summary, a chart per
-//! physical quantity (two where its metrics sit on two axes), a section per device with its metric table,
-//! and the store's counts. A provider's parse fills in a [`Page`]; what
-//! differs between providers — names, wording, the unit table — is a
-//! [`PageProfile`].
+//! The one page a sensor source renders to: a chart per physical quantity
+//! (two where its metrics sit on two axes), and a part per device with its
+//! metric table. What differs between providers (names, wording, the unit
+//! table) is a [`PageProfile`].
 
 use std::fmt::Write as _;
 
 use anyhow::{Context, Result};
-use datalib_etl::progress::Progress;
+use datalib_etl_organize::{NodeParts, Row};
+use datalib_etl_render::blocks::{heading, joined, note, para, row_words, text as plain};
+use datalib_etl_render::blocks::{Block, Inline};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::{escape_md_inline, md_code_span};
-use datalib_etl_render::processor::RenderCtx;
+use datalib_etl_render::node_parts::DocumentFacts;
+use datalib_etl_render::order_key::OrderKey;
+use datalib_etl_render::parts;
 use datalib_etl_render::section::{Section, PAGE_PART};
 use datalib_etl_render::title::Title;
-use datalib_id::{entity_id_str, IdNamespace};
+use datalib_id::{composite_key, entity_id_str, IdNamespace, Identity};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::DatalibNode;
-use datalib_schema::problems::ProblemRow;
 use datalib_schema::providers::Provider;
 
-use crate::series::{by_device, earliest_ts_ms, latest_ts_ms, Series};
-use crate::text::{human_gap, iso, median_gap, stamp, thousands};
-use crate::time_series::time_series_chart;
+use crate::kinds::{SENSOR_DEVICE, SENSOR_TIMESERIES};
+use crate::sensors::SERIES;
+use crate::sums::Sum;
+use crate::text::{human_gap, iso, stamp, thousands};
+use crate::time_series::{time_series_chart, time_series_id};
 use crate::units::{series_label, spec_in, Axis, MetricSpec, Quantity};
-use datalib_etl_render::section::Pieces;
 
 const KIND_PAGE: &str = "timeseries";
 const KIND_DEVICE: &str = "device";
+const KIND_PART: &str = "part";
 
 /// How one sensor provider names and words its page.
 pub struct PageProfile {
@@ -42,63 +44,53 @@ pub struct PageProfile {
     pub noun: &'static str,
     /// The paragraph under the summary line.
     pub intro: &'static str,
-    /// What the raw store calls a metric — `column`, `metric` — in the
+    /// What the raw store calls a metric (`column`, `metric`), in the
     /// metric table's header and the unmapped-metric error.
     pub metric_word: &'static str,
     /// Decimal places in the metric table.
     pub decimals: usize,
     pub metrics: &'static [MetricSpec],
     pub quantities: &'static [Quantity],
-    /// Shown when the store names no device.
-    pub no_devices: &'static str,
     /// A paragraph above the devices, when the provider has one to say.
     pub devices_preamble: Option<&'static str>,
-    /// For series whose device has no row: what a device key is called
-    /// (`serial`), the device table, and the likely reason.
-    pub orphan_key_word: &'static str,
-    pub devices_table: &'static str,
-    pub orphan_hint: &'static str,
     pub render_version: u32,
 }
 
-/// One device, as its section and grid row show it.
+/// One device, as its section and node show it.
 pub struct Device {
-    /// What its series are keyed by. Its id and `upstream_id` are made
-    /// from this.
-    pub key: String,
+    /// What its readings call it. Its id and `upstream_id` are made from
+    /// this.
+    pub id: String,
     pub name: String,
-    /// The line under the device's heading: markdown, whose plain parts
-    /// the provider has escaped.
-    pub facts: String,
-    /// The first line(s) of its grid row's text; one line per series
-    /// follows.
-    pub grid_text: String,
-    pub last_ts_ms: Option<i64>,
+    /// Said under its heading, each its own fact.
+    pub facts: Vec<Vec<Inline>>,
+    /// What a search finds it by; a line per series follows.
+    pub words: String,
 }
 
-/// Everything the page is built from.
-pub struct Page<'a> {
-    /// The commit everything was read at; `None` when nothing is
-    /// committed yet.
-    pub head: Option<&'a str>,
-    pub devices: Vec<Device>,
-    /// Sorted by (device, metric), so the document and the plot legends
-    /// are stable run to run.
-    pub series: &'a [Series],
-    pub sample_count: i64,
-    /// The `## Store` section: counts of what was read — nothing about
-    /// the store's own history, which changes on every run and would
-    /// make an unchanged page differ.
-    pub store_section: String,
+impl Device {
+    /// One the store holds readings of and no row for.
+    pub fn unlisted(id: &str) -> Self {
+        Device {
+            id: id.to_string(),
+            name: id.to_string(),
+            facts: vec![vec![plain("no longer in the download's config")]],
+            words: id.to_string(),
+        }
+    }
 }
 
-/// Counts for the step's one-line run summary.
-#[derive(Debug, Default, Clone)]
-pub struct RenderSummary {
-    pub devices: usize,
-    pub series: usize,
-    pub points: usize,
-    pub plots: usize,
+/// A row of [`SERIES`], as a chart needs it.
+struct Drawn {
+    spec: &'static MetricSpec,
+    label: String,
+    time_series_id: String,
+    points: i64,
+    span: (i64, i64),
+}
+
+fn both(a: (i64, i64), b: (i64, i64)) -> (i64, i64) {
+    (a.0.min(b.0), a.1.max(b.1))
 }
 
 impl PageProfile {
@@ -130,6 +122,19 @@ impl PageProfile {
         )
     }
 
+    /// A part of the page Datalib composes, by what it is: there is one
+    /// page per source. No stamp: a part has no time of its own.
+    fn part_id(&self, source_id: &str, part: &str) -> Identity {
+        Identity::mint(
+            self.id_namespace,
+            source_id,
+            None,
+            KIND_PART,
+            part.to_string(),
+            None,
+        )
+    }
+
     fn page_title(&self, source_id: &str) -> String {
         format!("{} — {source_id}", self.title_prefix)
     }
@@ -147,381 +152,238 @@ impl PageProfile {
             )
         })
     }
-}
 
-impl Page<'_> {
-    fn device_name<'s>(&'s self, key: &'s str) -> &'s str {
-        self.devices
-            .iter()
-            .find(|d| d.key == key)
-            .map(|d| d.name.as_str())
-            .unwrap_or(key)
-    }
-}
-
-/// Whether a one-page source can skip this run: the driver pinned a
-/// commit and found nothing the page reads changed since the last
-/// render, which costs one `dolt_log()` query. When it can, the pin is
-/// recorded as read and the run's summary line comes back.
-pub fn skip_if_current(ctx: &RenderCtx<'_>, provider: &str, page_uuid: &str) -> Option<String> {
-    let range = ctx.raw_range();
-    let (Some(pin), false) = (range.pin, range.is_stale(page_uuid)) else {
-        return None;
-    };
-    tracing::info!(
-        event = "timeseries_render_skipped",
-        provider,
-        source = %ctx.name,
-        head = %pin,
-        "nothing the page reads changed since the last render",
-    );
-    ctx.consumed(pin);
-    Some(format!("up to date at {pin}"))
-}
-
-pub fn render_all(
-    profile: &PageProfile,
-    page: &Page<'_>,
-    source_id: &str,
-    progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
-) -> Result<RenderSummary> {
-    let mut summary = RenderSummary {
-        devices: page.devices.len(),
-        series: page.series.len(),
-        points: page.series.iter().map(Series::len).sum(),
-        ..Default::default()
-    };
-    progress.set_length(Some((profile.quantities.len() + 1) as u64));
-
-    // A quantity with no data gets no chart.
-    let mut rendered_plots: Vec<(&Quantity, PlotFacts)> = Vec::new();
-    for quantity in profile.quantities {
-        progress.set_message(&format!("chart {}", quantity.key));
-        if let Some(facts) = plot_facts(profile, page, quantity, source_id)? {
-            summary.plots += 1;
-            rendered_plots.push((quantity, facts));
-        }
-        progress.inc(1);
+    /// The page and the Devices group in it.
+    fn places(&self, source_id: &str) -> (DataNodeRow, DataNodeRow) {
+        let uuid = self.document_uuid(source_id);
+        let page = DataNodeRow::new(&uuid, source_id, SENSOR_TIMESERIES)
+            .named(Some(self.page_title(source_id)))
+            .upstream(KIND_PAGE, source_id, None);
+        let in_page = Lineage::top().below(&page);
+        let devices = self.part_id(source_id, "devices");
+        let devices = parts::named(devices, source_id, &in_page, "Devices", "1 devices");
+        (page, devices)
     }
 
-    let m_uuid = profile.document_uuid(source_id);
-    let (front, sections) = render_markdown(profile, page, source_id, &m_uuid, &rendered_plots);
-    let node = page_node(profile, source_id, &m_uuid);
-
-    write_page(
-        source_id,
-        &m_uuid,
-        front,
-        sections,
-        profile.render_version,
-        node,
-        |problems| build_datalib_nodes(profile, page, source_id, &m_uuid, problems),
-        on_doc_complete,
-    )?;
-    progress.inc(1);
-    if page.head.is_none() {
-        tracing::warn!(
-            event = "timeseries_render_no_head",
-            provider = profile.tag,
-            source = source_id,
-            "dolt_log() returned no HEAD; the render cursor stays put and the next run re-renders"
-        );
-    }
-
-    Ok(summary)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn write_page(
-    source_id: &str,
-    m_uuid: &str,
-    front: Front,
-    sections: Vec<Section>,
-    render_version: u32,
-    own: DataNodeRow,
-    build_rows: impl FnOnce(&mut Vec<ProblemRow>) -> Vec<DatalibNode>,
-    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
-) -> Result<()> {
-    let mut problems: Vec<ProblemRow> = Vec::new();
-    let mut rows = build_rows(&mut problems);
-    if let Some(row) = rows.iter_mut().find(|r| r.uuid == m_uuid) {
-        row.set_node(&own);
-    }
-
-    on_doc_complete(RenderedDocument {
-        text_hash_blake3: None,
-        document_uuid: m_uuid.to_string(),
-        source_id: source_id.to_string(),
-        // Not the raw HEAD: it moves on every ingest, and a row whose
-        // content did not change may carry nothing per-run.
-        upstream_cursor: None,
-        render_unit_key: Some(m_uuid.to_string()),
-        render_version,
-        rows,
-        sections,
-        front,
-        edges: Vec::new(),
-        contact: None,
-        filings: Vec::new(),
-        photos: Vec::new(),
-        images: Vec::new(),
-        problems,
-    })
-    .with_context(|| format!("on_doc_complete {m_uuid}"))
-}
-
-/// What the markdown needs to know about one quantity's chart.
-struct PlotFacts {
-    /// The time series ids each chart draws: one chart per axis the
-    /// metric table puts the quantity's metrics on, left first.
-    charts: Vec<Vec<String>>,
-    series: usize,
-    points: usize,
-    span: Option<(i64, i64)>,
-}
-
-fn plot_facts(
-    profile: &PageProfile,
-    page: &Page<'_>,
-    quantity: &Quantity,
-    source_id: &str,
-) -> Result<Option<PlotFacts>> {
-    let mut left: Vec<(String, String)> = Vec::new();
-    let mut right: Vec<(String, String)> = Vec::new();
-    let mut points = 0usize;
-    let mut span: Option<(i64, i64)> = None;
-
-    for s in page.series {
-        let spec = profile.metric_spec(&s.metric)?;
-        if spec.quantity.key != quantity.key || s.is_empty() {
-            continue;
-        }
-        points += s.len();
-        let (lo, hi) = (s.ts_ms[0], s.ts_ms[s.len() - 1]);
-        span = Some(match span {
-            Some((a, b)) => (a.min(lo), b.max(hi)),
-            None => (lo, hi),
-        });
-        let entry = (
-            series_label(page.device_name(&s.device), spec),
-            crate::time_series::time_series_id(profile, source_id, &s.device, &s.metric),
-        );
-        match spec.axis {
-            Axis::Left => left.push(entry),
-            Axis::Right => right.push(entry),
-        }
-    }
-
-    let series = left.len() + right.len();
-    if series == 0 {
-        return Ok(None);
-    }
-    // Stable order regardless of how the rows came back.
-    let charts = [left, right]
-        .into_iter()
-        .filter(|ids| !ids.is_empty())
-        .map(|mut ids| {
-            ids.sort();
-            ids.into_iter().map(|(_, id)| id).collect()
+    /// `node` on the page, saying `says`, at `order`.
+    fn on_page(
+        &self,
+        node: DataNodeRow,
+        words: String,
+        span: (Option<i64>, Option<i64>),
+        section: Section,
+        order: OrderKey,
+    ) -> Result<NodeParts> {
+        let source_id = node.source_id.clone();
+        let document = self.document_uuid(&source_id);
+        let row = DatalibNode::builder()
+            .node(&node)
+            .provider(self.provider)
+            .source_label(self.source_label)
+            .created_at(span.0.and_then(iso))
+            .modified_at(span.1.and_then(iso))
+            .words(words)
+            .document_uuid(Some(document.clone()));
+        Ok(NodeParts {
+            section: Some(section.at(order)),
+            ..NodeParts::built(row, &source_id, &document)?
         })
-        .collect();
-    Ok(Some(PlotFacts {
-        charts,
-        series,
-        points,
-        span,
-    }))
-}
+    }
 
-// ---------------------------------------------------------------- markdown
+    pub fn series_row(&self, source_id: &str, device: &Device, s: &Sum) -> Result<Row> {
+        let label = series_label(&device.name, self.metric_spec(&s.metric)?);
+        let id = time_series_id(self, source_id, &device.id, &s.metric);
+        Ok(SERIES
+            .row(composite_key(&[&device.id, &s.metric]))
+            .set("metric", s.metric.clone())
+            .set("label", label)
+            .set("time_series_id", id)
+            .set("points", s.points.to_string())
+            .set("first_at", iso(s.span.0))
+            .set("last_at", iso(s.span.1)))
+    }
 
-fn render_markdown(
-    profile: &PageProfile,
-    page: &Page<'_>,
-    source_id: &str,
-    m_uuid: &str,
-    plots: &[(&Quantity, PlotFacts)],
-) -> (Front, Vec<Section>) {
-    let mut out = Pieces::new();
-    let earliest = earliest_ts_ms(page.series);
-    let latest = latest_ts_ms(page.series);
-    let title = profile.page_title(source_id);
+    fn drawn(&self, row: &Row) -> Result<Drawn> {
+        let text = |c| row.get(c).with_context(|| format!("a series has no {c}"));
+        let at = |c| anyhow::Ok(datalib_time::parse_strict(text(c)?)?.to_unix_millis());
+        Ok(Drawn {
+            spec: self.metric_spec(text("metric")?)?,
+            label: text("label")?.to_string(),
+            time_series_id: text("time_series_id")?.to_string(),
+            points: text("points")?.parse()?,
+            span: (at("first_at")?, at("last_at")?),
+        })
+    }
 
-    let front = Front::new()
-        .plain("document_uuid", m_uuid)
-        .plain("provider", profile.tag)
-        .name("name", &title)
-        .text_if("created_at", earliest.and_then(iso).as_deref())
-        .text_if("modified_at", latest.and_then(iso).as_deref());
-    out.push_str(&front.draw());
+    /// The page's own node and its Devices group, from the rows of
+    /// [`SERIES`].
+    pub fn page(&self, source_id: &str, series: &[Row]) -> Result<Vec<NodeParts>> {
+        let mut series: Vec<Drawn> = series
+            .iter()
+            .map(|r| self.drawn(r))
+            .collect::<Result<_>>()?;
+        series.sort_by(|a, b| (&a.label, &a.time_series_id).cmp(&(&b.label, &b.time_series_id)));
+        let points: i64 = series.iter().map(|s| s.points).sum();
+        let all = series.iter().map(|s| s.span).reduce(both);
+        let title = self.page_title(source_id);
+        let uuid = self.document_uuid(source_id);
 
-    out.push_str(
-        &Title {
+        let count = format!("{} points in {} series", thousands(points), series.len());
+        let mut summary = vec![plain(count)];
+        if let Some(all) = all {
+            summary.push(plain(", "));
+            summary.extend(span(all));
+        }
+        summary.push(plain("."));
+        let h1 = Title {
             suffix: None,
             text: &title,
-            document_uuid: Some(m_uuid),
+            document_uuid: Some(&uuid),
             source_url: None,
-        }
-        .render(),
-    );
-
-    let _ = writeln!(
-        out,
-        "{} device{} · {} {} across {} series{}.\n",
-        page.devices.len(),
-        if page.devices.len() == 1 { "" } else { "s" },
-        thousands(page.sample_count),
-        profile.noun,
-        page.series.len(),
-        match (earliest, latest) {
-            (Some(a), Some(b)) => format!(", {} — {}", stamp(a), stamp(b)),
-            _ => String::new(),
-        }
-    );
-    let _ = write!(out, "{}\n\n", profile.intro);
-
-    render_plot_sections(&mut out, profile, plots);
-    render_device_sections(&mut out, profile, page, source_id);
-    out.push_str(&page.store_section);
-    (front, out.into_sections())
-}
-
-fn render_plot_sections(out: &mut Pieces, profile: &PageProfile, plots: &[(&Quantity, PlotFacts)]) {
-    if plots.is_empty() {
-        let _ = write!(
-            out,
-            "## Plots\n\n*(no {} yet — nothing to plot)*\n\n",
-            profile.noun
-        );
-        return;
-    }
-    out.push_str("## Plots\n\n");
-    for (quantity, facts) in plots {
-        let _ = writeln!(out, "### {}\n", quantity.title);
-        let _ = writeln!(out, "{}\n", quantity.blurb);
-        let _ = writeln!(
-            out,
-            "{} series · {} points{}\n",
-            facts.series,
-            thousands(facts.points as i64),
-            facts
-                .span
-                .map(|(a, b)| format!(" · {} — {}", stamp(a), stamp(b)))
-                .unwrap_or_default()
-        );
-        // The document view draws each from the time-series store
-        // (docs/dev/time_series.md §"Charts in documents").
-        for ids in &facts.charts {
-            let _ = writeln!(out, "{}\n", time_series_chart(ids));
-        }
-    }
-}
-
-fn render_device_sections(
-    out: &mut Pieces,
-    profile: &PageProfile,
-    page: &Page<'_>,
-    source_id: &str,
-) {
-    out.push_str("## Devices\n\n");
-    if page.devices.is_empty() {
-        let _ = write!(out, "{}\n\n", profile.no_devices);
-        return;
-    }
-    if let Some(preamble) = profile.devices_preamble {
-        let _ = write!(out, "{preamble}\n\n");
-    }
-
-    let by_device = by_device(page.series);
-    for dev in &page.devices {
-        let uuid = profile.device_uuid(source_id, &dev.key);
-        let series = by_device.get(dev.key.as_str()).map(Vec::as_slice);
-        out.boxed(
-            &uuid,
-            format!("msg msg--{} {PAGE_PART}", profile.tag),
-            &device_section(profile, dev, series),
-        );
-    }
-
-    // Values can exist for a device the store no longer names. Say so
-    // rather than dropping them — those series still plot.
-    let orphans: Vec<&str> = by_device
-        .keys()
-        .copied()
-        .filter(|d| !page.devices.iter().any(|dev| dev.key == *d))
-        .collect();
-    if !orphans.is_empty() {
-        let _ = writeln!(
-            out,
-            "> **{} {}{} with {} but no `{}` row:** {}. Their series still plot; {}\n",
-            orphans.len(),
-            profile.orphan_key_word,
-            if orphans.len() == 1 { "" } else { "s" },
-            profile.noun,
-            profile.devices_table,
-            orphans
-                .iter()
-                .map(|d| md_code_span(d))
-                .collect::<Vec<_>>()
-                .join(", "),
-            profile.orphan_hint,
-        );
-    }
-}
-
-fn device_section(profile: &PageProfile, dev: &Device, series: Option<&[&Series]>) -> String {
-    let mut out = String::new();
-    let _ = writeln!(out, "### {}\n", escape_md_inline(&dev.name));
-    let _ = writeln!(out, "*{}*\n", dev.facts);
-    match series {
-        Some(list) if !list.is_empty() => render_metric_table(&mut out, profile, list),
-        _ => {
-            let _ = write!(out, "*(no {})*\n\n", profile.noun);
-        }
-    }
-    out
-}
-
-fn render_metric_table(out: &mut String, profile: &PageProfile, series: &[&Series]) {
-    let _ = writeln!(
-        out,
-        "| {} | Unit | Samples | Min | Max | Mean | Latest | First | Last | Median gap |",
-        capitalize(profile.metric_word),
-    );
-    out.push_str("| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- | ---: |\n");
-    let p = profile.decimals;
-    for s in series {
-        // A metric with no unit mapping already failed the render in
-        // `render_plot`; if that ever changes, show the raw name rather
-        // than panicking here.
-        let (unit, si): (&str, Box<dyn Fn(f64) -> f64>) = match spec_in(profile.metrics, &s.metric)
-        {
-            Some(spec) => (spec.si_unit, Box::new(|v| (spec.to_si)(v))),
-            None => ("?", Box::new(|v| v)),
         };
-        let vals: Vec<f64> = s.values.iter().map(|v| si(*v)).collect();
-        let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
-        let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-        let _ = writeln!(
-            out,
-            "| `{}` | {} | {} | {:.p$} | {:.p$} | {:.p$} | {:.p$} | {} | {} | {} |",
-            s.metric,
-            unit,
-            thousands(s.len() as i64),
-            min,
-            max,
-            mean,
-            vals.last().copied().unwrap_or(f64::NAN),
-            s.ts_ms.first().copied().map(stamp).unwrap_or_default(),
-            s.ts_ms.last().copied().map(stamp).unwrap_or_default(),
-            median_gap(&s.ts_ms)
-                .map(human_gap)
-                .unwrap_or_else(|| "—".into()),
-        );
+        let mut says = vec![h1.block(), Block::Para(summary), para(self.intro)];
+        says.push(heading(2, "Plots"));
+        let mut words = format!("{title}\n{points} points");
+        for quantity in self.quantities {
+            let of: Vec<&Drawn> = series
+                .iter()
+                .filter(|s| s.spec.quantity == *quantity)
+                .collect();
+            if !of.is_empty() {
+                let _ = write!(words, "\n{}", quantity.title);
+                says.extend(plots(quantity, &of));
+            }
+        }
+        if series.is_empty() {
+            says.push(note(format!("(no {} yet: nothing to plot)", self.noun)));
+        }
+        let (page, devices) = self.places(source_id);
+        let ends = (all.map(|a| a.0), all.map(|a| a.1));
+        let says = Section::says(Some(&uuid), says);
+        let mut own = self.on_page(page, words, ends, says, OrderKey::position(0))?;
+        own.row.is_document = true;
+        own.row.item_count = Some(points);
+        own.document = Some(DocumentFacts {
+            front: Front::new()
+                .plain("document_uuid", &uuid)
+                .plain("provider", self.tag)
+                .name("name", &title)
+                .text_if("created_at", own.row.created_at.as_deref())
+                .text_if("modified_at", own.row.modified_at.as_deref()),
+            ..DocumentFacts::default()
+        });
+
+        let mut says = vec![heading(2, "Devices")];
+        says.extend(self.devices_preamble.map(para));
+        let (words, group) = (row_words(&says), devices.uuid.clone());
+        let says = Section::says(Some(&group), says);
+        let group = self.on_page(devices, words, (None, None), says, OrderKey::position(1))?;
+        Ok(vec![own, group])
     }
-    out.push('\n');
+
+    /// `device`'s node, with a table of what its readings come to.
+    pub fn device(&self, source_id: &str, device: &Device, series: &[Sum]) -> Result<NodeParts> {
+        let (page, devices) = self.places(source_id);
+        let latest = series.iter().map(|s| s.span.1).max();
+        let mut facts = device.facts.clone();
+        facts.push(match latest {
+            Some(t) => vec![plain("latest "), stamp(t)],
+            None => vec![plain(format!("no {} yet", self.noun))],
+        });
+        let mut says = vec![
+            heading(3, &device.name),
+            Block::Para(vec![Inline::Em(joined(facts, plain(" · ")))]),
+        ];
+        let mut words = device.words.clone();
+        for s in series {
+            let unit = self.metric_spec(&s.metric)?.si_unit;
+            let _ = write!(
+                words,
+                "\n{} — {} {} ({unit})",
+                s.metric, s.points, self.noun
+            );
+        }
+        if !series.is_empty() {
+            says.push(self.metric_table(series)?);
+        }
+        let uuid = self.device_uuid(source_id, &device.id);
+        let node = DataNodeRow::new(&uuid, source_id, SENSOR_DEVICE)
+            .upstream(KIND_DEVICE, device.id.clone(), None)
+            .under(&Lineage::top().below(&page).below(&devices));
+        let class = format!("msg msg--{} {PAGE_PART}", self.tag);
+        let order = OrderKey::position(2).text(&device.name).text(&device.id);
+        let says = Section::in_box(&uuid, class, says);
+        self.on_page(node, words, (latest, None), says, order)
+    }
+
+    fn metric_table(&self, series: &[Sum]) -> Result<Block> {
+        let word = capitalize(self.metric_word);
+        let header = [
+            word.as_str(),
+            "Unit",
+            "Samples",
+            "Min",
+            "Max",
+            "Mean",
+            "Latest",
+            "First",
+            "Last",
+            "Median gap",
+        ];
+        let mut rows = vec![header.iter().map(|h| vec![plain(*h)]).collect::<Vec<_>>()];
+        let p = self.decimals;
+        for s in series {
+            let spec = self.metric_spec(&s.metric)?;
+            let gap = s.median_gap().map_or_else(|| "—".to_string(), human_gap);
+            let mut row = vec![
+                vec![Inline::Code(s.metric.clone())],
+                vec![plain(spec.si_unit)],
+                vec![plain(thousands(s.points))],
+            ];
+            row.extend([s.min, s.max, s.mean(), s.last].map(|v| vec![plain(format!("{v:.p$}"))]));
+            row.extend([s.span.0, s.span.1].map(|t| vec![stamp(t)]));
+            row.push(vec![plain(gap)]);
+            rows.push(row);
+        }
+        Ok(Block::Table(rows))
+    }
+}
+
+fn span((from, to): (i64, i64)) -> [Inline; 3] {
+    [stamp(from), plain(" — "), stamp(to)]
+}
+
+/// A quantity's heading and its charts: one per axis the metric table puts
+/// its metrics on, left first. The document view draws each from the
+/// time-series store (docs/dev/time_series.md §"Charts in documents").
+fn plots(quantity: &Quantity, series: &[&Drawn]) -> Vec<Block> {
+    let points = series.iter().map(|s| s.points).sum();
+    let mut held = vec![plain(format!(
+        "{} series · {} points · ",
+        series.len(),
+        thousands(points)
+    ))];
+    held.extend(
+        series
+            .iter()
+            .map(|s| s.span)
+            .reduce(both)
+            .into_iter()
+            .flat_map(span),
+    );
+    let on = |axis: Axis| -> Vec<String> {
+        let on_axis = series.iter().filter(|s| s.spec.axis == axis);
+        on_axis.map(|s| s.time_series_id.clone()).collect()
+    };
+    let charts = [on(Axis::Left), on(Axis::Right)].into_iter();
+    let charts = charts.filter(|ids| !ids.is_empty());
+    let mut out = vec![
+        heading(3, quantity.title),
+        para(quantity.blurb),
+        Block::Para(held),
+    ];
+    out.extend(charts.map(|ids| time_series_chart(&ids)));
+    out
 }
 
 fn capitalize(word: &str) -> String {
@@ -529,181 +391,5 @@ fn capitalize(word: &str) -> String {
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),
         None => String::new(),
-    }
-}
-
-// ------------------------------------------------------------- grid rows
-
-/// One row for the page plus one per device. The device rows are what
-/// make a sensor findable in the grid at all — searching a device's
-/// name should land on something, and the page row's text is a
-/// summary, not an index of every device. A row that will not validate
-/// is dropped and recorded on `problems` rather than failing the
-/// source's render.
-/// The page, at the top of its source: its devices are
-/// rows in it, and it is the source's one document.
-fn page_node(profile: &PageProfile, source_id: &str, m_uuid: &str) -> DataNodeRow {
-    DataNodeRow::new(m_uuid, source_id, crate::kinds::SENSOR_TIMESERIES)
-        .named(Some(profile.page_title(source_id)))
-        .upstream(KIND_PAGE, source_id, None)
-}
-
-fn build_datalib_nodes(
-    profile: &PageProfile,
-    page: &Page<'_>,
-    source_id: &str,
-    m_uuid: &str,
-    problems: &mut Vec<ProblemRow>,
-) -> Vec<DatalibNode> {
-    let title = profile.page_title(source_id);
-    let by_device = by_device(page.series);
-    let version = profile.render_version;
-    let in_page = Lineage::top().below(&page_node(profile, source_id, m_uuid));
-
-    let mut doc_text = format!(
-        "{title}\n{} devices, {} {}",
-        page.devices.len(),
-        page.sample_count,
-        profile.noun,
-    );
-    for q in profile.quantities {
-        doc_text.push('\n');
-        doc_text.push_str(q.title);
-    }
-
-    let mut rows: Vec<DatalibNode> = DatalibNode::builder()
-        .uuid(m_uuid.to_string())
-        .provider(profile.provider)
-        .kind(crate::kinds::SENSOR_TIMESERIES)
-        .source_label(profile.source_label)
-        .is_document(true)
-        .item_count(Some(page.sample_count))
-        .created_at(earliest_ts_ms(page.series).and_then(iso))
-        .modified_at(latest_ts_ms(page.series).and_then(iso))
-        .name(Some(title.clone()))
-        .body(doc_text)
-        .document_uuid(Some(m_uuid.to_string()))
-        .upstream_id(Some(source_id.to_string()))
-        .upstream_entity_kind(Some(KIND_PAGE.to_string()))
-        .build_or_record(source_id, m_uuid, version, problems)
-        .into_iter()
-        .collect();
-
-    for (idx, dev) in page.devices.iter().enumerate() {
-        let series = by_device.get(dev.key.as_str());
-        let mut text = dev.grid_text.clone();
-        if let Some(list) = series {
-            for s in list {
-                let unit = spec_in(profile.metrics, &s.metric)
-                    .map(|x| x.si_unit)
-                    .unwrap_or("?");
-                let _ = write!(text, "\n{} — {} samples ({unit})", s.metric, s.len());
-            }
-        }
-        let when = series
-            .and_then(|l| l.iter().filter_map(|s| s.ts_ms.last()).max().copied())
-            .or(dev.last_ts_ms)
-            .and_then(iso);
-        rows.extend(
-            DatalibNode::builder()
-                .uuid(profile.device_uuid(source_id, &dev.key))
-                .provider(profile.provider)
-                .kind(crate::kinds::SENSOR_DEVICE)
-                .source_label(profile.source_label)
-                .created_at(when)
-                .message_index(Some(idx as i64))
-                .body(text)
-                .upstream_id(Some(dev.key.clone()))
-                .upstream_entity_kind(Some(KIND_DEVICE.to_string()))
-                .document_uuid(Some(m_uuid.to_string()))
-                .lineage(&in_page)
-                .build_or_record(source_id, m_uuid, version, problems),
-        );
-    }
-    rows
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::series::Series;
-
-    const PROFILE: PageProfile = PageProfile {
-        provider: Provider::Test,
-        tag: "test",
-        source_label: "Test",
-        id_namespace: IdNamespace::Yolink,
-        title_prefix: "Test sensors",
-        noun: "readings",
-        intro: "",
-        metric_word: "metric",
-        decimals: 1,
-        metrics: &[],
-        quantities: &[],
-        no_devices: "*(no devices)*",
-        devices_preamble: None,
-        orphan_key_word: "device",
-        devices_table: "devices",
-        orphan_hint: "",
-        render_version: 1,
-    };
-
-    /// A device's name and the key of a series nobody names are the
-    /// source's words; on the page they are text.
-    #[test]
-    fn a_device_in_markup_renders_escaped() {
-        let series = [Series::new("a`b".into(), "m".into())];
-        let page = Page {
-            head: None,
-            devices: vec![Device {
-                key: "k1".into(),
-                name: "<script>x</script> & co".into(),
-                facts: "facts".into(),
-                grid_text: String::new(),
-                last_ts_ms: None,
-            }],
-            series: &series,
-            sample_count: 0,
-            store_section: String::new(),
-        };
-        let mut pieces = Pieces::new();
-        render_device_sections(&mut pieces, &PROFILE, &page, "s");
-        let sections = pieces.into_sections();
-        assert_eq!(
-            sections[1].uuid.as_deref(),
-            Some(PROFILE.device_uuid("s", "k1").as_str())
-        );
-        let out = datalib_etl_render::section::join(&sections);
-        assert!(
-            out.contains("### &lt;script&gt;x&lt;/script&gt; &amp; co\n"),
-            "{out}"
-        );
-        assert!(!out.contains("<script>"), "{out}");
-        assert!(out.contains("row:** `` a`b ``."), "{out}");
-    }
-
-    /// The page is read together, and each device's row sits in it.
-    #[test]
-    fn a_device_sits_in_its_page() {
-        let page = Page {
-            head: None,
-            devices: vec![Device {
-                key: "k1".into(),
-                name: "Engineering".into(),
-                facts: String::new(),
-                grid_text: "Engineering".into(),
-                last_ts_ms: None,
-            }],
-            series: &[],
-            sample_count: 0,
-            store_section: String::new(),
-        };
-        let m_uuid = PROFILE.document_uuid("s");
-        let node = page_node(&PROFILE, "s", &m_uuid);
-        assert!(node.parent_uuid.is_none());
-        let rows = build_datalib_nodes(&PROFILE, &page, "s", &m_uuid, &mut Vec::new());
-        assert_eq!(rows[0].parent_uuid, None);
-        assert_eq!(rows[1].parent_uuid.as_deref(), Some(m_uuid.as_str()));
-        assert_eq!(rows[1].document_uuid.as_deref(), Some(m_uuid.as_str()));
     }
 }

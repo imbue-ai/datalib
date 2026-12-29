@@ -7,23 +7,23 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, PortableTable)]
 #[portable_table(table = "step_runs", primary_key = "run_id, step")]
 pub struct StepRunRow {
-    #[col(sql = "VARCHAR(64)")]
+    #[col(sql = "TEXT")]
     pub run_id: String,
-    #[col(sql = "VARCHAR(255)")]
+    #[col(sql = "TEXT")]
     pub step: String,
     /// `pending` or `running` while live, else the terminal status the
     /// scheduler gave it — its `RunState`, which this crate does not
     /// name: "not one of the two live words" is all a reader needs.
-    #[col(sql = "VARCHAR(32)")]
+    #[col(sql = "TEXT")]
     pub state: String,
     /// Invocations so far this run; 0 before the first.
-    #[col(sql = "INT")]
+    #[col(sql = "INTEGER")]
     pub attempt: i64,
     /// UTC.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub started_at_utc: Option<String>,
     /// UTC.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub finished_at_utc: Option<String>,
     #[col(sql = "TEXT")]
     pub error: Option<String>,
@@ -31,9 +31,9 @@ pub struct StepRunRow {
     #[col(sql = "TEXT")]
     pub msg: Option<String>,
     /// UTC.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub updated_at_utc: String,
     /// The runner's offset when it stamped this row.
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
 }

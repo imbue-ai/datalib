@@ -37,12 +37,10 @@ in place under the file's lock, never deleted, so a reader with the old
 file open cannot strand the new writer. `runs_two_process_test` runs
 four writers at once and checks that every line reaches the store.
 
-**A reader never waits on a writer**; that is what WAL buys. Every
-Manage answer, chip and log page reads this file while a sync writes
-it. On a busy disk, WAL cut a Manage answer's reads from a p95 of about
-3.5 s to about 1 s. Recent rows can sit in `runs.sqlite-wal` until
-SQLite folds them into the main file, so copy the store with
-`sqlite3 … ".backup …"` or `VACUUM INTO`, never with `cp` alone.
+**A reader never waits on a writer**; that is what WAL buys. Recent rows
+can sit in `runs.sqlite-wal` until SQLite folds them into the main file,
+so copy the store with `sqlite3 … ".backup …"` or `VACUUM INTO`, never
+with `cp` alone.
 
 **A reader reads the store in this build's shape, or fails.** Every
 reader opens it through `open_reader`, which answers nothing for a root
@@ -69,14 +67,12 @@ samples in `system/disk_stats.sqlite`, not this store.
 Nothing the loop decides reads this store: which steps are due and
 what each last succeeded with are in `system/supervisor.sqlite`. So
 losing it loses the logs, metrics and history the app shows, and
-nothing else. A store from an older schema version is
-upgraded in place, keeping its rows. One that will not open, or is at a
-version this build has no upgrade from (a newer build's, say), is
-emptied and remade; the old file is first copied to
-`runs.bak_<UTC stamp>.sqlite` beside it, which `sqlite3` reads and
-nothing deletes, so remove those by hand. A writer that cannot open the
-store at all is refused at its start with an ERROR saying why, and
-nothing is recorded.
+nothing else. So a store from another schema version, older or newer,
+or one that will not open, is emptied and remade, and nothing is copied
+aside: carrying a large store's lines forward took over a minute, and
+every process that opens the store waited for it. A writer that cannot
+open the store at all is refused at its start with an ERROR saying why,
+and nothing is recorded.
 
 ## Every line has an author
 
@@ -139,7 +135,7 @@ has none. A page has the server's.
 | Rust in an applet (`datalib-applet`) | the same `tracing` call | a JSON envelope on the applet's stderr, which the gateway logs again as the server's line at the envelope's level: `target:datalib_http::applets`, with `applet` naming it and the applet's own target and fields in `applet_target` and `applet_fields`. The row's `filename` / `line_number` are the gateway's; the applet's are inside `applet_fields` ([`applets.md`](applets.md)) |
 | a custom step, any language | print a line on stderr (or a non-event line on stdout) | an `info` row with `stream` set; the last lines before a non-zero exit also become the step's error |
 | the server, per request | nothing — the server logs every request | `target:http.request`: method, path, query, status, `ms`, `rows_read` and `bytes` (below), the `page` that asked, and the `card` and `card_type` when a card asked (`ui.card_open` says what source that card ran). These are pages asking this server, not traffic off the machine. `debug` when it succeeded and only read (below), `info` for what changes something or was refused, a 503 among them (an applet's "not now" while an upgrade rebuilds the store it reads), `warn` for any other 5xx |
-| Rust that reaches a web service | nothing: every request goes through `datalib_etl_web::http`, which says so | `target:http.outbound`, whose lines start `outbound:`. One `debug` line per request, with its `url` (no query), `status` and `duration_ms`; and at `info`, per host, a line at the first request, one a minute while it goes on, and the whole at the step's end. A remote image a download fetches through `datalib_remote_fetch` is an `info` line naming its host alone. A request played back from a test's tape is not outbound |
+| Rust that reaches a web service | nothing: every request goes through `datalib_etl_web::http`, which says so | `target:http.outbound`, whose lines start `outbound:`. One `debug` line per request, with its `url` (no query), `status` and `duration_ms`; and at `info`, per host, a line at the first request, one a minute while it goes on, and the whole at the step's end. A remote image a download fetches through `datalib_remote_fetch`, and a map tile the server fetches through it (`http/src/map_tiles/`), is an `info` line naming its host alone. A request played back from a test's tape is not outbound |
 | the UI | `track("name", { …fields }, { level, msg })` from `ui/src/telemetry.ts` | `target:ui.name` under the page's own process, with the page's clock; batched, `keepalive`, never throws |
 
 **A request line says what it read and what it answered with.**
@@ -210,7 +206,7 @@ time between its parts.
 
 **A slow statement is `debug`, and the attempt's end sums them.** sqlx
 warns of every statement over a second, and a render over a big store
-is one such read per page. The runner keeps each at `debug`, out of the
+is one such read per batch. The runner keeps each at `debug`, out of the
 step's count of warnings, and writes one `info` line as the attempt
 ends: how many, how long in all, and the statement most of the time
 went to, in `top_statement`. Under five seconds in all, that line is
@@ -239,7 +235,30 @@ attempt ends, naming the statement that did most of the work and its
 file; under ten million steps in all, that line is `debug` too. A bound
 value can be anything, a secret included, so the line names its shape;
 `DATALIB_SQL_VALUES=1` writes the values in place, for a session on
-one's own library.
+one's own library; add `DATALIB_CHILD_ENV=DATALIB_SQL_VALUES` for it to
+reach the steps and applets too.
+
+**A statement that is still running says so.** The lines above are
+written when a statement ends, so one that takes half an hour would
+leave the log silent for all of it. Once a statement has run for thirty
+seconds, its process writes an `info` line, `a statement is still
+running`, under `datalib::sql_work`, and again each time it has run
+twice as long as when it was last said: at 30 s, one minute, two, four
+and so on. The line has `sql` (the statement's name, below), the `file`
+and `elapsed_secs`, and neither its text nor its values. The time counts
+what the statement waits for, so a lock another process holds, or code
+that is slow to take its rows, shows here too. Every process that counts
+its statements does this, from a thread of its own
+(`datalib/backend/sql_work/src/running.rs`, whose header says which runs
+it misses). What is stuck now:
+
+```sh
+sqlite3 -readonly <root>/system/runs/runs.sqlite \
+  "SELECT ts_utc, step, json_extract(fields, '$.sql') AS statement,
+          json_extract(fields, '$.elapsed_secs') AS seconds
+     FROM log WHERE target = 'datalib::sql_work' AND msg = 'a statement is still running'
+    ORDER BY seq DESC LIMIT 20"
+```
 
 **What every statement did is counted under its name.** Every statement
 Datalib runs carries a name (`sql!("runs.count_tables", …)`,
@@ -291,32 +310,36 @@ several statements says `migrating: statement 3 of 4: <what it does>`
 before each. Every one of these is the step's status too, so the
 Manage row says which rung and statement is running.
 
-**A render says where its time went.** Every render ends with one line
-of its `total_ms` and `write_ms`. A Claude Code or Codex render also
-says `where the render's time went`, in `load_ms` (the store's answer),
-`parse_ms` (that answer into values), `render_ms` (all the rest) and
-`write_ms`, with a `debug` line for each page.
+**A render says where its time went.** Every render ends with one line,
+`organized in 4.2s`: what it built, why everything if it was everything,
+and its `owing_ms`, `building_ms` and `writing_ms`. The next batch is read
+while one is written, so these add up to more than the whole.
+
+**The index step says which pass it is in.** After each source's
+keywords, `unified_grid_and_search_index` makes two passes over the
+whole search index: it removes the sources no longer searched, then
+deletes the vectors no chunk names, once enough chunks have been
+discarded to be worth looking. Each is the step's status while it runs,
+and each ends with a line of its own with its `took_ms`, whether or not
+it changed anything.
 
 ## What is not a log line
 
-- **Anything about a record** — a fetch that failed, a render that
-  could not project a field — is a **problem** row, kept in the store
-  of the step that found it
+- **Anything about a record** — a fetch that failed, a render that could
+  not project a field — is a **problem** row, kept in the store of the
+  step that found it
   ([`step_protocol.md`](step_protocol.md#problems-what-you-could-not-do)).
-  It reaches the Manage counts and the document's banner; a `warn!`
-  reaches nobody who is not reading the log, so do not write one beside
-  a problem. The step logs what is new, once, at its end: one
-  `problems_recorded` line per kind of problem (stage, reason, rule,
-  field) with its `count`, at its loudest row's severity (`error`,
-  `warn`, or `debug` for a finding), and never a row's `sample` or key,
-  which hold the record's own contents. A row that says what it said
-  last run is not news and says nothing in the log. A writer that
-  stores a row it made, new or changed (`ProblemRow::is_news`), calls
-  `datalib_problems::note_recorded`.
+  A person sees it there; a `warn!` reaches nobody who is not reading
+  the log, so do not write one beside a problem. The step logs what is
+  new, once, at its end: one `problems_recorded` line per kind of
+  problem (reason, rule, field) with its `count`, at its loudest
+  row's severity (`error` or `warn`), and never
+  a row's `sample` or key, which hold the record's own contents. A row
+  that says what it said last run is not news and says nothing in the
+  log. A writer that stores a row it made, new or changed
+  (`ProblemRow::is_news`), calls `datalib_problems::note_recorded`.
 - **A number** — rows written, requests made, queue depth — is a
-  `metric` event, not a sentence with a number in it. The Manage
-  screen's queue and ETA and the sync dashboard's charts come from
-  `invocation_metric_samples`.
+  `metric` event, not a sentence with a number in it.
 
 ## What a line may carry
 
@@ -346,7 +369,7 @@ where a run is a request or a job (or a run an older build recorded).
 **Logs** in the status bar opens it on everything (the picker holds the
 runs, the runner, this server's launch and earlier ones, and the pages
 of the app); with a run picked, a second picker holds its invocations
-(an older build's run: its processes), and a source's Sync tab lists
+(an older build's run: its processes), and a source's card lists
 each step's invocations in the run it shows.
 On the Manage screen, **Show step log** on a step's menu opens its
 newest invocation in the run it served, as does a double-click on a
@@ -381,12 +404,18 @@ GET /api/log?q=&limit=&after_seq=|before_seq=  lines, oldest first
 GET /api/log/{seq}                            one line, with its process row
 ```
 
-On `/api/log`, `q` is the whole of what is asked, in the search bar's
-grammar; any parameter but `q`, `limit`, `after_seq` and `before_seq`
-is refused. With no cursor the answer is the newest `limit` lines;
-`before_seq` pages back from the oldest one held, and `after_seq` is
-the tail cursor: remember the last `seq`, ask again on the live
-stream's `table_changed: log` frame.
+A step's numbers in `/api/runs/{run}/steps` and `/api/dag` leave out what
+its SQL cost, which is most of the rows the store holds; read that with
+the `sqlite3` command above, or from `GET /metrics`.
+
+On `/api/runs`, a run an older build recorded has `"old": true`. On
+`/api/log`, `q` is the whole of what is asked, in the search bar's
+grammar (`process:http` is what the server itself said: its sync loop,
+the applets, requests that failed); any parameter but `q`, `limit`,
+`after_seq` and `before_seq` is refused. With no cursor the answer is
+the newest `limit` lines; `before_seq` pages back from the oldest one
+held, and `after_seq` is the tail cursor: remember the last `seq`, ask
+again on the live stream's `table_changed: log` frame.
 
 **From a shell**, since it is plain SQLite:
 
@@ -396,6 +425,36 @@ sqlite3 <root>/system/runs/runs.sqlite \
      FROM log l LEFT JOIN processes p USING (process_id)
     ORDER BY l.seq DESC LIMIT 50"
 ```
+
+### After a large sync
+
+When to read a real root's run store, and what to write down:
+[`testing.md`](testing.md) §"Auditing a real sync's logs". The run
+store and the grid index (with the search index's `search_*` tables)
+are plain SQLite: open them with `sqlite3 -readonly`. Invocations are
+in `invocations`, and which request each served in
+`invocation_requests`; the requests are in `system/supervisor.sqlite`.
+Where each question shows, one row per line to look for:
+
+| question | where it shows |
+|---|---|
+| how long each step really took | `invocations`, one row per process, `started_at_utc` to `finished_at_utc` |
+| why an invocation started | its first line, `started for <request ids>`, and those requests' rows in `supervisor.sqlite` (`opened_by`, `roots`) |
+| did a render redo everything, and why | `everything_because` of its `msg LIKE 'organized in %'` line, which names the settings that changed; absent when it built only what changed |
+| did the index re-key more than the sync changed | `"the source's keywords are done"`, one line per source the index step re-keyed: a `put` far above what the sync changed means its documents' content churned |
+| did an incremental render stay small | the same line: `units` (how many of each function's were built) far above `raw_changes` is a fan-out |
+| did a download stay small | its `the download is done` summary, compared run to run |
+| where a render's time went | the same line: `owing_ms` (finding what to build), `building_ms` (reading and building) and `writing_ms` |
+| who a step reached | `target = 'http.outbound'` at `info`: per host, at the first request, each minute and in all |
+| where a download's time went | `event = 'http_request'` (`debug`), one line per request with its `url` (without the query), `status` and `duration_ms`. Summed per ten minutes, a sum close to the wall time means one request at a time. A Slack download also logs each batch of threads and of files with its `elapsed_ms` |
+| where a SQLite file's mirror spent its time (Lightroom, Apple Photos, Apple Messages, Beeper, WhatsApp) | `msg = "sqlite_mirror: where the mirror's time went"`, one per file mirrored: `snapshot_by` (`vacuum_into`, `file_copy`, `none`), `gc_ms`, `snapshot_ms`, `tables_ms` and the three `slowest_tables`; `msg = 'sqlite_mirror: copied a table'` (`debug`) for each table's `rows` and `elapsed_ms`. Lightroom adds `lightroom: unpacked the backup's catalog` and `lightroom: committed the mirror`, each with `elapsed_ms`; the backups folder's hashing is `file_changes_scan`'s lines |
+| how fast an embed ran | its last line, `the search index's embeddings are done`: its chunks and KB per second |
+| what rate limits cost | `msg LIKE 'HTTP 429%'`, with its `retry_after_ms` |
+| would the ETA have been right | `event = 'eta_shown'` (`debug`): what a running step's Manage row showed, once a minute. `invocation_metric_samples` for `queued` and `done_total` say why: a flat `queued` while `done_total` climbs never converges, and a jump in `done_total` is free work inflating the pace |
+| is a migration repeating | `msg = 'migrated'` per store, across runs (above, "A migration says so from its start") |
+| what is slow to read | `msg LIKE '%slow statement%took %'`, one line per attempt (`top_statement`, `total_ms`), and `msg LIKE 'slow statement%'` at `debug` for each (`db.statement`, `elapsed`); above, "A slow statement is `debug`". Also `GET /api/manage/rows` request times, and the size of each `-wal` beside its file |
+| which statements walk many rows for few | `msg LIKE '%heavy statement%did%'`, one line per attempt (`top_statement`, `top_file`, `top_params`), and `target = 'datalib::sql_work'` for each; above, "A heavy statement is summed the same way" |
+| which requests read far more than they answer with | `target = 'http.request'` (`debug`): `rows_read` beside `bytes`, and the query under "A request line says what it read". A high count is right for a cache loaded whole; the ones to look at answer with little |
 
 ### From outside the app
 

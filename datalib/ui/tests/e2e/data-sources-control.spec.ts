@@ -32,7 +32,7 @@ import {
   stampsBefore,
   statusOf,
   syncAllButton,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   SAVE_ANSWERED,
 } from "./grid-helpers";
 
@@ -85,7 +85,7 @@ async function resolveDataRoot(request: APIRequestContext): Promise<string> {
 }
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expect(syncAllButton(page)).toBeVisible();
 }
 
@@ -316,6 +316,7 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "'${STEP_BIN}' run unified_grid_and_search_index"
+config_entries = true
 inputs = [${sources.map((s) => `"${renderOf(s)}"`).join(", ")}]
 reads = "pinned"
 locks = ["index"]

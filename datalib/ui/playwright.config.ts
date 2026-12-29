@@ -25,11 +25,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 // `datalib/ui/..` — the workspace root, for the `bazel-bin/...`
 // fallbacks used when this config is loaded outside bazel.
 const workspaceDir = path.resolve(here, "..", "..");
-// run_e2e.sh hands us one scratch dir per run and prunes old ones, so
-// the roots below land somewhere bounded. Bare `tmpdir()` is the
-// `pnpm exec playwright test` path, where nobody reclaims them at all:
-// bazel exports TEST_TMPDIR but never TMPDIR.
-const scratchParent = process.env.DATALIB_TEST_E2E_RUN_DIR || process.env.TEST_TMPDIR || tmpdir();
+// run_e2e.sh hands us one scratch dir per run and prunes old ones, and
+// under bazel `tmpdir()` is the test's TEST_TMPDIR, so the roots below
+// land somewhere bounded. Under `pnpm exec playwright test` nobody
+// reclaims them.
+const scratchParent = process.env.DATALIB_TEST_E2E_RUN_DIR || tmpdir();
 function mintRoot(prefix: string): string {
   return mkdtempSync(path.join(scratchParent, prefix));
 }
@@ -176,6 +176,7 @@ slots = 2
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
@@ -196,10 +197,10 @@ network = "any"
   return root;
 }
 // The fixture root with the contacts and Annotations apps beside the
-// search applet, for the spec that links handles to contacts and labels
-// them. Its own root, because a link is a write: on the shared root every
-// other spec's chips would resolve.
-function contactsRoot(prefix: string): string {
+// search applet, for the specs that link handles to contacts, label them
+// and mute problems. Roots of their own, because each is a write: on the
+// shared root every other spec's chips would resolve.
+function peopleAppsRoot(prefix: string): string {
   const root = materializeRoot(prefix);
   appendFileSync(
     path.join(root, "config.toml"),
@@ -220,7 +221,9 @@ network = "none"
 const ROOT_OF: Record<string, (prefix: string) => string> = {
   "data-sources-streaming": bareRoot,
   "data-sources-control": bareRoot,
-  contacts: contactsRoot,
+  contacts: peopleAppsRoot,
+  "problem-mutes": peopleAppsRoot,
+  "bulk-select": peopleAppsRoot,
 };
 
 // What a sandbox's backend gets in its environment beyond the common
@@ -361,6 +364,7 @@ const TEST_SWITCHES = [
   "DATALIB_HTTP_PLAYBACK",
   "DATALIB_HTTP_PLAYBACK_HOLD",
   "DATALIB_HTTP_PLAYBACK_HOLD_SEALED",
+  "DATALIB_GIT_HASH",
 ];
 
 function spawnBackend(name: string, root: string, env: Record<string, string> = {}): Pending {
@@ -560,6 +564,15 @@ const SANDBOX_PROJECTS: Project[] = SANDBOXES.map((s) => ({
   timeout: 60_000,
   use: { browserName: "chromium", baseURL: s.url },
 }));
+// Dragging is where the engines differ most, and the desktop app is
+// WebKit. After Chromium's run, since both annotate the one root.
+const SANDBOX_WEBKIT: Project[] = SANDBOXES.filter((s) => s.spec === "bulk-select").map((s) => ({
+  name: `webkit-${s.spec}`,
+  testMatch: new RegExp(`${s.spec}\\.spec\\.ts`),
+  timeout: 60_000,
+  use: { browserName: "webkit", baseURL: s.url },
+  dependencies: [`chromium-${s.spec}`],
+}));
 const WEBKIT: Project = {
   // The desktop app runs in a WKWebView, and WebKit's layout has twice
   // shipped an invisible AG Grid: it resolves a child's percentage
@@ -579,6 +592,7 @@ const WEBKIT: Project = {
     /grid-context-menu\.spec\.ts/,
     /contents-cell-clamp\.spec\.ts/,
     /row-click-scroll\.spec\.ts/,
+    /open-at-quote\.spec\.ts/,
     /row-msg-index-alignment\.spec\.ts/,
     /score-sort-order\.spec\.ts/,
     /selected-message-outline\.spec\.ts/,
@@ -611,6 +625,8 @@ const WEBKIT: Project = {
     /run-log\.spec\.ts/,
     // WebKit alone activates a <label> after a drag-select in it.
     /wizard-help-select\.spec\.ts/,
+    // WebGL lines, panels over a map, and a layout by the card's width.
+    /track-view\.spec\.ts/,
   ],
 };
 
@@ -639,21 +655,16 @@ export default defineConfig({
   snapshotPathTemplate: "{snapshotDir}/{testFileDir}/{testFileName}-snapshots/{arg}{ext}",
   use: {
     baseURL: BACKEND_URL,
-    // Specs running side by side share a library, so the layout is
-    // neither read from nor written to it (ContainersView's UNSAVED_KEY):
+    // Specs running side by side share a library, so the tabs are
+    // neither read from nor written to it (BrowserView's UNSAVED_KEY):
     // every page starts on the Dashboard plus what its URL names.
-    // containers.spec.ts, about keeping the layout, clears this and has a
+    // browser.spec.ts, about keeping the tabs, clears this and has a
     // library of its own.
     storageState: {
       cookies: [],
       origins: SERVERS.map((s) => ({
         origin: s.url,
-        localStorage: [
-          { name: "datalib-layout-unsaved", value: "1" },
-          // A search opens on the view picked last (searchViewPref.ts);
-          // most specs are about the table, so that is the one picked.
-          { name: "datalib-search-view", value: "table" },
-        ],
+        localStorage: [{ name: "datalib-layout-unsaved", value: "1" }],
       })),
     },
     headless: true,
@@ -663,7 +674,7 @@ export default defineConfig({
   projects: [
     ...(runs("chromium") || runs("webkit") ? [WARMUP] : []),
     ...(runs("chromium") ? [CHROMIUM] : []),
-    ...(runs("sandboxes") ? SANDBOX_PROJECTS : []),
+    ...(runs("sandboxes") ? [...SANDBOX_PROJECTS, ...SANDBOX_WEBKIT] : []),
     ...(runs("webkit") ? [WEBKIT] : []),
   ],
 });

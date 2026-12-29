@@ -1,24 +1,13 @@
 # The embedding map
 
-The map card (`umapView()`) shows every document the search index has embedded as a
-point on a plane, placed so that documents with similar content sit near
-each other. This crate computes where the points go. It is pure
-computation: the `embedding_map` function in `datalib-step`
-(`datalib_step/lib/src/embedding_map.rs`) reads the vectors and writes the
-result, and the `unified_grid_and_search_index` applet serves it joined to the grid.
-
-```
-search_* tables + search_index/inference_cache.sqlite + vectors.<model>.<n>.f16   each chunk and its vector
-        │  datalib_search_index::read::Held::document_vectors — one unit vector per document
-        ▼
-datalib_embedding_map::layout                 this crate
-        │
-        ▼
-unified_grid_and_search_index/embedding_map/embedding_map.json   document → (x, y), one file
-        │  applets/src/unified_grid_and_search_index/map.rs — joined to datalib_nodes by document
-        ▼
-the map card                                  datalib/ui/src/cards/UmapCard.ce.vue
-```
+Every embedded document as a point on a plane, placed so that documents with
+similar content sit near each other. This crate computes where the points
+go, and is pure computation: the `embedding_map` function in `datalib-step`
+(`datalib_step/lib/src/embedding_map.rs`) reads the vectors from the search
+index, one unit vector per document
+(`datalib_search_index::read::Held::document_vectors`), and writes
+`unified_grid_and_search_index/embedding_map/embedding_map.json`, document →
+(x, y).
 
 ## What happens in one run
 
@@ -52,8 +41,8 @@ leaves the rest where they were to the same 0.4%. The unit test
 `documents_already_mapped_stay_put_when_more_arrive` fails with either
 the seeding or the final fit taken out.
 
-A **reset** of the step (the Manage row's menu, or the card's "Lay out
-afresh") deletes the file, and the next run starts from nothing.
+A **reset** of the step deletes the file, and the next run starts from
+nothing.
 
 ## Why the optimiser is ours
 
@@ -73,12 +62,3 @@ which also makes a layout a pure function of its inputs: the same
 corpus from the same starting map always lays out the same way. The
 graph construction and curve fit we still take from `umap-rs`; they
 match umap-learn.
-
-## Colours
-
-The card colours by one field with the eight categorical slots validated
-for the app's light and dark surfaces, folding anything past seven
-categories into a grey Other. A scatter plot puts every pair of colours
-next to each other somewhere, which no eight-colour palette survives
-under colour blindness, so a category is never told by colour alone:
-the legend names it, and hovering a legend entry isolates it.

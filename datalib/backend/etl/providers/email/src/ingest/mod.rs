@@ -25,7 +25,6 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use datalib_etl::blob_cas::{CasEdgeRow as _, CasInsert};
 use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable as _};
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_web::http::LatchkeySettings;
@@ -36,7 +35,7 @@ use serde_json::{json, Value};
 use sqlx::{Sqlite, Transaction};
 use tracing::{debug, info, warn};
 
-pub use db::{block_on_load_all, db_path_for, LoadedRaw, RawDb};
+pub use db::{db_path_for, RawDb};
 
 use api::call;
 use datalib_etl::doltlite_raw as dr;
@@ -381,19 +380,6 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         "opened the JMAP session"
     );
 
-    // Stamp the run + a record of the account itself.
-    let run = DownloadRun::start(
-        &found,
-        db.pool(),
-        &json!({
-            "hostname": opts.hostname,
-            "account_id": account_id,
-            "only_mailbox_labels": opts.only_mailbox_labels,
-            "whole_threads": opts.whole_threads,
-        }),
-    )
-    .await?;
-
     let result = run_sync(&db, &session, &account_id, &opts, &bar, &found).await;
     bar.finish();
     // On error we still serialize a partial-summary stub so the row
@@ -401,7 +387,7 @@ async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     // type is the same on both paths; on error its fields will simply
     // be the defaults populated up to the failure point.
     let summary_for_bookkeeping = result.as_ref().cloned().unwrap_or_default();
-    run.summarize(&summary_for_bookkeeping);
+    found.summarize_run(&summary_for_bookkeeping);
     result
 }
 
@@ -1272,7 +1258,7 @@ async fn sync_blobs(
             EmlJob {
                 email_id: em.id,
                 blob_id: em.blob_id,
-                advertised_size: em.size,
+                advertised_size: em.size_bytes,
             },
         );
     }
@@ -1346,10 +1332,11 @@ struct EmlJob {
     advertised_size: Option<i64>,
 }
 
-/// A downloaded `.eml`: its bytes and the content type the server said.
+/// A downloaded `.eml`. It is stored as `message/rfc822` whatever type
+/// the server answered with: Fastmail sends `text/plain; charset=utf-8`,
+/// and a blob store reads a part only from a row typed as a message.
 struct Eml {
     bytes: Vec<u8>,
-    content_type: Option<String>,
 }
 
 #[async_trait]
@@ -1380,10 +1367,7 @@ impl Fetcher<Eml> for EmlDownload<'_> {
                     "message/rfc822",
                 );
                 match api::download_bytes(&url, BLOB_TIMEOUT, self.latchkey).await {
-                    Ok((bytes, content_type)) => Outcome::Got(Eml {
-                        bytes,
-                        content_type,
-                    }),
+                    Ok(bytes) => Outcome::Got(Eml { bytes }),
                     Err(e) if self.stop.requested() => return Err(BatchError::Batch(e)),
                     Err(e) if api::is_terminal(&e) => return Err(BatchError::Terminal(e)),
                     Err(e) => Outcome::Failed(format!("{e:#}")),
@@ -1406,7 +1390,7 @@ impl Fetcher<Eml> for EmlDownload<'_> {
                 Outcome::Got(eml) | Outcome::Unusable(eml, ..) => Some(CasInsert {
                     id: f.listed.key.as_str(),
                     bytes: &eml.bytes,
-                    content_type: Some(eml.content_type.as_deref().unwrap_or("message/rfc822")),
+                    content_type: Some("message/rfc822"),
                 }),
                 Outcome::Gone | Outcome::Failed(_) | Outcome::Skipped(..) => None,
             })
@@ -1418,8 +1402,8 @@ impl Fetcher<Eml> for EmlDownload<'_> {
                 let job = self.jobs.get(&f.listed.key)?;
                 Some(EmlBlobRow {
                     id: f.listed.key.clone(),
-                    email_id: job.email_id.clone(),
-                    blob_id: job.blob_id.clone(),
+                    owner_id: job.email_id.clone(),
+                    name: job.blob_id.clone(),
                     blake3: stored.get(f.listed.key.as_str()).cloned(),
                 })
             })

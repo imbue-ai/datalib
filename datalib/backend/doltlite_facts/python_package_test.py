@@ -43,7 +43,11 @@ def fresh_env(**extra: str) -> dict[str, str]:
 
 def cli(*args: str) -> str:
     done = subprocess.run(
-        [str(CLI), *args], check=True, capture_output=True, text=True, env=fresh_env()
+        [str(CLI), *args],
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=fresh_env(),
     )
     return done.stdout.strip()
 

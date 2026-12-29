@@ -25,7 +25,6 @@ fn paragraph_uuid(b: &str, c: &str, s: &str, e: &str) -> String {
 use datalib_etl_perseus_render::render::align::PerseusAlignments;
 use datalib_etl_perseus_render::render::{parse, render};
 use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::section::join;
 
 const GRC: &str = "perseus-grc2";
 const ENG: &str = "1st1K-eng1";
@@ -72,13 +71,6 @@ fn renders_all_books_chapters_and_editions() {
     assert_eq!(summary.documents_total, 10);
     assert_eq!(summary.documents_rendered, 10);
     assert_eq!(emitted.len(), 10);
-    // One render unit for the whole tree, so the driver's sweep of what a
-    // run did not emit reaches every document; and the files it names
-    // are what the render unit declares as its inputs.
-    let render_unit = render::render_unit_key("perseus");
-    assert!(emitted
-        .iter()
-        .all(|d| d.render_unit_key.as_deref() == Some(render_unit.as_str())));
     assert_eq!(
         parsed.files,
         [
@@ -92,7 +84,7 @@ fn renders_all_books_chapters_and_editions() {
             .iter()
             .find(|d| d.document_uuid == uuid)
             .unwrap_or_else(|| panic!("no document {uuid}"));
-        join(&doc.sections)
+        doc.markdown()
     };
     page(book_uuid("1"));
 
@@ -125,7 +117,6 @@ fn documents_carry_stable_uuids_and_provider_metadata() {
         .iter()
         .find(|d| d.document_uuid == expected)
         .expect("the grc chapter was emitted");
-    assert!(chapter.render_version > 0);
 
     let row = &chapter.rows[0];
     assert_eq!(row.uuid, expected);
@@ -167,8 +158,6 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
     );
     assert_eq!(doc.rows[1].uuid, paragraph_uuid("1", "1", "1", GRC));
     assert_eq!(doc.rows[2].uuid, paragraph_uuid("1", "1", "2", GRC));
-    assert_eq!(doc.rows[1].message_index, Some(0));
-    assert_eq!(doc.rows[2].message_index, Some(1));
 
     // English side has only section 1.
     let ch11_eng = chapter_uuid("1", "1", ENG);
@@ -179,7 +168,7 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
     assert_eq!(doc_e.rows.len(), 2);
 
     // Each section row's uuid has a matching div anchor in the md.
-    let chapter_md = join(&doc.sections);
+    let chapter_md = doc.markdown();
     for r in doc.rows.iter().skip(1) {
         let needle = format!("data-section-uuid=\"{}\"", r.uuid);
         assert!(
@@ -189,6 +178,10 @@ fn chapter_doc_carries_chapter_and_section_rows_sharing_document_uuid() {
             r.uuid
         );
     }
+    let nodes: Vec<&str> = doc.rows.iter().map(|r| r.uuid.as_str()).collect();
+    let strays =
+        datalib_etl_render::section::not_node_bodies(&doc.document_uuid, &doc.sections, &nodes);
+    assert!(strays.is_empty(), "{strays:?}");
 }
 
 #[test]

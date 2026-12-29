@@ -19,9 +19,9 @@ few rules Datalib keeps on top of it.
 ## The rule: keep the finest cell, search by range
 
 **A location is stored once, as its resolution-15 cell, in an indexed
-INTEGER column** (`datalib_nodes.h3`, which the row builder fills from the
-latitude and longitude a render hands it; the row keeps no other copy). A cell at any coarser resolution is then one unbroken run of
-those integers, from its first resolution-15 descendant to its last
+INTEGER column** (`datalib_nodes.h3`; a node keeps no other copy of where
+it is). A cell at any coarser resolution is then one unbroken run of those
+integers, from its first resolution-15 descendant to its last
 (`finest_range`), so "everything inside this cell" is
 
 ```sql
@@ -45,12 +45,54 @@ Two consequences, and what we do about them:
 - **Every coarse cell we show is found by parent** (`ancestor`), never by
   locating the point again at that resolution. Then a photo shown "in"
   a cell is always found by searching that cell.
-- **A search that must not miss anything near the edge adds the
-  neighbours.** The parent is always the cell the point lies in on the
-  map or one of its six neighbours, so the seven ranges of
-  `neighbourhood_ranges` hold every point that lies in the cell on the
-  map, plus some just outside it. `near:<cell>` searches that way;
-  `place:<cell>` searches by parent alone.
+- **`h3:<cell>` searches by parent alone**, so it finds what the map
+  counted in the cell.
+- **A search that must not miss anything near an edge reaches past
+  it.** The parent is always the cell the point lies in on the map or
+  one of its six neighbours (fact 4), so a cell can hold points up to
+  about two and a half edges from its centre. `near:` keeps every cell
+  whose centre is within its radius plus three and a half edges.
+
+## A coarser cell by bits
+
+A cell's integer holds its resolution in bits 52–55 and one 3-bit digit
+per resolution below its base cell, digit 15 lowest; a digit past the
+cell's resolution is `7`. So a finest cell's ancestor at resolution `r`
+is the finest cell with the resolution field set to `r` and its lowest
+`3 × (15 − r)` bits set to ones: `(h3 & keep) | set` (`parent_bits`).
+SQL counts rows per cell at any resolution with that expression in a
+`GROUP BY`, still walking the column's index for the rows; nothing is
+stored per resolution (fact 7).
+
+## A box: covered by cells
+
+`bbox:west,south,east,north` (GeoJSON's order) is answered by cells,
+like everything else here: `box_ranges` picks the resolution at which
+about 150 cells fit in the box, locates a lattice of points spaced at
+half a cell's edge over it, widens what it found by one ring, and
+merges the cells' ranges. It holds every node in the box and some in a
+thin rim outside it. The places map reads one map tile at a time the
+same way, with `cover` over the tile
+(`datalib/backend/h3_tiles/README.md`).
+
+## A circle: covered by cells
+
+`near:lat,lng,radius` (or `near:cell,radius`, around the cell's centre)
+is answered the same way: `circle_ranges` picks the resolution at which
+about 2,000 cells fit in the circle, keeps the cells of a disk around
+the centre whose centres are close enough (above), and merges their
+ranges. It holds every node within the radius and some in a rim about a
+tenth of the radius wide. That is a thousand-odd ranges; each is one
+seek of the index, a few microseconds, and the rows found cost more.
+
+## A coarser column: whole cells at its resolution
+
+`track_cells.cell` is not a finest cell: each source keeps its tracks at the
+resolution its config names. Its ranges are of cells at that resolution
+(`range_at`, `merged_ranges_at`): a coarser cell asked for is the range of its
+children there, and a finer one is its parent there. The integer starts with
+its resolution, so tracks held at two resolutions are two runs of one index,
+and `all_stored_at` is the run of one.
 
 ## The facts
 
@@ -74,3 +116,6 @@ spread evenly over the globe. An `h3o` bump that moves one fails by name.
    names sort as the integers do.
 6. **SQLite serves `BETWEEN` on the indexed column from the index**: the
    plan is an index range search, not a table scan.
+7. **A parent is the finest cell with some bits changed**,
+   `(h3 & keep) | set` (`parent_bits`), at every resolution, and
+   SQLite's `&` and `|` on the stored integer compute the same.

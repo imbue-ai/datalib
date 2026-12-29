@@ -4,7 +4,9 @@
 
 use datalib_etl_macros::PortableTable;
 
-use crate::{DecidedHow, FieldKind};
+use datalib_decision::Decision;
+
+use crate::FieldKind;
 
 pub mod contacts {
     use super::*;
@@ -52,31 +54,18 @@ pub mod handles {
         pub handle: String,
         #[col(sql = "TEXT")]
         pub contact_id: String,
-        #[col(sql = "TEXT", enum)]
-        pub linked_how: DecidedHow,
-        #[col(sql = "TEXT")]
-        pub linked_at_utc: String,
-        #[col(sql = "TEXT")]
-        pub tz_offset: String,
         #[col(sql = "TEXT")]
         pub stopped_working_by: Option<String>,
-        #[col(sql = "TEXT")]
-        pub agent: Option<String>,
-        #[col(sql = "TEXT")]
-        pub reason: Option<String>,
-        #[col(sql = "TEXT")]
-        pub reviewed_at_utc: Option<String>,
-        /// How sure the agent was, 0 to 1, and which of its runs said so.
-        #[col(sql = "REAL")]
-        pub confidence: Option<f64>,
-        #[col(sql = "TEXT")]
-        pub run: Option<String>,
         #[col(sql = "TEXT")]
         pub label: Option<String>,
         #[col(sql = "TEXT")]
         pub copied_from_source: Option<String>,
         #[col(sql = "TEXT")]
         pub copied_from_key: Option<String>,
+        #[col(embed = datalib_decision::decision_columns)]
+        pub decision: Decision,
+        #[col(sql = "TEXT")]
+        pub tz_offset: String,
     }
 }
 
@@ -187,46 +176,6 @@ pub mod me {
     }
 }
 
-pub mod labels {
-    use super::*;
-
-    /// A label on a subject, which is a handle (`email:…`) or a contact
-    /// (`contact:<id>`), such as `real` (not spam), in or out, and who
-    /// said so. Labels are the Annotations app's now: it copies these rows
-    /// once, and nothing else reads or writes the table but the ladder's
-    /// rung 4. A later rung drops it.
-    #[derive(Debug, Clone, PortableTable)]
-    #[portable_table(
-        table = "labels",
-        primary_key = "subject, label",
-        index = "labels_by_label:label"
-    )]
-    pub struct LabelRow {
-        #[col(sql = "TEXT")]
-        pub subject: String,
-        #[col(sql = "TEXT")]
-        pub label: String,
-        #[col(sql = "INTEGER")]
-        pub applies: bool,
-        #[col(sql = "TEXT", enum)]
-        pub decided_how: DecidedHow,
-        #[col(sql = "TEXT")]
-        pub agent: Option<String>,
-        #[col(sql = "TEXT")]
-        pub reason: Option<String>,
-        #[col(sql = "TEXT")]
-        pub decided_at_utc: String,
-        #[col(sql = "TEXT")]
-        pub reviewed_at_utc: Option<String>,
-        #[col(sql = "TEXT")]
-        pub tz_offset: String,
-        #[col(sql = "REAL")]
-        pub confidence: Option<f64>,
-        #[col(sql = "TEXT")]
-        pub run: Option<String>,
-    }
-}
-
 /// Every table, then every index: what the store is opened with.
 pub const DDL: &[&str] = &[
     contacts::DDL[0].1,
@@ -235,8 +184,6 @@ pub const DDL: &[&str] = &[
     fields::DDL[0].1,
     me::DDL[0].1,
     not_linked::DDL[0].1,
-    labels::DDL[0].1,
     handles::INDEXES[0].1,
     fields::INDEXES[0].1,
-    labels::INDEXES[0].1,
 ];

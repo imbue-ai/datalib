@@ -252,3 +252,55 @@ fn a_dropped_config_entry_fails_every_verb_that_runs_the_loop() {
         }
     }
 }
+
+/// `check --stdin --json` is how the app checks an edit before it saves
+/// it: the text on stdin is checked as the root's config, the file on
+/// disk is not read, and each step's `--check` answer comes back under
+/// `params` at the line it names.
+#[test]
+fn check_reads_the_text_on_stdin_and_prints_what_the_steps_said_as_json() {
+    use std::io::Write;
+
+    let td = root_with_a_source();
+    let root = td.path();
+    std::fs::write(
+        root.join("step.sh"),
+        "[ \"$1\" = --check ] || exit 9\necho 'unknown field `staton`' >&2\nexit 1\n",
+    )
+    .unwrap();
+    let edit = "[[programs]]\ncommand = \"sh\"\nverbs = [\"check\"]\n\n\
+                [[steps]]\nid = \"weather/ingest\"\ncommand = \"sh step.sh\"\n\
+                [steps.params]\nstaton = \"KSFO\"\n";
+    let mut child = Command::new(dag_bin())
+        .arg("check")
+        .arg(root)
+        .args(["--stdin", "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run datalib-pipeline check");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(edit.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "a refusal fails the check: {out:?}"
+    );
+    let printed: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(printed["config"], serde_json::json!([]), "{printed}");
+    let params = printed["params"].as_array().expect("params");
+    assert_eq!(
+        params.len(),
+        1,
+        "only the edit's step was checked: {printed}"
+    );
+    assert_eq!(params[0]["severity"], "rejected", "{printed}");
+    assert_eq!(params[0]["entry"]["id"], "weather/ingest", "{printed}");
+    assert_eq!(params[0]["line"], 9, "at the key it names: {printed}");
+}

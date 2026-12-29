@@ -9,6 +9,7 @@ use sqlx::sqlite::{SqliteConnection, SqlitePool, SqlitePoolOptions};
 use sqlx::{Connection, Row};
 
 use datalib_etl::progress::Progress;
+use datalib_etl::raw_index::{self, RawIndex};
 use datalib_etl::run_problems::RunProblems;
 use datalib_source_common::glob_match;
 
@@ -57,35 +58,13 @@ pub struct MirrorOptions {
     pub append_only: bool,
     /// Indexes the provider's render reads a mirrored table by, made
     /// each time the table is filled.
-    pub indexes: &'static [MirrorIndex],
-}
-
-/// An index on a mirrored table, over columns that are not its key, so
-/// a render can read the rows of one parent (a chat's messages) without
-/// walking the table. The source's own indexes are not mirrored; a
-/// provider names the ones its render needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MirrorIndex {
-    pub name: &'static str,
-    pub table: &'static str,
-    pub columns: &'static [&'static str],
-}
-
-impl MirrorIndex {
-    pub fn create_sql(&self) -> String {
-        let columns: Vec<String> = self.columns.iter().map(|c| plan::quote_ident(c)).collect();
-        format!(
-            "CREATE INDEX IF NOT EXISTS {} ON {} ({})",
-            plan::quote_ident(self.name),
-            plan::quote_ident(self.table),
-            columns.join(", ")
-        )
-    }
+    /// The source's own indexes are not mirrored.
+    pub indexes: &'static [RawIndex],
 }
 
 /// Makes each of `indexes` whose table the store holds. One on a table
 /// the store does not hold yet is made by the run that first mirrors it.
-pub async fn create_indexes(conn: &mut SqliteConnection, indexes: &[MirrorIndex]) -> Result<()> {
+pub async fn create_indexes(conn: &mut SqliteConnection, indexes: &[RawIndex]) -> Result<()> {
     let held = plan::table_names(&mut *conn, "main").await?;
     for index in indexes
         .iter()
@@ -96,9 +75,8 @@ pub async fn create_indexes(conn: &mut SqliteConnection, indexes: &[MirrorIndex]
     Ok(())
 }
 
-async fn create_index(conn: &mut SqliteConnection, index: &MirrorIndex) -> Result<()> {
-    // Audited: the names are a provider's `&'static str`s, through
-    // `plan::quote_ident`.
+async fn create_index(conn: &mut SqliteConnection, index: &RawIndex) -> Result<()> {
+    // Audited: it is made of a provider's `&'static str`s alone.
     Sql::dynamic(
         sql_id!("etl.sqlite_mirror.create_index"),
         index.create_sql(),
@@ -115,13 +93,11 @@ async fn create_index(conn: &mut SqliteConnection, index: &MirrorIndex) -> Resul
 async fn index_table(
     conn: &mut SqliteConnection,
     spec: &TableSpec,
-    indexes: &[MirrorIndex],
+    indexes: &[RawIndex],
 ) -> Result<()> {
     for index in indexes.iter().filter(|ix| ix.table == spec.name) {
-        if let Some(missing) = index
-            .columns
-            .iter()
-            .find(|c| !spec.columns.iter().any(|col| col.name == **c))
+        if let Some(missing) =
+            raw_index::columns(index.on).find(|c| !spec.columns.iter().any(|col| col.name == *c))
         {
             bail!(
                 "index {} names column {missing:?} of table {:?}, which is not mirrored",
@@ -245,17 +221,59 @@ pub struct MirrorStats {
     /// The file the run read. `VACUUM INTO` rewrites the source, so this
     /// differs from `source_bytes` whenever the source has free pages.
     pub snapshot_bytes: u64,
+    /// `None` when the run read the source in place.
+    pub snapshot_by: Option<SnapshotBy>,
+    pub gc_ms: u64,
+    pub snapshot_ms: u64,
+    /// Emptying the mirror and copying every table into it.
+    pub tables_ms: u64,
+    /// The tables that took longest to copy, slowest first.
+    pub slowest_tables: Vec<(String, u64)>,
+}
+
+/// How [`snapshot`] made its copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotBy {
+    VacuumInto,
+    /// The read-only open failed, as for a WAL file with no `-shm` that
+    /// the reader may not create.
+    FileCopy,
+}
+
+impl SnapshotBy {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SnapshotBy::VacuumInto => "vacuum_into",
+            SnapshotBy::FileCopy => "file_copy",
+        }
+    }
+}
+
+const SLOWEST_TABLES: usize = 3;
+
+fn slowest(mut times: Vec<(String, u64)>, n: usize) -> Vec<(String, u64)> {
+    times.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    times.truncate(n);
+    times
+}
+
+fn millis(since: std::time::Instant) -> u64 {
+    since.elapsed().as_millis().try_into().unwrap_or(u64::MAX)
 }
 
 /// A `VACUUM INTO` snapshot that deletes itself when dropped.
 pub struct Snapshot {
     dir: Option<tempfile::TempDir>,
     path: PathBuf,
+    by: SnapshotBy,
 }
 
 impl Snapshot {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+    pub fn by(&self) -> SnapshotBy {
+        self.by
     }
     pub fn is_copy(&self) -> bool {
         self.dir.is_some()
@@ -276,6 +294,7 @@ pub async fn snapshot(source: &Path) -> Result<Snapshot> {
         Ok(()) => Ok(Snapshot {
             path: dest,
             dir: Some(dir),
+            by: SnapshotBy::VacuumInto,
         }),
         Err(e) => {
             tracing::warn!(
@@ -311,6 +330,7 @@ pub async fn snapshot(source: &Path) -> Result<Snapshot> {
             Ok(Snapshot {
                 path: dest,
                 dir: Some(dir),
+                by: SnapshotBy::FileCopy,
             })
         }
     }
@@ -367,6 +387,7 @@ pub async fn run(
 ) -> Result<MirrorStats> {
     let source_bytes = file_len(&opts.source_path)?;
 
+    let gc_started = std::time::Instant::now();
     if opts.gc {
         // Best-effort: a failed collection costs disk, not correctness,
         // and must not fail the backup.
@@ -383,11 +404,16 @@ pub async fn run(
         }
     }
 
+    let gc_ms = millis(gc_started);
+
+    let snapshot_started = std::time::Instant::now();
     let snap = if opts.snapshot {
         Some(snapshot(&opts.source_path).await?)
     } else {
         None
     };
+    let snapshot_ms = millis(snapshot_started);
+    let snapshot_by = snap.as_ref().map(Snapshot::by);
     let src_path = snap
         .as_ref()
         .map(|s| s.path().to_path_buf())
@@ -431,6 +457,26 @@ pub async fn run(
     let mut stats = result?;
     stats.source_bytes = source_bytes;
     stats.snapshot_bytes = snapshot_bytes;
+    stats.snapshot_by = snapshot_by;
+    stats.gc_ms = gc_ms;
+    stats.snapshot_ms = snapshot_ms;
+    tracing::info!(
+        source = %opts.source_path.display(),
+        snapshot_by = snapshot_by.map_or("none", SnapshotBy::as_str),
+        gc_ms,
+        snapshot_ms,
+        snapshot_bytes,
+        tables_ms = stats.tables_ms,
+        tables = stats.tables,
+        rows = stats.rows,
+        slowest_tables = %stats
+            .slowest_tables
+            .iter()
+            .map(|(t, ms)| format!("{t}={ms}ms"))
+            .collect::<Vec<_>>()
+            .join(" "),
+        "sqlite_mirror: where the mirror's time went"
+    );
     Ok(stats)
 }
 
@@ -485,15 +531,22 @@ async fn mirror_attached(
         .count();
 
     progress.set_length(Some(specs.len() as u64));
+    let tables_started = std::time::Instant::now();
+    let mut times = Vec::with_capacity(specs.len());
 
     if opts.append_only {
         check_append_keys(&mut *conn, &specs).await?;
         for spec in &specs {
             progress.set_message(&spec.name);
-            stats.rows += append_table(&mut *conn, spec, opts.indexes).await?;
+            let started = std::time::Instant::now();
+            let rows = append_table(&mut *conn, spec, opts.indexes).await?;
+            times.push(table_took(&spec.name, rows, started));
+            stats.rows += rows;
             progress.inc(1);
         }
         progress.finish_and_clear();
+        stats.tables_ms = millis(tables_started);
+        stats.slowest_tables = slowest(times, SLOWEST_TABLES);
         return Ok(stats);
     }
 
@@ -514,11 +567,22 @@ async fn mirror_attached(
 
     for spec in &specs {
         progress.set_message(&spec.name);
-        stats.rows += rebuild_table(&mut *conn, spec, opts.indexes).await?;
+        let started = std::time::Instant::now();
+        let rows = rebuild_table(&mut *conn, spec, opts.indexes).await?;
+        times.push(table_took(&spec.name, rows, started));
+        stats.rows += rows;
         progress.inc(1);
     }
     progress.finish_and_clear();
+    stats.tables_ms = millis(tables_started);
+    stats.slowest_tables = slowest(times, SLOWEST_TABLES);
     Ok(stats)
+}
+
+fn table_took(table: &str, rows: u64, started: std::time::Instant) -> (String, u64) {
+    let elapsed_ms = millis(started);
+    tracing::debug!(table, rows, elapsed_ms, "sqlite_mirror: copied a table");
+    (table.to_string(), elapsed_ms)
 }
 
 /// The tables to mirror, and how many tables the source has at all.
@@ -791,7 +855,7 @@ pub fn build_spec(
 async fn rebuild_table(
     conn: &mut SqliteConnection,
     spec: &TableSpec,
-    indexes: &[MirrorIndex],
+    indexes: &[RawIndex],
 ) -> Result<u64> {
     let mut tx = conn
         .begin()
@@ -873,7 +937,7 @@ async fn check_append_keys(conn: &mut SqliteConnection, specs: &[TableSpec]) -> 
 async fn append_table(
     conn: &mut SqliteConnection,
     spec: &TableSpec,
-    indexes: &[MirrorIndex],
+    indexes: &[RawIndex],
 ) -> Result<u64> {
     let held = plan::table_columns(&mut *conn, "main", &spec.name).await?;
     let mut tx = conn
@@ -999,6 +1063,17 @@ impl MirrorStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_slowest_tables_come_first_and_a_tie_goes_by_name() {
+        let times = [("b", 5), ("a", 5), ("c", 90), ("d", 1)]
+            .map(|(t, ms)| (t.to_string(), ms))
+            .to_vec();
+        assert_eq!(
+            slowest(times, 3),
+            [("c", 90), ("a", 5), ("b", 5)].map(|(t, ms)| (t.to_string(), ms))
+        );
+    }
 
     fn opts() -> MirrorOptions {
         MirrorOptions {

@@ -14,8 +14,8 @@ use sqlx::SqliteConnection;
 #[cas_edge_row(table = "record_remote_media")]
 pub struct RecordRemoteMediaRow {
     pub id: String,
-    pub transcript_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

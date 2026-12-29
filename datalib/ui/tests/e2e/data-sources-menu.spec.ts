@@ -14,16 +14,17 @@ import {
   groupRow,
   menuEntry,
   pipelineRow,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   expectSyncEverything,
   SAVE_ANSWERED,
+  entryChip,
 } from "./grid-helpers";
 
 /// The menu's entries by their text — separators carry none.
-const menuEntries = (page: Page) => page.locator(".slick-context-menu .slick-menu-content");
+const menuEntries = (page: Page) => page.locator(".chip-menu .chip-menu-label");
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 
@@ -75,7 +76,7 @@ test("Show sync dashboard opens the group step by step, each step's chip with it
   const grid = section("unified_grid_and_search_index/unified_grid_and_search_index");
   await expect(grid.getByRole("navigation")).toHaveCount(0);
   const chip = grid.locator(
-    'a.chip[data-entity="datalib:step/unified_grid_and_search_index/unified_grid_and_search_index"]',
+    entryChip("unified_grid_and_search_index/unified_grid_and_search_index"),
   );
   const items = page.locator(".chip-menu .chip-menu-item");
   await expect(async () => {
@@ -121,7 +122,7 @@ test("right-clicking inside a selection targets all of it; outside it, the one r
   await expect(menuEntry(page, "Show step log")).toHaveCount(0);
   const history = menuEntry(page, "Show commit history");
   await expect(history).toHaveClass(MENU_DISABLED);
-  await expect(history.locator(".slick-menu-content")).toHaveAttribute(
+  await expect(history).toHaveAttribute(
     "title",
     /Grid and search index: The grid index is plain SQLite, with no commit history/,
   );

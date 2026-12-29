@@ -20,8 +20,15 @@ use datalib_store_meta::Meta;
 use crate::events::{Emitter, OutputClaim};
 use crate::function::Function;
 use crate::source::StepEnv;
+use crate::source_type::SourceType;
+use datalib_runtime::models::PinnedModel;
 
 pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<Vec<OutputClaim>> {
+    for pin in needed_files(env, crate::source::params_from_env)? {
+        emitter
+            .needs_file(&pin)
+            .context("print a needs_file line")?;
+    }
     let tree = data_root.join(&env.step);
     if env.function == Function::Ingest {
         return prepare_raw_store(env, &tree, emitter).await;
@@ -32,8 +39,8 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
         return prepare_embedding_map(env, data_root, emitter);
     }
     // A derived store is a function of another; one in another shape is
-    // rebuilt by running the step, never migrated in place. Only its
-    // indexes moving is made good here, by its owner's open.
+    // rebuilt by running the step. Only its indexes moving, and the rungs
+    // it has yet to climb, are made good here, by its owner's open.
     if env.function == Function::UnifiedGridAndSearchIndex {
         rewrite_inference_cache(env, data_root, emitter).await?;
     }
@@ -44,7 +51,7 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
     let store = derived.path.clone();
     let standing = bring_to_shape(env, emitter, &derived).await?;
     if matches!(standing, Standing::IndexesOnly | Standing::Climbs) {
-        reopen(env.function, &tree, &store).await?;
+        reopen(env, &tree, &store).await?;
     }
     // Only some of the grid index's parts moved: they are emptied now, so
     // the parts that did not stay readable while the rerun fills them.
@@ -60,6 +67,17 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
         standing,
         Standing::Current | Standing::IndexesOnly | Standing::Climbs
     );
+    if env.function == Function::RenderMarkdown
+        && readable
+        && !emitter.reported_needs_rerun()
+        && another_build_made(env, &tree, crate::source::params_from_env()?).await?
+    {
+        tracing::info!(
+            step = %env.step,
+            "prepare: another version of the renderer made these documents; it needs a rerun"
+        );
+        emitter.needs_rerun();
+    }
     if env.function == Function::UnifiedGridAndSearchIndex
         && readable
         && drawn_by_another_version(env, data_root).await?
@@ -86,6 +104,35 @@ pub async fn run(env: &StepEnv, data_root: &Path, emitter: &Emitter) -> Result<V
         }
     }
     Ok(Vec::new())
+}
+
+/// The pinned files this step's runs read, which `--prepare` names for
+/// the runner to put in place before each run: a step never downloads
+/// them itself. `params` is read only by a render that may need one.
+fn needed_files(
+    env: &StepEnv,
+    params: impl FnOnce() -> Result<serde_json::Value>,
+) -> Result<Vec<PinnedModel<'static>>> {
+    Ok(match env.function {
+        Function::Embed => datalib_runtime::models::EMBED_MODELS.to_vec(),
+        Function::EmbedImages => crate::embed_images::IMAGE_MODELS.to_vec(),
+        Function::RenderMarkdown => {
+            let (source_type, params) = if env.is_diff_group() {
+                let (_, params) = crate::render_diff::split_params(params()?)?;
+                (env.diff_source_type()?, params)
+            } else {
+                (env.source_type()?, params()?)
+            };
+            if SourceType::parse(source_type) != Some(SourceType::Perseus) {
+                return Ok(Vec::new());
+            }
+            let config: datalib_etl_perseus_config::PerseusRenderConfig =
+                serde_json::from_value(params)
+                    .context("parse the params as a perseus render config")?;
+            datalib_etl_perseus_render::render::align::needed_files(&config).to_vec()
+        }
+        _ => Vec::new(),
+    })
 }
 
 /// Earlier builds marked each render tree and the index tree with a
@@ -330,10 +377,12 @@ fn prepare_embedding_map(
 struct Derived {
     path: PathBuf,
     want: datalib_store_meta::Shape,
-    /// The shape this build records at each rung of the store's ladder,
-    /// for a store that keeps one.
-    at_rung: Option<fn(u32) -> datalib_store_meta::Shape>,
+    tables_at: TablesAt,
 }
+
+/// What a store at a rung of its ladder records as its tables, where the
+/// rungs above lead to this build's; `None` where they do not.
+type TablesAt = fn(u32) -> Option<String>;
 
 fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived> {
     use datalib_etl::doltlite_raw::StoreKind;
@@ -345,14 +394,8 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
             time_series::shape(kind),
         )
     };
-    if env.function == Function::RenderMarkdown {
-        return Some(Derived {
-            path: indexed_markdown::path_for(tree),
-            want: indexed_markdown::shape(),
-            at_rung: Some(indexed_markdown::shape_at),
-        });
-    }
     let (path, want) = match env.function {
+        Function::RenderMarkdown => (indexed_markdown::path_for(tree), indexed_markdown::shape()),
         Function::UnifiedGridAndSearchIndex => (
             datalib_core::layout::grid_index_db(data_root),
             grid_index::shape(),
@@ -363,28 +406,32 @@ fn derived_store(env: &StepEnv, data_root: &Path, tree: &Path) -> Option<Derived
             datalib_etl::layout::render_occurrences_db(data_root, &env.group),
             datalib_etl_calendar_render::occurrences::store::shape(),
         ),
-        Function::RenderMarkdown
-        | Function::Ingest
-        | Function::Embed
-        | Function::EmbedImages
-        | Function::EmbeddingMap => return None,
+        Function::Ingest | Function::Embed | Function::EmbedImages | Function::EmbeddingMap => {
+            return None
+        }
+    };
+    let tables_at: TablesAt = match env.function {
+        Function::RenderMarkdown => indexed_markdown::tables_at,
+        _ => |_| None,
     };
     Some(Derived {
         path,
         want,
-        at_rung: None,
+        tables_at,
     })
 }
 
 /// Open `store` as its owner and close it: the open makes whatever of
 /// this build's shape it lacks.
-async fn reopen(function: Function, tree: &Path, store: &Path) -> Result<()> {
+async fn reopen(env: &StepEnv, tree: &Path, store: &Path) -> Result<()> {
     use datalib_etl::doltlite_raw::StoreKind;
+    let function = env.function;
     match function {
         Function::RenderMarkdown => {
             let tree = tree.to_path_buf();
+            let provider = env.provider()?;
             tokio::task::spawn_blocking(move || {
-                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree)
+                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree, provider)
                     .map(|s| s.close())
             })
             .await
@@ -417,6 +464,32 @@ async fn reopen(function: Function, tree: &Path, store: &Path) -> Result<()> {
             Ok(())
         }
     }
+}
+
+/// Whether another build made what the store holds
+/// ([`crate::organize::another_build_made`]).
+async fn another_build_made(env: &StepEnv, tree: &Path, params: serde_json::Value) -> Result<bool> {
+    let (source_type, params) = if env.is_diff_group() {
+        let (_, params) = crate::render_diff::split_params(params)?;
+        (env.diff_source_type()?, params)
+    } else {
+        (env.source_type()?, params)
+    };
+    let tree = tree.to_path_buf();
+    // Only what the source declares is read, never the raw store.
+    let planned = crate::dispatch::plan(
+        source_type,
+        crate::planned_source::Phase::Render,
+        &env.group,
+        tree.clone(),
+        params,
+    )?;
+    let Some(declared) = planned.processors.declared_params() else {
+        return Ok(false);
+    };
+    tokio::task::spawn_blocking(move || crate::organize::another_build_made(&tree, &declared))
+        .await
+        .context("reading the render store's versions panicked")?
 }
 
 /// Whether a source the step reads was drawn into the search index by
@@ -473,9 +546,11 @@ async fn prepare_raw_store(
     let source_type = env.source_type()?;
     let meta = meta_of(&db).await?;
     // The raw store's meta says nothing of the blob store beside it, which
-    // an older build left in doltlite's format and the open converts.
-    let blobs_to_convert = tree.join(DOLTLITE_BLOB_STORE).exists();
-    if let (Some(meta), false) = (&meta, blobs_to_convert) {
+    // an older build left in doltlite's format or in another shape, and
+    // the open converts or climbs.
+    let blobs_behind = tree.join(DOLTLITE_BLOB_STORE).exists()
+        || !datalib_etl::blob_cas::in_this_shape(&datalib_etl::blob_cas::cas_path_for(&db)).await?;
+    if let (Some(meta), false) = (&meta, blobs_behind) {
         if opened_by_this_build(meta) {
             tracing::debug!(step = %env.step, "prepare: this build has opened the raw store");
             return Ok(Vec::new());
@@ -565,6 +640,97 @@ pub(crate) async fn require_raw_shape(raw_db: &Path, source_type: &str) -> Resul
     datalib_store_meta::require(raw_db, step.as_deref(), meta.as_ref(), &want)
 }
 
+/// The raw tree a diff group reads, and the two commits it reads there.
+/// Both pinned commits hold this build's shape: the source's own tree, at
+/// the commits the config names. Otherwise a copy of the tree, made in a
+/// temporary directory that lives as long as this value, holding each
+/// pinned commit brought to this build's shape the way the prepare pass
+/// brings a head, since that pass never touches the commits before it.
+pub(crate) struct PinnedRaw {
+    pub tree: PathBuf,
+    pub from: String,
+    pub to: String,
+    _copy: Option<tempfile::TempDir>,
+}
+
+pub(crate) async fn pinned_raw(
+    tree: &Path,
+    source_type: &str,
+    from: &str,
+    to: &str,
+    scratch_in: &Path,
+) -> Result<PinnedRaw> {
+    let want = raw_shape(source_type).await?;
+    let db = entities_db(tree);
+    if shape_at(&db, from).await? == Some(want.clone()) && shape_at(&db, to).await? == Some(want) {
+        return Ok(PinnedRaw {
+            tree: tree.to_path_buf(),
+            from: from.to_string(),
+            to: to.to_string(),
+            _copy: None,
+        });
+    }
+    std::fs::create_dir_all(scratch_in)
+        .with_context(|| format!("make {}", scratch_in.display()))?;
+    let copy = tempfile::Builder::new()
+        .prefix(".pinned-")
+        .tempdir_in(scratch_in)
+        .context("a scratch directory for the pinned commits")?;
+    // The copy's last two folders are the tree's own, `<group>/<function>`:
+    // a blob store names its step by them, and a render links each blob
+    // under that step, so a link drawn from the copy names the source's
+    // tree, which holds the same bytes.
+    let step = tree
+        .parent()
+        .and_then(Path::file_name)
+        .zip(tree.file_name())
+        .with_context(|| format!("{} is not `<group>/<function>`", tree.display()))?;
+    let scratch = copy.path().join(step.0).join(step.1);
+    copy_tree(tree, &scratch)?;
+    let mut migrated = Vec::new();
+    for commit in [from, to] {
+        datalib_etl::doltlite_raw::rewind_copy_to(&entities_db(&scratch), commit).await?;
+        crate::dispatch::migrate(source_type, &scratch)
+            .await
+            .with_context(|| format!("bring commit {commit} to this build's shape"))?;
+        let head = datalib_etl::doltlite_raw::head_commit_at_path(&entities_db(&scratch))
+            .await?
+            .with_context(|| format!("the copy at {commit} has no commit"))?;
+        migrated.push(head);
+    }
+    let [from, to] = <[String; 2]>::try_from(migrated).expect("two commits");
+    Ok(PinnedRaw {
+        tree: scratch,
+        from,
+        to,
+        _copy: Some(copy),
+    })
+}
+
+async fn shape_at(db: &Path, commit: &str) -> Result<Option<datalib_store_meta::Shape>> {
+    let reader = datalib_etl::doltlite_raw::open_reader(db, Some(commit))
+        .await?
+        .with_context(|| format!("{} holds no table at {commit}", db.display()))?;
+    let meta = datalib_store_meta::read(reader.pool()).await;
+    reader.close().await;
+    Ok(meta?.map(|m| m.shape()))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).with_context(|| format!("make {}", to.display()))?;
+    for entry in std::fs::read_dir(from).with_context(|| format!("list {}", from.display()))? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)
+                .with_context(|| format!("copy {}", entry.path().display()))?;
+        }
+    }
+    Ok(())
+}
+
 /// The source's own migration, then its older problems named, then the
 /// keys of what it holds.
 async fn bring_raw_store_up_to_date(source_type: &str, group: &str, tree: &Path) -> Result<()> {
@@ -649,8 +815,8 @@ enum Standing {
     /// Its tables are this build's and its indexes are not: its owner's
     /// open makes them, which costs creating them rather than a rebuild.
     IndexesOnly,
-    /// It records the shape this build writes at a lower rung of the
-    /// store's ladder: its owner's open climbs the rest, in place.
+    /// It is on a lower rung of its own ladder or of the shared one: its
+    /// owner's open climbs the rest, in place.
     Climbs,
     /// Its tables are another shape, or it records none: its step
     /// rebuilds it.
@@ -660,21 +826,28 @@ enum Standing {
 fn standing(
     have: Option<&datalib_store_meta::Shape>,
     want: &datalib_store_meta::Shape,
-    at_rung: Option<fn(u32) -> datalib_store_meta::Shape>,
+    tables_at: TablesAt,
 ) -> Standing {
     match have {
         Some(have) if have == want => Standing::Current,
-        Some(have) if have.tables == want.tables && have.versions == want.versions => {
-            Standing::IndexesOnly
-        }
-        Some(have)
-            if have.versions.schema < want.versions.schema
-                && at_rung.is_some_and(|at| at(have.versions.schema) == *have) =>
-        {
-            Standing::Climbs
-        }
+        Some(have) if have.differs_only_in_indexes(want) => Standing::IndexesOnly,
+        Some(have) if climbs_to(have, want, tables_at) => Standing::Climbs,
         _ => Standing::Other,
     }
+}
+
+fn climbs_to(
+    have: &datalib_store_meta::Shape,
+    want: &datalib_store_meta::Shape,
+    tables_at: TablesAt,
+) -> bool {
+    let (from, to) = (have.versions, want.versions);
+    let climbs_from = if from.schema == to.schema {
+        Some(want.tables.clone())
+    } else {
+        tables_at(from.schema)
+    };
+    from.shared <= to.shared && climbs_from.as_ref() == Some(&have.tables)
 }
 
 /// How `store` stands against `want`, reporting `needs_rerun` when only
@@ -687,11 +860,8 @@ async fn bring_to_shape(env: &StepEnv, emitter: &Emitter, derived: &Derived) -> 
         return Ok(Standing::Absent);
     }
     let meta = meta_of(store).await?;
-    let standing = standing(
-        meta.map(|m| m.shape()).as_ref(),
-        &derived.want,
-        derived.at_rung,
-    );
+    let have = meta.map(|m| m.shape());
+    let standing = standing(have.as_ref(), &derived.want, derived.tables_at);
     match standing {
         Standing::Other => {
             tracing::info!(step = %env.step, "prepare: the store is in another shape; it needs a rerun");
@@ -704,7 +874,7 @@ async fn bring_to_shape(env: &StepEnv, emitter: &Emitter, derived: &Derived) -> 
             emitter
                 .progress()
                 .set_message("updating the store for this build; nothing is rendered again");
-            tracing::info!(step = %env.step, "prepare: bringing the store up to date in place")
+            tracing::info!(step = %env.step, "prepare: bringing the store up to date in place");
         }
         Standing::Current | Standing::Absent => {
             tracing::debug!(step = %env.step, "prepare: the store is in this build's shape")
@@ -727,7 +897,6 @@ mod tests {
     use strum::VariantArray;
 
     use super::*;
-    use crate::source_type::SourceType;
 
     use datalib_sql::{test_sql, test_sql_id, Sql};
     const SHAPES_DIR: &str = "datalib/backend/datalib_step/raw_shapes";
@@ -1031,6 +1200,20 @@ mod tests {
                 );
             }
         }
+        // Every column this build declares is in one of SQLite's four
+        // storage classes, so every store migrated to it is too.
+        let mut other_types = Vec::new();
+        for (source_type, (objects, _)) in &wants {
+            for (object, columns) in objects {
+                for column in columns {
+                    let ty = column.split(' ').nth(1).unwrap_or("");
+                    if !["TEXT", "INTEGER", "REAL", "BLOB"].contains(&ty) {
+                        other_types.push(format!("{source_type}: {object}: {column}"));
+                    }
+                }
+            }
+        }
+        assert!(other_types.is_empty(), "{}", other_types.join("\n"));
         let wants = std::sync::Arc::new(wants);
         let limit = std::sync::Arc::new(tokio::sync::Semaphore::new(4));
         let mut set = tokio::task::JoinSet::new();
@@ -1205,9 +1388,13 @@ mod tests {
     }
 
     fn env_of(step: &str, function: Function) -> StepEnv {
+        env_of_type("email", step, function)
+    }
+
+    fn env_of_type(source_type: &str, step: &str, function: Function) -> StepEnv {
         let args = crate::source::RunArgs {
             function: function.as_str().into(),
-            group_type: Some("email".into()),
+            group_type: Some(source_type.into()),
             source_type: None,
         };
         StepEnv::new(step.into(), &args, Vec::new()).unwrap()
@@ -1216,13 +1403,17 @@ mod tests {
     /// Set one `_datalib_meta` row of a store and commit it.
     async fn set_meta(db: &Path, key: &str, value: &str) {
         let pool = plain_pool(db).await;
-        test_sql!("UPDATE _datalib_meta SET value = ? WHERE key = ?")
-            .query()
-            .bind(value)
-            .bind(key)
-            .execute(&pool)
-            .await
-            .unwrap();
+        test_sql!(
+            "INSERT INTO _datalib_meta (key, value, written_at_utc) \
+             VALUES (?, ?, '2026-01-01T00:00:00+00:00') \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        )
+        .query()
+        .bind(key)
+        .bind(value)
+        .execute(&pool)
+        .await
+        .unwrap();
         test_sql!("SELECT dolt_commit('-Am', 'set a meta row')")
             .query()
             .execute(&pool)
@@ -1353,7 +1544,9 @@ mod tests {
             std::fs::remove_file(&plain).unwrap();
         }
         let old = tree.join(DOLTLITE_BLOB_STORE);
-        let pool = datalib_etl::doltlite_raw::open(&old, &[datalib_etl::blob_cas::CAS_OBJECTS_DDL])
+        // The shape every doltlite blob store had: sizes in `byte_len`.
+        let ddl = datalib_etl::blob_cas::CAS_OBJECTS_DDL.replace("size_bytes", "byte_len");
+        let pool = datalib_etl::doltlite_raw::open(&old, &[ddl.as_str()])
             .await
             .unwrap();
         let hash = "a".repeat(64);
@@ -1411,9 +1604,12 @@ mod tests {
         tokio::task::spawn_blocking({
             let tree = tree.clone();
             move || {
-                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree)
-                    .unwrap()
-                    .close()
+                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
+                    &tree,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap()
+                .close()
             }
         })
         .await
@@ -1472,9 +1668,12 @@ mod tests {
         tokio::task::spawn_blocking({
             let tree = tree.clone();
             move || {
-                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree)
-                    .unwrap()
-                    .close()
+                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
+                    &tree,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap()
+                .close()
             }
         })
         .await
@@ -1484,6 +1683,54 @@ mod tests {
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         written_by_an_older_build(&db).await;
         assert!(run_prepare().await, "an older build's shape");
+    }
+
+    /// A `RENDER_VERSION` raised with no table changed is a rerun too, or
+    /// what the new render says would wait for the source's next record.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn documents_another_render_version_made_report_needs_rerun() {
+        use datalib_schema::render_cursor::RenderCursorRow;
+        let root = tempfile::tempdir().unwrap();
+        let env = env_of_type("notion", "notes/render_markdown", Function::RenderMarkdown);
+        let tree = root.path().join(&env.step);
+        let planned = crate::dispatch::plan(
+            "notion",
+            crate::planned_source::Phase::Render,
+            "notes",
+            tree.clone(),
+            serde_json::json!({}),
+        );
+        let crate::planned_source::Processors::Render(source) = planned.unwrap().processors else {
+            panic!("a render step has a source");
+        };
+        let this_build = crate::organize::declared_params(&*source);
+        let mut before = this_build.clone();
+        before["_organize_version"] = serde_json::json!(source.version() - 1);
+        for (params, owed) in [(this_build, false), (before, true)] {
+            let tree = tree.clone();
+            let cursor = RenderCursorRow {
+                source_id: "notes".into(),
+                raw_commit: "c1".into(),
+                params: params.to_string(),
+                rendered_at_utc: "2369-04-15T00:00:00Z".into(),
+                tz_offset: None,
+            };
+            tokio::task::spawn_blocking(move || {
+                let store = datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
+                    &tree,
+                    datalib_schema::providers::Provider::Notion,
+                )
+                .unwrap();
+                store.write_cursor(&cursor).unwrap();
+                store.commit("test").unwrap();
+                store.close();
+            })
+            .await
+            .unwrap();
+            let emitter = Emitter::new(env.step.clone());
+            run(&env, root.path(), &emitter).await.unwrap();
+            assert_eq!(emitter.reported_needs_rerun(), owed, "{params}");
+        }
     }
 
     /// A render store whose tables are this build's and whose indexes are
@@ -1498,16 +1745,19 @@ mod tests {
         tokio::task::spawn_blocking({
             let tree = tree.clone();
             move || {
-                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(&tree)
-                    .unwrap()
-                    .close()
+                datalib_etl_render::indexed_markdown::IndexedMarkdownStore::open(
+                    &tree,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap()
+                .close()
             }
         })
         .await
         .unwrap();
         let db = datalib_etl_render::indexed_markdown::path_for(&tree);
         let pool = plain_pool(&db).await;
-        test_sql!("DROP INDEX documents_by_render_unit")
+        test_sql!("DROP INDEX sections_by_node")
             .query()
             .execute(&pool)
             .await
@@ -1535,7 +1785,7 @@ mod tests {
         let pool = plain_pool(&db).await;
         let made: i64 = test_sql!(
             "SELECT count(*) FROM sqlite_master WHERE type = 'index' \
-             AND name = 'documents_by_render_unit'"
+             AND name = 'sections_by_node'"
         )
         .query_scalar()
         .fetch_one(&pool)
@@ -1543,65 +1793,6 @@ mod tests {
         .unwrap();
         pool.close().await;
         assert_eq!(made, 1);
-    }
-
-    /// A render store from before `document_sizes` climbs to it in
-    /// prepare, which fills it from the sections the store holds, rather
-    /// than rendering every document of the source again.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_render_store_below_its_ladders_top_climbs_without_a_rerun() {
-        use datalib_etl_render::indexed_markdown;
-        let root = tempfile::tempdir().unwrap();
-        let env = env_of("mail/render_markdown", Function::RenderMarkdown);
-        let tree = root.path().join(&env.step);
-        tokio::task::spawn_blocking({
-            let tree = tree.clone();
-            move || {
-                indexed_markdown::IndexedMarkdownStore::open(&tree)
-                    .unwrap()
-                    .close()
-            }
-        })
-        .await
-        .unwrap();
-        let db = indexed_markdown::path_for(&tree);
-        let pool = plain_pool(&db).await;
-        let below = indexed_markdown::shape_at(0);
-        test_sql!("DROP TABLE document_sizes")
-            .query()
-            .execute(&pool)
-            .await
-            .unwrap();
-        for (key, value) in [
-            ("schema_hash", below.tables.clone()),
-            ("schema_version", "0".to_string()),
-        ] {
-            test_sql!("UPDATE _datalib_meta SET value = ? WHERE key = ?")
-                .query()
-                .bind(value)
-                .bind(key)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        test_sql!("SELECT dolt_commit('-Am', 'a build before the sizes')")
-            .query()
-            .execute(&pool)
-            .await
-            .unwrap();
-        pool.close().await;
-        let meta = datalib_store_meta::guard::read_at(&db).await.unwrap();
-        assert_eq!(
-            meta.map(|m| m.shape()),
-            Some(below),
-            "set up as that build left it"
-        );
-
-        let emitter = Emitter::new(env.step.clone());
-        run(&env, root.path(), &emitter).await.unwrap();
-        assert!(!emitter.reported_needs_rerun());
-        let meta = datalib_store_meta::guard::read_at(&db).await.unwrap();
-        assert_eq!(meta.map(|m| m.shape()), Some(indexed_markdown::shape()));
     }
 
     /// The document viewer reads a document at the commit the index read.
@@ -1624,7 +1815,11 @@ mod tests {
         tokio::task::spawn_blocking({
             let rendered = rendered.clone();
             move || {
-                let store = indexed_markdown::IndexedMarkdownStore::open(&rendered).unwrap();
+                let store = indexed_markdown::IndexedMarkdownStore::open(
+                    &rendered,
+                    datalib_schema::providers::Provider::Test,
+                )
+                .unwrap();
                 store.commit("an empty render").unwrap();
                 store.close()
             }
@@ -1681,8 +1876,9 @@ mod tests {
         assert!(run_prepare().await, "it read the store in another shape");
     }
 
-    /// Only the indexes moving is made good in place; tables or ladders
-    /// moving, or no recorded shape, is a rebuild.
+    /// Its indexes moving, or rungs of the shared ladder it has yet to
+    /// climb, are made good in place; tables moving, a newer ladder, or no
+    /// recorded shape, is a rebuild.
     #[test]
     fn a_store_stands_by_its_whole_shape() {
         let want = datalib_store_meta::Shape {
@@ -1698,27 +1894,35 @@ mod tests {
             f(&mut s);
             s
         };
-        assert_eq!(standing(Some(&want), &want, None), Standing::Current);
+        assert_eq!(standing(Some(&want), &want, |_| None), Standing::Current);
         assert_eq!(
-            standing(Some(&with(&|s| s.indexes = None)), &want, None),
+            standing(Some(&with(&|s| s.indexes = None)), &want, |_| None),
             Standing::IndexesOnly
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.tables = "older".into())), &want, None),
+            standing(Some(&with(&|s| s.tables = "older".into())), &want, |_| None),
             Standing::Other
         );
         assert_eq!(
-            standing(Some(&with(&|s| s.versions.shared = 0)), &want, None),
+            standing(Some(&with(&|s| s.versions.shared = 0)), &want, |_| None),
+            Standing::Climbs
+        );
+        assert_eq!(
+            standing(Some(&with(&|s| s.versions.shared = 9)), &want, |_| None),
             Standing::Other
         );
-        assert_eq!(standing(None, &want, None), Standing::Other);
+        assert_eq!(
+            standing(Some(&with(&|s| s.versions.schema = 12)), &want, |_| None),
+            Standing::Other,
+            "a render store of a build that kept a ladder"
+        );
+        assert_eq!(standing(None, &want, |_| None), Standing::Other);
     }
 
-    /// A store at a lower rung of its ladder climbs in place when it
-    /// records exactly what this build wrote at that rung; otherwise its
-    /// step rebuilds it.
+    /// A store one rung down climbs in place only when it holds the very
+    /// tables that rung starts from; any other is rendered again.
     #[test]
-    fn a_store_on_a_lower_rung_of_this_builds_ladder_climbs() {
+    fn a_store_on_a_lower_rung_of_its_own_ladder_climbs() {
         fn at(rung: u32) -> datalib_store_meta::Shape {
             datalib_store_meta::Shape {
                 tables: format!("t{rung}"),
@@ -1729,15 +1933,24 @@ mod tests {
                 },
             }
         }
+        let tables_at: TablesAt = |rung| (rung <= 2).then(|| format!("t{rung}"));
         let want = at(2);
-        assert_eq!(standing(Some(&at(1)), &want, Some(at)), Standing::Climbs);
-        assert_eq!(standing(Some(&at(0)), &want, Some(at)), Standing::Climbs);
-        let other = datalib_store_meta::Shape {
-            tables: "older".into(),
-            ..at(1)
-        };
-        assert_eq!(standing(Some(&other), &want, Some(at)), Standing::Other);
-        assert_eq!(standing(Some(&at(1)), &want, None), Standing::Other);
+        for (have, wanted) in [
+            (at(0), Standing::Climbs),
+            (at(1), Standing::Climbs),
+            (at(2), Standing::Current),
+            (at(3), Standing::Other),
+            (
+                datalib_store_meta::Shape {
+                    tables: "older".into(),
+                    ..at(1)
+                },
+                Standing::Other,
+            ),
+        ] {
+            assert_eq!(standing(Some(&have), &want, tables_at), wanted, "{have:?}");
+        }
+        assert_eq!(standing(Some(&at(1)), &want, |_| None), Standing::Other);
     }
 
     /// The same for the grid index, whose store sits at its own fixed path.
@@ -1943,6 +2156,7 @@ mod tests {
                     key,
                     title: "Ten Forward".into(),
                     head: None,
+                    context: String::new(),
                     sections: Vec::new(),
                 }])
                 .await

@@ -96,9 +96,9 @@ const storeNote = computed(() =>
 /// filtered to the step that writes the store.
 function openRunLog(row: HistoryRow) {
   if (row.invocation) {
-    props.ctx.host.openCards(logSource({ q: `min_level:info invocation:${row.invocation}` }));
+    props.ctx.host.open(logSource({ q: `min_level:info invocation:${row.invocation}` }));
   } else if (row.run) {
-    props.ctx.host.openCards(logSource({ run: row.run, step: row.stepId }));
+    props.ctx.host.open(logSource({ run: row.run, step: row.stepId }));
   }
 }
 

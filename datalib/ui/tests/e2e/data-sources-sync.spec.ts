@@ -29,8 +29,9 @@ import {
   groupRow,
   LAST_UPDATE_AT,
   lastSuccessOf,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   nameCell,
+  panes,
   pickRowMenu,
   pickRowMenuAndConfirm,
   pipelineRow as row,
@@ -41,6 +42,7 @@ import {
   untilNoSyncThenReload,
   showColumn,
   shownCards,
+  shownTabName,
   stampOf as lastSyncedOf,
   stampsBefore,
   statusLog,
@@ -51,6 +53,7 @@ import {
   expectSyncEverything,
   RESET_ANSWERED,
   SAVE_ANSWERED,
+  entryChip,
 } from "./grid-helpers";
 import { expectSanePaints, watchPaints } from "./paint-watch";
 
@@ -106,7 +109,7 @@ async function resolveDataRoot(request: APIRequestContext): Promise<string> {
 const syncBtn = (page: Page, id: string) => row(page, id).getByRole("button", { name: "Sync now" });
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 
@@ -670,10 +673,10 @@ command = "/bin/sh -c 'echo walking page 1 >&2; echo listing failed: 429 too man
     ).toHaveAttribute("title", "Failed — flaky/ingest: double-click to open the log at the error");
 
     await cell.dblclick();
-    // The log is the column after the Manage card.
+    // The log opens in the tab.
     const dialog = shownCards(page).filter({ has: page.locator(".rl-panel") });
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator(".ct-card-title")).toHaveText("Log · flaky/ingest");
+    await expect(shownTabName(page)).toHaveText("Log · flaky/ingest");
     // Opened on the step's invocation in the sync — with how it ended in
     // its name — and on the whole of it: the step's own words and the
     // runner's about it.
@@ -701,7 +704,7 @@ command = "/bin/sh -c 'echo walking page 1 >&2; echo listing failed: 429 too man
     // name carries the group's, so the Group column starts hidden.
     const line = dialog.locator(".rl-grid .slick-row:has(.rl-jumped)");
     const stepChip = line.locator('[col-id="step"] a.chip');
-    await expect(stepChip).toHaveAttribute("data-entity", "datalib:step/flaky/ingest");
+    await expect(stepChip).toHaveAttribute("data-entity", /^datalib:node\/flaky-ingest-00000000-/);
     await expect(stepChip).toHaveClass(/entity-failed/, { timeout: 10_000 });
     await expect(line.locator('[col-id="group_id"]')).toHaveCount(0);
   });
@@ -725,9 +728,7 @@ command = "/bin/true"
 `,
     );
     await expandGroup(page, "chipped");
-    const chip = nameCell(page, "chipped/ingest").locator(
-      'a.chip[data-entity="datalib:step/chipped/ingest"]',
-    );
+    const chip = nameCell(page, "chipped/ingest").locator(entryChip("chipped/ingest"));
     await expect(chip).toBeVisible();
     await expect(chip).not.toContainText(" · ");
     await expect(chip).toHaveAttribute("title", /^.+ · .+ \(chipped\/ingest\)/, {
@@ -759,7 +760,7 @@ id = "named/ingest"
 command = "/bin/true"
 `,
     );
-    const chip = nameCell(page, "group:named").locator('a.chip[data-entity="datalib:group/named"]');
+    const chip = nameCell(page, "group:named").locator(entryChip("named"));
     await expect(chip).toHaveText("Named PDFs");
     // Each click of the double-click is cancelled, so the chip's href is
     // never followed: in the desktop app, following it cancelled the
@@ -771,7 +772,7 @@ command = "/bin/true"
     });
     await chip.dblclick();
     const dash = shownCards(page).filter({ has: page.locator(".sd") });
-    await expect(dash.locator('.sd-group a.chip[data-entity="datalib:group/named"]')).toBeVisible();
+    await expect(dash.locator(`.sd-group ${entryChip("named")}`)).toBeVisible();
     await expect(page.locator(".tg-grid input.editor-text")).toHaveCount(0);
     const clicks = await page.evaluate(
       () => (window as Window & { chipClicks?: boolean[] }).chipClicks,
@@ -807,14 +808,12 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
     expect(succeeded).not.toBeNull();
     expect(await lastSuccessOf(page, "soured/ingest")).toBe(succeeded);
 
-    // The step's log, left open beside the table: its Step chip says the
+    // The step's log, opened beside the table (⌥): its Step chip says the
     // step succeeded, and follows the next sync's failure without a
     // reload (the chip's answer is asked again on each live frame).
     const log = shownCards(page).filter({ has: page.locator(".rl-panel") });
-    await pickRowMenu(page, row(page, "soured/ingest"), "Show step log", log);
-    const stepChip = log
-      .locator('.rl-grid a.chip[data-entity="datalib:step/soured/ingest"]')
-      .first();
+    await pickRowMenu(page, row(page, "soured/ingest"), "Show step log", log, ["Alt"]);
+    const stepChip = log.locator(`.rl-grid ${entryChip("soured/ingest")}`).first();
     await expect(stepChip).toBeVisible({ timeout: 10_000 });
     // Resolved and held: the hover carries the step's status.
     await expect(stepChip).toHaveAttribute("title", /\nSucceeded/, { timeout: 10_000 });
@@ -826,6 +825,13 @@ command = "/bin/sh -c 'mkdir -p $DATALIB_DAG_STEP; if [ -e ${once} ]; then echo 
     // would ask afresh: this is the chip drawn before the sync,
     // following it.
     await expect(stepChip).toHaveClass(/entity-failed/, { timeout: 30_000 });
+    // With the log beside it the table is too narrow to draw the Last
+    // success cells: the grid draws only the columns in view.
+    await panes(page)
+      .filter({ has: page.locator(".rl-panel") })
+      .getByRole("button", { name: "Close this pane" })
+      .click();
+    await expect(log).toHaveCount(0);
     expect(await untilRowFinishesAndSyncIdle(page, "soured/ingest", succeeded)).toBe("Failed");
     await expandGroup(page, "soured");
     const failed = await lastSyncedOf(page, "soured/ingest");

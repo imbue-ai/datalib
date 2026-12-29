@@ -16,7 +16,6 @@ use datalib_etl::processor::RunCtx;
 use datalib_etl::progress::Progress;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_email::ingest::db::RawDb;
-use datalib_etl_email::ingest::envelope::{with_labels_header, LabelsHeader};
 use datalib_etl_email::ingest::mbox;
 use datalib_etl_email::ingest::remote_images::list;
 use datalib_sql::test_sql;
@@ -68,7 +67,7 @@ async fn sync(db_path: &Path, mbox_path: &Path) -> usize {
             ..mbox::FetchOptions::new(db.clone())
         })
         .await?;
-        let n = tokio::time::timeout(Duration::from_secs(60), list(&db))
+        let n = tokio::time::timeout(Duration::from_secs(60), list(&db, &Progress::noop()))
             .await
             .expect("listing the remote images ends")?;
         counted.store(n, Ordering::SeqCst);
@@ -95,7 +94,7 @@ async fn held(db_path: &Path, blake3: &str) -> (bool, i64) {
 async fn edges_of_the_email(db_path: &Path) -> (Vec<(String, Option<String>)>, i64) {
     let db = RawDb::open(db_path).await.unwrap();
     let edges: Vec<(String, Option<String>)> =
-        test_sql!("SELECT id, blake3 FROM email_blobs WHERE email_id = ? ORDER BY id")
+        test_sql!("SELECT id, blake3 FROM email_blobs WHERE owner_id = ? ORDER BY id")
             .query_as()
             .bind(EMAIL_ID)
             .fetch_all(db.pool())
@@ -140,8 +139,8 @@ async fn an_mbox_message_with_new_bytes_keeps_one_eml_edge() {
     let old = before[0].1.as_deref().expect("held");
     assert_eq!(
         held(&db_path, old).await,
-        (true, 1),
-        "nothing makes the old bytes again, so the blob store keeps them"
+        (true, 0),
+        "nothing makes the old bytes again, so the blob store keeps them, under no key"
     );
 
     assert_eq!(
@@ -216,13 +215,8 @@ async fn a_labelled_eml_an_older_build_stored_goes_once_read_again() {
     .fetch_one(db.pool())
     .await
     .unwrap();
-    let as_read = with_labels_header(
-        &eml.bytes,
-        &LabelsHeader {
-            at: at as usize,
-            header,
-        },
-    );
+    let mut as_read = eml.bytes.to_vec();
+    as_read.splice(at as usize..at as usize, header.bytes());
     let labelled = db
         .cas()
         .put(&as_read, Some("message/rfc822"))
@@ -236,7 +230,7 @@ async fn a_labelled_eml_an_older_build_stored_goes_once_read_again() {
         .execute(db.pool())
         .await
         .unwrap();
-    test_sql!("UPDATE email_blobs SET id = ?1, blob_id = ?3, blake3 = ?3 WHERE email_id = ?2")
+    test_sql!("UPDATE email_blobs SET id = ?1, name = ?3, blake3 = ?3 WHERE owner_id = ?2")
         .query()
         .bind(&new_id)
         .bind(EMAIL_ID)

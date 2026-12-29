@@ -101,7 +101,7 @@ async fn a_search_cut_off_at_githubs_cap_carries_on_in_the_same_run() {
 
     run(&out, &pb, one_scope).await.unwrap();
 
-    assert_eq!(stored_prs(&out), [1, 2, 3, 4]);
+    assert_eq!(stored_prs(&out).await, [1, 2, 3, 4]);
     assert_eq!(problems(&out).await, [], "nothing failed");
     assert_eq!(
         spans(&out).await,
@@ -175,7 +175,11 @@ async fn a_capped_search_that_gets_no_further_ends_with_a_warning_not_a_loop() {
 
     run(&out, &pb, one_scope).await.unwrap();
 
-    assert_eq!(stored_prs(&out), [2, 3], "what it did list is fetched");
+    assert_eq!(
+        stored_prs(&out).await,
+        [2, 3],
+        "what it did list is fetched"
+    );
     assert_eq!(
         problems(&out).await,
         [row("listing:search author:@me", "warning")],
@@ -206,7 +210,7 @@ async fn a_capped_search_that_gets_no_further_ends_with_a_warning_not_a_loop() {
 
     serve_search(&pb, &below(T2), 3, &[item(3, T2), item(2, T2), item(1, T1)]);
     run(&out, &pb, one_scope).await.unwrap();
-    assert_eq!(stored_prs(&out), [1, 2, 3]);
+    assert_eq!(stored_prs(&out).await, [1, 2, 3]);
     assert_eq!(problems(&out).await, []);
     assert_eq!(spans(&out).await, the_scope_whole());
 }
@@ -226,7 +230,7 @@ async fn a_search_that_fails_while_carrying_on_keeps_what_was_covered() {
 
     run(&out, &pb, one_scope).await.unwrap();
 
-    assert_eq!(stored_prs(&out), [2, 3]);
+    assert_eq!(stored_prs(&out).await, [2, 3]);
     assert_eq!(
         problems(&out).await,
         [row("listing:search author:@me", "error")]
@@ -242,7 +246,7 @@ async fn a_search_that_fails_while_carrying_on_keeps_what_was_covered() {
     serve_search(&pb, &below(T2), 2, &[item(2, T2), item(1, T1)]);
     fs::remove_file(tape_of(&pb, &top)).unwrap();
     run(&out, &pb, one_scope).await.unwrap();
-    assert_eq!(stored_prs(&out), [1, 2, 3]);
+    assert_eq!(stored_prs(&out).await, [1, 2, 3]);
     assert_eq!(problems(&out).await, [], "the row goes");
     assert_eq!(spans(&out).await, the_scope_whole());
 }

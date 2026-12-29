@@ -132,13 +132,10 @@ js_run_binary(
 #     source-tree node_modules so devs can edit specs and re-run
 #     interactively. The hermetic node_modules is `test`-mode only.
 
-# Materialize the e2e source set into bazel-out so the runfiles
-# `tests/e2e/*.spec.ts` are real files, not symlinks back to the source
-# tree. Playwright's spec-file discovery doesn't follow symlinks (Node's
-# `fs.readdir(..., withFileTypes:true)` reports symlinks as
-# `!isFile()`, so the walker skips them), which would leave us with
-# "Error: No tests found" despite the symlinks resolving fine for
-# `node` itself.
+# Everything Playwright reads under `bazel test`: run_e2e.sh stages these
+# files and no others. Copied into bazel-out because it finds
+# `:node_modules` beside the `package.json` here, and the source tree's
+# would be the host's own.
 copy_to_bin(
     name = "e2e_inputs",
     srcs = [
@@ -157,6 +154,9 @@ _E2E_DATA = [
     # in the runfiles or every grid spec sees an empty page.
     "//datalib/backend/applets:datalib_applet",
     "//tests/fixtures:materialize_tng_root",
+    # The embedding model, which run_e2e.sh lays out as the models folder
+    # every backend's search by meaning loads it from.
+    "//third-party/embedding_models:embeddinggemma",
     # The step host, for the spec that drives a real sync. The fixture
     # root is a temp dir with nothing on PATH and no `binary_dir`, so a
     # step's `command:` has to name an absolute path — which means the
@@ -207,10 +207,13 @@ _E2E_ENV = {
     # time. Through `rlocationpath` the same mistake is an analysis-time
     # error naming the label.
     "DATALIB_TEST_E2E_APPLET_BIN_RLOC": "$(rlocationpath //datalib/backend/applets:datalib_applet)",
+    # Every file run_e2e.sh stages for Playwright under `bazel test`.
+    "DATALIB_TEST_E2E_INPUTS_RLOCS": "$(rlocationpaths :e2e_inputs)",
     "DATALIB_TEST_E2E_HTTP_BIN_RLOC": "$(rlocationpath //datalib/backend/http:datalib_http_bin)",
     "DATALIB_TEST_E2E_MATERIALIZE_RLOC": "$(rlocationpath //tests/fixtures:materialize_tng_root)",
-    # The fixture root carries the embedding model (see that target);
-    # this keeps anything from fetching a model the root lacks, so a
+    "DATALIB_TEST_E2E_EMBED_MODEL_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma)",
+    # run_e2e.sh lays the embedding model out as the models folder; this
+    # keeps the runner from downloading a model that folder lacks, so a
     # missing one fails rather than downloads. Inherited by everything
     # run_e2e.sh spawns.
     "DATALIB_MODELS_NO_FETCH": "1",
@@ -218,14 +221,12 @@ _E2E_ENV = {
     "DATALIB_TEST_E2E_PIPELINE_BIN_RLOC": "$(rlocationpath //datalib/backend/dag:datalib_pipeline_bin)",
 }
 
-_E2E_DEPS = ["@bazel_tools//tools/bash/runfiles"]
-
 sh_binary(
     name = "e2e",
     srcs = ["run_e2e.sh"],
     data = _E2E_DATA,
     env = _E2E_ENV,
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 # The suite is three tests, one per part of `playwright.config.ts`'s
@@ -289,7 +290,7 @@ sh_test(
         "requires-network",
     ],
     timeout = "long",
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 # The specs that rewrite their config (`CONFIG_MUTATING`), each against
@@ -307,7 +308,7 @@ sh_test(
         "requires-network",
     ],
     timeout = "long",
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 # What renders or scrolls, again in the desktop app's engine.
@@ -324,7 +325,7 @@ sh_test(
         "requires-network",
     ],
     timeout = "long",
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 test_suite(
@@ -373,6 +374,7 @@ _E2E_AUTH_DATA = [
 
 _E2E_AUTH_ENV = dict(
     DEV_RUNTIME_ENV,
+    DATALIB_TEST_AUTH_INPUTS_RLOCS = "$(rlocationpaths :e2e_auth_inputs)",
     DATALIB_TEST_AUTH_HTTP_BIN_RLOC = "$(rlocationpath //datalib/backend/http:datalib_http_bin)",
     DATALIB_TEST_AUTH_STEP_BIN_RLOC = "$(rlocationpath //datalib/backend/datalib_step:datalib_step)",
     DATALIB_TEST_AUTH_PIPELINE_BIN_RLOC = "$(rlocationpath //datalib/backend/dag:datalib_pipeline_bin)",
@@ -385,7 +387,7 @@ sh_binary(
     srcs = ["run_e2e_auth.sh"],
     data = _E2E_AUTH_DATA,
     env = _E2E_AUTH_ENV,
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -393,7 +395,7 @@ sh_test(
     srcs = ["run_e2e_auth.sh"],
     data = _E2E_AUTH_DATA,
     env = _E2E_AUTH_ENV,
-    deps = _E2E_DEPS,
+    use_bash_launcher = True,
     # `requires-network` and HOME for the same reason as :e2e_test:
     # Playwright's Chromium is not a Bazel input. PATH for `openssl` and
     # `curl`, which the fakes run.
@@ -548,6 +550,7 @@ vitest_bin.vitest_test(
     args = [
         "--run",
         "--maxWorkers=2",
+        "--exclude=tests/catalog_params.test.ts",
     ],
     chdir = package_name(),
     data = [
@@ -558,6 +561,25 @@ vitest_bin.vitest_test(
         "//datalib/backend/applets:card_components",
     ],
     tags = ["cpu:2"],
+)
+
+# The "Add source" forms against the program that reads what they write. Its
+# own target, so that `:unit_test` does not wait for `datalib-step` to link.
+vitest_bin.vitest_test(
+    name = "catalog_params_test",
+    args = [
+        "--run",
+        "tests/catalog_params.test.ts",
+    ],
+    chdir = package_name(),
+    data = [
+        ":node_modules",
+        ":vitest_inputs",
+        "//datalib/backend/datalib_step:datalib_step",
+    ],
+    env = {
+        "DATALIB_TEST_STEP_BIN_RLOC": "$(rlocationpath //datalib/backend/datalib_step:datalib_step)",
+    },
 )
 
 # The render preview: every provider's rendered markdown on one
@@ -622,7 +644,7 @@ sh_binary(
     srcs = ["run_render_preview.sh"],
     data = _RENDER_PREVIEW_DATA,
     env = _RENDER_PREVIEW_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 sh_test(
@@ -631,5 +653,5 @@ sh_test(
     srcs = ["run_render_preview.sh"],
     data = _RENDER_PREVIEW_DATA,
     env = _RENDER_PREVIEW_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )

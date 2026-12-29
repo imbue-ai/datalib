@@ -6,28 +6,28 @@
 
 use datalib_schema::kinds::{Kind, NodeKey};
 
-use crate::render::normalize::network_label;
+use crate::network::Network;
 
 /// An account Beeper bridges: the place its chats sit in.
 pub const ACCOUNT: Kind = Kind::new("Beeper Account").found_by(NodeKey::Account);
 
 /// A chat on `network`: `Signal Chat`, and `Google Chat` for Google
 /// Chat's, as Takeout's own Google Chat source names it.
-pub fn chat(network: &str) -> Kind {
-    let label = network_label(network);
+pub fn chat(network: Network) -> Kind {
+    let label = network.label();
     Kind::interned(match label.ends_with(" Chat") {
         true => label.to_string(),
         false => format!("{label} Chat"),
     })
 }
 
-pub fn reaction(network: &str) -> Kind {
-    Kind::interned(format!("{} Reaction", network_label(network)))
+pub fn reaction(network: Network) -> Kind {
+    Kind::interned(format!("{} Reaction", network.label()))
 }
 
 /// A message of Matrix event type `ev_type`.
-pub fn message(network: &str, ev_type: &str) -> Kind {
-    let label = network_label(network);
+pub fn message(network: Network, ev_type: &str) -> Kind {
+    let label = network.label();
     Kind::interned(match ev_type {
         "TEXT" | "NOTICE" => format!("{label} Message"),
         "IMAGE" => format!("{label} Image"),

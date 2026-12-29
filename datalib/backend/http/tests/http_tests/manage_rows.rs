@@ -10,7 +10,6 @@ use std::path::Path;
 use tower::ServiceExt;
 
 use crate::support::{state, TEST_TOKEN};
-use datalib_sql::{test_sql_id, Sql};
 
 async fn get_rows(root: &Path) -> serde_json::Value {
     rows_of(state(root).await).await
@@ -75,6 +74,7 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+config_entries = true
 inputs = ["slack/render_markdown"]
 reads = "pinned"
 
@@ -92,19 +92,23 @@ async fn write_root(root: &Path, config: &str, state_json: Option<&str>) {
     }
 }
 
-/// What a chip naming a group or a step resolves to: the name the config
-/// gives it now (a step under its group's), its mark and its status; a
-/// URI naming nothing in the config, or no entity at all, is absent.
+/// What a chip naming a group's or a step's node resolves to: the name
+/// the config gives it now (a step under its group's), its mark and its
+/// status. A node of no group or step the config has, a retired
+/// `datalib:group/` name and a handle are absent.
 #[tokio::test]
 async fn entities_answer_a_chip_for_a_group_and_a_step() {
+    use datalib_uri::library::{group_name, step_name};
     let tmp = tempfile::tempdir().unwrap();
     write_root(tmp.path(), CONFIG, None).await;
     let app = router(state(tmp.path()).await);
+    let (slack, ingest) = (group_name("slack"), step_name("slack/ingest"));
     let body = serde_json::json!({
         "entities": [
+            slack,
+            ingest,
+            group_name("nowhere"),
             "datalib:group/slack",
-            "datalib:step/slack/ingest",
-            "datalib:group/nowhere",
             "mailto:riker@enterprise.org",
         ]
     });
@@ -126,15 +130,16 @@ async fn entities_answer_a_chip_for_a_group_and_a_step() {
         .unwrap();
     let got: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let entities = got["entities"].as_object().unwrap();
-    assert_eq!(
-        entities.keys().collect::<Vec<_>>(),
-        ["datalib:group/slack", "datalib:step/slack/ingest"]
-    );
-    let group = &entities["datalib:group/slack"];
+    let mut answered: Vec<&String> = entities.keys().collect();
+    answered.sort();
+    let mut want = vec![&slack, &ingest];
+    want.sort();
+    assert_eq!(answered, want);
+    let group = &entities[&slack];
     assert_eq!(group["label"], "Work Slack");
     assert_eq!(group["icon"], "slack");
     assert_eq!(group["status"]["key"], "never_run");
-    let step = &entities["datalib:step/slack/ingest"];
+    let step = &entities[&ingest];
     assert_eq!(step["label"], "Work Slack · Ingest");
     assert_eq!(step["icon"], "step:ingest");
     // Each carries its row of the Sources table, whose actions are the
@@ -149,6 +154,47 @@ async fn entities_answer_a_chip_for_a_group_and_a_step() {
         .map(|a| a["id"].as_str().unwrap())
         .collect();
     assert!(actions.contains(&"sync"), "{actions:?}");
+}
+
+/// A group or a step asked for by its config id, as a typed `source:`
+/// term names it, comes back by that id with its node's name; an id the
+/// config lacks is absent.
+#[tokio::test]
+async fn entities_answer_a_group_and_a_step_by_id_with_their_nodes() {
+    use datalib_uri::library::{group_name, step_name};
+    let tmp = tempfile::tempdir().unwrap();
+    write_root(tmp.path(), CONFIG, None).await;
+    let app = router(state(tmp.path()).await);
+    let body = serde_json::json!({
+        "groups": ["slack", "nowhere"],
+        "steps": ["slack/ingest"],
+    });
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/entities")
+                .header("x-datalib-token", TEST_TOKEN)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let got: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let groups = got["groups"].as_object().unwrap();
+    assert_eq!(groups.keys().collect::<Vec<_>>(), ["slack"]);
+    assert_eq!(groups["slack"]["row"]["node"], group_name("slack"));
+    assert_eq!(groups["slack"]["label"], "Work Slack");
+    assert_eq!(
+        got["steps"]["slack/ingest"]["row"]["node"],
+        step_name("slack/ingest")
+    );
+    assert_eq!(got["entities"], serde_json::json!({}));
 }
 
 /// The tree: a row per group, its steps and applets under it by
@@ -472,38 +518,6 @@ async fn a_running_group_names_its_step_and_counts_what_is_complete() {
     assert_eq!(rows["slack/render_markdown"]["status"]["label"], "Running");
 }
 
-/// Rows written into the root's grid index as `unified_grid_and_search_index` would copy
-/// them in.
-async fn index_problems(root: &Path, rows: &[&datalib_problems::ProblemRow]) {
-    use datalib_problems::ProblemRow;
-    use datalib_table::BulkUpsertable;
-
-    let index =
-        datalib_etl_render::grid_index::open_index(&datalib_core::layout::grid_index_db(root))
-            .await
-            .unwrap();
-    let columns: Vec<&str> = std::iter::once(ProblemRow::ID_COLUMN)
-        .chain(ProblemRow::TYPED_COLUMNS.iter().copied())
-        .collect();
-    let sql = Sql::dynamic(
-        test_sql_id!(),
-        format!(
-            "INSERT INTO problems ({}) VALUES ({})",
-            columns.join(", "),
-            vec!["?"; columns.len()].join(", ")
-        ),
-    );
-    for row in rows {
-        row.bind_into(sql.query()).execute(&index).await.unwrap();
-    }
-    datalib_etl_render::grid_index::seal(&datalib_etl_render::grid_index::WriteLock::for_index(
-        index.clone(),
-    ))
-    .await
-    .unwrap();
-    index.close().await;
-}
-
 fn chips_of(rows: &HashMap<String, serde_json::Value>, key: &str) -> Vec<(String, String)> {
     rows[key]["problems"]
         .as_array()
@@ -522,172 +536,8 @@ fn chip(kind: &str, text: &str) -> (String, String) {
     (kind.to_string(), text.to_string())
 }
 
-/// The red and yellow numbers after a row's name are the grid index's
-/// error and warning rows the step found, less the muted ones, and never
-/// what the step reported of itself: a count that is not rows opened an
-/// empty list. Each row carries the problems grid's query for exactly
-/// those rows. A group sums its steps; the index's own rows are the
-/// grid index step's; a mute whose problem is gone counts nothing; and
-/// before there is an index nothing is drawn.
-#[tokio::test]
-async fn problem_counts_are_the_index_rows_less_the_muted_ones() {
-    use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
-
-    let tmp = tempfile::tempdir().unwrap();
-    write_root(tmp.path(), CONFIG, None).await;
-    {
-        let w =
-            datalib_runs::LoopWriter::start(tmp.path(), None, datalib_runs::Retention::default())
-                .unwrap();
-        let metric = |step: &str, labels: &str, value: i64| datalib_runs::InvocationMetricRow {
-            invocation_id: "i1".into(),
-            step: step.into(),
-            name: datalib_problems::METRIC.into(),
-            labels: labels.into(),
-            value,
-            updated_at_utc: "2026-08-31T09:00:00+00:00".into(),
-            tz_offset: None,
-        };
-        w.metric(metric("slack/render_markdown", "severity=error", 5));
-        w.metric(metric("slack/render_markdown", "severity=warning", 5));
-        w.metric(metric("slack/ingest", "severity=warning", 5));
-    }
-    let rows = by_key(&get_rows(tmp.path()).await);
-    for key in ["slack/render_markdown", "slack/ingest", "group:slack"] {
-        assert_eq!(chips_of(&rows, key), vec![], "{key}: no index, no count");
-        assert!(rows[key]["problems_query"].is_null(), "{key}");
-    }
-
-    let problem = |stage, key: &str, severity| {
-        ProblemRow::new(
-            "slack",
-            stage,
-            Scope::Entity(key),
-            None,
-            Outcome::Dropped,
-            Problem::record(Reason::Undeserializable, key).severity(severity),
-            None,
-        )
-    };
-    let render_error = problem(Stage::Parse, "messages:1", Severity::Error);
-    let fetch_warning = problem(Stage::Fetch, "messages:2", Severity::Warning);
-    let other_fetch_warning = problem(Stage::Fetch, "messages:3", Severity::Warning);
-    let render_info = problem(Stage::Render, "messages:4", Severity::Info);
-    let unreadable = problem(
-        Stage::Render,
-        datalib_problems::INDEX_OWN_SCOPE_KEY,
-        Severity::Warning,
-    );
-    index_problems(
-        tmp.path(),
-        &[
-            &render_error,
-            &fetch_warning,
-            &other_fetch_warning,
-            &render_info,
-            &unreadable,
-        ],
-    )
-    .await;
-    let store = datalib_problem_mutes::store_path(tmp.path());
-    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
-    let mutes = datalib_etl::doltlite_raw::open_curated(
-        &store,
-        datalib_problem_mutes::DDL,
-        datalib_store_meta::StoreKind::ProblemMutes,
-        &[],
-    )
-    .await
-    .unwrap();
-    datalib_problem_mutes::mute(
-        &mutes,
-        &[
-            render_error.problem_uuid.clone(),
-            fetch_warning.problem_uuid.clone(),
-            "a-problem-fixed-since".to_string(),
-        ],
-        datalib_problem_mutes::MutedHow::Manual,
-        None,
-        &datalib_time::split_stamp("2026-08-31T10:00:00+01:00"),
-    )
-    .await
-    .unwrap();
-    datalib_etl::doltlite_raw::commit_run(&mutes, "mute three")
-        .await
-        .unwrap();
-
-    let rows = by_key(&get_rows(tmp.path()).await);
-    assert_eq!(
-        chips_of(&rows, "slack/render_markdown"),
-        vec![],
-        "its one error is muted, its info row is in no count, and its report is not read"
-    );
-    assert!(rows["slack/render_markdown"]["problems_query"].is_null());
-    assert_eq!(
-        chips_of(&rows, "slack/ingest"),
-        vec![chip("warning", "1")],
-        "one of its two warnings is muted; the fixed one takes nothing off"
-    );
-    let title = rows["slack/ingest"]["problems"][0]["title"]
-        .as_str()
-        .unwrap();
-    assert!(title.contains("and 1 more you muted"), "{title}");
-    assert_eq!(
-        rows["slack/ingest"]["problems_query"],
-        "source:slack stage:fetch -doc:render_store -severity:info muted:no"
-    );
-    assert_eq!(chips_of(&rows, "group:slack"), vec![chip("warning", "1")]);
-    assert_eq!(
-        rows["group:slack"]["problems_query"],
-        "source:slack -stage:time_series -stage:occurrences -doc:render_store \
-         -severity:info muted:no"
-    );
-    assert_eq!(
-        chips_of(
-            &rows,
-            "unified_grid_and_search_index/unified_grid_and_search_index"
-        ),
-        vec![chip("warning", "1")],
-        "the index's own row is its step's, whichever source it names"
-    );
-    assert_eq!(
-        rows["group:unified_grid_and_search_index"]["problems_query"],
-        "scope:entity doc:render_store -severity:info muted:no"
-    );
-
-    datalib_problem_mutes::unmute(&mutes, std::slice::from_ref(&render_error.problem_uuid))
-        .await
-        .unwrap();
-    datalib_etl::doltlite_raw::commit_run(&mutes, "unmute one")
-        .await
-        .unwrap();
-    let rows = by_key(&get_rows(tmp.path()).await);
-    assert_eq!(
-        chips_of(&rows, "slack/render_markdown"),
-        vec![chip("error", "1")],
-        "unmuted, it counts again"
-    );
-    assert_eq!(
-        rows["slack/render_markdown"]["problems_query"],
-        "source:slack -stage:fetch -stage:time_series -stage:occurrences -doc:render_store \
-         -severity:info muted:no"
-    );
-    assert_eq!(
-        chips_of(&rows, "group:slack"),
-        vec![chip("error", "1"), chip("warning", "1")],
-        "a group is its steps' rows together, each kind summed"
-    );
-    assert_eq!(
-        rows["group:slack"]["problems_query"],
-        "source:slack -stage:time_series -stage:occurrences -doc:render_store \
-         -severity:info muted:no"
-    );
-    mutes.close().await;
-}
-
 /// A streaming process that failed and was started again is not a problem
-/// row, so it is grey and apart from the yellow number, where a
-/// double-click could list nothing for it.
+/// in the index, so it is grey: a search could list nothing for it.
 #[tokio::test]
 async fn a_failed_pass_is_grey_and_not_a_warning() {
     let tmp = tempfile::tempdir().unwrap();
@@ -706,10 +556,8 @@ async fn a_failed_pass_is_grey_and_not_a_warning() {
             tz_offset: None,
         });
     }
-    index_problems(tmp.path(), &[]).await;
     let rows = by_key(&get_rows(tmp.path()).await);
     assert_eq!(chips_of(&rows, "slack/ingest"), vec![chip("metric", "2")]);
-    assert!(rows["slack/ingest"]["problems_query"].is_null());
     assert_eq!(chips_of(&rows, "group:slack"), vec![chip("metric", "2")]);
 }
 
@@ -943,6 +791,38 @@ command = \"datalib-step run ingest media\"
         .contains("no render step"));
     // Its step says the same, not something of its own.
     assert_eq!(rows["photos/ingest"]["actions"][0], photos["actions"][0]);
+}
+
+/// Browse opens the grid, which the index applet serves: a config that
+/// does not run it, or whose entry for it the loader drops, says so on the
+/// row rather than opening a card that can only fail.
+#[tokio::test]
+async fn nothing_can_be_browsed_without_the_index_applet() {
+    let at = CONFIG.find("[[applets]]").unwrap();
+    let absent = CONFIG[..at].to_string();
+    let dropped = format!("{CONFIG}titel = \"nope\"\n");
+    for config in [absent, dropped] {
+        let tmp = tempfile::tempdir().unwrap();
+        write_root(tmp.path(), &config, None).await;
+        let got = get_rows(tmp.path()).await;
+        let rows = by_key(&got);
+        for key in [
+            "group:slack",
+            "slack/ingest",
+            "group:unified_grid_and_search_index",
+        ] {
+            let actions = &rows[key]["actions"];
+            assert_eq!(actions[0]["id"], "browse", "{key}");
+            assert_eq!(actions[0]["enabled"], false, "{key}\n{config}");
+            let why = actions[0]["disabled_reason"].as_str().unwrap();
+            assert!(
+                why.contains("runs no unified_grid_and_search_index applet"),
+                "{why}"
+            );
+        }
+        assert_eq!(rows["group:slack"]["actions"][1]["id"], "sync");
+        assert_eq!(rows["group:slack"]["actions"][1]["enabled"], true);
+    }
 }
 
 /// A download step's row names its raw store once the file exists —
@@ -1283,83 +1163,4 @@ async fn the_contacts_and_time_series_apps_can_be_browsed_and_another_applet_can
     assert_eq!(time_series["enabled"], true, "{time_series}");
     assert_eq!(time_series["label"], "Browse time series");
     assert_eq!(browse("unified_grid_and_search_index")["enabled"], false);
-}
-
-/// A Manage refresh opened the store of a download that was writing it,
-/// on every poll, and each reopen of a large store took seconds. While
-/// a step runs, its count is what its running invocation reported of its store,
-/// less what was muted; its store is not opened. Once it has ended, its
-/// store's rows are the count again.
-#[tokio::test]
-async fn a_running_steps_count_is_its_report_and_its_store_is_not_opened() {
-    use datalib_problems::{Outcome, Problem, ProblemRow, Reason, Scope, Severity, Stage};
-    use datalib_table::BulkUpsertable;
-
-    let tmp = tempfile::tempdir().unwrap();
-    let running = r#"{
-      "requests": [{"id": "q1", "roots": ["slack/ingest"]}],
-      "steps": {"slack/ingest": {"state": "running", "requests": ["q1"], "last_run": {
-        "invocation_id": "i2", "requests": ["q1"],
-        "started_at": "2026-08-31T11:00:00+01:00"
-      }}}
-    }"#;
-    write_root(tmp.path(), CONFIG, Some(running)).await;
-    let store = tmp.path().join("slack/ingest/entities.doltlite_db");
-    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
-    let pool = datalib_etl::doltlite_raw::open(&store, &[]).await.unwrap();
-    let row = ProblemRow::new(
-        "slack",
-        Stage::Fetch,
-        Scope::Entity("messages:1"),
-        None,
-        Outcome::Dropped,
-        Problem::record(Reason::Undeserializable, "messages:1").severity(Severity::Warning),
-        None,
-    );
-    row.bind_into(Sql::dynamic(test_sql_id!(), datalib_table::insert_sql::<ProblemRow>()).query())
-        .execute(&pool)
-        .await
-        .unwrap();
-    datalib_etl::doltlite_raw::commit_run(&pool, "seal")
-        .await
-        .unwrap();
-    {
-        let w =
-            datalib_runs::LoopWriter::start(tmp.path(), None, datalib_runs::Retention::default())
-                .unwrap();
-        for (labels, value) in [("severity=error", 0), ("severity=warning", 3)] {
-            w.metric(datalib_runs::InvocationMetricRow {
-                invocation_id: "i2".into(),
-                step: "slack/ingest".into(),
-                name: datalib_problems::METRIC.into(),
-                labels: labels.into(),
-                value,
-                updated_at_utc: "2026-08-31T10:00:00+00:00".into(),
-                tz_offset: None,
-            });
-        }
-    }
-
-    let rows = by_key(&get_rows(tmp.path()).await);
-    assert_eq!(
-        chips_of(&rows, "slack/ingest"),
-        vec![chip("warning", "3")],
-        "what its running invocation reported"
-    );
-    assert_eq!(datalib_step_problems::times_opened(&store), 0);
-
-    write_root(
-        tmp.path(),
-        CONFIG,
-        Some(r#"{"steps": {"slack/ingest": {"succeeded": true}}}"#),
-    )
-    .await;
-    let rows = by_key(&get_rows(tmp.path()).await);
-    pool.close().await;
-    assert_eq!(
-        chips_of(&rows, "slack/ingest"),
-        vec![chip("warning", "1")],
-        "at rest, the store's rows"
-    );
-    assert_eq!(datalib_step_problems::times_opened(&store), 1);
 }

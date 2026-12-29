@@ -23,6 +23,18 @@ pub(crate) enum Verb {
 }
 
 impl Verb {
+    /// The verb a request is answered under; `HEAD` is answered as `GET`.
+    pub(crate) fn of_request(method: &axum::http::Method) -> Option<Self> {
+        use axum::http::Method;
+        match *method {
+            Method::GET | Method::HEAD => Some(Verb::Get),
+            Method::POST => Some(Verb::Post),
+            Method::PUT => Some(Verb::Put),
+            Method::DELETE => Some(Verb::Delete),
+            _ => None,
+        }
+    }
+
     fn filter(self) -> MethodFilter {
         match self {
             Verb::Get => MethodFilter::GET,
@@ -116,6 +128,19 @@ impl<S: Clone + Send + Sync + 'static> Api<S> {
             does,
         });
         self
+    }
+
+    /// The routes that are [`RouteKind::Read`], and `GET /`, for the gate of
+    /// a read-only library.
+    pub(crate) fn reads(&self) -> crate::gate::Reads {
+        std::iter::once((Verb::Get, "/"))
+            .chain(
+                self.routes
+                    .iter()
+                    .filter(|r| r.kind == RouteKind::Read)
+                    .map(|r| (r.method, r.path)),
+            )
+            .collect()
     }
 
     /// The router, with `GET /` answering the list of everything added.

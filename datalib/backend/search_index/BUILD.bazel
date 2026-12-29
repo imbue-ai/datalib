@@ -10,17 +10,18 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     deps = [
-        "//datalib/backend/html_entities:datalib_html_entities",
         "//datalib/backend/handle:datalib_handle",
         "//datalib/backend/runtime:datalib_runtime",
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/store_meta:datalib_store_meta",
+        "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:blake3",
         "@datalib_crates//:bytemuck",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:futures",
         "@datalib_crates//:libsqlite3-sys",
         "@datalib_crates//:memmap2",
+        "@datalib_crates//:regex",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
         "@datalib_crates//:tokio",
@@ -86,6 +87,33 @@ rust_test(
     ],
 )
 
+# Reading the index holds little more than what it keeps.
+rust_test(
+    name = "memory_test",
+    size = "small",
+    srcs = ["tests/memory.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_search_index",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)
+
+# Filing a change costs what the change does, not what the document holds.
+rust_test(
+    name = "cost_test",
+    size = "small",
+    srcs = ["tests/cost.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_search_index",
+        "//datalib/backend/sql_work:datalib_sql_work",
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)
+
 # The TNG fixture's search index (`//tests/fixtures:ingested_tng_search_index`
 # and `:ingested_tng_inference_cache`): every document cut into chunks as
 # `embed` cuts them, with each chunk's prompt, then the vectors
@@ -95,7 +123,10 @@ rust_binary(
     name = "search_prompts",
     srcs = ["tools/search_prompts.rs"],
     edition = "2021",
-    visibility = ["//tests/fixtures:__pkg__"],
+    visibility = [
+        "//examples/pride_and_prejudice:__pkg__",
+        "//tests/fixtures:__pkg__",
+    ],
     deps = [
         ":datalib_search_index",
         "//datalib/backend/embedder:datalib_embedder",
@@ -112,7 +143,10 @@ rust_binary(
     name = "cache_vectors",
     srcs = ["tools/cache_vectors.rs"],
     edition = "2021",
-    visibility = ["//tests/fixtures:__pkg__"],
+    visibility = [
+        "//examples/pride_and_prejudice:__pkg__",
+        "//tests/fixtures:__pkg__",
+    ],
     deps = [
         ":datalib_search_index",
         "@datalib_crates//:anyhow",

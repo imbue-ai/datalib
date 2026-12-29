@@ -23,13 +23,3 @@ in one directory — the same layout `scripts/install.sh` produces.
 `datalib-pipeline` puts its own directory at the front of every step's
 `PATH`, so `datalib-step` is found with no flag. Pass `--binary-dir DIR`
 only when the binaries live somewhere else.
-
-## Tiny run
-
-The "tiny" config (a handful of sources, used by the manual e2e live-sync
-golden test) lives outside this repo, because its source data is
-slightly sensitive and the repo is public. It is `dag.toml` in the
-private `data_liberation_manual_e2e_test_data` directory. You rarely
-need to point the runner at it by hand —
-`datalib/backend/dag/manual_e2e_run.sh` does that, and its `--config`
-validates it offline. See [`docs/dev/testing.md`](../docs/dev/testing.md).

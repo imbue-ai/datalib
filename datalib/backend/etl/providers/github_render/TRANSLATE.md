@@ -1,83 +1,63 @@
-# GitHub Translate
+# GitHub: what becomes what
 
-The render step for a `github` source reads the raw store its `ingest` step
-writes and emits **one markdown document per pull request**, plus that
-document's `datalib_nodes`. The document and its rows are built by
-`datalib/backend/etl/forge-render-common/`, which GitLab shares; this
-crate reads the raw tables into it (`src/render/parse.rs`), mints the ids
-(`src/render/ids.rs`) and sets the GitHub `ForgeProfile`
-(`src/render/mod.rs`).
+One document per pull request, in its repository. GitLab's merge requests
+are the same shape: both are
+[`forge-render-common`](../../forge-render-common/src/lib.rs), and
+[`raw.rs`](src/raw.rs) is what is GitHub's own.
 
-```
-<root>/<source_id>/render_markdown/indexed_markdown.doltlite_db
-                            # the PR's document, kept by its id, and its
-                            # rows: one for the PR + one per comment
-```
+## Incrementality
 
-## Markdown layout
+[`organize.rs`](../../forge-render-common/src/organize.rs) is nine
+functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md), and the four
+tables they share:
 
-1. **Front matter** — `provider`, `repo`, `pr_number`, `name`, `state`,
-   `author`, `created_at`, `modified_at`, `merged_at`, `head_sha`,
-   `base_sha`, `head_ref`, `base_ref`.
-2. **Title** — `{title} (#{num})` as the page title, with a ↗ link to
-   the PR, then a one-line
-   `*{state}* — @{author} — \`{head_ref}\` → \`{base_ref}\``.
-3. **Description** — the PR body as-is, or `*(no description)*`.
-4. **Reviews** — one block per review, oldest first. The header carries
-   the reviewer, the review state (`COMMENTED`, `APPROVED`, …) and a
-   `[link]` to `#pullrequestreview-N`. A review with no body is its
-   header alone.
-5. **General discussion** — issue comments, oldest first, linking to
-   `#issuecomment-N`.
-6. **Inline comments** — review comments grouped under a
-   `` ### `path:line` `` heading, chronological within each thread. A
-   reply sits under its thread's first comment's anchor, so a thread
-   stays together even if the diff has moved. Each links to
-   `#discussion_rN`.
+| function | once for each | makes |
+|---|---|---|
+| `on` | row of `issue_comments`, `pr_reviews`, `pr_review_comments` | its row of `organize_on` |
+| `placed` | row of `pull_requests` | its row of `organize_change_requests` |
+| `named` | name of a repository | its row of `organize_containers` |
+| `comment` | row of `issue_comments`, `pr_reviews`, `pr_review_comments` | the comment, and its row of `organize_comments` |
+| `description` | row of `pull_requests` | the description, where there is one |
+| `part` | part of a page a comment is in | "Reviews", "General discussion", "Inline comments", or a thread |
+| `change_request` | row of `pull_requests` | the document's own node |
+| `container` | repository | the repository |
+| `account` | the source | the signed-in user's contact, under "People" |
 
-An empty section says so (`*(no reviews)*` and the like). The
-description and each comment open with the one message header every
-renderer writes (`datalib_etl_render::message::MessageHeader`): who
-wrote it, a chip where GitHub names the account and `@user` otherwise,
-the review's state and `reply` as tags, the time, and `↗` to it on
-GitHub; then its body as its author wrote it, but for each image it
-loads, which names its key: `…/ref/github_attachments/<url>` for an
-upload, `…/ref/github_remote_media/<url>` for any other host
-(`forge-render-common/src/markdown.rs`). The page draws an upload once
-the download holds it, and holds back another host's until a person
-lets it load.
+| table | one row for | what it answers |
+|---|---|---|
+| `organize_on` | each comment | which pull request it is on, which a comparison of two raw commits finds the page by |
+| `organize_change_requests` | each pull request | its uuid, its URL and its repository, which stay as they are when a comment comes |
+| `organize_containers` | each name of a repository | what a repository is called |
+| `organize_comments` | each comment | which parts a page has |
 
-## Rows
+A new comment builds itself, and the pull request's own node for its
+count. A thread's first comment, when it moves, builds its replies.
 
-- The PR's own row comes first (`kind = "GitHub PR"`, `is_document`),
-  its uuid minted by `datalib_id` from (repo, PR number) under the
-  source and stamped with the PR's `created_at`.
-- Then one row per comment, in the document's order (Reviews → General
-  → Inline by `(path, line)`), with `message_index` counting from 0.
+## The page
 
-Every row shares the PR's `document_uuid`. `upstream_id` is (repo, PR
-number) for the PR's row and (repo, comment or review id) for the rest. A row that will not validate
-is dropped and recorded as a problem rather than failing the render.
+1. **The name**, `{title} ({repo}#{num})`, the repository without its
+   owner, linking to GitHub; then the state, the author and the branches.
+2. **Description**, or `*(no description)*`.
+3. **Reviews**, each with its state (`APPROVED`, …). One not submitted has
+   no time and comes first.
+4. **General discussion**: the issue comments.
+5. **Inline comments**, a heading for each `path:line`. A reply is under its
+   thread's first comment, at that one's line.
 
-**Where a row sits** (`datalib_nodes.md` §"`parent_uuid`…"). The repository
-is a place of kind `GitHub Repository`, named by its full name and
-found by `project:`, keyed by the id GitHub gives it on the PR's
-`base.repo`, which a rename keeps (its full name where the payload has no id),
-emitted once for every repository a stored PR is in (render unit
-`repositories`). The PR is read together inside it, and its own row is the container's: the
-description is that row's text, so it has no row of its own. Every
-comment sits in the PR. A review comment's `in_reply_to_id` is a
-`ReplyTo` edge to the comment it answers, not a parent.
+Each list is oldest first, and is there only when something is in it. A
+body is as its author wrote it, but for each image it loads, which names
+its key in the ingest step's blob store: `…/ref/github_attachments/<url>`
+for an upload, `…/ref/github_remote_media/<url>` for any other host.
 
-## Run it
+## Nodes
 
-Render runs as a source's `render_markdown` step (`datalib-step`); there
-is no standalone binary. To exercise it without a sync:
+| node | kind | keyed by |
+|---|---|---|
+| the pull request (the document) | `GitHub PR` | GitHub's `id` for it, stamped with its `created_at` |
+| the repository | `GitHub Repository` | GitHub's `base.repo.id`, which a rename keeps; its name where there is none |
+| an issue comment, a review, a review comment | `GitHub PR Comment`, `GitHub Review`, `GitHub Review Comment` | GitHub's `id` for it |
+| the description, a list, a thread | `Part` | the pull request's `id` and what the part is |
 
-```sh
-bazelisk test //datalib/backend/etl/providers/github_render:github_render_unittests \
-    //datalib/backend/etl/providers/github:github_tests
-```
-
-`github_tests` holds the incremental-render and playback round-trip
-tests.
+A pull request is found by `owner/repo#12` and `repo#12` (`Reference`
+search terms). A review comment's `in_reply_to_id` is a `ReplyTo` edge.

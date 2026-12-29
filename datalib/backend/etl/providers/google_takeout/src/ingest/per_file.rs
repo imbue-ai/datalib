@@ -5,14 +5,15 @@
 use std::collections::{BTreeSet, HashSet};
 
 use anyhow::{Context, Result};
-use datalib_etl::bulk::{bulk_upsert_in_tx, BulkUpsertable};
+use datalib_etl::bulk::bulk_upsert_in_tx;
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::prune;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::{file_changes_scan, file_checkpoint};
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 
 use super::db::RawDb;
+use super::held::{self, HasPayload};
 
 /// One such feed: its name, its product folder, and which files of it it
 /// reads.
@@ -20,16 +21,31 @@ pub struct Feed {
     pub name: &'static str,
     pub dir: &'static str,
     pub reads: fn(&str) -> bool,
+    /// Each folder in `dir` is a product of its own (`My Activity/Search`),
+    /// so an export may hold some and leave out others.
+    pub products_inside: bool,
 }
 
 impl Feed {
     fn scope(&self) -> String {
         format!("google_takeout/{}", self.name)
     }
+
+    /// The product folder `rel` is in.
+    fn product_of<'a>(&self, rel: &'a str) -> &'a str {
+        let inside = match self.products_inside {
+            true => rel.get(self.dir.len() + 1..).unwrap_or_default(),
+            false => "",
+        };
+        match inside.split_once('/') {
+            Some((product, _)) => &rel[..self.dir.len() + 1 + product.len()],
+            None => &rel[..self.dir.len()],
+        }
+    }
 }
 
 /// A row that names the file it came from, in its `file` column.
-pub trait FromFile: BulkUpsertable {
+pub trait FromFile: HasPayload {
     /// The index on the table's `file`, which a re-read file prunes by.
     const BY_FILE_INDEX: &'static str;
     fn file(&self) -> &str;
@@ -57,7 +73,8 @@ pub async fn ingest<T: FromFile>(
         file_changes_scan::is_under(rel, feed.dir) && (feed.reads)(rel)
     });
     let mut rows: Vec<T> = Vec::new();
-    let mut read: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    // Each file read, and whether its rows hold all of it.
+    let mut read: Vec<(file_changes_scan::ScannedFile, bool)> = Vec::new();
     let mut skipped: Vec<SkippedRecord> = Vec::new();
     for &f in changes.to_read() {
         let file = match changes.read_if_changed_by_path(f).await {
@@ -67,15 +84,17 @@ pub async fn ingest<T: FromFile>(
         };
         let parsed = file.and_then(|file| {
             let parsed = run_problems::catching_panics(|| parse(&file.file, &file.bytes))?;
-            Ok((file.file, parsed))
+            let held = held::by_rows(&f.rel, &file.bytes, &parsed);
+            Ok((file.file, held, parsed))
         });
         match parsed {
-            Ok((file, r)) => {
+            Ok((file, held, r)) => {
                 rows.extend(r);
-                read.push(file);
+                read.push((file, held));
             }
             Err(e) => skipped.push(SkippedRecord {
                 entry: f.rel.clone(),
+                severity: Severity::Error,
                 problem: Problem::record(
                     Reason::Undeserializable,
                     &format!("{}: {}", super::shape::shape_rel(&f.rel), e.root_cause()),
@@ -95,7 +114,7 @@ pub async fn ingest<T: FromFile>(
         written: rows.len(),
         removed: 0,
     };
-    for f in &read {
+    for (f, held) in &read {
         let keep: HashSet<String> = rows
             .iter()
             .filter(|r| r.file() == f.rel)
@@ -110,25 +129,27 @@ pub async fn ingest<T: FromFile>(
         .await?
         .len();
         file_checkpoint::record_file(&mut tx, &scope, f, now).await?;
+        held::record(&mut tx, f, *held, now).await?;
     }
     // A file that is gone takes its rows, unless the whole product is
     // missing: then it was left out of this export, not emptied.
-    let read_rels: BTreeSet<&str> = read.iter().map(|f| f.rel.as_str()).collect();
-    if scan.any_under(feed.dir) {
-        for rel in changes.gone_by_path(&read_rels) {
-            if !file_changes_scan::is_under(rel, feed.dir) || !(feed.reads)(rel) {
-                continue;
-            }
-            counts.removed += prune::prune_scope_in_tx(
-                &mut tx,
-                T::TABLE,
-                prune::Scope::by(T::BY_FILE_INDEX, &[("file", rel)]),
-                &HashSet::new(),
-            )
-            .await?
-            .len();
-            file_checkpoint::delete_file_stamp(&mut tx, &scope, rel).await?;
+    let read_rels: BTreeSet<&str> = read.iter().map(|(f, _)| f.rel.as_str()).collect();
+    for rel in changes.gone_by_path(&read_rels) {
+        if !file_changes_scan::is_under(rel, feed.dir)
+            || !(feed.reads)(rel)
+            || !scan.any_under(feed.product_of(rel))
+        {
+            continue;
         }
+        counts.removed += prune::prune_scope_in_tx(
+            &mut tx,
+            T::TABLE,
+            prune::Scope::by(T::BY_FILE_INDEX, &[("file", rel)]),
+            &HashSet::new(),
+        )
+        .await?
+        .len();
+        file_checkpoint::delete_file_stamp(&mut tx, &scope, rel).await?;
     }
     tx.commit()
         .await

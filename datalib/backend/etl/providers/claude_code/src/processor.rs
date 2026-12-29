@@ -71,7 +71,7 @@ impl DataProcessor for ClaudeCodeIngest {
                     &ctx.allows(),
                     None,
                 )?,
-                |tid| Some(crate::ids::transcript_document(ctx.name, tid)),
+                |tid| Some(crate::ids::transcript_document(ctx.name, tid).uuid),
             )
             .await?;
             Ok(format!("{} {}", s.line(), media.line()))

@@ -111,12 +111,12 @@ describe("track", () => {
 
 describe("navigateEvent", () => {
   it("names the cards a path opens", () => {
-    const ev = navigateEvent("/sourcesView()::/gridView():1.5:q%3Dhello", "/");
+    const ev = navigateEvent("/sourcesView()::/searchView():1.5:q%3Dhello", "/");
     expect(ev.name).toBe("navigate");
-    expect(ev.msg).toBe("/sourcesView()::/gridView():1.5:q%3Dhello");
+    expect(ev.msg).toBe("/sourcesView()::/searchView():1.5:q%3Dhello");
     expect(ev.fields).toEqual({
-      path: "/sourcesView()::/gridView():1.5:q%3Dhello",
-      cards: ["sourcesView()", "gridView()"],
+      path: "/sourcesView()::/searchView():1.5:q%3Dhello",
+      cards: ["sourcesView()", "searchView()"],
       from: "/",
     });
   });
@@ -158,11 +158,11 @@ describe("stampRequest", () => {
   it("names the card a request is for, beside the page", () => {
     const h = stampRequest(new Headers(), undefined, {
       id: "0192f6a0-0000-7000-8000-000000000000",
-      type: "gridView",
+      type: "searchView",
     });
     expect(h.get("X-Datalib-Page")).toBe(page.process_id);
     expect(h.get("X-Datalib-Card")).toBe("0192f6a0-0000-7000-8000-000000000000");
-    expect(h.get("X-Datalib-Card-Type")).toBe("gridView");
+    expect(h.get("X-Datalib-Card-Type")).toBe("searchView");
     expect(h.get("X-Datalib-Cause")).toBeNull();
   });
 

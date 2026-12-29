@@ -3,10 +3,8 @@
 
 use datalib_html_entities::decode;
 
-/// Yield each MDL outer-cell as a substring of `html`. The end of one
-/// cell is wherever the next cell starts; the final cell runs to
-/// EOF (the trailing `</body></html>` chrome is harmless for the
-/// per-cell field walkers, which only `find` for known anchors).
+/// Yield each MDL outer-cell as a substring of `html`, from its `<div` to
+/// the `</div>` that closes it. One that is never closed runs to the next.
 pub fn iter_cells(html: &str) -> impl Iterator<Item = &str> {
     let needle = "<div class=\"outer-cell";
     let mut starts: Vec<usize> = Vec::new();
@@ -23,7 +21,21 @@ pub fn iter_cells(html: &str) -> impl Iterator<Item = &str> {
         .copied()
         .chain(std::iter::once(len))
         .collect();
-    starts.into_iter().zip(ends).map(move |(s, e)| &html[s..e])
+    starts
+        .into_iter()
+        .zip(ends)
+        .map(move |(s, e)| whole_div(&html[s..e]))
+}
+
+/// `html` cut at the close of the `<div>` it starts with.
+fn whole_div(html: &str) -> &str {
+    let Some(tag_end) = html.find('>') else {
+        return html;
+    };
+    match div_contents(html, ">") {
+        Some(inside) => &html[..tag_end + 1 + inside.len() + "</div>".len()],
+        None => html,
+    }
 }
 
 /// Find every `<a href="…">…</a>` inside `cell` and yield

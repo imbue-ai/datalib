@@ -94,7 +94,9 @@ async fn sync(api: &Path, out: &Path, adjust: impl FnOnce(FetchOptions) -> Fetch
 }
 
 async fn history_scopes(out: &Path) -> BTreeSet<String> {
-    let reader = datalib_pin::open_reader(&db_path_for(out)).await.unwrap();
+    let reader = datalib_pin::open_reader_on_main(&db_path_for(out))
+        .await
+        .unwrap();
     let scopes: Vec<String> =
         test_sql!("SELECT DISTINCT scope FROM coverage WHERE scope LIKE 'history:%'")
             .query_scalar()
@@ -133,11 +135,9 @@ async fn a_closed_dm_is_walked_on_the_first_sync() {
 }
 
 /// The run's clock, `hours` after the first sync's.
-fn at(hours: i64) -> chrono::DateTime<chrono::Utc> {
-    "2026-10-27T12:00:00Z"
-        .parse::<chrono::DateTime<chrono::Utc>>()
-        .unwrap()
-        + chrono::Duration::hours(hours)
+fn at(hours: i64) -> jiff::Timestamp {
+    "2026-10-27T12:00:00Z".parse::<jiff::Timestamp>().unwrap()
+        + jiff::SignedDuration::from_hours(hours)
 }
 
 /// A closed DM walked once is checked again a day later, not on every
@@ -168,7 +168,7 @@ async fn a_closed_dm_is_checked_again_a_day_after_its_last_walk() {
 
     sync(&api, &out, |o| FetchOptions { now: at(25), ..o }).await;
     assert_eq!(checked_at(&out).await["D2"], at(25));
-    let raw = datalib_etl_slack::ingest::block_on_load_all(&db_path_for(&out)).unwrap();
+    let raw = datalib_etl_slack_loaded::block_on_load_all(&db_path_for(&out)).unwrap();
     let later: BTreeSet<&str> = raw
         .messages
         .iter()
@@ -184,7 +184,9 @@ async fn a_closed_dm_is_checked_again_a_day_after_its_last_walk() {
 
 /// The coverage rows of `scope`, as `(lo, hi)`.
 async fn spans(out: &Path, scope: &str) -> Vec<(String, String)> {
-    let reader = datalib_pin::open_reader(&db_path_for(out)).await.unwrap();
+    let reader = datalib_pin::open_reader_on_main(&db_path_for(out))
+        .await
+        .unwrap();
     let rows: Vec<(String, String)> =
         test_sql!("SELECT lo, hi FROM coverage WHERE scope = ? ORDER BY lo")
             .query_as()
@@ -254,7 +256,7 @@ async fn a_dm_is_walked_again_when_it_gets_activity() {
     record_run(&run2, &[("C1", T2), ("D1", T1), ("G1", T2), ("D2", T1)]);
     sync(&run2, &out, |o| o).await;
 
-    let raw = datalib_etl_slack::ingest::block_on_load_all(&db_path_for(&out)).unwrap();
+    let raw = datalib_etl_slack_loaded::block_on_load_all(&db_path_for(&out)).unwrap();
     let held: BTreeSet<(String, String)> = raw
         .messages
         .iter()

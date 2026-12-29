@@ -16,8 +16,8 @@ fetches the build for that machine.
 The code: `datalib/backend/packages/` (the manifest, the lookup, the
 fetch), `http/src/packages.rs` (the routes), `[[packages]]` in
 `datalib/backend/config/src/lib.rs`, and in the UI
-`config/packages.ts`, `components/PackageReview.vue` and
-`components/PackagesDialog.vue`. The example package is
+`config/packages.ts`, `components/PackageReview.ce.vue` and
+`cards/PackagesCard.ce.vue`, the card *Manage › Packages* opens. The example package is
 `datalib/backend/packages/example/hello/`.
 
 ## The manifest: `datalib-package.toml`
@@ -97,13 +97,12 @@ command = "bin/weather-chart"
   source of the type is added, filed under the source's group, and
   removed with it. A package has no applets of its own. `id` is the
   applet's name within the source (letters, digits, `_`); the config's
-  id is `<group>_<id>` in lower case. The applet gets `source = "<group>"` in its
-  params, so it knows which source's trees to read. `network` is
-  written on its entry as on a step's, `"any"` when left out, so an
-  applet that fetches nothing may say `network = "none"`. `applets.md` is
-  the contract, which an applet now answers on a unix socket rather
-  than a port; the command's first word is a path inside the package,
-  as for a step.
+  id is `<group>_<id>` in lower case. The applet gets `source =
+  "<group>"` in its params, so it knows which source's trees to read.
+  `network` is written on its entry as on a step's, `"any"` when left
+  out, so an applet that fetches nothing may say `network = "none"`.
+  `applets.md` is the contract; the command's first word is a path
+  inside the package, as for a step.
 
 The platforms Datalib is released for (`.github/workflows/release.yml`),
 and so the keys `artifacts` may use:
@@ -183,22 +182,18 @@ A package source's `render_markdown` and `render_time_series` programs
 write what Datalib's own render steps write, in the same place:
 
 - **`<group>/render_markdown/indexed_markdown.doltlite_db`**, which
-  keeps every document. `unified_grid_and_search_index` reads the store into the grid,
-  and its keyword pass and the source's `embed` draw what search sees
-  from its `sections` table alone: a document whose pieces it does not
-  keep there is found by its title and nothing else. The viewer reads
-  each document as the store spells it (`sections` and `drawings`); a
-  search's quote reads the one item a hit landed on. The step reports the
+  keeps every document as its pieces. Search sees only what its
+  `sections` table holds: a document whose pieces it does not keep there
+  is found by its title and nothing else. The step reports the
   store's tree hash as its version.
 - **`<group>/render_time_series/time_series.doltlite_db`**, which
-  `time_series_index` lists and the Time series card charts. The step
-  reports the store's commit hash as its version.
+  `time_series_index` lists. The step reports the store's commit hash as
+  its version.
 
-`unified_grid_and_search_index`, `embedding_map` and `time_series_index` read these
-steps by pattern (`*/render_markdown` and the like), as they read a
-built-in source's; where a config names its inputs one by one, the
-wizard adds them (`setTimeSeriesStep` in `config/sourceSteps.ts`). Nothing in
-the indexes asks a store which type or provider wrote it.
+`unified_grid_and_search_index`, `embedding_map` and `time_series_index`
+read these steps by pattern (`*/render_markdown` and the like), as they
+read a built-in source's, and nothing in them asks a store which type or
+provider wrote it.
 
 These stores are Datalib's own formats, not a published interface. A
 writer has to match them exactly:
@@ -291,10 +286,11 @@ library is cleaned up by hand.
 ## Trust
 
 A package's programs run as the person, with everything their account
-can read: there is no sandbox. The review says so, in the warning colour,
-before anything is fetched. The pin is what makes that confirmation
-mean something: the bytes that run are the bytes the person agreed to,
-until they review and accept an update.
+can read: nothing holds them but a `network = "none"` on their entries.
+The review says so, in the warning colour, before anything is fetched.
+The pin is what makes that confirmation mean something: the bytes that
+run are the bytes the person agreed to, until they review and accept an
+update.
 
 ## The gallery
 

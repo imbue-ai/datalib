@@ -9,7 +9,7 @@ use super::{Outer, Report};
 pub(super) enum Hold {}
 
 impl Hold {
-    pub(super) fn new(_outer: Outer) -> std::io::Result<Option<Hold>> {
+    pub(super) fn new(_limits: &super::Limits, _outer: Outer) -> std::io::Result<Option<Hold>> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
             "Windows has no step sandbox: a step or applet whose `network` is \

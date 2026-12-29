@@ -5,7 +5,7 @@ import { reviewToml } from "./wizard-helpers";
 import {
   fillConfigEditor,
   expandGroup,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   savedConfig,
   expectSyncEverything,
   SAVE_ANSWERED,
@@ -18,7 +18,7 @@ const field = (page: Page, caption: string) =>
   wizard(page).locator(`.wiz-field:has(> .wiz-label:text-is("${caption}")) .wiz-input`);
 
 async function openManager(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
 }
 

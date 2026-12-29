@@ -26,6 +26,15 @@ pub const LOGIN_SCOPES: &[(&str, &[&str])] = &[
         "google-people",
         &["https://www.googleapis.com/auth/contacts.readonly"],
     ),
+    (
+        "google-chat",
+        &[
+            "https://www.googleapis.com/auth/chat.spaces.readonly",
+            "https://www.googleapis.com/auth/chat.messages.readonly",
+            "https://www.googleapis.com/auth/chat.memberships.readonly",
+            "https://www.googleapis.com/auth/chat.messages.reactions.readonly",
+        ],
+    ),
 ];
 
 pub fn login_scopes(service: &str) -> Option<&'static [&'static str]> {

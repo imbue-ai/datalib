@@ -12,7 +12,7 @@
       },
       "properties": {
         "date": "2026-01-04T08:00:00Z",
-        "google_maps_url": "https://www.google.com/maps/place/Vulcan/@0,0,15z/data=!4m1!1svulcan42!8m2",
+        "google_maps_url": "https://www.google.com/maps/place/Mount+Seleya/data=!4m2!3m1!1s0x0:0x5e1e7a42",
         "location": {
           "name": "Mount Seleya"
         }
@@ -23,8 +23,8 @@
       "geometry": {
         "type": "Point",
         "coordinates": [
-          0.0,
-          0.0
+          115.17,
+          -8.72
         ]
       },
       "properties": {

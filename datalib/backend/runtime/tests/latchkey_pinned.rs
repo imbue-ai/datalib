@@ -130,3 +130,40 @@ fn a_requests_credential_is_not_on_curls_command_line() {
         "the stand-in curl got neither the credential nor a config file holding it; argv: {argv}"
     );
 }
+
+/// The names of the accounts `services info <service> --offline` lists
+/// credentials for.
+fn accounts(work: &Path, service: &str) -> Vec<String> {
+    let mut info = latchkey(work);
+    info.args(["services", "info", service, "--offline"]);
+    let out = run(info, &format!("services info {service}"));
+    let info: serde_json::Value = serde_json::from_slice(&out).expect("services info is JSON");
+    info["credentials"]
+        .as_object()
+        .map(|c| c.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// A Google Chat download names its account by the one credential
+/// `services info google-chat --offline` lists, keyed by the account's
+/// name (`datalib_etl_web::latchkey::account_in_use`); a credential stored
+/// under no name has none to give.
+#[test]
+fn services_info_lists_google_chats_credentials_by_account() {
+    let work = tempfile::tempdir().unwrap();
+    assert_eq!(accounts(work.path(), "google-chat"), [] as [String; 0]);
+
+    let picard = "picard@enterprise.starfleet";
+    let mut set = latchkey(work.path());
+    set.args(["--account", picard, "auth", "set", "google-chat", "-H"])
+        .arg("Authorization: Bearer ya29.a-google-chat-token");
+    run(set, "auth set google-chat");
+    assert_eq!(accounts(work.path(), "google-chat"), [picard]);
+
+    let unnamed = tempfile::tempdir().unwrap();
+    let mut set = latchkey(unnamed.path());
+    set.args(["auth", "set", "google-chat", "-H"])
+        .arg("Authorization: Bearer ya29.a-google-chat-token");
+    run(set, "auth set google-chat");
+    assert_eq!(accounts(unnamed.path(), "google-chat"), [""]);
+}

@@ -1,10 +1,17 @@
-//! The names the server answers to. A page can point a DNS name it owns at
-//! 127.0.0.1, and the browser then treats it as the same origin as this
-//! server: it may read whatever the server answers without the token (the
-//! agent guides, the DACTAL page, `index.html`, every refusal's text). Its
-//! requests carry that name in `Host`, which a page cannot set, so the server
-//! answers only to a loopback name, one of Imbue Studio's, or one an operator
-//! lists in [`ALLOWED_HOSTS_ENV`], and refuses the rest before any route.
+//! Which requests the server answers, by the name they were sent to. A page
+//! can point a DNS name it owns at 127.0.0.1, and the browser then treats it
+//! as the same origin as this server: it may read whatever the server answers
+//! without the token (the agent guides, every refusal's text). Its requests
+//! carry that name in `Host`, which a page cannot set, so a request sent to a
+//! name that is neither loopback nor listed in [`ALLOWED_HOSTS_ENV`] is
+//! refused before any route, unless it is one of two kinds:
+//!
+//! 1. It carries the token. Such a page has no way to: it was never told the
+//!    token, and the browser sends our cookie only to the name that set it.
+//!    So a proxy may serve the app under any name, with nothing listed here.
+//! 2. It is for the DACTAL page's files, which any page may read by any name
+//!    already (`embed.rs` sends them `Access-Control-Allow-Origin: *`), and
+//!    which a sandboxed frame asks for with no cookie.
 
 use axum::body::Body;
 use axum::extract::{Request, State};
@@ -14,16 +21,14 @@ use axum::response::{IntoResponse, Response};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
-/// Env naming the hosts the server answers to besides the loopback names:
-/// what a reverse proxy forwards as `Host`, or the name a machine on the
-/// network reaches the docker image by. Space- or comma-separated; each is a
+use crate::auth::ApiToken;
+use crate::embed::is_dactal_file;
+
+/// Env naming the hosts the server answers to, besides the loopback names,
+/// when a request carries no token. Space- or comma-separated; each is a
 /// DNS name, `*.` and a DNS name for every name under it, an IPv4 address,
 /// or an IPv6 address in brackets. No port: every port of a name is allowed.
 pub const ALLOWED_HOSTS_ENV: &str = "DATALIB_ALLOWED_HOSTS";
-
-/// The names Imbue Studio serves the app under. Imbue holds both domains'
-/// DNS, so no stranger's page can point one of them at this machine.
-const IMBUE_STUDIO_HOSTS: [&str; 2] = ["*.personal-imbue.com", "studio.imbue.com"];
 
 /// The hosts an operator added. Cheap to clone.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -55,9 +60,7 @@ impl AllowedHosts {
     }
 
     fn admits(&self, host: &str) -> bool {
-        is_loopback(host)
-            || IMBUE_STUDIO_HOSTS.iter().any(|name| names(name, host))
-            || self.0.iter().any(|name| names(name, host))
+        is_loopback(host) || self.0.iter().any(|name| names(name, host))
     }
 }
 
@@ -131,18 +134,26 @@ fn named_host(headers: &HeaderMap, uri: &Uri) -> Result<Option<String>, String> 
     Ok(Some(host.to_ascii_lowercase()))
 }
 
-/// Why a request is refused, or `None` to answer it. A request that names
-/// no host is answered: a browser always sends `Host`, and a page cannot
-/// take it off, so such a request is not a page's.
-fn refusal(headers: &HeaderMap, uri: &Uri, allowed: &AllowedHosts) -> Option<String> {
+/// Why a request is refused, or `None` to answer it. `any_name` is whether
+/// it is one of the two kinds the module header lets through under any name.
+/// A request that names no host is answered: a browser always sends `Host`,
+/// and a page cannot take it off, so such a request is not a page's.
+fn refusal(
+    headers: &HeaderMap,
+    uri: &Uri,
+    allowed: &AllowedHosts,
+    any_name: bool,
+) -> Option<String> {
     match named_host(headers, uri) {
         Ok(None) => None,
-        Ok(Some(host)) if allowed.admits(&host) => None,
+        Ok(Some(host)) if any_name || allowed.admits(&host) => None,
         Ok(Some(host)) => Some(format!(
-            "this server answers only to localhost, a name under .localhost, 127.0.0.1, \
-             [::1], Imbue Studio's names, and the names in {ALLOWED_HOSTS_ENV}; this request \
+            "without its API token, this server answers only to localhost, a name under \
+             .localhost, 127.0.0.1, [::1], and the names in {ALLOWED_HOSTS_ENV}; this request \
              was sent to {host:?}. \
-             To reach it by that name, start the server with {ALLOWED_HOSTS_ENV}={host}"
+             To reach it by that name, open the app's launch URL there, which ends in \
+             ?token=<token>, or send `Authorization: Bearer <token>`. To answer that name \
+             without the token, start the server with {ALLOWED_HOSTS_ENV}={host}"
         )),
         Err(sent) => Some(format!(
             "this server answers only to a request whose Host is a host name and an \
@@ -154,11 +165,12 @@ fn refusal(headers: &HeaderMap, uri: &Uri, allowed: &AllowedHosts) -> Option<Str
 /// Outside every route, the token check included, so a page reached
 /// through another name reads nothing but this refusal.
 pub async fn only_allowed_hosts(
-    State(allowed): State<AllowedHosts>,
+    State((allowed, token)): State<(AllowedHosts, ApiToken)>,
     req: Request<Body>,
     next: Next,
 ) -> Response {
-    match refusal(req.headers(), req.uri(), &allowed) {
+    let any_name = token.is_carried_by(&req) || is_dactal_file(req.uri().path());
+    match refusal(req.headers(), req.uri(), &allowed, any_name) {
         None => next.run(req).await,
         Some(why) => (
             StatusCode::MISDIRECTED_REQUEST,
@@ -180,7 +192,7 @@ mod tests {
     fn sent_to(host: &str, allowed: &AllowedHosts) -> Option<String> {
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, HeaderValue::from_str(host).unwrap());
-        refusal(&headers, &Uri::from_static("/"), allowed)
+        refusal(&headers, &Uri::from_static("/"), allowed, false)
     }
 
     #[test]
@@ -199,31 +211,6 @@ mod tests {
             "[::1]:8731",
         ] {
             assert_eq!(sent_to(host, &none), None, "{host}");
-        }
-    }
-
-    /// Imbue Studio serves the app under its own names, and a launcher
-    /// that did not list them got a 421 for every request.
-    #[test]
-    fn imbue_studios_names_are_answered_with_nothing_set() {
-        let none = AllowedHosts::default();
-        for host in [
-            "thad.personal-imbue.com",
-            "a.b.personal-imbue.com:443",
-            "studio.imbue.com",
-            "STUDIO.IMBUE.COM:443",
-        ] {
-            assert_eq!(sent_to(host, &none), None, "{host}");
-        }
-        for host in [
-            "personal-imbue.com",
-            "xpersonal-imbue.com",
-            "personal-imbue.com.evil.example",
-            "imbue.com",
-            "other.imbue.com",
-            "studio.imbue.com.evil.example",
-        ] {
-            assert!(sent_to(host, &none).is_some(), "{host} was answered");
         }
     }
 
@@ -268,13 +255,13 @@ mod tests {
     fn a_request_naming_no_host_is_answered_and_an_authority_counts_as_one() {
         let none = AllowedHosts::default();
         assert_eq!(
-            refusal(&HeaderMap::new(), &Uri::from_static("/"), &none),
+            refusal(&HeaderMap::new(), &Uri::from_static("/"), &none, false),
             None
         );
         let h2 = Uri::from_static("http://evil.example:8731/api/health");
-        assert!(refusal(&HeaderMap::new(), &h2, &none).is_some());
+        assert!(refusal(&HeaderMap::new(), &h2, &none, false).is_some());
         let h2 = Uri::from_static("http://localhost:8731/api/health");
-        assert_eq!(refusal(&HeaderMap::new(), &h2, &none), None);
+        assert_eq!(refusal(&HeaderMap::new(), &h2, &none, false), None);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Raw-store schema for the GitHub provider.
 
+use datalib_etl::account::{self, AccountRow};
 use datalib_etl::blob_cas::CasEdgeRow;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
@@ -13,7 +14,7 @@ use serde_json::Value;
 /// Names of the entity tables, in the order they should be iterated
 /// for full-table operations (truncate, full-DDL composition, etc.).
 pub const DATA_TABLES: &[&str] = &[
-    "self_identity",
+    account::TABLE,
     "pull_requests",
     "issue_comments",
     "pr_reviews",
@@ -33,8 +34,8 @@ pub const REMOTE_MEDIA: &str = "github_remote_media";
 #[cas_edge_row(table = "github_attachments")]
 pub struct GithubAttachmentRow {
     pub id: String,
-    pub pull_request_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -45,36 +46,9 @@ pub struct GithubAttachmentRow {
 #[cas_edge_row(table = "github_remote_media")]
 pub struct GithubRemoteMediaRow {
     pub id: String,
-    pub pull_request_id: String,
-    pub url: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
-}
-
-/// `self_identity` — the authenticated user's `GET /user` response, one
-/// row per account the source has signed in as. Nothing removes a row.
-///
-/// PK choice: upstream GitHub user id (numeric, stringified). One row
-/// per authenticated account.
-#[derive(Debug, Clone, WirePayloadRow)]
-#[wire_payload_row(table = "self_identity")]
-pub struct SelfIdentityRow {
-    pub id_and_payload: WirePayload,
-    pub login: Option<String>,
-    pub html_url: Option<String>,
-}
-
-impl SelfIdentityRow {
-    pub fn from_payload(payload: &Value) -> anyhow::Result<Self> {
-        let id = numeric_id(payload, "/user response")?;
-        Ok(Self {
-            id_and_payload: WirePayload {
-                id,
-                payload: serde_json::to_string(payload)?,
-            },
-            login: opt_str(payload, "login"),
-            html_url: opt_str(payload, "html_url"),
-        })
-    }
 }
 
 /// `pull_requests` — one row per PR we have ever fetched.
@@ -215,8 +189,9 @@ pub struct PrReviewCommentRow {
     pub id_and_payload: WirePayload,
     pub repo_full_name: String,
     pub pr_number: i64,
-    pub in_reply_to_id: Option<i64>,
-    pub pull_request_review_id: Option<i64>,
+    /// Text, as every table's `id` is, so the two compare as they are.
+    pub in_reply_to_id: Option<String>,
+    pub pull_request_review_id: Option<String>,
     pub html_url: Option<String>,
     pub user_login: Option<String>,
     pub path: Option<String>,
@@ -238,10 +213,14 @@ impl PrReviewCommentRow {
             },
             repo_full_name: repo.to_string(),
             pr_number: num as i64,
-            in_reply_to_id: payload.get("in_reply_to_id").and_then(|v| v.as_i64()),
+            in_reply_to_id: payload
+                .get("in_reply_to_id")
+                .and_then(|v| v.as_i64())
+                .map(|n| n.to_string()),
             pull_request_review_id: payload
                 .get("pull_request_review_id")
-                .and_then(|v| v.as_i64()),
+                .and_then(|v| v.as_i64())
+                .map(|n| n.to_string()),
             html_url: opt_str(payload, "html_url"),
             user_login: payload.get("user").and_then(|u| opt_str(u, "login")),
             path: opt_str(payload, "path"),
@@ -306,6 +285,25 @@ pub const LADDER: &[Migration] = &[
         name: "the indexes no statement reads are dropped",
         apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
     },
+    Migration {
+        version: 4,
+        name: "self_identity becomes account",
+        apply: |conn| Box::pin(account::carry_into_account(conn, "self_identity")),
+    },
+    Migration {
+        version: 5,
+        name: "a review comment's in_reply_to_id and pull_request_review_id are text",
+        apply: |conn| {
+            Box::pin(async move {
+                dr::copy_into_declared(conn, &PrReviewCommentRow::ddl(), "pr_review_comments").await
+            })
+        },
+    },
+    Migration {
+        version: 6,
+        name: "the listing's updated_at is its version",
+        apply: |conn| Box::pin(datalib_etl_forge_ingest_common::rung_listing_version(conn)),
+    },
 ];
 
 /// Rung 3.
@@ -321,7 +319,7 @@ const UNREAD_INDEXES: [dr::Statement; 1] = [dr::Statement {
 /// produced by the shared layer.
 pub fn full_ddl() -> Vec<String> {
     let mut out: Vec<String> = vec![
-        SelfIdentityRow::ddl(),
+        AccountRow::ddl(),
         PullRequestRow::ddl(),
         IssueCommentRow::ddl(),
         ISSUE_COMMENTS_BY_PR_INDEX_DDL.to_string(),

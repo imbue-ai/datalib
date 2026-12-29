@@ -300,8 +300,8 @@
   color: inherit;
   background: var(--datalib-hover, #f0f0f0);
 }
-/* A message the account had not read upstream when it was rendered
-   (chat-common's `unread`). The first one in a document opens with a
+/* A message the account has not read upstream, as far as the last sync
+   knows. The first one in a document opens with a
    "New" rule, the way the upstream apps mark where you left off. The
    rule is drawn inside the card, not above it: a clamped card is
    clipped and would cut off anything outside its box. Declared
@@ -319,6 +319,11 @@
   font-size: 0.7rem;
   font-weight: 600;
   text-align: right;
+}
+/* What a search result quoted, where its section is longer than the
+   screen (`markQuote` in ChatBody). */
+::highlight(quoted) {
+  background-color: color-mix(in srgb, var(--datalib-warn-dot) 35%, transparent);
 }
 .chat-body .msg.selected {
   background: var(--datalib-hover, #f0f0f0);
@@ -876,4 +881,37 @@
   list-style: none;
   margin: 0;
   padding: 0 1rem;
+}
+
+/* A section's problems, under its heading (`sectionProblems.ts`): the
+   banner's lines, drawn where the trouble is. */
+.section-problems {
+  list-style: none;
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border-left: 2px solid var(--datalib-log-warn);
+  font-size: 0.85em;
+  user-select: none;
+}
+.section-problems:has(.section-problem-error) {
+  border-left-color: var(--datalib-log-error);
+}
+.section-problem {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.section-problem-severity {
+  flex: 0 0 auto;
+  font-size: 0.75em;
+  font-weight: 600;
+}
+.section-problem-error .section-problem-severity {
+  color: var(--datalib-log-error);
+}
+.section-problem-warning .section-problem-severity {
+  color: var(--datalib-log-warn);
+}
+.section-problem-muted {
+  opacity: 0.6;
 }

@@ -17,9 +17,11 @@ instead from `bazel run //:precommit` and as a plain step in
      target and one can stop compiling in silence.
   8. A provider that keeps a sync cursor must record the config the
      cursor was taken under, or widening that config is a silent no-op.
-  9. The README's source grid and docs/user/getting_your_data.md name
-     every source type, link to each other, and stay alphabetical (the
-     grid within each tier's table).
+  9. The README's source grid draws every image it names and stays
+     alphabetical within each tier's table, and every source type the
+     config examples or the wizard know has a page in docs/user/sources/.
+     That each cell links to a way into a source, and each way in has a
+     cell, is datalib_step's test, which reads the pages' one parser.
  10. No workflow step initializes an empty bash array: expanding one
      is "unbound variable" on the macOS runners' bash 3.2.
  11. No doc, config or script tells anyone to run latchkey through a
@@ -29,8 +31,9 @@ instead from `bazel run //:precommit` and as a plain step in
      into.
  12. Every sqlx SQLite pool turns off `idle_timeout` and `max_lifetime`,
      and none is built by a shortcut that takes sqlx's defaults: either
-     setting gives the pool a maintenance task, and sqlx 0.9's can spin
-     forever and hang the process at exit.
+     setting gives the pool a maintenance task that can retire a
+     connection under a reader, and sqlx 0.9.0's could spin forever and
+     hang the process at exit.
  13. Every source icon is one file in datalib/ui/src/assets/ that both
      catalogs name alike, that shows on the light and the dark theme,
      and that the README's source grid uses rather than a copy; and
@@ -49,9 +52,9 @@ instead from `bazel run //:precommit` and as a plain step in
      it gives datalib's own step program nothing another program could
      not ask for with the same config keys.
  24. The server's code outside its tests names `datalib-step` only in
-     the files `_SERVER_STEP_PROGRAM_FILES` lists, each for an open item
-     of `docs/dev/plans/decoupling_followups.md`; a listed file that no
-     longer names it must leave the list.
+     the files `_SERVER_STEP_PROGRAM_FILES` lists, each for one of the
+     four things AGENTS.md §"Three programs, one repo" lets it know; a
+     listed file that no longer names it must leave the list.
  25. Every SQL statement's name (`sql!`, `sql_id!`) is written in one
      place.
  26. `Kind::interned` is called only in a file named `kinds.rs`.
@@ -60,6 +63,11 @@ instead from `bazel run //:precommit` and as a plain step in
      bindings `//third-party/doltlite:bindings_match_header` compiles
      against doltlite's header. Nor does any name a constant that test
      skips as wrong for doltlite (`BINDINGS_WRONG_FOR_DOLTLITE`).
+ 28. The Cargo.toml of each crate a step outside the repo takes from
+     git (`datalib_step_protocol`, `datalib_parent_watch`) says what its
+     BUILD.bazel says: the same name and edition, the same third-party
+     crates at the versions datalib/backend/Cargo.toml asks for, and no
+     first-party crate.
 
 Checks 4, 5 and 6 — a render read must be pinned, a reader must not
 open writably, a download takes its store rather than opening one —
@@ -278,6 +286,7 @@ PYTHON_LINT_ROOTS: tuple[str, ...] = (
     "datalib/backend/etl/providers/lightroom/tests/capture_time",
     "datalib/backend/lightroom_retime/tests",
     "datalib/reader",
+    "examples",
     "scripts",
     "tests/fixtures",
     "tools",
@@ -371,7 +380,7 @@ def main() -> int:
     rc |= _check_no_hand_rolled_atomic_write(root)
     rc |= _check_cargo_manifest_crates_used(root)
     rc |= _check_bound_lists_are_chunked(root)
-    rc |= _check_try_get_ok_is_flattened(root)
+    rc |= _check_try_get_keeps_its_error(root)
     rc |= _check_no_playback_set_var(root)
     rc |= _check_no_ui_code_sinks(root)
     rc |= _check_card_children_carry_styles(root)
@@ -381,6 +390,7 @@ def main() -> int:
     rc |= _check_server_names_step_program_where_listed(root)
     rc |= _check_kinds_are_composed_in_kinds_rs(root)
     rc |= _check_sqlite_comes_from_the_bindings(root)
+    rc |= _check_cargo_crates(root)
     return rc
 
 
@@ -679,31 +689,20 @@ def _check_workflow_tokens(root: Path) -> int:
     return 1
 
 
-# --- Check 9: the README's source grid matches the docs ---------------
+# --- Check 9: the README's source grid and the source pages ----------
 #
-# The README shows one cell per source, in one table per support tier,
-# each cell linking to its section of docs/user/getting_your_data.md;
-# that doc has one `## ` section per source, opening with its
-# `type = "…"`. Both are hand-kept, and the markdown table the grid
-# replaced had quietly dropped three sources.
-# So: every type all_sources.toml or the wizard's catalog knows has a
-# section, every section has a cell, every cell's anchor and image
-# resolve, and each table and the doc are alphabetical.
+# The README shows one cell per way into a source, in one table per
+# support tier, each linking to that way's section of the source's page,
+# docs/user/sources/<type>.md. Which cells there must be is checked by
+# //datalib/backend/datalib_step:datalib_step_unittests, through the parser
+# that reads the pages; this checks what that test cannot see: the grid's
+# images and order, and a page for every type the wizard offers.
 _GRID_CELL = re.compile(
-    r'<a href="docs/user/getting_your_data\.md#([^"]+)">(.*?)<br><b>(.*?)</b></a>',
+    r'<a href="docs/user/sources/[a-z_]+\.md#[^"]+">(.*?)<br><b>(.*?)</b></a>',
     re.DOTALL,
 )
 _GRID_IMAGE = re.compile(r'(?:src|srcset)="([^"]+)"')
-_DOC_TYPE_LINE = re.compile(r'^`type = "([a-z_]+)"`', re.MULTILINE)
 _CATALOG_TYPE = re.compile(r'\btype: "([a-z_]+)"')
-
-
-def _github_slug(heading: str) -> str:
-    """GitHub's anchor for a heading: lowercase, punctuation dropped,
-    spaces to hyphens. Backticks count as punctuation."""
-    text = heading.strip().lower()
-    text = re.sub(r"[^\w\s-]", "", text)
-    return re.sub(r"\s", "-", text)
 
 
 def _readme_grid(root: Path) -> str:
@@ -711,16 +710,6 @@ def _readme_grid(root: Path) -> str:
     start = text.index("## Supported data sources")
     end = text.index("\n## ", start + 1)
     return text[start:end]
-
-
-def _doc_sections(root: Path) -> list[tuple[str, str, list[str]]]:
-    """(heading, slug, types declared in that section), in file order."""
-    text = (root / "docs/user/getting_your_data.md").read_text(encoding="utf-8")
-    sections: list[tuple[str, str, list[str]]] = []
-    for chunk in re.split(r"^## ", text, flags=re.MULTILINE)[1:]:
-        heading, _, body = chunk.partition("\n")
-        sections.append((heading, _github_slug(heading), _DOC_TYPE_LINE.findall(body)))
-    return sections
 
 
 def _known_source_types(root: Path) -> set[str]:
@@ -736,62 +725,37 @@ def _check_source_grid(root: Path) -> int:
     bad: list[str] = []
     grid = _readme_grid(root)
     cells = _GRID_CELL.findall(grid)
-    sections = _doc_sections(root)
-    slugs = {slug for _, slug, _ in sections}
-
-    for anchor, _, label in cells:
-        if anchor not in slugs:
-            bad.append(
-                f'README cell "{label}" links to #{anchor}, which is not a heading'
-            )
     for path in _GRID_IMAGE.findall(grid):
         if not (root / path).is_file():
             bad.append(f"README grid image {path} does not exist")
-
-    linked = {anchor for anchor, _, _ in cells}
-    declared: dict[str, str] = {}
-    for heading, slug, types in sections:
-        if not types:
+    for t in sorted(_known_source_types(root)):
+        if not (root / "docs/user/sources" / f"{t}.md").is_file():
+            bad.append(f"source type `{t}` has no page docs/user/sources/{t}.md")
+    # An INGEST.md says how the download works and leaves the sign-in, the
+    # gaps and the tables to the source's page; the link is what sends a
+    # reader there instead of into a second copy.
+    for ingest in sorted(root.glob("datalib/backend/etl/providers/*/INGEST.md")):
+        linked = re.findall(r"docs/user/sources/([a-z_]+)\.md", ingest.read_text())
+        if not any((root / "docs/user/sources" / f"{t}.md").is_file() for t in linked):
             bad.append(
-                f'getting_your_data.md "## {heading}" opens with no `type = "…"` line'
+                f"{ingest.relative_to(root)} links no page in docs/user/sources/"
             )
-        for t in types:
-            declared[t] = slug
-        if types and slug not in linked:
-            bad.append(
-                f'getting_your_data.md "## {heading}" has no cell in the README grid'
-            )
-    for t in sorted(_known_source_types(root) - set(declared)):
-        bad.append(f"source type `{t}` has no section in getting_your_data.md")
-
     for n, table in enumerate(re.findall(r"<table>.*?</table>", grid, re.DOTALL), 1):
         labels = [
-            re.sub(r"&amp;", "&", label) for _, _, label in _GRID_CELL.findall(table)
+            re.sub(r"&amp;", "&", label) for _, label in _GRID_CELL.findall(table)
         ]
         if labels != sorted(labels, key=str.casefold):
             bad.append(f"README grid table {n}'s cells are not in alphabetical order")
-    headings = [h for h, _, _ in sections]
-    if headings != sorted(headings, key=str.casefold):
-        bad.append("getting_your_data.md sections are not in alphabetical order")
 
     if not bad:
         print(
-            f"OK: README grid has {len(cells)} sources, each with a section in "
-            "getting_your_data.md, and every known type is among them."
+            f"OK: README grid has {len(cells)} cells, in order, every known "
+            "type has a page in docs/user/sources/, and every INGEST.md links one."
         )
         return 0
-    print(
-        "ERROR: the README's source grid and getting_your_data.md disagree:",
-        file=sys.stderr,
-    )
+    print("ERROR: the README's source grid or the source pages:", file=sys.stderr)
     for b in bad:
         print(f"  - {b}", file=sys.stderr)
-    print(
-        "\nA source is a cell in README.md § Supported data sources, linking to\n"
-        "`docs/user/getting_your_data.md#<slug>`, and a `## <Name>` section there\n"
-        'opening with a `type = "<type>"` line. Add both, in alphabetical order.',
-        file=sys.stderr,
-    )
     return 1
 
 
@@ -1116,9 +1080,11 @@ def _check_no_floating_npx(root: Path) -> int:
 # `acquire` can decrement it first and wrap it to `usize::MAX`. A
 # maintenance task that reads it then never leaves its poll, and the
 # runtime's drop waits on that worker forever: the `render_contract_test`
-# exit stall (Sep 2026, datalib/backend/etl/README.md "Connection
-# pools"). With both settings off, and no `min_connections`, sqlx spawns
-# no task at all. A doltlite pool needs them off for its own reason too.
+# exit stall (datalib/backend/etl/README.md "Connection pools"). sqlx
+# 0.9.1, which the tree locks, fixed the counter (launchbadge/sqlx#3645).
+# The rule stays: with both settings off, and no `min_connections`, sqlx
+# spawns no task at all, and a doltlite pool needs them off for its own
+# reason, since the task would retire a connection pinned to a commit.
 #
 # The builder is read from `SqlitePoolOptions::new()` to the statement's
 # `;`, which covers the one-chain form and the `let mut options = …;`
@@ -1386,7 +1352,8 @@ def _check_no_hand_rolled_atomic_write(root: Path) -> int:
 
 # --- Check 15: every crate the Cargo manifest lists is used -------------
 #
-# The first-party crates have no Cargo.toml; datalib/backend/Cargo.toml is
+# The first-party crates have no Cargo.toml of their own for Bazel (check 28
+# has the two cargo-only ones); datalib/backend/Cargo.toml is
 # one list of the third-party crates, which crate_universe turns into
 # `@datalib_crates//:<name>`. Bazel already fails on a target that names a
 # crate the list lacks. This is the other direction: a crate nothing names
@@ -1434,7 +1401,7 @@ def _check_cargo_manifest_crates_used(root: Path) -> int:
 # Where a `?` run is built; the size expression follows.
 _PLACEHOLDER_RUN = re.compile(
     r"""repeat_n\(\s*"\?"\s*,|vec!\[\s*"\?"\s*;|"\?,?\s*"\.repeat\("""
-    r"""|push_placeholder_list\(\s*&mut\s+\w+\s*,|push_placeholders\(\s*&mut\s+\w+\s*,"""
+    r"""|push_placeholders\(\s*&mut\s+\w+\s*,"""
     r"""|(?<!fn )\bplaceholders\("""
 )
 
@@ -1495,18 +1462,20 @@ def _check_bound_lists_are_chunked(root: Path) -> int:
     return 1
 
 
-# --- Check 17: a `try_get(...).ok()` reads `Option<T>` -------------------
+# --- Check 17: a `try_get(...)` keeps its error -------------------------
 #
-# sqlx's `Row::try_get` skips its type check for a NULL, and its SQLite
-# decoders read a NULL as `""` or `0` (doltlite_facts'
-# `a_null_read_as_a_bare_type_is_its_default_not_an_error`). So
-# `let x: Option<String> = r.try_get("c").ok()` is `Some("")` for a NULL:
-# the type is inferred as a bare `String`, and the read succeeds (#13).
-# Reading `Option<T>` and flattening is the one spelling of "maybe absent"
-# that is right; a column that cannot be NULL is read with `?` instead,
-# so a missing column fails rather than reading as nothing.
+# `try_get` fails when the statement has no such column or the value is
+# not the type asked for, and `.ok()`, `.ok().flatten()` and
+# `.unwrap_or(..)` turn that failure into an empty value, and
+# `let Ok(..) = ..try_get(..) else` into a row skipped: a column a
+# query lost reads as nothing, and nobody hears of it. sqlx skips its
+# type check for a NULL, and its SQLite decoders read a NULL as `""` or
+# `0` (doltlite_facts' `a_null_read_as_a_bare_type_is_its_default_not_an_error`),
+# so a column that may be NULL is read as `Option<T>`, with `?` like
+# every other.
 _TRY_GET_OK = re.compile(
-    r"\btry_get(?:::<[^()]*>)?\((?:[^()]|\([^()]*\))*\)\s*\.ok\(\)(?!\s*\.flatten\(\))"
+    r"\btry_get(?:::<(?:[^<>]|<[^<>]*>)*>)?\((?:[^()]|\([^()]*\))*\)\s*\.(?:ok\(\)|unwrap_or)"
+    r"|\blet\s+Ok\([^)]*\)\s*=\s*[\w.]*\btry_get\b"
 )
 
 # Files that spell the trap on purpose, with the reason.
@@ -1517,7 +1486,7 @@ _TRY_GET_OK_ALLOWED: dict[str, str] = {
 }
 
 
-def _check_try_get_ok_is_flattened(root: Path) -> int:
+def _check_try_get_keeps_its_error(root: Path) -> int:
     hits: list[str] = []
     for rel in _git_ls_files(root, "datalib/*.rs"):
         if rel in _TRY_GET_OK_ALLOWED:
@@ -1530,14 +1499,14 @@ def _check_try_get_ok_is_flattened(root: Path) -> int:
             lineno = text.count("\n", 0, m.start()) + 1
             hits.append(f"  {rel}:{lineno}: {' '.join(m.group(0).split())}")
     if not hits:
-        print("OK: every `try_get(...).ok()` reads an `Option` and flattens it.")
+        print("OK: every `try_get(...)` keeps its error.")
         return 0
     print(
-        'ERROR: a `try_get(...).ok()` that reads a NULL as `Some("")` or `Some(0)`:\n\n'
+        "ERROR: a `try_get(...)` whose error becomes an empty value:\n\n"
         + "\n".join(hits)
         + "\n\n  Read the column with `?` (or `.context(..)?`), as `Option<T>` if it\n"
-        "  can be NULL; where a missing column really is no answer, spell it\n"
-        "  `try_get::<Option<T>, _>(..).ok().flatten()`. See lint_repo.py check 17.",
+        "  can be NULL: a missing column or a value of another type is a bug to\n"
+        "  hear about, not nothing. See lint_repo.py check 17.",
         file=sys.stderr,
     )
     return 1
@@ -1797,10 +1766,10 @@ def _check_card_children_carry_styles(root: Path) -> int:
 # `datalib-pipeline` is a general supervisor: everything it does with a step
 # comes from the step's config entry, never from which program the step
 # runs (datalib/backend/dag/README.md). A `datalib-step` in its
-# code is how a special case for one program starts. Its tests may name
-# it; a `#[cfg(test)] mod` block is cut out, its lines kept as blank so a
-# hit's line number is the file's.
-_RUNNER_SRC = "datalib/backend/dag/src/"
+# code, or in the step graph's it runs, is how a special case for one
+# program starts. Its tests may name it; a `#[cfg(test)] mod` block is
+# cut out, its lines kept as blank so a hit's line number is the file's.
+_RUNNER_SRCS = ("datalib/backend/dag/src/", "datalib/backend/step_graph/src/")
 _STEP_PROGRAM = "datalib-step"
 _TEST_MODULE_START = re.compile(r"^#\[cfg\(test\)\]\s*\nmod\s+\w+\s*\{", re.MULTILINE)
 
@@ -1826,7 +1795,8 @@ def step_program_mentions(text: str) -> list[int]:
 
 def _check_runner_names_no_step_program(root: Path) -> int:
     hits: list[str] = []
-    for rel in _git_ls_files(root, f"{_RUNNER_SRC}*.rs"):
+    rels = [rel for src in _RUNNER_SRCS for rel in _git_ls_files(root, f"{src}*.rs")]
+    for rel in rels:
         path = root / rel
         if not path.is_file():
             continue
@@ -1835,7 +1805,9 @@ def _check_runner_names_no_step_program(root: Path) -> int:
         for lineno in step_program_mentions(text):
             hits.append(f"  {rel}:{lineno}: {lines[lineno - 1].strip()}")
     if not hits:
-        print(f"OK: {_RUNNER_SRC} names {_STEP_PROGRAM} only in its tests.")
+        print(
+            f"OK: {', '.join(_RUNNER_SRCS)} name {_STEP_PROGRAM} only in their tests."
+        )
         return 0
     print(
         f"ERROR: the runner's code names {_STEP_PROGRAM} outside its tests:\n\n"
@@ -2091,6 +2063,120 @@ def _check_sqlite_comes_from_the_bindings(root: Path) -> int:
         "  //third-party/doltlite:bindings_match_header compiles against\n"
         "  doltlite's header. A constant the bindings have wrong is asked of\n"
         "  the library instead. See lint_repo.py check 27.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+# --- Check 28: a git-dependency crate's Cargo.toml says what Bazel builds -
+#
+# A step written in Rust outside the repo takes these crates from git, and
+# cargo builds each from its Cargo.toml; Bazel builds it here from its
+# BUILD.bazel. Nothing in the Bazel build reads the Cargo.toml, so a crate
+# added to the BUILD deps, or a version bumped in the backend's manifest,
+# would leave it building for us and failing for them.
+_CARGO_CRATES = ("datalib/backend/step_protocol", "datalib/backend/parent_watch")
+_RUST_LIBRARY = re.compile(r"^rust_library\((.*?)^\)", re.DOTALL | re.MULTILINE)
+_LABEL = re.compile(r'"([^"]+)"')
+
+
+def _attr(block: str, name: str) -> str | None:
+    m = re.search(rf"^\s*{name}\s*=\s*\"([^\"]*)\"", block, re.MULTILINE)
+    return m.group(1) if m else None
+
+
+def _version_req(entry: object) -> str | None:
+    if isinstance(entry, str):
+        return entry
+    if isinstance(entry, dict):
+        version = entry.get("version")
+        return version if isinstance(version, str) else None
+    return None
+
+
+def cargo_crate_problems(
+    manifest_text: str, build_text: str, backend_manifest_text: str
+) -> list[str]:
+    libraries = _RUST_LIBRARY.findall(build_text)
+    if len(libraries) != 1:
+        return [f"BUILD.bazel has {len(libraries)} rust_library rules, not one"]
+    library = libraries[0]
+    deps = re.search(r"^\s*deps\s*=\s*\[(.*?)\]", library, re.DOTALL | re.MULTILINE)
+    labels = _LABEL.findall(deps.group(1)) if deps else []
+    manifest = tomllib.loads(manifest_text)
+    backend = tomllib.loads(backend_manifest_text)
+    package = manifest.get("package", {})
+    problems = []
+    if package.get("name") != _attr(library, "crate_name"):
+        problems.append(
+            f"[package].name is {package.get('name')!r}; BUILD.bazel's crate_name is "
+            f"{_attr(library, 'crate_name')!r}"
+        )
+    if package.get("edition") != _attr(library, "edition"):
+        problems.append(
+            f"[package].edition is {package.get('edition')!r}; BUILD.bazel's is "
+            f"{_attr(library, 'edition')!r}"
+        )
+    if "workspace" not in manifest:
+        problems.append(
+            "it has no [workspace] table, so cargo takes it for a member of "
+            "datalib/backend/Cargo.toml's workspace"
+        )
+    for label in labels:
+        if not label.startswith("@datalib_crates//:"):
+            problems.append(
+                f"BUILD.bazel's deps name {label}, which cargo cannot fetch: "
+                "the crate takes no first-party dependency"
+            )
+    built = {
+        label.split(":", 1)[1]
+        for label in labels
+        if label.startswith("@datalib_crates//:")
+    }
+    listed = manifest.get("dependencies", {})
+    for name in sorted(built - set(listed)):
+        problems.append(f"BUILD.bazel's deps name {name}; [dependencies] does not")
+    for name in sorted(set(listed) - built):
+        problems.append(f"[dependencies] names {name}; BUILD.bazel's deps do not")
+    wanted = backend.get("dependencies", {})
+    for name in sorted(built & set(listed)):
+        have, want = _version_req(listed[name]), _version_req(wanted.get(name))
+        if have != want:
+            problems.append(
+                f"[dependencies] asks for {name} {have!r}; "
+                f"datalib/backend/Cargo.toml asks for {want!r}"
+            )
+    if package.get("rust-version") != backend.get("package", {}).get("rust-version"):
+        problems.append(
+            f"[package].rust-version is {package.get('rust-version')!r}; "
+            "datalib/backend/Cargo.toml's is "
+            f"{backend.get('package', {}).get('rust-version')!r}"
+        )
+    return problems
+
+
+def _check_cargo_crates(root: Path) -> int:
+    backend = (root / _CARGO_MANIFEST).read_text(encoding="utf-8")
+    hits = []
+    for crate in _CARGO_CRATES:
+        hits += [
+            f"{crate}/Cargo.toml: {p}"
+            for p in cargo_crate_problems(
+                (root / crate / "Cargo.toml").read_text(encoding="utf-8"),
+                (root / crate / "BUILD.bazel").read_text(encoding="utf-8"),
+                backend,
+            )
+        ]
+    if not hits:
+        print(
+            "OK: each crate a step takes from git has a Cargo.toml that says what its BUILD.bazel builds."
+        )
+        return 0
+    print(
+        "ERROR: a Cargo.toml no longer says what its BUILD.bazel builds:\n\n"
+        + "\n".join(f"  {h}" for h in hits)
+        + "\n\n  A step outside the repo builds the crate with cargo from that\n"
+        "  manifest. Make the two agree. See lint_repo.py check 28.",
         file=sys.stderr,
     )
     return 1

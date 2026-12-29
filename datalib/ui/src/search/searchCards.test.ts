@@ -6,7 +6,9 @@ const card = (id: string): SearchCard => ({
   id,
   query: ref(""),
   lastRun: ref(""),
+  holds: () => true,
   run: () => {},
+  open: () => {},
 });
 const entry = (id: string, shown: boolean, usedAt: number): CardEntry => ({
   card: card(id),

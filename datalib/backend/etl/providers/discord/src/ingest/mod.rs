@@ -17,14 +17,12 @@ pub mod schema_raw;
 pub mod select;
 pub mod snowflake;
 pub mod visible;
-pub mod walk;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use anyhow::Result;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_discord_config::{
@@ -32,11 +30,13 @@ use datalib_etl_discord_config::{
     DEFAULT_REFRESH_WINDOW_DAYS,
 };
 use datalib_etl_web::coverage::{self, Span};
+use datalib_etl_web::history_walk::{self as walk, Walk};
 use datalib_etl_web::http::{HttpRequest, LatchkeySettings};
 use datalib_etl_web::owed;
 use datalib_etl_web::owed_files::{HeldFiles, SizeLimit};
 use datalib_etl_web::run_ended::{self, RunEnded};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::SignedDuration;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -46,9 +46,8 @@ pub use db::{db_path_for, RawDb};
 use db::{id_of, Stamp};
 use schema_raw::{
     history_scope, is_text, is_thread, is_thread_parent, is_webhook, message_key, threads_scope,
-    ATTACHMENTS, MEMBERS,
+    ACCOUNT_MEMBERSHIPS, ATTACHMENTS,
 };
-use walk::Walk;
 
 /// Files asked for at once. They come from Discord's file host, not its
 /// API, whose requests go one at a time.
@@ -182,15 +181,15 @@ impl Ctx<'_> {
     }
 
     /// Whether the listing `key` is due again.
-    async fn due(&mut self, key: &str, every: chrono::Duration) -> Result<bool> {
+    async fn due(&mut self, key: &str, every: SignedDuration) -> Result<bool> {
         let age = db::SWEEPS
             .age(&mut **self.writes.tx().await?, key, &self.opts.now)
             .await?;
         Ok(age.is_none_or(|age| age >= every))
     }
 
-    fn list_every(&self) -> chrono::Duration {
-        chrono::Duration::hours(
+    fn list_every(&self) -> SignedDuration {
+        SignedDuration::from_hours(
             self.opts
                 .sync
                 .list_every_hours
@@ -208,8 +207,7 @@ impl Ctx<'_> {
         };
         let now = self.opts.now.clone();
         let tx = self.writes.tx().await?;
-        db::write_account(tx, &[(&id, &me)], &now).await?;
-        db::delete_other_accounts(tx, &id).await?;
+        db::write_account(tx, &id, &me, &now).await?;
         db::write_users(tx, &[(&id, &me)], &now).await?;
         self.writes.wrote(2).await?;
         Ok(Some(id))
@@ -323,7 +321,7 @@ impl Ctx<'_> {
         }
         let tx = self.writes.tx().await?;
         let roles = db::stored_roles(tx, guild_id).await?;
-        let member = db::stored_payload(tx, MEMBERS, guild_id).await?;
+        let member = db::stored_payload(tx, ACCOUNT_MEMBERSHIPS, guild_id).await?;
         Ok(member.map(|m| visible::Member::new(me, guild_id, &m, &roles)))
     }
 
@@ -417,7 +415,7 @@ impl Ctx<'_> {
     fn window_start(&self) -> Option<u64> {
         let days = self.opts.sync.refresh_window_days;
         let days = days.unwrap_or(DEFAULT_REFRESH_WINDOW_DAYS);
-        let window = chrono::Duration::days(days).num_milliseconds();
+        let window = SignedDuration::from_hours(24 * days).as_millis() as i64;
         (days > 0).then(|| snowflake::floor_at(self.opts.now.to_unix_millis() - window))
     }
 
@@ -425,7 +423,7 @@ impl Ctx<'_> {
     /// and there is anything in it to find changed.
     async fn reread_from(&mut self, id: &str, from: u64) -> Result<Option<u64>> {
         let every = self.opts.sync.refresh_every_minutes;
-        let every = chrono::Duration::minutes(every.unwrap_or(DEFAULT_REFRESH_EVERY_MINUTES));
+        let every = SignedDuration::from_mins(every.unwrap_or(DEFAULT_REFRESH_EVERY_MINUTES));
         if !db::holds_messages_since(self.writes.tx().await?, id, from).await? {
             return Ok(None);
         }
@@ -633,7 +631,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run = DownloadRun::start(&found, db.pool(), &serde_json::to_value(&opts.sync)?).await?;
     let floor = match &opts.sync.since {
         Some(since) => {
             let at = datalib_time::TimeBound::absolute(since, &opts.now)?;
@@ -656,7 +653,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     s.requests = ctx.requests.load(Ordering::Relaxed);
     s.files = ctx.downloaded.load(Ordering::Relaxed);
     let result = ctx.writes.finish_or_roll_back(result).await;
-    run.summarize(&s);
+    found.summarize_run(&s);
     result.map(|()| s)
 }
 

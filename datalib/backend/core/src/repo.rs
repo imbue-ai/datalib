@@ -23,6 +23,14 @@ pub enum RepoError {
     OtherShape(Box<datalib_store_meta::OtherShape>),
 }
 
+/// A statement or a column read that failed: a bug or a store in another
+/// shape, never an answer.
+impl From<sqlx::Error> for RepoError {
+    fn from(e: sqlx::Error) -> Self {
+        RepoError::Internal(e.to_string())
+    }
+}
+
 impl RepoError {
     /// `e` as the refusal it carries, or as an internal error.
     pub fn from_anyhow(e: anyhow::Error) -> Self {
@@ -45,6 +53,11 @@ impl RepoError {
 /// Writes and reads of the application stores.
 #[async_trait]
 pub trait AppRepo: Send + Sync {
+    /// Let the write in progress finish, then close the stores. A process
+    /// that ends mid-write leaves a journal beside the file, and until
+    /// something opens it to write, nothing can read it.
+    async fn close(&self) {}
+
     // --- The disk-usage timeseries ------------------------------------
 
     /// Append disk-usage samples. The caller has already applied the

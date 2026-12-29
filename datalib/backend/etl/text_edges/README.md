@@ -30,7 +30,7 @@ repo").
 | `enters` | the text | rendered by |
 |---|---|---|
 | `markdown` | Markdown an assistant or a person wrote: Claude, ChatGPT, Claude Code, Codex, Todoist | chat-common, as written |
-| `slack` | a Slack message, as Slack's API sends it (`&lt;` for a typed `<`) | `to_commonmark`, then chat-common |
+| `slack` | a Slack message, as Slack's API sends it (`&lt;` for a typed `<`) | Slack's mrkdwn reader, then chat-common |
 | `forge` | a GitHub pull request's description, with a comment after it | forge-render-common |
 | `email_html` | an email's HTML body | email's HTML-to-markdown step, then chat-common |
 | `plain` | a text message: Signal, WhatsApp, LinkedIn | chat-common's plain text |
@@ -50,9 +50,8 @@ per-message fragments, in
 - **`elements`**: how many more of each element the page has than the
   same path draws for the text `Engage.`.
 - **`finds`**: the phrase's words, in order and side by side, in the
-  document's markdown split into words as a keyword index splits them, and in
-  the grid's text
-  (`plain_text`).
+  document's words (`blocks::words`), which a node's preview and the
+  search index are cut from.
 - **Always**: the next message shows whole, outside any code, as the
   only element answering to its id; and no script, frame, form or `on…`
   attribute survives.

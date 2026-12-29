@@ -415,7 +415,7 @@ impl<'a, F: FnMut(Vec<ScanResult>) -> Result<()>> Dfs<'a, F> {
                 let file_row = FileRow {
                     id: child_rel.clone(),
                     kind: file_kind,
-                    size,
+                    size_bytes: size,
                     blake3,
                     symlink_target,
                 };
@@ -437,7 +437,7 @@ impl<'a, F: FnMut(Vec<ScanResult>) -> Result<()>> Dfs<'a, F> {
         self.summary.rehashed += 1;
         let dir_row = DirRow {
             id: dir_rel.to_string(),
-            size: dir_size,
+            size_bytes: dir_size,
             entries: dir_entries,
             blake3: dir_hash,
             identity_uuid,

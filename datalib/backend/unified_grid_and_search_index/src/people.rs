@@ -68,8 +68,9 @@ pub struct PeopleRows {
     pub shown: Vec<ShownRow>,
     /// Every source's account handles, `(handle, source_id)`.
     pub accounts: Vec<(String, String)>,
-    /// The cards that write a number asked about without its country
-    /// code, for that number: a likely match, by its digits alone.
+    /// For a number asked about, the cards that write it without its
+    /// country code, or hold a full number it may be where it has none
+    /// itself: a likely match, by its digits alone.
     pub same_digits: Vec<HandleRow>,
     /// The card of each contact's page, for the page's id.
     pub pages: Vec<HandleRow>,
@@ -84,7 +85,7 @@ pub struct PeopleRows {
 pub struct People {
     /// Each handle's accounts, ranked. One no source mentions is absent.
     pub people: BTreeMap<String, Vec<Counted>>,
-    /// Each number's cards that write it without its country code.
+    /// Each number's cards that may be the same by its digits.
     pub same_digits: BTreeMap<String, Vec<Counted>>,
     /// Each contact's page, by its id.
     pub pages: BTreeMap<String, Counted>,
@@ -156,6 +157,24 @@ pub fn for_each_number(numbers: &[Handle], by_digits: Vec<HandleRow>) -> Vec<Han
                 .filter(|number| number.may_be(&row.handle) && !row.contact.holds(number))
                 .map(|number| HandleRow {
                     handle: number.as_str().to_string(),
+                    ..row.clone()
+                })
+        })
+        .collect()
+}
+
+/// The cards holding a full number, each given the handles of `local`,
+/// written without a country code, that the number may be.
+pub fn for_each_local_number(local: &[Handle], of_full: Vec<HandleRow>) -> Vec<HandleRow> {
+    of_full
+        .iter()
+        .filter_map(|row| Some((row, Handle::parse(&row.handle)?)))
+        .flat_map(|(row, full)| {
+            local
+                .iter()
+                .filter(move |h| full.may_be(h.value()) && !row.contact.holds(h))
+                .map(move |h| HandleRow {
+                    handle: h.as_str().to_string(),
                     ..row.clone()
                 })
         })

@@ -1,0 +1,45 @@
+# Every GPX file under a folder on this machine, with every option set, and
+# searchable. No account and no credentials. The files stay where they are.
+[[groups]]
+id = "gpx"
+name = "GPS tracks"
+type = "gpx"
+
+[[steps]]
+id = "gpx/ingest"
+command = "datalib-step run ingest gpx"
+network = "any"
+
+[steps.params]
+ignore = ["drafts/**", "**/.Trash/**"]  # gitignore-style patterns to skip, on top of any
+                                        # .gitignore in the tree; default none
+max_bytes = "256 MiB"  # skip a larger file, with a warning naming it; the default
+when_deleted_upstream = "keep_local_copy"  # a file you delete stays, marked deleted; this
+                                           # copies every file into the library. The
+                                           # default, "delete_local_copy", copies nothing
+
+[steps.params.fswalk]
+path = "~/Documents/tracks"  # the folder to scan, and everything under it
+
+[[steps]]
+id = "gpx/render_markdown"
+command = "datalib-step run render_markdown gpx"
+network = "none"
+inputs = ["gpx/ingest"]
+reads = "pinned"
+
+# How finely a track is indexed by place and time. Changing either indexes
+# every file again.
+[steps.params]
+h3_resolution = 9         # H3 cells about 350 m across; 0 to 15, and 9 is the default
+time_bucket_minutes = 60  # 1 to 1440; 60 is the default
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "gpx/embed"
+command = "datalib-step run embed gpx"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]

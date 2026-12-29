@@ -20,7 +20,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "doltlite", specifier = "==0.51.16" },
+    { name = "doltlite", specifier = "==0.51.20" },
     { name = "prometheus-client", specifier = ">=0.21.0" },
     { name = "pyright", specifier = ">=1.1.400" },
     { name = "ruff", specifier = ">=0.14.0" },
@@ -29,13 +29,13 @@ dev = [
 
 [[package]]
 name = "doltlite"
-version = "0.51.16"
+version = "0.51.20"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/90/2d/9d47ade6fa867377a5c31d4467ac99a94f7b18a4b9545040cfa20e863d39/doltlite-0.51.16.tar.gz", hash = "sha256:648f1f13b2ff759acb476c42035557201436ff8aec862f74e4514c368c249d89", size = 15575, upload-time = "2026-11-25T16:35:17.999Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ff/be/4d124957618912b7f92c86d9812557c8279f771fcfcf18d57a451e899808/doltlite-0.51.20.tar.gz", hash = "sha256:69ff2316d3ff2b79573ea563e753f3227a64eb49f874b668c5899eb7063e1904", size = 15546, upload-time = "2026-12-14T21:24:08.637Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/65/91/d013dbdd1fe311388b0ad4775a6a027ac8fe9e6b6a3967fa07e6352163c5/doltlite-0.51.16-py3-none-macosx_11_0_arm64.whl", hash = "sha256:4ad7d45ff7be2a1a633ebc82b5fb89f24fa9e4aa5e76a311563bbe53b3b6bb33", size = 2066629, upload-time = "2026-11-25T16:35:12.272Z" },
-    { url = "https://files.pythonhosted.org/packages/63/00/d19dc94966b85cc9a0c9a84108c2afa2290d4babf4f354581c6ebc63cee5/doltlite-0.51.16-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:72b98274711278647a2f5d010bef23256faea93357437dbe93ace9d5a8b4cbac", size = 9789058, upload-time = "2026-11-25T16:35:14.117Z" },
-    { url = "https://files.pythonhosted.org/packages/bb/f7/22b55fda87e69a8cf78e6ae6dea89661b966019fc8e1e5eb090dbebe11a4/doltlite-0.51.16-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:934d4e2f49b1a44264d9815a0561f03800133bb3bd8089bd0412ff21c4d1cc2d", size = 10401026, upload-time = "2026-11-25T16:35:15.933Z" },
+    { url = "https://files.pythonhosted.org/packages/29/b1/378f95b81e4f41da442d1638299c29002cb3adc4ad4f0d67aba617dd0fe8/doltlite-0.51.20-py3-none-macosx_11_0_arm64.whl", hash = "sha256:b7e913122eaf95f01075b915290bb2678ae330a0c46f3bef7caa6e64e7462b28", size = 2386055, upload-time = "2026-12-14T21:24:02.267Z" },
+    { url = "https://files.pythonhosted.org/packages/13/a4/d175d563e227b6c3ca99d71fd4ed59c5f6918fdaf0b22412be9a2c617deb/doltlite-0.51.20-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:965869c37d4ff99947d5b926e401afce30780d8642e9225c895fe203dcfe8328", size = 12204579, upload-time = "2026-12-14T21:24:04.321Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/23/f90e6c2f1d8d69039701e503c593346a65c16d324ee8c20e0c69000d212a/doltlite-0.51.20-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:03d36b0b9e0454bea203bd11f1e62986123adb4dfdeacd87396c03b2d6bde872", size = 12908964, upload-time = "2026-12-14T21:24:06.738Z" },
 ]
 
 [[package]]

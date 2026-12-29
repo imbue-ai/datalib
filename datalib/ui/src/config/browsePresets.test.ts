@@ -98,7 +98,7 @@ describe("browseColumns", () => {
   it("shows size and item count only where they are per-row facts", () => {
     expect(browseColumns("pdf")).toContain("item_count");
     expect(browseColumns("slack")).not.toContain("item_count");
-    expect(browseColumns("slack")).not.toContain("byte_size");
+    expect(browseColumns("slack")).not.toContain("size_bytes");
   });
 
   /// Where a row sits is one column for every source, whatever the

@@ -2,8 +2,9 @@
 //! the row clears only once the same thing has been tried again and
 //! worked.
 
+use datalib_etl_test_support::write_json;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use datalib_etl::run_problems::noting_run_end;
@@ -19,11 +20,6 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 const BASE: &str = "https://chatgpt.com";
-
-fn write_json(path: &Path, v: &Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec_pretty(v).unwrap()).unwrap();
-}
 
 fn get(path: &str) -> HttpRequest {
     HttpRequest::get(HttpService::Chatgpt, format!("{BASE}{path}"))

@@ -3,6 +3,7 @@
 //! source shares (`datalib_etl_agent_sessions`), so this covers
 //! `claude_code` too.
 
+use datalib_etl_test_support::copy_tree;
 use std::path::{Path, PathBuf};
 
 use datalib_etl::control::DownloadControl;
@@ -16,20 +17,6 @@ fn fixture_dir() -> PathBuf {
         return PathBuf::from(d);
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/codex_tng")
-}
-
-fn copy_tree(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let dest = to.join(entry.file_name());
-        // Bazel's runfiles are symlinks; follow them.
-        if std::fs::metadata(entry.path()).unwrap().is_dir() {
-            copy_tree(&entry.path(), &dest);
-        } else {
-            std::fs::copy(entry.path(), &dest).unwrap();
-        }
-    }
 }
 
 struct Env {
@@ -135,7 +122,10 @@ async fn what_a_run_could_not_read_is_a_row_until_it_reads() {
     assert_eq!(
         rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
         [
-            format!("file:codex/sessions:{}", &BAD_ROLLOUT["sessions/".len()..]),
+            format!(
+                "ingested_files:codex/sessions:{}",
+                &BAD_ROLLOUT["sessions/".len()..]
+            ),
             "listing:codex/sessions".to_string(),
         ],
         "the fixture's own non-JSON line is its last, so it is not a row"
@@ -188,7 +178,7 @@ async fn a_rollout_that_will_not_open_is_a_row_until_it_reads() {
     );
     env.cache.restamp_for_test(&path).await.unwrap();
     let s = env.fetch().await.unwrap();
-    let row = format!("record:transcripts:sessions/{victim}");
+    let row = format!("transcripts:sessions/{victim}");
     assert_eq!(s.unreadable, 1);
     assert_eq!(env.problem_keys().await, std::slice::from_ref(&row));
 

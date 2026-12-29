@@ -1,0 +1,34 @@
+[
+  {
+    "install": {
+      "doc": {
+        "documentType": "Android Apps",
+        "title": "Tricorder"
+      },
+      "firstInstallationTime": "2026-05-02T08:00:01.100001Z",
+      "deviceAttribute": {
+        "model": "PADD 7",
+        "carrier": "",
+        "manufacturer": "Starfleet",
+        "deviceDisplayName": "PADD"
+      },
+      "lastUpdateTime": "2026-05-04T10:00:03.300003Z"
+    }
+  },
+  {
+    "install": {
+      "doc": {
+        "documentType": "Android Apps",
+        "title": "Subspace Radio"
+      },
+      "firstInstallationTime": "2026-05-03T09:00:02.200002Z",
+      "deviceAttribute": {
+        "model": "PADD 7",
+        "carrier": "",
+        "manufacturer": "Starfleet",
+        "deviceDisplayName": "PADD"
+      },
+      "lastUpdateTime": "2026-05-04T10:00:03.300003Z"
+    }
+  }
+]

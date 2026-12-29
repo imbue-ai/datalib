@@ -10,7 +10,7 @@
 # e2e test, run on the CI runner itself, so its fixture carries the
 # embedding model alone.
 #
-# Four pins; two are used:
+# Two pins:
 #
 #   embeddinggemma        EmbeddingGemma 2's text model: every embed and
 #                         every search by meaning
@@ -21,25 +21,19 @@
 #                         input the text model reads, so an image's
 #                         vector is in the same space as a text's
 #                         (`//datalib/backend/embedder:parity_test`).
-#   query-expansion 1.7B  nothing; a model qmd 2.8.3 could load.
-#   qwen3-reranker        nothing; likewise.
-#
-# The two unused ones stay pinned so turning either on is a code change
-# rather than a surprise download.
 #
 # Pinned to repo REVISIONS rather than `main`: HuggingFace serves
 # `resolve/main/...` as a moving pointer, so a re-quantized re-upload
 # would otherwise change what we embed with. With the revision pinned,
 # such a change is a `git` edit here.
 #
-# The output names are load-bearing, not cosmetic: `hf_<owner>_<file>` is
-# node-llama-cpp's download naming, and the binaries look a model up under
-# it (`PinnedModel::cache_name`), so the copies qmd left in a model cache
-# are used rather than downloaded again.
+# Each output is at `models/<repo>/<revision>/<file>`, where the binaries
+# keep it in their models folder (`PinnedModel::relative_path`), so a
+# test can lay this package's `models/` out as that folder.
 #
 # The sha256s are HuggingFace's own LFS oids for each blob, which are
-# sha256 of the content — cross-checked against `shasum -a 256` of a warm
-# `~/.cache/qmd/models` before being written down here.
+# sha256 of the content, cross-checked against `shasum -a 256` of a
+# downloaded copy before being written down here.
 #
 # The same table lives in `datalib/backend/runtime/src/models.rs`
 # (`PINNED_MODELS`), where the shipped binaries provision and verify the
@@ -74,26 +68,12 @@ MODELS = [
         "mmproj-embeddinggemma-2-Q8_0.gguf",
         "0531309472a6bc6f4b146c3736eee7795ec9db1903c25490d3c937490cef6dd8",
     ),
-    (
-        "query_expansion",
-        "tobil/qmd-query-expansion-1.7B-gguf",
-        "7816de0b72572c6c860ca1eddf97ba9e7fb8cc65",
-        "qmd-query-expansion-1.7B-q4_k_m.gguf",
-        "000dfb1c06efa6a049e9f64ba921c3740e2454f62abab6fa10e77bd30bb2bcc0",
-    ),
-    (
-        "reranker",
-        "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF",
-        "a02f48bb4f057028298c21fa033da2b30d7742d5",
-        "qwen3-reranker-0.6b-q8_0.gguf",
-        "22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48",
-    ),
 ]
 
 [
     genrule(
         name = short,
-        outs = ["hf_%s_%s" % (repo.split("/")[0], basename)],
+        outs = ["models/%s/%s/%s" % (repo, rev, basename)],
         cmd = "$(execpath //tools:fetch_pinned) " +
               "'https://huggingface.co/%s/resolve/%s/%s' %s $@" % (repo, rev, basename, sha),
         tags = [

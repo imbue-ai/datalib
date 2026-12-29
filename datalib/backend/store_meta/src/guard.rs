@@ -85,17 +85,18 @@ pub fn refuse_if_newer(store: &Path, meta: Option<&Meta>) -> Result<(), NewerBui
 /// read through a read-only connection that is closed before this
 /// returns. `None` for a store with no table.
 pub async fn read_at(store: &Path) -> Result<Option<Meta>> {
-    let pool = datalib_pin::open_reader(store).await?;
+    let pool = datalib_pin::open_reader_on_main(store).await?;
     let meta = crate::read(&pool).await;
     pool.close().await;
     meta
 }
 
-/// Every store under a data root: each `*.doltlite_db` up to three levels down
-/// (`system/`, `<group>/ingest/`, `<group>/render_markdown/`,
+/// Every store under a data root: each `*.doltlite_db` and each step's
+/// `blobs.sqlite` up to three levels down (`system/`, `<group>/ingest/`,
+/// `<group>/render_markdown/`,
 /// `unified_grid_and_search_index/unified_grid_and_search_index/`), and the
-/// plain-SQLite stores that carry a meta row: the run store, disk stats, the
-/// grid index and the inference cache. A walk rather than a list of the layout's names, so a store this
+/// other plain-SQLite stores that carry a meta row: the run store, disk
+/// stats, the grid index and the inference cache. A walk rather than a list of the layout's names, so a store this
 /// crate has not heard of is inspected too.
 pub fn stores_under(root: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
@@ -115,7 +116,7 @@ pub fn stores_under(root: &Path) -> Vec<PathBuf> {
             }
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if name.ends_with(".doltlite_db") {
+            if name.ends_with(".doltlite_db") || name == datalib_runtime::layout::BLOBS_DB {
                 out.push(path);
             }
         }
@@ -125,6 +126,7 @@ pub fn stores_under(root: &Path) -> Vec<PathBuf> {
     for plain in [
         datalib_runtime::layout::runs_db(root),
         datalib_runtime::layout::disk_stats_db(root),
+        datalib_runtime::layout::open_street_map_cache_db(root),
         datalib_runtime::layout::grid_index_db(root),
         datalib_runtime::layout::inference_cache_db(root),
     ] {
@@ -185,7 +187,7 @@ mod tests {
 
     /// The walk finds every doltlite store the layout places, at every
     /// depth, and the plain-SQLite stores with a meta row, the inference
-    /// cache among them, and nothing else.
+    /// cache and a step's blob store among them, and nothing else.
     #[test]
     fn the_walk_finds_every_store_the_layout_places() {
         let td = tempfile::tempdir().unwrap();
@@ -220,6 +222,7 @@ mod tests {
         assert_eq!(
             found,
             vec![
+                "slack/ingest/blobs.sqlite",
                 "slack/ingest/entities.doltlite_db",
                 "slack/render_markdown/indexed_markdown.doltlite_db",
                 "system/disk_stats.sqlite",

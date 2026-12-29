@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use chrono::Utc;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl_forge_ingest_common::{
@@ -25,13 +24,11 @@ use datalib_etl_forge_ingest_common::{
 use datalib_etl_web::http::{default_retryability, HttpService, LatchkeySettings};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 pub use datalib_etl_forge_ingest_common::PER_PAGE;
-pub use db::{
-    block_on_load_all, db_path_for, LoadedDiscussion, LoadedMergeRequest, LoadedRaw, RawDb,
-};
+pub use db::{db_path_for, RawDb};
 
 use schema_raw::{mr_pk_recipe, GitlabAttachmentRow, GitlabRemoteMediaRow, MergeRequestRow};
 
@@ -146,7 +143,7 @@ impl Forge for Gitlab<'_> {
     }
 
     async fn store_self(&self, me: &Value) -> Result<()> {
-        self.db.upsert_self_identity(me, self.now).await
+        self.db.store_account(me, self.now).await
     }
 
     async fn search(
@@ -290,10 +287,7 @@ pub fn search_url(scope: &str, user_id: i64, bounds: &Bounds) -> String {
 
 /// `at` as GitLab spells `updated_at`: UTC, to the millisecond, `Z`.
 pub fn stamp(at: &IsoOffsetTimestamp) -> String {
-    at.inner()
-        .with_timezone(&Utc)
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-        .to_string()
+    IsoOffsetTimestamp::from_timestamp(at.timestamp()).to_rfc9557_millis()
 }
 
 /// The client the uploads are fetched with.
@@ -307,13 +301,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
         default_retryability,
         opts.latchkey.clone(),
     );
-    let run_config = json!({
-        "scopes": opts.scopes,
-        "refresh_window_days": opts.refresh_window_days,
-        "max_mrs": opts.max_mrs,
-        "targets": opts.targets,
-        "full_sync": opts.full_sync,
-    });
     sync(
         &Gitlab {
             db: &opts.db,
@@ -331,7 +318,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
             sleep_between: opts.sleep_between,
             progress: &opts.progress,
             sealer: opts.sealer.as_ref(),
-            run_config,
         },
     )
     .await

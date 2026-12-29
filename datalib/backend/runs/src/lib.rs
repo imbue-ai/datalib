@@ -113,11 +113,9 @@ impl Default for Retention {
     }
 }
 
-/// Bumped whenever the tables change shape. A store at an older version
-/// gets the rungs above it in `store.rs`'s `UPGRADES` applied in order,
-/// in place; one at a version with no rung, newer ones included, is
-/// emptied and remade.
-pub const SCHEMA_VERSION: i32 = 17;
+/// Bumped whenever the tables change shape. A store at any other
+/// version, older or newer, is emptied and remade.
+pub const SCHEMA_VERSION: i32 = 18;
 
 /// The indexes, beside the tables' own DDL. `log.seq` is the rowid, so
 /// a reader tailing "everything after N" needs no timestamp arithmetic;

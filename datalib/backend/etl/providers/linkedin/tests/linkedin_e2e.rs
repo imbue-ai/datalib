@@ -1,19 +1,14 @@
 //! End-to-end test for the LinkedIn export ingester.
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use datalib_etl::progress::Progress;
 use datalib_etl_linkedin::ingest::{self, db_path_for, FetchOptions, RawDb};
-use datalib_etl_linkedin_render::connections;
-use datalib_etl_linkedin_render::posts;
-use datalib_etl_linkedin_render::processor::Source;
-use datalib_etl_linkedin_render::render;
-use datalib_etl_linkedin_render::skills;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::inputs::RawRange;
-use datalib_etl_render::section::join;
+use datalib_etl_linkedin_render::{ids, organize::Linkedin};
+use datalib_etl_organize_replay::{rendered, Rendered};
 use datalib_sql::test_sql;
 
 fn build_export(root: &Path) -> Result<()> {
@@ -113,6 +108,14 @@ async fn problems(db: &RawDb) -> Vec<(String, String)> {
         .fetch_all(db.pool())
         .await
         .unwrap()
+}
+
+/// What is made of the raw store under `raw_dir`.
+async fn organized(raw_dir: &Path) -> Result<Rendered> {
+    let source = Linkedin {
+        source_id: "linkedin".to_string(),
+    };
+    rendered(&source, raw_dir).await
 }
 
 async fn rows(db: &RawDb, table: &str) -> Vec<serde_json::Value> {
@@ -215,232 +218,105 @@ fn ingests_complete_export_and_renders_all_message_feeds() -> Result<()> {
         assert!(html.contains("Treemaps"), "article html captured");
 
         // ── render ───────────────────────────────────────────────
-        // `render` opens the store itself, so hand the file over first:
-        // one doltlite file takes one connection at a time.
+        // Handed over first: one doltlite file takes one connection at a
+        // time.
         db.close().await;
-        // render() uses block_in_place internally, so it must run on a
-        // multi-threaded runtime worker (this `block_on`), not a
-        // spawn_blocking thread.
-        // The export names its owner in `Email Addresses.csv`; every row
-        // of every feed carries that on `account`.
-        let account =
-            datalib_etl_linkedin_render::account::load_account(&raw_dir, RawRange::cold())?;
-        assert_eq!(
-            account.label.as_deref(),
-            Some("data@enterprise.starfleet.test")
-        );
-        let source = Source {
-            raw_dir: &raw_dir,
-            name: "linkedin",
-            account: account.label.as_deref(),
-            owner: account.handle.as_ref(),
-            account_inputs: &account.inputs,
-            range: RawRange::cold(),
+        let Rendered { pages, nodes } = organized(&raw_dir).await?;
+        let documents = |kind: &str| {
+            let of = nodes.iter().filter(|n| n.kind == kind && n.is_document);
+            of.collect::<Vec<_>>()
         };
-        let mut docs: Vec<RenderedDocument> = Vec::new();
-        {
-            let mut on_doc = |d: RenderedDocument| {
-                docs.push(d);
-                Ok(())
-            };
-            render::render(&source, &Progress::noop(), &mut on_doc).context("render")?;
-        }
-
-        // Two `messages` conversations + one `guide_messages` = 3 chats,
-        // each rendering at least one markdown doc.
-        assert!(
-            docs.len() >= 3,
-            "rendered at least 3 docs, got {}",
-            docs.len()
+        assert_eq!(
+            documents("LinkedIn Chat").len(),
+            3,
+            "two feeds' conversations"
         );
 
-        // ── shares + comments → one thread per post ──────────────
-        let mut post_docs: Vec<RenderedDocument> = Vec::new();
-        {
-            let mut on_doc = |d: RenderedDocument| {
-                post_docs.push(d);
-                Ok(())
-            };
-            posts::render_posts(&source, &Progress::noop(), &mut on_doc).context("render_posts")?;
-        }
         // Two shares (two URNs) + a comment that merges into the first +
         // a comment on an external post + the undated comment + the
         // backslash-quoted comment = 5 threads.
-        assert_eq!(post_docs.len(), 5, "five post threads");
+        assert_eq!(documents("LinkedIn Post").len(), 5, "five post threads");
+        let post = |url: &str| {
+            let of = documents("LinkedIn Post");
+            let of = of.iter().find(|n| n.source_url.as_deref() == Some(url));
+            of.unwrap_or_else(|| panic!("no post of {url}"))
+                .uuid
+                .clone()
+        };
 
-        // Thread A: the user's ugcPost, with their follow-up comment
-        // merged into the same thread by shared URN.
+        // The account's own post, with its comments under it by shared URN.
         let ugc = "https://www.linkedin.com/feed/update/urn%3Ali%3AugcPost%3A7458194261025673216";
-        let thread_a = post_docs
-            .iter()
-            .find(|d| d.rows.iter().any(|r| r.source_url.as_deref() == Some(ugc)))
-            .expect("ugcPost thread rendered");
-        let md_a = join(&thread_a.sections);
-        assert!(
-            md_a.contains("Excited to share our new treemap viz!"),
-            "post body in thread"
-        );
-        assert!(
-            md_a.contains("Replying to my own post thread."),
-            "comment merged into the post's thread: {md_a}"
-        );
-        assert!(
-            md_a.contains("And a second reply on the same post."),
-            "both comments on one post survive ingest and land in its thread: {md_a}"
-        );
-        // Message-level grid rows carry the linkout back to the post.
-        assert!(
-            thread_a
-                .rows
-                .iter()
-                .any(|r| r.kind == "LinkedIn Post Message" && r.source_url.as_deref() == Some(ugc)),
-            "message row carries the post linkout"
-        );
-        // The chat-level row (whole post) carries it too, and the page
-        // title renders the `↗` source link.
-        assert!(
-            thread_a
-                .rows
-                .iter()
-                .any(|r| r.kind == "LinkedIn Post" && r.source_url.as_deref() == Some(ugc)),
-            "chat-level row carries the post linkout"
-        );
-        assert!(
-            md_a.contains("class=\"source-link\"") && md_a.contains(ugc),
-            "page title carries the `↗` linkout: {md_a}"
-        );
+        let read = &pages[&post(ugc)];
+        for said in [
+            "Excited to share our new treemap viz!",
+            "Replying to my own post thread.",
+            "And a second reply on the same post.",
+            "class=\"source-link\"",
+            // Under the primary address of `Email Addresses.csv`.
+            "[Me](mailto:data@enterprise.starfleet.test",
+        ] {
+            assert!(read.contains(said), "no {said} in {read}");
+        }
+        let linked = nodes.iter().filter(|n| n.kind == "LinkedIn Post Message");
+        let linked = linked.filter(|n| n.source_url.as_deref() == Some(ugc));
+        assert_eq!(linked.count(), 3, "each links to the post");
 
-        // Thread C: a comment on someone else's post — the original body
-        // isn't in the export, so we note that and still link out.
+        // A comment on someone else's post, which the export leaves out.
         let act = "https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A7401794121226567681";
-        let thread_c = post_docs
-            .iter()
-            .find(|d| d.rows.iter().any(|r| r.source_url.as_deref() == Some(act)))
-            .expect("external-post comment thread rendered");
-        let md_c = join(&thread_c.sections);
-        assert!(md_c.contains("Great point, Jean-Luc!"), "comment body");
+        let read = &pages[&post(act)];
+        assert!(read.contains("Great point, Jean-Luc!"), "{read}");
         assert!(
-            md_c.to_lowercase()
-                .contains("not included in the linkedin export"),
-            "missing-original note: {md_c}"
+            read.contains("not included in the LinkedIn export"),
+            "{read}"
         );
 
-        // Thread D: the undated comment. Every row it produces — the
-        // chat-level row, the placeholder for the missing original, and
-        // the comment itself — must carry NO timestamp.
-        let undated_urn =
+        // The undated comment: no node of its page has a stamp, never a
+        // fabricated epoch, and the page says so in words.
+        let undated =
             "https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A7401794121226567999";
-        let thread_d = post_docs
+        let undated = post(undated);
+        let on_it = nodes
             .iter()
-            .find(|d| {
-                d.rows
-                    .iter()
-                    .any(|r| r.source_url.as_deref() == Some(undated_urn))
-            })
-            .expect("undated comment thread rendered");
-        assert!(
-            thread_d.rows.iter().all(|r| r.created_at.is_none()),
-            "a comment with a blank Date must leave created_at null on every row it \
-             produces, never a fabricated epoch: {:?}",
-            thread_d
-                .rows
-                .iter()
-                .map(|r| (r.kind.clone(), r.created_at.clone()))
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(thread_d.rows.len(), 3, "chat row + placeholder + comment");
-        // ...and the markdown says so in words rather than printing a
-        // date that isn't real.
-        let md_d = join(&thread_d.sections);
-        assert!(
-            md_d.contains("(no timestamp)"),
-            "undated items say so in the transcript: {md_d}"
-        );
-        assert!(
-            !md_d.contains("1970-01-01"),
-            "no fabricated epoch anywhere in the rendered page: {md_d}"
-        );
-
-        // Thread E: the backslash-quoted comment renders with its quotes
-        // and both lines, under its own URN — nothing minted from a
-        // fragment.
-        let quoted_urn =
-            "https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A7401794121226568123";
-        let thread_e = post_docs
-            .iter()
-            .find(|d| {
-                d.rows
-                    .iter()
-                    .any(|r| r.source_url.as_deref() == Some(quoted_urn))
-            })
-            .expect("backslash-quoted comment thread rendered");
-        let md_e = join(&thread_e.sections);
-        assert!(
-            md_e.contains("&quot;tea, Earl Grey&quot;") || md_e.contains("\"tea, Earl Grey\""),
-            "escaped quotes render as quotes: {md_e}"
-        );
-        assert!(
-            md_e.contains("it was hot."),
-            "text after the newline kept: {md_e}"
-        );
-        assert!(
-            post_docs.iter().all(|d| d.rows.iter().all(|r| r
-                .source_url
-                .as_deref()
-                .is_none_or(|u| u.starts_with("https://")))),
-            "no thread minted from a message fragment"
-        );
-
-        // ── skills → one page ────────────────────────────────────
-        let mut skill_docs: Vec<RenderedDocument> = Vec::new();
-        {
-            let mut on_doc = |d: RenderedDocument| {
-                skill_docs.push(d);
-                Ok(())
-            };
-            skills::render_skills(&source, &Progress::noop(), &mut on_doc)
-                .context("render_skills")?;
-        }
-        assert_eq!(skill_docs.len(), 1, "one skills page");
-        let md_skills = join(&skill_docs[0].sections);
-        assert!(
-            md_skills.contains("Diplomacy") && md_skills.contains("Starship Command"),
-            "every skill on the page: {md_skills}"
-        );
-        assert_eq!(skill_docs[0].rows.len(), 3, "the page and a row per skill");
-
-        // ── connections → contacts ───────────────────────────────
-        let mut contact_docs: Vec<RenderedDocument> = Vec::new();
-        {
-            let mut on_doc = |d: RenderedDocument| {
-                contact_docs.push(d);
-                Ok(())
-            };
-            connections::render_connections(&source, &Progress::noop(), &mut on_doc)
-                .context("render_connections")?;
-        }
-        assert_eq!(contact_docs.len(), 2, "two connection contacts");
-        // Identity + grid row are keyed off the profile URL.
-        let picard_uuid = datalib_etl_linkedin_render::ids::connection(
-            "linkedin",
-            "https://www.linkedin.com/in/jlp",
-        )
-        .uuid;
-        let picard = contact_docs
-            .iter()
-            .find(|d| d.document_uuid == picard_uuid)
-            .expect("Picard rendered under his URL-derived uuid");
-        let row = &picard.rows[0];
-        assert_eq!(row.kind, "Contact");
-        assert_eq!(row.source_label, "LinkedIn");
+            .filter(|n| n.document_uuid.as_ref() == Some(&undated));
+        let stamps: Vec<_> = on_it.map(|n| n.created_at.as_deref()).collect();
         assert_eq!(
-            row.source_url.as_deref(),
-            Some("https://www.linkedin.com/in/jlp")
+            stamps, [None; 3],
+            "the page, the post left out, the comment"
         );
+        let read = &pages[&undated];
         assert!(
-            row.preview.contains("Captain"),
-            "field values in search text"
+            read.contains("(no timestamp)") && !read.contains("1970"),
+            "{read}"
         );
+
+        // The backslash-quoted comment has its quotes and both lines, and
+        // nothing is minted from a fragment of it.
+        let quoted =
+            "https://www.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A7401794121226568123";
+        let read = &pages[&post(quoted)];
+        assert!(
+            read.contains("&quot;tea, Earl Grey&quot;") || read.contains("\"tea, Earl Grey\""),
+            "{read}"
+        );
+        assert!(read.contains("it was hot."), "{read}");
+
+        let page = documents("LinkedIn Skills");
+        assert_eq!(page.len(), 1, "one skills page");
+        let read = &pages[&page[0].uuid];
+        assert!(
+            read.contains("Diplomacy") && read.contains("Starship Command"),
+            "{read}"
+        );
+
+        assert_eq!(documents("Contact").len(), 2, "two connections");
+        let url = "https://www.linkedin.com/in/jlp";
+        let row = documents("Contact");
+        let row = row.iter().find(|n| n.upstream_id.as_deref() == Some(url));
+        let row = row.expect("Picard, by his profile");
+        assert_eq!(row.uuid, ids::connection("linkedin", url).uuid);
+        assert_eq!(row.source_label, "LinkedIn");
+        assert_eq!(row.source_url.as_deref(), Some(url));
+        assert!(row.preview.contains("Captain"), "{}", row.preview);
 
         Ok::<_, anyhow::Error>(())
     })?;
@@ -636,6 +512,91 @@ async fn only_a_well_formed_csv_empties_its_table() -> Result<()> {
     )?;
     fetch().await?;
     assert!(rows(&db, "connections").await.is_empty());
+    db.close().await;
+    Ok(())
+}
+
+/// A message was keyed by a hash of its whole row, so archiving the
+/// conversation, naming it, or a person changing their name or profile
+/// link deleted every message of it and added it again under another id.
+/// The next export has all four, one message more, and another order.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_export_keeps_the_ids_of_its_messages() -> Result<()> {
+    let first_export = PathBuf::from(std::env::var("LINKEDIN_TNG_FIXTURE")?);
+    let tmp = tempfile::tempdir()?;
+    let export = tmp.path().join("export");
+    fs::create_dir_all(&export)?;
+    let sync = async |from: &Path| -> Result<BTreeSet<String>> {
+        fs::write(
+            export.join("messages.csv"),
+            fs::read(from.join("messages.csv"))?,
+        )?;
+        let db = RawDb::open(&db_path_for(tmp.path())).await?;
+        ingest::fetch(FetchOptions {
+            db: db.clone(),
+            input_path: export.clone(),
+            progress: Progress::noop(),
+            control: Default::default(),
+            now: datalib_time::IsoOffsetTimestamp::now_local(),
+        })
+        .await?;
+        datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "test").await?;
+        db.close().await;
+        let made = organized(tmp.path()).await?;
+        Ok(made.nodes.into_iter().map(|n| n.uuid).collect())
+    };
+    let first = sync(&first_export).await?;
+    assert_eq!(first.len(), 4, "a conversation and three messages");
+    let second = sync(&first_export.with_file_name("linkedin_tng_v2")).await?;
+    let gone: Vec<&String> = first.difference(&second).collect();
+    assert!(gone.is_empty(), "{gone:#?}");
+    assert_eq!(second.len(), 5, "and the message since");
+    Ok(())
+}
+
+/// A store from before the message keys holds each message under a hash
+/// of its whole row. The first rung of the ladder gives each the key a
+/// sync of the same export would, with no export to read.
+#[tokio::test(flavor = "multi_thread")]
+async fn messages_stored_by_their_hash_are_rekeyed_on_open() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let export = tmp.path().join("export");
+    fs::create_dir_all(&export)?;
+    build_export(&export)?;
+    let path = db_path_for(tmp.path());
+    let db = RawDb::open(&path).await?;
+    ingest::fetch(FetchOptions {
+        db: db.clone(),
+        input_path: export,
+        progress: Progress::noop(),
+        control: Default::default(),
+        now: datalib_time::IsoOffsetTimestamp::now_local(),
+    })
+    .await?;
+    let stored = async |db: &RawDb| -> Result<Vec<(String, String)>> {
+        Ok(test_sql!(
+            "SELECT id, json(payload) FROM messages \
+             UNION ALL SELECT id, json(payload) FROM guide_messages \
+             UNION ALL SELECT id, json(payload) FROM comments ORDER BY id"
+        )
+        .query_as()
+        .fetch_all(db.pool())
+        .await?)
+    };
+    let synced = stored(&db).await?;
+    for older in [
+        test_sql!("UPDATE messages SET id = 'hash of ' || id"),
+        test_sql!("UPDATE guide_messages SET id = 'hash of ' || id"),
+        test_sql!("UPDATE _datalib_meta SET value = '0' WHERE key = 'schema_version'"),
+    ] {
+        older.query().execute(db.pool()).await?;
+    }
+    assert_ne!(stored(&db).await?, synced);
+    datalib_etl::store_handle::RawStoreHandle::commit_all(&db, "an earlier build").await?;
+    db.close().await;
+
+    let db = RawDb::open(&path).await?;
+    assert_eq!(stored(&db).await?, synced);
     db.close().await;
     Ok(())
 }

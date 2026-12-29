@@ -1,44 +1,27 @@
-//! A Granola meeting as the shared chat model: one document per meeting,
-//! read as a chat. Who was invited, Granola's summary and the notes come
-//! first, then the transcript a turn at a time. TRANSLATE.md says what
-//! becomes what.
+//! A Granola meeting, its parts and the turns of its transcript, as the
+//! shared chat model. TRANSLATE.md says what becomes what.
 
-use anyhow::{Context, Result};
-use datalib_etl::blob_cas::BlobBundle;
-use datalib_etl::progress::Progress;
 use datalib_etl_chat_common::people::stand_in_account;
-use datalib_etl_chat_common::render::{ChatRenderer, RenderProfile};
+use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, ItemKind, NormalizedChat, NormalizedChatItem, NormalizedDoc, Recipient,
-    RecipientRole, UpstreamRef,
+    AuthorKind, NormalizedChat, NormalizedChatItem, Recipient, RecipientRole,
 };
-use datalib_etl_chat_common::{render_paged, Layout, Page, PageEnd, PagedChats, TextFormat};
-use datalib_etl_granola::ingest::schema_raw::{ACCOUNT, ACCOUNT_ROW, MEETINGS, TRANSCRIPTS};
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::html::escape_md_block;
-use datalib_etl_render::inputs::Inputs;
-use datalib_etl_render::message::stamp_text_html;
-use datalib_etl_render::pages::{PageSize, RenderUnitPages};
-use datalib_etl_render::processor::Unparsed;
+use datalib_etl_chat_common::Layout;
+use datalib_etl_render::blocks::{self, typed, Block, Inline};
 use datalib_handle::Handle;
 use datalib_id::Identity;
 use datalib_schema::kinds::Kind;
 use datalib_schema::problems::{Problem, Reason};
 use datalib_schema::providers::Provider;
 use datalib_time::{record_stamp_ms, written_offset_secs, RecordStampPrecision};
-use serde_json::Value;
 
 use crate::ids;
 use crate::kinds;
-use crate::meeting::{lines, people, said_at, Line, Meeting, Person};
-use crate::store::{Held, Store};
+use crate::meeting::{people, said_at, Line, Meeting, Person};
 
-/// v2: a meeting is a chat-common chat; who was invited, the summary
-/// and the notes are its first items.
-/// v3: those first items have no `author`: their headings name no one.
-/// v4: kinds in one casing; a transcript line's name is a line long.
-/// v5: each chat's render unit is its raw key, not its document uuid.
-pub const RENDER_VERSION: u32 = 5;
+/// Bump when what this crate writes for a document changes, so that the
+/// documents already stored are rendered again.
+pub const RENDER_VERSION: u32 = 6;
 
 pub const SOURCE_LABEL: &str = "Granola";
 
@@ -59,194 +42,33 @@ pub fn profile() -> RenderProfile {
         reaction_kind: kinds::GRANOLA_REACTION,
         chat_entity_kind: ids::KIND_MEETING,
         render_version: RENDER_VERSION,
-        text_format: TextFormat::Markdown,
         layout: Layout::Chat,
         remote_media: None,
     }
 }
 
-/// Renders every meeting `store` hands out, a page at a time; `on_page`
-/// is called with how each page ended before the next is read.
-pub fn render_store(
-    store: &Store,
-    source_id: &str,
-    size: PageSize,
-    progress: &Progress,
-    on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
-    on_page: &mut dyn FnMut(PageEnd) -> Result<()>,
-) -> Result<()> {
-    let profile = profile();
-    let mut renderer = ChatRenderer::new(
-        &profile,
-        source_id,
-        &store.blob_step,
-        store.meetings,
-        progress,
-        on_doc_complete,
-    );
-    let pages = store.pages(size.render_units);
-    let chats = Chats { store, source_id };
-    render_paged(&chats, pages, size.bytes, &mut renderer, on_page).context("granola render")
-}
-
-struct Chats<'a> {
-    store: &'a Store,
-    source_id: &'a str,
-}
-
-/// A meeting's chat. It has no attachments, so no bytes to load.
-#[derive(Clone)]
-struct Built {
-    chat: NormalizedChat,
-    blobs: BlobBundle,
-}
-
-impl PagedChats for Chats<'_> {
-    type Conversation = Built;
-
-    fn next_page(&self, pages: &mut RenderUnitPages) -> Result<Option<Page<Built>>> {
-        let Some(page) = self.store.next_page(pages)? else {
-            return Ok(None);
-        };
-        let mut unparsed = page.unparsed;
-        let conversations = page
-            .conversations
-            .iter()
-            .filter_map(|held| {
-                build_chat(
-                    self.source_id,
-                    self.store.account.as_deref(),
-                    held,
-                    &mut unparsed,
-                )
-            })
-            .map(|chat| Built {
-                chat,
-                blobs: BlobBundle::default(),
-            })
-            .collect();
-        Ok(Some(Page {
-            conversations,
-            looked_at: page.looked_at,
-            unparsed,
-        }))
-    }
-
-    fn attachment_bytes(&self, _: &Built) -> u64 {
-        0
-    }
-
-    fn load_blobs(&self, batch: &[&Built]) -> Result<Vec<Built>> {
-        Ok(batch.iter().map(|b| (*b).clone()).collect())
-    }
-
-    fn chat(&self, b: &Built) -> NormalizedChat {
-        b.chat.clone()
-    }
-
-    fn blobs<'c>(&self, b: &'c Built) -> &'c BlobBundle {
-        &b.blobs
-    }
-}
-
-/// One meeting as a chat, or `None`, with the row in `unparsed`, when
-/// its stored element or transcript would not read.
-pub fn build_chat(
-    source_id: &str,
-    account: Option<&str>,
-    held: &Held,
-    unparsed: &mut Vec<Unparsed>,
-) -> Option<NormalizedChat> {
-    let Ok(m) = Meeting::from_payload(&held.meeting) else {
-        unparsed.push(Unparsed::new(
-            MEETINGS.table,
-            &held.id,
-            &held.meeting.to_string(),
-        ));
-        return None;
-    };
-    let turns = match held.transcript.as_ref().map(lines) {
-        None => Vec::new(),
-        Some(Ok(turns)) => turns,
-        Some(Err(_)) => {
-            let raw = held.transcript.as_ref().map(Value::to_string);
-            unparsed.push(Unparsed::new(
-                TRANSCRIPTS.table,
-                &held.id,
-                raw.as_deref().unwrap_or(""),
-            ));
-            return None;
-        }
-    };
-    let inputs = Inputs::default();
-    inputs.read(MEETINGS.table, &held.id);
-    inputs.read(TRANSCRIPTS.table, &held.id);
-    inputs.read(ACCOUNT.table, ACCOUNT_ROW);
-    Some(chat_of(source_id, account, &m, &turns, &inputs))
-}
-
-/// `meeting`'s chat: its invitation, summary and notes where it has them,
-/// then each turn of `turns`.
-pub fn chat_of(
-    source_id: &str,
-    account: Option<&str>,
-    m: &Meeting,
-    turns: &[Line],
-    inputs: &Inputs,
-) -> NormalizedChat {
-    let id = ids::meeting(source_id, &m.id);
-    let title = m.title();
-    let url = m.url.clone().unwrap_or_else(|| meeting_url(&m.id));
-    let mut items: Vec<NormalizedChatItem> = Vec::new();
-    let account = account.and_then(Handle::email);
-    items.extend(invitation(source_id, m, account.as_ref()));
-    if let Some(summary) = &m.summary {
-        items.push(heading_item(
-            source_id,
-            m,
-            ids::KIND_SUMMARY,
-            kinds::GRANOLA_SUMMARY,
-            "Summary",
-            summary,
-        ));
-    }
-    if let Some(notes) = &m.private_notes {
-        items.push(heading_item(
-            source_id,
-            m,
-            ids::KIND_NOTES,
-            kinds::GRANOLA_NOTES,
-            "Notes",
-            notes,
-        ));
-    }
-    items.extend(
-        turns
-            .iter()
-            .enumerate()
-            .map(|(i, line)| turn(source_id, m, i, line)),
-    );
+/// `m` as its document, all but what is in it.
+pub fn chat(source_id: &str, m: &Meeting, account: Option<&Handle>) -> NormalizedChat {
     NormalizedChat {
-        id: m.id.clone(),
-        chat_uuid: id.uuid.clone(),
-        containers: Vec::new(),
-        filed_under: Vec::new(),
-        display: title,
-        title: None,
         author: organizer(m).and_then(|p| p.name.or(p.email)),
-        external_id: Some(id.natural_key.clone()),
-        upstream_account: None,
-        source_url: Some(url),
-        render_units: vec![NormalizedDoc {
-            document_uuid: id.uuid,
-            source_ref: None,
-            items,
-            orphan_reactions: Vec::new(),
-        }],
-        named_after: Vec::new(),
-        account_handles: stand_in_account(account.as_ref().map(Handle::value)),
-        inputs: inputs.declared(),
+        source_url: Some(m.url.clone().unwrap_or_else(|| meeting_url(&m.id))),
+        account_handles: stand_in_account(account.map(Handle::value)),
+        ..NormalizedChat::new(ids::meeting(source_id, &m.id), m.title())
     }
+}
+
+/// What a meeting has besides its transcript, in the order it is read: who
+/// was invited, Granola's summary, and the notes.
+pub fn parts(source_id: &str, m: &Meeting, account: Option<&Handle>) -> Vec<NormalizedChatItem> {
+    let headed = |entity_kind, kind, heading: &str, markdown: &String| {
+        heading_item(source_id, m, entity_kind, kind, heading, markdown)
+    };
+    let summary = m.summary.as_ref();
+    let summary = summary.map(|s| headed(ids::KIND_SUMMARY, kinds::GRANOLA_SUMMARY, "Summary", s));
+    let notes = m.private_notes.as_ref();
+    let notes = notes.map(|n| headed(ids::KIND_NOTES, kinds::GRANOLA_NOTES, "Notes", n));
+    let parts = [invitation(source_id, m, account), summary, notes];
+    parts.into_iter().flatten().collect()
 }
 
 /// The meeting's organizer, named as the attendee list names them when
@@ -286,34 +108,19 @@ fn item(
     author_display: String,
     author_kind: AuthorKind,
     author_handle: Option<Handle>,
-    text: String,
+    text: Vec<Block>,
     at: Stamp,
     kind_label: Kind,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
-        message_uuid: id.uuid,
-        reply_to: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        author_handle,
         author_display,
         author_kind,
-        date_ms: at.ms,
+        author_handle,
         date_offset_secs: at.offset,
-        text: Some(text),
-        kind: ItemKind::Text,
-        attachments: Vec::new(),
-        reactions: Vec::new(),
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
+        text,
         kind_label: Some(kind_label),
-        source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
-        is_aside: false,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
         problems: at.problems,
+        ..NormalizedChatItem::new(id, at.ms)
     }
 }
 
@@ -330,14 +137,19 @@ fn invitation(
     let organizer = organizer(m);
     let mut when = Vec::new();
     if let Some(end) = &m.ends_at {
-        when.push(format!("Until {}", stamp_text_html(end)));
+        when.extend([blocks::text("Until "), Inline::Time(end.clone())]);
     }
     if let Some(min) = &m.recording_minutes {
-        when.push(format!("{} min recorded", escape_md_block(min)));
+        let gap = if when.is_empty() { "" } else { " · " };
+        when.push(blocks::text(format!("{gap}{min} min recorded")));
     }
     if organizer.is_none() && m.participants.is_empty() && when.is_empty() {
         return None;
     }
+    let when = match when.is_empty() {
+        true => Vec::new(),
+        false => vec![Block::Para(when)],
+    };
     let id = ids::part(source_id, ids::KIND_INVITATION, &m.id);
     let (display, kind, handle) = match organizer {
         Some(p) if is_account(&p, account) => ("Me".to_string(), AuthorKind::Account, None),
@@ -353,7 +165,7 @@ fn invitation(
         display,
         kind,
         handle,
-        when.join(" · "),
+        when,
         stamp(m.meeting_at.as_deref(), "meeting_at"),
         kinds::GRANOLA_INVITATION,
     );
@@ -407,7 +219,7 @@ fn heading_item(
         heading.to_string(),
         AuthorKind::NoAuthor,
         None,
-        markdown.to_string(),
+        blocks::markdown(markdown),
         stamp(m.meeting_at.as_deref(), "meeting_at"),
         kind_label,
     )
@@ -416,7 +228,7 @@ fn heading_item(
 /// One turn of the transcript. Granola labels the account's own
 /// microphone `Microphone`, and everyone else by the audio they came in
 /// on (`System audio (spk1)`) or a letter (`Speaker A`): no one it names.
-fn turn(source_id: &str, m: &Meeting, index: usize, line: &Line) -> NormalizedChatItem {
+pub fn turn(source_id: &str, m: &Meeting, index: usize, line: &Line) -> NormalizedChatItem {
     let at = line
         .clock
         .as_deref()
@@ -439,7 +251,7 @@ fn turn(source_id: &str, m: &Meeting, index: usize, line: &Line) -> NormalizedCh
         display,
         kind,
         None,
-        escape_md_block(&line.text),
+        typed(&line.text),
         stamped,
         kinds::GRANOLA_TRANSCRIPT_LINE,
     )
@@ -448,6 +260,7 @@ fn turn(source_id: &str, m: &Meeting, index: usize, line: &Line) -> NormalizedCh
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::meeting::lines;
     use serde_json::json;
 
     fn farpoint() -> Meeting {
@@ -458,33 +271,28 @@ mod tests {
         lines(&json!({"pages": [{"transcript": "[09:00:04] Microphone: Mister Data, what do we know?\n\n[09:00:11] System audio (spk1): # Very little, Captain."}]})).unwrap()
     }
 
-    fn chat(turns: &[Line]) -> NormalizedChat {
-        chat_of(
-            "granola",
-            Some("picard@enterprise.starfleet"),
-            &farpoint(),
-            turns,
-            &Inputs::default(),
-        )
+    fn picard() -> Handle {
+        Handle::email("picard@enterprise.starfleet").unwrap()
+    }
+
+    fn said() -> Vec<NormalizedChatItem> {
+        let turns = transcript();
+        let turns = turns.iter().enumerate();
+        turns
+            .map(|(i, line)| turn("granola", &farpoint(), i, line))
+            .collect()
     }
 
     #[test]
-    fn a_meeting_is_its_invitation_summary_notes_then_turns() {
-        let c = chat(&transcript());
-        let items = &c.render_units[0].items;
+    fn a_meeting_is_its_invitation_summary_and_notes() {
+        let items = parts("granola", &farpoint(), Some(&picard()));
         let kinds: Vec<String> = items
             .iter()
             .map(|i| i.kind_label.unwrap().to_string())
             .collect();
         assert_eq!(
             kinds,
-            [
-                "Granola Invitation",
-                "Granola Summary",
-                "Granola Notes",
-                "Granola Transcript Line",
-                "Granola Transcript Line"
-            ]
+            ["Granola Invitation", "Granola Summary", "Granola Notes"]
         );
         let invitation = &items[0];
         assert_eq!(invitation.author_display, "Data");
@@ -505,15 +313,11 @@ mod tests {
                 ("Guinan", None),
             ]
         );
-        assert!(invitation
-            .text
-            .as_deref()
-            .unwrap()
-            .contains("31 min recorded"));
+        assert!(datalib_etl_render::blocks::draw(&invitation.text).contains("31 min recorded"));
         assert_eq!(items[1].author_kind, AuthorKind::NoAuthor);
         assert_eq!(
-            items[1].text.as_deref(),
-            Some("### Farpoint\n\n- Investigate the station")
+            datalib_etl_render::blocks::draw(&items[1].text).trim_end(),
+            "### Farpoint\n\n- Investigate the station"
         );
     }
 
@@ -523,14 +327,8 @@ mod tests {
     fn the_account_as_organizer_is_me() {
         let mut m = farpoint();
         m.organizer = Some("picard@enterprise.starfleet".into());
-        let c = chat_of(
-            "granola",
-            Some("picard@enterprise.starfleet"),
-            &m,
-            &[],
-            &Inputs::default(),
-        );
-        let invitation = &c.render_units[0].items[0];
+        let items = parts("granola", &m, Some(&picard()));
+        let invitation = &items[0];
         assert_eq!(invitation.author_kind, AuthorKind::Account);
         assert_eq!(invitation.author_display, "Me");
         let invited: Vec<&str> = invitation
@@ -547,23 +345,26 @@ mod tests {
 
     #[test]
     fn the_microphone_is_the_account_and_other_speakers_are_no_one() {
-        let c = chat(&transcript());
-        let items = &c.render_units[0].items;
-        let me = &items[3];
+        let items = said();
+        let me = &items[0];
         assert_eq!(
             (me.author_display.as_str(), me.author_kind),
             ("Me", AuthorKind::Account)
         );
-        let them = &items[4];
+        let them = &items[1];
         assert_eq!(them.author_display, "System audio (spk1)");
         assert_eq!(them.author_kind, AuthorKind::Unknown);
-        assert_eq!(them.text.as_deref(), Some("\\# Very little, Captain."));
+        assert_eq!(
+            datalib_etl_render::blocks::draw(&them.text).trim_end(),
+            "\\# Very little, Captain."
+        );
         assert_eq!(
             them.date_offset_secs,
             Some(3600),
             "a turn keeps the meeting's clock"
         );
-        let account: Vec<&str> = c.account_handles.iter().map(Handle::as_str).collect();
+        let account = chat("granola", &farpoint(), Some(&picard()));
+        let account: Vec<&str> = account.account_handles.iter().map(Handle::as_str).collect();
         assert_eq!(account, ["me:self", "email:picard@enterprise.starfleet"]);
     }
 
@@ -571,22 +372,8 @@ mod tests {
     fn a_turn_whose_clock_will_not_place_says_so() {
         let turns =
             lines(&json!({"pages": [{"transcript": "[25:61:00] Microphone: Engage."}]})).unwrap();
-        let c = chat(&turns);
-        let turn = c.render_units[0].items.last().unwrap();
+        let turn = turn("granola", &farpoint(), 0, &turns[0]);
         assert_eq!(turn.date_ms, None);
         assert_eq!(turn.problems.len(), 1, "{:?}", turn.problems);
-    }
-
-    #[test]
-    fn an_unreadable_meeting_is_unparsed_not_a_failed_render() {
-        let held = Held {
-            id: "m-1".into(),
-            meeting: json!({"meeting": "<meeting"}),
-            transcript: None,
-        };
-        let mut unparsed = Vec::new();
-        assert!(build_chat("granola", None, &held, &mut unparsed).is_none());
-        assert_eq!(unparsed.len(), 1);
-        assert_eq!(unparsed[0].table, "meetings");
     }
 }

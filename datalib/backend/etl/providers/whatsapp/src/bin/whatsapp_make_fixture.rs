@@ -149,7 +149,7 @@ struct MediaSpec {
     mime_type: String,
     /// As msgstore spells it: relative to the backup root, so
     /// `Media/WhatsApp Images/….jpg`. Render joins this against
-    /// `wa_media_files.relative_path`, which is anchored the same way.
+    /// `wa_media_files.name`, which is anchored the same way.
     file_path: String,
     file_size: i64,
     media_caption: Option<String>,

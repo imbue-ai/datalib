@@ -235,9 +235,7 @@ fn reads_the_log(path: &str) -> bool {
 fn is_cached_asset(path: &str) -> bool {
     path.starts_with("/assets/")
         || path.starts_with("/modules/")
-        || path
-            .strip_prefix('/')
-            .is_some_and(|p| p.starts_with(crate::embed::PUBLIC_PREFIX))
+        || crate::embed::is_dactal_file(path)
 }
 
 #[cfg(test)]

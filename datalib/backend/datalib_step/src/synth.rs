@@ -47,6 +47,9 @@ pub fn run(
         Some(SourceType::Discord) => Box::new(datalib_etl_discord::synthesize::DiscordSynth::new(
             input.clone(),
         )),
+        Some(SourceType::GoogleChat) => Box::new(
+            datalib_etl_google_chat::synthesize::GoogleChatSynth::new(input.clone()),
+        ),
         Some(SourceType::Granola) => Box::new(datalib_etl_granola::synthesize::GranolaSynth::new(
             input.clone(),
         )),

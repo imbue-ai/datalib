@@ -20,7 +20,7 @@ brew install uv
 # latchkey through a staged `runtime/` tree (the dev launchers
 # stage one; see "Re-run ingestion" below), never through a host Node.
 # A sync's first `embed` fetches the pinned embedding model,
-# sha256-verified, into the shared cache (`~/.cache/qmd/models`).
+# sha256-verified, into the models folder (`~/.cache/datalib/models`).
 ```
 
 ### Linux iteration via devcontainer
@@ -89,15 +89,33 @@ does not install.
 Two coupled projects that mirror personal data into a queryable local store:
 
 - **`datalib/backend/`** — Rust workspace that downloads + ingests LLM
-  chat exports and other sources (Claude, ChatGPT, Slack, GitHub, GitLab,
-  Notion, and more — see the [README](../../README.md) table) into a
-  doltlite DB, renders each document's markdown into a store, builds a
-  search index, and serves the result over axum / Tauri.
+  chat exports and other sources (Claude, ChatGPT, Slack, GitHub,
+  GitLab, Notion, and more — see the [README](../../README.md) table)
+  into a doltlite DB, renders it, indexes it for search, and serves the
+  result over axum / Tauri.
 - **`datalib/ui/`** — Vue 3 UI that searches and views the mirrored
   data, packaged as a Tauri desktop app and a Docker image.
 
 Where each crate and directory is, and what belongs in it:
 [`AGENTS.md`](../../AGENTS.md) §"Repo layout".
+
+## Finding your way around the code
+
+Search with `git grep`: it reads the whole tree in well under a second,
+so the repo carries no search index. Every Rust crate opens with a `//!`
+header saying what it is for, and [AGENTS.md](/AGENTS.md#repo-layout) has
+the command that lists them all.
+
+For "go to definition" and "find references" in an editor, rust-analyzer
+needs a project file, since Bazel has no `Cargo.toml` per crate:
+
+```sh
+bazelisk run @rules_rust//tools/rust_analyzer:gen_rust_project -- //datalib/backend/...
+```
+
+It writes `rust-project.json` at the repo root, which git ignores. The
+first run builds what the crates need and takes minutes. Run it again
+after adding a crate or changing a `deps`.
 
 ## Building & testing
 
@@ -115,18 +133,7 @@ tests pass?", and the disk cache (`--disk_cache` in `.bazelrc`) is
 content-addressed and shared across every checkout on your machine — two
 clones of this repo at different paths get the same cache hits, and your
 second invocation only re-executes what your changes actually touched.
-Skipping Bazel skips that cache.
-
-Runs:
-- Rust unit tests (`//datalib/backend/{schema,core,etl,http}:*_unittests`)
-- Cross-language link fixture test (`datalib_uri`'s tests and the Vitest
-  suite read the same `ui/tests/uri-fixtures.json`, so the Rust and
-  TypeScript readers of a `datalib:` name agree)
-- Playwright e2e suite (`//datalib/ui:e2e_test`) — not hermetic: under
-  `bazel test` it runs from the `rules_js`-linked `node_modules` and a
-  Bazel-managed Node, but the browsers come from Playwright's cache under
-  `$HOME` (`env_inherit = HOME`), fetched on demand. That is why it is
-  tagged `requires-network` + `no-sandbox` — see [`testing.md`](testing.md).
+What runs, and which parts are not hermetic: [`testing.md`](testing.md).
 
 ### Quickest first run (no data root needed)
 
@@ -135,10 +142,7 @@ It materializes a one-shot data root from the checked-in TNG fixtures
 (`//tests/fixtures:ingested_tng`) into a tmpdir and points the backend at it,
 so you can eyeball the grid without a real on-disk root or any credentials.
 The root has the contacts app too, holding what Picard curated
-(`tests/fixtures/curated/`): seven of the crew linked across their sources,
-Picard as "me", a merge, a group, an agent's proposal left to answer and
-three muted problems. Most people in the corpus are linked to nobody, so
-there is plenty left to curate; every edit goes with the tmpdir. Syncing
+(`tests/fixtures/curated/`); every edit goes with the tmpdir. Syncing
 works too: the sources that read files read a copy kept in the root, and
 the ones that stand in for a web service keep what they already
 downloaded ([`tests/fixtures/README.md`](../../tests/fixtures/README.md)
@@ -159,7 +163,7 @@ checkout and launch it (macOS):
 
 ```sh
 ./run-app.sh                     # a folder picker chooses the library
-./run-app.sh ~/Datalib/Default   # open this library directly
+./run-app.sh ~/Datalib/Default.datalib   # open this library directly
 ```
 
 It Bazel-builds the bundled binaries, builds the Tauri shell in
@@ -182,8 +186,9 @@ specific ports with `DATALIB_PORT` (Vite) and `DATALIB_BIND`
 (backend). Ctrl-C tears both down.
 
 The data root is the positional arg to `bazelisk run //datalib:dev` (or
-`:serve`), else `~/Datalib/Default`, the library the desktop app opens
-first; `dev_library_root` in
+`:serve`), else `~/Datalib/Default.datalib`, the library the desktop
+app makes first (or `~/Datalib/Default`, where an earlier build made it
+without the extension); `dev_library_root` in
 `datalib/dev_lib.sh` is where both launchers decide it. It is the
 *directory*, not the config file: `datalib-http` takes it as a required
 positional and reads `<root>/config.toml` from inside it.
@@ -236,12 +241,8 @@ readable without a token — they're what tells an agent how to get one.
 Ingestion is a DAG of steps. `datalib-pipeline`
 (`//datalib/backend/dag:datalib_pipeline_bin`) reads the data root's
 `config.toml` (the `[[groups]]` + `[[steps]]` format) and runs each step
-as a subprocess. Datalib's own steps write
-`command = "datalib-step run <function> <type>"`
-(`//datalib/backend/datalib_step:datalib_step`) — `ingest`
-brings a source's data into its raw store, `render_markdown` renders
-markdown + its store, and `unified_grid_and_search_index` loads every render store into
-`<root>/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`. See
+as a subprocess. Datalib's own steps write `command = "datalib-step run
+<function> <type>"` (`//datalib/backend/datalib_step:datalib_step`). See
 [`step_protocol.md`](step_protocol.md) for the step contract and
 [`datalib/backend/dag/README.md`](../../datalib/backend/dag/README.md)
 for the runner's rules.
@@ -294,58 +295,31 @@ for a hand-run binary, stage it once and point at it:
 ```sh
 scripts/stage_runtime.sh ~/.cache/datalib/staged-runtime
 export DATALIB_RUNTIME_DIR=~/.cache/datalib/staged-runtime
+export DATALIB_CHILD_ENV=DATALIB_RUNTIME_DIR
 ```
 
-Without a tree the spawn fails with a message naming the fixes. One of
-them, `DATALIB_ALLOW_NPX=1`, runs the tool through `npx -y` from the
-live registry instead — a dev-only escape hatch that warns once per
-process per package, because the transitive packages are unpinned and
-their install scripts run.
+The second line hands the variable on to each step: the runner gives a
+step only the variables it lists, and this one only where
+`DATALIB_CHILD_ENV` names it. Without a tree the spawn fails with a
+message naming the fixes; there is no fallback to `npx` or to a
+`latchkey` on the host.
 
 ### Search index (default-on, incremental)
 
-Two kinds of step build the search index
-([`datalib/backend/search_index`](../../datalib/backend/search_index)).
-`unified_grid_and_search_index`, after the grid, brings each searched source's documents in
-the index in line with its render store: it writes each changed
-document's words into `search_*` tables of the grid index's file,
-`unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite`,
-SQLite's FTS5 ranked by BM25, with no embedding model. Each source's
-`embed` cuts each of its documents the keyword index holds into chunks,
-when the document changed since it last did, and files them in the
-inference cache,
-`unified_grid_and_search_index/search_index/inference_cache.sqlite`, then
-embeds every chunk there with no vector, in process
-(`datalib/backend/embedder`, llama.cpp). It puts the pinned,
-sha256-verified embedding model in place through
-`datalib_embedding_models` only when it has something to cut or embed.
-`unified_grid_and_search_index` also sweeps the vectors no chunk names,
-and reports what each source holds. This is what a search matches words and meaning against (see
-`datalib/backend/unified_grid_and_search_index/src/search_index.rs`).
+What fills it and how it stays incremental:
+[`datalib/backend/search_index`](../../datalib/backend/search_index/README.md).
+What matters when you run it from a checkout:
 
-Design notes:
-
-- **Incremental**. A document is indexed, and cut into chunks, under its
-  render's content hash, so a keyword pass and an embed each redo only
-  documents whose render changed, and a vector is kept under the hash of
-  exactly what the model was shown, so an embed embeds only chunks whose
-  prompt is new. The chunks sit beside the vectors, so emptying the
-  keyword index for a new shape cuts nothing again.
-- **First run is slow**: embedding every chunk of a fresh root takes
+- **The first run is slow**: embedding every chunk of a fresh root takes
   minutes on CPU. An embed is resumable, so stopping and re-running is
   safe, and turning one source's `embed` off leaves the rest running.
-  Once every chunk has a vector, re-runs do nothing.
-- **Chunks are cut in the model's tokens**: 900 a chunk, so every prompt
-  fits the 2,048 the model reads. An embed reads the tokenizer from the
-  model file without its weights, and only when a document needs cutting;
-  a chunk filed earlier is shown to the model from its span, with no
-  tokenizer (`search_index/src/chunk.rs`).
-- **Models cache**: the embedding model (~310 MB) and its image
+- **Models folder**: the embedding model (~310 MB) and its image
   projector (~555 MB) are shared across data roots in
-  `~/.cache/qmd/models` (`$XDG_CACHE_HOME/qmd/models` when that is set),
-  unless a root has its own `unified_grid_and_search_index/models`.
-  Override with `datalib-step --models-dir`; `datalib-step pull-models`
-  fetches both ahead of time.
+  `~/.cache/datalib/models` (`$XDG_CACHE_HOME/datalib/models` when that
+  is set), each at `<repo>/<revision>/<file>`. `DATALIB_MODELS_DIR`
+  names another folder. The runner downloads each before the first run
+  of a step whose `--prepare` names it, and `datalib-step pull-models`
+  downloads both ahead of time.
 
 ### Manual integration tests (live provider APIs)
 
@@ -355,8 +329,9 @@ service API through `latchkey` (`git grep -n 'name = ".*_live"' --
 `gitlab_live` and `notion_live` each download a small known fixture
 (e.g. one conversation), then assert a curated stable view against
 committed [insta](https://insta.rs) snapshots. The others
-(`email:gmail_live`, `calendar_live`, `discord_live`,
-`google_drive_live`, `todoist_live`) check what they downloaded with no golden.
+(`calendar_live`, `contacts_live`, `discord_live`, `email:gmail_live`,
+`google_chat_live`, `google_drive_live`, `granola_live`,
+`todoist_live`) check what they downloaded with no golden.
 They are `bazel run` targets, not tests, so `bazel test //...` never
 runs them. They need `latchkey` creds for the service and
 `LATCHKEY_CURL` pointing at the router curl (which hands
@@ -384,7 +359,7 @@ goldens").
 Row shapes are plain Rust structs — no codegen. To add or change a column,
 edit the struct directly:
 
-- render-schema tables (`datalib_nodes` / `edges` / `documents`) in
+- render-schema tables (`datalib_nodes` / `edges` / `node_renders`) in
   `datalib/backend/schema/src/`,
 - app-state tables (`disk_usage` / `disk_free` / `remote_media` and the
   run store's) in `datalib/backend/app_schema/src/`.

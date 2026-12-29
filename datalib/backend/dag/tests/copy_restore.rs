@@ -1,8 +1,7 @@
 //! A library is its files: copied while nothing runs on it, the copy works
-//! wherever it lands. Each test syncs the Docker image's demo library, the
-//! TNG library, laid out by the image's own `stage_demo.sh` and
-//! `unpack.sh`, copies some or all of it
-//! the way a person backs one up (`cp -R`), and checks that the copy
+//! wherever it lands. Each test syncs the TNG library, laid down from the
+//! fixture build as a person's library would hold it, copies some or all
+//! of it the way a person backs one up (`cp -R`), and checks that the copy
 //! answers search, `from:me` and the curated stores as the original did.
 //! What to back up, and what these tests do not cover:
 //! `docs/user/backing_up.md`.
@@ -20,7 +19,11 @@ const QUERIES: &[&str] = &["", "from:me", "picard", "warp core"];
 /// corpus's own "now" (`tests/fixtures/README.md`).
 const NOW: &str = "2369-04-15T00:00:00+00:00";
 
-struct Demo {
+/// The sources that read each file where it lies, so a library still needs
+/// their folders (`etl/files/src/in_place.rs`).
+const READ_IN_PLACE: &[&str] = &["tng_pdfs", "tng_tracks"];
+
+struct Tng {
     _dir: tempfile::TempDir,
     inputs: PathBuf,
     library: PathBuf,
@@ -29,7 +32,7 @@ struct Demo {
     cache: PathBuf,
 }
 
-impl Demo {
+impl Tng {
     fn path(&self, name: &str) -> PathBuf {
         self.library.with_file_name(name)
     }
@@ -58,72 +61,72 @@ fn bin_dir() -> PathBuf {
     dir
 }
 
-/// Where the image puts the files the file-reading sources read.
-const IMAGE_INPUTS: &str = "/opt/datalib/demo/inputs";
+/// Where the fixture build's config says its inputs are
+/// (`tests/fixtures/run_sync_pipeline.py`'s INPUTS).
+const INPUTS_PLACEHOLDER: &str = "@INPUTS@";
 
-fn temp_dir() -> tempfile::TempDir {
-    match std::env::var_os("TEST_TMPDIR") {
-        Some(t) => tempfile::tempdir_in(t),
-        None => tempfile::tempdir(),
-    }
-    .expect("a temp dir")
-}
-
-/// The demo library as `stage_demo.sh` stages it into a build context
-/// under `dir`: its archive, its config and its curated stores.
-fn staged_demo(dir: &Path) -> PathBuf {
-    let ctx = dir.join("ctx");
-    let ingested = runfile("tests/fixtures/ingested/config_body.toml");
-    let staged = Command::new(runfile("datalib/docker/stage_demo.sh"))
-        .arg(&ctx)
-        .arg(ingested.parent().expect("the fixture build's folder"))
-        .arg(runfile("tests/fixtures/curated/datalib_curated.tar"))
+/// `tar -xf`, as an owner-less archive is unpacked.
+fn untar(archive: &Path, into: &Path, strip: u32) {
+    let status = Command::new("tar")
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(into)
+        .arg(format!("--strip-components={strip}"))
+        .arg("--no-same-owner")
         .status()
-        .expect("run stage_demo.sh");
-    assert!(staged.success(), "stage_demo.sh failed");
-    ctx.join("demo")
+        .expect("run tar");
+    assert!(status.success(), "tar -xf {}", archive.display());
 }
 
-/// The demo library as the image builds it, less the embeddings, which
-/// need the model and change nothing these tests compare: staged by
-/// `stage_demo.sh`, unpacked by `unpack.sh`, then one sync. Its inputs
-/// are moved out beside it and its config pointed there, because they
-/// stand for a person's exports, which a copy of the library does not
-/// carry.
-fn synced_demo() -> Demo {
-    let dir = temp_dir();
+/// The TNG library, less the embeddings, which need the model and change
+/// nothing these tests compare, after one sync: the fixture build's raw
+/// stores (`library.tar`), its config ended with `tng_applets.toml`, and
+/// Picard's curated stores. Its inputs go beside it, not in it, and its
+/// config names them there, because they stand for a person's exports,
+/// which a copy of the library does not carry.
+fn synced_tng() -> Tng {
+    let dir = tempfile::tempdir().expect("a temp dir");
     let library = dir.path().join("library");
-    cp_r(&staged_demo(dir.path()), &library);
-    let unpacked = Command::new("sh")
-        .arg(library.join("unpack.sh"))
-        .arg(&library)
-        .status()
-        .expect("run unpack.sh");
-    assert!(unpacked.success(), "unpack.sh failed");
+    std::fs::create_dir(&library).expect("make the library");
+    untar(&runfile("tests/fixtures/ingested/library.tar"), &library, 1);
+    untar(
+        &runfile("tests/fixtures/curated/datalib_curated.tar"),
+        &library,
+        0,
+    );
     let inputs = dir.path().join("inputs");
     std::fs::rename(library.join("inputs"), &inputs).expect("move the inputs out");
-    let config_path = library.join("config.toml");
-    let config = std::fs::read_to_string(&config_path).expect("the staged config");
-    assert!(config.contains(IMAGE_INPUTS), "the config names no inputs");
-    let config = without_embeds(&config.replace(IMAGE_INPUTS, path_str(&inputs)));
-    std::fs::write(&config_path, config).expect("write the config");
+    let body = std::fs::read_to_string(runfile("tests/fixtures/ingested/config_body.toml"))
+        .expect("the fixture build's config");
+    assert!(
+        body.contains(INPUTS_PLACEHOLDER),
+        "the config names no inputs"
+    );
+    let applets =
+        std::fs::read_to_string(runfile("tests/fixtures/tng_applets.toml")).expect("the applets");
+    let config = format!(
+        "{}\n{applets}",
+        body.replace(INPUTS_PLACEHOLDER, path_str(&inputs))
+    );
+    std::fs::write(library.join("config.toml"), without_embeds(&config)).expect("write the config");
     let cache = dir.path().join("cache");
-    let demo = Demo {
+    let tng = Tng {
         _dir: dir,
         inputs,
         library,
         cache,
     };
-    let first = demo.sync(&demo.library);
+    let first = tng.sync(&tng.library);
     assert!(
         first.values().all(|s| s.starts_with("succeeded")),
         "the first sync: {first:#?}"
     );
-    demo
+    tng
 }
 
 fn without_embeds(config: &str) -> String {
-    let mut doc: toml::Table = toml::from_str(config).expect("the demo config parses");
+    let mut doc: toml::Table = toml::from_str(config).expect("the config parses");
     let steps = doc["steps"].as_array_mut().expect("[[steps]]");
     steps.retain(|s| !s["id"].as_str().expect("a step id").ends_with("/embed"));
     toml::to_string(&doc).expect("write the config")
@@ -157,27 +160,6 @@ fn kept_and_reading(library: &Path) -> (Vec<String>, Vec<String>) {
     (kept, reading)
 }
 
-/// The config the image starts with is in the shape `datalib-http` leaves
-/// as written: one it would rewrite is rewritten on every start of a copy,
-/// with a `config.toml.bak` left each time.
-#[test]
-fn the_demo_config_is_in_the_shape_the_app_leaves_as_written() {
-    let dir = temp_dir();
-    let text = std::fs::read_to_string(staged_demo(dir.path()).join("config.toml"))
-        .expect("the staged config");
-    let upgrade = datalib_migrate_config::upgrade_unattended(&text);
-    assert!(
-        upgrade.done.is_empty() && upgrade.refused.is_empty(),
-        "datalib-http would rewrite the demo config on load: {:?} {:?}",
-        upgrade.done,
-        upgrade
-            .refused
-            .iter()
-            .map(|(why, e)| format!("{why}: {e:#}"))
-            .collect::<Vec<_>>()
-    );
-}
-
 fn path_str(p: &Path) -> &str {
     p.to_str().expect("a UTF-8 temp path")
 }
@@ -198,7 +180,7 @@ fn cp_r(from: &Path, to: &Path) {
     );
 }
 
-impl Demo {
+impl Tng {
     /// One sync of every step, which must end `done`, and what each step
     /// came to.
     fn sync(&self, library: &Path) -> BTreeMap<String, String> {
@@ -253,20 +235,23 @@ fn tail(s: &str) -> String {
     lines[lines.len().saturating_sub(40)..].join("\n")
 }
 
-/// A model cache holding the embedding model from the runfiles, made once
-/// per process. A search by meaning loads the model from it; without it,
-/// the applet downloaded 310 MB from HuggingFace on each test's first
+/// A models folder holding the embedding model from the runfiles, made
+/// once per process. A search by meaning loads the model from it; without
+/// it, the applet downloaded 310 MB from HuggingFace on each test's first
 /// search, since the test's `HOME` is its own temp dir.
-fn model_cache() -> PathBuf {
+fn models_dir() -> PathBuf {
     static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = temp_dir();
-        let models = dir.path().join("qmd/models");
-        std::fs::create_dir_all(&models).expect("the model cache");
-        let name = "hf_ggml-org_embeddinggemma-2-Q8_0.gguf";
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let model = datalib_runtime::models::EMBED_MODELS[0].relative_path();
+        let at = dir.path().join(&model);
+        std::fs::create_dir_all(at.parent().expect("a model's folder")).expect("the models folder");
         std::os::unix::fs::symlink(
-            runfile(&format!("third-party/embedding_models/{name}")),
-            models.join(name),
+            runfile(&format!(
+                "third-party/embedding_models/models/{}",
+                model.display()
+            )),
+            &at,
         )
         .expect("link the model");
         dir
@@ -275,14 +260,14 @@ fn model_cache() -> PathBuf {
     .to_path_buf()
 }
 
-/// What a person sees of the library: every grid row as search returns
+/// What a person sees of the library: every node as search returns
 /// it, the rows a few searches find, and the curated stores' rows.
 fn answers(library: &Path) -> Value {
     let applet = bin_dir().join("datalib-applet");
     let mut found = serde_json::Map::new();
     for q in QUERIES {
         let out = Command::new(&applet)
-            .env("XDG_CACHE_HOME", model_cache())
+            .env(datalib_runtime::models::MODELS_DIR_ENV, models_dir())
             .env("DATALIB_MODELS_NO_FETCH", "1")
             .arg("search")
             .arg(library)
@@ -307,7 +292,10 @@ fn answers(library: &Path) -> Value {
             answer["total"].as_u64(),
             "one page of {q:?}"
         );
-        assert!(!rows.is_empty(), "search {q:?} found nothing in the demo");
+        assert!(
+            !rows.is_empty(),
+            "search {q:?} found nothing in the library"
+        );
         let key = answer["row_key"].as_str().expect("the rows' key column");
         let by_key: serde_json::Map<String, Value> = rows
             .iter()
@@ -317,7 +305,7 @@ fn answers(library: &Path) -> Value {
         found.insert(format!("search {q:?}"), Value::Object(by_key));
     }
     let curated = datalib_curated_overlay::dumps(library);
-    assert!(!curated.is_empty(), "the demo has curated stores");
+    assert!(!curated.is_empty(), "the library has curated stores");
     json!({ "found": found, "curated": curated })
 }
 
@@ -332,7 +320,7 @@ fn without_disk_use(mut answers: Value) -> Value {
     {
         for row in rows.as_object_mut().expect("rows by key").values_mut() {
             if row["provider"] == "datalib" {
-                row["byte_size"] = Value::Null;
+                row["size_bytes"] = Value::Null;
             }
         }
     }
@@ -414,15 +402,15 @@ fn files_naming(dir: &Path, needle: &str) -> Vec<PathBuf> {
 /// no file in it names where it came from.
 #[test]
 fn a_library_copied_to_another_path_works_there() {
-    let demo = synced_demo();
-    let before = answers(&demo.library);
-    let copy = demo.path("moved");
-    cp_r(&demo.library, &copy);
-    std::fs::remove_dir_all(&demo.library).expect("remove the original");
+    let tng = synced_tng();
+    let before = answers(&tng.library);
+    let copy = tng.path("moved");
+    cp_r(&tng.library, &copy);
+    std::fs::remove_dir_all(&tng.library).expect("remove the original");
 
-    assert_nothing_redone(&demo.sync(&copy));
+    assert_nothing_redone(&tng.sync(&copy));
     assert_same(&before, &answers(&copy), "the moved library");
-    let naming = files_naming(&copy, path_str(&demo.library));
+    let naming = files_naming(&copy, path_str(&tng.library));
     assert!(
         naming.is_empty(),
         "files in the copy name the original's path: {naming:?}"
@@ -433,21 +421,21 @@ fn a_library_copied_to_another_path_works_there() {
 /// sync, to what the library that was never put back holds.
 #[test]
 fn an_older_copy_put_back_catches_up() {
-    let demo = synced_demo();
-    let backup = demo.path("backup");
-    cp_r(&demo.library, &backup);
-    let first = answers(&demo.library);
+    let tng = synced_tng();
+    let backup = tng.path("backup");
+    cp_r(&tng.library, &backup);
+    let first = answers(&tng.library);
 
     // The library's address books are the fixture's second ones; going
     // back to the first is a change too.
-    let contacts = demo.inputs.join("tng_contacts/carddav_work");
+    let contacts = tng.inputs.join("tng_contacts/carddav_work");
     std::fs::remove_dir_all(&contacts).expect("remove the address books");
     cp_r(
         &runfile("datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng"),
         &contacts,
     );
-    demo.sync(&demo.library);
-    let moved_on = answers(&demo.library);
+    tng.sync(&tng.library);
+    let moved_on = answers(&tng.library);
     let mut changed = Vec::new();
     differences(&first, &moved_on, "", &mut changed);
     assert!(
@@ -455,33 +443,32 @@ fn an_older_copy_put_back_catches_up() {
         "the first address books changed nothing, so this test checks nothing"
     );
 
-    std::fs::remove_dir_all(&demo.library).expect("remove the library");
-    std::fs::rename(&backup, &demo.library).expect("put the backup back");
-    demo.sync(&demo.library);
-    assert_same(&moved_on, &answers(&demo.library), "the library put back");
+    std::fs::remove_dir_all(&tng.library).expect("remove the library");
+    std::fs::rename(&backup, &tng.library).expect("put the backup back");
+    tng.sync(&tng.library);
+    assert_same(&moved_on, &answers(&tng.library), "the library put back");
 }
 
 /// A backup needs the config, the raw stores and the curated stores, and
 /// nothing else Datalib wrote: put back on a machine without the exports
 /// it was made from, the library renders and indexes the rest and answers
 /// as before. A download whose input is gone may fail, and a kept one does
-/// not. The one input it still needs is the PDFs', which that source
-/// reads where they lie (`etl/providers/pdf/INGEST.md`).
+/// not. The inputs it still needs are those of [`READ_IN_PLACE`].
 #[test]
 fn the_config_raw_and_curated_stores_are_the_backup() {
-    let demo = synced_demo();
-    let before = answers(&demo.library);
-    let kept = demo.path("kept");
+    let tng = synced_tng();
+    let before = answers(&tng.library);
+    let kept = tng.path("kept");
     std::fs::create_dir(&kept).expect("make the new library");
-    std::fs::copy(demo.library.join("config.toml"), kept.join("config.toml")).expect("the config");
+    std::fs::copy(tng.library.join("config.toml"), kept.join("config.toml")).expect("the config");
     cp_r(
-        &demo.library.join("datalib_curated"),
+        &tng.library.join("datalib_curated"),
         &kept.join("datalib_curated"),
     );
     let mut raw = Vec::new();
-    for entry in std::fs::read_dir(&demo.library).expect("list the library") {
+    for entry in std::fs::read_dir(&tng.library).expect("list the library") {
         let group = entry.expect("an entry").file_name();
-        let download = demo.library.join(&group).join("ingest");
+        let download = tng.library.join(&group).join("ingest");
         if download.is_dir() {
             std::fs::create_dir(kept.join(&group)).expect("make the group's tree");
             cp_r(&download, &kept.join(&group).join("ingest"));
@@ -489,14 +476,14 @@ fn the_config_raw_and_curated_stores_are_the_backup() {
         }
     }
     raw.sort();
-    let (kept_sources, reading) = kept_and_reading(&demo.library);
+    let (kept_sources, reading) = kept_and_reading(&tng.library);
     let mut sources = [kept_sources, reading.clone()].concat();
     sources.sort();
     assert_eq!(raw, sources, "every source left a raw store");
-    std::fs::remove_dir_all(&demo.library).expect("remove the original");
-    remove_inputs_but(&demo.inputs, "tng_pdfs");
+    std::fs::remove_dir_all(&tng.library).expect("remove the original");
+    remove_inputs_but(&tng.inputs, READ_IN_PLACE);
 
-    let (_done, outcomes) = demo.sync_as_it_ends(&kept);
+    let (_done, outcomes) = tng.sync_as_it_ends(&kept);
     let failed: Vec<&String> = outcomes
         .iter()
         .filter(|(_, o)| o.starts_with("failed"))
@@ -504,25 +491,54 @@ fn the_config_raw_and_curated_stores_are_the_backup() {
         .collect();
     let gone: Vec<String> = reading
         .iter()
-        .filter(|g| g.as_str() != "tng_pdfs")
+        .filter(|g| !READ_IN_PLACE.contains(&g.as_str()))
         .map(|g| format!("{g}/ingest"))
         .collect();
     assert!(
         !failed.is_empty() && failed.iter().all(|s| gone.contains(s)),
         "only downloads whose inputs are gone fail: {outcomes:#?}"
     );
-    assert_same(
-        &without_disk_use(before),
-        &without_disk_use(answers(&kept)),
-        "the library put back from its stores",
+    let before = without_disk_use(before);
+    let mut after = without_disk_use(answers(&kept));
+    let said = take_new_problems_under_steps(&before, &mut after);
+    assert!(
+        !said.is_empty() && said.iter().all(|step| gone.contains(step)),
+        "only downloads whose inputs are gone say so, under their own steps: {said:?}"
     );
+    assert_same(&before, &after, "the library put back from its stores");
+}
+
+/// Take the problems about a step's run that `before` lacks out of
+/// `after`. Returns the name of the step each was under.
+fn take_new_problems_under_steps(before: &Value, after: &mut Value) -> Vec<String> {
+    let mut steps = Vec::new();
+    for (query, rows) in after["found"].as_object_mut().expect("found") {
+        let old = &before["found"][query];
+        rows.as_object_mut()
+            .expect("rows by key")
+            .retain(|key, row| {
+                let parent = row["above"].as_array().and_then(|above| above.last());
+                match parent {
+                    Some(parent)
+                        if old[key].is_null()
+                            && row["kind"] == "Problem"
+                            && parent["kind"] == "Step" =>
+                    {
+                        steps.push(parent["name"].as_str().expect("a step's name").to_string());
+                        false
+                    }
+                    _ => true,
+                }
+            });
+    }
+    steps
 }
 
 /// Delete every source's inputs but `keep`'s.
-fn remove_inputs_but(inputs: &Path, keep: &str) {
+fn remove_inputs_but(inputs: &Path, keep: &[&str]) {
     for input in std::fs::read_dir(inputs).expect("list the inputs") {
         let input = input.expect("an input").path();
-        if input.is_dir() && !input.ends_with(keep) {
+        if input.is_dir() && !keep.iter().any(|k| input.ends_with(k)) {
             std::fs::remove_dir_all(&input).expect("remove an input");
         }
     }
@@ -559,12 +575,12 @@ fn cp_skipping_caches(from: &Path, to: &Path) -> Vec<PathBuf> {
 /// tree and the index tree is gone after the next sync's prepare pass.
 #[test]
 fn a_backup_that_skips_cache_directories_copies_the_whole_library() {
-    let demo = synced_demo();
-    let tagged: Vec<PathBuf> = std::fs::read_dir(&demo.library)
+    let tng = synced_tng();
+    let tagged: Vec<PathBuf> = std::fs::read_dir(&tng.library)
         .expect("list the library")
         .map(|e| e.expect("an entry").path().join("render_markdown"))
         .filter(|p| p.is_dir())
-        .chain([demo.library.join("unified_grid_and_search_index")])
+        .chain([tng.library.join("unified_grid_and_search_index")])
         .collect();
     assert!(tagged.len() >= 7, "a render tree per source: {tagged:?}");
     for dir in &tagged {
@@ -574,15 +590,15 @@ fn a_backup_that_skips_cache_directories_copies_the_whole_library() {
         )
         .expect("tag a tree as an earlier build did");
     }
-    demo.sync(&demo.library);
-    let before = answers(&demo.library);
+    tng.sync(&tng.library);
+    let before = answers(&tng.library);
 
-    let restored = demo.path("restored");
-    let skipped = cp_skipping_caches(&demo.library, &restored);
+    let restored = tng.path("restored");
+    let skipped = cp_skipping_caches(&tng.library, &restored);
     assert!(skipped.is_empty(), "the library marks caches: {skipped:?}");
-    std::fs::remove_dir_all(&demo.library).expect("remove the original");
+    std::fs::remove_dir_all(&tng.library).expect("remove the original");
 
-    assert_nothing_redone(&demo.sync(&restored));
+    assert_nothing_redone(&tng.sync(&restored));
     assert_same(&before, &answers(&restored), "the library put back");
 }
 
@@ -622,16 +638,16 @@ fn not_downloading(config: &str, except: &[&str]) -> String {
 /// fill again, is refused.
 #[test]
 fn a_source_that_no_longer_downloads_keeps_what_it_has() {
-    let demo = synced_demo();
-    let before = answers(&demo.library);
-    let config = demo.library.join("config.toml");
+    let tng = synced_tng();
+    let before = answers(&tng.library);
+    let config = tng.library.join("config.toml");
     let text = std::fs::read_to_string(&config).expect("read the config");
-    std::fs::write(&config, not_downloading(&text, &["tng_pdfs"])).expect("write the config");
-    remove_inputs_but(&demo.inputs, "tng_pdfs");
+    std::fs::write(&config, not_downloading(&text, READ_IN_PLACE)).expect("write the config");
+    remove_inputs_but(&tng.inputs, READ_IN_PLACE);
 
     // An edited step is stale, so what reads the ones edited runs once
     // and finds nothing new; after that, nothing runs.
-    let edited = demo.sync(&demo.library);
+    let edited = tng.sync(&tng.library);
     let made_anew: Vec<_> = edited
         .iter()
         .filter(|(step, outcome)| {
@@ -646,15 +662,15 @@ fn a_source_that_no_longer_downloads_keeps_what_it_has() {
         made_anew.is_empty(),
         "the edit made something anew: {made_anew:#?}"
     );
-    assert_nothing_redone(&demo.sync(&demo.library));
-    assert_same(&before, &answers(&demo.library), "the library kept");
+    assert_nothing_redone(&tng.sync(&tng.library));
+    assert_same(&before, &answers(&tng.library), "the library kept");
 
     let reset = Command::new(bin_dir().join("datalib-pipeline"))
         .arg("reset")
-        .arg(&demo.library)
+        .arg(&tng.library)
         .arg("linkedin/ingest")
         .env("PATH", bin_dir())
-        .env("DATALIB_CACHE_DIR", &demo.cache)
+        .env("DATALIB_CACHE_DIR", &tng.cache)
         .output()
         .expect("run datalib-pipeline reset");
     let said = String::from_utf8_lossy(&reset.stderr);
@@ -666,7 +682,7 @@ fn a_source_that_no_longer_downloads_keeps_what_it_has() {
     );
     assert_same(
         &before,
-        &answers(&demo.library),
+        &answers(&tng.library),
         "the library after the reset",
     );
 }

@@ -24,6 +24,7 @@ pub const FEED: Feed = Feed {
     name: "my_maps",
     dir: "My Maps",
     reads: |rel| rel.to_ascii_lowercase().ends_with(".kmz"),
+    products_inside: false,
 };
 
 impl FromFile for MyMapsPlacemarkRow {

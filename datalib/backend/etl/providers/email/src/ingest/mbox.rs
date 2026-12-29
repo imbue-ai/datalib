@@ -21,7 +21,7 @@ use anyhow::{anyhow, Context, Result};
 use datalib_etl::blob_cas::{
     blake3_hex, flush_cas_edges_in_tx, CasEdgeAccumulator, CasEdgeRow as _, StoredEdges, Unneeded,
 };
-use datalib_etl::bulk::{bulk_upsert_entity_in_tx, push_placeholder_list, SQL_CHUNK};
+use datalib_etl::bulk::{bulk_upsert_entity_in_tx, SQL_CHUNK};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::download_problems::{self, RunProblem, SkippedRecord};
 use datalib_etl::progress::Progress;
@@ -51,8 +51,8 @@ const FLUSH_BATCH: usize = 2000;
 /// Account-row data from the source's `mbox` block.
 #[derive(Debug, Clone, Default)]
 pub struct MboxAccountConfig {
-    /// The account every email is filed under; with none, one is made
-    /// from the input's name.
+    /// The account every email is filed under; with none, the one the
+    /// store holds, else one made from the input's name.
     pub account_id: Option<String>,
     pub display_name: Option<String>,
     pub email_address: Option<String>,
@@ -143,11 +143,10 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
     let db = opts.db.clone();
     let (input, walk_errors) = resolve(&opts.input_path)?;
     found.extend(walk_problem(&opts.input_path, &walk_errors));
-    let account_id = opts
-        .account_config
-        .account_id
-        .clone()
-        .unwrap_or_else(|| default_account_id(&opts.input_path));
+    let account_id = match &opts.account_config.account_id {
+        Some(id) => id.clone(),
+        None => unnamed_account_id(stored_accounts(&db).await?, &opts.input_path),
+    };
     let settings = serde_json::json!({
         "path": opts.input_path,
         "account_id": account_id,
@@ -314,7 +313,10 @@ async fn read_files(opts: FetchOptions, found: RunProblems) -> Result<FetchSumma
         // `seen` is every message id the read met, before the label
         // filter, so narrowing `only_labels` never deletes.
         summary.emails_removed = db.prune_emails_to(&account_id, seen).await?;
-        for was in other_accounts(&db, &account_id).await? {
+        for was in stored_accounts(&db).await? {
+            if was == account_id {
+                continue;
+            }
             summary.emails_removed += retire_account(&db, &was, found.now()).await?;
         }
         // Every message was read and refiled, so a label this run's
@@ -559,6 +561,7 @@ pub async fn seed(s: Seed<'_>, found: &RunProblems) -> Result<SeedSummary> {
             summary.not_takeout += no_gmail_id;
             skipped.push(SkippedRecord {
                 entry: f.rel.clone(),
+                severity: datalib_problems::Severity::Error,
                 problem: datalib_problems::Problem::record(
                     datalib_problems::Reason::NoIdentity,
                     &format!(
@@ -878,22 +881,21 @@ fn walk_problem(input: &Path, errors: &[fswalk::WalkError]) -> Option<RunProblem
     ))
 }
 
-/// The accounts the store files rows under other than `account_id`: ids
-/// the config named before. Once every file has been read under the one
-/// it names now, what is left under them is no file's.
-async fn other_accounts(db: &RawDb, account_id: &str) -> Result<Vec<String>> {
+/// Every account the store files a row under. Once every file has been
+/// read under the one this run uses, what is left under another, which
+/// the config named before, is no file's.
+async fn stored_accounts(db: &RawDb) -> Result<Vec<String>> {
     sql!(
-        "email.mbox.list_other_accounts",
-        "SELECT account_id FROM emails WHERE account_id <> ?1 \
-         UNION SELECT account_id FROM threads WHERE account_id <> ?1 \
-         UNION SELECT account_id FROM mailboxes WHERE account_id <> ?1 \
-         UNION SELECT id FROM accounts WHERE id <> ?1"
+        "email.mbox.list_stored_accounts",
+        "SELECT account_id FROM emails WHERE account_id <> '' \
+         UNION SELECT account_id FROM threads WHERE account_id <> '' \
+         UNION SELECT account_id FROM mailboxes WHERE account_id <> '' \
+         UNION SELECT id FROM accounts"
     )
     .query_scalar()
-    .bind(account_id)
     .fetch_all(db.pool())
     .await
-    .context("list the accounts the config no longer names")
+    .context("list the accounts the store holds")
 }
 
 /// How many stored emails a clean read would have deleted: under another
@@ -974,6 +976,7 @@ impl Unparsed {
         let first = self.first.as_deref()?;
         Some(SkippedRecord {
             entry: f.rel.clone(),
+            severity: datalib_problems::Severity::Error,
             problem: datalib_problems::Problem::record(
                 datalib_problems::Reason::Undeserializable,
                 &format!(
@@ -1513,8 +1516,8 @@ async fn store_emls(db: &RawDb, batch: &PendingBatch) -> Result<StoredEdges<EmlB
         .cas
         .store(db.cas(), |email_id, blob_id, blake3| EmlBlobRow {
             id: EmlBlobRow::pk_recipe(email_id, blob_id),
-            email_id: email_id.to_string(),
-            blob_id: blob_id.to_string(),
+            owner_id: email_id.to_string(),
+            name: blob_id.to_string(),
             blake3: blake3.map(str::to_string),
         })
         .await
@@ -1534,16 +1537,16 @@ async fn write_eml_edges(
     flush_cas_edges_in_tx(tx, edges.rows, &edges.errors, now).await?;
     let mut copies = Vec::new();
     for row in &rows {
-        let Some(read) = as_read.get(&row.email_id) else {
+        let Some(read) = as_read.get(&row.owner_id) else {
             continue;
         };
         let replaced: Vec<String> = sql!(
             "email.list_replaced_eml_edges_holding",
-            "SELECT blob_id FROM email_blobs INDEXED BY email_blobs_by_email_id
-              WHERE email_id = ? AND id != ? AND blake3 = ?"
+            "SELECT name FROM email_blobs INDEXED BY email_blobs_by_owner_id
+              WHERE owner_id = ? AND id != ? AND blake3 = ?"
         )
         .query_scalar()
-        .bind(&row.email_id)
+        .bind(&row.owner_id)
         .bind(&row.id)
         .bind(read)
         .fetch_all(&mut **tx)
@@ -1556,8 +1559,8 @@ async fn write_eml_edges(
     for (key, blake3) in copies {
         let named: bool = sql!(
             "email.is_eml_key_named",
-            "SELECT EXISTS (SELECT 1 FROM email_blobs INDEXED BY email_blobs_by_blob_id
-                             WHERE blob_id = ?)"
+            "SELECT EXISTS (SELECT 1 FROM email_blobs INDEXED BY email_blobs_by_name
+                             WHERE name = ?)"
         )
         .query_scalar()
         .bind(&key)
@@ -1712,20 +1715,17 @@ async fn bulk_insert_email_mailboxes(
 ) -> Result<()> {
     // delete-then-insert: the source-of-truth set for this email
     // comes from this run, not whatever was on disk before.
-    for chunk in rows.chunks(SQL_CHUNK) {
-        let mut sql = String::from("DELETE FROM email_mailboxes WHERE email_id IN (");
-        push_placeholder_list(&mut sql, chunk.len());
-        sql.push(')');
-        // Audited: static template; the only interpolation is a `?,?,?` run sized
-        // from the chunk length. Every value is bound.
-        let mut q = Sql::dynamic(sql_id!("email.mbox.clear_mailboxes_of_emails"), sql).query();
-        for r in chunk {
-            q = q.bind(r.id());
-        }
-        q.execute(&mut **tx)
-            .await
-            .context("bulk delete email_mailboxes")?;
-    }
+    let ids = serde_json::to_string(&rows.iter().map(|r| r.id()).collect::<Vec<_>>())?;
+    sql!(
+        "email.mbox.clear_mailboxes_of_emails",
+        "DELETE FROM email_mailboxes INDEXED BY email_mailboxes_by_email \
+         WHERE email_id IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(ids)
+    .execute(&mut **tx)
+    .await
+    .context("bulk delete email_mailboxes")?;
     let mut join_rows: Vec<EmailMailboxRow> = Vec::new();
     for r in rows {
         let id = r.id();
@@ -1743,18 +1743,17 @@ async fn bulk_insert_email_keywords(
     tx: &mut Transaction<'_, Sqlite>,
     rows: &[EmailRow],
 ) -> Result<()> {
-    for chunk in rows.chunks(SQL_CHUNK) {
-        let mut sql = String::from("DELETE FROM email_keywords WHERE email_id IN (");
-        push_placeholder_list(&mut sql, chunk.len());
-        sql.push(')');
-        let mut q = Sql::dynamic(sql_id!("email.mbox.clear_keywords_of_emails"), sql).query();
-        for r in chunk {
-            q = q.bind(r.id());
-        }
-        q.execute(&mut **tx)
-            .await
-            .context("bulk delete email_keywords")?;
-    }
+    let ids = serde_json::to_string(&rows.iter().map(|r| r.id()).collect::<Vec<_>>())?;
+    sql!(
+        "email.mbox.clear_keywords_of_emails",
+        "DELETE FROM email_keywords INDEXED BY email_keywords_by_email \
+         WHERE email_id IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(ids)
+    .execute(&mut **tx)
+    .await
+    .context("bulk delete email_keywords")?;
     let mut join_rows: Vec<EmailKeywordRow> = Vec::new();
     for r in rows {
         let id = r.id();
@@ -1842,6 +1841,16 @@ pub(super) async fn bulk_insert_threads(
 }
 
 // Path + hash helpers
+
+/// The account to file mail under when the config names none. It is part
+/// of every email's, thread's and label's id, and the input's name moves
+/// with a newer export, so an account the store already holds stays.
+fn unnamed_account_id(stored: Vec<String>, input_path: &Path) -> String {
+    match <[String; 1]>::try_from(stored) {
+        Ok([held]) => held,
+        Err(_) => default_account_id(input_path),
+    }
+}
 
 /// A Takeout's part is named for the day it was made, so one sent later
 /// would name another account; a part read on its own is `takeout`.
@@ -2034,7 +2043,7 @@ mod tests {
         assert_eq!(picard.thread_id, "0000000000000457");
         // The path to the .eml goes emails.id → email_blobs.blake3 →
         // cas_objects.bytes.
-        let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE email_id = ?")
+        let blake3: Option<String> = test_sql!("SELECT blake3 FROM email_blobs WHERE owner_id = ?")
             .query_scalar()
             .bind(&picard.id)
             .fetch_one(db.pool())
@@ -2126,12 +2135,15 @@ mod tests {
             );
             db.close().await;
         }
-        assert!(commits[0].is_some());
-        assert_eq!(
-            commits[1], None,
-            "reading an unchanged folder again changes nothing in the store"
-        );
+        let (first, second) = (commits[0].clone().unwrap(), commits[1].clone().unwrap());
         let db = RawDb::open(&db_path).await.unwrap();
+        assert_eq!(
+            datalib_etl::doltlite_raw::tables_changed(db.pool(), &first, &second)
+                .await
+                .unwrap(),
+            ["sync_runs"],
+            "reading an unchanged mbox again changes nothing but its run's row"
+        );
         assert_eq!(db.load_emails().await.unwrap().len(), 2);
 
         // The second run reads the file again and stores what it read
@@ -2275,7 +2287,7 @@ mod tests {
         .await;
 
         let db = RawDb::open(&db_path).await.unwrap();
-        let accounts = db.load_accounts().await.unwrap();
+        let accounts = db.load_payloads("accounts").await.unwrap();
         assert_eq!(accounts.len(), 1);
         assert_eq!(accounts[0]["name"], "Work Gmail");
     }
@@ -2502,6 +2514,59 @@ mod tests {
         assert_eq!(accounts, ["defiant"]);
         assert_eq!(db.load_emails().await.unwrap().len(), 2);
         db.close().await;
+    }
+
+    async fn accounts_and_mail(db_path: &Path) -> Vec<(String, String)> {
+        let db = RawDb::open(db_path).await.unwrap();
+        let rows = test_sql!(
+            "SELECT 'account', id FROM accounts \
+             UNION ALL SELECT 'thread', account_id || ' ' || id FROM threads \
+             UNION ALL SELECT 'mailbox', account_id || ' ' || id FROM mailboxes \
+             UNION ALL SELECT 'email', account_id || ' ' || id FROM emails \
+             ORDER BY 1, 2"
+        )
+        .query_as()
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        db.close().await;
+        rows
+    }
+
+    /// With no `account_id`, the account is named for the input, and it is
+    /// part of every email's, thread's and label's id: a newer export
+    /// unpacked into a folder named for its own day gave all of the mail
+    /// other ids. The account the store holds stays.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_newer_export_in_another_folder_keeps_the_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let export = |day: &str, body: &str| {
+            let folder = dir.path().join(format!("mail-{day}"));
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::write(folder.join("trek.mbox"), body).unwrap();
+            folder
+        };
+        let db_path = dir.path().join("e.doltlite_db");
+        run_once(
+            &db_path,
+            &export("2364-03-01", TWO_MSG_MBOX),
+            FetchOptions::new,
+        )
+        .await;
+        let first = accounts_and_mail(&db_path).await;
+        assert!(first.contains(&("account".into(), "mail_2364_03_01".into())));
+
+        let s = run_once(
+            &db_path,
+            &export("2364-06-01", &format!("{TWO_MSG_MBOX}{MSG_THREE}")),
+            FetchOptions::new,
+        )
+        .await;
+        assert_eq!(s.emails_removed, 0);
+        let second = accounts_and_mail(&db_path).await;
+        let gone: Vec<_> = first.iter().filter(|r| !second.contains(r)).collect();
+        assert!(gone.is_empty(), "{gone:#?}");
+        assert_eq!(second.iter().filter(|r| r.0 == "email").count(), 3);
     }
 
     #[cfg(unix)]
@@ -2976,6 +3041,17 @@ mod tests {
         assert_eq!(default_account_id(&zip), "takeout");
         let (_d, mbox) = write_tmp_mbox(TWO_MSG_MBOX);
         assert_eq!(default_account_id(&mbox), "trek");
+    }
+
+    #[test]
+    fn with_no_account_named_the_only_one_stored_stays() {
+        let of = |stored: &[&str]| {
+            let stored = stored.iter().map(|s| s.to_string()).collect();
+            unnamed_account_id(stored, Path::new("/mail/trek.mbox"))
+        };
+        assert_eq!(of(&["enterprise"]), "enterprise");
+        assert_eq!(of(&[]), "trek");
+        assert_eq!(of(&["defiant", "enterprise"]), "trek");
     }
 
     /// An input whose bytes and settings are what the last clean read saw

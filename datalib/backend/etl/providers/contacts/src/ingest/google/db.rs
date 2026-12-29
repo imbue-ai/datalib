@@ -1,5 +1,4 @@
-//! The raw store's Google tables: what a page of the listing writes, and
-//! what render reads back.
+//! The raw store's Google tables: what a page of the listing writes.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,27 +21,6 @@ const GROUPS: &str = "google_contact_groups";
 const PEOPLE_BY_ADDRESSBOOK: &str = "google_people_by_addressbook";
 const GROUPS_BY_ADDRESSBOOK: &str = "google_contact_groups_by_addressbook";
 pub const PHOTOS: &str = "google_photos";
-
-/// One `google_people` row, for render.
-#[derive(Debug, Clone)]
-pub struct LoadedGooglePerson {
-    pub id: String,
-    pub addressbook_id: String,
-    pub resource_name: String,
-    /// As Google sent it, its volatile fields back in place.
-    pub person: Value,
-    /// The photo's `google_photos` row, and its bytes once fetched.
-    pub photo: Option<(String, Option<String>)>,
-}
-
-/// One `google_contact_groups` row, for render.
-#[derive(Debug, Clone)]
-pub struct LoadedGoogleGroup {
-    pub id: String,
-    pub addressbook_id: String,
-    pub resource_name: String,
-    pub group: Value,
-}
 
 impl RawDb {
     /// Every label, and, when the listing named them all, the deletion of
@@ -179,7 +157,7 @@ impl RawDb {
             "SELECT ph.id, json(p.payload) AS payload,
                     json(b.volatile_payload) AS volatile
                FROM google_photos ph
-               JOIN google_people p ON p.id = ph.person_id
+               JOIN google_people p ON p.id = ph.owner_id
                LEFT JOIN google_people_bookkeeping b ON b.id = p.id
               WHERE p.addressbook_id = ? ORDER BY ph.id"
         )
@@ -227,11 +205,14 @@ impl RawDb {
     ) -> Result<Option<String>> {
         let rows: Vec<(String, String)> = sql!(
             "contacts.google.read_sync_token_and_labels",
-            "SELECT scope, token FROM sync_scope_state WHERE scope IN (?, ?) AND token IS NOT NULL"
+            "SELECT scope, token FROM sync_scope_state \
+             WHERE scope IN (SELECT value FROM json_each(?)) AND token IS NOT NULL"
         )
         .query_as()
-        .bind(token_scope(book))
-        .bind(labels_scope(book))
+        .bind(serde_json::to_string(&[
+            token_scope(book),
+            labels_scope(book),
+        ])?)
         .fetch_all(self.pool())
         .await
         .context("select the sync token")?;
@@ -262,86 +243,17 @@ impl RawDb {
     ) -> Result<()> {
         sql!(
             "contacts.google.delete_sync_token",
-            "DELETE FROM sync_scope_state WHERE scope IN (?, ?)"
+            "DELETE FROM sync_scope_state WHERE scope IN (SELECT value FROM json_each(?))"
         )
         .query()
-        .bind(token_scope(book))
-        .bind(labels_scope(book))
+        .bind(serde_json::to_string(&[
+            token_scope(book),
+            labels_scope(book),
+        ])?)
         .execute(&mut **tx)
         .await
         .context("delete the sync token")?;
         Ok(())
-    }
-
-    /// The signed-in account's address.
-    pub async fn google_login(&self) -> Result<Option<String>> {
-        Ok(sql!(
-            "contacts.google.read_account_login",
-            "SELECT login FROM accounts WHERE id = ?"
-        )
-        .query_scalar::<Option<String>>()
-        .bind(super::ACCOUNT_ID)
-        .fetch_optional(self.pool())
-        .await
-        .context("select the account")?
-        .flatten())
-    }
-
-    pub async fn load_google_people(&self) -> Result<Vec<LoadedGooglePerson>> {
-        let rows = sql!(
-            "contacts.google.load_people_with_photos",
-            "SELECT p.id, p.addressbook_id, p.resource_name, json(p.payload) AS payload,
-                    json(b.volatile_payload) AS volatile,
-                    ph.id AS photo_id, ph.blake3 AS photo_blake3
-               FROM google_people p
-               LEFT JOIN google_people_bookkeeping b ON b.id = p.id
-               LEFT JOIN google_photos ph ON ph.person_id = p.id
-              ORDER BY p.id"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("select google people")?;
-        rows.iter()
-            .map(|r| {
-                let photo: Option<String> = r.try_get("photo_id")?;
-                Ok(LoadedGooglePerson {
-                    id: r.try_get("id")?,
-                    addressbook_id: r.try_get("addressbook_id")?,
-                    resource_name: r.try_get("resource_name")?,
-                    person: overlaid(r)?,
-                    photo: match photo {
-                        Some(id) => Some((id, r.try_get("photo_blake3")?)),
-                        None => None,
-                    },
-                })
-            })
-            .collect()
-    }
-
-    pub async fn load_google_groups(&self) -> Result<Vec<LoadedGoogleGroup>> {
-        let rows = sql!(
-            "contacts.google.load_contact_groups",
-            "SELECT g.id, g.addressbook_id, g.resource_name, json(g.payload) AS payload,
-                    json(b.volatile_payload) AS volatile
-               FROM google_contact_groups g
-               LEFT JOIN google_contact_groups_bookkeeping b ON b.id = g.id
-              ORDER BY g.id"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("select google contact groups")?;
-        rows.iter()
-            .map(|r| {
-                Ok(LoadedGoogleGroup {
-                    id: r.try_get("id")?,
-                    addressbook_id: r.try_get("addressbook_id")?,
-                    resource_name: r.try_get("resource_name")?,
-                    group: overlaid(r)?,
-                })
-            })
-            .collect()
     }
 }
 
@@ -354,8 +266,8 @@ async fn list_photos(
     let keep: HashSet<&str> = listed.iter().map(|p| p.id.as_str()).collect();
     let stored: Vec<String> = sql!(
         "contacts.google.list_photo_ids_of_people",
-        "SELECT id FROM google_photos INDEXED BY google_photos_by_person_id \
-         WHERE person_id IN (SELECT value FROM json_each(?))"
+        "SELECT id FROM google_photos INDEXED BY google_photos_by_owner_id \
+         WHERE owner_id IN (SELECT value FROM json_each(?))"
     )
     .query_scalar()
     .bind(serde_json::to_string(people)?)

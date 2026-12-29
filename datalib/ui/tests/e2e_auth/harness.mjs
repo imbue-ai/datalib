@@ -367,10 +367,10 @@ export async function startWorld(internet, options) {
   if (process.platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY) env.DISPLAY = ":0";
   // The server hands its children only the variables it lists:
   // fake_node.mjs, run as latchkey's node, reads the DATALIB_TEST_AUTH_
-  // ones, and a step reads the other two.
+  // ones, and a step reads the other three.
   env.DATALIB_CHILD_ENV = Object.keys(env)
     .filter((k) => k.startsWith("DATALIB_TEST_AUTH_"))
-    .concat(["DATALIB_CACHE_DIR", "DATALIB_EMBED_THREADS"])
+    .concat(["DATALIB_CACHE_DIR", "DATALIB_EMBED_THREADS", "DATALIB_RUNTIME_DIR"])
     .join(",");
 
   const urlFile = path.join(dir, "url");

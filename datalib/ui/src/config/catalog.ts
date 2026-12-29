@@ -370,12 +370,6 @@ export const CATALOG: CatalogEntry[] = [
         help: "Choosing an earlier date later brings in the older messages on the next sync.",
       },
       {
-        kind: "date",
-        target: "api.until",
-        label: "Copy until",
-        help: "Last day to copy. Empty keeps up with today; a past day fixes the window.",
-      },
-      {
         kind: "bool",
         target: "api.media",
         label: "Download them",
@@ -450,8 +444,10 @@ export const CATALOG: CatalogEntry[] = [
         target: "api.refresh_every_minutes",
         label: "Re-query that window every (minutes)",
         help:
-          "How long after the last re-query a sync re-queries a conversation's window again. " +
-          "New messages are fetched on every sync either way. Empty is 60; 0 re-queries every sync.",
+          "How long after the last re-query a sync re-queries a conversation's window again. Lower " +
+          "shows edits, reactions and deletions sooner, and makes more requests, which Slack limits. " +
+          "New messages are fetched on every sync either way. Empty is 1380 (23 hours); 0 " +
+          "re-queries every sync.",
       },
       {
         kind: "int",
@@ -775,7 +771,7 @@ export const CATALOG: CatalogEntry[] = [
     credentialService: "chatgpt",
     // The credential is the bearer token chatgpt.com's own session
     // endpoint hands the page, so token-capture is the flow that fits.
-    // Same registration `docs/user/getting_your_data.md` gives by hand.
+    // Same registration `docs/user/sources/chatgpt.md` gives by hand.
     credentialRegister: {
       base_api_url: "https://chatgpt.com/",
       login_url: "https://chatgpt.com/auth/login",
@@ -1833,8 +1829,8 @@ export const CATALOG: CatalogEntry[] = [
     nameHint: "Work Drive",
     wizard: true,
     intro:
-      "Each Doc becomes a document you can read and search, its comments beside the text. " +
-      "Sheets and Slides are kept, but not shown yet.",
+      "Each Doc, Sheet and Slides deck becomes a document you can read and search, " +
+      "its comments beside the text.",
     credentialService: "google-drive",
     credentialAlso: [
       { service: "google-docs", label: "Google Docs" },
@@ -1900,6 +1896,94 @@ export const CATALOG: CatalogEntry[] = [
           "The same formats, of every revision Drive lists for a Doc or a Sheet, fetched once " +
           "each: the only copy of a version from before the first sync. Decks get none. Empty " +
           "means none.",
+      },
+    ],
+  },
+  {
+    type: "google_chat",
+    method: "api",
+    label: "Google Chat",
+    blurb: "Copy the spaces, group chats and direct messages on a Google account.",
+    keywords: ["google", "chat", "hangouts", "spaces", "dms", "messages", "workspace"],
+    kind: "api",
+    icon: "google_chat",
+    defaultName: "google_chat",
+    nameHint: "Work Chat",
+    wizard: true,
+    intro:
+      "Each space becomes a document you can read and search. The sign-in only reads, and " +
+      "later syncs read just what changed.",
+    credentialService: "google-chat",
+    canProbe: true,
+    sections: [
+      {
+        heading: "Which spaces?",
+        answers: [
+          { label: "Every space, group chat and direct message I'm in" },
+          { label: "Only the spaces I choose", fields: ["api.spaces"] },
+        ],
+      },
+      {
+        heading: "How far back?",
+        answers: [
+          { label: "Everything", help: "Google Chat hands over 100 messages at a time." },
+          { label: "Only messages since a date I choose", fields: ["api.since"] },
+        ],
+      },
+      { heading: "Files people shared", fields: ["api.media", "common.blob_size_limit_bytes"] },
+    ],
+    fields: [
+      {
+        kind: "text",
+        latchkey: true,
+        target: "latchkey_settings.account",
+        label: "Google account",
+        help: "Which stored Google login to copy. Leave it empty if only one is stored.",
+      },
+      {
+        kind: "string_list",
+        probe: "conversations",
+        target: "api.spaces",
+        label: "Spaces",
+        help: "A space's name, or a link to it as the address bar shows it.",
+      },
+      {
+        kind: "date",
+        target: "api.since",
+        label: "Start date",
+        help: "Choosing an earlier date later brings in the older messages on the next sync.",
+      },
+      {
+        kind: "bool",
+        target: "api.media",
+        label: "Download them",
+        default: true,
+        help: "Off keeps each file's name and details, without the file. A Drive file stays a link.",
+      },
+      {
+        kind: "bytes",
+        target: "common.blob_size_limit_bytes",
+        requires: "api.media",
+        label: "Skip files bigger than",
+        default: 5_000_000,
+        help: "Clear the number for no limit; raising it later brings in the files it skipped.",
+      },
+      {
+        kind: "int",
+        target: "api.refresh_every_minutes",
+        label: "Read edits and deletions every (minutes)",
+        help:
+          "How long after a quiet space's edits, reactions and deletions were last read before " +
+          "a sync reads them again. A space with a new message has them read on the same sync. " +
+          "Empty is 360; 0 reads them every sync.",
+      },
+      {
+        kind: "int",
+        target: "api.list_every_hours",
+        label: "List members every (hours)",
+        help:
+          "How long after a space's members were last listed before a sync lists them again. " +
+          "Empty is 6; 0 lists them every sync.",
       },
     ],
   },
@@ -2322,8 +2406,20 @@ export const CATALOG: CatalogEntry[] = [
   {
     type: "google_takeout",
     label: "Google Takeout",
-    blurb: "Google Chat, Voice, Gemini, Maps and YouTube from an export.",
-    keywords: ["google", "takeout", "chat", "voice", "youtube", "maps", "gemini"],
+    blurb: "Google Chat, Voice, Gemini, Keep, Maps and YouTube from an export.",
+    keywords: [
+      "google",
+      "takeout",
+      "chat",
+      "voice",
+      "youtube",
+      "maps",
+      "gemini",
+      "keep",
+      "tasks",
+      "notebooklm",
+      "meet",
+    ],
     kind: "export",
     icon: "google_takeout",
     defaultName: "google-takeout",
@@ -2348,12 +2444,20 @@ export const CATALOG: CatalogEntry[] = [
           "export.maps_saved_places",
           "export.maps_photos",
           "export.gemini_apps",
+          "export.my_activity",
+          "export.play_store",
+          "export.google_meet",
         ],
+      },
+      {
+        heading: "Notes and tasks",
+        fields: ["export.keep", "export.tasks", "export.notebooklm"],
       },
       {
         heading: "Lists, maps and books",
         fields: ["export.maps_saved_lists", "export.my_maps", "export.play_books"],
       },
+      { heading: "Everything else", fields: ["export.other_files"] },
     ],
     fields: [
       {
@@ -2447,6 +2551,58 @@ export const CATALOG: CatalogEntry[] = [
         default: true,
         help: "What you highlighted, noted and bookmarked, a page per book.",
       },
+      {
+        kind: "bool",
+        target: "export.keep",
+        label: "Keep notes",
+        default: true,
+        help: "Your notes and checklists, with the pictures and recordings on them.",
+      },
+      {
+        kind: "bool",
+        target: "export.tasks",
+        label: "Google Tasks",
+        default: true,
+        help: "Your task lists, with what is done and when it is due.",
+      },
+      {
+        kind: "bool",
+        target: "export.my_activity",
+        label: "My Activity",
+        default: true,
+        help: "What Google logged you doing: searches, videos, files opened. A page per product.",
+      },
+      {
+        kind: "bool",
+        target: "export.notebooklm",
+        label: "NotebookLM",
+        default: true,
+        help: "Your chats with each notebook, and which sources it has.",
+      },
+      {
+        kind: "bool",
+        target: "export.play_store",
+        label: "Google Play",
+        default: true,
+        help: "The apps you installed, the ones in your library, and what you bought.",
+      },
+      {
+        kind: "bool",
+        target: "export.google_meet",
+        label: "Google Meet",
+        default: true,
+        help: "The calls you were on, with when and how long.",
+      },
+      {
+        kind: "bool",
+        target: "export.other_files",
+        label: "Keep every other file",
+        default: true,
+        help:
+          "Copies the rest of the export as it is (Calendar, Contacts, Chrome, Timeline and so " +
+          "on), so you can delete the download. Not Drive, Mail, Google Photos or videos you " +
+          "uploaded to YouTube: keep those yourself.",
+      },
     ],
   },
   {
@@ -2495,7 +2651,7 @@ export const CATALOG: CatalogEntry[] = [
         target: "export.path",
         label: "Export folder",
         help:
-          'The unzipped "Get a copy of your data" export: the folder of CSV files, ~/Downloads/LinkedInDataExport say. Every CSV in' +
+          'The unzipped "Download your data" export: the folder of CSV files, ~/Downloads/LinkedInDataExport say. Every CSV in' +
           " it is read.",
       },
     ],
@@ -2624,10 +2780,28 @@ export const CATALOG: CatalogEntry[] = [
     wizard: true,
     intro:
       "Copies the chats the Beeper desktop app keeps on this Mac, for every network you " +
-      "connected in it. Only what Beeper has downloaded is here: a chat you never opened in " +
-      "Beeper may have only its latest messages.",
+      "connected in it. Beeper keeps only what it has downloaded, which for most chats is " +
+      "their latest messages, unless you have it download the older ones too.",
     sections: [
       { heading: "Beeper folder", fields: ["texts.path"] },
+      {
+        heading: "How far back?",
+        answers: [
+          {
+            label: "What Beeper has downloaded",
+            sets: { "texts.fetch_history": false },
+          },
+          {
+            label: "Everything Beeper can download",
+            help:
+              "Each sync first scrolls every chat back to its start, so Beeper downloads its " +
+              "older messages. Beeper limits how far back some networks go, such as Slack " +
+              "channels. The first sync can take hours.",
+            sets: { "texts.fetch_history": true },
+            fields: ["texts.token_env_var"],
+          },
+        ],
+      },
       {
         heading: "Which networks?",
         answers: [
@@ -2666,9 +2840,93 @@ export const CATALOG: CatalogEntry[] = [
         default: true,
         help: "Only the ones Beeper has downloaded. Off, a message still says what was attached.",
       },
+      {
+        kind: "bool",
+        target: "texts.fetch_history",
+        label: "Fetch older messages",
+        default: false,
+        help:
+          "Before copying index.db, page every chat back through the Beeper Client API " +
+          "(GET /v1/chats/<chat>/messages) until Beeper has nothing older.",
+      },
+      {
+        kind: "text",
+        target: "texts.token_env_var",
+        requires: "texts.fetch_history",
+        label: "Beeper API token",
+        envVar: { default: "BEEPER_API_TOKEN", holds: "token" },
+        help:
+          "Name of the environment variable holding the token, not the token itself. In " +
+          "Beeper, open Settings, then Beeper Desktop API: turn on Allow connections and " +
+          "create a token. Choose Never under Expires In, or syncs stop when it expires.",
+      },
+      {
+        kind: "text",
+        target: "texts.url",
+        requires: "texts.fetch_history",
+        label: "Beeper API address",
+        help:
+          "Where the Beeper Client API answers. Empty is the desktop app's, " +
+          "http://127.0.0.1:23373; Beeper Server prints its own when it starts.",
+      },
     ],
   },
 
+  {
+    type: "gpx",
+    label: "GPS Tracks (Local)",
+    blurb: "Find where you were and when, from a folder of GPX recordings.",
+    keywords: ["gpx", "gps", "tracks", "routes", "waypoints", "hiking", "cycling", "location"],
+    kind: "local",
+    icon: "gpx",
+    defaultName: "gpx",
+    nameHint: "GPS tracks",
+    wizard: true,
+    sections: [
+      { heading: "GPX folder", fields: ["fswalk.path"] },
+      { heading: "Deleted files", fields: ["when_deleted_upstream"] },
+    ],
+    fields: [
+      {
+        kind: "path",
+        picks: "dir",
+        pickTitle: "Choose your folder of GPX files",
+        required: true,
+        target: "fswalk.path",
+        label: "GPX folder",
+        help:
+          "Every .gpx file in this folder and the folders inside it. The files stay where they " +
+          "are. Each recording and each waypoint can be searched, by name, place and time.",
+      },
+      {
+        kind: "string_list",
+        target: "ignore",
+        label: "Ignore patterns",
+        help:
+          "Gitignore-shaped patterns, comma-separated (drafts/**, **/raw/**), on top of any " +
+          ".gitignore in the tree.",
+      },
+      {
+        kind: "bytes",
+        target: "max_bytes",
+        label: "Skip files larger than",
+        help: "Empty is the 256 MiB default.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a file is deleted from the folder",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Remove it here too" },
+          { value: "keep_local_copy", label: "Keep it here, marked as deleted" },
+        ],
+        help:
+          "Keeping it means Datalib stores a copy of every GPX file in the folder, so the ones you " +
+          "delete can still be read here.",
+      },
+    ],
+  },
   {
     type: "pdf",
     label: "PDFs (Local)",
@@ -2679,7 +2937,10 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "pdfs",
     nameHint: "Papers and manuals",
     wizard: true,
-    sections: [{ heading: "PDF folder", fields: ["fswalk.path"] }],
+    sections: [
+      { heading: "PDF folder", fields: ["fswalk.path"] },
+      { heading: "Deleted files", fields: ["when_deleted_upstream"] },
+    ],
     fields: [
       {
         kind: "path",
@@ -2706,6 +2967,19 @@ export const CATALOG: CatalogEntry[] = [
         label: "Skip files larger than",
         help: "Empty is the 512 MiB default.",
       },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a file is deleted from the folder",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Remove it here too" },
+          { value: "keep_local_copy", label: "Keep it here, marked as deleted" },
+        ],
+        help:
+          "Keeping it means Datalib stores a copy of every PDF in the folder, so the ones you " +
+          "delete can still be read here.",
+      },
     ],
   },
   {
@@ -2718,7 +2992,10 @@ export const CATALOG: CatalogEntry[] = [
     defaultName: "notes",
     nameHint: "My Obsidian vault",
     wizard: true,
-    sections: [{ heading: "Notes folder", fields: ["fswalk.path"] }],
+    sections: [
+      { heading: "Notes folder", fields: ["fswalk.path"] },
+      { heading: "Deleted files", fields: ["when_deleted_upstream"] },
+    ],
     fields: [
       {
         kind: "path",
@@ -2744,6 +3021,17 @@ export const CATALOG: CatalogEntry[] = [
         target: "max_bytes",
         label: "Skip files larger than",
         help: "Empty is the 16 MiB default.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a file is deleted from the folder",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Remove it here too" },
+          { value: "keep_local_copy", label: "Keep it here, marked as deleted" },
+        ],
+        help: "Datalib holds the text of every note already, so one you delete can still be read here.",
       },
     ],
   },
@@ -2801,6 +3089,7 @@ export const CATALOG: CatalogEntry[] = [
     rendersDocuments: false,
     sections: [
       { heading: "Media folder", fields: ["fswalk.path"] },
+      { heading: "Deleted files", fields: ["when_deleted_upstream"] },
       { heading: "Scan", fields: ["playlists", "skip_dataless"], advanced: true },
     ],
     fields: [
@@ -2832,6 +3121,19 @@ export const CATALOG: CatalogEntry[] = [
         help:
           "Leaves Dropbox online-only and iCloud evicted files alone. Turn off only if the " +
           "filesystem reports no block counts.",
+      },
+      {
+        kind: "select",
+        target: "when_deleted_upstream",
+        label: "When a file is deleted from the folder",
+        default: "delete_local_copy",
+        options: [
+          { value: "delete_local_copy", label: "Remove it here too" },
+          { value: "keep_local_copy", label: "Keep its record, marked as deleted" },
+        ],
+        help:
+          "What is kept is its tags, sizes and hashes. Datalib never copies the music, pictures " +
+          "or video, so the file itself is gone either way.",
       },
     ],
   },

@@ -21,9 +21,7 @@ use datalib_etl_agent_sessions::{
 };
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
-pub use datalib_etl_agent_sessions::{
-    FetchSummary, RECORD_BLOBS_PROJECTION, REF_KEY, REMOTE_MEDIA,
-};
+pub use datalib_etl_agent_sessions::{FetchSummary, REF_KEY, REMOTE_MEDIA};
 use datalib_etl_codex_config::SESSION_DIRS;
 
 use self::parse::{parse_rollout, record_id, ParsedRollout};

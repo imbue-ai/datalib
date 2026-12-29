@@ -91,7 +91,7 @@ impl RawDb {
             return Ok(());
         }
         let mut tx = self.pool().begin().await?;
-        delete_ids_in(&mut tx, table, ids).await?;
+        datalib_etl::prune::delete_ids_in_tx(&mut tx, table, ids).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -182,9 +182,9 @@ impl RawDb {
                 .iter()
                 .map(|id| format!("{id}#{FILE_KIND_FIT}"))
                 .collect();
-            delete_ids_in(&mut tx, "garmin_activities", &gone).await?;
-            delete_ids_in(&mut tx, "garmin_activity_details", &gone).await?;
-            delete_ids_in(&mut tx, "garmin_activity_files", &edges).await?;
+            datalib_etl::prune::delete_ids_in_tx(&mut tx, "garmin_activities", &gone).await?;
+            datalib_etl::prune::delete_ids_in_tx(&mut tx, "garmin_activity_details", &gone).await?;
+            datalib_etl::prune::delete_ids_in_tx(&mut tx, "garmin_activity_files", &edges).await?;
             coverage::cover(&mut tx, ACTIVITIES_SCOPE, e.covered.clone()).await?;
         }
         tx.commit().await?;
@@ -250,31 +250,21 @@ impl RawDb {
         wellness_files: bool,
         now: &IsoOffsetTimestamp,
     ) -> Result<()> {
-        for (on, table, owner, what) in [
-            (
-                activity_files,
-                "garmin_activity_files",
-                "activity_id",
-                "activity",
-            ),
-            (
-                wellness_files,
-                "garmin_wellness_files",
-                "calendar_date",
-                "day",
-            ),
+        for (on, table, what) in [
+            (activity_files, "garmin_activity_files", "activity"),
+            (wellness_files, "garmin_wellness_files", "day"),
         ] {
             let marker = format!("{REPAIRED_PREFIX}{table}");
             if !on || self.kept(&marker).await?.is_some() {
                 continue;
             }
-            // Audited: `table` and `owner` are literals from the list above.
+            // Audited: `table` is a literal from the list above.
             let ids: Vec<String> = Sql::dynamic(
                 sql_id!("garmin.find_file_edges_sharing_blake3"),
                 format!(
                     "SELECT id FROM {table} WHERE blake3 IN \
                  (SELECT blake3 FROM {table} WHERE blake3 IS NOT NULL \
-                  GROUP BY blake3 HAVING COUNT(DISTINCT {owner}) > 1) ORDER BY id"
+                  GROUP BY blake3 HAVING COUNT(DISTINCT owner_id) > 1) ORDER BY id"
                 ),
             )
             .query_scalar()
@@ -309,21 +299,19 @@ impl RawDb {
     /// no longer asks for them, so no run will fetch them and clear the
     /// row. Returns how many went.
     pub async fn delete_daily_problems_outside(&self, since: &str, end: &str) -> Result<u64> {
-        let done = sql!(
-            "garmin.delete_daily_problems_outside_range",
-            "DELETE FROM problems WHERE scope_kind = ? AND stage = ? \
-             AND scope_key LIKE 'garmin_daily:%' \
-             AND substr(scope_key, instr(scope_key, '#') + 1) NOT BETWEEN ? AND ?"
-        )
-        .query()
-        .bind(datalib_problems::ScopeKind::Entity.as_str())
-        .bind(datalib_problems::Stage::Fetch.as_str())
-        .bind(since)
-        .bind(end)
-        .execute(self.pool())
-        .await
-        .context("delete failed garmin_daily days outside the window")?;
-        Ok(done.rows_affected())
+        use datalib_etl::download_problems::{delete_record_problems, ids_with_fetch_problems};
+        let mut conn = self.pool().acquire().await?;
+        let outside: Vec<String> = ids_with_fetch_problems(&mut conn, "garmin_daily")
+            .await?
+            .into_iter()
+            .filter(|id| {
+                let day = id.rsplit_once('#').map_or(id.as_str(), |(_, day)| day);
+                !(since..=end).contains(&day)
+            })
+            .collect();
+        delete_record_problems(&mut conn, "garmin_daily", &outside)
+            .await
+            .context("delete failed garmin_daily days outside the window")
     }
 
     /// The value kept under `name` in `garmin_kept_values`, if one is.
@@ -363,46 +351,5 @@ async fn keep_in(
     .execute(&mut **tx)
     .await
     .with_context(|| format!("keep the value {name}"))?;
-    Ok(())
-}
-
-async fn delete_ids_in(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    table: &'static str,
-    ids: &[String],
-) -> Result<()> {
-    for chunk in ids.chunks(500) {
-        let placeholders = std::iter::repeat_n("?", chunk.len())
-            .collect::<Vec<_>>()
-            .join(",");
-        for stmt in [
-            format!("DELETE FROM {table} WHERE id IN ({placeholders})"),
-            format!("DELETE FROM {table}_bookkeeping WHERE id IN ({placeholders})"),
-        ] {
-            // Audited: `table` is `&'static str`; every id is bound.
-            let mut q =
-                Sql::dynamic(sql_id!("garmin.delete_rows_and_bookkeeping_by_id"), stmt).query();
-            for id in chunk {
-                q = q.bind(id);
-            }
-            q.execute(&mut **tx).await?;
-        }
-        // A row that is gone cannot fail to fetch any more.
-        // Audited: `placeholders` is a `?,?,?` run sized from the
-        // chunk; every key is bound.
-        let mut q = Sql::dynamic(
-            sql_id!("garmin.delete_entity_problems_by_id"),
-            format!(
-                "DELETE FROM problems INDEXED BY problems_by_scope \
-             WHERE scope_kind = ? AND scope_key IN ({placeholders})"
-            ),
-        )
-        .query()
-        .bind(datalib_problems::ScopeKind::Entity.as_str());
-        for id in chunk {
-            q = q.bind(format!("{table}:{id}"));
-        }
-        q.execute(&mut **tx).await?;
-    }
     Ok(())
 }

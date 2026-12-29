@@ -1,0 +1,26 @@
+{
+  "account_activity_v2": [
+    {
+      "action": "Login",
+      "timestamp": 12433770060,
+      "ip_address": "10.0.0.1",
+      "user_agent": "LCARS/4.7",
+      "datr_cookie": "tngc****",
+      "city": "San Francisco",
+      "region": "California",
+      "country": "US",
+      "site_name": "www.facebook.com"
+    },
+    {
+      "action": "Session updated",
+      "timestamp": 12599000000,
+      "ip_address": "10.0.0.2",
+      "user_agent": "PADD/2.1",
+      "datr_cookie": "tngc****",
+      "city": "",
+      "region": "",
+      "country": "",
+      "site_name": "www.facebook.com"
+    }
+  ]
+}

@@ -25,8 +25,6 @@
 #                                      vectors files beside it, each under
 #                                      its model's name
 #                                      (`:ingested_tng_pictures`).
-#   unified_grid_and_search_index/models/     the embedding model, linked in from
-#                                      bazel outputs.
 #   <stanza>/render_time_series/...    each time-series source's store, and
 #   unified_time_series_index/time_series_index/...  the index over them
 #                                      (from time_series.tar).
@@ -49,14 +47,14 @@
 # Usage: lay_tng_root.sh <out-root> <datalib_applet> <search_index.sqlite>
 #          <inference_cache.sqlite, its vectors files beside it> <rendered.tar>
 #          <time_series.tar> <config_body.toml> <library.tar>
-#          <embedding model .gguf> <file_inventory_tng/.file_inventory.toml>
+#          <file_inventory_tng/.file_inventory.toml>
 #
-# Nothing about the host's home directory: the embedding model arrives
-# as a bazel input.
+# The root holds no model: a process that searches it by meaning finds
+# the embedding model in its models folder (`DATALIB_MODELS_DIR`).
 
 set -euo pipefail
 
-[[ $# -eq 10 ]] || { echo "usage: $0 <out-root> <datalib_applet> <search_index.sqlite> <inference_cache.sqlite> <rendered.tar> <time_series.tar> <config_body.toml> <library.tar> <model.gguf> <.file_inventory.toml>" >&2; exit 2; }
+[[ $# -eq 9 ]] || { echo "usage: $0 <out-root> <datalib_applet> <search_index.sqlite> <inference_cache.sqlite> <rendered.tar> <time_series.tar> <config_body.toml> <library.tar> <.file_inventory.toml>" >&2; exit 2; }
 OUT_ROOT="$1"
 APPLET_BIN="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 DB_FILE="$3"
@@ -65,8 +63,7 @@ RENDERED_TAR="$5"
 TIME_SERIES_TAR="$6"
 CONFIG_BODY="$7"
 LIBRARY_TAR="$8"
-EMBED_MODEL="$9"
-FILE_INVENTORY_BREADCRUMB="${10}"
+FILE_INVENTORY_BREADCRUMB="$9"
 [[ -x "$APPLET_BIN" ]]    || { echo "ERROR: datalib_applet not found at $APPLET_BIN" >&2; exit 1; }
 [[ -f "$DB_FILE" ]]       || { echo "ERROR: search_index.sqlite not found at $DB_FILE" >&2; exit 1; }
 [[ -f "$VECTORS_FILE" ]]  || { echo "ERROR: inference_cache.sqlite not found at $VECTORS_FILE" >&2; exit 1; }
@@ -74,7 +71,6 @@ FILE_INVENTORY_BREADCRUMB="${10}"
 [[ -f "$TIME_SERIES_TAR" ]] || { echo "ERROR: time_series.tar not found at $TIME_SERIES_TAR" >&2; exit 1; }
 [[ -f "$CONFIG_BODY" ]]   || { echo "ERROR: config_body.toml not found at $CONFIG_BODY" >&2; exit 1; }
 [[ -f "$LIBRARY_TAR" ]]   || { echo "ERROR: library.tar not found at $LIBRARY_TAR" >&2; exit 1; }
-[[ -s "$EMBED_MODEL" ]]   || { echo "ERROR: embedding model not found at $EMBED_MODEL" >&2; exit 1; }
 [[ -f "$FILE_INVENTORY_BREADCRUMB" ]] || { echo "ERROR: file_inventory_tng fixture not found at $FILE_INVENTORY_BREADCRUMB" >&2; exit 1; }
 
 mkdir -p "$OUT_ROOT"
@@ -143,14 +139,6 @@ command = "'$APPLET_BIN' photos"
 network = "none"
 EOF
 } > "$OUT_ROOT/config.toml"
-
-# The embedding model, where a search of this root looks for it
-# (`datalib_embedding_models::models_dir_for`): every search by meaning embeds
-# the query. A link to the model rather than a copy in every root, the
-# same assumption the applet `command` above already makes.
-MODELS_DIR="$OUT_ROOT/unified_grid_and_search_index/models"
-mkdir -p "$MODELS_DIR"
-ln -sfn "$(cd "$(dirname "$EMBED_MODEL")" && pwd)/$(basename "$EMBED_MODEL")" "$MODELS_DIR/$(basename "$EMBED_MODEL")"
 
 # Drop the TNG-themed scan tree into the root as `file_inventory_scan/`. It's a plain
 # directory the `file_inventory` (Unison-style) scanner can index; nothing renders it

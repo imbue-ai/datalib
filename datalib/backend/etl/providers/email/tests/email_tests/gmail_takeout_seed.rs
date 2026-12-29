@@ -306,7 +306,7 @@ async fn bodies(m: &Mirror) -> i64 {
     m.read(|db: RawDb| async move {
         test_sql!(
             "SELECT count(*) FROM emails e JOIN email_blobs b
-             ON b.email_id = e.id WHERE b.blake3 IS NOT NULL"
+             ON b.owner_id = e.id WHERE b.blake3 IS NOT NULL"
         )
         .query_scalar()
         .fetch_one(db.pool())

@@ -2,7 +2,7 @@
 
 use clap::Parser;
 use datalib_cli_help::Example;
-use datalib_http::{router, AllowedHosts, ApiToken, FrameAncestors};
+use datalib_http::{router, AllowedHosts, ApiToken, FrameAncestors, ReadOnly};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
@@ -17,10 +17,13 @@ pick a port). Every route needs the API token it writes to \
 <data_root>/system/api-token on each start, sent as \
 `Authorization: Bearer <token>`; DATALIB_TOKEN pins it instead. The \
 guides <origin>/agent/config.md and <origin>/agent/cards.md need no token. \
-It answers only to a request sent to localhost, a name under .localhost, \
-127.0.0.1, [::1] or Imbue Studio's names (*.personal-imbue.com, \
-studio.imbue.com); DATALIB_ALLOWED_HOSTS adds the names a proxy or \
-another machine reaches it by (`datalib.lan *.proxy.example`).";
+A request that carries the token is answered whatever name it was sent to; \
+one that does not only when sent to localhost, a name under .localhost, \
+127.0.0.1, [::1] or a name DATALIB_ALLOWED_HOSTS lists \
+(`datalib.lan *.proxy.example`, no port); sent anywhere else, it gets a 421. \
+With --read-only it answers only the routes that read, and starts \
+only the applets that say they answer only reads, so a visitor holding \
+the token still cannot change the library or run a program.";
 
 const EXAMPLES: &[Example] = &[
     Example {
@@ -84,10 +87,17 @@ struct Args {
     /// without starting a server.
     #[arg(long)]
     init: bool,
+
+    /// Answer only the routes that read, and start only the applets that
+    /// say they answer only reads: for a library served to visitors who
+    /// hold the token, such as a demo on the web. Each applet is started
+    /// with `--read-only` too.
+    #[arg(long)]
+    read_only: bool,
 }
 
 fn rfc3339(s: &str) -> Result<String, String> {
-    chrono::DateTime::parse_from_rfc3339(s)
+    datalib_time::parse_strict(s)
         .map(|_| s.to_string())
         .map_err(|e| format!("not RFC 3339 with an offset: {e}"))
 }
@@ -168,9 +178,17 @@ async fn main() -> anyhow::Result<()> {
     let allowed_hosts = AllowedHosts::from_env()?;
     if !allowed_hosts.names().is_empty() {
         tracing::info!(
-            "answers to {} besides the loopback names",
+            "answers to {} without a token, besides the loopback names",
             allowed_hosts.names().join(" ")
         );
+    }
+    let read_only = if args.read_only {
+        ReadOnly::On
+    } else {
+        ReadOnly::Off
+    };
+    if read_only.is_on() {
+        tracing::info!("serving the library read-only: every route but its reads is refused");
     }
 
     let listener = tokio::net::TcpListener::bind(&bind).await?;
@@ -227,6 +245,7 @@ async fn main() -> anyhow::Result<()> {
         api_token,
         frame_ancestors,
         allowed_hosts,
+        read_only,
     )
     .await?;
 
@@ -236,6 +255,7 @@ async fn main() -> anyhow::Result<()> {
     // on the way out.
     let applets = state.applets.clone();
     let sync = state.sync.clone();
+    let app = state.app.clone();
     let shutting_down = state.shutting_down.clone();
     axum::serve(listener, router(state))
         .with_graceful_shutdown(async move {
@@ -245,7 +265,9 @@ async fn main() -> anyhow::Result<()> {
         .await?;
     tracing::info!("datalib-http: shutting down, stopping applets and syncs");
     applets.shutdown();
-    if !sync.shutdown(SYNC_STOP_WAIT).await {
+    let steps_stopped = sync.shutdown(SYNC_STOP_WAIT).await;
+    app.close().await;
+    if !steps_stopped {
         // A step still checkpointing on its SIGINT would be SIGKILLed by
         // the runtime's teardown, which drops its handle. Exiting instead
         // leaves it to finish stopping, and the next boot closes the run.

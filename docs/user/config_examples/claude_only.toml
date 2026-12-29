@@ -22,7 +22,7 @@ api = {}
 [[steps]]
 id = "claude_chats/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "any"
+network = "none"
 reads = "pinned"
 inputs = ["claude_chats/ingest"]
 
@@ -40,7 +40,8 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
-network = "any"
+config_entries = true
+network = "none"
 reads = "pinned"
 locks = ["index"]
 inputs = ["*/render_markdown"]
@@ -48,7 +49,7 @@ inputs = ["*/render_markdown"]
 # The app's own surface: `unified_grid_and_search_index` serves the grid, the document
 # view and the document picker. Without it the UI has no search — it is
 # an applet rather than a built-in so the backend does not have to know
-# what a grid row is.
+# what a node is.
 [[applets]]
 group = "unified_grid_and_search_index"
 id = "unified_grid_and_search_index"
@@ -61,7 +62,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "any"
+network = "none"
 
 # The Annotations app: labels, stars, thumbs and comments on anything, the
 # contacts' labels among them. `datalib-step help annotations-app`.
@@ -69,7 +70,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "any"
+network = "none"
 
 # The verbs `datalib-step` takes (docs/dev/step_protocol.md § Verbs).
 [[programs]]

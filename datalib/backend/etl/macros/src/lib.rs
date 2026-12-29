@@ -462,15 +462,24 @@ struct IndexSpec {
     columns: Vec<String>,
     /// Covers only the rows whose first column is not NULL (`filled_index`).
     only_filled: bool,
+    /// No two rows hold the same (`unique_index`).
+    unique: bool,
 }
 
-fn parse_raw_table_attrs(
-    attrs: &[Attribute],
-    struct_name: &Ident,
-) -> syn::Result<(String, Option<String>, Vec<IndexSpec>)> {
+/// What `#[raw_table(...)]` says of a table.
+struct RawTableAttrs {
+    table: String,
+    primary_key: Option<String>,
+    indexes: Vec<IndexSpec>,
+    /// Each `check = "…"`: a condition every row meets, as a table CHECK.
+    checks: Vec<LitStr>,
+}
+
+fn parse_raw_table_attrs(attrs: &[Attribute], struct_name: &Ident) -> syn::Result<RawTableAttrs> {
     let mut table: Option<String> = None;
     let mut primary_key: Option<String> = None;
     let mut indexes: Vec<IndexSpec> = Vec::new();
+    let mut checks: Vec<LitStr> = Vec::new();
     let mut saw_attr = false;
     for attr in attrs {
         if !attr.path().is_ident("raw_table") {
@@ -488,9 +497,13 @@ fn parse_raw_table_attrs(
                 let lit: LitStr = meta.value()?.parse()?;
                 indexes.push(parse_index_spec(&lit)?);
                 Ok(())
+            } else if meta.path.is_ident("check") {
+                checks.push(meta.value()?.parse()?);
+                Ok(())
             } else {
                 Err(meta.error(
-                    "unknown #[raw_table(...)] key; supported keys: `table`, `primary_key`, `index`",
+                    "unknown #[raw_table(...)] key; supported keys: `table`, `primary_key`, \
+                     `index`, `check`",
                 ))
             }
         })?;
@@ -504,7 +517,12 @@ fn parse_raw_table_attrs(
     let table = table.ok_or_else(|| {
         syn::Error::new_spanned(struct_name, "#[raw_table(table = \"...\")] is required")
     })?;
-    Ok((table, primary_key, indexes))
+    Ok(RawTableAttrs {
+        table,
+        primary_key,
+        indexes,
+        checks,
+    })
 }
 
 fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
@@ -531,12 +549,18 @@ fn parse_index_spec(lit: &LitStr) -> syn::Result<IndexSpec> {
         name,
         columns,
         only_filled: false,
+        unique: false,
     })
 }
 
 fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
     let struct_name = input.ident.clone();
-    let (table, pk_attr, indexes) = parse_raw_table_attrs(&input.attrs, &struct_name)?;
+    let RawTableAttrs {
+        table,
+        primary_key: pk_attr,
+        indexes,
+        checks,
+    } = parse_raw_table_attrs(&input.attrs, &struct_name)?;
     let fields = collect_named_fields(&input)?;
 
     // Index DDLs are mode-independent — they only reference column
@@ -574,6 +598,13 @@ fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
 
     let table_lit = LitStr::new(&table, proc_macro2::Span::call_site());
 
+    if let (Some(_), Some(check)) = (wire_ident, checks.first()) {
+        return Err(syn::Error::new_spanned(
+            check,
+            "`check` is for a table with no payload; a payload table's DDL is \
+             `wire_payload_table_ddl`'s",
+        ));
+    }
     let (ddl_tokens, bulk_impl) = if let Some(wp) = wire_ident {
         // ── Payload mode ────────────────────────────────────────────
         if let Some(pk) = &pk_attr {
@@ -670,7 +701,11 @@ fn expand_raw_table(input: DeriveInput) -> syn::Result<TokenStream2> {
             })
             .collect::<Vec<_>>()
             .join(",\n    ");
-        let ddl_string = format!("CREATE TABLE IF NOT EXISTS {table} (\n    {body}\n)");
+        let checks: String = checks
+            .iter()
+            .map(|c| format!(",\n    CHECK ({})", c.value()))
+            .collect();
+        let ddl_string = format!("CREATE TABLE IF NOT EXISTS {table} (\n    {body}{checks}\n)");
         let ddl_lit = LitStr::new(&ddl_string, proc_macro2::Span::call_site());
 
         let pk_ident = pk_field.ident.as_ref().expect("named field");
@@ -760,78 +795,37 @@ pub fn derive_cas_edge_row(input: TokenStream) -> TokenStream {
 
 fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
     let struct_name = input.ident.clone();
-    let (table, owning_index) = parse_cas_edge_table_attr(&input.attrs, &struct_name)?;
+    let (table, owner_index) = parse_cas_edge_table_attr(&input.attrs, &struct_name)?;
     let fields = collect_named_fields(&input)?;
-    if fields.len() != 4 {
+    let shape = [
+        ("id", false),
+        ("owner_id", false),
+        ("name", false),
+        ("blake3", true),
+    ];
+    let wrong = fields.len() != shape.len()
+        || fields.iter().zip(shape).any(|(field, (name, nullable))| {
+            field.ident.as_ref().is_none_or(|i| i != name)
+                || if nullable {
+                    !is_option_string(&field.ty)
+                } else {
+                    !is_plain_string(&field.ty)
+                }
+        });
+    if wrong {
         return Err(syn::Error::new_spanned(
             &struct_name,
-            "CasEdgeRow requires exactly 4 fields: id, <owning>, <ref>, blake3",
-        ));
-    }
-    let id_field = fields[0];
-    let owning_field = fields[1];
-    let ref_field = fields[2];
-    let blake3_field = fields[3];
-
-    // Field-name discipline: first must be `id`, last must be
-    // `blake3`. The middle two carry the column names.
-    let id_ident = id_field.ident.as_ref().expect("named field");
-    let blake3_ident = blake3_field.ident.as_ref().expect("named field");
-    if id_ident != "id" {
-        return Err(syn::Error::new_spanned(
-            id_field,
-            "CasEdgeRow's first field must be named `id`",
-        ));
-    }
-    if blake3_ident != "blake3" {
-        return Err(syn::Error::new_spanned(
-            blake3_field,
-            "CasEdgeRow's last field must be named `blake3`",
-        ));
-    }
-    if !is_plain_string(&id_field.ty) {
-        return Err(syn::Error::new_spanned(
-            &id_field.ty,
-            "CasEdgeRow's `id` field must be `String`",
-        ));
-    }
-    if !is_option_string(&blake3_field.ty) {
-        return Err(syn::Error::new_spanned(
-            &blake3_field.ty,
-            "CasEdgeRow's `blake3` field must be `Option<String>`",
-        ));
-    }
-    if !is_plain_string(&owning_field.ty) {
-        return Err(syn::Error::new_spanned(
-            &owning_field.ty,
-            "CasEdgeRow's owning-FK field must be `String`",
-        ));
-    }
-    if !is_plain_string(&ref_field.ty) {
-        return Err(syn::Error::new_spanned(
-            &ref_field.ty,
-            "CasEdgeRow's ref-id field must be `String`",
+            "CasEdgeRow requires exactly these fields, in this order: \
+             id: String, owner_id: String, name: String, blake3: Option<String>",
         ));
     }
 
-    let owning_ident = owning_field.ident.as_ref().expect("named field");
-    let ref_ident = ref_field.ident.as_ref().expect("named field");
-    let owning_name = owning_ident.to_string();
-    let ref_name = ref_ident.to_string();
-
-    let table_lit = LitStr::new(&table, proc_macro2::Span::call_site());
-    let owning_lit = LitStr::new(&owning_name, proc_macro2::Span::call_site());
-    let ref_lit = LitStr::new(&ref_name, proc_macro2::Span::call_site());
-    let by_ref_lit = LitStr::new(
-        &format!("{table}_by_{ref_name}"),
-        proc_macro2::Span::call_site(),
-    );
-    let by_owning = if owning_index {
-        let lit = LitStr::new(
-            &format!("{table}_by_{owning_name}"),
-            proc_macro2::Span::call_site(),
-        );
-        quote! { ::std::option::Option::Some(#lit) }
+    let lit = |s: &str| LitStr::new(s, proc_macro2::Span::call_site());
+    let table_lit = lit(&table);
+    let by_name = lit(&format!("{table}_by_name"));
+    let by_owner_id = if owner_index {
+        let index = lit(&format!("{table}_by_owner_id"));
+        quote! { ::std::option::Option::Some(#index) }
     } else {
         quote! { ::std::option::Option::None }
     };
@@ -839,11 +833,11 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
     Ok(quote! {
         impl ::datalib_etl::bulk::BulkUpsertable for #struct_name {
             const TABLE: &'static str = #table_lit;
-            const TYPED_COLUMNS: &'static [&'static str] = &[#owning_lit, #ref_lit, "blake3"];
+            const TYPED_COLUMNS: &'static [&'static str] = &["owner_id", "name", "blake3"];
             const PAYLOAD_COLUMN: ::std::option::Option<&'static str> = ::std::option::Option::None;
 
             fn id(&self) -> &str {
-                &self.#id_ident
+                &self.id
             }
 
             fn bind_into<'q>(
@@ -858,23 +852,21 @@ fn expand_cas_edge_row(input: DeriveInput) -> syn::Result<TokenStream2> {
                 ::sqlx::Sqlite,
                 ::sqlx::sqlite::SqliteArguments,
             > {
-                q.bind(&self.#id_ident)
-                    .bind(&self.#owning_ident)
-                    .bind(&self.#ref_ident)
-                    .bind(self.#blake3_ident.as_deref())
+                q.bind(&self.id)
+                    .bind(&self.owner_id)
+                    .bind(&self.name)
+                    .bind(self.blake3.as_deref())
             }
         }
 
         impl ::datalib_etl::blob_cas::CasEdgeRow for #struct_name {
-            const OWNING_COLUMN: &'static str = #owning_lit;
-            const REF_COLUMN: &'static str = #ref_lit;
-            const BY_OWNING_INDEX: ::std::option::Option<&'static str> = #by_owning;
-            const BY_REF_INDEX: &'static str = #by_ref_lit;
+            const BY_OWNER_ID: ::std::option::Option<&'static str> = #by_owner_id;
+            const BY_NAME: &'static str = #by_name;
         }
     })
 }
 
-/// The table, and whether the owning column gets an index.
+/// The table, and whether `owner_id` gets an index.
 fn parse_cas_edge_table_attr(
     attrs: &[Attribute],
     struct_name: &Ident,
@@ -884,26 +876,26 @@ fn parse_cas_edge_table_attr(
             continue;
         }
         let mut table: Option<String> = None;
-        let mut owning_index = true;
+        let mut owner_index = true;
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("table") {
                 let lit: LitStr = meta.value()?.parse()?;
                 table = Some(lit.value());
                 Ok(())
-            } else if meta.path.is_ident("owning_index") {
+            } else if meta.path.is_ident("owner_index") {
                 let lit: syn::LitBool = meta.value()?.parse()?;
-                owning_index = lit.value;
+                owner_index = lit.value;
                 Ok(())
             } else {
                 Err(meta.error(
-                    "unknown #[cas_edge_row(...)] key; supported keys: `table`, `owning_index`",
+                    "unknown #[cas_edge_row(...)] key; supported keys: `table`, `owner_index`",
                 ))
             }
         })?;
         let table = table.ok_or_else(|| {
             syn::Error::new_spanned(attr, "#[cas_edge_row(table = \"...\")] is required")
         })?;
-        return Ok((table, owning_index));
+        return Ok((table, owner_index));
     }
     Err(syn::Error::new_spanned(
         struct_name,
@@ -924,19 +916,72 @@ fn is_option_string(ty: &Type) -> bool {
 /// Derive the portable `CREATE TABLE` surface (`DDL` + `TABLES` +
 /// `COLUMNS` module consts) for a hand-written *presentation* row
 /// struct — the denormalized tables that back the grid / UI
-/// (`datalib_nodes`, `edges`, `documents`).
+/// (`datalib_nodes`, `edges`, `node_renders`).
 #[proc_macro_derive(PortableTable, attributes(portable_table, col, derived))]
 pub fn derive_portable_table(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
-    match expand_portable_table(input) {
+    match expand_portable_table(input, None) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
+    }
+}
+
+/// The second half of a `PortableTable` with a `#[col(embed = m)]` field.
+/// A derive sees only its own struct, so it hands the struct to `m!`, the
+/// embedded struct's crate's list of its columns, which calls this back
+/// with the struct, that list and the `CHECK`s the columns hold to:
+/// `{ struct } { columns } { "check", … }`.
+#[doc(hidden)]
+#[proc_macro]
+pub fn __portable_table_embedded(input: TokenStream) -> TokenStream {
+    let EmbeddedCall { input, embedded } = parse_macro_input!(input as EmbeddedCall);
+    match expand_portable_table(input, Some(embedded)) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+struct EmbeddedCall {
+    input: DeriveInput,
+    embedded: Embedded,
+}
+
+/// What an embedded struct's crate says of it: its columns, in order,
+/// and the table `CHECK` expressions they hold to.
+struct Embedded {
+    columns: Vec<Field>,
+    checks: Vec<LitStr>,
+}
+
+impl syn::parse::Parse for EmbeddedCall {
+    fn parse(stream: syn::parse::ParseStream) -> syn::Result<Self> {
+        let item;
+        syn::braced!(item in stream);
+        let input: DeriveInput = item.parse()?;
+        let list;
+        syn::braced!(list in stream);
+        let columns = list
+            .parse_terminated(Field::parse_named, syn::Token![,])?
+            .into_iter()
+            .collect();
+        let held;
+        syn::braced!(held in stream);
+        let checks = held
+            .parse_terminated(|s| s.parse::<LitStr>(), syn::Token![,])?
+            .into_iter()
+            .collect();
+        Ok(EmbeddedCall {
+            input,
+            embedded: Embedded { columns, checks },
+        })
     }
 }
 
 struct PortableColumn {
     name: String,
     decl: String,
+    /// What the column holds, for `SAYS`.
+    says: String,
     /// How this column's value is bound in the generated
     /// `BulkUpsertable::bind_into`. A struct field binds itself; a
     /// `#[derived]` column has no field to bind, so it calls a
@@ -947,7 +992,12 @@ struct PortableColumn {
     variants: Option<TokenStream2>,
 }
 
-fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
+/// `embedded` is `None` from the derive, and what the embedded struct's
+/// crate says of it once its macro has called back.
+fn expand_portable_table(
+    input: DeriveInput,
+    embedded: Option<Embedded>,
+) -> syn::Result<TokenStream2> {
     let struct_name = input.ident.clone();
     let PortableTableAttr {
         table,
@@ -957,9 +1007,50 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
     } = parse_portable_table_attr(&input.attrs, &struct_name)?;
     let fields = collect_named_fields(&input)?;
 
+    // A field `#[col(embed = m)]` stands for the columns `m!` lists. Each
+    // is a column with a field path of `self.<field>.<column>`.
+    let mut flat: Vec<(&Field, TokenStream2)> = Vec::new();
+    let mut embeds = 0;
+    for f in &fields {
+        let ident = f.ident.as_ref().expect("named field");
+        let Some(list) = parse_embed_attr(f)? else {
+            flat.push((f, quote! { self.#ident }));
+            continue;
+        };
+        embeds += 1;
+        if embeds > 1 {
+            return Err(syn::Error::new_spanned(
+                f,
+                "a PortableTable embeds one struct; add support for more rather than \
+                 declaring a second one's columns by hand",
+            ));
+        }
+        let Some(Embedded { columns, .. }) = &embedded else {
+            return Ok(quote! {
+                #list! { (::datalib_etl_macros::__portable_table_embedded) { #input } }
+            });
+        };
+        for c in columns {
+            if parse_embed_attr(c)?.is_some() {
+                return Err(syn::Error::new_spanned(
+                    c,
+                    "an embedded struct embeds nothing",
+                ));
+            }
+            let inner = c.ident.as_ref().expect("named field");
+            if *inner == primary_key.trim() {
+                return Err(syn::Error::new_spanned(
+                    f,
+                    format!("{inner} is the primary key of {table}, so it is a field of its own"),
+                ));
+            }
+            flat.push((c, quote! { self.#ident.#inner }));
+        }
+    }
+
     let mut columns: Vec<PortableColumn> = Vec::new();
     let mut pk_is_text = false;
-    for f in &fields {
+    for (f, access) in &flat {
         let ident = f.ident.as_ref().expect("named field");
         let name = ident.to_string();
         let ColAttr {
@@ -985,13 +1076,13 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
             // A closed vocabulary: the field is a `Copy` enum with
             // `as_str(self) -> &'static str` (strum's `IntoStaticStr`),
             // stored as the text `as_str` spells. Readers parse it back
-            // with the enum's `parse`, never compare the column to a
+            // with the enum's `parse` and never compare the column to a
             // literal.
-            (true, _) if is_option(&f.ty) => quote! { self.#ident.map(|v| v.as_str()) },
-            (true, _) => quote! { self.#ident.as_str() },
-            (false, Some(PromotedKind::TextNotNull)) => quote! { &self.#ident },
-            (false, Some(PromotedKind::TextNullable)) => quote! { self.#ident.as_deref() },
-            (false, None) if is_byte_vec(&f.ty) => quote! { &self.#ident },
+            (true, _) if is_option(&f.ty) => quote! { #access.map(|v| v.as_str()) },
+            (true, _) => quote! { #access.as_str() },
+            (false, Some(PromotedKind::TextNotNull)) => quote! { &#access },
+            (false, Some(PromotedKind::TextNullable)) => quote! { #access.as_deref() },
+            (false, None) if is_byte_vec(&f.ty) => quote! { &#access },
             (
                 false,
                 Some(
@@ -1001,7 +1092,7 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
                     | PromotedKind::RealNullable
                     | PromotedKind::BoolNotNull,
                 ),
-            ) => quote! { self.#ident },
+            ) => quote! { #access },
             (false, None) => return Err(syn::Error::new_spanned(
                 &f.ty,
                 "PortableTable can only bind String, i64, f64, bool, Vec<u8> or Option of the first \
@@ -1014,7 +1105,8 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
             quote! { <#inner as ::strum::VariantArray>::VARIANTS }
         });
         columns.push(PortableColumn {
-            name,
+            says: first_paragraph(&f.attrs),
+            name: name.clone(),
             decl,
             bind,
             span: ident.span(),
@@ -1036,6 +1128,7 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
             // silently write NULL.
             let hook = Ident::new(&format!("derived_{dname}"), proc_macro2::Span::call_site());
             columns.push(PortableColumn {
+                says: format!("`{name}` in UTC, worked out from it when the row is stored."),
                 decl: format!("{dname} {dsql}"),
                 name: dname,
                 bind: quote! { self.#hook() },
@@ -1064,6 +1157,7 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
                 ),
             ));
         }
+        let unique = if ix.unique { "UNIQUE " } else { "" };
         let only_filled = if ix.only_filled {
             format!(" WHERE {} IS NOT NULL", ix.columns[0])
         } else {
@@ -1071,7 +1165,7 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
         };
         index_ddl_lits.push(LitStr::new(
             &format!(
-                "CREATE INDEX IF NOT EXISTS {name} ON {table}({cols}){only_filled}",
+                "CREATE {unique}INDEX IF NOT EXISTS {name} ON {table}({cols}){only_filled}",
                 name = ix.name,
                 cols = ix.columns.join(", "),
             ),
@@ -1081,6 +1175,9 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
 
     let mut decl_lines: Vec<String> = columns.iter().map(|c| c.decl.clone()).collect();
     decl_lines.push(format!("PRIMARY KEY ({primary_key})"));
+    for check in embedded.iter().flat_map(|e| &e.checks) {
+        decl_lines.push(format!("CHECK ({})", check.value()));
+    }
     let body = decl_lines.join(",\n    ");
     let ddl = format!("CREATE TABLE IF NOT EXISTS {table} (\n    {body}\n)");
 
@@ -1094,6 +1191,10 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
         .iter()
         .map(|c| LitStr::new(&c.name, proc_macro2::Span::call_site()))
         .collect();
+
+    let says = std::iter::once(("*", first_paragraph(&input.attrs)))
+        .chain(columns.iter().map(|c| (c.name.as_str(), c.says.clone())))
+        .map(|(column, says)| quote! { (#column, #says) });
 
     // The write path. TYPED_COLUMNS and the bind order below are built
     // from one list, so they cannot disagree — which is the failure the
@@ -1180,11 +1281,32 @@ fn expand_portable_table(input: DeriveInput) -> syn::Result<TokenStream2> {
         /// load-time-derived columns).
         pub const COLUMNS: &[(&str, &[&str])] = &[(#table_lit, &[#(#col_lits),*])];
 
+        /// What the table (`*`) and each column holds: the first
+        /// paragraph of its doc comment, empty where it has none.
+        pub const SAYS: &[(&str, &[(&str, &str)])] = &[(#table_lit, &[#(#says),*])];
+
         /// `(table_name, CREATE INDEX IF NOT EXISTS …)` for each declared
         /// `index`. Separate from `DDL` so a store creates them only when
         /// it wants them.
         pub const INDEXES: &[(&str, &str)] = &[#((#index_table_lits, #index_ddl_lits)),*];
     })
+}
+
+/// The first paragraph of a doc comment, on one line, a link to a Rust
+/// item as the item's name.
+fn first_paragraph(attrs: &[Attribute]) -> String {
+    let lines = attrs.iter().filter_map(|a| match &a.meta {
+        syn::Meta::NameValue(doc) if doc.path.is_ident("doc") => match &doc.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(line),
+                ..
+            }) => Some(line.value().trim().to_string()),
+            _ => None,
+        },
+        _ => None,
+    });
+    let first: Vec<String> = lines.take_while(|line| !line.is_empty()).collect();
+    first.join(" ").replace("[`", "`").replace("`]", "`")
 }
 
 /// `#[portable_table(...)]`, parsed. Each index keeps its literal so an
@@ -1228,13 +1350,21 @@ fn parse_portable_table_attr(
                 };
                 indexes.push((lit, spec));
                 Ok(())
+            } else if meta.path.is_ident("unique_index") {
+                let lit: LitStr = meta.value()?.parse()?;
+                let spec = IndexSpec {
+                    unique: true,
+                    ..parse_index_spec(&lit)?
+                };
+                indexes.push((lit, spec));
+                Ok(())
             } else if meta.path.is_ident("search") {
                 search = Some(portable_search::parse_table_search(&meta)?);
                 Ok(())
             } else {
                 Err(meta.error(
                     "unknown #[portable_table(...)] key; supported keys: `table`, `primary_key`, \
-                     `index`, `filled_index`, `search`",
+                     `index`, `filled_index`, `unique_index`, `search`",
                 ))
             }
         })?;
@@ -1255,6 +1385,30 @@ fn parse_portable_table_attr(
         struct_name,
         "#[derive(PortableTable)] requires #[portable_table(table = \"…\", primary_key = \"…\")]",
     ))
+}
+
+/// `m` of `#[col(embed = m)]`: the macro that lists the field's
+/// columns, which the field's own crate exports.
+fn parse_embed_attr(field: &Field) -> syn::Result<Option<syn::Path>> {
+    let mut list = None;
+    for attr in &field.attrs {
+        if !attr.path().is_ident("col") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("embed") {
+                list = Some(meta.value()?.parse::<syn::Path>()?);
+            } else if meta.input.peek(syn::Token![=]) {
+                meta.value()?.parse::<syn::Expr>()?;
+            } else if meta.input.peek(syn::token::Paren) {
+                let inside;
+                syn::parenthesized!(inside in meta.input);
+                inside.parse::<TokenStream2>()?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(list)
 }
 
 struct ColAttr {
@@ -1291,6 +1445,7 @@ fn parse_col_attr(field: &Field) -> syn::Result<ColAttr> {
         })?;
         let sql =
             sql.ok_or_else(|| syn::Error::new_spanned(attr, "#[col(sql = \"...\")] is required"))?;
+        check_declared_type(attr, &sql)?;
         return Ok(ColAttr {
             sql,
             is_enum,
@@ -1300,6 +1455,26 @@ fn parse_col_attr(field: &Field) -> syn::Result<ColAttr> {
     Err(syn::Error::new_spanned(
         field,
         "every #[derive(PortableTable)] field needs #[col(sql = \"…\")]",
+    ))
+}
+
+/// The types a column may declare: SQLite's four storage classes, each
+/// spelled one way. Any other name (`VARCHAR(64)`, `BIGINT`) only maps
+/// onto one of these by SQLite's affinity rules, and a length in it is
+/// never checked, so it says something about the column that is not so.
+const DECLARED_TYPES: &[&str] = &["TEXT", "INTEGER", "REAL", "BLOB"];
+
+fn check_declared_type(span: &impl quote::ToTokens, sql: &str) -> syn::Result<()> {
+    let ty = sql.split_whitespace().next().unwrap_or("");
+    if DECLARED_TYPES.contains(&ty) {
+        return Ok(());
+    }
+    Err(syn::Error::new_spanned(
+        span,
+        format!(
+            "`{sql}` declares the type `{ty}`; a column declares one of {}",
+            DECLARED_TYPES.join(", ")
+        ),
     ))
 }
 
@@ -1346,6 +1521,7 @@ fn parse_derived_attrs(field: &Field) -> syn::Result<Vec<Derived>> {
                 "#[derived(name = \"...\", sql = \"...\")] needs `sql`",
             )
         })?;
+        check_declared_type(attr, &sql)?;
         out.push(Derived { name, sql, search });
     }
     Ok(out)
@@ -1377,4 +1553,22 @@ fn is_option(ty: &Type) -> bool {
         .last()
         .map(|seg| seg.ident == "Option")
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `#[col(sql)]` naming anything but the four storage classes does
+    /// not compile, whatever follows the type.
+    #[test]
+    fn a_column_declares_one_of_the_four_types() {
+        let span = quote::quote!(x);
+        for ok in ["TEXT", "INTEGER", "REAL", "BLOB", "INTEGER DEFAULT 0"] {
+            assert!(check_declared_type(&span, ok).is_ok(), "{ok}");
+        }
+        for bad in ["VARCHAR(64)", "INT", "BIGINT", "BOOLEAN", "text", ""] {
+            assert!(check_declared_type(&span, bad).is_err(), "{bad}");
+        }
+    }
 }

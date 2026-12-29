@@ -24,7 +24,7 @@ pub const TABLES: &[&str] = &[
     "account",
     "users",
     "guilds",
-    "members",
+    "account_memberships",
     "roles",
     "channels",
     "messages",

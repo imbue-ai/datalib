@@ -5,12 +5,36 @@ import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { SearchKeySpec } from "@/api";
+import type { LibraryChild, SearchKeySpec } from "@/api";
 import { fieldExtensions, setKeys } from "./field";
+
+/** jsdom has no `EventSource`; nothing here follows the live stream. */
+vi.mock("@/live", async (actual) => ({
+  ...(await actual<typeof import("@/live")>()),
+  subscribeLive: () => () => {},
+}));
+
+const ALBUM = "1701d000-abcd-4e00-a000-0000000000ef";
+
+/** The library knows one node, the album. */
+vi.mock("@/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api")>()),
+  fetchLibraryNodes: vi.fn(async (names: string[]) => {
+    const album: LibraryChild = {
+      name: `datalib:node/${ALBUM}`,
+      label: "Ten Forward",
+      kind: "Apple Photos Album",
+      has_children: false,
+    };
+    return new Map(names.filter((n) => n === album.name).map((n) => [n, album]));
+  }),
+}));
 
 const KEYS: SearchKeySpec[] = [
   { key: "after", aliases: [], values: { kind: "stamp" }, partial: false },
   { key: "before", aliases: [], values: { kind: "stamp" }, partial: false },
+  { key: "at", aliases: [], values: { kind: "node" }, partial: false },
+  { key: "under", aliases: [], values: { kind: "node" }, partial: false },
 ];
 
 const views: EditorView[] = [];
@@ -81,5 +105,23 @@ describe("a date in the field", () => {
     expect(dateChips(view)).toBe(0);
     view.contentDOM.blur();
     await vi.waitFor(() => expect(dateChips(view)).toBe(1), { timeout: 2000 });
+  });
+});
+
+const nodeChips = (view: EditorView) =>
+  [...view.contentDOM.querySelectorAll<HTMLElement>("a.chip[data-node]")].map(
+    (a) => a.dataset.shownAs,
+  );
+
+describe("a node in the field", () => {
+  /** `at:` and `under:` showed the uuid a place is searched by, which
+   *  says nothing to a person; the chip says which place it is. */
+  it("draws an at: or under: value as the node's chip, titled once the library answers", async () => {
+    const q = `under:Off-Duty-${ALBUM.replace(/-/g, "")} -at:${ALBUM} under:riker`;
+    const view = field(q);
+    await vi.waitFor(() => expect(nodeChips(view)).toEqual(["Ten Forward", "Ten Forward"]), {
+      timeout: 2000,
+    });
+    expect(view.state.doc.toString()).toBe(q);
   });
 });

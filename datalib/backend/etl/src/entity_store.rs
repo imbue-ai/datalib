@@ -88,12 +88,6 @@ impl EntityStore {
     pub async fn load_payloads(&self, table: &str) -> Result<Vec<Value>> {
         dr::load_payloads(&self.pool, table).await
     }
-
-    /// Like [`Self::load_payloads`], but yields `(id, payload)` so the
-    /// caller can join a row against a sibling table.
-    pub async fn load_payloads_with_id(&self, table: &str) -> Result<Vec<(String, Value)>> {
-        dr::load_payloads_with_id(&self.pool, table).await
-    }
 }
 
 /// An [`EntityStore`] and the blob CAS beside it, opened and closed

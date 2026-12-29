@@ -12,12 +12,13 @@ use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl::progress::Progress;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::file_checkpoint;
-use datalib_problems::{Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use serde_json::Value;
 use sqlx::{Sqlite, Transaction};
 
 use super::attachment_path;
 use super::db::RawDb;
+use super::held;
 use super::schema_raw::{
     ChatAttachmentRow, ChatGroupRow, ChatMessageRow, ChatUserRow, CHAT_MESSAGES_BY_GROUP,
 };
@@ -86,6 +87,7 @@ pub async fn ingest(
     let mut unread = |f: &file_changes_scan::ListedFile, e: anyhow::Error| {
         skipped.push(SkippedRecord {
             entry: f.rel.clone(),
+            severity: Severity::Error,
             problem: Problem::record(
                 Reason::Undeserializable,
                 &format!("{}: {}", super::shape::shape_rel(&f.rel), e.root_cause()),
@@ -95,7 +97,8 @@ pub async fn ingest(
 
     // ── Users ──────────────────────────────────────────────────────
     let mut user_rows: Vec<ChatUserRow> = Vec::new();
-    let mut user_files: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    // Each file read, and whether its rows hold all of it.
+    let mut user_files: Vec<(file_changes_scan::ScannedFile, bool)> = Vec::new();
     for &f in changes
         .to_read()
         .iter()
@@ -112,20 +115,22 @@ pub async fn ingest(
                 continue;
             }
         };
-        user_rows.push(ChatUserRow {
+        let row = ChatUserRow {
             id_and_payload: WirePayload {
                 id: dir_name,
                 payload: payload.to_string(),
             },
-        });
-        user_files.push(file);
+        };
+        let held = held::json(&payload, std::slice::from_ref(&row));
+        user_rows.push(row);
+        user_files.push((file, held));
     }
 
     // ── Groups + messages ──────────────────────────────────────────
     let mut group_rows: Vec<ChatGroupRow> = Vec::new();
-    let mut group_files: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    let mut group_files: Vec<(file_changes_scan::ScannedFile, bool)> = Vec::new();
     let mut message_rows: Vec<ChatMessageRow> = Vec::new();
-    let mut messages_files: Vec<file_changes_scan::ScannedFile> = Vec::new();
+    let mut messages_files: Vec<(file_changes_scan::ScannedFile, bool)> = Vec::new();
     let mut acc = CasEdgeAccumulator::new();
     let mut n_attachments: usize = 0;
     // A group's `messages.json` is all of its messages: what a re-read one
@@ -158,13 +163,15 @@ pub async fn ingest(
                         continue;
                     }
                 };
-                group_rows.push(ChatGroupRow {
+                let row = ChatGroupRow {
                     id_and_payload: WirePayload {
                         id: dir_name.clone(),
                         payload: payload.to_string(),
                     },
-                });
-                group_files.push(file);
+                };
+                let held = held::json(&payload, std::slice::from_ref(&row));
+                group_rows.push(row);
+                group_files.push((file, held));
             }
             Some("messages.json") => {
                 let (file, parsed) = match read_json(&changes, f).await {
@@ -193,7 +200,9 @@ pub async fn ingest(
                     let kept = rows.iter().map(|(r, _)| r.id_and_payload.id.clone());
                     messages_by_group.insert(dir_name.clone(), kept.collect());
                 }
-                for (row, msg) in rows {
+                let (rows, msgs): (Vec<ChatMessageRow>, Vec<&Value>) = rows.into_iter().unzip();
+                let held = held::json(&parsed, &rows);
+                for (row, msg) in rows.into_iter().zip(msgs) {
                     for export_name in attached_export_names(msg) {
                         n_attachments += 1;
                         attach(&mut acc, group_dir, &row.id_and_payload.id, export_name);
@@ -201,7 +210,7 @@ pub async fn ingest(
                     message_rows.push(row);
                 }
                 reread_groups.insert(dir_name);
-                messages_files.push(file);
+                messages_files.push((file, held));
             }
             _ => {}
         }
@@ -225,8 +234,8 @@ pub async fn ingest(
         found.now(),
         |owning, ref_id, blake3| ChatAttachmentRow {
             id: ChatAttachmentRow::pk_recipe(owning, ref_id),
-            message_id: owning.to_string(),
-            attachment: ref_id.to_string(),
+            owner_id: owning.to_string(),
+            name: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
         },
     )
@@ -237,12 +246,13 @@ pub async fn ingest(
     bulk_upsert_in_tx(&mut tx, &group_rows, now).await?;
     bulk_upsert_in_tx(&mut tx, &user_rows, now).await?;
     bulk_upsert_in_tx(&mut tx, &message_rows, now).await?;
-    for f in user_files
+    for (f, held) in user_files
         .iter()
         .chain(group_files.iter())
         .chain(messages_files.iter())
     {
         file_checkpoint::record_file(&mut tx, SCOPE, f, now).await?;
+        held::record(&mut tx, f, *held, now).await?;
     }
     // What the re-read files dropped and what the gone files held go in the
     // transaction that stamps the files: a stamp without its prune would
@@ -257,7 +267,7 @@ pub async fn ingest(
         .iter()
         .chain(group_files.iter())
         .chain(messages_files.iter())
-        .map(|f| f.rel.as_str())
+        .map(|(f, _)| f.rel.as_str())
         .collect();
     let present: HashSet<ChatFile> = scan
         .files
@@ -356,8 +366,8 @@ async fn retry_unfetched_attachments(
 ) -> Result<()> {
     let unfetched: Vec<(String, String, String)> = sql!(
         "google_takeout.list_chat_attachments_unfetched",
-        "SELECT a.message_id, a.attachment, m.group_id \
-         FROM chat_attachments a JOIN chat_messages m ON m.id = a.message_id \
+        "SELECT a.owner_id, a.name, m.group_id \
+         FROM chat_attachments a JOIN chat_messages m ON m.id = a.owner_id \
          WHERE a.blake3 IS NULL"
     )
     .query_as()
@@ -448,7 +458,7 @@ fn build_message_row(group_id: &str, msg: &Value) -> Option<ChatMessageRow> {
         .and_then(|v| v.as_str())
         .map(str::to_string);
     let when_str = msg.get("created_date").and_then(|v| v.as_str());
-    let when_ts = when_str.and_then(time_parser::parse_chat_long_form);
+    let occurred_at = when_str.and_then(time_parser::parse_chat_long_form);
     let payload = serde_json::to_string(msg).ok()?;
     Some(ChatMessageRow {
         id_and_payload: WirePayload {
@@ -457,7 +467,7 @@ fn build_message_row(group_id: &str, msg: &Value) -> Option<ChatMessageRow> {
         },
         group_id: group_id.to_string(),
         sender_email,
-        when_ts,
+        occurred_at,
     })
 }
 

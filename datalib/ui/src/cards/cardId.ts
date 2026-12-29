@@ -25,8 +25,8 @@ export function uuidv7(
 
 export const newCardId = (): string => uuidv7();
 
-// The factory or component a card's source calls: `gridView` for
-// `gridView({ q: "…" })`, `comp.user.tetris` for a custom component.
+// The factory or component a card's source calls: `searchView` for
+// `searchView({ q: "…" })`, `comp.user.tetris` for a custom component.
 // Source that is not a call is "custom"; no source at all is "blank".
 export function cardType(source: string): string {
   const trimmed = source.trim();

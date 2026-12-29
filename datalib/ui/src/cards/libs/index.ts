@@ -1,5 +1,5 @@
 import type { ViewLibs } from "../types";
-import { gridView, searchView } from "./gridView";
+import { searchView } from "./searchView";
 import { documentView } from "./documentView";
 import { documentPickerView } from "./documentPickerView";
 import { galleryView } from "./galleryView";
@@ -10,12 +10,15 @@ import { perseusView } from "./perseusView";
 import { sourceDagView } from "./sourceDagView";
 import { tableView } from "./tableView";
 import { sourcesView } from "./sourcesView";
+import { packagesView } from "./packagesView";
 import { configView } from "./configView";
+import { settingsView } from "./settingsView";
 import { logView } from "./logView";
 import { logLineView } from "./logLineView";
 import { historyView } from "./historyView";
 import { umapView } from "./umapView";
-import { syncDashboardView } from "./syncDashboardView";
+import { placesView } from "./placesView";
+import { trackView } from "./trackView";
 import { sourceView } from "./sourceView";
 import {
   latestActivityView,
@@ -23,6 +26,7 @@ import {
   needsYouView,
   sourcesOverviewView,
   syncStatusView,
+  dashboardView,
 } from "./dashboardSections";
 import { personView } from "./personView";
 import { contactsView } from "./contactsView";
@@ -33,13 +37,13 @@ import { nodeView } from "./nodeView";
 
 // The names in scope when card source is evaluated (cardSource.ts).
 export const viewLibs: ViewLibs = {
+  dashboardView,
   syncStatusView,
   needsYouView,
   libraryView,
   sourcesOverviewView,
   latestActivityView,
   searchView,
-  gridView,
   documentView,
   documentPickerView,
   galleryView,
@@ -50,12 +54,15 @@ export const viewLibs: ViewLibs = {
   sourceDagView,
   tableView,
   sourcesView,
+  packagesView,
   configView,
+  settingsView,
   logView,
   logLineView,
   historyView,
   umapView,
-  syncDashboardView,
+  placesView,
+  trackView,
   sourceView,
   personView,
   contactsView,

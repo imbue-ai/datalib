@@ -1,0 +1,697 @@
+# What Elizabeth might type to find something in her library, and the thing
+# she means. README.md says how a target is named and how it is scored.
+#
+# Write a query from the story, before searching for it: one changed until
+# it finds its target measures nothing. `words` are a few she remembers,
+# `paraphrase` is what it was about in other words, `keys` narrow the search
+# as docs/user/searching.md says.
+
+# ── The family group, Charlotte and Mr. Wickham (WhatsApp) ─────────────
+
+[[target]]
+id = "netherfield-let"
+is = { source = "whatsapp", kind = "WhatsApp Message", says = "Have you heard that Netherfield Park is let at last" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 1", passage = "Netherfield Park is let at last" }]
+words = ["netherfield park let at last"]
+paraphrase = ["mama's news about who has rented the big house"]
+
+[[target]]
+id = "tolerable"
+is = { source = "whatsapp", kind = "WhatsApp Message", says = "told his friend Mr. Darcy to dance with me" }
+also = [{ source = "novel", kind = "Heading", name = "3.2 The assembly", passage = "not handsome enough to tempt" }]
+words = ["tolerable but not handsome enough"]
+paraphrase = ["darcy was rude about me at the dance"]
+keys = ["with:charlotte tolerable", "darcy was rude about me at the dance -source:novel"]
+
+[[target]]
+id = "horseback"
+is = { source = "whatsapp", says = "She had better go on horseback" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 7", passage = "you had better go on horseback" }]
+words = ["horseback likely to rain stay all night"]
+paraphrase = ["mama's scheme to keep jane there overnight"]
+
+[[target]]
+id = "fordyce"
+is = { source = "whatsapp", says = "He read to us from Fordyce's Sermons" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 14", passage = "Lydia gaped as he opened the volume" }]
+words = ["fordyce's sermons"]
+paraphrase = ["mr collins reading aloud and lydia bored"]
+
+[[target]]
+id = "wickhams-story"
+is = { source = "whatsapp", says = "I have learnt the whole truth about Mr. Darcy" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 16", passage = "bequeathed me the next presentation of the best living in his gift" }]
+words = ["late mr darcy left him the best living"]
+paraphrase = ["wickham says he was cheated out of what he was promised"]
+keys = ["with:charlotte wickham jealousy before:1811-12-01"]
+
+[[target]]
+id = "wickham-stays-away"
+is = { source = "whatsapp", says = "Mr. Wickham is not here. Mr. Denny says" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 18", passage = "obliged to go to town on business the day before" }]
+words = ["denny obliged to go to town on business"]
+paraphrase = ["why the officer did not come to the ball"]
+
+[[target]]
+id = "collins-proposes"
+is = { source = "whatsapp", says = "Mr. Collins has just proposed to me" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 19", passage = "singled you out as the companion of my future life" }]
+words = ["companion of his future life"]
+paraphrase = ["my cousin asked me to marry him and would not take no for an answer"]
+keys = ["from:me collins proposed"]
+
+[[target]]
+id = "unhappy-alternative"
+is = { source = "whatsapp", says = "An unhappy alternative is before you" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 20", passage = "An unhappy alternative is before you" }]
+words = ["stranger to one of your parents"]
+paraphrase = ["papa takes my side about refusing the clergyman"]
+
+[[target]]
+id = "charlotte-engaged"
+is = { source = "whatsapp", says = "I wanted you to hear it from me first" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 22", passage = "Engaged to Mr. Collins! my dear Charlotte, impossible" }]
+words = ["engaged to mr collins impossible"]
+paraphrase = ["my best friend is going to marry my cousin"]
+keys = ["from:charlotte engaged"]
+
+[[target]]
+id = "charlottes-address"
+is = { source = "whatsapp", says = "Write to me at my new address" }
+also = [{ source = "address_book", name = "Charlotte Lucas" }]
+words = ["charlotte new address"]
+paraphrase = ["how do i write to charlotte now she is married"]
+
+[[target]]
+id = "how-old-are-you"
+is = { source = "whatsapp", says = "Dined at Rosings. Lady Catherine asked" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 29", passage = "Pray, what is your age" }]
+words = ["lady catherine how old i am"]
+paraphrase = ["nosy questions at dinner about my sisters and our governess"]
+
+[[target]]
+id = "he-separated-them"
+is = { source = "whatsapp", says = "I have a headache. I will not come to Rosings" }
+also = [
+  { source = "walks", name = "Rosings park, with Colonel Fitzwilliam" },
+  { source = "novel", kind = "Heading", name = "33.2 Colonel Fitzwilliam in the park", passage = "some very strong objections against the lady" },
+]
+words = ["strong objections against the lady"]
+paraphrase = ["finding out who broke up jane and bingley"]
+
+[[target]]
+id = "first-proposal"
+is = { source = "whatsapp", says = "Mr. Darcy has just been here. To the parsonage" }
+also = [
+  { source = "photos", name = "The last man in the world" },
+  { source = "novel", kind = "Heading", name = "Chapter 34", passage = "In vain have I struggled" },
+]
+words = ["in vain i have struggled", "last man in the world"]
+paraphrase = ["the first time darcy asked me to marry him"]
+keys = ["with:charlotte darcy proposed after:1812-04-01 before:1812-05-01", "the first time darcy asked me to marry him -source:novel"]
+
+[[target]]
+id = "never-knew-myself"
+is = { source = "whatsapp", says = "How despicably I have acted" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 36", passage = "Till this moment, I never knew myself" }]
+words = ["till this moment i never knew myself"]
+paraphrase = ["realising i had been unfair and blind"]
+
+[[target]]
+id = "improves-on-acquaintance"
+is = { source = "whatsapp", says = "I think Mr. Darcy improves on acquaintance" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 41", passage = "improves on acquaintance" }]
+words = ["darcy improves on acquaintance"]
+paraphrase = ["telling wickham that darcy is not so bad once you know him"]
+
+[[target]]
+id = "brighton-invitation"
+is = { source = "whatsapp", says = "Mrs. Forster has invited me to go with her" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 41", passage = "invitation from Mrs. Forster" }]
+words = ["mrs forster invited brighton"]
+paraphrase = ["my youngest sister is off to the seaside with the regiment"]
+keys = ["from:lydia brighton before:1812-06-01"]
+
+[[target]]
+id = "papa-lets-her-go"
+is = { source = "whatsapp", says = "Lydia will never be easy till she has exposed herself" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 41", passage = "never be easy till she has exposed herself" }]
+words = ["little expense or inconvenience to her family"]
+paraphrase = ["why papa would not stop lydia going"]
+
+[[target]]
+id = "no-signal"
+is = { source = "whatsapp", says = "Here, with my aunt and uncle, at the inn at Lambton" }
+words = ["signal at lambton is dreadful"]
+paraphrase = ["poor reception where we were staying"]
+
+[[target]]
+id = "told-darcy"
+is = { source = "whatsapp", says = "everything came at once this morning when the signal came back" }
+also = [
+  { source = "photos", name = "The inn at Lambton, Jane's news" },
+  { source = "novel", kind = "Heading", name = "Chapter 46", passage = "walking up and down the room in earnest meditation" },
+]
+words = ["walked up and down the room brow contracted"]
+paraphrase = ["darcy came in just as i got the terrible news"]
+
+[[target]]
+id = "papa-to-blame"
+is = { source = "whatsapp", says = "Say nothing of that. Who should suffer but myself" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 48", passage = "Who should suffer but myself" }]
+words = ["who should suffer but myself"]
+paraphrase = ["papa admits it was his own fault"]
+
+[[target]]
+id = "darcy-at-the-wedding"
+is = { source = "whatsapp", says = "Lizzy you never asked about my wedding" }
+also = [
+  { source = "letters", kind = "Email", says = "Lydia has let slip that Mr. Darcy was at her wedding" },
+  { source = "novel", kind = "Heading", name = "Chapter 51", passage = "Mr. Darcy might have done as well" },
+]
+words = ["mr darcy might have done as well"]
+paraphrase = ["lydia lets out a secret about who was at her wedding"]
+
+[[target]]
+id = "three-couple-of-ducks"
+is = { source = "whatsapp", says = "Mr. Bingley is coming down" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 53", passage = "three couple of ducks" }]
+words = ["three couple of ducks"]
+paraphrase = ["bingley is coming back and mama pretends not to care"]
+
+[[target]]
+id = "lady-catherine-refused"
+is = { source = "whatsapp", says = "She came. She demanded I promise" }
+also = [
+  { source = "photos", name = "Lady Catherine, in the little wilderness" },
+  { source = "novel", kind = "Heading", name = "Chapter 56", passage = "promise me never to enter into such an engagement" },
+]
+words = ["promise never to enter into an engagement"]
+paraphrase = ["his aunt tried to stop me marrying him"]
+
+[[target]]
+id = "pin-money"
+is = { source = "whatsapp", says = "Good gracious! Lord bless me" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 59", passage = "What pin-money, what jewels, what carriages" }]
+words = ["what pin-money what jewels what carriages"]
+paraphrase = ["mama delighted at how rich i will be"]
+keys = ['from:"Frances Bennet" darcy after:1812-10-01']
+
+# ── Jane (Messages) ────────────────────────────────────────────────────
+
+[[target]]
+id = "wet-through"
+is = { source = "texts", kind = "Messages Message", says = "I find myself very unwell this morning" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 7", passage = "getting wet through yesterday" }]
+words = ["getting wet through yesterday"]
+paraphrase = ["jane caught a cold from riding in the rain"]
+keys = ["from:jane unwell"]
+
+[[target]]
+id = "accomplished"
+is = { source = "texts", kind = "Messages Message", says = "Miss Bingley listed what a woman must have to be called accomplished" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 8", passage = "a thorough knowledge of music, singing, drawing, dancing" }]
+words = ["accomplished music singing drawing dancing"]
+paraphrase = ["what a lady has to know to impress darcy"]
+
+[[target]]
+id = "delighted-us-long-enough"
+is = { source = "texts", kind = "Messages Message", says = "In the carriage. Mama told Lady Lucas" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 18", passage = "You have delighted us long enough" }]
+words = ["mary sang twice delighted us long enough"]
+paraphrase = ["my whole family embarrassed me at the ball"]
+
+[[target]]
+id = "jane-engaged"
+is = { source = "texts", kind = "Messages Message", says = "'Tis too much! By far too much" }
+also = [
+  { source = "photos", name = "Jane and Mr. Bingley" },
+  { source = "novel", kind = "Heading", name = "Chapter 55", passage = "why is not everybody as happy" },
+]
+words = ["why is not everybody as happy"]
+paraphrase = ["the night my sister got engaged"]
+keys = ["with:jane bingley after:1812-09-20 before:1812-10-01", "the night my sister got engaged -source:novel"]
+
+[[target]]
+id = "coming-on-gradually"
+is = { source = "texts", kind = "Messages Message", says = "It has been coming on so gradually" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 59", passage = "It has been coming on so gradually" }]
+words = ["first seeing his beautiful grounds"]
+paraphrase = ["when did i start to love him"]
+
+[[target]]
+id = "too-near-mama"
+is = { source = "texts", kind = "Messages Message", says = "Netherfield is too near Mama" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 61", passage = "in a neighbouring county to Derbyshire" }]
+words = ["too near mama and to our meryton relations"]
+paraphrase = ["jane and charles are moving closer to us"]
+
+# ── Letters ────────────────────────────────────────────────────────────
+
+[[target]]
+id = "dine-with-louisa"
+is = { source = "letters", name = "Dine with Louisa and me?" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 7", passage = "so compassionate as to dine to-day with Louisa" }]
+words = ["dine with louisa quarrel"]
+paraphrase = ["miss bingley asking jane over while the men are out"]
+keys = ["from:caroline before:1811-11-20"]
+
+[[target]]
+id = "olive-branch"
+is = { source = "letters", name = "Fw: An olive branch" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 13", passage = "olive branch" }]
+words = ["olive branch entail"]
+paraphrase = ["the clergyman who will inherit our house asks to visit"]
+
+[[target]]
+id = "ball-invitation"
+is = { source = "letters", name = "A ball at Netherfield, Tuesday the 26th" }
+also = [
+  { source = "calendar", name = "Ball at Netherfield" },
+  { source = "novel", kind = "Heading", name = "Chapter 17", passage = "personal invitation for the long expected ball" },
+]
+words = ["ball at netherfield"]
+paraphrase = ["invitation to a dance in november"]
+keys = ["from:bingley ball"]
+
+[[target]]
+id = "gone-to-town"
+is = { source = "letters", name = "We are all gone to town" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 21", passage = "hereafter our sister" }]
+words = ["left netherfield for london georgiana sister"]
+paraphrase = ["caroline hinting that her brother will marry someone else"]
+keys = ["from:caroline source:letters after:1811-11-20"]
+
+[[target]]
+id = "aunts-advice"
+is = { source = "letters", name = "Since we are under the same roof" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 26", passage = "affection which the want of fortune would make so very imprudent" }]
+words = ["want of fortune imprudent affection"]
+paraphrase = ["my aunt warning me not to fall for a man with no money"]
+keys = ["from:gardiner before:1812-02-01"]
+
+[[target]]
+id = "what-to-wear"
+is = { source = "letters", name = "Your visit to Hunsford" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 29", passage = "the distinction of rank preserved" }]
+words = ["simply dressed distinction of rank"]
+paraphrase = ["what should i wear to meet lady catherine"]
+
+[[target]]
+id = "darcys-letter"
+is = { source = "letters", kind = "Email", says = "Be not alarmed, Madam, on receiving this letter" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 35", passage = "undoubtedly by design" }]
+words = ["ramsgate georgiana elopement fifteen"]
+paraphrase = ["what wickham did to darcy's sister"]
+keys = ["from:darcy wickham"]
+
+[[target]]
+id = "not-the-lakes"
+is = { source = "letters", name = "Our tour: not the Lakes, I am afraid" }
+also = [
+  { source = "drive", says = "Your uncle's business will not let us go so far" },
+  { source = "novel", kind = "Heading", name = "Chapter 42", passage = "obliged to give up the Lakes" },
+]
+words = ["give up the lakes derbyshire"]
+paraphrase = ["why our summer trip was cut short"]
+
+[[target]]
+id = "gone-to-scotland"
+is = { source = "letters", kind = "Email", says = "something has occurred of a most unexpected and serious nature" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 46", passage = "gone off to Scotland with one of his officers" }]
+words = ["express from colonel forster scotland"]
+paraphrase = ["our little sister has run away with an officer"]
+keys = ["from:jane lydia source:letters"]
+
+[[target]]
+id = "collins-condoles"
+is = { source = "letters", kind = "Email", says = "I feel myself called upon, by our relationship" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 48", passage = "death of your daughter would have been a blessing" }]
+words = ["death of your daughter would have been a blessing"]
+paraphrase = ["a heartless letter of sympathy from a clergyman"]
+
+[[target]]
+id = "terms"
+is = { source = "letters", kind = "Email", says = "At last I am able to send you some tidings" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 49", passage = "one hundred pounds per annum" }]
+words = ["one hundred pounds per annum"]
+paraphrase = ["my uncle has found them and what it will take to get them married"]
+
+[[target]]
+id = "what-darcy-did"
+is = { source = "letters", kind = "Email", says = "I have just received your letter, and shall devote" }
+also = [{ source = "novel", kind = "Heading", name = "52.2 Mrs. Gardiner's letter", passage = "His debts are to be paid" }]
+words = ["debts paid commission purchased"]
+paraphrase = ["who really paid for lydia's wedding"]
+keys = ["from:gardiner darcy after:1812-09-01"]
+
+[[target]]
+id = "sport-for-our-neighbours"
+is = { source = "letters", name = "Fw: Your present distress, again" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 57", passage = "to make sport for our neighbours" }]
+words = ["make sport for our neighbours"]
+paraphrase = ["papa thinks the rumour about me and darcy is a great joke"]
+
+[[target]]
+id = "happiest-creature"
+is = { source = "letters", name = "The happiest creature in the world" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 60", passage = "she only smiles, I laugh" }]
+words = ["she only smiles i laugh"]
+paraphrase = ["telling my aunt that we are engaged"]
+
+[[target]]
+id = "in-the-middle"
+is = { source = "letters", name = "A question" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 60", passage = "I was in the middle before I knew that I" }]
+words = ["in the middle before i knew that i had begun"]
+paraphrase = ["asking him what made him fall in love with me"]
+
+[[target]]
+id = "place-at-court"
+is = { source = "letters", name = "I wish you joy" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 61", passage = "Wickham would like a place at court" }]
+words = ["place at court three or four hundred a year"]
+paraphrase = ["my sister asking us for money"]
+keys = ["from:lydia source:letters"]
+
+# ── Photographs ────────────────────────────────────────────────────────
+
+[[target]]
+id = "mist"
+is = { source = "photos", name = "The meadow at sunrise" }
+words = ["sheep in the mist"]
+paraphrase = ["foggy field early in the morning"]
+
+[[target]]
+id = "muddy"
+is = { source = "photos", name = "Six inches deep in mud" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 8", passage = "six inches deep in mud" }]
+words = ["mud breakfast parlour netherfield"]
+paraphrase = ["me in a filthy skirt"]
+
+[[target]]
+id = "cat"
+is = { source = "photos", name = "Rain, and rain" }
+words = ["cat rain shoe-roses"]
+paraphrase = ["cat sitting at the window"]
+
+[[target]]
+id = "robin"
+is = { source = "photos", name = "Snow for Christmas" }
+words = ["robin snow christmas"]
+paraphrase = ["little bird in a winter garden"]
+
+[[target]]
+id = "lambs"
+is = { source = "photos", name = "Lambs in the orchard" }
+words = ["lambs orchard blossom"]
+paraphrase = ["baby animals under the trees in spring"]
+
+[[target]]
+id = "bluebells"
+is = { source = "photos", name = "The grove, the last morning" }
+words = ["bluebells"]
+paraphrase = ["blue flowers in the woods"]
+
+[[target]]
+id = "bonnet"
+is = { source = "photos", name = "Lydia's bonnet" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 39", passage = "I have bought this bonnet" }]
+words = ["bonnet luncheon the george"]
+paraphrase = ["the ugly hat my sister bought"]
+
+[[target]]
+id = "brighton-camp"
+is = { source = "photos", name = "From Lydia: the camp at Brighton" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 41", passage = "tents stretched forth in beauteous uniformity" }]
+words = ["camp at brighton"]
+paraphrase = ["lydia among the soldiers' tents"]
+keys = ["pictured:lydia pictured:wickham before:1812-08-01"]
+
+[[target]]
+id = "storm"
+is = { source = "photos", name = "A storm over the hay" }
+words = ["storm hay"]
+paraphrase = ["dark clouds coming over the fields"]
+
+[[target]]
+id = "heron"
+is = { source = "photos", name = "A heron at Matlock" }
+words = ["heron matlock"]
+paraphrase = ["tall bird standing in a river"]
+
+[[target]]
+id = "stepping-stones"
+is = { source = "photos", name = "Dovedale" }
+also = [
+  { source = "walks", name = "Dovedale, the stepping stones" },
+  { source = "places", kind = "Google Maps Review", name = "Dovedale" },
+]
+words = ["dovedale stepping stones"]
+paraphrase = ["uncle crossing the river on the rocks"]
+
+[[target]]
+id = "gallery"
+is = { source = "photos", name = "The picture gallery" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 43", passage = "never had a cross word from him" }]
+words = ["mrs reynolds best landlord never a cross word"]
+paraphrase = ["painting of darcy smiling"]
+keys = ["pictured:darcy pemberley before:1812-09-01", "painting of darcy smiling -source:novel"]
+
+[[target]]
+id = "library-dog"
+is = { source = "photos", name = "The library" }
+words = ["library dog"]
+paraphrase = ["pet asleep among the books"]
+
+[[target]]
+id = "deer"
+is = { source = "photos", name = "The deer at Pemberley" }
+words = ["deer pemberley carriage"]
+paraphrase = ["wild animals in the park at dusk"]
+
+[[target]]
+id = "moonlight"
+is = { source = "photos", name = "Lambton, by moonlight" }
+words = ["lambton moonlight"]
+paraphrase = ["the village at night when i could not sleep"]
+
+[[target]]
+id = "georgiana-plays"
+is = { source = "photos", name = "Georgiana at her new pianoforte" }
+words = ["georgiana pianoforte shy"]
+paraphrase = ["darcy's sister playing music"]
+keys = ["pictured:georgiana"]
+
+[[target]]
+id = "oakham-sunset"
+is = { source = "photos", name = "Oakham Mount, at sunset" }
+words = ["oakham mount sunset"]
+paraphrase = ["evening view from the top of the hill"]
+
+# ── Drive, calendar, places ────────────────────────────────────────────
+
+[[target]]
+id = "accounts"
+is = { source = "drive", name = "Longbourn accounts" }
+words = ["servants' wages horses carriage"]
+paraphrase = ["how much does our family spend in a year"]
+
+[[target]]
+id = "cost-of-lydia"
+is = { source = "drive", kind = "Part", says = "What Lydia's marriage costs" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 50", passage = "ten pounds a year the loser" }]
+words = ["what lydia's marriage costs"]
+paraphrase = ["sums papa worked out after the elopement"]
+
+[[target]]
+id = "tour-plan"
+is = { source = "drive", kind = "Google Doc", name = "Our tour of the north, summer 1812" }
+words = ["what we must see chatsworth dovedale"]
+paraphrase = ["our holiday itinerary"]
+
+[[target]]
+id = "visitors-guide"
+is = { source = "drive", name = "Pemberley: a guide for visitors" }
+words = ["pemberley hours fishing by leave of the gardener"]
+paraphrase = ["when is the great house open to the public"]
+
+[[target]]
+id = "trout"
+is = { source = "drive", says = "It is only five miles from Lambton, Lizzy" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 43", passage = "to fish there as often as he" }]
+words = ["trout are very fine"]
+paraphrase = ["my uncle hoping to go fishing"]
+
+[[target]]
+id = "collins-to-stay"
+is = { source = "calendar", name = "Mr. Collins to stay" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 13", passage = "hospitality till the Saturday" }]
+words = ["best bedroom praise the potatoes"]
+paraphrase = ["how long is our cousin staying with us"]
+
+[[target]]
+id = "christmas-guests"
+is = { source = "calendar", name = "Uncle and Aunt Gardiner for Christmas" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 25", passage = "came, as usual, to spend the Christmas at Longbourn" }]
+words = ["gardiner christmas"]
+paraphrase = ["relatives staying over the holidays"]
+
+[[target]]
+id = "easter"
+is = { source = "calendar", name = "Easter dinner at Rosings" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 31", passage = "Easter-day, almost a week" }]
+words = ["easter dinner rosings"]
+keys = ["with:darcy source:calendar after:1812-01-01 before:1812-06-01"]
+
+[[target]]
+id = "our-wedding"
+is = { source = "calendar", name = "Our wedding, and Jane's" }
+also = [
+  { source = "photos", name = "Two weddings" },
+  { source = "novel", kind = "Heading", name = "Chapter 61", passage = "got rid of her two most deserving daughters" },
+]
+words = ["our wedding and jane's"]
+paraphrase = ["the day my sister and i were both married"]
+
+[[target]]
+id = "review-of-the-inn"
+is = { source = "places", kind = "Google Maps Review", name = "The inn at Lambton" }
+words = ["clean rooms good fires chambermaid"]
+paraphrase = ["somewhere good to stay in derbyshire"]
+
+[[target]]
+id = "review-of-rosings"
+is = { source = "places", kind = "Google Maps Review", name = "Rosings Park" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 29", passage = "enumeration of the windows" }]
+words = ["excellent dinners fine staircase"]
+paraphrase = ["what i really thought of lady catherine's house"]
+
+# ── Walks and tracks ───────────────────────────────────────────────────
+
+[[target]]
+id = "oakham-before-breakfast"
+is = { source = "walks", kind = "Garmin Activity", name = "Oakham Mount before breakfast" }
+also = [{ source = "tracks", kind = "GPX File", name = "Oakham Mount before breakfast" }]
+words = ["oakham mount before breakfast"]
+paraphrase = ["climbing a hill alone early in the day"]
+
+[[target]]
+id = "across-the-fields"
+is = { source = "walks", kind = "Garmin Activity", name = "To Netherfield, across the fields" }
+also = [
+  { source = "tracks", kind = "GPX File", name = "To Netherfield, across the fields" },
+  { source = "novel", kind = "Heading", name = "7.2 Elizabeth walks to Netherfield", passage = "jumping over stiles and springing over puddles" },
+]
+words = ["jumping over stiles springing over puddles"]
+paraphrase = ["hurrying on foot to see my sister when she was ill"]
+
+[[target]]
+id = "charmingly-grouped"
+is = { source = "walks", kind = "Garmin Activity", name = "The shrubbery at Netherfield" }
+also = [{ source = "novel", kind = "Heading", name = "Chapter 10", passage = "You are charmingly grouped" }]
+words = ["charmingly grouped picturesque"]
+paraphrase = ["the path was too narrow for four of us"]
+
+[[target]]
+id = "with-his-letter"
+is = { source = "walks", kind = "Garmin Activity", name = "The grove, with his letter" }
+also = [
+  { source = "tracks", kind = "GPX File", name = "The grove, with his letter" },
+  { source = "novel", kind = "Heading", name = "Chapter 36", passage = "wandering along the lane for two hours" },
+]
+words = ["the grove with his letter"]
+paraphrase = ["wandering for two hours reading what darcy wrote"]
+keys = ["wandering for two hours reading what darcy wrote -source:novel"]
+
+[[target]]
+id = "second-proposal"
+is = { source = "walks", kind = "Garmin Activity", name = "Towards Lucas Lodge, then the long way round" }
+also = [
+  { source = "photos", name = "One word from me" },
+  { source = "novel", kind = "Heading", name = "Chapter 58", passage = "affections and wishes are unchanged" },
+]
+words = ["my affections and wishes are unchanged"]
+paraphrase = ["the walk when we finally got engaged"]
+keys = ["source:walks after:1812-10-01 before:1812-11-01"]
+
+[[target]]
+id = "round-the-water"
+is = { source = "walks", kind = "Garmin Activity", name = "Pemberley, round the water, with F." }
+also = [
+  { source = "tracks", kind = "GPX File", name = "Pemberley, round the water, with F." },
+  { source = "photos", name = "Mr. Darcy, learning to be laughed at" },
+]
+words = ["round the water hard frost"]
+paraphrase = ["a winter walk by the lake with my husband"]
+
+[[target]]
+id = "the-bell"
+is = { source = "tracks", kind = "GPX Waypoint", name = "The Bell, Leicester" }
+words = ["the bell leicester"]
+paraphrase = ["stopping at an inn and hoping for word from papa"]
+
+[[target]]
+id = "haddon-hall"
+is = { source = "tracks", kind = "GPX Waypoint", name = "Haddon Hall" }
+words = ["haddon hall"]
+paraphrase = ["an old house we passed that was closed"]
+
+[[target]]
+id = "top-of-the-rise"
+is = { source = "tracks", kind = "GPX Waypoint", name = "The top of the rise, Pemberley woods" }
+also = [
+  { source = "photos", name = "Pemberley, from the top of the rise" },
+  { source = "novel", kind = "Heading", name = "Chapter 43", passage = "for which nature had done more" },
+]
+words = ["a place for which nature had done more"]
+paraphrase = ["my first sight of darcy's house"]
+
+[[target]]
+id = "home-from-lambton"
+is = { source = "tracks", kind = "GPX File", name = "Home from Lambton" }
+also = [{ source = "novel", kind = "Heading", name = "47.2 Longbourn by dinnertime", passage = "travelled as expeditiously as possible" }]
+words = ["home from lambton"]
+paraphrase = ["hurrying back by carriage after the bad news"]
+keys = ["source:tracks after:1812-08-05"]
+
+# A box and a circle round Dunstable, which the carriage only drove through:
+# far from both ends of the track and from every waypoint.
+[[target]]
+id = "through-dunstable"
+is = { source = "tracks", kind = "GPX Track", name = "Home from Lambton" }
+keys = [
+  "bbox:-0.55,51.87,-0.49,51.91",
+  "bbox:-0.55,51.87,-0.49,51.91 after:1812-08-08 before:1812-08-09",
+  "near:51.886,-0.521,2km",
+]
+
+[[target]]
+id = "lakes-as-planned"
+is = { source = "tracks", kind = "GPX File", name = "The Lakes, as first planned" }
+also = [{ source = "novel", kind = "Heading", name = "27.2 Gracechurch Street by noon", passage = "Adieu to disappointment and spleen" }]
+words = ["adieu to disappointment and spleen"]
+paraphrase = ["the route of the trip we never took"]
+
+# ── The novel ──────────────────────────────────────────────────────────
+
+[[target]]
+id = "universally-acknowledged"
+is = { source = "novel", kind = "Heading", name = "Chapter 1", passage = "a truth universally acknowledged" }
+words = ["truth universally acknowledged"]
+
+[[target]]
+id = "few-people-i-love"
+is = { source = "novel", kind = "Heading", name = "Chapter 24", passage = "few people whom I really love" }
+words = ["few people whom i really love"]
+
+[[target]]
+id = "chamberlayne"
+is = { source = "novel", kind = "Heading", name = "Chapter 39", passage = "dressed up Chamberlayne in woman" }
+words = ["chamberlayne woman's clothes"]
+paraphrase = ["an officer disguised as a lady for a joke"]
+
+[[target]]
+id = "obstinate-headstrong"
+is = { source = "novel", kind = "Heading", name = "Chapter 56", passage = "Obstinate, headstrong girl" }
+words = ["obstinate headstrong girl"]

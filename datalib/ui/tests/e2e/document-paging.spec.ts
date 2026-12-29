@@ -1,5 +1,4 @@
-// A long document is read a page at a time
-// (docs/dev/plans/completed/document_viewer_from_blocks.md §"Step 6"): it opens with
+// A long document is read a page at a time: it opens with
 // a page and draws the next as the reader nears an end, above or below,
 // until every message is there once and in the document's order. The TNG
 // documents are short, so every page asked for here is cut to two nodes on
@@ -13,7 +12,7 @@ type BodyNode = {
   fold?: string;
   pieces?: BodyNode[];
 };
-type DocumentResponse = { pieces: BodyNode[]; before?: number | null; after?: number | null };
+type DocumentResponse = { pieces: BodyNode[]; before?: string | null; after?: string | null };
 
 const docRoute = (uuid: string) => `/applet/unified_grid_and_search_index/doc/${uuid}`;
 

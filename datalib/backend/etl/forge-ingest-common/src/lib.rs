@@ -24,7 +24,6 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use async_trait::async_trait;
 use datalib_etl::download_problems::RunProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::Progress;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
@@ -33,6 +32,7 @@ use datalib_etl_web::coverage::{self, Span};
 use datalib_etl_web::owed::{self, BatchError, Fetched, Fetcher, Loop, Outcome};
 use datalib_sql::{sql, sql_id, Sql};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
@@ -43,8 +43,7 @@ pub use client::{ForgeClient, ForgeError, Search, LATCHKEY_TIMEOUT, PER_PAGE};
 /// as [`Forge::item_key`], at the newest `updated_at` any search gave
 /// it. No sidecar: it is what upstream said, not something fetched.
 pub const LISTED: &str = "listed_change_requests";
-pub const LISTED_DDL: &str = "CREATE TABLE IF NOT EXISTS listed_change_requests (\
-    id TEXT PRIMARY KEY, updated_at TEXT NULL)";
+pub const LISTED_DDL: &str = datalib_etl_web::listing_ddl!("listed_change_requests");
 
 /// Requests in a row that came to nothing before the fetch loop gives
 /// up on this run: a credential every change request refuses should not
@@ -196,8 +195,6 @@ pub struct SyncOptions<'a> {
     /// Seals as change requests land, when the step driver hands one
     /// over.
     pub sealer: Option<&'a Sealer>,
-    /// The run's knobs, as `sync_runs` records them.
-    pub run_config: Value,
 }
 
 pub async fn sync<F: Forge>(
@@ -220,7 +217,6 @@ async fn sync_collecting<F: Forge>(
     opts: SyncOptions<'_>,
     found: RunProblems,
 ) -> Result<F::Summary> {
-    let run = DownloadRun::start(&found, forge.pool(), &opts.run_config).await?;
     let fetcher = ChangeRequests {
         forge,
         client,
@@ -230,7 +226,7 @@ async fn sync_collecting<F: Forge>(
     let result = work(forge, client, &opts, &found, &fetcher).await;
     let mut summary = fetcher.summary.into_inner();
     forge.record_requests(&mut summary, client.request_count());
-    run.summarize(&summary);
+    found.summarize_run(&summary);
     result?;
     Ok(summary)
 }
@@ -312,7 +308,7 @@ async fn work<F: Forge>(
 async fn listing(pool: &SqlitePool) -> Result<Vec<owed::Listed>> {
     let rows: Vec<(String, Option<String>)> = sql!(
         "etl.forge_ingest_common.list_listed_change_requests",
-        "SELECT id, updated_at FROM listed_change_requests ORDER BY id"
+        "SELECT id, version FROM listed_change_requests ORDER BY id"
     )
     .query_as()
     .fetch_all(pool)
@@ -320,7 +316,7 @@ async fn listing(pool: &SqlitePool) -> Result<Vec<owed::Listed>> {
     .context("read the listing")?;
     Ok(rows
         .into_iter()
-        .map(|(id, updated_at)| owed::Listed::new(id, updated_at))
+        .map(|(id, version)| owed::Listed::new(id, version))
         .collect())
 }
 
@@ -334,28 +330,23 @@ async fn never_fetched_first(
     table: &str,
     owed: Vec<owed::Listed>,
 ) -> Result<Vec<owed::Listed>> {
-    let mut tried: HashMap<String, (bool, i64)> = HashMap::with_capacity(owed.len());
-    for chunk in owed.chunks(datalib_etl::bulk::SQL_CHUNK) {
-        // Audited: `table` is a provider's `&'static str`; the
-        // placeholders are one `?` per key, every key bound.
-        let sql = Sql::dynamic(
-            sql_id!("etl.forge_ingest_common.list_fetch_state_of_listed"),
-            format!(
-                "SELECT id, fetched_at_utc IS NOT NULL, attempt_count \
-             FROM {table}_bookkeeping WHERE id IN ({})",
-                vec!["?"; chunk.len()].join(",")
-            ),
-        );
-        let mut q = sql.query_as::<(String, bool, i64)>();
-        for l in chunk {
-            q = q.bind(&l.key);
-        }
-        let rows = q
-            .fetch_all(pool)
-            .await
-            .with_context(|| format!("read what {table} has tried"))?;
-        tried.extend(rows.into_iter().map(|(id, fetched, n)| (id, (fetched, n))));
-    }
+    let keys = serde_json::to_string(&owed.iter().map(|l| &l.key).collect::<Vec<_>>())?;
+    // Audited: `table` is a provider's `&'static str`; the keys are bound.
+    let tried: HashMap<String, (bool, i64)> = Sql::dynamic(
+        sql_id!("etl.forge_ingest_common.list_fetch_state_of_listed"),
+        format!(
+            "SELECT id, fetched_at_utc IS NOT NULL, attempt_count \
+             FROM {table}_bookkeeping WHERE id IN (SELECT value FROM json_each(?))"
+        ),
+    )
+    .query_as::<(String, bool, i64)>()
+    .bind(keys)
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("read what {table} has tried"))?
+    .into_iter()
+    .map(|(id, fetched, n)| (id, (fetched, n)))
+    .collect();
     let mut owed = owed;
     owed.sort_by_cached_key(|l| {
         let (fetched, attempts) = tried.get(&l.key).copied().unwrap_or((false, 0));
@@ -468,13 +459,8 @@ fn bounds_of(gap: &Span, now: &str) -> Bounds {
 /// no forge has anything that old, and a year below 1 neither sorts as
 /// a `coverage` bound nor is a date a search accepts.
 fn refresh_floor(now: &IsoOffsetTimestamp, days: u32) -> Option<IsoOffsetTimestamp> {
-    let at = now
-        .inner()
-        .checked_sub_signed(chrono::Duration::days(days.into()))?;
-    if at.timestamp() < 0 {
-        return None;
-    }
-    IsoOffsetTimestamp::try_from(at).ok()
+    let at = now.checked_add(-SignedDuration::from_hours(24 * i64::from(days)))?;
+    (at.timestamp() >= Timestamp::UNIX_EPOCH).then_some(at)
 }
 
 /// How the searches of one gap ended.
@@ -650,11 +636,11 @@ async fn store_listing<F: Forge>(
         let version = (!l.updated_at.is_empty()).then_some(l.updated_at.as_str());
         sql!(
             "etl.forge_ingest_common.upsert_listed_change_request",
-            "INSERT INTO listed_change_requests (id, updated_at) VALUES (?, ?) \
-             ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at \
-             WHERE excluded.updated_at IS NOT NULL \
-               AND (listed_change_requests.updated_at IS NULL \
-                    OR excluded.updated_at > listed_change_requests.updated_at)"
+            "INSERT INTO listed_change_requests (id, version) VALUES (?, ?) \
+             ON CONFLICT(id) DO UPDATE SET version = excluded.version \
+             WHERE excluded.version IS NOT NULL \
+               AND (listed_change_requests.version IS NULL \
+                    OR excluded.version > listed_change_requests.version)"
         )
         .query()
         .bind(&key)
@@ -773,6 +759,12 @@ pub fn split_item_key(id: &str, sigil: char) -> Option<(String, u32)> {
     Some((container.to_string(), number.parse().ok()?))
 }
 
+/// A forge store's rung that names the listing's version `version`, as
+/// every kept listing names it ([`datalib_etl_web::listing_ddl`]).
+pub async fn rung_listing_version(conn: &mut SqliteConnection) -> Result<()> {
+    datalib_etl::doltlite_raw::rename_columns(conn, LISTED, &[("updated_at", "version")]).await
+}
+
 /// Rung 1 of a forge store's ladder (etl/README.md §"The migration
 /// ladder"). A change request was held by having a payload and no
 /// `last_error`; each becomes a `held_version` in its sidecar, at the
@@ -837,11 +829,11 @@ pub async fn rung_listed_minus_held(
     .await?;
     for sql in [
         format!(
-            "INSERT OR IGNORE INTO listed_change_requests (id, updated_at) \
+            "INSERT OR IGNORE INTO listed_change_requests (id, version) \
              SELECT id, updated_at FROM {table}"
         ),
         format!(
-            "INSERT OR IGNORE INTO listed_change_requests (id, updated_at) \
+            "INSERT OR IGNORE INTO listed_change_requests (id, version) \
              SELECT id, NULL FROM {table}_bookkeeping"
         ),
     ] {
@@ -857,12 +849,11 @@ pub async fn rung_listed_minus_held(
     if has("problems").fetch_one(&mut *conn).await? {
         sql!(
             "etl.forge_ingest_common.rung_held.delete_over_size_problems",
-            "DELETE FROM problems WHERE scope_kind = ? AND stage = ? AND reason = ? \
+            "DELETE FROM problems WHERE scope_kind = ? AND reason = ? \
              AND scope_key LIKE ? || ':%'"
         )
         .query()
         .bind(datalib_problems::ScopeKind::Entity.as_str())
-        .bind(datalib_problems::Stage::Fetch.as_str())
         .bind(datalib_problems::Reason::OverSizeLimit.as_str())
         .bind(table)
         .execute(&mut *conn)
@@ -976,33 +967,6 @@ pub async fn prune_children(
     Ok(gone.len())
 }
 
-/// The account the store was synced as: its one `self_identity` row.
-pub async fn load_self_identity(pool: &SqlitePool) -> Result<Option<Value>> {
-    let row = sql!(
-        "etl.forge_ingest_common.read_self_identity",
-        "SELECT id, json(payload) AS payload FROM self_identity \
-         WHERE payload IS NOT NULL ORDER BY id LIMIT 1"
-    )
-    .query()
-    .fetch_optional(pool)
-    .await
-    .context("select self_identity")?;
-    let Some(row) = row else { return Ok(None) };
-    row_payload(&row).map(Some).context("self_identity")
-}
-
-/// A loaded row's `payload` column, parsed. Every query that loads one
-/// keeps only rows with a payload, so a `NULL` here, like a payload that
-/// does not parse, is an error naming the row's `id`.
-pub fn row_payload(row: &sqlx::sqlite::SqliteRow) -> Result<Value> {
-    use sqlx::Row as _;
-    let id = || row.try_get::<String, _>("id").unwrap_or_default();
-    let payload: Option<String> = row.try_get("payload").context("payload column")?;
-    let payload = payload.with_context(|| format!("row {}: the payload is NULL", id()))?;
-    serde_json::from_str(&payload)
-        .with_context(|| format!("row {}: the payload does not parse", id()))
-}
-
 /// A payload's string field, owned. For the promoted columns of a raw row.
 pub fn opt_str(payload: &Value, key: &str) -> Option<String> {
     payload.get(key).and_then(|v| v.as_str()).map(String::from)
@@ -1038,7 +1002,7 @@ mod tests {
             assert!(refresh_floor(&now, days).is_none(), "{days}");
         }
         let floor = refresh_floor(&now, 30).unwrap();
-        assert_eq!(floor.inner().to_rfc3339(), "2369-03-02T00:00:00+00:00");
+        assert_eq!(floor.to_rfc3339(), "2369-03-02T00:00:00+00:00");
     }
 
     fn listed(number: u32, updated_at: &str) -> Listed {
@@ -1243,7 +1207,7 @@ mod tests {
             .unwrap();
         let mut tx = pool.begin().await.unwrap();
         for (id, at) in [("o/r#1", T2), ("o/r#2", T3), ("o/r#3", T1), ("o/r#4", T1)] {
-            test_sql!("INSERT INTO listed_change_requests (id, updated_at) VALUES (?, ?)")
+            test_sql!("INSERT INTO listed_change_requests (id, version) VALUES (?, ?)")
                 .query()
                 .bind(id)
                 .bind(at)
@@ -1268,51 +1232,6 @@ mod tests {
         let ordered = never_fetched_first(&pool, T, owed).await.unwrap();
         let keys: Vec<&str> = ordered.iter().map(|l| l.key.as_str()).collect();
         assert_eq!(keys, ["o/r#4", "o/r#3", "o/r#2"]);
-        pool.close().await;
-    }
-
-    /// A payload SQLite's `json()` accepts and serde_json refuses: the
-    /// number overflows an f64.
-    const UNPARSEABLE: &str = r#"{"login": "picard", "warp": 1e999}"#;
-
-    /// A stored payload that would not parse read as no row at all, so
-    /// the forge renders lost the record and the self identity without
-    /// a word.
-    #[tokio::test]
-    async fn a_payload_that_does_not_parse_is_an_error_not_a_missing_row() {
-        let d = tempfile::tempdir().unwrap();
-        let ddl =
-            ["CREATE TABLE IF NOT EXISTS self_identity (id TEXT PRIMARY KEY, payload TEXT NULL)"];
-        let pool = datalib_etl::doltlite_raw::open(&d.path().join("f.doltlite_db"), &ddl)
-            .await
-            .unwrap();
-        test_sql!("INSERT INTO self_identity (id, payload) VALUES ('me', ?)")
-            .query()
-            .bind(r#"{"login": "picard"}"#)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let me = load_self_identity(&pool)
-            .await
-            .unwrap()
-            .expect("a parsed self");
-        assert_eq!(me["login"], "picard");
-
-        test_sql!("UPDATE self_identity SET payload = ?")
-            .query()
-            .bind(UNPARSEABLE)
-            .execute(&pool)
-            .await
-            .unwrap();
-        let err = load_self_identity(&pool).await.unwrap_err();
-        assert!(format!("{err:#}").contains("row me"), "{err:#}");
-
-        let row = test_sql!("SELECT id, json(payload) AS payload FROM self_identity")
-            .query()
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert!(row_payload(&row).is_err());
         pool.close().await;
     }
 }

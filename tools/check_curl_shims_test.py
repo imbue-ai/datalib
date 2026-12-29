@@ -7,10 +7,9 @@ import tarfile
 import unittest
 from pathlib import Path
 
-from check_curl_shims import pinned_release, upstream_commit
+from check_curl_shims import pinned_release, source_file
 
 _TRIPLE = "x86_64-unknown-linux-gnu"
-_COMMIT = "107d67f9f7a518334b1b11e4810637e70b2671a7"
 
 
 def tarball_with(source: str | None) -> bytes:
@@ -35,21 +34,19 @@ class CurlShimsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             pinned_release('LATCHKEY_CURL_SHIMS_RELEASE = "v0.2.1"\n', _TRIPLE)
 
-    def test_the_upstream_commit_is_read_from_source(self) -> None:
+    def test_source_is_read_whole(self) -> None:
+        """Its `backported to curl:` lines are how the check knows which fixes the release has."""
         source = (
             "imbue-ai/latchkey-curl-shims 80a4bcf4fe5d021f7419ab7827f2bc82cfa2bf97 (v0.2.1)\n"
-            f"lexiforest/curl-impersonate {_COMMIT}\n"
+            "lexiforest/curl-impersonate 107d67f9f7a518334b1b11e4810637e70b2671a7\n"
+            "backported to curl: CVE-2026-111481\n"
             "built by https://github.com/imbue-ai/latchkey-curl-shims/actions/runs/1\n"
         )
-        self.assertEqual(upstream_commit(tarball_with(source), _TRIPLE), _COMMIT)
+        self.assertEqual(source_file(tarball_with(source), _TRIPLE), source)
 
-    def test_a_tarball_without_an_upstream_commit_is_refused(self) -> None:
-        with self.assertRaises(ValueError):
-            upstream_commit(
-                tarball_with("imbue-ai/latchkey-curl-shims abc (v0.2.1)\n"), _TRIPLE
-            )
+    def test_a_tarball_without_source_is_refused(self) -> None:
         with self.assertRaises(KeyError):
-            upstream_commit(tarball_with(None), _TRIPLE)
+            source_file(tarball_with(None), _TRIPLE)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,9 @@
 # advisory gate) and `cargo about` (the release's notices).
 #
 # The first-party crates have no Cargo.toml; their BUILD.bazel is the
-# whole truth about what they link. To use a new crate, add it here and
+# whole truth about what they link. The two a step outside the repo takes
+# from git, step_protocol/ and parent_watch/, have one for cargo alone,
+# held to their BUILD.bazel by `//:lint_repo` check 28. To use a new crate, add it here and
 # to the BUILD.bazel deps that take it, then run tools/repin_cargo.sh.
 # `//:lint_repo` refuses an entry here that no BUILD.bazel names.
 #
@@ -16,7 +18,7 @@
 
 [package]
 name = "datalib-crates"
-version = "0.61.0"
+version = "0.66.0"
 edition = "2021"
 rust-version = "1.83"
 publish = false
@@ -43,7 +45,6 @@ candle-core = "0.11"
 candle-nn = "0.11"
 candle-transformers = "0.11"
 cbc = { version = "0.2", features = ["block-padding"] }
-chrono = { version = "0.4", features = ["serde"] }
 cipher = { version = "0.5", features = ["block-padding"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 csv = "1"
@@ -59,23 +60,25 @@ h3o = "0.11"
 hex = "0.4"
 hkdf = "0.13"
 hmac = "0.13"
-htmd = "0.5"
+htmd = "0.8"
 ignore = "0.4"
 # Pictures llama.cpp's own decoder refuses, decoded for the embedder
 # (`datalib/backend/image_decode`): WebP everywhere, and on macOS HEIC and
-# AVIF through Apple's ImageIO, which the objc2 crates bind. Bazel links
-# the objc2 ones on macOS alone.
+# AVIF through Apple's ImageIO, which the objc2 crates bind, as it also
+# draws and writes a photo's original as a JPEG. Bazel links the objc2
+# ones on macOS alone.
 image-webp = "0.2"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes", "CFString", "CFDictionary", "CFNumber"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage", "CGColorSpace", "CGContext", "CGBitmapContext"] }
-objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "objc2-core-graphics"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "CGImageSource", "CGImageDestination", "CGImageProperties", "objc2-core-graphics"] }
 indicatif = "0.18"
 # Named zones come only from the tz database bundled in `jiff-tzdb`, never
 # the host's (`datalib/backend/time/src/zone.rs`); `cargo update -p
-# jiff-tzdb` takes a newer IANA release.
-jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# jiff-tzdb` takes a newer IANA release. `tz-system` is the machine's own
+# clock, for a stamp made now (`IsoOffsetTimestamp::now_local`).
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 kamadak-exif = "0.6"
-imagesize = "0.14"
+imagesize = "0.15"
 libc = "0.2"
 # The one set of SQLite C bindings: bindgen's, made from a real
 # `sqlite3.h`, and the crate sqlx already links (so doltlite, by the
@@ -83,7 +86,7 @@ libc = "0.2"
 # compiles them against doltlite's own header. Held at the version the
 # annotation's patch is made against, as the sqlx entry below says.
 libsqlite3-sys = "=0.40.0"
-lofty = "0.25"
+lofty = "0.26"
 log = "0.4"
 lopdf = { version = "0.45", default-features = false }
 mail-parser = "1.0"
@@ -101,24 +104,26 @@ opentelemetry_sdk = "0.33"
 # Not the `ocr` feature, which pulls PDFium and ONNX Runtime.
 pdf-inspector = { version = "1.25", default-features = false }
 proc-macro2 = "1"
-process-wrap = { version = "10", default-features = false, features = ["process-group", "tokio1"] }
+process-wrap = { version = "11", default-features = false, features = ["process-group", "tokio1"] }
 prost = "0.14"
 prost-types = "0.14"
 # Nothing links it: //tools/prost_toolchain runs its binary, which
 # crate_universe only generates for a crate in this list.
 protoc-gen-prost = "0.5"
+# Reads Notion's inline markdown into doc-common's runs; no HTML writer.
+pulldown-cmark = { version = "0.13.6", default-features = false }
 quick-xml = { version = "0.42", features = ["escape-html"] }
 quote = "1"
 rayon = "1.10"
 regex = "1.11"
-# rustls on ring with webpki's bundled roots: no native-tls (openssl on
+# rustls on aws-lc with webpki's bundled roots: no native-tls (openssl on
 # Linux, which cannot be linked into the fully static musl release
-# binaries), no aws-lc (a second C crypto library in that link), and no
-# /etc/ssl. reqwest's own `rustls` feature is aws-lc plus the platform's
-# root store, hence `rustls-no-provider` and `datalib_fetch::tls_config()`
-# on every client.
+# binaries) and no /etc/ssl. aws-lc and not ring, which rustls deprecates
+# for having no post-quantum key exchange. reqwest's own `rustls` feature
+# is aws-lc plus the platform's root store, hence `rustls-no-provider` and
+# `datalib_fetch::tls_config()` on every client.
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls-no-provider"] }
-runfiles = "0.3"
+runfiles = "0.5"
 # `datalib_sql_guard`'s safe way into the SQLite C API: the authorizer,
 # the progress handler and the limits, over the same `libsqlite3-sys`.
 # A rusqlite bump that moves libsqlite3-sys is a hand bump with it.
@@ -129,7 +134,7 @@ rust-embed = { version = "8", features = ["debug-embed", "interpolate-folder-pat
 # The syscalls std does not wrap (kill, statvfs, mkfifo, prctl), as
 # safe functions: what `libc` called through `unsafe`.
 rustix = { version = "1", features = ["event", "fs", "process", "std", "stdio", "thread"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 # The config crates' params as JSON Schema: `datalib-step help <type>
 # <method>` prints each field from it, and a test holds every source's
 # complete example to it.
@@ -150,7 +155,6 @@ similar = "3"
 # again in the repository name MODULE.bazel's `use_repo` gives it and
 # third-party/doltlite/BUILD.bazel's `bindings_match_header` reads.
 sqlx = { version = "0.9", default-features = false, features = [
-    "chrono",
     "macros",
     "runtime-tokio",
     "sqlite",
@@ -161,7 +165,7 @@ strum = { version = "0.28", features = ["derive"] }
 subtle = "2.6"
 syn = { version = "3", features = ["full"] }
 # Only `system`: the step runner reads the memory its steps hold.
-sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tar = "0.4"
 tempfile = "3"
 thiserror = "2.0"

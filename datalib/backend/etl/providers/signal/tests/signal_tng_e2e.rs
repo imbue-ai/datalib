@@ -2,7 +2,7 @@
 //! [`datalib_signal_backup::write`] writer, drive
 //! [`datalib_etl_signal::ingest::fetch`] over it, then drive the
 //! render path, and assert on both the doltlite row counts and the
-//! rendered markdown.
+//! document as it reads.
 
 // Signal's backup format is SHA-256 (AGENTS.md §"Hashes").
 #![allow(clippy::disallowed_types)]
@@ -13,10 +13,11 @@ use anyhow::Result;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::progress::Progress;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_etl_render::grid_index::RenderedDocument;
-use datalib_etl_render::section::join;
+use datalib_etl_organize::{Limits, Report};
+use datalib_etl_organize_replay::organize;
+use datalib_etl_render::indexed_markdown::{path_for, IndexedMarkdownStore};
 use datalib_etl_signal::ingest::{self, FetchOptions};
-use datalib_etl_signal_render::render::{parse_raw_dir, render_all};
+use datalib_etl_signal_render::{ids, organize::Signal};
 use datalib_schema::edges::EdgeKind;
 use datalib_signal_backup::{
     backup, encrypt_attachment, local_media_name,
@@ -156,54 +157,9 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     }
     db.close().await;
 
-    // Render runs against the doltlite-extended sqlite the
-    // extractor wrote. parse_raw_dir wants the raw path (without the
-    // .doltlite_db extension) — ingest::fetch normalized it the
-    // same way internally.
-    let parsed = tokio::task::spawn_blocking({
-        let raw = raw_db_path.clone();
-        move || parse_raw_dir(&raw)
-    })
-    .await??;
-    assert_eq!(parsed.chats.len(), 1, "expected 1 chat parsed");
-    assert_eq!(parsed.recipients.len(), 3, "expected 3 recipients parsed");
-    assert_eq!(parsed.docs.len(), 1, "expected one document, the chat");
-    assert_eq!(
-        parsed.docs_skipped, 0,
-        "first parse: no render cursor → cold start → nothing skipped"
-    );
-
-    let progress = Progress::noop();
-    let mut rendered_docs: Vec<RenderedDocument> = Vec::new();
-    {
-        let mut on_doc_complete = |doc: RenderedDocument| -> Result<()> {
-            rendered_docs.push(doc);
-            Ok(())
-        };
-        let render_summary = render_all(
-            &parsed,
-            "signal-tng",
-            &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
-            &progress,
-            &mut on_doc_complete,
-            // One render unit's attachments a batch.
-            1,
-        )?;
-        assert_eq!(render_summary.docs_rendered, 1);
-        assert_eq!(render_summary.messages_rendered, 4);
-        assert_eq!(
-            render_summary.docs_skipped, 0,
-            "first pass: nothing to skip (no prior render cursor)"
-        );
-        assert_eq!(
-            render_summary.docs_total, 1,
-            "first pass: docs_total = docs_rendered + docs_skipped"
-        );
-    }
-
-    assert_eq!(rendered_docs.len(), 1, "expected one rendered doc");
-    let doc = &rendered_docs[0];
-    let md = join(&doc.sections);
+    let rendered = render_signal(&raw_db_path).await?;
+    assert_eq!(rendered.failed, 0);
+    let md = page(&raw_db_path, &ids::chat("signal-tng", BRIDGE).uuid);
     // Signal uses the shared `Title` helper, which renders an
     // HTML-in-markdown `<h1 class="page-title">` block (not a
     // markdown `# …` line) so the Vue side can hook a copy-id button
@@ -222,7 +178,7 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
     );
     assert!(
         md.contains("## [Will Riker](tel:+17015550101 \"Will Riker (+17015550101)\") "),
-        "Riker's name resolved from recipient, his number as the handle, in:\n{md}"
+        "Riker by the name on his card, his number as the handle, in:\n{md}"
     );
 
     // PNG attachment surfaces as an inline image under the "Make it
@@ -246,94 +202,23 @@ async fn extract_then_translate_against_tng_fixture() -> Result<()> {
         "the store holds the plaintext we encrypted in"
     );
 
-    // 1 chat-level row + 4 message-level rows = 5 grid rows.
-    assert_eq!(doc.rows.len(), 5, "1 chat row + 4 message rows");
+    let tree = listed(
+        &raw_db_path,
+        "SELECT kind || ' ' || coalesce(name, '') FROM datalib_nodes",
+    )
+    .await?;
+    let messages = ["Signal Message "; 4];
+    let mut expected = vec![
+        "Contact Data Soong",
+        "Contact Will Riker",
+        "People People",
+        "Signal Chat Will Riker",
+    ];
+    expected.extend(messages);
+    assert_eq!(tree, expected);
 
-    // The chat's row carries the bare chat name (the recipient
-    // display); a message's row carries none of its own.
-    let names: Vec<_> = doc
-        .rows
-        .iter()
-        .map(|r| (r.is_document, r.name.as_deref()))
-        .collect();
-    assert!(
-        names
-            .iter()
-            .all(|&(is_document, name)| name == is_document.then_some("Will Riker")),
-        "{names:?}"
-    );
-
-    // ── Second pass: prove the docs_skipped path works ─────────────
-    // The commit the first pass pinned is what the render step records
-    // as the cursor; the second pass diffs from it.
-    let cursor = parsed
-        .scan
-        .new_head
-        .clone()
-        .expect("first render should have pinned a commit");
-    assert!(
-        !cursor.is_empty(),
-        "cursor must carry a non-empty doltlite commit hash"
-    );
-
-    let parsed2 = tokio::task::spawn_blocking({
-        let raw = raw_db_path.clone();
-        let last_hash = cursor.clone();
-        move || {
-            // What the driver hands a provider whose declared inputs are
-            // all unchanged: the cursor, and an empty stale set.
-            let stale = std::collections::HashSet::new();
-            datalib_etl_signal_render::render::parse(
-                &raw,
-                datalib_etl_render::inputs::RawRange {
-                    cursor: Some(last_hash.as_str()),
-                    pin: None,
-                    stale: Some(&stale),
-                },
-            )
-        }
-    })
-    .await??;
-    assert_eq!(
-        parsed2.docs.len(),
-        0,
-        "second parse should emit zero docs — dolt_diff says no chats changed"
-    );
-    assert_eq!(
-        parsed2.docs_skipped, 1,
-        "second parse should report one skipped chat"
-    );
-
-    let mut rendered_docs_second_pass: Vec<RenderedDocument> = Vec::new();
-    let render_summary_2 = render_all(
-        &parsed2,
-        "signal-tng",
-        &datalib_etl::blob_cas::step_of_tree(&raw_db_path),
-        &progress,
-        &mut |doc: RenderedDocument| -> Result<()> {
-            rendered_docs_second_pass.push(doc);
-            Ok(())
-        },
-        1,
-    )?;
-    assert_eq!(
-        render_summary_2.docs_rendered, 0,
-        "second pass should render zero docs"
-    );
-    assert_eq!(
-        render_summary_2.docs_skipped, 1,
-        "second pass should report one skipped doc"
-    );
-    assert_eq!(
-        render_summary_2.docs_total, 1,
-        "docs_total still counts the skipped chat so the \
-         progress bar sums right"
-    );
-    assert!(
-        rendered_docs_second_pass.is_empty(),
-        "on_doc_complete must not fire for skipped render units"
-    );
-
+    let again = render_signal(&raw_db_path).await?;
+    assert_eq!(again.units(), 0, "nothing changed, so nothing is built");
     Ok(())
 }
 
@@ -457,7 +342,7 @@ async fn fetch_once(snapshot_root: &Path, store: &Path, cache: &Path) -> Result<
 }
 
 /// One fetch and its closing commit: HEAD after it, or `None` when the
-/// run changed nothing.
+/// run changed nothing but its own `sync_runs` row.
 async fn fetch_with(
     snapshot_root: &Path,
     store: &Path,
@@ -491,8 +376,13 @@ async fn fetch_summary(
     // The CAS beside it is plain SQLite and commits as it writes.
     datalib_etl::doltlite_raw::commit_run(db.pool(), "test download").await?;
     let after = head(db.pool()).await;
+    // Every run commits its own `sync_runs` row; it moved the store only
+    // if it changed anything else.
+    let moved = before.is_empty()
+        || datalib_etl::doltlite_raw::tables_changed(db.pool(), &before, &after).await?
+            != ["sync_runs"];
     db.close().await;
-    summary.map(|s| (s, (after != before).then_some(after)))
+    summary.map(|s| (s, moved.then_some(after)))
 }
 
 async fn head(pool: &sqlx::SqlitePool) -> String {
@@ -738,14 +628,14 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
         came_and_went.extend(rows);
     }
     assert_eq!(came_and_went, [], "the switch added or removed rows");
-    let (ref_id, blake3): (String, Option<String>) =
-        test_sql!("SELECT ref_id, blake3 FROM chat_item_attachments WHERE id = ?")
+    let (name, blake3): (String, Option<String>) =
+        test_sql!("SELECT name, blake3 FROM chat_item_attachments WHERE id = ?")
             .query_as()
             .bind(&edge)
             .fetch_one(db.pool())
             .await?;
     db.close().await;
-    assert_eq!(ref_id, media_name);
+    assert_eq!(name, media_name);
     assert_eq!(
         blake3.as_deref(),
         Some(datalib_etl::blob_cas::blake3_hex(TINY_PNG).as_str())
@@ -754,33 +644,16 @@ async fn a_phone_switch_keeps_every_message_and_its_bytes() -> Result<()> {
 
     // Render reads the bytes through the edge, though the new phone's
     // payload has no key to find them by.
-    let parsed = tokio::task::spawn_blocking({
-        let raw = store.clone();
-        move || parse_raw_dir(&raw)
-    })
-    .await??;
-    let mut mds = Vec::new();
-    render_all(
-        &parsed,
-        "signal-tng",
-        &datalib_etl::blob_cas::step_of_tree(&store),
-        &Progress::noop(),
-        &mut |doc| {
-            mds.push(join(&doc.sections));
-            Ok(())
-        },
-        1,
-    )?;
-    assert_eq!(mds.len(), 1);
+    render_signal(&store).await?;
+    let md = page(&store, &ids::chat("signal-tng", BRIDGE).uuid);
     let key = datalib_blob_store::ref_address(
         &datalib_etl::blob_cas::step_of_tree(&store),
         "chat_item_attachments",
         &media_name,
     );
     assert!(
-        mds[0].contains(&format!("![delta-shield.png]({key})")),
-        "the attachment names the key whose edge holds the old phone's bytes in:\n{}",
-        mds[0]
+        md.contains(&format!("![delta-shield.png]({key})")),
+        "the attachment names the key whose edge holds the old phone's bytes in:\n{md}"
     );
     Ok(())
 }
@@ -976,10 +849,11 @@ async fn no_backup_to_read_deletes_nothing() -> Result<()> {
     Ok(())
 }
 
-/// Reading an unchanged backup again must leave the store as it was: a
-/// re-stamped sidecar is a commit, and a bigger store, on every sync.
+/// Reading an unchanged backup again must change nothing but its own
+/// `sync_runs` row: a re-stamped sidecar is a bigger store, and a new
+/// version for render to read, on every sync.
 #[tokio::test(flavor = "multi_thread")]
-async fn reading_an_unchanged_backup_again_commits_nothing() -> Result<()> {
+async fn reading_an_unchanged_backup_again_commits_only_its_run() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let snapshots = tmp.path().join("snapshots");
     let store = tmp.path().join("raw").join("signal");
@@ -1002,7 +876,7 @@ async fn reading_an_unchanged_backup_again_commits_nothing() -> Result<()> {
     assert!(first.is_some());
     assert_eq!(
         second, None,
-        "reading an unchanged backup again changes nothing in the store"
+        "reading an unchanged backup again changes nothing but its run's row"
     );
     Ok(())
 }
@@ -1165,7 +1039,7 @@ async fn each_backup_is_a_commit_and_two_diff_to_show_what_was_lost() -> Result<
     );
     assert_eq!(restamped, 1, "only the vessel message is new on day one");
 
-    // Nothing new: the next run reads nothing and commits nothing.
+    // Nothing new: the next run reads nothing and commits only its run.
     let (again, moved) =
         fetch_summary(&snapshots, &store, &cache, DownloadControl::default()).await?;
     assert!(again.backups_read.is_empty());
@@ -1238,10 +1112,7 @@ async fn the_newest_backup_gone_from_the_folder_leaves_head_alone() -> Result<()
     assert_eq!(texts(&store).await?.len(), 2);
     assert_eq!(
         problems(&store).await?,
-        [(
-            format!("record:ingested_backups:{gone}"),
-            "error".to_string()
-        )]
+        [(format!("ingested_backups:{gone}"), "error".to_string())]
     );
     Ok(())
 }
@@ -1268,14 +1139,8 @@ async fn a_backup_that_will_not_open_is_a_problem_and_the_rest_are_read() -> Res
     assert_eq!(
         problems(&store).await?,
         [
-            (
-                format!("record:ingested_backups:{broken}"),
-                "error".to_string()
-            ),
-            (
-                format!("record:ingested_backups:{unsynced}"),
-                "error".to_string()
-            ),
+            (format!("ingested_backups:{broken}"), "error".to_string()),
+            (format!("ingested_backups:{unsynced}"), "error".to_string()),
         ]
     );
 
@@ -1284,10 +1149,7 @@ async fn a_backup_that_will_not_open_is_a_problem_and_the_rest_are_read() -> Res
     fetch_once(&snapshots, &store, &cache).await?;
     assert_eq!(
         problems(&store).await?,
-        [(
-            format!("record:ingested_backups:{broken}"),
-            "error".to_string()
-        )]
+        [(format!("ingested_backups:{broken}"), "error".to_string())]
     );
     Ok(())
 }
@@ -1331,8 +1193,8 @@ async fn a_link_in_the_backup_folder_is_not_followed() -> Result<()> {
     let item = ingest::schema_raw::chat_item_id_recipe(BRIDGE, PICARD, 12442118400000);
     let mut want = vec![
         format!("chat_item_attachments:{item}#0"),
-        format!("record:ingested_backups:{linked}"),
-        format!("record:ingested_backups:{part_linked}"),
+        format!("ingested_backups:{linked}"),
+        format!("ingested_backups:{part_linked}"),
     ];
     want.sort();
     let got: Vec<String> = problems(&store)
@@ -1445,55 +1307,45 @@ async fn read_marks(store: &Path) -> Result<Vec<(String, i64)>> {
     Ok(rows)
 }
 
-async fn render_signal(
-    store: &Path,
-    cursor: Option<String>,
-) -> Result<(Vec<RenderedDocument>, Option<String>)> {
-    let store = store.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        // From a cursor, the driver is taken to have found nothing stale
-        // through the declared inputs: what renders is what the
-        // provider's own scan names.
-        let nothing_stale = std::collections::HashSet::<String>::new();
-        let range = datalib_etl_render::inputs::RawRange {
-            cursor: cursor.as_deref(),
-            pin: None,
-            stale: cursor.as_ref().map(|_| &nothing_stale),
-        };
-        let parsed = datalib_etl_signal_render::render::parse(&store, range)?;
-        let mut docs = Vec::new();
-        render_all(
-            &parsed,
-            "signal-tng",
-            &datalib_etl::blob_cas::step_of_tree(&store),
-            &Progress::noop(),
-            &mut |d: RenderedDocument| {
-                docs.push(d);
-                Ok(())
-            },
-            u64::MAX,
-        )?;
-        Ok((docs, parsed.scan.new_head.clone()))
-    })
-    .await?
+fn tree_of(store: &Path) -> std::path::PathBuf {
+    store.with_file_name("signal/render_markdown")
 }
 
-/// The messages a document draws unread, by their wrappers.
-fn unread_in(doc: &RenderedDocument) -> Vec<String> {
-    let md = join(&doc.sections);
-    md.split(r#"<div id="m-"#)
-        .skip(1)
-        .filter(|s| s.split('>').next().unwrap().contains(" unread"))
-        .map(str::to_string)
-        .collect()
+/// Bring the render store up to date with the raw one.
+async fn render_signal(store: &Path) -> Result<Report> {
+    let source = Signal {
+        source_id: "signal-tng".into(),
+        files_in: datalib_etl::blob_cas::step_of_tree(store),
+    };
+    let raw = datalib_etl::doltlite_raw::db_path_for(store);
+    let db = ingest::RawDb::open(&raw).await?;
+    let at = head(db.pool()).await;
+    db.close().await;
+    std::fs::create_dir_all(tree_of(store))?;
+    organize(&source, &raw, &at, &tree_of(store), Limits::default()).await
 }
 
-fn chat_of(doc: &RenderedDocument) -> &str {
-    doc.rows
-        .iter()
-        .find_map(|r| r.name.as_deref())
-        .unwrap_or_default()
+fn page(store: &Path, uuid: &str) -> String {
+    let rendered = IndexedMarkdownStore::open_for_reading(&tree_of(store), None);
+    let rendered = rendered.unwrap().expect("a render store");
+    let text = rendered.document_text(uuid).unwrap();
+    rendered.close();
+    text.unwrap_or_else(|| panic!("no document {uuid}"))
 }
+
+/// What `sql` lists of the render store, sorted.
+async fn listed(store: &Path, sql: &str) -> Result<Vec<String>> {
+    let db = path_for(&tree_of(store));
+    let reader = datalib_etl::doltlite_raw::open_reader(&db, None).await?;
+    let reader = reader.expect("a render store");
+    let found = Sql::dynamic(test_sql_id!(), sql).query_scalar();
+    let mut found: Vec<String> = found.fetch_all(reader.pool()).await?;
+    reader.close().await;
+    found.sort();
+    Ok(found)
+}
+
+const UNREAD: &str = "SELECT text FROM sections WHERE unread";
 
 /// An incoming message's read flag in its stored frame would make a read
 /// rewrite the message, so it is a row of its own in `read_marks`, the
@@ -1536,8 +1388,8 @@ async fn an_incoming_messages_read_flag_is_a_mark_of_its_own() -> Result<()> {
     db.close().await;
     assert_eq!((flagged, incoming), (0, 2), "no frame keeps its read flag");
 
-    let (docs, _) = render_signal(&store, None).await?;
-    let unread: Vec<String> = docs.iter().flat_map(unread_in).collect();
+    render_signal(&store).await?;
+    let unread = listed(&store, UNREAD).await?;
     assert_eq!(unread.len(), 1, "{unread:?}");
     assert!(unread[0].contains("All decks at green status."));
 
@@ -1553,10 +1405,10 @@ async fn an_incoming_messages_read_flag_is_a_mark_of_its_own() -> Result<()> {
 }
 
 /// A newer backup that says only that Riker's report was read changes no
-/// message. The mark alone still moves the store's version, so the next
-/// render redraws Riker's chat and not Data's.
+/// message. The mark alone still moves the store's version, and the next
+/// render builds his message and nothing else.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_read_alone_moves_the_version_and_redraws_its_chat() -> Result<()> {
+async fn a_read_alone_moves_the_version_and_builds_its_message_alone() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let snapshots = tmp.path().join("snapshots");
     let store = tmp.path().join("raw").join("signal");
@@ -1565,9 +1417,8 @@ async fn a_read_alone_moves_the_version_and_redraws_its_chat() -> Result<()> {
     write_day(&snapshots, 0, &two_chats(false))?;
     fetch_once(&snapshots, &store, &cache).await?;
     let before = datalib_etl::doltlite_raw::content_commit_at_path(&db_path).await?;
-    let (docs, cursor) = render_signal(&store, None).await?;
-    assert_eq!(docs.len(), 2);
-    let cursor = cursor.expect("a rendered commit");
+    render_signal(&store).await?;
+    assert_eq!(listed(&store, UNREAD).await?.len(), 1);
 
     write_day(&snapshots, 1, &two_chats(true))?;
     fetch_once(&snapshots, &store, &cache).await?;
@@ -1581,19 +1432,17 @@ async fn a_read_alone_moves_the_version_and_redraws_its_chat() -> Result<()> {
         "SELECT count(*) FROM dolt_diff_chat_items(?, 'HEAD') WHERE diff_type != 'unchanged'"
     )
     .query_scalar()
-    .bind(&cursor)
+    .bind(&before)
     .fetch_one(db.pool())
     .await?;
     db.close().await;
     assert_eq!(moved, 0, "no message changed");
 
-    let (docs, _) = render_signal(&store, Some(cursor)).await?;
-    let redrawn: Vec<&str> = docs.iter().map(chat_of).collect();
-    assert_eq!(redrawn, ["Will Riker"]);
-    assert!(
-        unread_in(&docs[0]).is_empty(),
-        "the report now reads as read"
-    );
+    let rendered = render_signal(&store).await?;
+    let built: Vec<_> = rendered.built.iter().filter(|(_, n)| *n > 0).collect();
+    // The chat's own node, for what its messages add up to.
+    assert_eq!(built, [&("message", 1), &("chat", 1)]);
+    assert_eq!(listed(&store, UNREAD).await?, Vec::<String>::new());
     Ok(())
 }
 
@@ -1707,11 +1556,11 @@ async fn a_chat_spanning_two_months_is_one_document() -> Result<()> {
     write_day(&snapshots, 0, &frames)?;
     fetch_once(&snapshots, &store, &tmp.path().join("fingerprints.sqlite")).await?;
 
-    let (docs, _) = render_signal(&store, None).await?;
-    assert_eq!(docs.len(), 1);
-    let chat = datalib_etl_signal_render::render::ids::chat("signal-tng", BRIDGE).uuid;
-    assert_eq!(docs[0].document_uuid, chat);
-    let md = join(&docs[0].sections);
+    render_signal(&store).await?;
+    let chat = ids::chat("signal-tng", BRIDGE).uuid;
+    let chats = "SELECT uuid FROM datalib_nodes WHERE kind = 'Signal Chat'";
+    assert_eq!(listed(&store, chats).await?, [chat.as_str()]);
+    let md = page(&store, &chat);
     assert!(
         md.contains("Status report.") && md.contains("All decks green."),
         "{md}"
@@ -1749,22 +1598,18 @@ async fn a_quote_is_a_reply_edge_to_the_message_it_quotes() -> Result<()> {
     write_day(&snapshots, 0, &frames)?;
     fetch_once(&snapshots, &store, &tmp.path().join("fingerprints.sqlite")).await?;
 
-    let (docs, _) = render_signal(&store, None).await?;
-    let message = |author: &str, sent: u64| {
-        datalib_etl_signal_render::render::ids::message("signal-tng", BRIDGE, author, sent as i64)
-            .uuid
-    };
-    let replies: Vec<_> = docs[0]
-        .edges
-        .iter()
-        .filter(|e| e.kind == EdgeKind::ReplyTo.as_i64())
-        .map(|e| (e.src_anchor_uuid.clone(), e.dst_anchor_uuid.clone()))
-        .collect();
+    render_signal(&store).await?;
+    let message = |author, sent: u64| ids::message("signal-tng", BRIDGE, author, sent as i64).uuid;
+    let kind = EdgeKind::ReplyTo.as_i64();
+    let replies = format!(
+        "SELECT src_anchor_uuid || ' answers ' || dst_anchor_uuid FROM edges WHERE kind = {kind}"
+    );
     assert_eq!(
-        replies,
-        [(
-            Some(message(RIKER, APRIL_11_MS + 60_000)),
-            Some(message(PICARD, APRIL_11_MS))
+        listed(&store, &replies).await?,
+        [format!(
+            "{} answers {}",
+            message(RIKER, APRIL_11_MS + 60_000),
+            message(PICARD, APRIL_11_MS)
         )]
     );
     Ok(())

@@ -3,23 +3,19 @@
 // the newest documents, kept live, and the actions its buttons take.
 // Read from endpoints other cards already use (the manage rows and the
 // search), so it adds no backend of its own.
-import { computed, onBeforeUnmount, onMounted, reactive, ref, type Ref } from "vue";
-import {
-  UNIFIED_GRID_AND_SEARCH_INDEX,
-  type ManageResponse,
-  type ManageRow,
-  type SearchRow,
-} from "@/api";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type Ref } from "vue";
+import { type ManageResponse, type ManageRow, type SearchRow } from "@/api";
 import { useApi } from "@/cards/cardApi";
 import { changed, oneAtATime, subscribeLive } from "@/live";
 import { formatRelative } from "@/config/timeFormat";
-import { formatAt, parseInstant, timeView } from "@/config/timeView";
+import { listDateText } from "./dates";
 import { syncAllButton } from "@/config/syncAll";
 import { isDesktopApp, revealActionLabel, revealInFileManager } from "@/desktop";
 import { copyToClipboard } from "@/clipboard";
 import { pushToast } from "@/toasts";
+import { hasIndex } from "@/indexApplet";
 import { logSource } from "./libs/logView";
-import { problemsSource } from "./cardSources";
+import { followProblems, problemsSource, withProblems } from "./problems";
 import { statusTone, needsYou, type Tone } from "./dashboard";
 import type { CardCtx } from "./types";
 
@@ -51,7 +47,7 @@ export function useDashboard(
   const refreshRecent = oneAtATime(() => loadRecent());
 
   async function loadRecent() {
-    if (!opts.recent) return;
+    if (!opts.recent || !hasIndex.value) return;
     try {
       recent.value = (await api.fetchSearch("is:document", 12)).rows;
     } catch {
@@ -60,11 +56,18 @@ export function useDashboard(
     }
   }
 
-  const groups = computed(() => (manage.value?.rows ?? []).filter((r) => r.kind === "group"));
+  const groups = computed(() =>
+    (manage.value?.rows ?? []).filter((r) => r.kind === "group").map(withProblems),
+  );
   const sources = computed(() => groups.value.filter((r) => r.type !== null && !r.dropped));
   const attention = computed(() => needsYou(groups.value));
 
-  const totalItems = computed(() => sources.value.reduce((n, r) => n + (r.items.value ?? 0), 0));
+  /// Null when no source counts its items, as none does that only downloads.
+  const totalItems = computed(() => {
+    const counted = sources.value.flatMap((r) => (r.items.value === null ? [] : [r.items.value]));
+    if (counted.length === 0 && sources.value.length > 0) return null;
+    return counted.reduce((n, items) => n + items, 0);
+  });
   const rootBytes = computed(() => manage.value?.storage.root.bytes ?? 0);
 
   /// The storage bar: one segment per source, largest first, then what
@@ -73,14 +76,20 @@ export function useDashboard(
     const total = rootBytes.value;
     if (total <= 0) return [];
     const bySource = sources.value
-      .map((r) => ({ id: r.id, label: r.name.label, bytes: r.disk.value ?? 0 }))
+      .map((r) => ({ id: r.id, node: r.node, label: r.name.label, bytes: r.disk.value ?? 0 }))
       .filter((s) => s.bytes > 0)
       .sort((a, b) => b.bytes - a.bytes);
     const shown = bySource.slice(0, 5);
     const rest = total - shown.reduce((n, s) => n + s.bytes, 0);
     const out = shown.map((s, i) => ({ ...s, tone: `seg-${i}` }));
     if (rest > 0)
-      out.push({ id: "rest", label: "Search index and app data", bytes: rest, tone: "seg-rest" });
+      out.push({
+        id: "rest",
+        node: null,
+        label: hasIndex.value ? "Search index and app data" : "App data",
+        bytes: rest,
+        tone: "seg-rest",
+      });
     return out.map((s) => ({ ...s, pct: (100 * s.bytes) / total }));
   });
 
@@ -123,8 +132,8 @@ export function useDashboard(
     }
   }
 
-  function open(...cardSources: string[]) {
-    ctx.host.openCards(...cardSources);
+  function open(cardSource: string) {
+    ctx.host.open(cardSource);
   }
 
   function addSource() {
@@ -138,12 +147,8 @@ export function useDashboard(
   }
 
   function openProblems(row: ManageRow) {
-    if (!row.problems_query) return;
-    const name =
-      row.id === "unified_grid_and_search_index"
-        ? "Problems: the index"
-        : `Problems: ${row.name.label}`;
-    open(problemsSource(`${UNIFIED_GRID_AND_SEARCH_INDEX}/problems`, row.problems_query, name));
+    const list = problemsSource(row, row.name.label);
+    if (list) open(list);
   }
 
   function openDocument(row: SearchRow) {
@@ -164,20 +169,19 @@ export function useDashboard(
   }
 
   function when(iso: string | null): string {
-    const at = iso ? parseInstant(iso) : null;
-    if (!iso || !at) return "";
-    return now.value - at.ms < 86_400_000
-      ? formatRelative(iso, now.value)
-      : formatAt(at, timeView.value, { day: "monthDay" });
+    return iso ? listDateText(iso, now.value) : "";
   }
 
   function statusClass(row: ManageRow): string {
     return `tone-${statusTone(row.status.key)}`;
   }
 
+  watch(hasIndex, refreshRecent);
+
   let stop: (() => void) | null = null;
   let tick: ReturnType<typeof setInterval> | null = null;
   onMounted(() => {
+    followProblems();
     void loadRows();
     void loadRecent();
     stop = subscribeLive(
@@ -203,6 +207,7 @@ export function useDashboard(
 
   // Reactive, so a template reads `d.sources` rather than `d.sources.value`.
   return reactive({
+    hasIndex,
     recent,
     loadError,
     sources,

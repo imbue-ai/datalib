@@ -50,12 +50,16 @@ pub fn fenced_blocks(markdown: &str) -> Vec<Block<'_>> {
     blocks
 }
 
-/// Every heading's text, in order, outside code blocks.
-pub fn headings(markdown: &str) -> Vec<&str> {
-    let fences: Vec<Range<usize>> = fenced_blocks(markdown)
+pub(crate) fn fence_ranges(markdown: &str) -> Vec<Range<usize>> {
+    fenced_blocks(markdown)
         .into_iter()
         .map(|b| b.range)
-        .collect();
+        .collect()
+}
+
+/// Every heading's text, in order, outside code blocks.
+pub fn headings(markdown: &str) -> Vec<&str> {
+    let fences = fence_ranges(markdown);
     let mut out = Vec::new();
     let mut offset = 0;
     for line in markdown.split_inclusive('\n') {

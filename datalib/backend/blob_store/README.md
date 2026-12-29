@@ -13,7 +13,17 @@ that shape is written down. The download side writes through it
 - **Where:** `<data root>/<group>/<function>/blobs.sqlite`. It is a
   plain SQLite file, not a doltlite one, and only the step whose tree
   it is in writes it.
-- **What:** one table, `cas_objects (blake3, byte_len, content_type,
+- **Its shape:** the store records which build wrote it and what shape
+  it is in, in `_datalib_meta`, like every other store
+  (`datalib/backend/store_meta/README.md`), and a reader opens it only
+  when that shape is this build's ([`shape`](src/lib.rs),
+  [`open_reader`](src/lib.rs)). One in any other shape, or recording
+  none, is refused naming its step, whose run brings it up to date: the
+  server answers such an address with an error, and a render with that
+  step to run. [`make`](src/lib.rs) creates the tables and records the
+  shape in one transaction; a step not written in Rust records the rows
+  `make` writes.
+- **What:** one table, `cas_objects (blake3, size_bytes, content_type,
   bytes)` ([`CAS_OBJECTS_DDL`](src/lib.rs)). Each row is filed under
   the blake3 hash of its bytes, in lowercase hex, and never changes
   once written. The same bytes arriving twice are kept once.
@@ -31,7 +41,9 @@ that shape is written down. The download side writes through it
   `message/rfc822`, or stored with no type and reads as a message with
   headers; a row typed as anything else is never taken apart. Only the
   email's own parts are looked at, not those of an email attached to it,
-  which is itself one such part ([`part_of`](src/lib.rs)). So a step that keeps whole emails gets each
+  which is itself one such part ([`part_of`](src/lib.rs), which says
+  why it found none: the row is not a message, or no part has that
+  hash). So a step that keeps whole emails gets each
   attachment served without storing it twice. Reading MIME is knowledge
   of a format, not of a source.
 
@@ -49,8 +61,8 @@ that shape is written down. The download side writes through it
   that seal changed, and in the `--prepare` pass that brings a store to a
   new build, from all of them (`sync_refs`). No source lists its own. A
   key whose bytes are replaced under the same ref takes the new hash.
-  The pass over all of them also drops each key no row of its edge names
-  any more, as when a migration renamed the ref, so an old name stops
+  Both also drop each key no row of its edge names any more, as when a
+  record is deleted or a migration renamed the ref, so an old name stops
   answering the bytes it held; a key of an edge table the store does
   not have is left alone.
   Bytes leave the table only when their download says nothing needs
@@ -62,8 +74,7 @@ that shape is written down. The download side writes through it
   (an image a document loads from another host) is named
   `<source>_remote_media`
   ([`REMOTE_EDGE_SUFFIX`](src/lib.rs)): loading one tells its host who
-  read the document, so a page holds it back until a person lets the
-  source's download fetch it, rather than offering **Fetch this file**.
+  read the document, so a viewer asks a person before it is fetched.
 
 A step written by anyone, in any language, that keeps a file of this
 shape in its tree has its attachments served with no change to
@@ -74,9 +85,9 @@ Datalib.
 `datalib-http` checks that `<group>` is one of the config's groups,
 that `<function>` is a plain directory name, that what follows `blob/`
 is a hash or a hash, `/part/` and a hash, and that each hash is 64
-lowercase hex digits, then reads the row (and the part). The step itself need not be
-in the config: a render-only source's pages link the blob store in an
-`ingest` tree no step of the config writes. It never reads a file from
+lowercase hex digits, then reads the row (and the part). The step itself
+need not be in the config: a page may link the blob store of an `ingest`
+tree no step of the config writes. It never reads a file from
 the data root by the path it was given: the root also holds
 `system/api-token`. An unknown group, a missing store, a missing row, a
 row that is not an email and a part the email does not have are all
@@ -90,8 +101,7 @@ come only from the step's own download. `POST /api/data/held` takes the
 key addresses a page found in a body and answers the ones that hold
 bytes, reading each step's store once (`held_refs`); it reads an address
 back only in the exact spelling `ref_address` writes
-(`parse_ref_address`). A page draws a key that is not held as a file not
-downloaded yet.
+(`parse_ref_address`).
 
 A row never changes, so the answer tells the browser to keep it. A
 key's answer is asked again every time (`no-cache`, and `no-store` while

@@ -1,6 +1,7 @@
 //! Reading what [`Found`] holds: each catalog's `previews.db`, opened once
-//! and closed before returning, and a `stat` of each file Photos may have
-//! drawn.
+//! and closed before returning, a `stat` of each file Photos may have
+//! drawn, and a `stat` of the original of each photo whose app drew none
+//! large enough.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -10,7 +11,9 @@ use anyhow::Result;
 use datalib_lightroom_previews::Previews;
 use datalib_photo_schema::Pictures;
 
-use crate::{Drawn, Found, OnDisk, Unreachable};
+use crate::{
+    original_candidates, wants_original, AppDrew, Drawn, Found, OnDisk, Photo, Unreachable,
+};
 
 /// The catalogs and libraries some photos' pictures are in.
 #[derive(Default)]
@@ -52,14 +55,43 @@ fn wanted<'a>(pictures: impl IntoIterator<Item = &'a Pictures>, one: bool) -> Wa
 impl Found {
     /// What is on disk of one photo's pictures: its one render looked up
     /// in its catalog's `previews.db`.
-    pub async fn of_one(pictures: &Pictures) -> Result<Found> {
-        read(wanted([pictures], true)).await
+    pub async fn of_one(photo: Photo<'_>) -> Result<Found> {
+        let mut found = read(wanted([photo.pictures], true)).await?;
+        found.find_originals(&[photo]).await;
+        Ok(found)
     }
 
     /// What is on disk of many photos' pictures: each catalog's every
     /// render, in one read.
-    pub async fn of_many<'a>(pictures: impl IntoIterator<Item = &'a Pictures>) -> Result<Found> {
-        read(wanted(pictures, false)).await
+    pub async fn of_many(photos: &[Photo<'_>]) -> Result<Found> {
+        let mut found = read(wanted(photos.iter().map(|p| p.pictures), false)).await?;
+        found.find_originals(photos).await;
+        Ok(found)
+    }
+
+    async fn find_originals(&mut self, photos: &[Photo<'_>]) {
+        for &photo in photos {
+            let drew = match self.app_drew(photo.pictures) {
+                AppDrew::Unreachable => continue,
+                AppDrew::Pictures(p) => p,
+                AppDrew::Nothing(_) => Vec::new(),
+            };
+            if !wants_original(photo, &drew) {
+                continue;
+            }
+            let candidates = original_candidates(photo.original, photo.pictures);
+            if self.originals.contains_key(&candidates) {
+                continue;
+            }
+            let mut on_disk = None;
+            for path in &candidates {
+                on_disk = file_at(path).await;
+                if on_disk.is_some() {
+                    break;
+                }
+            }
+            self.originals.insert(candidates, on_disk);
+        }
     }
 }
 

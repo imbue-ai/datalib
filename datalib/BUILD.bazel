@@ -19,7 +19,7 @@ sh_binary(
         "//third-party/vscode-tree:dist/vs-tree.js",
     ] + DEV_RUNTIME_DATA,
     env = DEV_RUNTIME_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # Full dev: backend + Vite UI, browser opens at the Vite URL. Both Vite
@@ -39,7 +39,7 @@ sh_binary(
         "//datalib/backend:bin",
     ] + DEV_RUNTIME_DATA,
     env = DEV_RUNTIME_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )
 
 # Same as :serve, but materializes a one-shot data root from the
@@ -59,9 +59,12 @@ sh_binary(
         "//datalib/backend/applets:datalib_applet",
         "//tests/fixtures:materialize_tng_root",
         "//tests/fixtures/curated:tng",
+        "//third-party/embedding_models:embeddinggemma",
     ] + DEV_RUNTIME_DATA,
-    env = DEV_RUNTIME_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    env = DEV_RUNTIME_ENV | {
+        "DEV_TNG_EMBED_MODEL_RLOC": "$(rlocationpath //third-party/embedding_models:embeddinggemma)",
+    },
+    use_bash_launcher = True,
 )
 
 # Same shape as :dev_tng, but bootstraps a one-shot data root from the
@@ -80,5 +83,5 @@ sh_binary(
         "//datalib/backend/etl/providers/perseus:tiny_fixture",
     ] + DEV_RUNTIME_DATA,
     env = DEV_RUNTIME_ENV,
-    deps = ["@bazel_tools//tools/bash/runfiles"],
+    use_bash_launcher = True,
 )

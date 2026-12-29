@@ -1,7 +1,7 @@
 // What a rendered document offers wherever it is drawn whole: the
 // buttons and the ⋯ menu of its title bar (DocTitleBar.ce.vue). A
-// document's chip offers the part of it a chip can do
-// (documentChip.ts). Pure; the card showing the document does what an
+// document's chip, like any node's, offers the part of it a chip can do
+// (nodeChip.ts). Pure; the card showing the document does what an
 // entry names (DocCard.ce.vue).
 import type { DocumentResponse } from "@/api";
 import { filePathFromUrl, isLocalFileLink } from "@/desktop";
@@ -14,7 +14,6 @@ export type DocumentAbout = Pick<
 >;
 
 export type DocumentAction =
-  | "open-card"
   | "open-url"
   | "reveal"
   | "copy-path"
@@ -33,9 +32,6 @@ export type DocumentEntry = { id: DocumentAction; label: string; separator?: boo
 export type Outlink = { id: "open-url" | "reveal" | "copy-path"; label: string; target: string };
 
 export type Host = {
-  /** Shown beside a list rather than as a card of its own, so it can
-   *  be opened as one. */
-  preview: boolean;
   /** The desktop app's name for revealing a file; null in a browser,
    *  which cannot. */
   revealLabel: string | null;
@@ -53,10 +49,11 @@ export function documentLink(doc: DocumentAbout): string {
   return writeNode(doc.document_uuid, doc.name ?? "");
 }
 
-/** `Title (datalib:node/<uuid>)`, as a group chip copies itself. */
-export function documentCopyText(doc: DocumentAbout): string {
+/** `Title (datalib:node/<uuid>)`, as a group chip copies itself.
+ *  `title` is what the document is called now (`nodeChip.ts::titleOfNode`). */
+export function documentCopyText(doc: DocumentAbout, title = documentTitle(doc)): string {
   const name = writeNode(doc.document_uuid);
-  return `${documentTitle(doc)} (${outsideLink(name)})`;
+  return `${title} (${outsideLink(name)})`;
 }
 
 export function outlinkOf(doc: DocumentAbout, host: Host): Outlink | null {
@@ -73,16 +70,19 @@ export function outlinkOf(doc: DocumentAbout, host: Host): Outlink | null {
     : { id: "copy-path", label: "Copy file path", target: path };
 }
 
-export function documentMenu(doc: DocumentAbout, host: Host): DocumentEntry[] {
+export function documentMenu(
+  doc: DocumentAbout,
+  host: Host,
+  title = documentTitle(doc),
+): DocumentEntry[] {
   const out: DocumentEntry[] = [];
-  if (host.preview) out.push({ id: "open-card", label: "Open as card" });
   const link = outlinkOf(doc, host);
   if (link) out.push({ id: link.id, label: link.label });
   if (doc.source_ref)
     out.push({ id: "open-source", label: `Open the ${doc.source_ref.label} source` });
   out.push(
     { id: "copy-id", label: "Copy ID" },
-    { id: "copy-name", label: `Copy “${documentTitle(doc)}”` },
+    { id: "copy-name", label: `Copy “${title}”` },
     { id: "copy-both", label: "Copy title and link" },
     { id: "copy-markdown", label: "Copy as Markdown" },
   );

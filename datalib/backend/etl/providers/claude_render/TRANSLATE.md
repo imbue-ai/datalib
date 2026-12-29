@@ -2,17 +2,30 @@
 
 Every conversation and every Project in a `claude` group's raw store,
 whichever ingest method filled it
-([`../claude/INGEST.md`](../claude/INGEST.md)), is rendered as a page
-through chat-common. Shared machinery is documented once: the page
-layout and `LAYOUT_VERSION` in [`chat-common/README.md`](../../chat-common/README.md), and change detection in
-[`data_architecture_parse_and_render.md` §5](../../../../../docs/dev/data_architecture_parse_and_render.md#5-incrementality-and-deletion).
+([`../claude/INGEST.md`](../claude/INGEST.md)), is a document, drawn by
+chat-common ([`chat-common/README.md`](../../chat-common/README.md)).
+
+## Incrementality
+
+[`organize.rs`](src/organize.rs) is six functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `messages` | row of `conversations` and of `cowork_sessions` | everything said in it; for one in a project, its row of `organize_chats` |
+| `conversation` | the same | the conversation's own node |
+| `about` | row of `projects` | its description and its instructions |
+| `doc` | row of `project_docs` | one section of its project's page |
+| `project` | row of `projects`, and project a conversation is in | the project's own node |
+| `organization` | organization a conversation, a task or a project is in | its node |
+
+A conversation is one raw row with every message in it, so a new message
+makes the nodes of that conversation again, and the store keeps those
+that came out the same. A Cowork task is one log, and is read whole too.
+A renamed project builds its own page's nodes again, and a renamed
+organization its own node; neither builds a conversation.
 
 ## Conversations
-
-An API-fetched payload goes through
-`normalize::normalize_to_export_shape` in the download crate on its way
-out of the store; an export-ingested one is already that shape. Either
-way one parser reads it (`src/render/parse.rs`).
 
 A conversation's messages are a tree of branches: each names its
 `parent_message_uuid`. The page reads the branch ending at
@@ -25,8 +38,7 @@ Each message becomes one item whose `kind` comes from its sender: `User
 Input` for `human`, `LLM Response` for `assistant` (authored by the
 conversation's `model`), `Tool Call` for anything else. Its body is the
 `text` blocks after its last `thinking`, `tool_use` or `tool_result`
-block, so search prose is not polluted by thinking or tool traffic;
-then a numbered **Sources** list of every page any of its `text`
+block; then a numbered **Sources** list of every page any of its `text`
 blocks' `citations` name, once each by url; then each `attachments[]`
 entry's extracted text as a quoted block, headed by its file name, or
 "Pasted text" when the name is empty (a paste is an attachment with
@@ -36,16 +48,18 @@ ingest's `claude_attachments` edges.
 Every `thinking`, `tool_use` and `tool_result` block is an item of its
 own, and so is each `text` block written before the last of them ("I'll
 read the file first."), with the message's author and kind. They keep
-their block order, just before the message's answer:
+their block order, just before the message's answer, whatever their
+stamps say (claude.ai dates a tool's result later than the thought that
+follows from it):
 
 | block | `kind` | aside | body |
 |---|---|---|---|
-| `thinking` | `LLM Thinking` | no | a `<details>` "Thinking" with the thought quoted |
+| `thinking` | `LLM Thinking` | yes | a `<details>` "Thinking" with the thought quoted; one with no words (claude.ai holds some back) is left out |
 | `tool_use` | `Tool Call` | yes | the tool's name, and its `input`: readable for `artifacts` (its title, then the code fenced in its language, or an update's old and new text), `create_file` (the path, then the file fenced) and `bash_tool` (the command fenced as bash); JSON with sorted keys for any other tool, or one missing what that needs |
 | `tool_result` | `Tool Result` | yes | the tool's name, `(error)` when `is_error`, and its content: a `knowledge` item (a page a search or fetch returned) as a link with its site name unless it carries text of its own, text in a fence, anything else as JSON |
 
 A block's id is keyed on the upstream `tool_use` id where it has one,
-else on `(message_uuid, block_index)` (`src/render/ids.rs`).
+else on `(message_uuid, block_index)` (`../claude/src/ids.rs`).
 
 ## Cowork tasks
 
@@ -67,41 +81,33 @@ them. A task claude.ai has made a chat is a conversation already.
 
 ## Projects
 
-A Project renders as a page of its own through the same renderer, with
-the grid `kind` `Project`: its description, its custom instructions,
-and one `Project Knowledge` section per knowledge document. A document
-is cut at the render step's `max_project_doc_bytes` (default 128 KiB)
-with a visible marker; the raw store keeps all of it. A conversation in
-a project sits in the project's page, which owns the project's node (kind
-`Project`, which `project:` finds by name). A project the store holds no
-row of has no page: it is emitted once, with no name, under the render
-unit `organizations and projects with no page`, listed by seeks over the
-raw store's `conversations_by_project` index on the payload's
-`project.uuid`, which reads no payload.
+A Project is a document of its own, of kind `Project`: its description,
+its custom instructions, and one `Project Knowledge` section per
+knowledge document. A document is cut at the render step's
+`max_project_doc_bytes` (default 128 KiB) with a visible marker; the raw
+store keeps all of it. A conversation in a project sits under it. A
+project the store holds no row of has no page, and is a place with no
+name.
 
 ## Organizations
 
-A conversation and a project page sit under the organization they are
-in (the raw store's `org_uuid`), a node of kind `Claude Organization`
-that `org:` finds by name. Each organization is emitted once, under the
-same render unit as the projects with no page, listed by seeks over the
-raw store's `conversations_org` index and from the stored projects, and
-named by the `org_name` of
-one conversation or project in it, or by its uuid where none names it. A
-project with no page sits in the organization one of its conversations
-is in. A conversation ingested from an export carries no organization
-and sits under none.
+A conversation and a project sit under the organization they are in (the
+raw store's `org_uuid`), a node of kind `Claude Organization` named by
+its row of `orgs`, or by the `org_name` of a project in it, or by its
+uuid where neither names it. A project with no page sits in the organization one
+of its conversations is in. A conversation ingested from an export
+carries no organization and sits under none.
 
 ## Ids and links
 
-Ids are minted in `src/render/ids.rs` under `IdNamespace::Claude`,
+Ids are minted in `../claude/src/ids.rs` under `IdNamespace::Claude`,
 scoped to the group, never Anthropic's UUIDs passed through
 (`docs/dev/entity_ids.md`). The document keeps the upstream UUID as
 `external_id` and links back to `https://claude.ai/chat/<uuid>`,
 `https://claude.ai/cowork/<id>` or `https://claude.ai/project/<uuid>`.
 The account is the account's email.
 
-[`RENDER_VERSION`](src/render/render.rs) is bumped whenever this
+[`RENDER_VERSION`](src/render.rs) is bumped whenever this
 crate's output changes.
 
 ## Tests
@@ -109,4 +115,5 @@ crate's output changes.
 `claude/:claude_tests` (its `claude_render` module) snapshots the
 render of `../claude/tests/fixtures/claude_export/`, and its `cowork`
 module the page of the fixture's Cowork task;
-`:claude_tests.update` rewrites the snapshots.
+`:claude_tests.update` rewrites the snapshots. `:render_store_test` has
+the rows of a made-up store come, change and go in different orders.

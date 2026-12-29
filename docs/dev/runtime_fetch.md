@@ -19,27 +19,23 @@ which finds the runtime in one of three places, in this order:
 
 | where | who |
 |---|---|
-| `$DATALIB_RUNTIME_DIR` | a dev pointing at a tree `scripts/stage_runtime.sh` staged |
+| `$DATALIB_RUNTIME_DIR` | a checkout build or a test, pointing at a tree `scripts/stage_runtime.sh` or the dev launchers staged; a step is handed it only where `DATALIB_CHILD_ENV` names it |
 | `runtime/` beside the binaries, or one level up | the docker image (`/opt/datalib/runtime`), the .app (`Contents/Resources/runtime`) |
 | `~/.cache/datalib/runtime/<sha12>/`, fetched on first use | a release tarball install |
 
-The fourth option, `DATALIB_ALLOW_NPX=1`, runs latchkey through
-`npx -y` from the live registry. It is a dev escape hatch that warns
-once per process, so every step log shows it, and is never
-a default.
+There is no fourth: nothing runs latchkey through `npx` or takes a
+`latchkey` from the host's `PATH`, whose packages would be unpinned.
 
 ## Why the tarballs fetch
 
-The runtime is the same for every user of a platform. Shipping it inside each binaries tarball took v0.34.1's
-x86_64 tarball from 59 MB to 507 MB (the pnpm tree carried
-node-llama-cpp's CUDA and Vulkan backends and the foreign-arch packages
-along with everything else), made the release's upload take over an
-hour, and still left the musl tarballs — what Minds installs — with no
-runtime at all, because the Node in it is a glibc build. A first-use
-fetch is as safe as a bundle when the bytes are pinned before they are
-fetched, nothing executes during the install, a miss fails loudly, and
-the bytes come from our own release. The embedding models work the same
-way (`datalib_embedding_models`).
+The runtime is the same for every user of a platform, so shipping it
+inside each tarball makes every download and release upload carry it
+again, and leaves the musl tarballs (what Minds installs) without one,
+since its Node is a glibc build. A first-use fetch is as safe as a
+bundle when the bytes are pinned before they are fetched, nothing
+executes during the install, a miss fails loudly, and the bytes come
+from our own release. The embedding models work the same way
+(`datalib_embedding_models`).
 
 ## The assets
 
@@ -151,12 +147,13 @@ of them go through `datalib_fetch` (`download_verified`, and
 enforced. An install that ships what it runs says so by setting
 `DATALIB_NO_FETCH=1`; every fetch is then refused with an error naming
 the URL it wanted and the switch, so a missing piece shows up as a
-failed step rather than as a download. The docker image sets it, and every
-child process is handed it (`datalib_env`). `DATALIB_MODELS_NO_FETCH`
-(`DATALIB_QMD_MODELS_NO_FETCH` is read as the same) is a narrower
-switch: the embedding models only, reported as missing
-rather than refused, for a test root that stages the one model it
-loads.
+failed step rather than as a download. The docker image sets it, and names
+it in `DATALIB_CHILD_ENV`, which is how a step or an applet is handed
+it (`datalib_env`). `DATALIB_MODELS_NO_FETCH`
+is a narrower switch: the pinned models the runner downloads for a step
+and `datalib-step pull-models` downloads, reported as missing rather
+than refused, for a test root that stages the one model it loads. The
+runner then fails a run whose model is missing.
 
 ## The CUDA module
 
@@ -175,10 +172,9 @@ load a glibc library. So every `build` leg of `release.yml` waits for
 the `cuda` job, whose asset's sha256 the x86_64 gnu leg writes down.
 
 `datalib_runtime::cuda_module` decides where the module comes from, the
-first time a process opens the embedder on the GPU. The embedder does
-not link it: a binary hands its `find` to
-`datalib_embedder::look_for_cuda_module` at start (`datalib-step`,
-`datalib-applet`, `gpu_check`), and one that does not runs on the CPU.
+first time a process opens the embedder on the GPU, in a binary that
+hands its `find` to the embedder at start (which binaries do, and what
+the module needs: `datalib/backend/embedder/README.md` § "CUDA").
 
 1. `lib/libggml-cuda.so` beside the binary, when it is there: the
    `-cuda` image, or an install that put it there by hand.

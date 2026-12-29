@@ -47,14 +47,14 @@ VERSION="${DATALIB_VERSION:-latest}"
 # their own (docs/dev/security_posture.md). So this is as trusted as a merge to
 # `main`, and nothing later can change what it installs.
 # scripts/release/pin_release.py writes these.
-PINNED_VERSION="v0.61.0"
+PINNED_VERSION="v0.64.0"
 pinned_sha256() {
     case "$1" in
-        aarch64-apple-darwin) echo a007777933d562fe4a7d2ad80a32d012348f8cab97c6ccdf8b4d15254af4d50a ;;
-        aarch64-unknown-linux-gnu) echo 7b1997068bc619fc570bad5557a99229c33123197d5f55bffa7fc1ec34bbbf2a ;;
-        aarch64-unknown-linux-musl) echo 95a68f4cf416264015105423cf837f41bb4346ba831d8074c1257df5ff2be769 ;;
-        x86_64-unknown-linux-gnu) echo 447e6032670e1d621d4e6d34bb1b9e2b48dd829f29da95777fe208f4291ea880 ;;
-        x86_64-unknown-linux-musl) echo faed5c65d9dc52130477c9c04fe8af6044b2a9cb65b8d6ff84206921d1e607ab ;;
+        aarch64-apple-darwin) echo e29f1f0d31dd527b3ffe5c66a7a6969b632b16e2d2a1742d3403ef019f7da6d9 ;;
+        aarch64-unknown-linux-gnu) echo 211fa61db5d84ede0d64b9b3e5d97086a80f6b8cf10c5f3fae4ca96c65bdf20b ;;
+        aarch64-unknown-linux-musl) echo 146f9902316c87fc16e3cf6c0a389197253ad42408bb68f5cea994cae9f21e70 ;;
+        x86_64-unknown-linux-gnu) echo 12905dd8ef7da939c601284a02151b1589ca96b313e451a9789210f7001cd314 ;;
+        x86_64-unknown-linux-musl) echo 52eb4ddb5ed8edfc0a7dbfd20d7a21ebd0f1cfd60f820898ca890c6cbd0fa0bd ;;
         *) echo "" ;;
     esac
 }
@@ -230,8 +230,8 @@ if [ -f "${LIB_DIR}/runtime.manifest" ]; then
     say "the Node runtime for latchkey is fetched on first use (once per release,"
     say "sha256-checked, into ${XDG_CACHE_HOME:-~/.cache}/datalib/runtime); \`datalib-step pull-runtime\` does it now."
 else
-    say "note: this tarball names no Node runtime; latchkey needs"
-    say "      DATALIB_RUNTIME_DIR pointed at one, or DATALIB_ALLOW_NPX=1 with Node on the host."
+    say "note: this tarball names no Node runtime; latchkey needs a runtime/"
+    say "      folder beside the binaries (scripts/stage_runtime.sh builds one)."
 fi
 
 # --- PATH hint ---

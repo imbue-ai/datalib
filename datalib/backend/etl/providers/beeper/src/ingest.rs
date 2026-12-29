@@ -10,24 +10,26 @@ use anyhow::{Context, Result};
 use datalib_etl::blob_cas::{CasEdgeRow, CasInsert};
 use datalib_etl::doltlite_raw::Migration;
 use datalib_etl::progress::Progress;
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl::run_problems::RunProblems;
 use datalib_etl_files::fswalk;
 use datalib_etl_macros::CasEdgeRow;
-use datalib_etl_sqlite_mirror::{mirror, MirrorOptions, MirrorStats};
+use datalib_etl_sqlite_mirror::{create_indexes, mirror, MirrorOptions, MirrorStats};
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
 pub const MEDIA_FILES: &str = "beeper_media_files";
 
-/// One row per file copied out of `media/`, by its path under it,
-/// `<server>/<media id>`: the `mxc://` id an attachment names maps onto
-/// that path (render's `media_path`), and the path is the file's key.
+/// One row per file copied out of `media/`, by its path under it (`name`),
+/// `<server>/<media id>`, its server the `owner_id`: the `mxc://` id an
+/// attachment names maps onto that path (render's `media_path`), and the
+/// path is the file's key.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "beeper_media_files")]
 pub struct MediaFileRow {
     pub id: String,
-    pub server: String,
-    pub rel_path: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -36,8 +38,8 @@ impl MediaFileRow {
         let server = server_of(rel_path);
         Self {
             id: Self::id_of(rel_path),
-            server: server.to_string(),
-            rel_path: rel_path.to_string(),
+            owner_id: server.to_string(),
+            name: rel_path.to_string(),
             blake3: Some(blake3.to_string()),
         }
     }
@@ -59,7 +61,17 @@ fn server_of(rel_path: &str) -> &str {
 
 /// The tables this provider keeps beside the mirrored ones.
 pub fn full_ddl() -> Vec<String> {
-    MediaFileRow::all_ddl()
+    let mut ddl = MediaFileRow::all_ddl();
+    ddl.push(crate::history::HISTORY_STARTS_DDL.to_string());
+    ddl
+}
+
+/// The tables the mirror leaves alone: this provider's own.
+fn sidecar_tables() -> Vec<String> {
+    vec![
+        MEDIA_FILES.to_string(),
+        crate::history::HISTORY_STARTS.to_string(),
+    ]
 }
 
 datalib_etl::raw_db!(pub RawDb: CasEntityStore, full_ddl(), LADDER);
@@ -77,7 +89,41 @@ pub const LADDER: &[Migration] = &[
         name: "beeper_media_files becomes an edge table keyed by path",
         apply: |conn| Box::pin(media_files_become_edges(conn)),
     },
+    Migration {
+        version: 3,
+        name: "the indexes render reads index.db's tables by are made",
+        apply: |conn| Box::pin(create_indexes(conn, INDEXES)),
+    },
+    Migration {
+        version: 4,
+        name: "the index render finds the reactions sent as messages by is made",
+        apply: |conn| Box::pin(create_indexes(conn, INDEXES)),
+    },
 ];
+
+/// The indexes render reads the mirrored tables by, beyond their keys: an
+/// event by its own id, the reactions on one, and what is known of a person.
+pub const INDEXES: &[RawIndex] = &[
+    RawIndex::new("message_by_event", "mx_room_messages", "{eventID}"),
+    RawIndex::new("reaction_by_event", "mx_reactions", "{eventID}"),
+    RawIndex::new("participant_by_id", "participants", "{id}"),
+    RawIndex::new(
+        "identifier_by_participant",
+        "participant_identifiers",
+        "{participant_id}",
+    ),
+    EVENTS_BY_REACTED_TO,
+];
+
+/// The reactions some bridges send as messages, by the event each is on,
+/// which only its JSON says. One that does not say is on itself, so that it
+/// is on no message there is.
+pub const EVENTS_BY_REACTED_TO: RawIndex = RawIndex::new(
+    "message_by_reacted_to",
+    "mx_room_messages",
+    "CASE WHEN {type} = 'REACTION' \
+            THEN coalesce({message->$.extra.partialReactionContent.relatedEventID}, {eventID}) END",
+);
 
 /// `beeper_media_files` was `(rel_path, blake3, size_bytes)`; it becomes
 /// the edge shape every blob store's keys are filled from, keyed by the
@@ -115,7 +161,7 @@ async fn media_files_become_edges(conn: &mut SqliteConnection) -> Result<()> {
     }
     sql!(
         "beeper.migrate_media_files_copy",
-        "INSERT INTO beeper_media_files (id, server, rel_path, blake3)
+        "INSERT INTO beeper_media_files (id, owner_id, name, blake3)
          SELECT CASE WHEN instr(rel_path, '/') > 0
                      THEN substr(rel_path, 1, instr(rel_path, '/') - 1)
                      ELSE rel_path END || '#' || rel_path,
@@ -181,8 +227,8 @@ pub fn default_beeper_data_dir() -> PathBuf {
 /// The tables of `index.db` render reads: the chats, their people and
 /// the numbers and addresses Beeper knows for them, the messages and the
 /// reactions. `mx_room_messages` declares its local row number as its
-/// key, which a re-index renumbers; a message is its Matrix event in its
-/// room.
+/// key, which changes when the app deletes a message and fetches it
+/// again (`INGEST.md`); a message is its Matrix event in its room.
 fn index_options(index_db: &Path) -> MirrorOptions {
     MirrorOptions {
         include_tables: [
@@ -199,7 +245,8 @@ fn index_options(index_db: &Path) -> MirrorOptions {
             "mx_room_messages".to_string(),
             vec!["roomID".to_string(), "eventID".to_string()],
         )]),
-        sidecar_tables: vec![MEDIA_FILES.to_string()],
+        sidecar_tables: sidecar_tables(),
+        indexes: INDEXES,
         append_only: true,
         ..MirrorOptions::new(index_db)
     }
@@ -218,7 +265,7 @@ fn bridge_options(megabridge_db: &Path) -> MirrorOptions {
             "message".to_string(),
             vec!["bridge_id".to_string(), "mxid".to_string()],
         )]),
-        sidecar_tables: vec![MEDIA_FILES.to_string()],
+        sidecar_tables: sidecar_tables(),
         append_only: true,
         ..MirrorOptions::new(megabridge_db)
     }
@@ -307,7 +354,7 @@ async fn copy_media(db: &RawDb, media_root: &Path, found: &RunProblems) -> Resul
     }
     let held: HashSet<String> = sql!(
         "beeper.list_media_paths",
-        "SELECT rel_path FROM beeper_media_files"
+        "SELECT name FROM beeper_media_files"
     )
     .query_scalar()
     .fetch_all(db.pool())
@@ -372,13 +419,13 @@ async fn store_media(db: &RawDb, files: Vec<(String, Vec<u8>)>) -> Result<usize>
         let row = MediaFileRow::new(rel, &keys[rel.as_str()]);
         sql!(
             "beeper.insert_media_file",
-            "INSERT OR IGNORE INTO beeper_media_files (id, server, rel_path, blake3) \
+            "INSERT OR IGNORE INTO beeper_media_files (id, owner_id, name, blake3) \
              VALUES (?, ?, ?, ?)"
         )
         .query()
         .bind(&row.id)
-        .bind(&row.server)
-        .bind(&row.rel_path)
+        .bind(&row.owner_id)
+        .bind(&row.name)
         .bind(&row.blake3)
         .execute(&mut *tx)
         .await
@@ -436,17 +483,16 @@ mod tests {
         let db = RawDb::open(&path)
             .await
             .expect("the second rung carries it");
-        let rows: Vec<(String, String, String, Option<String>)> = test_sql!(
-            "SELECT id, server, rel_path, blake3 FROM beeper_media_files ORDER BY rel_path"
-        )
-        .query_as()
-        .fetch_all(db.pool())
-        .await
-        .unwrap();
+        let rows: Vec<(String, String, String, Option<String>)> =
+            test_sql!("SELECT id, owner_id, name, blake3 FROM beeper_media_files ORDER BY name")
+                .query_as()
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
         db.close().await;
         let as_copied = |rel: &str, hash: &str| {
             let r = MediaFileRow::new(rel, hash);
-            (r.id, r.server, r.rel_path, r.blake3)
+            (r.id, r.owner_id, r.name, r.blake3)
         };
         assert_eq!(
             rows,

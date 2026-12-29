@@ -22,12 +22,15 @@ const props = defineProps<{
 const desktop = isDesktopApp();
 const menu = ref<LibraryMenu | null>(null);
 // The app names the library as its libraries screen does. A browser
-// has only the config's folder, which for an encrypted library is the
-// `data` folder inside it.
+// has only the config's folder, less its `.datalib`, which for an
+// encrypted library is the `data` folder inside it.
 const name = computed(() =>
   desktop
     ? (menu.value?.current_name ?? "")
-    : (props.configPath?.split(/[/\\]/).slice(-2, -1)[0] ?? ""),
+    : (props.configPath
+        ?.split(/[/\\]/)
+        .slice(-2, -1)[0]
+        ?.replace(/\.datalib$/i, "") ?? ""),
 );
 
 const open = ref(false);

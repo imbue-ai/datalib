@@ -4,6 +4,7 @@
 // label; `annotationsView({ target, name })`, everything said about one
 // thing, as a chip's *Annotate…* opens it. See cards/AnnotationsCard.ce.vue.
 import AnnotationsCard from "../AnnotationsCard.ce.vue";
+import NameDialog from "../NameDialog.ce.vue";
 import chipCss from "../chip.css?inline";
 import { vueCard } from "../vueCard";
 import type { CardRender } from "../types";
@@ -25,6 +26,6 @@ export function annotationsView(
       target: text(opts?.target, "a target's name"),
       name: text(opts?.name, "a name"),
     },
-    { styleSources: [chipCss] },
+    { styleSources: [chipCss, NameDialog] },
   );
 }

@@ -1,8 +1,10 @@
-//! Normalized chat types. Each provider populates these from its own
-//! row model before handing off to [`crate::render::render_all`].
+//! A message and a chat as every chat source hands them over, whatever its
+//! own rows look like ([`crate::render`]).
 
-use datalib_etl_render::inputs::Input;
+use datalib_etl_render::blocks::Block;
+use datalib_id::Identity;
 use datalib_schema::problems::{Problem, Reason};
+use datalib_schema::sections::ReadWith;
 use serde::Serialize;
 
 /// What kind of item this is. Collapses each provider's richer event
@@ -37,7 +39,7 @@ pub struct NormalizedAttachment {
     /// `source_url`). Surfaced when `href` is missing so a reader
     /// can still trace where the bytes were supposed to come from.
     pub source_url: Option<String>,
-    /// The id the provider hands its per-chat `BlobBundle` for this
+    /// The id the provider hands its per-message `BlobBundle` for this
     /// attachment's bytes. The bundle says whether the blob store lost
     /// them, and, for an attachment with no `key`, where they are.
     pub ref_id: Option<String>,
@@ -82,6 +84,11 @@ pub enum AuthorKind {
     /// Whoever the label names: a person, an assistant, a tool.
     #[default]
     Named,
+    /// Whoever the handle names. The record gives no name, and neither
+    /// does the label, which is empty: the source keeps a card for the
+    /// person, keyed by the handle, and whoever shows the item reads the
+    /// name there.
+    ByHandle,
     /// The account itself, under a stand-in such as "Me" or "User".
     Account,
     /// Someone the source does not name, under a stand-in such as
@@ -126,6 +133,17 @@ pub struct NormalizedReaction {
     /// columns. Every provider sets it; a `None` row cannot be taken
     /// back upstream and fails the fixture's round-trip check.
     pub source_ref: Option<UpstreamRef>,
+}
+
+/// What to call `n` who reacted and whom the source does not name, after
+/// those it does, if there are any.
+pub fn unnamed_reactors(n: u64, after_others: bool) -> String {
+    match (n, after_others) {
+        (1, true) => "1 other".to_string(),
+        (n, true) => format!("{n} others"),
+        (1, false) => "1 person".to_string(),
+        (n, false) => format!("{n} people"),
+    }
 }
 
 /// Someone a chat with no title of its own is named after.
@@ -223,11 +241,18 @@ pub struct NormalizedChatItem {
     /// names an instant with no clock of its own (a Unix stamp, a Slack
     /// `ts`); the header and the row's `created_at` are then UTC.
     pub date_offset_secs: Option<i32>,
-    /// Optional message body. Text items always carry this; attachment
-    /// items use it as the caption; system items use it as the summary.
-    pub text: Option<String>,
+    /// What the item says, in the form its text came in
+    /// (`datalib_etl_render::blocks`): typed text, someone's markdown, or
+    /// blocks the provider built. Text items always carry this; attachment
+    /// items use it as the caption. A system item with no `system_note` is
+    /// drawn as its one line: one paragraph, where the line names someone
+    /// by their chip.
+    pub text: Vec<Block>,
     pub kind: ItemKind,
     pub attachments: Vec<NormalizedAttachment>,
+    /// Files its text links and `attachments` does not list, an email's
+    /// parts, as its bundle names them.
+    pub carries: Vec<String>,
     pub reactions: Vec<NormalizedReaction>,
     /// Where the item is filed upstream — an email's mailboxes and
     /// labels, a Google Chat message's star. Drawn in the header after the
@@ -264,6 +289,11 @@ pub struct NormalizedChatItem {
     /// it. An aside still gets its own anchor and its own datalib_node, but
     /// is left out of its document row's text.
     pub is_aside: bool,
+    /// The id its sender stamped on it, where it has one: an email's
+    /// `Message-ID`, without its angle brackets. Kept as a `message_id`
+    /// term on its row, which `id:` matches beside the row's own
+    /// upstream id. `None` for every other source.
+    pub message_id_header: Option<String>,
     /// The branches this item sits in when the conversation was edited
     /// or regenerated, outermost first (`branches::reading_order`):
     /// empty on the branch the account last saw. The renderer folds each
@@ -271,27 +301,69 @@ pub struct NormalizedChatItem {
     /// an aside, such an item keeps its anchor and datalib_node and is left
     /// out of its document row's text.
     pub branch: Vec<String>,
-    /// The account has not read this item upstream, by the provider's
-    /// own reckoning — past a conversation's read marker, a mail
-    /// without `$seen`. `false` covers both "read" and "the provider
-    /// cannot tell". Layout only: the item's wrapper gets an `unread`
-    /// class, and the first unread item of a document `first-unread`,
-    /// which the UI draws a "New" line above.
+    /// Upstream says of this item that the account has not read it, as a
+    /// mail without `$seen` does. `false` covers both "read" and "the
+    /// provider cannot tell". An unread item's box has the class `unread`,
+    /// and a document's first `first-unread`, which the UI draws a "New"
+    /// line above.
     pub unread: bool,
-    /// The thread this item heads, where upstream keeps a count of its
-    /// replies apart from the replies themselves (a Slack thread root).
-    /// Drawn as one line under the item. `None` for an item that heads
-    /// no thread, and for every provider without such a count.
-    pub replies: Option<Replies>,
+    /// Whose mark of how far the account has read covers this item, where
+    /// upstream keeps one for a conversation. The mark itself goes on that
+    /// node (`NodeParts::read_through`), so a message is not built again
+    /// when the account reads it. `None` for the account's own.
+    pub read_with: Option<ReadWith>,
+    /// How many replies upstream says the thread this item heads has (a
+    /// Slack thread root), so that a reader can tell "no replies" from
+    /// "replies not mirrored yet". `None` for an item that heads no
+    /// thread, and for every provider without such a count.
+    pub replies: Option<u64>,
+    /// A place the item shares (a pinned location, a live location), drawn
+    /// after its text as a `geo:` link and kept on its row, so the map and
+    /// `near:` find it. `None` for an item that shares none.
+    pub place: Option<SharedPlace>,
     /// What the provider could not do with this item while normalizing
     /// it — a stamp upstream sent that would not parse, a field left
     /// empty for want of a shape. Each becomes a `problems` row on the
-    /// document, keyed to this item, when the grid rows are built. See
+    /// document, keyed to this item, when the nodes are built. See
     /// [`crate::own_stamp_ms`] for the common case.
     pub problems: Vec<Problem>,
 }
 
 impl NormalizedChatItem {
+    /// The record `id` names, saying nothing and by no one: a source sets
+    /// what its record gives.
+    pub fn new(id: Identity, date_ms: Option<i64>) -> Self {
+        NormalizedChatItem {
+            message_uuid: id.uuid,
+            source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
+            date_ms,
+            date_offset_secs: None,
+            reply_to: None,
+            recipients: Vec::new(),
+            mentions: Vec::new(),
+            author_handle: None,
+            author_display: String::new(),
+            author_kind: AuthorKind::Unknown,
+            text: Vec::new(),
+            kind: ItemKind::Text,
+            attachments: Vec::new(),
+            carries: Vec::new(),
+            reactions: Vec::new(),
+            labels: Vec::new(),
+            system_note: None,
+            source_url: None,
+            kind_label: None,
+            is_aside: false,
+            message_id_header: None,
+            branch: Vec::new(),
+            unread: false,
+            read_with: None,
+            replies: None,
+            place: None,
+            problems: Vec::new(),
+        }
+    }
+
     /// One of the things a conversation's `item_count` counts: what a
     /// person or an assistant said. A tool call, its result and a
     /// system note are in the transcript but are not messages.
@@ -300,25 +372,16 @@ impl NormalizedChatItem {
     }
 }
 
-/// How many replies a thread has upstream, against how many the mirror
-/// holds. A thread whose replies are still to be fetched shows the
-/// difference, so a reader can tell "no replies" from "replies not
-/// mirrored yet".
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Replies {
-    /// What upstream says the thread has.
-    pub upstream: u64,
-    /// How many of those the mirror holds.
-    pub held: u64,
-}
-
-impl Replies {
-    /// The ones upstream counts and the mirror does not hold. A reply
-    /// held after upstream deleted it makes `held` the larger, which is
-    /// none missing.
-    pub fn missing(self) -> u64 {
-        self.upstream.saturating_sub(self.held)
-    }
+/// A place a message shares, where its source says.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SharedPlace {
+    /// What the source calls it (a place's name and address), if anything.
+    pub name: Option<String>,
+    pub lat: f64,
+    pub lon: f64,
+    /// A live location, at where its sharing ended where the source
+    /// keeps that, else where it began.
+    pub live: bool,
 }
 
 /// A record's own stamp, or `None` — with the difference between the
@@ -379,41 +442,49 @@ impl UpstreamRef {
 /// dropping a real event with nothing to say it happened.
 #[derive(Debug, Clone, Serialize)]
 pub struct OrphanReactions {
+    /// The node that stands for the message being reacted to, minted by
+    /// the provider: its body says it is not here, and its reactions sit
+    /// under it.
+    pub target_uuid: String,
     /// The upstream's id for the message being reacted to. Shown as-is:
     /// there is nothing to link it to.
     pub target_native_id: String,
     pub reactions: Vec<NormalizedReaction>,
 }
 
-/// One rendered document of a chat: the whole chat, or a part of it
-/// that is a document of its own.
-#[derive(Debug, Clone, Serialize)]
-pub struct NormalizedDoc {
-    /// The chat's own uuid for the whole chat.
-    pub document_uuid: String,
-    /// What this document is upstream, for the document row's backpointer
-    /// columns, when it is not simply the chat: a subagent's transcript. `None` means the row
-    /// takes the chat's (`external_id`, `RenderProfile::chat_entity_kind`).
-    pub source_ref: Option<UpstreamRef>,
-    pub items: Vec<NormalizedChatItem>,
-    /// Empty unless a reaction's target is not in the store.
-    pub orphan_reactions: Vec<OrphanReactions>,
+impl NormalizedChat {
+    /// The conversation `id` names, under nothing, called `display`: a
+    /// source sets what else its record gives.
+    pub fn new(id: Identity, display: String) -> Self {
+        NormalizedChat {
+            chat_uuid: id.uuid,
+            external_id: Some(id.natural_key),
+            display,
+            kind: None,
+            containers: Vec::new(),
+            filed_under: Vec::new(),
+            title: None,
+            author: None,
+            upstream_account: None,
+            source_url: None,
+            named_after: Vec::new(),
+            account_handles: Vec::new(),
+        }
+    }
 }
 
-/// A complete chat as exposed to chat-common's renderer.
+/// A chat, all but what is said in it.
 #[derive(Debug, Clone, Serialize)]
 pub struct NormalizedChat {
-    /// The chat's key in the provider's raw store, as its diff names it:
-    /// the render unit the chat is declared under, which the driver hands
-    /// back when something the chat read changed. Unique among the render
-    /// units of the source's store.
-    pub id: String,
-    /// Stable per-chat UUID minted by the provider. Same value across
-    /// every render unit of this chat.
+    /// Its node's and its document's, minted by the provider.
     pub chat_uuid: String,
+    /// Its documents' kind, where it is not `RenderProfile::chat_kind`: a
+    /// named Google Chat space, which `channel:` finds, beside the direct
+    /// messages and group chats it does not. `None` → `chat_kind`.
+    pub kind: Option<datalib_schema::kinds::Kind>,
     /// The nodes above the chat, top first: a Slack thread's workspace and
     /// channel. They only say where the chat sits; the source emits each
-    /// on its own (`RenderCtx::emit_node`). Empty for a chat with nothing
+    /// on its own. Empty for a chat with nothing
     /// above it.
     pub containers: Vec<datalib_schema::data_nodes::DataNodeRow>,
     /// What the chat is filed under besides its containers: an email
@@ -452,8 +523,6 @@ pub struct NormalizedChat {
     /// `None` for backup-based providers with no public per-chat URL —
     /// the default for anything that doesn't set it.
     pub source_url: Option<String>,
-    /// Its documents: one for most chats.
-    pub render_units: Vec<NormalizedDoc>,
     /// Who `display` names, when the chat has no title of its own and is
     /// called by its people instead: a direct message's other party, a
     /// group's members. Empty for a chat with a title. Each document's own
@@ -467,10 +536,4 @@ pub struct NormalizedChat {
     /// know them.
     #[serde(skip)]
     pub account_handles: Vec<datalib_handle::Handle>,
-    /// Every raw row this chat was built from, found or not — what the
-    /// processor declares through `RenderCtx::declare_render_unit` so a
-    /// change to any of them renders this chat again. Empty only for a
-    /// provider that has not declared its inputs yet.
-    #[serde(skip)]
-    pub inputs: Vec<Input>,
 }

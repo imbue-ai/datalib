@@ -68,7 +68,14 @@ impl Function {
                  each searched source's documents in the search index's keyword (BM25) \
                  tables beside them. Goes under the `unified_grid_and_search_index` group, \
                  and reads every source's render. `params.not_searched` lists the sources \
-                 kept out of search."
+                 kept out of search. `params.resolve_names` is the name a message is indexed \
+                 under where it has only its people's ids, as Beeper, Discord, Google Chat, \
+                 Notion, Signal, Slack, Todoist and WhatsApp do: `contact_or_source`, which a new \
+                 library's config says, what the contact you linked them to is called, else \
+                 as `source`; `source`, what the source calls them; `off`, the same as \
+                 leaving it out, none: words find what was said, `from:` finds who said it, \
+                 and a name that changes moves nothing in the index. Changing it indexes \
+                 those sources again and embeds again the chunks that hold a name."
             }
             Function::Embed => {
                 "Cut a source's documents into chunks and embed the ones the search index \
@@ -93,8 +100,9 @@ impl Function {
                  four CPU cores. One per source whose pictures are searched by meaning, \
                  and the source must be searched: for one the index step's \
                  `params.not_searched` lists, the index deletes every vector this step \
-                 files. It fetches the model and its image projector the first time, \
-                 and sends nothing else off the machine."
+                 files. Param `embed_on_modal_from_n_pictures`: a run that owes at \
+                 least that many pictures embeds them on the person's own Modal \
+                 account; absent, nothing leaves the machine."
             }
             Function::EmbeddingMap => {
                 "Lay the search index's embeddings out on a plane, for the map card. Goes \
@@ -112,10 +120,11 @@ impl Function {
                  reads every source's time series."
             }
             Function::RenderOccurrences => {
-                "List every occurrence of a calendar's events in a window of days around \
-                 now, one row each with Google's instance ids, moved and cancelled dates \
+                "List every occurrence of a calendar's events, past and up to some days \
+                 ahead, one row each with Google's instance ids, moved and cancelled dates \
                  applied, in <group>/render_occurrences/occurrences.doltlite_db. For a \
-                 `calendar` source; params `days_back` (30) and `days_ahead` (400)."
+                 `calendar` source; params `days_back` (absent: the \
+                 entire past) and `days_ahead` (400)."
             }
         }
     }

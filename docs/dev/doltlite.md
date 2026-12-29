@@ -7,8 +7,8 @@ one writer per file, readers pinned — rest on.
 **The facts are tests** (in a checkout):
 `//datalib/backend/doltlite_facts:doltlite_facts_test` checks every
 single-process fact below, one test each, in a module named for its
-section here, and the one about a reader's open, with the pinned CLI
-as the second process; `//datalib/backend/etl:doltlite_two_process_test` checks
+section here, and the two about a reader's hold on the read lock, with
+the pinned CLI as the second process; `//datalib/backend/etl:doltlite_two_process_test` checks
 the ones about a writer and a reader in two processes;
 `//datalib/backend/doltlite_facts:python_package_test` and
 `:python_reader_test` the ones in
@@ -231,8 +231,9 @@ Each row is one `dolt_commit()` call from the ETL — e.g.
 `download slack: msgs=29 replies=51 media[...]` for a successful Slack
 sync, or `checkpoint slack: entities` for a seal partway through one.
 A cancelled download stops at its next consistent point and commits
-there under the same `download …` message; whatever a *killed* run
-wrote after its last commit is discarded by the next writer's `open`.
+there under the same `download …` message; what a *killed* run wrote
+after its last commit, the next writer's `open`
+[discards](#a-writers-open-discards-the-working-set).
 `dolt_log()` walks back from `HEAD` on the active branch
 (use `active_branch()` to check which one that is); `dolt_log('<branch>')`
 walks another branch's commits without switching to it.
@@ -334,6 +335,20 @@ doltlite -readonly slack/ingest/entities.doltlite_db \
 The two refs can also go in as `WHERE from_ref = … AND to_ref = …`.
 Either way the result's `from_commit` / `to_commit` columns hold
 resolved hashes ([Diffs](#diffs)).
+
+**Every difference in the whole database** — `dolt_patch('<a>', '<b>')`
+answers with SQL: the statements that turn `a` into `b`, one row each,
+schema changes included. It needs no table named, so it is the one to
+reach for when you don't know what moved:
+
+```sh
+doltlite -readonly slack/ingest/entities.doltlite_db \
+  "SELECT table_name, diff_type, statement FROM dolt_patch('HEAD^1', 'HEAD');"
+```
+
+An `UPDATE` sets only the columns that changed. A third argument narrows
+it to one table. On a large difference, ask `dolt_diff_stat` for the
+counts first: the patch quotes every value in full.
 
 ### What the upstream deleted on you
 
@@ -449,6 +464,7 @@ The common-use subset:
 | `dolt_diff_stat` | vtab + table-valued fn | per-table row/cell counts. As a vtab, filter with `from_ref` / `to_ref` and get every changed table; as a 3-arg call, one named table. |
 | `dolt_diff` | vtab | which tables each commit on the branch changed. |
 | `dolt_diff_summary` | vtab | which tables differ, data vs schema. Filter with `from_ref` / `to_ref`. |
+| `dolt_patch(a, b)` | table-valued fn | every difference between two commits as the SQL that turns `a` into `b`, all tables, rows and schema; a third argument names one table. See [What changed between two commits](#what-changed-between-two-commits). |
 | `dolt_diff_<table>` | vtab | row-level diff for one table. Pass two refs, or leave them off for every adjacent pair on the branch. |
 | `dolt_merge(branch)` | scalar fn | merge a branch into the active one; returns the commit, or `Already up to date`. `'--squash'` first makes it one commit with one parent. See [Merging a branch](#merging-a-branch). |
 | `dolt_merge_base(a, b)` | scalar fn | the commit two branches split at. |
@@ -493,8 +509,7 @@ doltlite repo, at the pinned tag.
   checks the first.
 - **A missing branch fails loudly**: `branch not found` from
   `dolt_connect_branch`, `no such branch or table: x` from
-  `dolt_checkout`. (Doltlite 0.50.3 let a failed checkout through
-  silently, #691; the writer's pool still reads its branch back.)
+  `dolt_checkout`.
 - **The version-control procedures are functions**: `SELECT
   dolt_checkout(…)`. `CALL DOLT_CHECKOUT(…)` is a syntax error.
 - **`dolt_checkout` refuses a commit hash or a tag** ("dolt does not
@@ -511,9 +526,6 @@ doltlite repo, at the pinned tag.
 - **Doltlite's own lock is a sidecar file, `.<name>-lock`** (for
   `entities.doltlite_db`, `.entities.doltlite_db-lock`), taken through
   SQLite's file-locking layer for the length of each write transaction.
-  The fork-inherited `flock` of doltlite 0.11.x, where a forked child's
-  copy of the lock made the parent's writes fail, is gone: its
-  reproducer saw 0 `SQLITE_BUSY` on 0.50.13 against ~200,000 on 0.11.5.
 - **One write at a time per file.** A connection that tries to write
   while another holds a write transaction waits in the busy handler
   (sqlx sets a 5 s busy timeout by default) and then fails with
@@ -524,51 +536,58 @@ doltlite repo, at the pinned tag.
   A commit that loses a race for its branch's HEAD
   fails with `cannot commit: database is busy or branch HEAD changed.
   Please retry your transaction.`
-- **A read-only open holds the store's read lock only to find where
-  the log ends.** It takes SQLite's SHARED lock on the store file, reads
-  the header and the last record written, and releases the lock before
-  it loads the chunk index saved at the last checkpoint and replays
+- **A read-only open holds the store's read lock only to find where the
+  log ends.** It takes SQLite's SHARED lock on the store file, reads the
+  header and the last record written, and releases the lock before it
+  loads the chunk index saved at the last checkpoint and replays
   everything written since (dolthub/doltlite#5257). A commit publishes
-  under EXCLUSIVE on that file, so it still waits for that first step,
-  but no longer for the replay. If a commit lands while it replays, the
-  open starts again under the lock and reads the new commit. Once open,
-  a connection takes the lock again only to catch up with a file that
-  has grown since.
+  under EXCLUSIVE on that file, so it waits for that first step and not
+  for the replay. If a commit lands while it replays, the open starts
+  again under the lock and reads the new commit. Once open, a connection
+  takes the lock again only to catch up with a file that has grown
+  since.
   `locks::a_read_only_open_replays_without_the_lock_and_a_commit_goes_through`
   checks it, with a reader in a second process stopped between the two
-  at doltlite's own hook, `DOLTLITE_PAUSE_READONLY_OPEN_REPLAY`. Before
-  0.51.16 the open held the lock for the whole replay, so a writer
-  waited for every open in progress and failed with `database is
-  locked` once its busy timeout ran out: a 6.8 GB raw store took 7 to
-  19 s to open, and a migration of it failed while the server re-read
-  the store's problems for each Manage refresh. On a 490 MB log with no
-  checkpoint in it (the CLI built with the checkpoint threshold raised,
-  so the replay is long), an open took 1.7 s on 0.51.13 and held the
-  lock all that time, and a writer's `COMMIT` waited 1.75 s; on 0.51.16
-  the open took 1.3 s, held the lock for under 0.1 ms, and the `COMMIT`
-  took 2 ms.
+  at doltlite's own hook, `DOLTLITE_PAUSE_READONLY_OPEN_REPLAY`. On a
+  490 MB log with no checkpoint in it, an open took 1.3 s, held the lock
+  for under 0.1 ms, and a writer's `COMMIT` took 2 ms
+  (`scripts/doltlite_open_lock.py`).
+- **A transaction past 64 MB waits for readers before it commits, in our
+  build and not in upstream's.** Doltlite keeps a transaction's new
+  chunks in memory until they reach 64 MB, then writes them to the store
+  file and goes on, as often as it takes. Each of those writes needs
+  EXCLUSIVE on that file, and a reader catching up with a file that has
+  grown by hundreds of megabytes holds it off for 0.3 s and more. Ours
+  waits out the busy timeout, as `COMMIT` does. Upstream's 0.51.20, which
+  is also the PyPI wheel's, gives up after about 0.1 s whatever the
+  timeout, and the statement that was running fails with `database is
+  locked` (dolthub/doltlite#6638; the patch is in
+  [`third-party/doltlite/README.md`](../../third-party/doltlite/README.md#our-one-patch)).
+  Our render writer needs it: it holds one transaction from seal to seal,
+  and the first render of a 971 MB Slack raw store wrote 554, 828 and
+  770 MB in its first three.
+  `locks::a_transaction_past_64_mb_waits_out_the_busy_timeout_for_a_reader`
+  checks it, with a reader in a second process stopped while it holds the
+  lock.
 - **Doltlite does not refuse a second writer**; it only takes turns.
   Refusing one is our job, done by the per-file lock in `doltlite_raw`
   (`etl/README.md` § "One writer per file, by construction").
 - **A process that moves a ref is a writer.** A reader that kept its
   own branch and fast-forwarded it with `dolt_merge('main')` every 1 to
   100 ms, beside the writer sealing through `commit_run`, cost the
-  writer nothing: 0 of 1,500 seals refused on 0.50.12 and 0.50.13, where
-  0.50.3 refused up to 100 of 500. But each refresh waits behind any
+  writer nothing: 0 of 1,500 seals refused. But each refresh waits behind any
   transaction the writer holds open, grows the file 1–2 KB, and a reader
   refreshing with no pause at all starved the writer (no seal in 60 s).
   The `branch-read` scenarios in `doltlite_two_process_test` measure it.
 - **Two writers on branches of their own** take turns under the same
-  lock. On 0.50.3 about three quarters of their operations failed;
-  on 0.50.13 a shell probe with a 5 s busy timeout saw none fail, but
-  that has not been measured through `commit_run`
-  ([Not yet measured](#not-yet-measured)). Our reason for one writer
-  per file does not rest on it: `main` moves only by force-move, which
-  is right only while one process moves it.
+  lock: a shell probe with a 5 s busy timeout saw none fail, but that
+  has not been measured through `commit_run`
+  ([`plans/doltlite_unmeasured.md`](plans/doltlite_unmeasured.md)). Our
+  reason for one writer per file does not rest on it: `main` moves only
+  by force-move, which is right only while one process moves it.
 - **A pool of more than one connection** lands statements on
   connections that disagree about the tree: a `dolt_commit` whose hash
   never appears in `dolt_log`, or a commit refused as conflicting.
-  Observed on 0.50.3 and in Dolt itself; not re-measured since.
 
 ### What a read-only connection may do
 
@@ -576,13 +595,10 @@ doltlite repo, at the pinned tag.
   database` — including `dolt_checkout` and `dolt_connect_branch`, so it
   cannot switch branches in SQL (0.50.12 and later). It opens a branch
   or a commit by path instead.
-- **Once open, no statement it issues fails a writer.** Its open holds
-  up the writer's commit for as long as the open takes, and so does
-  catching up with a file that has grown
-  ([Locks and writers](#locks-and-writers)). No statement:
-  `dolt_status` included, since doltlite
-  0.50.10 (before that, a read-only `dolt_status` failed the writer's
-  commit and lost its rows: dolthub/doltlite#2832, our #400).
+- **Once open, no statement it issues fails a writer**, `dolt_status`
+  included. A statement that first catches up with a file that has grown
+  holds up the writer until it has ([Locks and
+  writers](#locks-and-writers)).
   `a_reader_asking_dolt_status_never_makes_the_writers_commit_fail`
   checks it. The statements a reader here may issue are the allowlist in
   `etl/README.md` § "A reader opens read-only and pinned".
@@ -594,8 +610,7 @@ doltlite repo, at the pinned tag.
   `SELECT` reads the commit and nothing else.
 - **A scalar function sees another connection's commit at once.** A
   bare `dolt_hashof('HEAD')` on a connection that is not in a
-  transaction names the newest HEAD, with no table read before it
-  (0.51.x; 0.50.16 kept answering from the connection's last view).
+  transaction names the newest HEAD, with no table read before it.
 - **The per-table modules are registered the first time a statement
   names them** (0.50.12 and later). So `pragma_module_list` is no census
   of what a commit holds, and a table another process commits after this
@@ -624,13 +639,10 @@ doltlite repo, at the pinned tag.
 
 A reader in the tree that pins a commit uses the third
 (`doltlite_raw::open_reader`, `datalib_pin::open_at`); `dolt_at_` is for
-reading one table at another commit on a connection already open (the
-history reader). The grid index's readers hold a transaction, but that
-file is plain SQLite. The detached open works on our `.doltlite_db` names
-from 0.50.13 and runs every query from 0.50.14: three detached readers beside 500
-flat-out seals saw 0 errors, each open read one sealed commit, opens
-took ~1–10 ms even while the writer held a transaction, and the file
-came out byte-identical to the writer's alone.
+reading one table at another commit on a connection already open. Three
+detached readers beside 500 flat-out seals saw 0 errors, each open read
+one sealed commit, opens took ~1–10 ms even while the writer held a
+transaction, and the file came out byte-identical to the writer's alone.
 
 ### Opening a revision by path
 
@@ -648,14 +660,11 @@ character on disk.
   `dolt_log()` and `dolt_hashof('HEAD')` work there.
 - **A missing revision fails the open**: `branch or revision "x" not found`.
 - **Every query runs on a detached open**, including those that need a
-  temporary table (`IN (…)`, `DISTINCT`); through 0.50.13 those were
-  refused as writes (dolthub/doltlite#3392).
+  temporary table (`IN (…)`, `DISTINCT`).
   `revision_by_path::a_detached_open_runs_queries_that_need_an_ephemeral_table`.
 
 Doltlite decides where the file name ends by looking for the longest
-prefix that is a doltlite store. Before 0.50.13 it looked only at
-prefixes whose name held `.db` or `.sqlite`, so a `.doltlite_db` store
-failed with `unable to open database file` (dolthub/doltlite#3231).
+prefix that is a doltlite store.
 
 **In the shell, use `/`.** The shell splits `@` off a `.doltlite_db`
 name itself and then switches branches in SQL, so `doltlite -readonly
@@ -670,8 +679,7 @@ name itself and then switches branches in SQL, so `doltlite -readonly
   `to_ref`**; both give the same rows, and every ref spelling works.
   **A filter on `from_commit` / `to_commit` filters the walk of
   adjacent pairs**, so a non-adjacent pair matches no row; to compare
-  two commits, name them as refs. (0.50.14 answered that filter like
-  the refs; 0.50.3 and 0.50.16 do not.)
+  two commits, name them as refs.
 - **With no refs it walks every adjacent commit pair on the branch.**
 - **A range as a ref, `'<a>..<b>'`, is one comparison of `a` with
   `b`**, not a walk: every row has `to_commit` = `b`.
@@ -679,6 +687,10 @@ name itself and then switches branches in SQL, so `doltlite -readonly
   a primary-key equality: a filter saves transfer, never the walk.
 - **`diff_type` is `added`, `modified` or `removed`**; there is no
   `unchanged`.
+- **`dolt_patch('<a>', '<b>')` is complete**: run in order on `a`, its
+  statements make a tree with `b`'s hash. The range `'<a>..<b>'` as one
+  argument is the same patch; there is no `from_ref` to filter on
+  (`a_patch_run_on_the_first_commit_makes_the_second`).
 - **`dolt_history_<table>` and `dolt_blame_<table>` seek a primary-key
   equality in each commit, text keys included** (0.50.12 and later): on
   a 200k-row table with 42 commits, under 10 ms against ~0.8 s for the
@@ -702,8 +714,7 @@ name itself and then switches branches in SQL, so `doltlite -readonly
   from before the rename shows no rows: none of them changed. Swap a
   staging table in (`DROP TABLE t` and `ALTER TABLE t_staging RENAME TO
   t` in one transaction) and `t`'s diff shows only the rows that
-  differ. (0.51.3 diffed by name, so a renamed table's rows all read as
-  added.)
+  differ.
 - **A diff reads only the main database.** A commit hash from an
   `ATTACH`ed store is `ref not found`; `datalib/backend/dirtree_diff/README.md`
   has the fetch-into-scratch way to compare two files.
@@ -741,25 +752,23 @@ is the recipe in code.
   commit is made and stays made, and the statements after it are in the
   same transaction until a `COMMIT` or `ROLLBACK` ends it. A `BEGIN`
   there is accepted, so it is no test of whether one is open; a
-  `ROLLBACK` is. (0.50.16 ended the transaction at the `dolt_commit`.) A
-  draft's save ends its own with `COMMIT`.
+  `ROLLBACK` is. A draft's save ends its own with `COMMIT`.
 - **`dolt_conflicts_resolve('--theirs', '<table>')` takes the whole
   row from the merged branch**, so a change on our side to another
   column of that row is lost. To keep it, write the cells you want
   from `their_<col>` into the table and `DELETE FROM
   dolt_conflicts_<table>`; the commit then holds both sides' changes.
-- **`dolt_merge('--squash', b)` commits at once when the branch it
-  lands on has moved since `b` was cut**, one commit whose one parent
-  is the old head; the branch's own commits never reach the log. When
-  it has not moved, the squash stops with the rows applied and
-  uncommitted. With `'--no-commit'` it stops uncommitted either way, so
-  the commit that follows carries the caller's message.
+- **`dolt_merge('--squash', b)` never commits**, as in git: it returns
+  `0` with the rows applied and staged and HEAD where it was, and the
+  `dolt_commit` after it makes one commit whose one parent is the old
+  head, with the caller's message. The branch's own commits never reach
+  the log. `'--no-commit'` beside it changes nothing; `'--commit'`
+  beside it is refused (`cannot be used together`).
 - **A branch name may hold a slash** (`draft/riker`).
 - **A merge commit and a squash both revert** with `dolt_revert`.
 - **`dolt_branch('-d', b)` refuses a branch with unmerged commits**
   (`branch is not fully merged`) **but drops one whose only change is
-  uncommitted rows**, rows and all (0.51.3 refused it with `branch has
-  uncommitted changes`). `-D` drops either, so a branch made again
+  uncommitted rows**, rows and all. `-D` drops either, so a branch made again
   under the same name starts clean. A draft is thrown away with `-D`.
 
 ### Reverting a commit
@@ -793,21 +802,30 @@ is the recipe in code.
   primary-key range on a text key, or an `ORDER BY`: those scan the
   table and sort.
 - **A filter on a column with no index, ordered by an indexed one,
-  scans the table and sorts what matches** (0.50.13). 0.50.12 walked the
-  order's index and tested each row. For the grid's listing, which has
-  no `LIMIT`, the new plan is faster: 3–6 ms against 32–35 ms over 74k
-  synthetic rows. `every_filter_key_is_served_by_an_index` checks which
-  keys have an index.
+  scans the table and sorts what matches** rather than walking the
+  order's index.
 - **A `VIRTUAL` generated column with an index plans as an ordinary
   index search, not a covering one**; an expression index is covering.
+- **`(a, b) >= (SELECT a, b FROM …)` seeks by `a` alone**, and walks
+  every row of that `a` up to the one named. Give the subquery's columns
+  a `+`, `(SELECT +a, +b FROM …)`, or bind the values, and it seeks by
+  both: in a transcript of 5,000 records, 55 steps in place of 60,000.
+  Plain SQLite does the same; the plan says `(a>?)` or `((a,b)>(?,?))`.
 - **An expression index over a payload field lists that field's values
   by seeks, reading no payload.** `CREATE INDEX … ON t
   (json_extract(payload, '$.f'))`, made on a table that already holds
   rows, serves a recursive `min()` past the value before, `INDEXED BY`
   it, as one `SEARCH … USING COVERING INDEX` per value
   (`plans::an_expression_index_lists_a_payload_fields_values_by_seeks`).
-  ChatGPT's and Claude's renders list the projects their conversations
-  are in this way.
+- **An expression index stays right through edits, commits and merges, and
+  refuses a row its expression fails on.** With one on `payload ->> '$.f'`,
+  a row whose payload is not JSON cannot be stored ("malformed JSON"). Ask
+  first, `CASE WHEN json_valid(payload, 10) THEN … END`: the row is stored
+  and left out of the index
+  (`plans::an_expression_index_follows_its_rows_and_can_refuse_one`). A
+  statement searches the index only by the very expression it was made
+  with, so a raw store's are declared once, as a `RawIndex`
+  (`datalib/backend/etl/src/raw_index.rs`).
 - **`rowid` on a table keyed by text is a hash of the key** and carries
   no order; a keyless table's rowids count up from 1. The rows
   themselves are stored in key order ([What a write costs](#what-a-write-costs)).
@@ -832,42 +850,33 @@ pages stay in the file until `dolt_gc()` finds nothing that reaches
 them. A commit is a small chunk naming one root; it makes that root's
 pages reachable, forever, and does nothing else.
 
-Three consequences, each measured with `scripts/doltlite_commit_cost.py`
-(100k rows of ~100 bytes; the table is in `hack/doltlite_commit_cost/`;
-0.50.3 and 0.50.13 agree after gc):
+Four consequences. A number below that names no test comes from
+`scripts/doltlite_commit_cost.py` (100k rows of ~100 bytes):
 
 - **A SQL transaction rewrites each page it touched once, at
   `COMMIT`.** 200 statements in 200 transactions wrote 439 MB of pages
-  for 15 MB of rows; the same 200 statements in one transaction wrote
-  25 MB.
+  for 15 MB of rows; the same 200 in one transaction wrote 25 MB.
 - **The pages a transaction touches are the pages its keys fall in.**
-  The tree is sorted by primary key. Rows whose keys are adjacent land
-  in one or two leaves; the same number of rows with random keys land
-  in one leaf each (400 rows: 39 KB against 1.75 MB written). Which of
-  our keys are which: the repo's `datalib/backend/etl/README.md`
-  § "What a write costs".
-  The order is the whole key's, a text composite key included: with a
-  document leading the key, rewriting every row of 400 documents (3,148
-  rows of 320k) wrote 756 bytes a row, against 4,771 with the same rows
-  keyed by their own id and spread through the table (0.51.13;
-  `rows_keyed_by_their_document_sit_together`). On rows modelled on a
-  Slack render store, whose ids are time-ordered so most of a thread's
-  rows already sit together, keying by document still read 5,000
-  documents of 930k rows 2.5× faster cold and re-rendered them in
-  2.25 s against 5.84 s, writing 55 MB against 96 MB, with the upsert
-  conflicting on the key; with a unique index on `uuid` to conflict on
-  instead, the re-render took 3.90 s. Those are rewrites of existing
-  documents; replaying a real incremental render that was 96% new
-  documents, keying by document was only 10–13% faster and wrote 2–17%
-  less (`scripts/doltlite_key_by_document.py`; results in
-  `hack/doltlite_key_by_document/README.md`).
+  The tree is sorted by primary key, the whole key's order, a text
+  composite key included. Rows whose keys are adjacent land in one or
+  two leaves; as many rows with random keys land in one leaf each (400
+  rows: 39 KB against 1.75 MB written). Rewriting every row of 400
+  documents in a table keyed by document wrote 756 bytes a row, against
+  4,771 with the same rows keyed by their own id
+  (`rows_keyed_by_their_document_sit_together`). What that saves a
+  render depends on how many documents it rewrites rather than adds: on
+  a model of a Slack render store, re-rendering 5,000 documents wrote
+  55 MB against 96 MB, and a real incremental render, 96% new
+  documents, wrote 2–17% less (`scripts/doltlite_key_by_document.py`).
+  Which of our keys are which: the repo's
+  `datalib/backend/etl/README.md` § "What a write costs".
 - **A row is stored whole.** Changing one small column rewrites the
-  row and the leaf it sits in, whatever else the row holds: in 400
-  rows, one integer changed on a 4 KB row grew the file by 15 KB, and
-  50 changed beside 1 KB payloads by 235 KB, against 9 KB for the same
-  50 in a table of `(id, mark)` alone. A value that changes often and
-  on its own, such as a read mark, belongs in a narrow table of its
-  own (`a_small_column_change_rewrites_its_whole_row`).
+  row and the leaf it sits in, whatever else the row holds: one integer
+  changed in each of 50 rows beside 1 KB payloads grew the file by
+  235 KB, against 9 KB for the same 50 in a table of `(id, mark)`
+  alone. A value that changes often and on its own, such as a read
+  mark, belongs in a narrow table of its own
+  (`a_small_column_change_rewrites_its_whole_row`).
 - **A commit pins whatever its transaction wrote.** Commit once at the
   end and `dolt_gc()` reclaims every intermediate page (439 MB → 15 MB).
   Commit after each of 200 transactions and gc reclaims nothing
@@ -875,15 +884,14 @@ Three consequences, each measured with `scripts/doltlite_commit_cost.py`
 
 The time is small either way: a statement outside a transaction costs
 well under a millisecond, and a `dolt_commit` after the transaction has
-written its pages takes about a fifth of a millisecond, whatever it
-seals. Sealing on a branch and then moving `main` costs about 0.8 KB
-more per seal than committing on `main`. A transaction holds its writes
-in memory at about twice their size, and splitting it buys little: 150
-MB of rows peaked at 323 MB RSS in one transaction and 239 MB in ten,
-and 456 MB of rows at about 570 MB in one or thirty.
+written its pages about a fifth of a millisecond, whatever it seals.
+Sealing on a branch and then moving `main` costs about 0.8 KB more per
+seal than committing on `main`. A transaction holds its writes in
+memory at about twice their size, and splitting it buys little (150 MB
+of rows peaked at 323 MB RSS in one transaction and 239 MB in ten).
 
 A diff costs what changed, not the table's size: one changed row in a
-million-row table diffs in under 10 ms. And branches in one file share
+million-row table diffs in under 10 ms. Branches in one file share
 every chunk they have in common: a second branch holding 999k of the
 same 1M rows added 3.5 MB to a 133 MB store after gc.
 
@@ -895,11 +903,12 @@ Creating and dropping a table in one open still appends chunks, though
 - **Doltlite does not compress chunks** (dolthub/doltlite#655, open).
 - **A store's file can be up to 1 MiB larger than what it holds, and
   shrink while it gains rows.** After two small commits in a row (each
-  under 64 KB) that grow the file, doltlite writes zeros out to 1 MiB
-  past the commit's start, so the commits after it overwrite blocks
-  instead of growing the file. A writer's close gives the zeros back:
-  four small commits read 1,050,662 bytes open and 8,671 closed, and a
-  later writer's close gives back what an earlier one left (0.51.13).
+  under 192 KB) that grow the file, doltlite writes zeros out to 1 MiB
+  past the commit's end, rounded down to 4 KiB, so the commits after it
+  overwrite blocks instead of growing the file. A writer's close gives
+  the zeros back: four small commits read 1,048,576 bytes open and 8,463
+  closed, and a later writer's close gives back what an earlier one left
+  (0.51.20).
   The close skips it, silently, when another process holds the file's
   lock or the handle has reloaded the file since its last commit
   (`csTrimZeroTail` in the amalgamation; read there, not measured). So
@@ -915,15 +924,14 @@ Creating and dropping a table in one open still appends chunks, though
   gc reclaims what only they reached (419 MB → 15 MB). It deletes commit
   hashes, so a consumer whose cursor named one falls back to a full
   pass, and a later read at one of them has nothing to read. (An
-  already-open connection kept reading its commit in a shell probe;
-  see [Not yet measured](#not-yet-measured).)
-- **On a real render store most of the file is history.** A Slack render
-  store of 12.15 GB, after 84 commits over three weeks, three of them
-  full re-renders, came to 9.00 GB after `dolt_gc()` alone (296 s) and
-  1.78 GB after its history was folded into one commit and gc ran (49 s);
-  exported to plain SQLite it is 1.91 GB. So doltlite holds the live rows
-  in about what SQLite does, and gc alone gives back only the pages no
-  commit reached (0.51.13, measured on copies, 2026-11-19).
+  already-open connection kept reading its commit in a shell probe; see
+  [`plans/doltlite_unmeasured.md`](plans/doltlite_unmeasured.md).)
+- **On a real render store most of the file is history.** gc alone
+  gives back only the pages no commit reached; folding the history into
+  one commit first leaves the live rows in about what SQLite takes. On a
+  copy of a 12.15 GB Slack render store after three weeks of syncs, gc
+  alone left 9.00 GB, fold and gc 1.78 GB, and a plain SQLite export is
+  1.91 GB (0.51.13).
 - **`dolt_gc()` may run before or after `dolt_commit`**; at a million
   uncommitted rows both orders work.
 - **A pinned commit survives gc**: a `dolt_at_` read of an old commit
@@ -1008,16 +1016,14 @@ index over the term's text alone, `content=''` and
   detached `<file>@<hash>` open and through a held read transaction
   alike.
 
-**What it costs to write, measured** (shell, 0.50.14, 732k synthetic
-terms for 122k rows; not a test). One transaction built the table and
-its index in 2.2 s into a 375 MB store; the same build into a plain
-SQLite file took 1.1 s and 97 MB. Then 200 one-document replaces, each
-its own transaction and, in the store, its own commit: about 1 ms each
-in both, but the store grew 35.5 MB (about 180 KB a commit, every one
-pinning the index pages it rewrote) and the plain file 0.7 MB.
-`dolt_gc()` took the store to 144 MB. An exact address matched in
-0.3 ms in the store and 0.1 ms in the plain file; a prefix with the
-join back, 27 ms and 6 ms.
+**What it costs.** An FTS5 index in a doltlite store takes about four
+times the disk it takes in a plain SQLite file (one and a half after
+`dolt_gc()`) and twice the time to build, and every committed
+one-document replace pins the index pages it rewrote, about 180 KB a
+commit, where the plain file grows by almost nothing. A match is three
+to five times slower: 0.3 ms for an exact address, 27 ms for a prefix
+with the join back. Measured once in the shell on 0.50.14 (732k
+synthetic terms for 122k rows); no test or script repeats it.
 
 ### Vector search: vec1
 
@@ -1090,39 +1096,37 @@ codes, and a query reads only the `nprobe` buckets nearest it (default
   file's copy is plain.
 - **`VACUUM INTO` of a live SQLite file in WAL mode includes the WAL's
   rows**, which is how the SQLite mirrors snapshot a source in use.
-- **On a doltlite store `journal_mode` is inert**: any mode is
-  accepted and reads back `wal`, and doltlite makes no `-wal` or `-shm`
-  sidecar. **A plain SQLite file takes the mode it is asked for**, as
-  stock SQLite does: `wal` marks its header WAL, `delete` keeps a
-  rollback journal (dolthub/doltlite#3740, fixed in 0.50.16; before
-  that a plain file always kept a rollback journal). The run store
-  asks for `wal`, because in a rollback journal its readers waited out
-  every commit (measured in [`logging.md`](logging.md#one-store)), and
-  so do the grid index's file, the inference cache and a step's
-  `problems.sqlite`, which are read while they are written; our other
-  plain stores ask for `delete`. On a WAL file, doltlite's
-  reset (`SQLITE_DBCONFIG_RESET_DATABASE`, then `VACUUM`) waits for
-  every other connection to close, where stock SQLite resets with an
-  idle one open. `synchronous`
-  at anything above `OFF` syncs every commit (upstream
-  `doc/doltlite/pragmas.md`).
+- **It is one moment even when the reader may not write the `-shm`**
+  (`readonly_shm=1`, or the mac step hold refusing the write), while
+  another process commits and checkpoints. Such a reader cannot open a
+  WAL file that has no `-shm`, as in the moment the last writer closes
+  it and deletes the `-shm`.
+- **On a doltlite store `journal_mode` is inert**: any mode is accepted
+  and reads back `wal`, and doltlite makes no `-wal` or `-shm` sidecar.
+  **A plain SQLite file takes the mode it is asked for**, as stock
+  SQLite does: `wal` marks its header WAL, `delete` keeps a rollback
+  journal. The run store asks for `wal`, because in a rollback journal
+  its readers waited out every commit, and so do the grid index's file,
+  the inference cache and a step's `problems.sqlite`, which are read
+  while they are written; our other plain stores ask for `delete`. On a
+  WAL file, doltlite's reset (`SQLITE_DBCONFIG_RESET_DATABASE`, then
+  `VACUUM`) waits for every other connection to close, where stock
+  SQLite resets with an idle one open. `synchronous` at anything above
+  `OFF` syncs every commit (upstream `doc/doltlite/pragmas.md`).
 - **A plain file's WAL is checkpointed by itself**, as stock SQLite
   does, once a commit leaves it past `wal_autocheckpoint` pages (1000).
   The checkpoint runs in the process that commits, so another process
   that holds the file open between reads does not stop it (one inside a
-  read holds back the frames it may still read, as in stock SQLite). The `-wal` file keeps its
-  largest size, though, which one large transaction sets, until a write
-  after a checkpoint finds `journal_size_limit` set, or a `wal_checkpoint
-  (TRUNCATE)`; our plain stores in WAL mode (the run store, the grid
-  index's file and the inference cache) set it to
-  `plain_sqlite::WAL_SIZE_LIMIT_BYTES`, 64 MB. Doltlite 0.51.3 never
-  checkpointed by itself
-  (dolthub/doltlite#4402): a live root's run store reached 4 GB in eight
-  days, and a grid index's `-wal` 4 GB in one re-index.
+  read holds back the frames it may still read, as in stock SQLite). The
+  `-wal` file keeps its largest size, though, which one large
+  transaction sets, until a write after a checkpoint finds
+  `journal_size_limit` set, or a `wal_checkpoint (TRUNCATE)`; our plain
+  stores in WAL mode (the run store, the grid index's file and the
+  inference cache) set it to `plain_sqlite::WAL_SIZE_LIMIT_BYTES`, 64
+  MB.
 - **A writer waiting on a plain WAL file gets in between another
   process's transactions**, as with stock SQLite, after about one of
-  them. Under 0.51.3 it waited until the other process stopped writing
-  altogether.
+  them.
 - **Doltlite reads a WAL another program wrote.** A plain SQLite
   file another program keeps in WAL mode reads through doltlite with
   the rows only its `-wal` holds, so a reader sees what that program
@@ -1145,14 +1149,14 @@ codes, and a query reads only the `nprobe` buckets nearest it (default
   has one-second resolution.
 - **`dolt_reset('--hard')` restores tracked tables and keeps an untracked
   one; `dolt_clean()` removes it.** That holds at the initialization
-  commit too, where the pair leaves `dolt_status` empty (0.50.16 dropped
-  `sqlite_sequence` there and `dolt_clean()` then failed).
+  commit too, where the pair leaves `dolt_status` empty.
 - **Through sqlx, a NULL read as a bare `String` or `i64` is `""` or
   `0`, not an error.** sqlx's `try_get` skips its type check for a NULL
   and its SQLite decoders return the default, so only an `Option<T>`
   read tells NULL from empty. A nullable column is read as `Option<T>`;
-  `scripts/lint_repo.py` check 17 refuses `try_get(..).ok()` without a
-  `.flatten()` after it, the spelling that hid this.
+  `scripts/lint_repo.py` check 17 refuses a `try_get(..)` followed by
+  `.ok()` or `.unwrap_or(..)`, which hid this and also reads a missing
+  column as empty.
 
 ## Versions: the storage format, and what each pin brought
 
@@ -1160,39 +1164,30 @@ Upstream freezes chunk-store format 12 for the DoltLite beta: every
 version-12 file stays readable and writable by later version-12 builds,
 so a bump that stays on 12 needs no store migration. A file whose
 format differs is refused at open (`SQLITE_NOTADB`, "written by an
-incompatible doltlite version"). The procedure for a bump is the
-repo's `third-party/doltlite/README.md` § "Upgrading doltlite".
-
-What each pin was taken for, newest first:
-
-| version | what it brought us |
-|---|---|
-| 0.51.16 | a read-only open replays the store without holding its read lock (dolthub/doltlite#5257), so a writer's commit no longer waits for a reader to finish opening a large store. Its PyPI wheel's `import doltlite` checks that it took over the `sqlite3` module and raises `DoltliteLoadError` where it did not, and leaves no marker in the environment on Linux. Three facts moved ([Locks and writers](#locks-and-writers), [Making the `sqlite3` module run on doltlite](#making-the-sqlite3-module-run-on-doltlite)). |
-| 0.51.13 | the amalgamation compiles BLAKE3's SIMD kernels itself (dolthub/doltlite#4956), so ours are gone. No fact moved. |
-| 0.51.12 | a plain SQLite file in WAL mode is checkpointed by itself (dolthub/doltlite#4402), and a writer waiting on one gets in between another process's transactions; under 0.51.3 the grid index's `-wal` reached 4 GB and a second writer could not open the file. Seven facts moved (each named in its section). |
-| 0.51.3 | upstream fixes to concurrent writes, merges and recovery; a `<store>@<commit>` open that finds the store busy waits under the busy timeout. None of our tables has a `DESC` key, so 0.51.0's change to how one is encoded touched no store of ours. Five facts moved. |
-| 0.50.16 | upstream fixes to concurrent writes and to recovery after an interrupted `VACUUM` or `dolt_gc()`; a plain SQLite file honours `journal_mode` (dolthub/doltlite#3740). Three facts moved. It does not reuse chunks 0.50.14 or earlier wrote: refilling such a table with the same rows appends about a copy of it once, which `datalib-pipeline compact` takes back. (0.50.17 was passed over: its read lock on a `<store>@<commit>` open gives up after about 100 ms, and our readers open that way.) |
-| 0.50.14 | a detached open runs `IN` and `DISTINCT` (dolthub/doltlite#3392), so readers open `<store>@<commit>` directly |
-| 0.50.13 | a revision opened by path works on any file name (dolthub/doltlite#3231); an unindexed filter plans as scan + sort |
-| 0.50.12 | per-table modules registered on first use; `dolt_at_` and `dolt_history_` seek a text primary key; a ref-moving reader no longer refuses the writer's seals |
-| 0.50.10 | a read-only `dolt_status` no longer fails a writer's commit (dolthub/doltlite#2832, our #400) |
-| 0.50.0 | the beta, a renumbering of 0.11.57 with no code change; its point is the frozen format |
-| 0.11.54–0.11.57 | index corruption fixes in merges and reverts, and `VACUUM INTO` |
-| 0.11.53 | large values read from a plain SQLite file no longer collapse onto the first row's bytes (dolthub/doltlite#2327; `hack/doltlite_blob_bug/run.sh` checks it) |
-| 0.11.13 | chunk-store format 12 |
-| 0.11.4 | the amalgamation builds doltlite, not stock SQLite, so the build is one file |
+incompatible doltlite version"). Within the format, a store written by
+0.50.14 or earlier shares no chunks with what 0.50.16 and later write:
+refilling one of its tables with the same rows appends about a copy of
+the table once, which `datalib-pipeline compact` takes back. The
+procedure for a bump, and what
+each recent pin was taken for, are in the repo's
+[`third-party/doltlite/README.md`](../../third-party/doltlite/README.md#upgrading-doltlite).
 
 ## Operational notes
 
 ### Build doltlite at `-O2`
 
 For contributors: `third-party/doltlite/BUILD.bazel` compiles doltlite
-at `-O2` whatever `--compilation_mode` says. At Bazel's `-O0` default a
-3.5 GB raw store once took ~60 s to open, past sqlx's 30 s acquire
-timeout, against 2.4 s for the upstream CLI. Don't add
-`-DSQLITE_DEFAULT_FOREIGN_KEYS=1`: the upstream CLI builds without it,
-and a caller that wants foreign keys turns them on after connect (sqlx
-does).
+at `-O2` whatever `--compilation_mode` says, because at Bazel's `-O0`
+default opening a multi-GB store takes longer than sqlx's 30 s acquire
+timeout. Don't add `-DSQLITE_DEFAULT_FOREIGN_KEYS=1`: the upstream CLI
+builds without it, and a caller that wants foreign keys turns them on
+after connect (sqlx does).
+
+It is also built with `-DSQLITE_DEFAULT_MEMSTATUS=0`, so
+`sqlite3_memory_used` answers 0 and `sqlite3_soft_heap_limit64` does
+nothing. Keeping that count takes a lock for the whole process on every
+allocation, and a bulk read through sqlx, which frees a row on another
+thread than made it, spent more time waiting for the lock than reading.
 
 ### A writer's open discards the working set
 
@@ -1235,36 +1230,8 @@ cause (network timeout, panic, OOM, etc.).
   from Python through `imbue-datalib-reader`
   ([Reading a store from Python](#reading-a-store-from-python)); the
   CLI is for ad-hoc inspection.
-- **To "fix" a store a writer left half-written.** The next writer's `open` discards the
+- **To "fix" a store a writer left half-written.** The next writer's
+  `open` [discards](#a-writers-open-discards-the-working-set) the
   uncommitted state itself. Only reach for `dolt_reset` /
   `dolt_checkout` against a copy of the file, never against the live
   one.
-
-## Not yet measured
-
-Claims that were true on an older doltlite, or seen only in a shell
-probe, and that nothing in the tree checks:
-
-- **Two writers, each on a branch of its own, through `commit_run`.**
-  Needs a harness role that seals on a named branch.
-- **An open reader after a peer's `dolt_gc()`.** A shell probe saw an
-  open read-only connection stay on the pre-gc state for good, even
-  across transactions. Nothing runs gc on a store a reader holds open,
-  but confirm through sqlx before relying on either answer.
-- **How long a large store takes to open while it is being written.**
-  On a real library during a sync, with a 1–5 GB render store, the
-  first statement on each reopen took 1.1–2.8 s on 0.51.13, when the
-  open held the read lock through its replay, so the reopens and the
-  writer's commits waited on each other; how much of the time was
-  waiting is not known. On 0.51.16 the open holds the lock only to find
-  where the log ends, and a synthetic 2.6 GB store opens in about 2 ms. The
-  Manage counts skip a running step's stores on the strength of the
-  first number (`datalib/backend/problem_mutes/README.md`).
-- **Full-size numbers.** The 1.3 GB read-transaction measurement and
-  the multi-GB open time were taken on 0.50.3 and earlier against real
-  stores, and re-checked only on synthetic ones since. A 197 MB store
-  opens in 0.01 s on the shipped build, and a synthetic 2.6 GB one (one
-  table, 15 million rows in 300 commits, its writer still open) in
-  about 2 ms on 0.51.13 and 0.51.16 alike: a writer saves a checkpoint
-  every 8 MB of log, which keeps the replay short. Whether a real
-  store's open grows with its size is not known.

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use serde_json::Value;
-use sqlx::{Row, Sqlite, Transaction};
+use sqlx::{Sqlite, Transaction};
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr};
@@ -228,7 +228,7 @@ pub struct KnownUser {
     pub payload: Option<String>,
 }
 
-/// One `tree` row as render reads it.
+/// One `tree` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRow {
     pub kind: Option<TreeKind>,
@@ -320,15 +320,6 @@ impl CommentUpsert {
 pub struct AnchorListed {
     pub block_id: String,
     pub page_id: Option<String>,
-}
-
-/// One `notion_attachments` row as render reads it.
-#[derive(Debug, Clone)]
-pub struct AttachmentRow {
-    pub id: String,
-    pub page_id: String,
-    pub ref_id: String,
-    pub blake3: Option<String>,
 }
 
 impl RawDb {
@@ -597,38 +588,27 @@ impl RawDb {
     /// The pages the stored bodies of `page_ids` link, as a child or a
     /// mention, in the order the bodies name them, each once.
     pub async fn pages_linked_from(&self, page_ids: &[String]) -> Result<Vec<String>> {
+        let mut bodies: HashMap<String, String> = sql!(
+            "notion.read_markdown_of_pages",
+            "SELECT id, markdown FROM page_markdown \
+             WHERE markdown IS NOT NULL AND id IN (SELECT value FROM json_each(?))"
+        )
+        .query_as::<(String, String)>()
+        .bind(serde_json::to_string(page_ids)?)
+        .fetch_all(self.pool())
+        .await
+        .context("read the stored bodies for their links")?
+        .into_iter()
+        .collect();
         let mut out: Vec<String> = Vec::new();
-        for chunk in page_ids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            let mut placeholders = String::new();
-            datalib_etl::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-            // Audited: the IN-list is a `?,?,?` run sized from the chunk and
-            // every id is bound.
-            let sql = Sql::dynamic(
-                sql_id!("notion.read_markdown_of_pages"),
-                format!(
-                    "SELECT id, markdown FROM page_markdown \
-                 WHERE markdown IS NOT NULL AND id IN ({placeholders})"
-                ),
-            );
-            let mut q = sql.query_as::<(String, String)>();
-            for id in chunk {
-                q = q.bind(id);
-            }
-            let mut bodies: HashMap<String, String> = q
-                .fetch_all(self.pool())
-                .await
-                .context("read the stored bodies for their links")?
-                .into_iter()
-                .collect();
-            for id in chunk {
-                let Some(md) = bodies.remove(id) else {
-                    continue;
-                };
-                let body = super::markdown::parse(&serde_json::json!({ "markdown": md }));
-                for linked in body.linked_pages {
-                    if !out.contains(&linked) {
-                        out.push(linked);
-                    }
+        for id in page_ids {
+            let Some(md) = bodies.remove(id) else {
+                continue;
+            };
+            let body = super::markdown::parse(&serde_json::json!({ "markdown": md }));
+            for linked in body.linked_pages {
+                if !out.contains(&linked) {
+                    out.push(linked);
                 }
             }
         }
@@ -638,28 +618,18 @@ impl RawDb {
     /// Each page of `ids` at the stamp roots mode's search listed it at;
     /// one it has not listed at no version.
     pub async fn listed_stamps(&self, ids: &[String]) -> Result<Vec<Listed>> {
-        let mut stamps: HashMap<String, Option<String>> = HashMap::new();
-        for chunk in ids.chunks(datalib_etl::bulk::SQL_CHUNK) {
-            let mut placeholders = String::new();
-            datalib_etl::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-            // Audited: the IN-list is a `?,?,?` run sized from the chunk and
-            // every id is bound.
-            let sql = Sql::dynamic(
-                sql_id!("notion.read_listed_page_stamps"),
-                format!(
-                    "SELECT id, last_edited_time FROM listed_pages WHERE id IN ({placeholders})"
-                ),
-            );
-            let mut q = sql.query_as::<(String, Option<String>)>();
-            for id in chunk {
-                q = q.bind(id);
-            }
-            stamps.extend(
-                q.fetch_all(self.pool())
-                    .await
-                    .context("read the listed stamps")?,
-            );
-        }
+        let stamps: HashMap<String, Option<String>> = sql!(
+            "notion.read_listed_page_stamps",
+            "SELECT id, version FROM listed_pages \
+             WHERE id IN (SELECT value FROM json_each(?))"
+        )
+        .query_as::<(String, Option<String>)>()
+        .bind(serde_json::to_string(ids)?)
+        .fetch_all(self.pool())
+        .await
+        .context("read the listed stamps")?
+        .into_iter()
+        .collect();
         Ok(ids
             .iter()
             .map(|id| Listed::new(id.clone(), stamps.get(id).cloned().flatten()))
@@ -673,18 +643,13 @@ impl RawDb {
         sql!(
             "notion.find_blake3_of_slot",
             "SELECT blake3 FROM notion_attachments \
-             WHERE ref_id = ? AND blake3 IS NOT NULL LIMIT 1"
+             WHERE name = ? AND blake3 IS NOT NULL LIMIT 1"
         )
         .query_scalar()
         .bind(slot)
         .fetch_optional(self.pool())
         .await
         .context("look a slot up in the attachment edges")
-    }
-
-    /// Whether the CAS holds bytes for `ref_id` under any page.
-    pub async fn blob_exists(&self, ref_id: &str) -> Result<bool> {
-        Ok(self.blake3_of_slot(ref_id).await?.is_some())
     }
 
     // ── writes, in the transaction the caller holds ────────────────────
@@ -882,8 +847,12 @@ impl RawDb {
         let mut keep: HashSet<String> = HashSet::new();
         for slot in slots {
             let id = NotionAttachmentRow::pk_recipe(&body.id, slot);
-            sql!("notion.insert_attachment_edge", "INSERT INTO notion_attachments (id, page_id, ref_id, blake3) VALUES (?, ?, ?, NULL)
-                 ON CONFLICT(id) DO NOTHING").query()
+            sql!(
+                "notion.insert_attachment_edge",
+                "INSERT INTO notion_attachments (id, owner_id, name, blake3) VALUES (?, ?, ?, NULL)
+                 ON CONFLICT(id) DO NOTHING"
+            )
+            .query()
             .bind(&id)
             .bind(&body.id)
             .bind(slot)
@@ -921,7 +890,7 @@ impl RawDb {
         let rows: Vec<(String, Option<String>)> = sql!(
             "notion.remote_media.list_unheld_pages",
             "SELECT DISTINCT t.id, t.created_time
-               FROM notion_remote_media r JOIN tree t ON t.id = r.page_id
+               FROM notion_remote_media r JOIN tree t ON t.id = r.owner_id
               WHERE r.blake3 IS NULL"
         )
         .query_as()
@@ -975,7 +944,7 @@ impl RawDb {
         Ok(())
     }
 
-    /// A page's comments, listed whole: the page's `page_comments` row,
+    /// A page's comments, listed whole: the page's `page_comments_listings` row,
     /// each comment, and the deletion of the page's stored comments the
     /// listing did not return.
     pub async fn store_comments(
@@ -987,7 +956,7 @@ impl RawDb {
     ) -> Result<()> {
         sql!(
             "notion.insert_page_comments_row",
-            "INSERT OR IGNORE INTO page_comments (id) VALUES (?)"
+            "INSERT OR IGNORE INTO page_comments_listings (id) VALUES (?)"
         )
         .query()
         .bind(page_id)
@@ -1065,102 +1034,17 @@ impl RawDb {
         Ok(())
     }
 
-    /// `/users/me` as Notion answered it this run.
-    pub async fn store_self_identity(&self, me: &Value) -> Result<()> {
-        sql!(
-            "notion.upsert_self_identity",
-            "INSERT INTO self_identity (id, payload) VALUES ('me', jsonb(?))
-             ON CONFLICT(id) DO UPDATE SET payload = excluded.payload"
-        )
-        .query()
-        .bind(me.to_string())
-        .execute(self.pool())
-        .await
-        .context("upsert self_identity")?;
-        Ok(())
+    /// `/users/me` as Notion answered it this run: a personal access
+    /// token answers as a bot owned by a person (`bot.owner.user`), who
+    /// is the account.
+    pub async fn store_account(&self, me: &Value, now: &IsoOffsetTimestamp) -> Result<()> {
+        let id = me["id"].as_str().context("/users/me names no id")?;
+        let mut tx = self.pool().begin().await.context("begin account tx")?;
+        datalib_etl::account::write(&mut tx, id, me, None, now).await?;
+        tx.commit().await.context("commit account tx")
     }
 
-    // ── what render reads ──────────────────────────────────────────────
-
-    pub async fn load_self_identity(&self) -> Result<Option<Value>> {
-        let payload: Option<String> = sql!(
-            "notion.load_self_identity",
-            "SELECT json(payload) FROM self_identity WHERE id = 'me'"
-        )
-        .query_scalar()
-        .fetch_optional(self.pool())
-        .await
-        .context("select self_identity")?
-        .flatten();
-        Ok(payload.and_then(|p| serde_json::from_str(&p).ok()))
-    }
-
-    pub async fn load_pages(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), PAGES).await
-    }
-
-    /// Every stored page body, as `(page_id, markdown)`.
-    pub async fn load_page_markdown(&self) -> Result<Vec<(String, String)>> {
-        sql!(
-            "notion.load_page_markdown",
-            "SELECT id, markdown FROM page_markdown WHERE markdown IS NOT NULL ORDER BY id"
-        )
-        .query_as()
-        .fetch_all(self.pool())
-        .await
-        .context("select page_markdown")
-    }
-
-    pub async fn load_comments(&self) -> Result<Vec<(Value, Option<String>)>> {
-        let rows = sql!("notion.load_comments", "SELECT json(payload) AS payload, page_id FROM comments WHERE payload IS NOT NULL ORDER BY id").query()
-        .fetch_all(self.pool())
-        .await
-        .context("select comments")?;
-        let mut out = Vec::with_capacity(rows.len());
-        for r in rows {
-            let payload: String = r.try_get("payload").context("comments payload")?;
-            let page_id: Option<String> = r.try_get("page_id").context("comments page_id")?;
-            let v = serde_json::from_str::<Value>(&payload)
-                .with_context(|| format!("comment on {page_id:?}: the payload does not parse"))?;
-            out.push((v, page_id));
-        }
-        Ok(out)
-    }
-
-    /// `(user_id, display name)` for every user we resolved.
-    pub async fn load_user_names(&self) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String)> = sql!(
-            "notion.load_user_names",
-            "SELECT id, name FROM users WHERE name IS NOT NULL"
-        )
-        .query_as()
-        .fetch_all(self.pool())
-        .await
-        .context("select user names")?;
-        Ok(rows.into_iter().collect())
-    }
-
-    /// `(user_id, email)` for every user Notion gave an address for: a
-    /// person, whose `person.email` the users endpoint returns when the
-    /// integration may read it.
-    pub async fn load_user_emails(&self) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String)> = sql!(
-            "notion.load_user_payloads",
-            "SELECT id, json(payload) FROM users WHERE payload IS NOT NULL"
-        )
-        .query_as()
-        .fetch_all(self.pool())
-        .await
-        .context("select user payloads")?;
-        Ok(rows
-            .into_iter()
-            .filter_map(|(id, payload)| {
-                let v: Value = serde_json::from_str(&payload).ok()?;
-                let email = v.get("person")?.get("email")?.as_str()?;
-                Some((id, email.to_string()))
-            })
-            .collect())
-    }
+    // ── reads ──────────────────────────────────────────────
 
     /// Every `tree` row, by id.
     pub async fn load_tree(&self) -> Result<HashMap<String, TreeRow>> {
@@ -1194,42 +1078,6 @@ impl RawDb {
             })
             .collect())
     }
-
-    /// `(block_id, anchor text)` for every block a comment hangs off.
-    pub async fn load_comment_anchors(&self) -> Result<HashMap<String, String>> {
-        let rows: Vec<(String, String)> = sql!(
-            "notion.load_comment_anchors",
-            "SELECT id, plain_text FROM comment_anchors \
-             WHERE plain_text IS NOT NULL AND plain_text <> ''"
-        )
-        .query_as()
-        .fetch_all(self.pool())
-        .await
-        .context("select comment anchors")?;
-        Ok(rows.into_iter().collect())
-    }
-
-    /// Every `notion_attachments` row, bytes fetched or not: a page
-    /// declares them all, so the fetch landing re-renders it.
-    pub async fn load_attachments(&self) -> Result<Vec<AttachmentRow>> {
-        let rows = sql!(
-            "notion.load_attachments",
-            "SELECT id, page_id, ref_id, blake3 FROM notion_attachments ORDER BY page_id, ref_id"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("select notion_attachments for render")?;
-        Ok(rows
-            .into_iter()
-            .map(|r| AttachmentRow {
-                id: r.try_get("id").unwrap_or_default(),
-                page_id: r.try_get("page_id").unwrap_or_default(),
-                ref_id: r.try_get("ref_id").unwrap_or_default(),
-                blake3: r.try_get("blake3").ok().flatten(),
-            })
-            .collect())
-    }
 }
 
 /// The stamp a listing saw page `id` at, in `listed_pages`.
@@ -1240,8 +1088,8 @@ async fn list_stamp(
 ) -> Result<()> {
     sql!(
         "notion.upsert_listed_page_stamp",
-        "INSERT INTO listed_pages (id, last_edited_time) VALUES (?, ?) \
-         ON CONFLICT(id) DO UPDATE SET last_edited_time = excluded.last_edited_time"
+        "INSERT INTO listed_pages (id, version) VALUES (?, ?) \
+         ON CONFLICT(id) DO UPDATE SET version = excluded.version"
     )
     .query()
     .bind(id)
@@ -1317,7 +1165,7 @@ mod tests {
         let db_file = dir.path().join("notion-api.doltlite_db");
         let db = RawDb::open(&db_file).await.unwrap();
         assert!(db_file.exists());
-        assert!(db.load_pages().await.unwrap().is_empty());
+        assert!(db.load_payloads(PAGES).await.unwrap().is_empty());
     }
 
     /// A page is listed at its `last_edited_time`, and its body and its
@@ -1381,7 +1229,7 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
-        assert_eq!(db.load_pages().await.unwrap()[0]["id"], "p1");
+        assert_eq!(db.load_payloads(PAGES).await.unwrap()[0]["id"], "p1");
     }
 
     /// The users a store names: a page's author and last editor, the
@@ -1457,7 +1305,7 @@ mod tests {
         let edges = |db: &RawDb| {
             let pool = db.pool().clone();
             async move {
-                test_sql!("SELECT ref_id FROM notion_attachments ORDER BY ref_id")
+                test_sql!("SELECT name FROM notion_attachments ORDER BY name")
                     .query_scalar::<String>()
                     .fetch_all(&pool)
                     .await
@@ -1522,7 +1370,7 @@ mod tests {
         let edges = |db: &RawDb| {
             let pool = db.pool().clone();
             async move {
-                test_sql!("SELECT url FROM notion_remote_media ORDER BY url")
+                test_sql!("SELECT name FROM notion_remote_media ORDER BY name")
                     .query_scalar::<String>()
                     .fetch_all(&pool)
                     .await
@@ -1576,16 +1424,16 @@ mod tests {
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(db.load_comments().await.unwrap().len(), 2);
+        assert_eq!(db.load_payloads("comments").await.unwrap().len(), 2);
         let mut tx = db.pool().begin().await.unwrap();
         db.store_comments(&mut tx, "p1", &[c("c2")], &now())
             .await
             .unwrap();
         tx.commit().await.unwrap();
-        let left = db.load_comments().await.unwrap();
+        let left = db.load_payloads("comments").await.unwrap();
         assert_eq!(left.len(), 1);
-        assert_eq!(left[0].0["id"], "c2");
-        let listed: Vec<String> = test_sql!("SELECT id FROM page_comments")
+        assert_eq!(left[0]["id"], "c2");
+        let listed: Vec<String> = test_sql!("SELECT id FROM page_comments_listings")
             .query_scalar()
             .fetch_all(db.pool())
             .await

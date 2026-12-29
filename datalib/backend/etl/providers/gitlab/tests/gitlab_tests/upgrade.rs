@@ -9,24 +9,15 @@
 use datalib_etl::bulk::bulk_upsert;
 use datalib_etl::doltlite_raw::{self as dr, WirePayloadRow as _};
 use datalib_etl_gitlab::ingest::schema_raw::{
-    full_ddl, mr_pk_recipe, DiscussionRow, MergeRequestRow, SelfIdentityRow, ATTACHMENTS,
+    full_ddl, mr_pk_recipe, DiscussionRow, MergeRequestRow, ATTACHMENTS,
     DISCUSSIONS_BY_MR_INDEX_DDL, LADDER, REMOTE_MEDIA,
 };
 use datalib_etl_gitlab::ingest::{db_path_for, RawDb};
+use datalib_etl_test_support::{old_bookkeeping_ddl, strings};
 use datalib_etl_web::owed;
 
 use crate::support::*;
-use datalib_sql::{test_sql, Sql};
-
-/// The sidecar as the build before `held_version` wrote it.
-fn old_bookkeeping_ddl(table: &str) -> String {
-    format!(
-        "CREATE TABLE IF NOT EXISTS {table}_bookkeeping (id TEXT PRIMARY KEY, \
-         fetched_at_utc TEXT NULL, attempt_count INTEGER NOT NULL, \
-         last_attempt_at_utc TEXT NULL, last_error TEXT NULL, \
-         volatile_payload TEXT NULL, tz_offset TEXT NULL)"
-    )
-}
+use datalib_sql::test_sql;
 
 /// An index the build before it was dropped made.
 const MERGE_REQUESTS_BY_PROJ_INDEX_DDL: &str =
@@ -35,17 +26,15 @@ const MERGE_REQUESTS_BY_PROJ_INDEX_DDL: &str =
 const T1: &str = "2369-04-10T00:00:00.000Z";
 const T2: &str = "2369-04-12T00:00:00.000Z";
 
-async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
-    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
     let d = tempfile::tempdir().unwrap();
     let path = db_path_for(d.path());
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut ddl = vec![
-        SelfIdentityRow::ddl(),
+        "CREATE TABLE IF NOT EXISTS self_identity (id TEXT PRIMARY KEY, payload TEXT NULL, \
+         username TEXT NULL, web_url TEXT NULL)"
+            .to_string(),
         MergeRequestRow::ddl(),
         MERGE_REQUESTS_BY_PROJ_INDEX_DDL.to_string(),
         DiscussionRow::ddl(),
@@ -144,7 +133,7 @@ async fn a_store_from_before_the_listing_opens_holding_what_it_had() {
         "an MR fetched whole is held at the updated_at its record carries; a stale one is not"
     );
     let listed: Vec<(String, Option<String>)> =
-        test_sql!("SELECT id, updated_at FROM listed_change_requests ORDER BY id")
+        test_sql!("SELECT id, version FROM listed_change_requests ORDER BY id")
             .query_as()
             .fetch_all(pool)
             .await
@@ -239,6 +228,7 @@ async fn a_store_opens_with_the_images_its_merge_requests_load_listed() {
         .unwrap();
     let secret = "0123456789abcdef0123456789abcdef";
     let mr = serde_json::json!({
+        "id": 1_701_001,
         "iid": 1,
         "description": format!("Warp field ![shot](/uploads/{secret}/core.png)"),
     });
@@ -270,7 +260,7 @@ async fn a_store_opens_with_the_images_its_merge_requests_load_listed() {
     assert_eq!(
         strings(
             db.pool(),
-            test_sql!("SELECT merge_request_id || ' ' || url FROM gitlab_attachments")
+            test_sql!("SELECT owner_id || ' ' || name FROM gitlab_attachments")
         )
         .await,
         [format!(
@@ -280,7 +270,7 @@ async fn a_store_opens_with_the_images_its_merge_requests_load_listed() {
     assert_eq!(
         strings(
             db.pool(),
-            test_sql!("SELECT merge_request_id || ' ' || url FROM gitlab_remote_media")
+            test_sql!("SELECT owner_id || ' ' || name FROM gitlab_remote_media")
         )
         .await,
         [format!("{mr} https://cdn.example/bridge.png")]

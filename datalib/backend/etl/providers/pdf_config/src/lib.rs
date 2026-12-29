@@ -2,6 +2,7 @@
 //! (serde + anyhow), so `datalib-step` can name [`PdfConfig`] without
 //! linking the provider.
 
+pub use datalib_source_common::WhenDeletedUpstream;
 use datalib_source_common::{byte_size, LocalPath, SourceCommon};
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,13 @@ pub struct PdfConfig {
     )]
     #[schemars(with = "Option<byte_size::ByteSize>")]
     pub max_bytes: Option<u64>,
+
+    /// What becomes of a PDF you delete from the folder. By default it
+    /// goes from Datalib too. `"keep_local_copy"` keeps it here, marked as
+    /// deleted, which takes a copy of every PDF in the folder: a file can
+    /// only be kept if it was copied while it was there.
+    #[serde(default)]
+    pub when_deleted_upstream: WhenDeletedUpstream,
 
     /// Run OCR over pages that carry no extractable text.
     #[serde(default)]

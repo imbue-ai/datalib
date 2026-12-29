@@ -8,11 +8,6 @@ use std::collections::HashMap;
 
 use serde_json::{json, Map, Value};
 
-use super::normalize::synthesize_message_text;
-
-/// What `_source.via` says on a conversation made from a Cowork log.
-pub const VIA: &str = "claude.ai/cowork";
-
 /// The `cse_…` id a configured entry names: a bare `cse_…`, the
 /// `session_…` spelling the desktop app keeps, or a paste-able
 /// `https://claude.ai/cowork/<id>` URL. `None` for anything else.
@@ -76,13 +71,6 @@ pub fn sequence_of(event: &Value) -> Option<i64> {
     }
 }
 
-/// Where a conversation made from a log came from, for render.
-pub struct Origin<'a> {
-    pub account_uuid: Option<&'a str>,
-    pub org_uuid: &'a str,
-    pub org_name: Option<&'a str>,
-}
-
 /// One Cowork task as a conversation in the export shape. Each turn the
 /// person typed is a `human` message; what Claude did until the next one
 /// — thinking, text, each tool call and its result — is one `assistant`
@@ -90,7 +78,7 @@ pub struct Origin<'a> {
 /// app attaches to a person's message (`<system-reminder>` blocks), the
 /// harness's own events and a subagent's inner turns are left out; the
 /// raw store keeps them.
-pub fn to_export_shape(session: &Value, events: &[Value], origin: &Origin<'_>) -> Value {
+pub fn to_export_shape(session: &Value, events: &[Value]) -> Value {
     let mut ordered: Vec<&Value> = events.iter().collect();
     ordered.sort_by_key(|e| sequence_of(e).unwrap_or(i64::MAX));
 
@@ -117,7 +105,7 @@ pub fn to_export_shape(session: &Value, events: &[Value], origin: &Origin<'_>) -
 
     let str_of = |k: &str| session.get(k).cloned().unwrap_or(Value::Null);
     let id = session.get("id").and_then(Value::as_str).unwrap_or("");
-    let mut conv = json!({
+    json!({
         "uuid": id,
         "name": str_of("title"),
         "summary": "",
@@ -126,15 +114,7 @@ pub fn to_export_shape(session: &Value, events: &[Value], origin: &Origin<'_>) -
         "model": session.get("config").and_then(|c| c.get("model")).cloned().unwrap_or(Value::Null),
         "current_leaf_message_uuid": turns.last_uuid.clone().map(Value::String).unwrap_or(Value::Null),
         "chat_messages": turns.messages,
-        "_source": {"via": VIA, "org_uuid": origin.org_uuid},
-    });
-    if let Some(name) = origin.org_name {
-        conv["_source"]["org_name"] = json!(name);
-    }
-    if let Some(acct) = origin.account_uuid {
-        conv["account"] = json!({ "uuid": acct });
-    }
-    conv
+    })
 }
 
 #[derive(Default)]
@@ -189,7 +169,6 @@ impl Turns {
         let message = json!({
             "uuid": uuid,
             "sender": "human",
-            "text": synthesize_message_text(&typed),
             "content": typed,
             "created_at": at,
             "updated_at": at,
@@ -285,7 +264,6 @@ impl Turns {
             b["stop_timestamp"] = ended.clone();
         }
         m.insert("created_at".into(), ended);
-        m.insert("text".into(), json!(synthesize_message_text(&blocks)));
         m.insert("content".into(), Value::Array(blocks));
         let uuid = m.get("uuid").and_then(Value::as_str).map(String::from);
         self.messages.push(Value::Object(m));
@@ -432,22 +410,17 @@ mod tests {
     /// inner turns and a signature-only thinking block are not drawn.
     #[test]
     fn a_log_becomes_human_and_assistant_turns() {
-        let origin = Origin {
-            account_uuid: Some("acct"),
-            org_uuid: "org",
-            org_name: Some("Enterprise"),
-        };
         // Out of order on purpose: the log is read in its own order.
         let mut log = sample_log();
         log.reverse();
-        let conv = to_export_shape(&session(), &log, &origin);
+        let conv = to_export_shape(&session(), &log);
         let messages = conv["chat_messages"].as_array().unwrap();
         let senders: Vec<&str> = messages
             .iter()
             .map(|m| m["sender"].as_str().unwrap())
             .collect();
         assert_eq!(senders, ["human", "assistant", "human"]);
-        assert_eq!(messages[0]["text"], "List the senior staff.");
+        assert_eq!(messages[0]["content"][0]["text"], "List the senior staff.");
         assert_eq!(messages[0]["uuid"], "u1");
         assert_eq!(messages[0]["files"][0]["file_uuid"], "f1");
         assert_eq!(messages[0]["files"][0]["file_kind"], "image");
@@ -464,16 +437,13 @@ mod tests {
             messages[1]["content"][1]["content"][0]["text"],
             "Picard, Riker, Data"
         );
-        assert_eq!(messages[1]["text"], "Three officers.");
+        assert_eq!(messages[1]["content"][2]["text"], "Three officers.");
         assert_eq!(messages[1]["parent_message_uuid"], "u1");
-        assert_eq!(messages[2]["text"], "Add Worf.");
+        assert_eq!(messages[2]["content"][0]["text"], "Add Worf.");
         assert_eq!(messages[2]["parent_message_uuid"], messages[1]["uuid"]);
         assert_eq!(conv["uuid"], "cse_01Abc");
         assert_eq!(conv["name"], "Senior staff");
         assert_eq!(conv["updated_at"], "2369-04-15T10:01:00Z");
-        assert_eq!(conv["_source"]["via"], VIA);
-        assert_eq!(conv["_source"]["org_name"], "Enterprise");
-        assert_eq!(conv["account"]["uuid"], "acct");
         assert_eq!(conv["current_leaf_message_uuid"], "u3");
     }
 

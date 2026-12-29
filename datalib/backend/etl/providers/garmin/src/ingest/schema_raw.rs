@@ -53,10 +53,7 @@ pub struct DeviceRow {
 /// JSON `null`, so "asked and empty" is distinguishable from "never
 /// asked" and a re-walk rewrites nothing.
 #[derive(Debug, Clone, RawTable)]
-#[raw_table(
-    table = "garmin_daily",
-    index = "garmin_daily_by_metric_date:metric,calendar_date"
-)]
+#[raw_table(table = "garmin_daily")]
 pub struct DailyRow {
     pub id_and_payload: WirePayload,
     pub metric: String,
@@ -115,32 +112,32 @@ pub struct ActivityDetailRow {
 }
 
 /// `garmin_activity_files` — an activity's original FIT file in the CAS;
-/// `file_kind` is `fit`. `blake3` is NULL when Garmin answered with no
+/// `owner_id` is the activity's id and `name` is `fit`. `blake3` is NULL when Garmin answered with no
 /// file, or with one that could not be read.
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(
     table = "garmin_activity_files",
-    index = "garmin_activity_files_by_activity_id:activity_id"
+    index = "garmin_activity_files_by_owner_id:owner_id"
 )]
 pub struct ActivityFileRow {
     pub id: String,
-    pub activity_id: String,
-    pub file_kind: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
 /// `garmin_wellness_files` — one row per calendar day the wellness
-/// bundle was asked for: the zip in the CAS (`blake3` set), or no bundle
-/// that day (`blake3` NULL).
+/// bundle was asked for, `owner_id` being the day: the zip in the CAS
+/// (`blake3` set), or no bundle that day (`blake3` NULL).
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(
     table = "garmin_wellness_files",
-    index = "garmin_wellness_files_by_calendar_date:calendar_date"
+    index = "garmin_wellness_files_by_owner_id:owner_id"
 )]
 pub struct WellnessFileRow {
     pub id: String,
-    pub calendar_date: String,
-    pub file_kind: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -203,7 +200,34 @@ pub const LADDER: &[Migration] = &[
         name: "the indexes no statement reads are dropped",
         apply: |conn| Box::pin(dr::run_statements(conn, &UNREAD_INDEXES)),
     },
+    Migration {
+        version: 4,
+        name: "a file names its activity or day owner_id and its kind name",
+        apply: |conn| {
+            Box::pin(async move {
+                for (table, owner) in [
+                    ("garmin_activity_files", "activity_id"),
+                    ("garmin_wellness_files", "calendar_date"),
+                ] {
+                    dr::rename_columns(conn, table, &[(owner, "owner_id"), ("file_kind", "name")])
+                        .await?;
+                }
+                Ok(())
+            })
+        },
+    },
+    Migration {
+        version: 5,
+        name: "the index of days by metric, which no statement reads, is dropped",
+        apply: |conn| Box::pin(dr::run_statements(conn, &DAYS_BY_METRIC)),
+    },
 ];
+
+/// Rung 5.
+const DAYS_BY_METRIC: [dr::Statement; 1] = [dr::Statement {
+    what: "dropping garmin_daily_by_metric_date",
+    sql: "DROP INDEX IF EXISTS garmin_daily_by_metric_date",
+}];
 
 /// Rung 2. The table is made here rather than left to the DDL: a table
 /// the DDL adds to a store that has others deletes every

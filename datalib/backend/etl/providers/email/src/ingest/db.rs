@@ -2,7 +2,6 @@
 //! download mode writes.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -70,26 +69,15 @@ impl RawDb {
         dr::upsert_scope_stamp(self.pool(), scope, at).await
     }
 
-    // ── loads (consumed by render) ───────────────────────────────
-
-    pub async fn load_accounts(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "accounts").await
-    }
-
     pub async fn load_mailboxes(&self) -> Result<Vec<Value>> {
         dr::load_payloads(self.pool(), "mailboxes").await
-    }
-
-    pub async fn load_threads(&self) -> Result<Vec<Value>> {
-        dr::load_payloads(self.pool(), "threads").await
     }
 
     pub async fn load_emails(&self) -> Result<Vec<LoadedEmail>> {
         let rows = sql!(
             "email.load_all_emails",
             "SELECT id, account_id, thread_id, payload ->> '$.blobId' AS blob_id, message_id, in_reply_to,
-                    references_header, received_at, sent_at, size, subject,
-                    from_json, to_json, cc_json, has_attachment
+                    received_at, sent_at, size_bytes, subject, has_attachment
              FROM emails
              ORDER BY thread_id, received_at, id"
         )
@@ -100,31 +88,17 @@ impl RawDb {
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
             out.push(LoadedEmail {
-                id: r.try_get("id").unwrap_or_default(),
-                account_id: r.try_get("account_id").unwrap_or_default(),
-                thread_id: r.try_get("thread_id").unwrap_or_default(),
-                blob_id: r.try_get("blob_id").unwrap_or_default(),
-                message_id: r.try_get::<Option<String>, _>("message_id").unwrap_or(None),
-                in_reply_to: r
-                    .try_get::<Option<String>, _>("in_reply_to")
-                    .unwrap_or(None),
-                references: r
-                    .try_get::<Option<String>, _>("references_header")
-                    .unwrap_or(None),
-                received_at: r
-                    .try_get::<Option<String>, _>("received_at")
-                    .unwrap_or(None),
-                sent_at: r.try_get::<Option<String>, _>("sent_at").unwrap_or(None),
-                size: r.try_get::<Option<i64>, _>("size").unwrap_or(None),
-                subject: r.try_get::<Option<String>, _>("subject").unwrap_or(None),
-                from_json: r.try_get::<Option<String>, _>("from_json").unwrap_or(None),
-                to_json: r.try_get::<Option<String>, _>("to_json").unwrap_or(None),
-                cc_json: r.try_get::<Option<String>, _>("cc_json").unwrap_or(None),
-                has_attachment: r
-                    .try_get::<Option<i64>, _>("has_attachment")
-                    .unwrap_or(None)
-                    .unwrap_or(0)
-                    != 0,
+                id: r.try_get("id")?,
+                account_id: r.try_get("account_id")?,
+                thread_id: r.try_get("thread_id")?,
+                blob_id: r.try_get("blob_id")?,
+                message_id: r.try_get::<Option<String>, _>("message_id")?,
+                in_reply_to: r.try_get::<Option<String>, _>("in_reply_to")?,
+                received_at: r.try_get::<Option<String>, _>("received_at")?,
+                sent_at: r.try_get::<Option<String>, _>("sent_at")?,
+                size_bytes: r.try_get::<Option<i64>, _>("size_bytes")?,
+                subject: r.try_get::<Option<String>, _>("subject")?,
+                has_attachment: r.try_get::<Option<i64>, _>("has_attachment")?.unwrap_or(0) != 0,
             });
         }
         Ok(out)
@@ -141,8 +115,8 @@ impl RawDb {
         .await
         .context("load email_mailboxes")?
         {
-            let e: String = r.try_get("email_id").unwrap_or_default();
-            let m: String = r.try_get("mailbox_id").unwrap_or_default();
+            let e: String = r.try_get("email_id")?;
+            let m: String = r.try_get("mailbox_id")?;
             if !e.is_empty() && !m.is_empty() {
                 mailboxes.entry(e).or_default().push(m);
             }
@@ -157,8 +131,8 @@ impl RawDb {
         .await
         .context("load email_keywords")?
         {
-            let e: String = r.try_get("email_id").unwrap_or_default();
-            let k: String = r.try_get("keyword").unwrap_or_default();
+            let e: String = r.try_get("email_id")?;
+            let k: String = r.try_get("keyword")?;
             if !e.is_empty() && !k.is_empty() {
                 keywords.entry(e).or_default().push(k);
             }
@@ -166,7 +140,6 @@ impl RawDb {
         Ok(EmailJoins {
             mailboxes,
             keywords,
-            attachments: HashMap::new(),
         })
     }
 
@@ -174,7 +147,7 @@ impl RawDb {
     pub async fn mailbox_names(&self, account_id: &str) -> Result<BTreeMap<String, String>> {
         let rows: Vec<(String, Option<String>)> = sql!(
             "email.list_mailbox_names_of_account",
-            "SELECT id, name FROM mailboxes WHERE account_id = ?"
+            "SELECT id, name FROM mailboxes INDEXED BY mailboxes_by_account WHERE account_id = ?"
         )
         .query_as()
         .bind(account_id)
@@ -229,7 +202,7 @@ impl RawDb {
     ) -> Result<usize> {
         let held: Vec<String> = sql!(
             "email.prune.list_emails_of_account",
-            "SELECT id FROM emails WHERE account_id = ?"
+            "SELECT id FROM emails INDEXED BY emails_by_account_received WHERE account_id = ?"
         )
         .query_scalar()
         .bind(account_id)
@@ -309,28 +282,12 @@ impl RawDb {
 
     // ── blob skip-check ────────────────────────────────────────────
 
-    /// `(blob_id, blake3)` for every `.eml` already resolved to CAS bytes.
+    /// `(blob id, blake3)` for every `.eml` already resolved to CAS bytes.
     /// Loaded once per run (`sync_blobs`, the mbox reads), so the per-blob
     /// "do we have this?" decision is a `HashMap` hit rather than a SQLite
     /// round trip.
     pub async fn loaded_blob_ids(&self) -> Result<HashMap<String, String>> {
-        let rows = sql!(
-            "email.list_blobs_with_bytes",
-            "SELECT DISTINCT blob_id, blake3 FROM email_blobs WHERE blake3 IS NOT NULL"
-        )
-        .query()
-        .fetch_all(self.pool())
-        .await
-        .context("loaded_blob_ids")?;
-        let mut out = HashMap::with_capacity(rows.len());
-        for r in rows {
-            let blob_id: String = r.try_get("blob_id").unwrap_or_default();
-            let blake3: String = r.try_get("blake3").unwrap_or_default();
-            if !blob_id.is_empty() && !blake3.is_empty() {
-                out.insert(blob_id, blake3);
-            }
-        }
-        Ok(out)
+        datalib_etl::blob_cas::load_blake3_index::<EmlBlobRow>(self.pool()).await
     }
 }
 
@@ -376,31 +333,29 @@ async fn delete_eml_edges_in_tx(
     email_id: &str,
     keep: Option<&str>,
 ) -> Result<()> {
-    sql!(
-        "email.delete_problems_of_email_blobs",
-        "DELETE FROM problems INDEXED BY problems_by_scope \
-         WHERE scope_kind = ?1 AND scope_key IN \
-         (SELECT 'email_blobs:' || id FROM email_blobs INDEXED BY email_blobs_by_email_id \
-           WHERE email_id = ?2 AND id IS NOT ?3)"
+    let edges: Vec<String> = sql!(
+        "email.list_eml_edges_of_email",
+        "SELECT id FROM email_blobs INDEXED BY email_blobs_by_owner_id \
+          WHERE owner_id = ?1 AND id IS NOT ?2"
     )
-    .query()
-    .bind(datalib_problems::ScopeKind::Entity.as_str())
+    .query_scalar()
     .bind(email_id)
     .bind(keep)
-    .execute(&mut **tx)
+    .fetch_all(&mut **tx)
     .await
-    .with_context(|| format!("delete the problems of the .eml edges of email {email_id}"))?;
+    .with_context(|| format!("list the .eml edges of email {email_id}"))?;
+    datalib_etl::download_problems::delete_record_problems(tx, "email_blobs", &edges).await?;
     for sql in [
         sql!(
             "email.delete_email_blobs_bookkeeping",
             "DELETE FROM email_blobs_bookkeeping
-              WHERE id IN (SELECT id FROM email_blobs INDEXED BY email_blobs_by_email_id
-                            WHERE email_id = ?1 AND id IS NOT ?2)"
+              WHERE id IN (SELECT id FROM email_blobs INDEXED BY email_blobs_by_owner_id
+                            WHERE owner_id = ?1 AND id IS NOT ?2)"
         ),
         sql!(
             "email.delete_email_blobs",
-            "DELETE FROM email_blobs INDEXED BY email_blobs_by_email_id
-              WHERE email_id = ?1 AND id IS NOT ?2"
+            "DELETE FROM email_blobs INDEXED BY email_blobs_by_owner_id
+              WHERE owner_id = ?1 AND id IS NOT ?2"
         ),
     ] {
         sql.query()
@@ -421,7 +376,7 @@ pub async fn drop_superseded_eml_edges_in_tx(
     rows: &[EmlBlobRow],
 ) -> Result<()> {
     for row in rows {
-        delete_eml_edges_in_tx(tx, &row.email_id, Some(&row.id)).await?;
+        delete_eml_edges_in_tx(tx, &row.owner_id, Some(&row.id)).await?;
     }
     Ok(())
 }
@@ -443,13 +398,13 @@ pub async fn write_eml_edges_in_tx(
     for row in rows.iter().filter(|r| r.blake3.is_none()) {
         sql!(
             "email.insert_empty_eml_edge",
-            "INSERT INTO email_blobs (id, email_id, blob_id, blake3) VALUES (?, ?, ?, NULL)
+            "INSERT INTO email_blobs (id, owner_id, name, blake3) VALUES (?, ?, ?, NULL)
              ON CONFLICT(id) DO NOTHING"
         )
         .query()
         .bind(&row.id)
-        .bind(&row.email_id)
-        .bind(&row.blob_id)
+        .bind(&row.owner_id)
+        .bind(&row.name)
         .execute(&mut **tx)
         .await
         .with_context(|| format!("write the empty .eml edge {}", row.id))?;
@@ -506,7 +461,7 @@ pub async fn refresh_email_joins(tx: &mut Transaction<'_, Sqlite>, row: &EmailRo
     Ok(())
 }
 
-// Loaded shapes (consumed by render)
+// Loaded shapes
 
 #[derive(Debug, Clone)]
 pub struct LoadedEmail {
@@ -516,72 +471,17 @@ pub struct LoadedEmail {
     pub blob_id: String,
     pub message_id: Option<String>,
     pub in_reply_to: Option<String>,
-    pub references: Option<String>,
     pub received_at: Option<String>,
     pub sent_at: Option<String>,
-    pub size: Option<i64>,
+    pub size_bytes: Option<i64>,
     pub subject: Option<String>,
-    /// Serialized JSON of the From/To/Cc header(s) as
-    /// `[{name?, email}, …]`. Same shape on the JMAP path and the
-    /// mbox path. Render uses these for cheap header rendering
-    /// without paying for a full mail-parser pass on the headers.
-    pub from_json: Option<String>,
-    pub to_json: Option<String>,
-    pub cc_json: Option<String>,
     pub has_attachment: bool,
-}
-
-/// One attachment part extracted from a `.eml` at parse time.
-#[derive(Debug, Clone)]
-pub struct LoadedAttachment {
-    pub part_id: String,
-    pub blob_id: String,
-    pub name: Option<String>,
-    pub content_type: Option<String>,
-    pub size: Option<i64>,
-    pub disposition: Option<String>,
-    pub cid: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct EmailJoins {
     pub mailboxes: HashMap<String, Vec<String>>,
     pub keywords: HashMap<String, Vec<String>>,
-    /// Per-email attachment parts, filled by the render's
-    /// `extract_attachments_from_emls` from the mail-parsed `.eml`. Not
-    /// loaded from a DB table.
-    pub attachments: HashMap<String, Vec<LoadedAttachment>>,
-}
-
-/// Bag passed to render's sync render path. Attachment bytes are
-/// loaded per render unit as a [`BlobBundle`] by `render::parse`, not
-/// here.
-#[derive(Clone, Default)]
-pub struct LoadedRaw {
-    pub accounts: Vec<Value>,
-    pub mailboxes: Vec<Value>,
-    pub threads: Vec<Value>,
-    pub emails: Vec<LoadedEmail>,
-    pub joins: EmailJoins,
-}
-
-/// Synchronous loader for tests / ad-hoc callers that want every
-/// entity table at once. Production render calls
-/// `datalib_etl_email_render::render::parse::open` instead.
-pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
-    let path = db_path.to_path_buf();
-    tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(async move {
-            let db = RawDb::open(&path).await?;
-            Ok::<_, anyhow::Error>(LoadedRaw {
-                accounts: db.load_accounts().await?,
-                mailboxes: db.load_mailboxes().await?,
-                threads: db.load_threads().await?,
-                emails: db.load_emails().await?,
-                joins: db.load_email_joins().await?,
-            })
-        })
-    })
 }
 
 // Tests
@@ -589,7 +489,7 @@ pub fn block_on_load_all(db_path: &Path) -> Result<LoadedRaw> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ingest::schema_raw::{AccountRow, EmailRow, MailboxRow};
+    use crate::ingest::schema_raw::{full_ddl_before_rung_16, AccountRow, EmailRow, MailboxRow};
     use datalib_etl::bulk::bulk_upsert_in_tx;
     use datalib_time::IsoOffsetTimestamp;
     use serde_json::json;
@@ -632,7 +532,7 @@ mod tests {
         )
         .unwrap();
         bulk(&db, &[row]).await;
-        let accts = db.load_accounts().await.unwrap();
+        let accts = db.load_payloads("accounts").await.unwrap();
         assert_eq!(accts.len(), 1);
         assert_eq!(accts[0]["name"], "thad@fastmail.com");
     }
@@ -674,7 +574,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl = full_ddl();
+            let ddl = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
@@ -727,7 +627,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl = full_ddl();
+            let ddl = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
@@ -776,7 +676,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl: Vec<String> = full_ddl()
+            let ddl: Vec<String> = full_ddl_before_rung_16()
                 .into_iter()
                 .filter(|sql| !sql.contains("read_marks"))
                 .collect();
@@ -889,7 +789,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl: Vec<String> = full_ddl();
+            let ddl: Vec<String> = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
@@ -903,7 +803,8 @@ mod tests {
                 test_sql!("INSERT INTO read_marks (id, read) VALUES ('E1', 1), ('E2', 0)"),
                 test_sql!("INSERT INTO ingested_files (scope, rel_path, blake3, size_bytes, last_finished_at_utc, tz_offset)
                  VALUES ('email/mbox_read', '', 'h', 1, '2026-01-01T00:00:00Z', '+00:00'),
-                        ('email/takeout_seed', '', 'h', 1, '2026-01-01T00:00:00Z', '+00:00')"),
+                        ('email/takeout_seed', '', 'h', 1, '2026-01-01T00:00:00Z', '+00:00'),
+                        ('email/takeout_seed', 'all.mbox', 'h', 1, '2026-01-01T00:00:00Z', '+00:00')"),
                 test_sql!("UPDATE _datalib_meta SET value = '8' WHERE key = 'schema_version'"),
             ] {
                 sql.query().execute(&pool).await.unwrap();
@@ -937,12 +838,16 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(payload, r#"{"id":"E1","keywords":{"$flagged":true}}"#);
-        let stamps: Vec<String> = test_sql!("SELECT scope FROM ingested_files")
-            .query_scalar()
+        let stamps: Vec<(String, String)> = test_sql!("SELECT scope, rel_path FROM ingested_files")
+            .query_as()
             .fetch_all(db.pool())
             .await
             .unwrap();
-        assert_eq!(stamps, ["email/takeout_seed"]);
+        assert_eq!(
+            stamps,
+            [("email/takeout_seed".to_string(), "all.mbox".to_string())],
+            "rung 14 forgets the mbox read's stamp, and rung 17 every settings row"
+        );
         db.close().await;
     }
 
@@ -959,7 +864,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("j.doltlite_db");
         {
-            let ddl: Vec<String> = full_ddl();
+            let ddl: Vec<String> = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             let rows = format!(
@@ -1061,7 +966,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("m.doltlite_db");
         {
-            let ddl = full_ddl();
+            let ddl = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [
@@ -1072,7 +977,7 @@ mod tests {
                      ('E2', jsonb('{\"id\":\"E2\",\"blobId\":\"B3\"}'), 'A1', 'T2', 'B3')"
                 ),
                 test_sql!(
-                    "INSERT INTO email_blobs (id, email_id, blob_id, blake3) VALUES
+                    "INSERT INTO email_blobs (id, owner_id, name, blake3) VALUES
                      ('E1#B1', 'E1', 'B1', NULL), ('E1#B2', 'E1', 'B2', NULL),
                      ('E2#B3', 'E2', 'B3', NULL)"
                 ),
@@ -1148,7 +1053,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("m.doltlite_db");
         {
-            let ddl = full_ddl();
+            let ddl = full_ddl_before_rung_16();
             let ddl: Vec<&str> = ddl.iter().map(String::as_str).collect();
             let pool = dr::open(&path, &ddl).await.unwrap();
             for sql in [

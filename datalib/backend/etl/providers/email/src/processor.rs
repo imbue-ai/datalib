@@ -315,7 +315,7 @@ impl DataProcessor for EmailIngest {
                     )
                 }
             };
-            let scanned = ingest::remote_images::list(&db).await?;
+            let scanned = ingest::remote_images::list(&db, ctx.progress).await?;
             let allows = ctx.allows();
             let threads = if allows.is_empty() {
                 Default::default()

@@ -112,7 +112,7 @@ async fn main() -> Result<()> {
                     if let Some(problem) = p.problem() {
                         anyhow::bail!("field {}: {problem}", s.field);
                     }
-                    for mut c in chunk::cut(key as i64 + 1, &p, size) {
+                    for mut c in chunk::cut(&key.to_string(), &p, size) {
                         let part = chunk::decode(c.encoding, &c.points)?;
                         let e = chunk::encode_with(&part, compression, floats);
                         c.encoding = e.encoding;

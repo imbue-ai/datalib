@@ -10,13 +10,35 @@
 //! `assert!`s around them — step statuses, layout invariants, the
 //! run-3 content-stability check — are the pass/fail part, and they
 //! hold in update mode exactly as they would in compare mode.
+//!
+//! Three pipeline runs, at the real time, so a source that reads a
+//! window that moves with today differs between two bakes:
+//!
+//! 1. **Cold.** Snapshots every file the groups produce, one per
+//!    document a render store holds, a manifest and the layout, and
+//!    deletes the snapshots of what the bake no longer writes. Then
+//!    checks the curated stores laid over the root (`datalib_curated/`
+//!    beside the config) fit the data, and snapshots what each reaches
+//!    (`overlay.snap`) and the Library tree as the app opens it
+//!    (`library_tree.snap`).
+//! 2. **Incremental.** Snapshots each source's `sync_runs.summary`, whose
+//!    `deltas` back at first-run scale mean the run re-fetched the world,
+//!    and asserts no store's `problems` changed.
+//! 3. **`reset`, then sync.** Asserts the content tables come back
+//!    byte-identical (a per-fetch field in a payload belongs in
+//!    `volatile_payload`) and the curated stores unchanged.
+//!
+//! Before run 1 the config is upgraded as `datalib-http` would, and a
+//! rewrite is written back over `dag.toml`, as a store this build
+//! migrated is written back over `datalib_curated/` after run 3, so the
+//! data repo's diff shows both. The search index is not snapshotted.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
 use datalib_sql::test_sql;
-use datalib_store_diff::content::{content_drift, keys_moved, StoreAt};
+use datalib_store_diff::content::{content_drift, keys_moved, left_out_upstream, StoreAt};
 use datalib_store_diff::volatile::{
     is_github_repo_object, redact_row, strip_volatile, REDACTED, REPO_VOLATILE_KEYS,
 };
@@ -109,7 +131,7 @@ fn scrub_commit(s: &str) -> String {
 /// what names the snapshot directory, and the step whose tree the store
 /// sits in; `"*"` is every step of that stanza. A store not listed is
 /// dumped in full. Lightroom names only its `ingest`, because its render
-/// store is not a mirror of anything: it is the grid row per photo that
+/// store is not a mirror of anything: it is the node per photo that
 /// this golden is here to show.
 const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
     ("apple_photos", "*"),
@@ -136,8 +158,8 @@ const ROW_COUNT_ONLY_STEPS: &[(&str, &str)] = &[
 ///   of rows whose values the provider's own fixtures pin; here the
 ///   count says the step read the files, and the rendered plots say
 ///   what it made of them.
-/// - `render_inputs`, `sections`, `drawings` and the agent transcripts'
-///   `records` repeat, row by row, what the documents' `.md` snapshots, the
+/// - `sections` and the agent transcripts' `records`
+///   repeat, row by row, what the documents' `.md` snapshots, the
 ///   `index_text` snapshots and `datalib_nodes` beside them already show.
 ///
 /// Notion's `tree` and `listed_pages` are the first kind, and the one
@@ -182,9 +204,7 @@ const ROW_COUNT_ONLY_TABLES: &[(&str, &str)] = &[
     ("notion-api", "listed_pages"),
     ("claude_code", "records"),
     ("codex", "records"),
-    ("*", "render_inputs"),
     ("*", "sections"),
-    ("*", "drawings"),
 ];
 
 /// The step a store sits in: the `<sub>` of
@@ -256,7 +276,9 @@ fn bin_dir() -> PathBuf {
 fn persistent_run_root() -> PathBuf {
     /// How many recent runs to keep (this run + the previous KEEP_RUNS-1).
     const KEEP_RUNS: usize = 3;
-    let base = std::env::temp_dir().join("datalib-e2e-runs");
+    // Not TMPDIR: under bazel that is TEST_TMPDIR, emptied before the
+    // next run, and these are kept for a person to open afterwards.
+    let base = PathBuf::from("/tmp/datalib-e2e-runs");
     std::fs::create_dir_all(&base).expect("create e2e runs base");
 
     // Sortable, chronological dir name: zero-padded millis since the epoch,
@@ -397,7 +419,7 @@ fn manual_e2e_live_sync_golden() {
     datalib_curated_overlay::copy_in(&curated_src, &data_root);
     copy_sources_in(&src_config.with_file_name(SOURCES_DIR), &data_root);
 
-    let now = "2026-05-21T18:00:00Z";
+    let now = &real_now();
     let run1 = run_pipeline(&bin, &cfg_path, &run_root, now, &["sync"]);
     assert!(
         run1.status.success(),
@@ -621,7 +643,7 @@ fn manual_e2e_live_sync_golden() {
     };
     let stores_before_run2 = ingest_stores_at(&data_root);
 
-    let now2 = "2026-05-21T18:05:00Z";
+    let now2 = &real_now();
     let run2 = run_pipeline(&bin, &cfg_path, &run_root, now2, &["sync"]);
     assert!(
         run2.status.success(),
@@ -675,7 +697,7 @@ fn manual_e2e_live_sync_golden() {
     // is per-fetch bookkeeping leaking into a content payload.
     let stores_before = ingest_stores_at(&data_root);
 
-    let now3 = "2026-05-21T18:10:00Z";
+    let now3 = &real_now();
     let reset_all = ingest_steps.join(",");
     let sync_all = ingest_steps.join(",");
     let reset = run_pipeline(&bin, &cfg_path, &run_root, now3, &["reset", &reset_all]);
@@ -719,8 +741,8 @@ fn manual_e2e_live_sync_golden() {
          bytes, so a drifting field is per-fetch bookkeeping leaking into \
          a content payload — declare it in that entity's \
          *_VOLATILE_PATHS and route the upsert through \
-         bulk_upsert_with_tape_split (see data_architecture_ingestion.md \
-         §\"Volatile-field split\").\n\n{}",
+         bulk_upsert_split (see datalib/backend/etl/README.md \
+         §\"Volatile fields: split them out\").\n\n{}",
         drifts.join("\n")
     );
 
@@ -768,15 +790,27 @@ fn problems_moved_to_head(before: &StoreAt) -> Option<String> {
 }
 
 /// What moved in `before`'s content tables between it and the store's
-/// head now (`datalib_store_diff::content`).
+/// head now (`datalib_store_diff::content`), less the rows upstream is
+/// known to leave out of some answers, which are printed.
 fn content_drift_to_head(before: &StoreAt) -> Vec<String> {
     let after = block_on(StoreAt::head(&before.name, &before.path))
         .unwrap_or_else(|e| panic!("{}: {e:#}", before.name));
-    block_on(content_drift(before, &after))
-        .unwrap_or_else(|e| panic!("{}: {e:#}", before.name))
-        .iter()
-        .map(ToString::to_string)
-        .collect()
+    let name = &before.name;
+    block_on(async {
+        let drifts = content_drift(before, &after).await;
+        let mut found = Vec::new();
+        for drift in drifts.unwrap_or_else(|e| panic!("{name}: {e:#}")) {
+            let left_out = left_out_upstream(&drift, before, &after).await;
+            match left_out.unwrap_or_else(|e| panic!("{name}: {e:#}")) {
+                Some(rows) => eprintln!(
+                    "[test] {name}: upstream left out of one download: {}",
+                    rows.join(", ")
+                ),
+                None => found.push(drift.to_string()),
+            }
+        }
+        found
+    })
 }
 
 /// One invocation of `datalib-pipeline`, with its stderr captured.
@@ -800,6 +834,12 @@ impl PipelineRun {
     }
 }
 
+/// Each pass runs at the real time: Google Chat keeps a space's changes
+/// for 28 days, and answers 400 when a pass asks further back.
+fn real_now() -> String {
+    datalib_time::IsoOffsetTimestamp::now_local().to_rfc3339_secs()
+}
+
 fn run_pipeline(
     bin: &Path,
     cfg_path: &Path,
@@ -812,6 +852,14 @@ fn run_pipeline(
         bin.display()
     );
     let (verb, extra_args) = verb_and_args.split_first().expect("a verb");
+    // Added to the names this test was given: `manual_e2e_run.sh` names
+    // the runtime latchkey runs from there.
+    let mut child_env = datalib_env::child_env_names(
+        std::env::var(datalib_env::DATALIB_CHILD_ENV)
+            .ok()
+            .as_deref(),
+    );
+    child_env.push("DATALIB_CACHE_DIR".to_string());
     let out = Command::new(bin)
         .arg(verb)
         .arg(cfg_path)
@@ -821,7 +869,7 @@ fn run_pipeline(
         // The run's own fingerprint cache, so run 1 is cold on every host
         // and the host cache never sees this test.
         .env("DATALIB_CACHE_DIR", run_root.join("fingerprint_cache"))
-        .env("DATALIB_CHILD_ENV", "DATALIB_CACHE_DIR")
+        .env(datalib_env::DATALIB_CHILD_ENV, child_env.join(","))
         .stdin(std::process::Stdio::null())
         .output()
         .expect("spawn datalib-pipeline");
@@ -1044,14 +1092,14 @@ async fn latest_sync_run(path: &Path) -> Value {
 
     let row = test_sql!("SELECT status, summary FROM sync_runs ORDER BY run_id DESC LIMIT 1")
         .query()
-        .fetch_optional(&pool)
+        .fetch_one(&pool)
         .await
-        .unwrap_or_else(|e| panic!("select sync_runs from {}: {e}", path.display()));
-    let Some(row) = row else {
-        // Table present, no rows: a file-backed source that never opened a
-        // DownloadRun. See `incrementality_report`.
-        return Value::String("<no sync_runs rows — file-backed source>".into());
-    };
+        .unwrap_or_else(|e| {
+            panic!(
+                "every download leaves a sync_runs row; none read from {}: {e}",
+                path.display()
+            )
+        });
 
     let status: Option<String> = row.try_get("status").expect("sync_runs status");
     let summary: Option<String> = row.try_get("summary").expect("sync_runs summary");

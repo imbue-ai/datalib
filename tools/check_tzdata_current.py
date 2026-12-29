@@ -49,9 +49,7 @@ def bundled_release(crate_tarball: bytes) -> str:
             if member.name.endswith("/tzname.rs"):
                 f = tar.extractfile(member)
                 assert f is not None
-                m = re.search(
-                    r'VERSION: Option<&str> = Some\(r"([^"]+)"\)', f.read().decode()
-                )
+                m = re.search(r'VERSION: &str = r?"([^"]+)"', f.read().decode())
                 if m:
                     return m[1]
     raise ValueError("no VERSION in the crate's tzname.rs")

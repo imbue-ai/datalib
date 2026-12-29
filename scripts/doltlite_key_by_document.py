@@ -1,8 +1,7 @@
 #!/usr/bin/env -S uv run python
 """What keying a render store's rows by their document costs and saves on
 a store larger than the page cache: the same rows under the key
-`datalib_nodes` has now and under `(document_uuid, uuid)`. The dated results
-are in `hack/doltlite_key_by_document/README.md`; the write-up is
+`datalib_nodes` has now and under `(document_uuid, uuid)`. The write-up is
 `docs/dev/doltlite.md` § "What a write costs".
 
     bazelisk build //third-party/doltlite:doltlite
@@ -33,7 +32,6 @@ pages evicted from the page cache first:
 """
 
 import ctypes
-import hashlib
 import mmap
 import os
 import random
@@ -41,7 +39,8 @@ import subprocess
 import sys
 import tempfile
 import time
-import uuid
+
+from time_uuid import time_prefixed
 
 DOLTLITE = os.path.abspath("bazel-bin/third-party/doltlite/doltlite")
 PAYLOAD = 700
@@ -68,14 +67,8 @@ LAYOUTS = {
 }
 
 
-def v8(ms, salt):
-    h = uuid.uuid5(uuid.NAMESPACE_URL, salt).int & ((1 << 74) - 1)
-    return str(uuid.UUID(int=(ms << 80) | (8 << 76) | (2 << 62) | (h & ~(3 << 62))))
-
-
 def doc_id(i):
-    h = hashlib.blake2b(f"doc{i}".encode(), digest_size=16).hexdigest()
-    return f"00000000-0000-8{h[:3]}-{h[3:7]}-{h[7:19]}"
+    return time_prefixed(0, f"doc{i}")
 
 
 def corpus(docs, seed=7):
@@ -86,7 +79,10 @@ def corpus(docs, seed=7):
     for i in range(docs):
         start = t0 + i * 60_000 + rnd.randrange(600_000)
         n = min(12, 1 + int(rnd.expovariate(1 / 3.3)))
-        rows = [v8(start + rnd.randrange(3_600_000), f"{i}/{j}") for j in range(n)]
+        rows = [
+            time_prefixed(start + rnd.randrange(3_600_000), f"{i}/{j}")
+            for j in range(n)
+        ]
         out.append((doc_id(i), rows))
     return out
 

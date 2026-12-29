@@ -79,8 +79,8 @@ pub(super) async fn keep_warm(s: Index, models: ModelGate, params: Params) {
         tracing::info!("not warming the search by meaning: {NO_WARM_ENV} is set");
         return;
     }
-    // Waiting here, however long a first download takes, means a failure
-    // below is a real one rather than the model still being on its way.
+    // Waiting here, however long a first hash takes, means a failure
+    // below is a real one rather than the model still being verified.
     if tokio::task::spawn_blocking(move || models.wait_while_provisioning())
         .await
         .is_err()
@@ -164,7 +164,7 @@ pub(super) async fn warm_once(s: &Index) -> Warming {
     }
     for query in WARMING_SEARCHES {
         let parsed = parse_query(query);
-        let Ok((parsed, _)) = with_people(&s.root, query, parsed).await else {
+        let Ok((parsed, _)) = with_people(s, query, parsed).await else {
             continue;
         };
         match meaning_ranking(s, &parsed).await {

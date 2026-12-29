@@ -26,11 +26,15 @@ import type {
   TreeToggleStateChange,
 } from "@slickgrid-universal/common";
 import type { ColumnSpec } from "@/api";
-import { carryLayout, KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
+import { carryLayout, KEEP_COLUMN_WIDTHS, PIN_FROM_HEADER } from "@/grid/columnLayout";
 import { followFrame, isDarkTheme } from "@/grid/gridFrame";
 import { clockFaces, movedCells, type ClockFaces } from "@/grid/clockFaces";
 import { keepActiveOnRecord } from "@/grid/activeCell";
-import { menuSlots, type MenuEntry } from "@/grid/menu";
+import { menuOnCells, noMenu, type MenuCell, type MenuMake } from "@/grid/menu";
+import { dragSelectedRows } from "@/grid/dragRows";
+import type { Subject } from "./annotateMany";
+import ChipMenu from "./ChipMenu.ce.vue";
+import { keepKeyboard } from "@/grid/keepKeyboard";
 import { stampRowKeys } from "@/grid/rowKeys";
 import { treeColumnField, typedColumns, type SlickColumnOptions } from "./typedColumns";
 import type { TableGridApi } from "./tableGridApi";
@@ -57,7 +61,10 @@ const props = withDefaults(
     /// The right-click menu for a row: the row under the click, the
     /// rows the click aims at (the selection when the row is in it),
     /// and the column it landed on.
-    menu?: (anchor: T, targets: T[], column: string) => MenuEntry[];
+    menu?: (anchor: T, targets: T[], column: string) => MenuMake;
+    /// What a row is by name, for a table whose selected rows can be
+    /// dragged onto a label.
+    subject?: (row: T) => Subject;
     selectable?: boolean;
     /// Whether rows outside the viewport are left unrendered. Off, every
     /// row is in the DOM whether or not it is scrolled into view — right
@@ -66,7 +73,8 @@ const props = withDefaults(
     /// Per-field refinements a type cannot know — a width, a formatter
     /// — merged over the typed definition.
     columnOverrides?: Record<string, Partial<Column<T>>>;
-    /// How many leading columns stay put while the rest scroll sideways.
+    /// How many leading columns start pinned at the left edge; a person
+    /// pins or unpins any from its header menu.
     pinnedColumns?: number;
     /// An identity naming a person is drawn as a chip (docs/dev/chips.md
     /// § "In a grid"); the host redraws its column when an answer moves.
@@ -269,8 +277,8 @@ function buildColumns(): Column<T>[] {
   ];
 }
 
-/// Held at the left edge while the rest scrolls, and always shown: the
-/// columns a person finds a row by.
+/// Held at the left edge until unpinned, and always shown: the columns
+/// a person finds a row by.
 function pinned(c: Column<T>): Column<T> {
   return { ...c, pinned: "left", excludeFromColumnPicker: true, reorderable: false };
 }
@@ -291,6 +299,7 @@ function gripColumn(): Column<T> {
     sortable: false,
     reorderable: false,
     excludeFromColumnPicker: true,
+    excludeFromHeaderMenu: true,
     formatter: (_r, _c, _v, _col, row) => {
       if (!canMove(row as T)) return "";
       const grip = document.createElement("div");
@@ -408,16 +417,22 @@ function endDrag() {
   window.removeEventListener("keydown", onDragKey);
 }
 
-/// The menu's entries for the click in hand: the row under it, and the
+/// The menu's entries for a right-click: the row under it, and the
 /// selection when the row is part of it.
-function entriesFor(args: { row?: number; cell?: number }): MenuEntry[] {
-  if (!bundle || !props.menu || args.row == null) return [];
-  const anchor = bundle.dataView.getItem(args.row) as T | undefined;
-  if (!anchor) return [];
+function entriesFor(cell: MenuCell): MenuMake {
+  const anchor = bundle?.dataView.getItem(cell.row) as T | undefined;
+  if (!anchor || !props.menu) return [];
   const selected = selectedRows();
   const targets = selected.some((r) => keyOf(r) === keyOf(anchor)) ? selected : [anchor];
-  const column = String(bundle.slickGrid.getColumns()[args.cell ?? -1]?.id ?? "");
-  return props.menu(anchor, targets, column);
+  return props.menu(anchor, targets, String(cell.column?.id ?? ""));
+}
+const menuOpen = noMenu();
+let stopDrag: (() => void) | null = null;
+onBeforeUnmount(() => stopDrag?.());
+function pickEntry(id: string) {
+  const menu = menuOpen.value;
+  menuOpen.value = null;
+  menu?.run(id);
 }
 
 function options(): GridOption {
@@ -428,6 +443,7 @@ function options(): GridOption {
     enableEmptyDataWarningMessage: false,
     darkMode: isDarkTheme(),
     ...KEEP_COLUMN_WIDTHS,
+    ...PIN_FROM_HEADER,
     ...followFrame(boxEl.value!, 120),
     rowHeight: props.rowHeight,
     enableTextSelectionOnCells: true,
@@ -444,7 +460,21 @@ function options(): GridOption {
     // Ascending, descending, then back to the host's order (`onSort`).
     tristateMultiColumnSort: true,
     enableColumnReorder: true,
-    enableHeaderMenu: false,
+    // The menu pins a column and nothing else: a click on the header
+    // sorts, and a right-click shows or hides columns. Pinning a whole
+    // run at once is left out, as it would unpin the grip.
+    headerMenu: {
+      hideCommands: [
+        "sort-commands",
+        "column-resize-by-content",
+        "clear-filter",
+        "clear-sort",
+        "hide-column",
+        "pin-columns-left",
+        "pin-columns-right",
+        "unpin-columns",
+      ],
+    },
     enableGridMenu: false,
     // Right-click a header to show or hide a column; a producer may
     // declare some hidden until asked for.
@@ -474,14 +504,7 @@ function options(): GridOption {
           },
         }
       : {}),
-    enableContextMenu: !!props.menu,
-    contextMenu: {
-      // The menu stays put while the grid scrolls: the scroll that
-      // brought a row into view can report after the click on it.
-      hideMenuOnScroll: false,
-      hideCommands: ["copy", "clear-grouping", "collapse-all-groups", "expand-all-groups"],
-      ...menuSlots(24, entriesFor),
-    },
+    enableContextMenu: false,
   };
 }
 
@@ -560,8 +583,8 @@ function onDblClick(e: SlickEventData, args: OnDblClickEventArgs) {
   // A chip opens what it names, as it does everywhere, and the cell's
   // in-place edit does not open under it.
   const chipEl = chipElAt(target);
-  const chip = chipEl ? chipOf(chipEl) : null;
-  if (chip && openChip(chip.ref, null, (source) => emit("openCard", source))) {
+  const chip = chipEl ? chipOf(chipEl, target) : null;
+  if (chip && openChip(chip, null, (source) => emit("openCard", source))) {
     e.preventDefault();
     return;
   }
@@ -631,11 +654,15 @@ function createGrid() {
   }
   for (const r of props.rows) painted.set(keyOf(r), JSON.stringify(r));
   handed = props.rows.map(keyOf);
+  keepKeyboard(b.slickGrid);
   stampRowKeys(b.slickGrid, b.dataView, (item) => keyOf(item as T));
   b.slickGrid.onBeforeEditCell.subscribe(onBeforeEditCell);
   b.slickGrid.onCellChange.subscribe(onCellChange);
   b.slickGrid.onDblClick.subscribe(onDblClick);
   b.slickGrid.onSort.subscribe(onSort);
+  if (props.menu) menuOnCells(b.slickGrid, menuOpen, entriesFor);
+  const { subject } = props;
+  if (subject) stopDrag = dragSelectedRows(boxEl.value!, () => selectedRows().map(subject));
   b.instances?.eventPubSubService?.subscribe<TreeToggleStateChange>(
     "onTreeItemToggled",
     onTreeToggled,
@@ -701,5 +728,13 @@ watch(
 <template>
   <div ref="rootEl" class="tg-root" @pointerdown="onGripDown">
     <div ref="boxEl" class="tg-grid" @click="followNoChipLink" />
+    <ChipMenu
+      v-if="menuOpen"
+      :entries="menuOpen.items"
+      :x="menuOpen.x"
+      :y="menuOpen.y"
+      @pick="pickEntry"
+      @close="menuOpen = null"
+    />
   </div>
 </template>

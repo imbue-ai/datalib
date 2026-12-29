@@ -1,11 +1,8 @@
-// `sourceView({ group, step, tab })` in card source: one source as one
-// card — its row's status and actions at the top, then its documents
-// (the browse grid, with the columns that suit its type) and its sync
-// (each step's section, charts over the run, the group's log). A step
-// opens the Sync tab at that step's section (cards/SourceCard.ce.vue).
+// `sourceView({ group, step })` in card source: one source's sync as one
+// card — its row's status and actions at the top, then each step's
+// section, charts over the run, and the group's log. A step opens it at
+// that step's section (cards/SourceCard.ce.vue).
 import SourceCard from "../SourceCard.ce.vue";
-import GridCard from "../GridCard.ce.vue";
-import SearchList from "../SearchList.ce.vue";
 import TimeChart from "../TimeChart.ce.vue";
 import RunLogPanel from "@/components/RunLogPanel.ce.vue";
 import ChipMenu from "../ChipMenu.ce.vue";
@@ -35,8 +32,6 @@ export function sourceView(opts: SourceViewOpts): CardRender {
         RunLogPanel,
         EntityChip,
         ChipMenu,
-        GridCard,
-        SearchList,
       ],
     },
   );

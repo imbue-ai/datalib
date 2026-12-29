@@ -8,7 +8,8 @@ use async_trait::async_trait;
 use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
 use datalib_etl::raw_layout;
 use datalib_etl_files::fingerprint_cache::{self, FingerprintCache};
-use datalib_etl_pdf_config::PdfConfig;
+use datalib_etl_files::in_place::Folder;
+use datalib_etl_pdf_config::{PdfConfig, WhenDeletedUpstream};
 
 use crate::ingest;
 
@@ -32,6 +33,7 @@ pub fn plan_ingest(ctx: PlanContext, config: PdfConfig) -> Result<Vec<Box<dyn Da
         root,
         ignore: config.ignore,
         max_bytes: config.max_bytes,
+        when_deleted: config.when_deleted_upstream,
     })])
 }
 
@@ -41,6 +43,7 @@ struct PdfIngest {
     root: PathBuf,
     ignore: Vec<String>,
     max_bytes: Option<u64>,
+    when_deleted: WhenDeletedUpstream,
 }
 
 #[async_trait]
@@ -52,29 +55,21 @@ impl DataProcessor for PdfIngest {
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let entity_db = raw_layout::entities_db(&self.raw_path);
         let db = ingest::RawDb::open(&entity_db).await?;
-        ctx.run_store(db.pool().clone(), None, |_| async {
-            let s = ingest::fetch(ingest::FetchOptions {
-                db,
+        let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
+        ctx.run_store(pool, Some(cas_pool), |sealer| async move {
+            let folder = Folder {
                 source_id: ctx.name.to_string(),
                 root: self.root.clone(),
                 ignore: self.ignore.clone(),
-                cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?,
                 max_bytes: self.max_bytes,
-                now: ctx.now.to_string(),
+                when_deleted: self.when_deleted,
+                cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?,
                 progress: ctx.progress.clone(),
-            })
-            .await?;
-            Ok(format!(
-                "pdfs={} docs={} hashed={} reused={} needs_ocr={} too_large={} docs_removed={} errors={}",
-                s.pdfs_seen,
-                s.documents,
-                s.hashed,
-                s.reused,
-                s.needs_ocr,
-                s.too_large,
-                s.documents_removed,
-                s.errors,
-            ))
+            };
+            let s = ingest::fetch(&db, &folder, ctx.now).await?;
+            let said = format!("{} needs_ocr={}", s.scan, s.needs_ocr);
+            sealer.forget_once_sealed(s.scan.unneeded);
+            Ok(said)
         })
         .await
     }

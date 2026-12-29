@@ -6,11 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use datalib_etl::store_handle::RawStoreHandle;
-use datalib_etl_slack::ingest::{
-    block_on_load_all, db_path_for, fetch, FetchOptions, FetchSummary, LoadedRaw, RawDb,
-};
+use datalib_etl_slack::ingest::{db_path_for, fetch, FetchOptions, FetchSummary, RawDb};
 use datalib_etl_slack::probe::probe;
 use datalib_etl_slack_config::{SlackApiSync, SlackConfig};
+use datalib_etl_slack_loaded::{block_on_load_all, LoadedRaw};
 use datalib_fake_services::{with_real_rate_limits, Fakes, Launch, SLACK};
 use datalib_probe::{ProbeAsk, ProbeList};
 use serde_json::{json, Value};

@@ -4,8 +4,8 @@
 // `personSource` in cardSources.ts.
 import PersonCard from "../PersonCard.ce.vue";
 import ChipMenu from "../ChipMenu.ce.vue";
-import ContactEditor from "../ContactEditor.ce.vue";
 import EntityChip from "../EntityChip.ce.vue";
+import PickBox from "../PickBox.ce.vue";
 import SuggestionItem from "../SuggestionItem.ce.vue";
 import chipCss from "../chip.css?inline";
 import { vueCard } from "../vueCard";
@@ -15,6 +15,6 @@ export function personView(subject: string, opts: { seenIn?: string | null } = {
   return vueCard(
     PersonCard,
     { subject, seenIn: opts.seenIn ?? null },
-    { styleSources: [ChipMenu, ContactEditor, EntityChip, SuggestionItem, chipCss] },
+    { styleSources: [ChipMenu, EntityChip, PickBox, SuggestionItem, chipCss] },
   );
 }

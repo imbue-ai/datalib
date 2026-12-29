@@ -68,6 +68,7 @@ impl Shrink {
 #[derive(Debug, Default)]
 struct WireOutcome {
     outputs: Vec<WireArtifactState>,
+    read_files: datalib_step_protocol::ReadFiles,
     needs_rerun: bool,
     store_bytes: Option<crate::step::StoreBytes>,
     warnings: Vec<String>,
@@ -82,7 +83,24 @@ struct WireArtifactState {
 }
 
 impl WireOutcome {
-    fn read(outcome: datalib_step_protocol::Outcome) -> anyhow::Result<WireOutcome> {
+    fn read(outcome: datalib_step_protocol::Outcome, step: &str) -> anyhow::Result<WireOutcome> {
+        let of_its_own = |path: &str| {
+            path == step || path.strip_prefix(step).is_some_and(|p| p.starts_with('/'))
+        };
+        let is_blake3 = |hash: &str| {
+            hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        for (path, hash) in &outcome.read_files {
+            crate::ArtifactPath::parse(path)?;
+            anyhow::ensure!(
+                !of_its_own(path),
+                "`read_files` names {path:?}, which the step writes: it would never be up to date"
+            );
+            anyhow::ensure!(
+                hash.as_deref().is_none_or(is_blake3),
+                "`read_files` gives {hash:?} for {path:?}, not a BLAKE3 in lowercase hex"
+            );
+        }
         let outputs = outcome
             .outputs
             .into_iter()
@@ -96,6 +114,7 @@ impl WireOutcome {
             .collect::<anyhow::Result<_>>()?;
         Ok(WireOutcome {
             outputs,
+            read_files: outcome.read_files,
             needs_rerun: outcome.needs_rerun,
             store_bytes: outcome.store_bytes,
             warnings: outcome.warnings,
@@ -133,33 +152,6 @@ impl WireOutcome {
     }
 }
 
-/// The variables a step's params name under a key ending in `_env_var`
-/// (`key_env_var = "WHATSAPP_KEY"`), at any depth: the step reads a
-/// secret from each, so it is handed them.
-pub fn env_vars_named_in(params_json: &str) -> Vec<String> {
-    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
-        match v {
-            serde_json::Value::Object(map) => {
-                for (key, value) in map {
-                    match value {
-                        serde_json::Value::String(name) if key.ends_with("_env_var") => {
-                            out.push(name.clone())
-                        }
-                        _ => walk(value, out),
-                    }
-                }
-            }
-            serde_json::Value::Array(items) => items.iter().for_each(|i| walk(i, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(params_json) {
-        walk(&v, &mut out);
-    }
-    out
-}
-
 /// `DATALIB_STEP_SANDBOX`, read once per process; the first read logs a
 /// warning when it turns the holds off.
 fn holds() -> Result<datalib_step_sandbox::Holds, String> {
@@ -168,7 +160,7 @@ fn holds() -> Result<datalib_step_sandbox::Holds, String> {
     HOLDS
         .get_or_init(|| {
             let holds = datalib_step_sandbox::Holds::from_env();
-            if holds == Ok(datalib_step_sandbox::Holds::Off) {
+            if datalib_step_sandbox::Holds::turned_off_by_env() {
                 tracing::warn!("{}", datalib_step_sandbox::Holds::OFF_NOTE);
             }
             holds
@@ -205,12 +197,23 @@ pub(crate) async fn run_subprocess(
     };
     let outer = datalib_step_sandbox::Outer::from_env();
     let holds = holds().map_err(|e| internal(anyhow::anyhow!(e)))?;
-    let hold =
-        tokio::task::spawn_blocking(move || datalib_step_sandbox::Hold::new(network, outer, holds))
-            .await
-            .context("start the step's sandbox")
-            .and_then(|held| held.context("start the step's sandbox"))
-            .map_err(internal)?;
+    let data_root = ctx.data_root.clone();
+    let hold = tokio::task::spawn_blocking(move || {
+        let limits = datalib_step_sandbox::Limits {
+            network,
+            writes: datalib_step_sandbox::Writes::for_library(
+                &data_root,
+                datalib_step_sandbox::Held::Step,
+                network,
+                &[],
+            ),
+        };
+        datalib_step_sandbox::Hold::new(&limits, outer, holds)
+    })
+    .await
+    .context("start the step's sandbox")
+    .and_then(|held| held.context("start the step's sandbox"))
+    .map_err(internal)?;
     let (program, args) = hold.argv(program, args);
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
@@ -245,7 +248,9 @@ pub(crate) async fn run_subprocess(
         // If the runner dies (or a step future is dropped), don't
         // leave an orphaned download running.
         .kill_on_drop(true);
-    let named = params.map(env_vars_named_in).unwrap_or_default();
+    let named = params
+        .map(datalib_step_protocol::env::env_vars_named_in)
+        .unwrap_or_default();
     datalib_env::inherit_only(cmd.as_std_mut(), datalib_env::Child::Step, &named);
 
     #[cfg(unix)]
@@ -296,12 +301,11 @@ pub(crate) async fn run_subprocess(
         // — a download runs `latchkey curl` under node — and a `kill(pid)` the step
         // does not forward leaves that grandchild running after the runner
         // is gone. The cost is that a terminal's Ctrl-C does not reach
-        // steps directly, which changes nothing: `interrupt_children` is
-        // how the runner forwards it.
+        // steps directly: the loop stops each one instead.
         //
         // `ProcessGroup::leader()` makes the step its group's leader, so the
         // group's id *is* the step's pid — which is what lets
-        // `signal_children` reach a whole step from a pid alone. Its child
+        // `stop_step` reach a whole step from a pid alone. Its child
         // wrapper also reaps the rest of the group after the step exits,
         // which a bare `setpgid` does not.
         CommandWrap::from(cmd)
@@ -412,6 +416,7 @@ pub(crate) async fn run_subprocess(
     });
 
     let mut outcome: Option<WireOutcome> = None;
+    let mut needs_files = Vec::new();
     let mut relay = Relay::new(ctx.data_root.clone(), &ctx.step_id, extra_env, sink.clone());
     let mut lines = BufReader::new(stdout).lines();
     loop {
@@ -444,6 +449,13 @@ pub(crate) async fn run_subprocess(
                 )));
             }
             StdoutLine::Problem(p) => relay.take_problem(p).await,
+            StdoutLine::NeedsFile(file) => {
+                sink.emit(&Event::from_step(
+                    &ctx.step_id,
+                    datalib_step_protocol::Event::NeedsFile(file.clone()),
+                ));
+                needs_files.push(file);
+            }
             StdoutLine::Covered(c) => relay.take_covered(c),
             // A checkpoint goes to the scheduler, not to the event stream:
             // it is the one event that changes what the runner does next,
@@ -516,6 +528,8 @@ pub(crate) async fn run_subprocess(
             needs_rerun: w.needs_rerun,
             store_bytes: w.store_bytes,
             warnings: w.warnings.clone(),
+            needs_files,
+            read_files: w.read_files.clone(),
             outputs: w.into_outputs(sink, &ctx.step_id),
             exit: Some(status.into()),
         })
@@ -647,24 +661,12 @@ impl ErrorTail {
     }
 }
 
-/// Keys of tracing-subscriber's JSON envelope that become columns of the
-/// event rather than entries in `fields`. Everything else the envelope
-/// carries — `filename`, `line_number`, `spans` — stays in `fields`.
-const ENVELOPE_LIFTED: &[&str] = &[
-    "timestamp",
-    "level",
-    "target",
-    "threadId",
-    "threadName",
-    "fields",
-];
-
 /// A forwarded line from either pipe. Structured tracing output is
-/// unwrapped ([`parse_envelope`]) so nothing downstream parses an
+/// unwrapped ([`datalib_step_protocol::parse_envelope`]) so nothing downstream parses an
 /// envelope out of a string; everything else — progress bars, plain
 /// chatter — is the line itself at `info`.
 fn unwrap_line(step: &str, stream: Stream, line: &str) -> Event {
-    match parse_envelope(line) {
+    match datalib_step_protocol::parse_envelope(line) {
         Some(e) => Event::Log {
             step: step.to_string(),
             level: e.level,
@@ -688,73 +690,6 @@ fn unwrap_line(step: &str, stream: Stream, line: &str) -> Event {
     }
 }
 
-/// One line of structured tracing output taken apart: its message,
-/// severity, target, thread and timestamp, and the rest of what it
-/// carried as `fields`. The gateway reads an applet's stderr with it too.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Envelope {
-    pub level: LogLevel,
-    pub msg: String,
-    pub ts: Option<String>,
-    pub target: Option<String>,
-    pub thread: Option<String>,
-    pub fields: Option<serde_json::Map<String, serde_json::Value>>,
-}
-
-/// `None` for a line that is not a JSON object with a `level` —
-/// tracing-subscriber's JSON format, or a Python step's logging.
-pub fn parse_envelope(line: &str) -> Option<Envelope> {
-    let Ok(serde_json::Value::Object(mut env)) = serde_json::from_str::<serde_json::Value>(line)
-    else {
-        return None;
-    };
-    let level_word = env.get("level").and_then(|l| l.as_str())?;
-    // tracing-subscriber spells the level in capitals; `warning` is
-    // what a Python step's logging module writes.
-    let level = match level_word.to_ascii_lowercase().as_str() {
-        "warning" => LogLevel::Warn,
-        word => LogLevel::parse(word).unwrap_or(LogLevel::Info),
-    };
-    let string_at = |key: &str| env.get(key).and_then(|v| v.as_str()).map(str::to_string);
-    let ts = string_at("timestamp");
-    let target = string_at("target");
-    // The name when the subscriber recorded one ("tokio-runtime-worker",
-    // "run-store"), else the id ("ThreadId(7)").
-    let thread = string_at("threadName").or_else(|| string_at("threadId"));
-    let mut fields = match env.remove("fields") {
-        Some(serde_json::Value::Object(f)) => f,
-        _ => serde_json::Map::new(),
-    };
-    // `message` is the ordinary case; `event` is what the providers use
-    // for their structured "this happened" records, which have no prose
-    // at all — the event name is the sentence.
-    let msg = ["message", "event"]
-        .iter()
-        .find_map(|k| {
-            fields
-                .remove(*k)
-                .and_then(|v| v.as_str().map(str::to_string))
-        })
-        .unwrap_or_else(|| line.to_string());
-    // A line bridged from the `log` crate carries `log.file`,
-    // `log.line`, `log.module_path` and `log.target` beside the
-    // envelope's own `filename`, `line_number` and `target`.
-    fields.retain(|k, _| !k.starts_with("log."));
-    for (k, v) in env {
-        if !ENVELOPE_LIFTED.contains(&k.as_str()) {
-            fields.entry(k).or_insert(v);
-        }
-    }
-    Some(Envelope {
-        level,
-        msg,
-        ts,
-        target,
-        thread,
-        fields: (!fields.is_empty()).then_some(fields),
-    })
-}
-
 /// What the runner does with one line of a step's stdout.
 #[derive(Debug)]
 enum StdoutLine {
@@ -765,27 +700,36 @@ enum StdoutLine {
     Outcome(WireOutcome),
     /// An `outcome` line that does not read, which fails the step.
     MalformedOutcome(String),
+    NeedsFile(datalib_step_protocol::NeededFile),
 }
 
 /// A line that names no event, or one that does not read as the event
-/// it names, is kept as a log line. A `problem` or `covered` line that
-/// does not read is said at `error`, since what it reported is lost.
+/// it names, is kept as a log line. A `problem`, `covered` or `needs_file`
+/// line that does not read is said at `error`, since what it reported is
+/// lost.
 fn read_stdout_line(step: &str, line: &str) -> StdoutLine {
     match datalib_step_protocol::read_line(line) {
+        Ok(Line::Event {
+            event: datalib_step_protocol::Event::NeedsFile(file),
+            ..
+        }) => StdoutLine::NeedsFile(file),
         Ok(Line::Event { event, .. }) => StdoutLine::Event(Event::from_step(step, event)),
         Ok(Line::Problem(p)) => StdoutLine::Problem(p),
         Ok(Line::Covered(c)) => StdoutLine::Covered(c),
-        Ok(Line::Outcome(o)) => match WireOutcome::read(o) {
+        Ok(Line::Outcome(o)) => match WireOutcome::read(o, step) {
             Ok(w) => StdoutLine::Outcome(w),
             Err(e) => StdoutLine::MalformedOutcome(e.to_string()),
         },
         Ok(Line::Text) => StdoutLine::Event(unwrap_line(step, Stream::Stdout, line)),
         Err(m) => match m.event.as_str() {
             "outcome" => StdoutLine::MalformedOutcome(m.error),
-            "problem" | "covered" => StdoutLine::Event(Event::Log {
+            "problem" | "covered" | "needs_file" => StdoutLine::Event(Event::Log {
                 step: step.to_string(),
                 level: LogLevel::Error,
-                msg: format!("a problem line that does not read ({}): {line}", m.error),
+                msg: format!(
+                    "a {} line that does not read ({}): {line}",
+                    m.event, m.error
+                ),
                 ts: None,
                 stream: Some(Stream::Stdout),
                 target: Some("datalib_dag::problems_relay".into()),
@@ -843,12 +787,6 @@ enum Rung {
     Kill,
 }
 
-/// SIGINT every running step and what it spawned, so each exits
-/// `stopped`; on Windows, end each one's job.
-pub fn interrupt_children() {
-    signal_children(Rung::Interrupt);
-}
-
 /// SIGKILL every running step and what it spawned. For the exits
 /// `std::process::exit` takes, where no `kill_on_drop` runs: a step that
 /// ignored its SIGINT must not outlive the runner, holding its store
@@ -859,10 +797,6 @@ pub fn interrupt_children() {
 /// stops itself when it reads EOF (on Windows, the closed job handle
 /// ends it), so this is the tidy path rather than the only one.
 pub fn kill_children() {
-    signal_children(Rung::Kill);
-}
-
-fn signal_children(rung: Rung) {
     let targets: Vec<(u32, Target)> = CHILD_PIDS
         .lock()
         .unwrap()
@@ -870,7 +804,7 @@ fn signal_children(rung: Rung) {
         .map(|s| s.iter().map(|(pid, t)| (*pid, t.clone())).collect())
         .unwrap_or_default();
     for (pid, target) in targets {
-        stop_step(pid, &target, rung);
+        stop_step(pid, &target, Rung::Kill);
     }
 }
 
@@ -916,9 +850,9 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::graph::Graph;
     use crate::scheduler::Runner;
     use crate::step::{StepRun, StepSpec};
+    use crate::Graph;
     use datalib_config::Verb;
     use datalib_supervisor_store::run_state::RunState;
 
@@ -931,12 +865,12 @@ mod tests {
     }
 
     fn sh(script: &str) -> StepRun {
-        StepRun::Subprocess {
+        StepRun::Subprocess(datalib_step_graph::Command {
             argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
             env: BTreeMap::new(),
             params: None,
             network: datalib_config::Network::Any,
-        }
+        })
     }
 
     #[derive(Clone, Default)]
@@ -989,14 +923,20 @@ mod tests {
         let problem = wire::Problem {
             sample: "HTTP 404".into(),
             ..wire::Problem::new(
-                wire::problems::Stage::Fetch,
                 wire::problems::ScopeKind::Entity,
                 "messages:1",
-                wire::problems::Outcome::Dropped,
                 wire::problems::Reason::FetchFailed,
             )
         };
         out.problem(&problem).unwrap();
+        let needed = wire::NeededFile {
+            from: wire::FileSource::Huggingface,
+            repo: "o/m".into(),
+            revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71".into(),
+            file: "m.gguf".into(),
+            sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824".into(),
+        };
+        out.needs_file(&needed).unwrap();
         let covered = [
             wire::Covered::All,
             wire::Covered::Listings,
@@ -1025,6 +965,7 @@ mod tests {
                     rows: None,
                 },
             ],
+            read_files: [("app/notes".into(), None)].into(),
             needs_rerun: true,
             store_bytes: Some(wire::StoreBytes {
                 before: 10,
@@ -1122,6 +1063,10 @@ mod tests {
             Some(StdoutLine::Problem(got)) => assert_eq!(got, problem),
             other => panic!("wanted the problem, read {other:?}"),
         }
+        match read.next() {
+            Some(StdoutLine::NeedsFile(got)) => assert_eq!(got, needed),
+            other => panic!("wanted the needed file, read {other:?}"),
+        }
         for want in covered {
             match read.next() {
                 Some(StdoutLine::Covered(got)) => assert_eq!(got, want),
@@ -1175,7 +1120,7 @@ mod tests {
                 other => panic!("{line}: {other:?}"),
             }
         }
-        match read_stdout_line("g/out", r#"{"event":"problem","stage":"fetch"}"#) {
+        match read_stdout_line("g/out", r#"{"event":"problem","scope_kind":"entity"}"#) {
             StdoutLine::Event(Event::Log {
                 level: LogLevel::Error,
                 msg,
@@ -1189,6 +1134,9 @@ mod tests {
         for line in [
             r#"{"event":"outcome","failure":"bored"}"#,
             r#"{"event":"outcome","outputs":[{"path":"a/../b","version":"v"}]}"#,
+            r#"{"event":"outcome","read_files":{"../notes":null}}"#,
+            r#"{"event":"outcome","read_files":{"g/out/store":null}}"#,
+            r#"{"event":"outcome","read_files":{"app/notes":"2026-07-21"}}"#,
         ] {
             assert!(
                 matches!(
@@ -1286,7 +1234,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let p = |key: &str| {
             format!(
-                r#"echo '{{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"{key}","severity":"warning","outcome":"dropped","reason":"fetch_failed","sample":"404"}}'"#
+                r#"echo '{{"event":"problem","scope_kind":"entity","scope_key":"{key}","severity":"warning","reason":"fetch_failed","sample":"404"}}'"#
             )
         };
         let all = r#"echo '{"event":"covered","kind":"all"}'"#;
@@ -1311,7 +1259,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let seen = root.path().join("seen");
         let script = format!(
-            r#"echo '{{"event":"problem","stage":"fetch","scope_kind":"entity","scope_key":"t:1","severity":"error","outcome":"dropped","reason":"fetch_failed"}}'
+            r#"echo '{{"event":"problem","scope_kind":"entity","scope_key":"t:1","severity":"error","reason":"fetch_failed"}}'
                i=0; while [ ! -e '{}' ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done"#,
             seen.display()
         );
@@ -1332,11 +1280,11 @@ mod tests {
 
     /// A signal aimed at a step reaches what the step spawned, because
     /// the runner gives each step a process group of its own and
-    /// `signal_children` signals the group. Without it a `latchkey curl`
+    /// `kill_child_groups` signals the group. Without it a `latchkey curl`
     /// outlived the app that started it: the step never forwarded the
     /// signal, and nothing else ever signals a step.
     ///
-    /// The kill below is `signal_children`'s call. If a step were left in
+    /// The kill below is `kill_child_groups`'s call. If a step were left in
     /// the runner's own group there would be no group whose id is the
     /// step's pid, the kill would be ESRCH, and the grandchild would
     /// still be running when the deadline passed.
@@ -1613,7 +1561,7 @@ mod tests {
         let probe = |id: &str, params: Option<&str>| {
             StepSpec::new(
                 id,
-                StepRun::Subprocess {
+                StepRun::Subprocess(datalib_step_graph::Command {
                     argv: vec![
                         "/bin/sh".into(),
                         "-c".into(),
@@ -1625,7 +1573,7 @@ mod tests {
                     env: BTreeMap::new(),
                     params: params.map(str::to_string),
                     network: datalib_config::Network::Any,
-                },
+                }),
             )
         };
         let g = Graph::build(vec![
@@ -2144,7 +2092,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
             "env/out",
-            StepRun::Subprocess {
+            StepRun::Subprocess(datalib_step_graph::Command {
                 argv: vec![
                     "/bin/sh".into(),
                     "-c".into(),
@@ -2157,7 +2105,7 @@ mod tests {
                 env: [("OVERRIDE_ME".to_string(), "step".to_string())].into(),
                 params: None,
                 network: datalib_config::Network::Any,
-            },
+            }),
         );
         let g = Graph::build(vec![spec]).unwrap();
         let r = Runner::new(root.path()).child_env(
@@ -2224,7 +2172,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
             "env/out",
-            StepRun::Subprocess {
+            StepRun::Subprocess(datalib_step_graph::Command {
                 argv: vec![
                     "/bin/sh".into(),
                     "-c".into(),
@@ -2237,7 +2185,7 @@ mod tests {
                 env: BTreeMap::new(),
                 params: Some(serde_json::json!({ "backup": { "key_env_var": NAMED } }).to_string()),
                 network: datalib_config::Network::Any,
-            },
+            }),
         );
         let g = Graph::build(vec![spec]).unwrap();
         let rep = Runner::new(root.path()).run(&g).await.unwrap();
@@ -2254,16 +2202,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_variables_a_steps_params_name_are_found_at_any_depth() {
-        let params = r#"{"key_env_var":"A","backup":{"aep_env_var":"B","path":"~/x"},
-                         "list":[{"token_env_var":"C"}],"env_var_note":"not one"}"#;
-        let mut named = env_vars_named_in(params);
-        named.sort();
-        assert_eq!(named, ["A", "B", "C"]);
-        assert!(env_vars_named_in("not json").is_empty());
-    }
-
     /// macOS's allocator keeps freed large blocks unless told not to; with
     /// the cache on, a Claude Code first sync peaked at up to 2.9 GB where
     /// 0.4 GB was in use. A config may still turn it back on.
@@ -2275,7 +2213,7 @@ mod tests {
             let dir = id.to_string();
             StepSpec::new(
                 id,
-                StepRun::Subprocess {
+                StepRun::Subprocess(datalib_step_graph::Command {
                     argv: vec![
                         "/bin/sh".into(),
                         "-c".into(),
@@ -2284,7 +2222,7 @@ mod tests {
                     env,
                     params: None,
                     network: datalib_config::Network::Any,
-                },
+                }),
             )
         };
         let g = Graph::build(vec![
@@ -2319,7 +2257,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let spec = StepSpec::new(
             "held/render_markdown",
-            StepRun::Subprocess {
+            StepRun::Subprocess(datalib_step_graph::Command {
                 argv: vec![
                     bash.to_string_lossy().into_owned(),
                     "-c".into(),
@@ -2328,7 +2266,7 @@ mod tests {
                 env: BTreeMap::new(),
                 params: None,
                 network: datalib_config::Network::None,
-            },
+            }),
         );
         let g = Graph::build(vec![spec]).unwrap();
         let rep = Runner::new(root.path()).run(&g).await.unwrap();
@@ -2351,7 +2289,6 @@ mod tests {
         assert_eq!(
             (
                 row.source_id.as_str(),
-                row.stage,
                 row.reason,
                 row.severity,
                 row.scope_key.as_str(),
@@ -2359,7 +2296,6 @@ mod tests {
             ),
             (
                 "held",
-                datalib_problems::Stage::Run,
                 datalib_problems::Reason::NetworkRefused,
                 datalib_problems::Severity::Error,
                 "process:bash",
@@ -2390,7 +2326,7 @@ mod tests {
         let step = |id: &str, network| {
             StepSpec::new(
                 id,
-                StepRun::Subprocess {
+                StepRun::Subprocess(datalib_step_graph::Command {
                     argv: vec![
                         "/bin/sh".into(),
                         "-c".into(),
@@ -2399,7 +2335,7 @@ mod tests {
                     env: BTreeMap::new(),
                     params: None,
                     network,
-                },
+                }),
             )
         };
         let g = Graph::build(vec![

@@ -24,16 +24,11 @@ import {
 import { confirmAction, openRawStore, pickPath, revealInFileManager } from "@/desktop";
 import { pushToast } from "@/toasts";
 import type { Api } from "./cardApi";
-import {
-  appletBrowseSource,
-  historySource,
-  logSource,
-  problemsSource,
-  syncDashboardSource,
-} from "./cardSources";
+import { appletBrowseSource, historySource, logSource, sourceSource } from "./cardSources";
 import { SOURCES_CARD, askSources } from "./sourcesAsk";
+import { problemsSource, withProblems } from "./problems";
 import type { HostCommands } from "./types";
-import type { SearchOpts } from "./libs/gridView";
+import type { SearchOpts } from "./libs/searchView";
 
 /// A Manage row with what its Browse opens: a card, or a raw store in
 /// another program.
@@ -87,14 +82,16 @@ function groupBrowse(g: ManageRow): string | null {
   return Object.keys(opts).length ? `searchView(${JSON.stringify(opts)})` : "searchView()";
 }
 
-/// A row's Browse: `system/` browses the run log, a group its view, a
+/// A row as its card draws it: its problem counts beside its name, and
+/// its Browse. `system/` browses the run log, a group its view, a
 /// step its group's, the contacts app its table — or, for a download
 /// step in the app, its raw store.
 export function withBrowse<R extends ManageRow>(
-  r: R,
+  row: R,
   groups: Map<string, ManageRow>,
   canReveal: boolean,
 ): R & Pick<ActionRow, "browseSource" | "rawStore"> {
+  const r = withProblems(row);
   if (r.kind === "system") {
     return { ...r, browseSource: browseAction(r)?.enabled ? "logView()" : null, rawStore: null };
   }
@@ -147,7 +144,7 @@ export function menuTarget(row: ActionRow, editBlocked: string | null): MenuTarg
 
 export type RowActionHost<R extends ActionRow> = {
   api: Api;
-  host: Pick<HostCommands, "openCards">;
+  host: Pick<HostCommands, "open">;
   /// Every row the card holds, for a group's steps and its status child.
   rows: () => R[];
   /// The run in flight, or the one that finished last.
@@ -221,24 +218,21 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       // status is the outcome of a run — the hover on Failed or Stopped
       // promises exactly that.
       const jumpToEnd = !run.live && !runId && ["failed", "stopped"].includes(row.status.key);
-      h.host.openCards(logSource({ run: run.runId, step: row.id, jumpToEnd }));
+      h.host.open(logSource({ run: run.runId, step: row.id, jumpToEnd }));
     } catch (e) {
       pushToast((e as Error).message);
     }
   }
 
-  /// The problems behind a row's count: exactly the rows it counted.
-  /// A row whose number counts none has nothing to open.
-  function openProblems(row: R, problemsUrl: string) {
-    if (!row.problems_query) return;
-    const sourceId = row.kind === "group" ? row.id : (row.group ?? row.id);
-    const source =
-      row.kind === "group" ? row : h.rows().find((r) => r.kind === "group" && r.id === sourceId);
-    const name =
-      sourceId === "unified_grid_and_search_index"
-        ? "Problems: the index"
-        : `Problems: ${source?.name.label ?? sourceId}`;
-    h.host.openCards(problemsSource(problemsUrl, row.problems_query, name));
+  /// The list of exactly the problems a row's red and yellow numbers
+  /// count; the log for a row whose number counts none, which is what the
+  /// grey one counts from.
+  function openProblems(row: R) {
+    const group = h.rows().find((r) => r.kind === "group" && r.id === row.group);
+    const name = [group, row].flatMap((r) => r?.name.label ?? []).join(" · ");
+    const list = problemsSource(row, name);
+    if (list) h.host.open(list);
+    else void openStepLog(row);
   }
 
   /// Rows' commit history, as a card beside this one. On one source it is
@@ -250,7 +244,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       targets.length === 1 && notComparableReason(menuTarget(first, null)) === null
         ? first.id
         : null;
-    h.host.openCards(
+    h.host.open(
       historySource({
         trees: targets.map((r) => r.id),
         title: targets.map((r) => r.name.label).join(", "),
@@ -265,9 +259,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
   function openDashboard(row: R) {
     const group = row.kind === "group" ? row.id : row.group;
     if (!group) return;
-    h.host.openCards(
-      syncDashboardSource({ group, step: row.kind === "step" ? row.id : undefined }),
-    );
+    h.host.open(sourceSource({ group, step: row.kind === "step" ? row.id : undefined }));
   }
 
   /// Leave for this row's data: one card, the grid, already filtered to
@@ -283,7 +275,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       );
       return;
     }
-    if (row.browseSource) h.host.openCards(row.browseSource);
+    if (row.browseSource) h.host.open(row.browseSource);
   }
 
   /// Show a path where it lives, and say so when that fails rather than
@@ -509,7 +501,7 @@ export function rowActions<R extends ActionRow>(h: RowActionHost<R>) {
       case "rename":
       case "remove":
         askSources({ action, kind: first.kind, id: first.id });
-        h.host.openCards(SOURCES_CARD);
+        h.host.open(SOURCES_CARD);
         return true;
     }
   }

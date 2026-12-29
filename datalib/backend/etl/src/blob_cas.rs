@@ -1,9 +1,9 @@
-//! Content-addressable blob store + per-render-unit attachment bundle.
+//! Content-addressable blob store, and the bundle of one item's attachments.
 //!
 //! Bytes live once in `cas_objects`, keyed by blake3; each provider declares
-//! its own `(owning_id, ref_id, blake3)` edge table. Download fills a bundle,
-//! parse loads every document's bundle in one pass, and render consumes an
-//! already-loaded bag of bytes. See the crate README.
+//! its own `(owner_id, name, blake3)` edge table. A bundle says of each
+//! attachment its hash and where its bytes are, not the bytes. See the crate
+//! README.
 //!
 //! One payload can reach a bundle under two refs with different metadata, so
 //! the name a page shows for it is chosen by the content hash rather than
@@ -91,32 +91,36 @@ pub fn step_of_tree(tree: &Path) -> String {
 
 /// The blob store beside the raw store at `entity_db_path`, read-only,
 /// or `None` when the source has never had one. Every render opens its
-/// CAS here, never by testing for the file itself: an older build's
-/// doltlite CAS is read in place until the source's next download
-/// converts it, since a render may not write the raw directory and an
-/// attachment it cannot find renders as missing until its page changes.
+/// CAS here, never by testing for the file itself. An older build's
+/// doltlite CAS is refused: the download's `--prepare` converts it before
+/// any render of the source runs, and its rows are in an older shape.
 pub async fn open_cas_for_render(entity_db_path: &Path) -> Result<Option<BlobCas>> {
     let cas_path = cas_path_for(entity_db_path);
     let step = step_of(&cas_path);
-    if cas_path.is_file() {
-        let pool = datalib_blob_store::open_reader(&cas_path).await?;
-        return Ok(Some(BlobCas { pool, step }));
-    }
     let old = cas_path.with_file_name(DOLTLITE_CAS);
-    if !old.is_file() {
+    if old.is_file() {
+        anyhow::bail!(
+            "{} is a blob store in the doltlite format an older build wrote; \
+             the source's download converts it when it runs with --prepare",
+            old.display()
+        );
+    }
+    if !cas_path.is_file() {
         return Ok(None);
     }
-    tracing::warn!(
-        store = %old.display(),
-        "reading a blob store in the doltlite format; the source's next download converts it"
-    );
-    let reader = crate::doltlite_raw::open_reader(&old, None)
-        .await
-        .with_context(|| format!("open blob cas {}", old.display()))?;
-    Ok(reader.map(|r| BlobCas {
-        pool: r.pool().clone(),
-        step,
-    }))
+    let pool = datalib_blob_store::open_reader(&cas_path).await?;
+    Ok(Some(BlobCas { pool, step }))
+}
+
+/// Whether the blob store at `cas_path` records this build's shape, so a
+/// reader opens it. `true` when there is none: nothing reads a store that
+/// is not there.
+pub async fn in_this_shape(cas_path: &Path) -> Result<bool> {
+    if !cas_path.is_file() {
+        return Ok(true);
+    }
+    let meta = datalib_store_meta::guard::read_at(cas_path).await?;
+    Ok(meta.map(|m| m.shape()) == Some(datalib_blob_store::shape()))
 }
 
 /// The CAS is plain SQLite rather than a doltlite store: it is its own
@@ -207,7 +211,7 @@ async fn copy_doltlite_cas(old: &Path, cas_path: &Path) -> Result<()> {
         .await
         .context("copy the blobs")?;
         // Totals of `length(bytes)` on the new side, not the copied
-        // `byte_len`, so a truncated value cannot pass.
+        // `byte_len` of the doltlite store, so a truncated value cannot pass.
         let (rows_old, rows_new, bytes_old, bytes_new): (i64, i64, i64, i64) = sql!(
             "etl.blob_cas.compare_copy_totals",
             "SELECT (SELECT count(*) FROM main.cas_objects), \
@@ -264,24 +268,7 @@ impl BlobCas {
     pub async fn open(cas_path: &Path) -> Result<Self> {
         convert_a_doltlite_cas(cas_path).await?;
         let pool = connect(cas_path).await?;
-        let ready = async {
-            Sql::ddl(
-                sql_id!("etl.blob_cas.create_objects_table"),
-                CAS_OBJECTS_DDL,
-            )
-            .query()
-            .execute(&pool)
-            .await
-            .context("create cas_objects")?;
-            Sql::ddl(sql_id!("etl.blob_cas.create_refs_table"), REFS_DDL)
-                .query()
-                .execute(&pool)
-                .await
-                .context("create refs")?;
-            run_one_time_passes(&pool).await
-        }
-        .await;
-        if let Err(e) = ready {
+        if let Err(e) = keep_in_shape(&pool).await {
             pool.close().await;
             return Err(e);
         }
@@ -356,7 +343,7 @@ impl BlobCas {
             .zip(types.chunks(crate::bulk::SQL_CHUNK))
         {
             let mut sql = String::from(
-                "INSERT OR IGNORE INTO cas_objects (blake3, byte_len, content_type, bytes) VALUES ",
+                "INSERT OR IGNORE INTO cas_objects (blake3, size_bytes, content_type, bytes) VALUES ",
             );
             crate::bulk::push_placeholders(&mut sql, chunk.len(), 4);
             // Audited for injection per sqlx 0.9's `SqlSafeStr` bound: `sql` is a
@@ -383,10 +370,37 @@ impl BlobCas {
         Ok(items.into_iter().map(|it| it.id).zip(keys).collect())
     }
 
+    /// Types every object `keys` names as `content_type`, in one
+    /// transaction, and returns how many were typed otherwise. For a
+    /// writer whose caller knows what the bytes are better than the type
+    /// they were stored with.
+    pub async fn retype(&self, keys: &[String], content_type: &str) -> Result<u64> {
+        let mut tx = self.pool.begin().await.context("begin cas retype tx")?;
+        let mut retyped = 0;
+        for chunk in keys.chunks(RETYPE_CHUNK) {
+            retyped += sql!(
+                "etl.blob_cas.retype_objects",
+                "UPDATE cas_objects SET content_type = ?
+                  WHERE blake3 IN (SELECT value FROM json_each(?))
+                    AND content_type IS NOT ?"
+            )
+            .query()
+            .bind(content_type)
+            .bind(serde_json::to_string(chunk)?)
+            .bind(content_type)
+            .execute(&mut *tx)
+            .await
+            .context("retype cas_objects")?
+            .rows_affected();
+        }
+        tx.commit().await.context("commit cas retype tx")?;
+        Ok(retyped)
+    }
+
     pub async fn get(&self, blake3_hash: &str) -> Result<Option<CasObject>> {
         let row = sql!(
             "etl.blob_cas.read_object_by_hash",
-            "SELECT blake3, byte_len, content_type, bytes FROM cas_objects WHERE blake3 = ?"
+            "SELECT blake3, size_bytes, content_type, bytes FROM cas_objects WHERE blake3 = ?"
         )
         .query()
         .bind(blake3_hash)
@@ -398,6 +412,10 @@ impl BlobCas {
             .with_context(|| format!("decode cas object {blake3_hash}"))
     }
 }
+
+/// Keys per statement of [`BlobCas::retype`]: one bound JSON array of
+/// them is about 670 KB.
+const RETYPE_CHUNK: usize = 10_000;
 
 fn stored_type<'a>(key: &str, declared: Option<&'a str>, bytes: &[u8]) -> Option<&'a str> {
     let stored = crate::sniff::content_type_for(declared, bytes);
@@ -412,44 +430,73 @@ fn stored_type<'a>(key: &str, declared: Option<&'a str>, bytes: &[u8]) -> Option
     stored
 }
 
-/// How many one-time passes over its rows a CAS has had, kept in the
-/// file's `user_version`. Pass 1 re-derived every blob's type from its
-/// bytes, for the blobs stored before `put_many` did that itself.
-const PASSES_RUN: i64 = 1;
-
-/// One write transaction, so two downloads opening one CAS cannot both
-/// run a pass.
-async fn run_one_time_passes(pool: &SqlitePool) -> Result<()> {
+/// Makes the tables, runs the one-time passes over the rows the store has
+/// not had (`datalib_blob_store::SHAPE_VERSION` counts them), and records
+/// the shape, in one write transaction: two downloads opening one CAS
+/// cannot both run a pass, and no reader finds the tables without their
+/// shape. Pass 1 re-derived every blob's type from its bytes, for the
+/// blobs stored before `put_many` did that itself; pass 2 renamed
+/// `byte_len` to `size_bytes`, in a store made before the declared shape
+/// did.
+async fn keep_in_shape(pool: &SqlitePool) -> Result<()> {
     let mut tx = pool
         .begin_with("BEGIN IMMEDIATE")
         .await
-        .context("lock the blob cas to check its passes")?;
-    let passes: i64 = sql!("etl.blob_cas.read_passes_version", "PRAGMA user_version")
-        .query_scalar()
-        .fetch_one(&mut *tx)
-        .await
-        .context("read the blob cas's user_version")?;
-    if passes >= PASSES_RUN {
-        return tx.commit().await.context("commit the blob cas check");
+        .context("lock the blob cas to check its shape")?;
+    datalib_blob_store::create_tables_in(&mut tx).await?;
+    let passes = passes_run(&mut tx).await?;
+    let retyped = if passes < 1 {
+        retype_from_bytes(&mut tx).await?
+    } else {
+        0
+    };
+    if passes < 2 {
+        rename_byte_len(&mut tx).await?;
     }
-    let retyped = retype_from_bytes(&mut tx).await?;
-    // Audited: an integer constant, not input.
-    Sql::dynamic(
-        sql_id!("etl.blob_cas.stamp_passes_version"),
-        format!("PRAGMA user_version = {PASSES_RUN}"),
-    )
-    .query()
-    .execute(&mut *tx)
-    .await
-    .context("stamp the blob cas's user_version")?;
-    tx.commit()
-        .await
-        .context("commit the blob cas's types from bytes")?;
+    datalib_blob_store::record_shape_in(&mut tx).await?;
+    tx.commit().await.context("commit the blob cas's shape")?;
     if retyped > 0 {
         tracing::info!(
             retyped,
             "re-derived stored blob types from their bytes, once"
         );
+    }
+    Ok(())
+}
+
+/// How many passes the store has had: its recorded shape's place on the
+/// ladder, or for a store an older build wrote before it recorded one, the
+/// count it kept in the file's `user_version`.
+async fn passes_run(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<u32> {
+    if let Some(meta) = datalib_store_meta::read_in(&mut *tx).await? {
+        return Ok(meta.schema_version);
+    }
+    let kept: i64 = sql!("etl.blob_cas.read_passes_version", "PRAGMA user_version")
+        .query_scalar()
+        .fetch_one(&mut **tx)
+        .await
+        .context("read the blob cas's user_version")?;
+    u32::try_from(kept).with_context(|| format!("the blob cas's user_version is {kept}"))
+}
+
+async fn rename_byte_len(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Result<()> {
+    let has_old_name: bool = sql!(
+        "etl.blob_cas.find_byte_len_column",
+        "SELECT count(*) > 0 FROM pragma_table_info('cas_objects') WHERE name = 'byte_len'"
+    )
+    .query_scalar()
+    .fetch_one(&mut **tx)
+    .await
+    .context("look for cas_objects.byte_len")?;
+    if has_old_name {
+        sql!(
+            "etl.blob_cas.rename_byte_len",
+            "ALTER TABLE cas_objects RENAME COLUMN byte_len TO size_bytes"
+        )
+        .query()
+        .execute(&mut **tx)
+        .await
+        .context("rename cas_objects.byte_len to size_bytes")?;
     }
     Ok(())
 }
@@ -489,7 +536,7 @@ async fn retype_from_bytes(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) -> Resu
 fn row_to_cas_object(r: SqliteRow) -> Result<CasObject, sqlx::Error> {
     Ok(CasObject {
         blake3: r.try_get("blake3")?,
-        byte_len: r.try_get("byte_len")?,
+        byte_len: r.try_get("size_bytes")?,
         content_type: r.try_get("content_type")?,
         bytes: r.try_get("bytes")?,
     })
@@ -542,13 +589,6 @@ pub fn extension_for_content_type(ct: Option<&str>) -> Option<String> {
     Some(ext.to_string())
 }
 
-/// For bytes whose type upstream left vague (ChatGPT labels a generated
-/// image `image/*`): a file served with no extension is not shown as
-/// an image everywhere.
-fn extension_from_magic(bytes: &[u8]) -> Option<String> {
-    extension_for_content_type(crate::sniff::content_type_from_bytes(bytes))
-}
-
 pub fn extension_from_upstream_name(name: Option<&str>) -> Option<String> {
     let name = name?;
     let (_, ext) = name.rsplit_once('.')?;
@@ -567,8 +607,6 @@ pub fn extension_from_upstream_name(name: Option<&str>) -> Option<String> {
 fn name_rank(name: &str) -> (bool, std::cmp::Reverse<&str>) {
     (name.contains('.'), std::cmp::Reverse(name))
 }
-
-// BlobBundle — per-doc unit of attachment data, read + write
 
 /// Where a page finds a [`Blob`]'s bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -594,16 +632,12 @@ pub struct Blob {
     pub content_type: Option<String>,
     pub upstream_name: Option<String>,
     pub held: Held,
-    /// Present where a loader asked for them
-    /// ([`BlobBundle::load_many_with_bytes`]).
-    pub bytes: Option<Vec<u8>>,
 }
 
 impl Blob {
     pub fn rendered_filename(&self) -> String {
         let ext = extension_for_content_type(self.content_type.as_deref())
-            .or_else(|| extension_from_upstream_name(self.upstream_name.as_deref()))
-            .or_else(|| self.bytes.as_deref().and_then(extension_from_magic));
+            .or_else(|| extension_from_upstream_name(self.upstream_name.as_deref()));
         let short = &self.blake3[..16.min(self.blake3.len())];
         match ext {
             Some(e) => format!("{short}.{e}"),
@@ -612,8 +646,7 @@ impl Blob {
     }
 }
 
-/// Per-doc bundle of attachment data. Travels through the whole
-/// pipeline:
+/// The attachments of one item, a message or a page, by their refs.
 #[derive(Debug, Clone, Default)]
 pub struct BlobBundle {
     by_ref: HashMap<String, Blob>,
@@ -633,12 +666,6 @@ impl BlobBundle {
 
     pub fn len(&self) -> usize {
         self.by_ref.len()
-    }
-
-    /// What the bundle's blobs weigh, a blob shared by two refs counted
-    /// twice.
-    pub fn total_bytes(&self) -> u64 {
-        self.by_ref.values().map(|b| b.byte_len).sum()
     }
 
     pub fn get(&self, ref_id: &str) -> Option<&Blob> {
@@ -671,49 +698,22 @@ impl BlobBundle {
                 content_type: described.content_type,
                 upstream_name,
                 held: Held::InStore { step: step.into() },
-                bytes: None,
             },
         );
     }
 
-    /// [`Self::add_stored`] with the bytes in hand, as
-    /// [`Self::load_many_with_bytes`] leaves them.
-    pub fn add_stored_with_bytes(
-        &mut self,
-        ref_id: impl Into<String>,
-        step: impl Into<String>,
-        bytes: Vec<u8>,
-        content_type: Option<String>,
-    ) {
-        self.by_ref.insert(
-            ref_id.into(),
-            Blob {
-                blake3: blake3_hex(&bytes),
-                byte_len: bytes.len() as u64,
-                content_type,
-                upstream_name: None,
-                held: Held::InStore { step: step.into() },
-                bytes: Some(bytes),
-            },
-        );
-    }
-
-    /// Record a MIME part of the message `message` holds, by the hash of
-    /// the part's decoded bytes. A page links the part inside the stored
+    /// Record a MIME part of a message the CAS of `step` holds, by the hash
+    /// of the part's decoded bytes. A page links the part inside the stored
     /// message by the message's key, `message_ref` on `edge`, so nothing is
-    /// written for it. `false`, and nothing recorded, when `message` is not
-    /// in a CAS.
+    /// written for it.
     pub fn add_part(
         &mut self,
         ref_id: impl Into<String>,
-        message: &Blob,
+        step: impl Into<String>,
         (edge, message_ref): (&str, &str),
         part: Described,
         upstream_name: Option<String>,
-    ) -> bool {
-        let Held::InStore { step } = &message.held else {
-            return false;
-        };
+    ) {
         self.by_ref.insert(
             ref_id.into(),
             Blob {
@@ -722,14 +722,12 @@ impl BlobBundle {
                 content_type: part.content_type,
                 upstream_name,
                 held: Held::InMessage {
-                    step: step.clone(),
+                    step: step.into(),
                     edge: edge.to_string(),
                     message: message_ref.to_string(),
                 },
-                bytes: None,
             },
         );
-        true
     }
 
     /// Whether `ref_id`'s edge says its bytes were stored, though the
@@ -738,273 +736,11 @@ impl BlobBundle {
         self.missing.contains(ref_id)
     }
 
-    pub fn has_missing(&self) -> bool {
-        !self.missing.is_empty()
-    }
-
     /// For a loader of its own: `ref_id`'s edge holds a hash the CAS
     /// does not.
     pub fn mark_missing(&mut self, ref_id: impl Into<String>) {
         self.missing.insert(ref_id.into());
     }
-
-    // ── parse side ───────────────────────────────────────────────────
-
-    /// A bundle for each key that names at least one ref, from one query
-    /// over every key's refs rather than one per key. The bytes stay in
-    /// the CAS: a page links them there. With no CAS (`cas` `None`), every
-    /// ref an edge holds a hash for is missing.
-    pub async fn load_many<K, R>(
-        refs_pool: &SqlitePool,
-        cas: Option<&BlobCas>,
-        projection_sql_template: &str,
-        refs_by_key: impl IntoIterator<Item = (K, R)>,
-    ) -> Result<HashMap<K, Self>>
-    where
-        K: Eq + Hash + Clone,
-        R: IntoIterator,
-        R::Item: Into<String>,
-    {
-        Self::load(refs_pool, cas, projection_sql_template, refs_by_key, false).await
-    }
-
-    /// [`load_many`](Self::load_many) for a render that reads the bytes
-    /// themselves: email, which renders each message from its `.eml`.
-    pub async fn load_many_with_bytes<K, R>(
-        refs_pool: &SqlitePool,
-        cas: Option<&BlobCas>,
-        projection_sql_template: &str,
-        refs_by_key: impl IntoIterator<Item = (K, R)>,
-    ) -> Result<HashMap<K, Self>>
-    where
-        K: Eq + Hash + Clone,
-        R: IntoIterator,
-        R::Item: Into<String>,
-    {
-        Self::load(refs_pool, cas, projection_sql_template, refs_by_key, true).await
-    }
-
-    async fn load<K, R>(
-        refs_pool: &SqlitePool,
-        cas: Option<&BlobCas>,
-        projection_sql_template: &str,
-        refs_by_key: impl IntoIterator<Item = (K, R)>,
-        with_bytes: bool,
-    ) -> Result<HashMap<K, Self>>
-    where
-        K: Eq + Hash + Clone,
-        R: IntoIterator,
-        R::Item: Into<String>,
-    {
-        let mut out: HashMap<K, Self> = HashMap::new();
-        let mut keys_by_ref: HashMap<String, Vec<K>> = HashMap::new();
-        for (key, refs) in refs_by_key {
-            for r in refs {
-                let keys = keys_by_ref.entry(r.into()).or_default();
-                if keys.last() != Some(&key) {
-                    keys.push(key.clone());
-                }
-                out.entry(key.clone()).or_default();
-            }
-        }
-        if keys_by_ref.is_empty() {
-            return Ok(out);
-        }
-
-        // Stage 1: ref_id → (blake3, content_type, upstream_name). The
-        // template may name `{placeholders}` more than once (email's UNION
-        // ALL does); each gets the whole list.
-        let ref_ids = serde_json::to_string(&keys_by_ref.keys().collect::<Vec<_>>())?;
-        let occurrences = projection_sql_template.matches("{placeholders}").count();
-        let sql = Sql::dynamic(
-            sql_id!("etl.blob_cas.resolve_refs_to_blobs"),
-            projection_sql_template.replace("{placeholders}", "SELECT value FROM json_each(?)"),
-        );
-        // Audited for injection per sqlx 0.9's `SqlSafeStr` bound: the template is
-        // caller-supplied, but every caller passes a module-level `const &str`
-        // literal (`*_PROJECTION*` in the providers); the only substitution is
-        // `{placeholders}` -> a fixed `json_each` over one bound parameter.
-        let mut q = sql.query();
-        for _ in 0..occurrences {
-            q = q.bind(&ref_ids);
-        }
-        let rows = q
-            .fetch_all(refs_pool)
-            .await
-            .context("BlobBundle::load_many projection")?;
-        struct PendingEntry {
-            ref_id: String,
-            content_type: Option<String>,
-            upstream_name: Option<String>,
-        }
-        let mut pending_by_blake3: HashMap<String, Vec<PendingEntry>> = HashMap::new();
-        for r in &rows {
-            let Ok(ref_id) = r.try_get::<String, _>("ref_id") else {
-                continue;
-            };
-            let Ok(blake3) = r.try_get::<String, _>("blake3") else {
-                continue;
-            };
-            pending_by_blake3
-                .entry(blake3)
-                .or_default()
-                .push(PendingEntry {
-                    ref_id,
-                    content_type: r.try_get("content_type").ok().flatten(),
-                    upstream_name: r.try_get("upstream_name").ok().flatten(),
-                });
-        }
-        drop(rows);
-
-        // Stage 2: what the CAS holds of them, a chunk at a time, each
-        // handed out before the next is read. `blake3` is `cas_objects`'
-        // key, so a chunk is an index lookup, not a scan.
-        let sql = Sql::dynamic(
-            sql_id!("etl.blob_cas.load_objects_by_hashes"),
-            if with_bytes {
-                "SELECT blake3, byte_len, content_type, bytes FROM cas_objects \
-              WHERE blake3 IN (SELECT value FROM json_each(?))"
-            } else {
-                "SELECT blake3, byte_len, content_type FROM cas_objects \
-              WHERE blake3 IN (SELECT value FROM json_each(?))"
-            },
-        );
-        let hashes: Vec<String> = pending_by_blake3.keys().cloned().collect();
-        let chunks = cas
-            .map(|cas| hashes.chunks(crate::bulk::SQL_CHUNK).map(move |c| (cas, c)))
-            .into_iter()
-            .flatten();
-        for (cas, chunk) in chunks {
-            let cas_rows = sql
-                .query()
-                .bind(serde_json::to_string(chunk)?)
-                .fetch_all(&cas.pool)
-                .await
-                .context("BlobBundle::load_many cas_objects")?;
-            for cr in &cas_rows {
-                let Ok(blake3) = cr.try_get::<String, _>("blake3") else {
-                    continue;
-                };
-                let Some(entries) = pending_by_blake3.remove(&blake3) else {
-                    continue;
-                };
-                let byte_len: i64 = cr.try_get("byte_len").unwrap_or_default();
-                let bytes: Option<Vec<u8>> =
-                    with_bytes.then(|| cr.try_get("bytes").unwrap_or_default());
-                let cas_ct: Option<String> = cr.try_get("content_type").ok().flatten();
-                for entry in entries {
-                    for key in &keys_by_ref[&entry.ref_id] {
-                        out.entry(key.clone()).or_default().by_ref.insert(
-                            entry.ref_id.clone(),
-                            Blob {
-                                blake3: blake3.clone(),
-                                byte_len: byte_len as u64,
-                                content_type: entry.content_type.clone().or_else(|| cas_ct.clone()),
-                                upstream_name: entry.upstream_name.clone(),
-                                held: Held::InStore {
-                                    step: cas.step.clone(),
-                                },
-                                bytes: bytes.clone(),
-                            },
-                        );
-                    }
-                }
-            }
-        }
-        // What the CAS did not answer for: an edge holding a hash is
-        // written only after its bytes commit, so these were lost since.
-        for entry in pending_by_blake3.into_values().flatten() {
-            for key in &keys_by_ref[&entry.ref_id] {
-                out.entry(key.clone())
-                    .or_default()
-                    .missing
-                    .insert(entry.ref_id.clone());
-            }
-        }
-        Ok(out)
-    }
-
-    /// What [`Self::load_many`] would load for each key, in bytes, read
-    /// from the blob store's `byte_len` without touching a byte: what a
-    /// render cuts its blob batches by. A key whose refs hold nothing is 0.
-    pub async fn sizes_many<K, R>(
-        refs_pool: &SqlitePool,
-        cas: Option<&BlobCas>,
-        projection_sql_template: &str,
-        refs_by_key: impl IntoIterator<Item = (K, R)>,
-    ) -> Result<HashMap<K, u64>>
-    where
-        K: Eq + Hash + Clone,
-        R: IntoIterator,
-        R::Item: Into<String>,
-    {
-        let mut out: HashMap<K, u64> = HashMap::new();
-        let mut refs_of: Vec<(K, Vec<String>)> = Vec::new();
-        let mut all_refs: HashSet<String> = HashSet::new();
-        for (key, refs) in refs_by_key {
-            let refs: Vec<String> = refs.into_iter().map(Into::into).collect();
-            all_refs.extend(refs.iter().cloned());
-            out.entry(key.clone()).or_insert(0);
-            refs_of.push((key, refs));
-        }
-        let Some(cas) = cas.filter(|_| !all_refs.is_empty()) else {
-            return Ok(out);
-        };
-        let ref_ids = serde_json::to_string(&all_refs.iter().collect::<Vec<_>>())?;
-        let occurrences = projection_sql_template.matches("{placeholders}").count();
-        let sql = Sql::dynamic(
-            sql_id!("etl.blob_cas.resolve_refs_for_sizes"),
-            projection_sql_template.replace("{placeholders}", "SELECT value FROM json_each(?)"),
-        );
-        // Audited: as in `load_many` — a module-level `const` template, the
-        // one substitution a `json_each` over one bound parameter.
-        let mut q = sql.query();
-        for _ in 0..occurrences {
-            q = q.bind(&ref_ids);
-        }
-        let rows = q
-            .fetch_all(refs_pool)
-            .await
-            .context("BlobBundle::sizes_many projection")?;
-        let mut hash_of: HashMap<String, String> = HashMap::with_capacity(rows.len());
-        for r in &rows {
-            let ref_id: String = r.try_get("ref_id").context("sizes_many ref_id")?;
-            if let Some(blake3) = r
-                .try_get::<Option<String>, _>("blake3")
-                .context("sizes_many blake3")?
-            {
-                hash_of.insert(ref_id, blake3);
-            }
-        }
-        drop(rows);
-        let hashes: Vec<&String> = hash_of
-            .values()
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        let mut len_of: HashMap<String, u64> = HashMap::with_capacity(hashes.len());
-        for chunk in hashes.chunks(crate::bulk::SQL_CHUNK) {
-            let lens: Vec<(String, i64)> = sql!(
-                "etl.blob_cas.read_sizes_by_hashes",
-                "SELECT blake3, byte_len FROM cas_objects \
-                  WHERE blake3 IN (SELECT value FROM json_each(?))"
-            )
-            .query_as()
-            .bind(serde_json::to_string(chunk)?)
-            .fetch_all(&cas.pool)
-            .await
-            .context("BlobBundle::sizes_many cas_objects")?;
-            len_of.extend(lens.into_iter().map(|(h, n)| (h, n.max(0) as u64)));
-        }
-        for (key, refs) in refs_of {
-            let distinct: HashSet<&String> = refs.iter().filter_map(|r| hash_of.get(r)).collect();
-            let bytes: u64 = distinct.iter().filter_map(|h| len_of.get(*h)).sum();
-            *out.entry(key).or_insert(0) += bytes;
-        }
-        Ok(out)
-    }
-
-    // ── render side (sync) ───────────────────────────────────────────
 
     /// Where a page finds `ref_id`'s bytes: their address in the CAS that
     /// holds them or the message they are a part of.
@@ -1056,7 +792,7 @@ impl BlobCas {
     pub async fn describe(&self, blake3: &str) -> Result<Option<Described>> {
         let row = sql!(
             "etl.blob_cas.describe_object_by_hash",
-            "SELECT blake3, byte_len, content_type FROM cas_objects WHERE blake3 = ?"
+            "SELECT blake3, size_bytes, content_type FROM cas_objects WHERE blake3 = ?"
         )
         .query()
         .bind(blake3)
@@ -1066,7 +802,7 @@ impl BlobCas {
         row.map(|r| {
             Ok(Described {
                 blake3: r.try_get("blake3")?,
-                byte_len: r.try_get::<i64, _>("byte_len")? as u64,
+                byte_len: r.try_get::<i64, _>("size_bytes")? as u64,
                 content_type: r.try_get("content_type")?,
             })
         })
@@ -1080,7 +816,7 @@ impl BlobCas {
         for chunk in hashes.chunks(crate::bulk::SQL_CHUNK) {
             let rows = sql!(
                 "etl.blob_cas.describe_objects_by_hashes",
-                "SELECT blake3, byte_len, content_type FROM cas_objects
+                "SELECT blake3, size_bytes, content_type FROM cas_objects
                   WHERE blake3 IN (SELECT value FROM json_each(?))"
             )
             .query()
@@ -1094,7 +830,7 @@ impl BlobCas {
                     blake3.clone(),
                     Described {
                         blake3,
-                        byte_len: r.try_get::<i64, _>("byte_len")? as u64,
+                        byte_len: r.try_get::<i64, _>("size_bytes")? as u64,
                         content_type: r.try_get("content_type")?,
                     },
                 );
@@ -1104,47 +840,53 @@ impl BlobCas {
     }
 }
 
+impl BlobCas {
+    /// The bytes under every hash in `hashes`, by hash; one the CAS lacks
+    /// has no entry.
+    pub async fn bytes_of(&self, hashes: &[&str]) -> Result<HashMap<String, Vec<u8>>> {
+        let rows: Vec<(String, Vec<u8>)> = sql!(
+            "etl.blob_cas.read_objects_by_hashes",
+            "SELECT blake3, bytes FROM cas_objects
+              WHERE blake3 IN (SELECT value FROM json_each(?))"
+        )
+        .query_as()
+        .bind(serde_json::to_string(hashes)?)
+        .fetch_all(&self.pool)
+        .await
+        .context("read blobs")?;
+        Ok(rows.into_iter().collect())
+    }
+}
+
 // Per-provider CAS-edge tables — shared shape
 
-/// The shape every per-provider CAS edge table follows. One row per
-/// `(owning_id, ref_id)` pair, recording the CAS `blake3` for the
-/// bytes that the upstream's `ref_id` resolved to.
-/// One CAS edge table: the edge and the ref column of a key in the blob
-/// store's `refs`.
+/// One blob edge table of a raw store, by name. Every edge table has the
+/// columns `id`, `owner_id`, `name` and `blake3` ([`CasEdgeRow`]), and
+/// its `name` is a key in the blob store's `refs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge {
     pub table: String,
-    pub ref_column: String,
 }
 
-/// Every CAS edge table of the raw store `raw`. Each is made by
-/// [`CasEdgeRow::all_ddl`], which gives it one shape: four columns, `id`,
-/// the owning record, the ref and `blake3`, the check that `blake3` is a
-/// hash, and an index `<table>_by_<ref>` over the ref. The check is what
-/// only that DDL writes: Garmin's `garmin_activity_files` has the columns
-/// and the index, over a `file_kind` every activity shares, and is no
-/// edge. That shape is what names one, so no source lists its own.
+/// Every blob edge table of the raw store `raw`: each table whose DDL
+/// carries the check [`CasEdgeRow::ddl`] gives `blake3` and that has the
+/// index `<table>_by_name`. Garmin's `garmin_*_files` have an edge's
+/// columns over a `name` every activity shares, and an older store's
+/// carry the check too, but no such index, so they are no edge.
 pub async fn edges_of(raw: &SqlitePool) -> Result<Vec<Edge>> {
-    let found: Vec<(String, String)> = sql!(
+    let found: Vec<String> = sql!(
         "etl.blob_cas.list_edge_tables",
-        "SELECT m.name, c.name FROM sqlite_master m, pragma_table_info(m.name) c
-          WHERE m.type = 'table' AND c.cid = 2
-            AND m.sql LIKE '%blake3 IS NULL OR length(blake3) = 64%'
-            AND (SELECT count(*) FROM pragma_table_info(m.name)) = 4
-            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 0) = 'id'
-            AND (SELECT name FROM pragma_table_info(m.name) WHERE cid = 3) = 'blake3'
+        "SELECT m.name FROM sqlite_master m
+          WHERE m.type = 'table' AND m.sql LIKE '%blake3 IS NULL OR length(blake3) = 64%'
             AND EXISTS (SELECT 1 FROM sqlite_master i
-                         WHERE i.type = 'index' AND i.name = m.name || '_by_' || c.name)
+                         WHERE i.type = 'index' AND i.name = m.name || '_by_name')
           ORDER BY m.name"
     )
-    .query_as()
+    .query_scalar()
     .fetch_all(raw)
     .await
     .context("find the store's CAS edge tables")?;
-    Ok(found
-        .into_iter()
-        .map(|(table, ref_column)| Edge { table, ref_column })
-        .collect())
+    Ok(found.into_iter().map(|table| Edge { table }).collect())
 }
 
 /// Pairs per statement, and per page of a full read: one bound JSON
@@ -1159,7 +901,7 @@ pub enum Since<'a> {
     /// over what an older build stored, and a store's first seal.
     Everything,
     /// Only the edges that changed between two commits of the raw store:
-    /// what one seal published.
+    /// what one seal published, and the keys it left no row naming.
     Between { from: &'a str, to: &'a str },
 }
 
@@ -1192,15 +934,14 @@ pub async fn sync_refs(
                 moved += drop_unnamed_refs(raw, cas, edge).await?;
             }
             Since::Between { from, to } => {
-                // Audited: the names are the store's own, read from its schema
+                // Audited: the table is the store's own, read from its schema
                 // by `edges_of`, and quoted.
                 let changed: Vec<(String, String)> = Sql::dynamic(
                     sql_id!("etl.blob_cas.list_changed_held_refs"),
                     format!(
-                        "SELECT {r}, to_blake3 FROM {t}
+                        "SELECT to_name, to_blake3 FROM {}
                           WHERE from_ref = ? AND to_ref = ? AND to_blake3 IS NOT NULL",
-                        r = quote_ident(&format!("to_{}", edge.ref_column)),
-                        t = quote_ident(&format!("dolt_diff_{}", edge.table))
+                        quote_ident(&format!("dolt_diff_{}", edge.table))
                     ),
                 )
                 .query_as()
@@ -1212,29 +953,29 @@ pub async fn sync_refs(
                 for chunk in changed.chunks(REFS_CHUNK) {
                     moved += upsert_refs(cas, edge, chunk).await?;
                 }
+                moved += drop_refs_let_go(raw, cas, edge, from, to).await?;
             }
         }
     }
     Ok(moved)
 }
 
-/// One page of `edge`'s held refs past `after`, in ref order, by the
-/// `(ref, blake3)` index every edge table has.
+/// One page of `edge`'s held names past `after`, in name order, by the
+/// `(name, blake3)` index every edge table has.
 async fn held_refs_after(
     raw: &SqlitePool,
     edge: &Edge,
     after: &str,
 ) -> Result<Vec<(String, String)>> {
-    // Audited: the names are the store's own, read from its schema by
+    // Audited: the table is the store's own, read from its schema by
     // `edges_of`, and quoted.
     Sql::dynamic(
         sql_id!("etl.blob_cas.list_held_refs_page"),
         format!(
-            "SELECT {r}, blake3 FROM {t} INDEXED BY {i}
-              WHERE {r} > ? AND blake3 IS NOT NULL ORDER BY {r} LIMIT ?",
-            r = quote_ident(&edge.ref_column),
+            "SELECT name, blake3 FROM {t} INDEXED BY {i}
+              WHERE name > ? AND blake3 IS NOT NULL ORDER BY name LIMIT ?",
             t = quote_ident(&edge.table),
-            i = quote_ident(&format!("{}_by_{}", edge.table, edge.ref_column)),
+            i = quote_ident(&format!("{}_by_name", edge.table)),
         ),
     )
     .query_as()
@@ -1253,15 +994,14 @@ async fn drop_unnamed_refs(raw: &SqlitePool, cas: &SqlitePool, edge: &Edge) -> R
     let mut dropped = 0;
     let mut after = String::new();
     loop {
-        // Audited: the names are the store's own, read from its schema by
+        // Audited: the table is the store's own, read from its schema by
         // `edges_of`, and quoted.
         let named: Vec<String> = Sql::dynamic(
             sql_id!("etl.blob_cas.list_named_refs_page"),
             format!(
-                "SELECT DISTINCT {r} FROM {t} INDEXED BY {i} WHERE {r} > ? ORDER BY {r} LIMIT ?",
-                r = quote_ident(&edge.ref_column),
+                "SELECT DISTINCT name FROM {t} INDEXED BY {i} WHERE name > ? ORDER BY name LIMIT ?",
                 t = quote_ident(&edge.table),
-                i = quote_ident(&format!("{}_by_{}", edge.table, edge.ref_column)),
+                i = quote_ident(&format!("{}_by_name", edge.table)),
             ),
         )
         .query_scalar()
@@ -1293,6 +1033,52 @@ async fn drop_unnamed_refs(raw: &SqlitePool, cas: &SqlitePool, edge: &Edge) -> R
             None => return Ok(dropped),
         }
     }
+}
+
+/// Drops each key of `edge` whose last row went between two commits, as
+/// when a record is deleted, or read again under another id.
+async fn drop_refs_let_go(
+    raw: &SqlitePool,
+    cas: &SqlitePool,
+    edge: &Edge,
+    from: &str,
+    to: &str,
+) -> Result<u64> {
+    // Audited: the table is the store's own, read from its schema by
+    // `edges_of`, and quoted.
+    let let_go: Vec<String> = Sql::dynamic(
+        sql_id!("etl.blob_cas.list_refs_let_go"),
+        format!(
+            "SELECT DISTINCT d.from_name FROM {diff} d
+              WHERE d.from_ref = ? AND d.to_ref = ? AND d.from_name IS NOT d.to_name
+                AND d.from_name IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM {t} INDEXED BY {i} WHERE name = d.from_name)",
+            diff = quote_ident(&format!("dolt_diff_{}", edge.table)),
+            t = quote_ident(&edge.table),
+            i = quote_ident(&format!("{}_by_name", edge.table)),
+        ),
+    )
+    .query_scalar()
+    .bind(from)
+    .bind(to)
+    .fetch_all(raw)
+    .await
+    .with_context(|| format!("list the refs {} let go", edge.table))?;
+    let mut dropped = 0;
+    for chunk in let_go.chunks(REFS_CHUNK) {
+        dropped += sql!(
+            "etl.blob_cas.drop_refs_let_go",
+            "DELETE FROM refs WHERE edge = ? AND ref IN (SELECT value FROM json_each(?))"
+        )
+        .query()
+        .bind(&edge.table)
+        .bind(serde_json::to_string(chunk)?)
+        .execute(cas)
+        .await
+        .with_context(|| format!("drop the keys {} let go", edge.table))?
+        .rows_affected();
+    }
+    Ok(dropped)
 }
 
 async fn upsert_refs(cas: &SqlitePool, edge: &Edge, pairs: &[(String, String)]) -> Result<u64> {
@@ -1361,124 +1147,88 @@ pub async fn forget(cas: &SqlitePool, unneeded: &[Unneeded]) -> Result<u64> {
     Ok(gone)
 }
 
+/// A blob edge table's row: `id`, `owner_id` (the row or folder that
+/// owns the file), `name` (the owner's name for the file, and its key in
+/// the blob store's `refs`) and `blake3`, NULL until the bytes are
+/// stored. `#[derive(CasEdgeRow)]` refuses any other fields.
 pub trait CasEdgeRow: crate::bulk::BulkUpsertable {
-    /// SQL column name carrying the owning-entity FK
-    /// (e.g. `conversation_id`, `message_uuid`, `chat_item_id`).
-    const OWNING_COLUMN: &'static str;
-    /// SQL column name carrying the upstream ref id
-    /// (e.g. `file_id`, `file_uuid`, `ref_id`).
-    const REF_COLUMN: &'static str;
-    /// `<table>_by_<owning column>`, or `None` for a table nothing looks
-    /// up by owner (`#[cas_edge_row(owning_index = false)]`).
-    const BY_OWNING_INDEX: Option<&'static str>;
-    /// `<table>_by_<ref column>`, which [`edges_of`] finds the table by.
-    const BY_REF_INDEX: &'static str;
-    /// The owning column and its index, for a prune or a delete by
-    /// owner. Naming it on a table with no owner index fails to build.
-    const OWNED_BY: crate::prune::OwnedBy<'static> = match Self::BY_OWNING_INDEX {
+    /// `<table>_by_owner_id`, or `None` for a table nothing looks up by
+    /// owner (`#[cas_edge_row(owner_index = false)]`).
+    const BY_OWNER_ID: Option<&'static str>;
+    /// `<table>_by_name`, over `(name, blake3)`.
+    const BY_NAME: &'static str;
+    /// `owner_id` and its index, for a prune or a delete by owner.
+    /// Naming it on a table with no owner index fails to build.
+    const OWNED_BY: crate::prune::OwnedBy<'static> = match Self::BY_OWNER_ID {
         Some(index) => crate::prune::OwnedBy {
             index,
-            column: Self::OWNING_COLUMN,
+            column: "owner_id",
         },
-        None => panic!("this edge table has no index on its owning column"),
+        None => panic!("this edge table has no index on owner_id"),
     };
 
-    /// `CREATE TABLE IF NOT EXISTS …` for this edge table. Same shape
-    /// for every provider — `id` PK, owning FK NOT NULL, ref NOT
-    /// NULL, blake3 nullable hex.
     fn ddl() -> String {
         format!(
-            "CREATE TABLE IF NOT EXISTS {table} (
-    id      TEXT PRIMARY KEY,
-    {owning} TEXT NOT NULL,
-    {ref_c}  TEXT NOT NULL,
-    blake3  TEXT NULL,
+            "CREATE TABLE IF NOT EXISTS {} (
+    id       TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    blake3   TEXT NULL,
     CHECK (blake3 IS NULL OR length(blake3) = 64)
 )",
-            table = Self::TABLE,
-            owning = Self::OWNING_COLUMN,
-            ref_c = Self::REF_COLUMN,
-        )
-    }
-
-    fn by_owning_index_ddl() -> Option<String> {
-        Self::BY_OWNING_INDEX.map(|index| {
-            format!(
-                "CREATE INDEX IF NOT EXISTS {index} ON {table}({owning})",
-                table = Self::TABLE,
-                owning = Self::OWNING_COLUMN,
-            )
-        })
-    }
-
-    /// Index on `(ref_column, blake3)` — supports the download's skip-check
-    /// "have we ever stored this ref's bytes" without a full scan.
-    fn by_ref_index_ddl() -> String {
-        format!(
-            "CREATE INDEX IF NOT EXISTS {index} ON {table}({ref_c}, blake3)",
-            index = Self::BY_REF_INDEX,
-            table = Self::TABLE,
-            ref_c = Self::REF_COLUMN,
+            Self::TABLE
         )
     }
 
     fn all_ddl() -> Vec<String> {
+        let table = Self::TABLE;
         let mut out = vec![Self::ddl()];
-        out.extend(Self::by_owning_index_ddl());
-        out.push(Self::by_ref_index_ddl());
+        out.extend(
+            Self::BY_OWNER_ID
+                .map(|index| format!("CREATE INDEX IF NOT EXISTS {index} ON {table}(owner_id)")),
+        );
+        out.push(format!(
+            "CREATE INDEX IF NOT EXISTS {} ON {table}(name, blake3)",
+            Self::BY_NAME
+        ));
         out
     }
 
-    /// Synthesized primary key recipe: `"{owning_id}#{ref_id}"`.
-    /// Universal across all four providers, so it lives here once.
-    fn pk_recipe(owning_id: &str, ref_id: &str) -> String {
-        format!("{owning_id}#{ref_id}")
+    /// The row's `id`: `"{owner_id}#{name}"`.
+    fn pk_recipe(owner_id: &str, name: &str) -> String {
+        format!("{owner_id}#{name}")
     }
 
-    /// The owning id back out of a [`pk_recipe`](Self::pk_recipe) key.
-    /// An owning id may hold `#` (Slack's does); a ref id must not.
-    fn owning_id_of(pk: &str) -> Option<&str> {
-        pk.rsplit_once('#').map(|(owning, _)| owning)
+    /// The owner back out of a [`pk_recipe`](Self::pk_recipe) key. An
+    /// owner may hold `#` (Slack's does); a name must not.
+    fn owner_id_of(pk: &str) -> Option<&str> {
+        pk.rsplit_once('#').map(|(owner, _)| owner)
     }
 }
 
-// Per-provider CAS-edge index loader
-
-/// Snapshot a per-provider CAS edge table as a `(ref_id → blake3)`
-/// in-memory map. Loaded once at the start of `fetch()` so the
-/// per-file "have we got these bytes yet?" check is a HashMap hit
-/// instead of a SQLite round trip per file.
-pub async fn load_blake3_index(
+/// Every name of the edge table `E` that holds its bytes, with their
+/// hash. Loaded once at the start of a download, so the per-file "have
+/// we got these bytes yet?" check is a map lookup.
+pub async fn load_blake3_index<E: CasEdgeRow>(
     pool: &SqlitePool,
-    table: &str,
-    ref_id_column: &str,
 ) -> Result<HashMap<String, String>> {
-    let sql = Sql::dynamic(
+    // Audited: the table and index are the derive's `&'static str`s.
+    let rows: Vec<(String, String)> = Sql::dynamic(
         sql_id!("etl.blob_cas.list_edge_hashes_by_ref"),
         format!(
-            "SELECT {ref_id_column} AS ref_id, blake3 FROM {table} \
-          WHERE blake3 IS NOT NULL"
+            "SELECT name, blake3 FROM {} INDEXED BY {} WHERE blake3 IS NOT NULL",
+            E::TABLE,
+            E::BY_NAME
         ),
-    );
-    // Audited for injection per sqlx 0.9's `SqlSafeStr` bound: `table` and
-    // `ref_id_column` are interpolated as bare identifiers, so they must stay
-    // literals. All three callers pass `&'static str` (claude/slack/chatgpt
-    // attachment tables); do not pass user input here.
-    let rows = sql
-        .query()
-        .fetch_all(pool)
-        .await
-        .with_context(|| format!("load_blake3_index {table}.{ref_id_column}"))?;
+    )
+    .query_as()
+    .fetch_all(pool)
+    .await
+    .with_context(|| format!("load the held names of {}", E::TABLE))?;
     let mut out: HashMap<String, String> = HashMap::with_capacity(rows.len());
-    for r in &rows {
-        let Ok(ref_id) = r.try_get::<String, _>("ref_id") else {
-            continue;
-        };
-        let Ok(blake3) = r.try_get::<String, _>("blake3") else {
-            continue;
-        };
-        if !ref_id.is_empty() && !blake3.is_empty() {
-            out.entry(ref_id).or_insert(blake3);
+    for (name, blake3) in rows {
+        if !name.is_empty() {
+            out.entry(name).or_insert(blake3);
         }
     }
     Ok(out)
@@ -1792,31 +1542,22 @@ async fn edges_holding_bytes<T: crate::bulk::BulkUpsertable>(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     ids: &HashSet<&str>,
 ) -> Result<HashSet<String>> {
-    let ids: Vec<&str> = ids.iter().copied().collect();
-    let mut out = HashSet::new();
-    for chunk in ids.chunks(crate::bulk::SQL_CHUNK) {
-        let mut placeholders = String::new();
-        crate::bulk::push_placeholder_list(&mut placeholders, chunk.len());
-        let sql = Sql::dynamic(
-            sql_id!("etl.blob_cas.find_edges_holding_bytes"),
-            format!(
-                "SELECT id FROM {} WHERE blake3 IS NOT NULL AND id IN ({placeholders})",
-                T::TABLE
-            ),
-        );
-        // Audited: the table is the row type's `&'static str`; the IN-list
-        // is a `?,?,?` run sized from the chunk and every id is bound.
-        let mut q = sql.query_scalar::<String>();
-        for id in chunk {
-            q = q.bind(*id);
-        }
-        out.extend(
-            q.fetch_all(&mut **tx)
-                .await
-                .with_context(|| format!("edges of {} that hold bytes", T::TABLE))?,
-        );
-    }
-    Ok(out)
+    let ids = serde_json::to_string(&ids.iter().collect::<Vec<_>>())?;
+    let sql = Sql::dynamic(
+        sql_id!("etl.blob_cas.find_edges_holding_bytes"),
+        format!(
+            "SELECT id FROM {} WHERE blake3 IS NOT NULL AND id IN (SELECT value FROM json_each(?))",
+            T::TABLE
+        ),
+    );
+    // Audited: the table is the row type's `&'static str`; the ids are bound.
+    let out = sql
+        .query_scalar::<String>()
+        .bind(ids)
+        .fetch_all(&mut **tx)
+        .await
+        .with_context(|| format!("edges of {} that hold bytes", T::TABLE))?;
+    Ok(out.into_iter().collect())
 }
 
 // Tests
@@ -1824,7 +1565,6 @@ async fn edges_holding_bytes<T: crate::bulk::BulkUpsertable>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::str::FromStr;
 
     use tempfile::tempdir;
 
@@ -1842,10 +1582,16 @@ mod tests {
         assert_eq!(&head[..16], b"SQLite format 3\0");
     }
 
+    /// `cas_objects` as a store made before pass 2 has it.
+    fn cas_objects_ddl_before_pass_2() -> String {
+        CAS_OBJECTS_DDL.replace("size_bytes", "byte_len")
+    }
+
     /// A CAS as an older build left it: doltlite, with one blob sealed
     /// and published, and its writer lock beside it.
     async fn doltlite_cas_with(dir: &Path, bytes: &[u8]) -> String {
-        let pool = crate::doltlite_raw::open(&dir.join(DOLTLITE_CAS), &[CAS_OBJECTS_DDL])
+        let ddl = cas_objects_ddl_before_pass_2();
+        let pool = crate::doltlite_raw::open(&dir.join(DOLTLITE_CAS), &[ddl.as_str()])
             .await
             .unwrap();
         let hash = blake3_hex(bytes);
@@ -1888,22 +1634,23 @@ mod tests {
         assert_eq!(&head[..16], b"SQLite format 3\0");
     }
 
-    /// A render after an upgrade, before the source's next download has
-    /// converted its doltlite CAS, still finds the bytes, and leaves the
-    /// old store for the download to convert. Without this every page it
-    /// rendered said "(not yet fetched)" for bytes the store held.
+    /// A render that finds a doltlite CAS the download's `--prepare` has
+    /// not converted fails, naming what converts it, and leaves the store
+    /// as it was. Rendering on would say "(not yet fetched)" for bytes the
+    /// store holds.
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_render_reads_a_doltlite_cas_without_converting_it() {
+    async fn a_render_refuses_a_doltlite_cas_the_download_has_not_converted() {
         let d = tempdir().unwrap();
-        let hash = doltlite_cas_with(d.path(), b"kept").await;
+        doltlite_cas_with(d.path(), b"kept").await;
         let entities = d.path().join("entities.doltlite_db");
 
-        let cas = open_cas_for_render(&entities)
-            .await
-            .unwrap()
-            .expect("the old store is read");
-        assert_eq!(cas.get(&hash).await.unwrap().unwrap().bytes, b"kept");
-        cas.close().await;
+        let Err(refused) = open_cas_for_render(&entities).await else {
+            panic!("a doltlite CAS is refused");
+        };
+        assert!(
+            format!("{refused:#}").contains("--prepare"),
+            "the refusal names what converts it: {refused:#}"
+        );
         assert!(d.path().join(DOLTLITE_CAS).exists());
         assert!(!d.path().join(crate::raw_layout::BLOBS_DB).exists());
 
@@ -2024,14 +1771,56 @@ mod tests {
         cas.close().await;
     }
 
-    /// A CAS an older build filled holds the types callers declared; the
-    /// download's next open re-derives them from the bytes, once.
+    /// A CAS the last release left has had both passes, counted in its
+    /// `user_version`, and records no shape: a reader refuses it until the
+    /// download's open records one, and that open runs no pass again.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cas_from_before_its_shape_was_recorded_gets_one_and_no_pass_again() {
+        let d = tempdir().unwrap();
+        let path = d.path().join("blobs.sqlite");
+        let pool = connect(&path).await.unwrap();
+        for ddl in [CAS_OBJECTS_DDL, REFS_DDL] {
+            Sql::ddl(test_sql_id!(), ddl)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        // A type the first pass would correct: kept, since the pass ran.
+        test_sql!("INSERT INTO cas_objects VALUES (?, ?, 'image/png', ?)")
+            .query()
+            .bind(blake3_hex(JPEG))
+            .bind(JPEG.len() as i64)
+            .bind(JPEG)
+            .execute(&pool)
+            .await
+            .unwrap();
+        test_sql!("PRAGMA user_version = 2")
+            .query()
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        assert!(!in_this_shape(&path).await.unwrap());
+        assert!(BlobCas::open_reader(&path).await.is_err());
+
+        BlobCas::open(&path).await.unwrap().close().await;
+        assert!(in_this_shape(&path).await.unwrap());
+        let reader = BlobCas::open_reader(&path).await.unwrap();
+        let got = reader.get(&blake3_hex(JPEG)).await.unwrap().unwrap();
+        assert_eq!(got.content_type.as_deref(), Some("image/png"));
+        reader.close().await;
+    }
+
+    /// A CAS an older build filled holds the types callers declared, and
+    /// keeps its sizes in `byte_len`; the download's next open re-derives
+    /// the types from the bytes, once, and renames the column.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_older_cas_has_its_types_rederived_from_the_bytes_once() {
         let d = tempdir().unwrap();
         let path = d.path().join("blobs.sqlite");
         let pool = connect(&path).await.unwrap();
-        Sql::ddl(test_sql_id!(), CAS_OBJECTS_DDL)
+        Sql::dynamic(test_sql_id!(), cas_objects_ddl_before_pass_2())
             .query()
             .execute(&pool)
             .await
@@ -2066,6 +1855,20 @@ mod tests {
                     .content_type
             }
         };
+        let sizes: Vec<i64> = test_sql!("SELECT size_bytes FROM cas_objects ORDER BY size_bytes")
+            .query_scalar()
+            .fetch_all(&cas.pool)
+            .await
+            .unwrap();
+        let mut want: Vec<i64> = [JPEG, PNG, b"%PDF-1.4\n", b"plain words"]
+            .iter()
+            .map(|b| b.len() as i64)
+            .collect();
+        want.sort();
+        assert_eq!(
+            sizes, want,
+            "byte_len is renamed size_bytes, every size kept"
+        );
         assert_eq!(type_of(JPEG).await.as_deref(), Some("image/jpeg"));
         assert_eq!(type_of(PNG).await.as_deref(), Some("image/png"));
         assert_eq!(
@@ -2121,7 +1924,6 @@ mod tests {
                 held: Held::InStore {
                     step: "gmail/ingest".into(),
                 },
-                bytes: Some(bytes.to_vec()),
             },
         );
     }
@@ -2182,61 +1984,18 @@ mod tests {
         assert_eq!(b.href_for("absent"), None);
     }
 
-    /// A part of a stored message is linked inside it, by the message's
-    /// key; a part of a part
-    /// has no message to be linked in, so it is not recorded.
+    /// A part of a stored message is linked inside it, by the message's key.
     #[test]
     fn a_part_is_linked_inside_its_stored_message() {
-        let message = blake3_hex(b"From: data@enterprise.example");
         let part = Described {
             blake3: blake3_hex(b"\x89PNG\r\n\x1a\n"),
             byte_len: 8,
             content_type: Some("image/png".into()),
         };
-        let mut emls = BlobBundle::new();
-        emls.add_stored(
-            "eml",
-            "gmail/ingest",
-            Described {
-                blake3: message.clone(),
-                byte_len: 29,
-                content_type: Some("message/rfc822".into()),
-            },
-            None,
-        );
+        let href = format!("/data/gmail/ingest/ref/email_blobs/M1/part/{}", part.blake3);
         let mut b = BlobBundle::new();
-        let key = ("email_blobs", "M1");
-        assert!(b.add_part("p", emls.get("eml").unwrap(), key, part.clone(), None));
-        let inner = b.get("p").unwrap().clone();
-        assert!(!b.add_part("q", &inner, key, part.clone(), None));
-        assert_eq!(
-            b.href_for("p").as_deref(),
-            Some(format!("/data/gmail/ingest/ref/email_blobs/M1/part/{}", part.blake3).as_str())
-        );
-        assert_eq!(b.href_for("q"), None);
-    }
-
-    /// A generated ChatGPT image arrives as `image/*` with no name; its
-    /// file had no extension.
-    #[test]
-    fn bytes_of_a_vague_type_are_named_by_their_magic() {
-        let blob = |bytes: &[u8]| Blob {
-            blake3: "ab".repeat(32),
-            byte_len: bytes.len() as u64,
-            content_type: Some("image/*".into()),
-            upstream_name: None,
-            held: Held::InStore {
-                step: "chatgpt/ingest".into(),
-            },
-            bytes: Some(bytes.to_vec()),
-        };
-        assert!(blob(b"\x89PNG\r\n\x1a\n")
-            .rendered_filename()
-            .ends_with(".png"));
-        assert!(blob(b"RIFF0000WEBPVP8")
-            .rendered_filename()
-            .ends_with(".webp"));
-        assert!(!blob(b"plain").rendered_filename().contains('.'));
+        b.add_part("p", "gmail/ingest", ("email_blobs", "M1"), part, None);
+        assert_eq!(b.href_for("p"), Some(href));
     }
 
     /// `text/calendar` was simply missing from the extension table, so
@@ -2303,138 +2062,6 @@ mod tests {
         assert!(fwd.filename_for("a").unwrap().ends_with(".pdf"));
     }
 
-    /// One read serves every key: each gets the refs it named and nothing
-    /// else, a ref two keys share reaches both, and a template naming
-    /// `{placeholders}` twice gets the list in both places.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn bundle_load_many_round_trips_through_cas() {
-        let d = tempdir().unwrap();
-        let cas_path = d.path().join("blobs.sqlite");
-        let cas = BlobCas::open(&cas_path).await.unwrap();
-        // CAS side: stash two blobs.
-        let h1 = cas.put(b"alpha", Some("image/png")).await.unwrap();
-        let h2 = cas.put(b"beta", Some("application/pdf")).await.unwrap();
-        // Refs side: an inline mini edge table mimicking a per-provider
-        // attachments table, with (ref_id, blake3, content_type,
-        // upstream_name) columns.
-        let refs_path = d.path().join("refs.sqlite");
-        let opts = sqlx::sqlite::SqliteConnectOptions::from_str(&format!(
-            "sqlite://{}",
-            refs_path.display()
-        ))
-        .unwrap()
-        .create_if_missing(true);
-        let refs_pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .idle_timeout(None)
-            .max_lifetime(None)
-            .connect_with(opts)
-            .await
-            .unwrap();
-        test_sql!(
-            "CREATE TABLE attachments (
-                file_id TEXT PRIMARY KEY,
-                blake3 TEXT NOT NULL,
-                upstream_name TEXT
-            )"
-        )
-        .query()
-        .execute(&refs_pool)
-        .await
-        .unwrap();
-        let gone = blake3_hex(b"gone");
-        for (ref_id, blake3, name) in [
-            ("a", h1.as_str(), Some("alpha.png")),
-            ("b", h2.as_str(), Some("beta.pdf")),
-            ("lost", gone.as_str(), None),
-        ] {
-            test_sql!("INSERT INTO attachments (file_id, blake3, upstream_name) VALUES (?, ?, ?)")
-                .query()
-                .bind(ref_id)
-                .bind(blake3)
-                .bind(name)
-                .execute(&refs_pool)
-                .await
-                .unwrap();
-        }
-
-        // `{placeholders}` twice, as email's UNION ALL has it: each gets
-        // the whole list.
-        let projection = "SELECT file_id AS ref_id, blake3, NULL AS content_type, upstream_name \
-               FROM attachments WHERE file_id IN ({placeholders}) AND file_id = 'a' \
-             UNION ALL \
-             SELECT file_id AS ref_id, blake3, NULL AS content_type, upstream_name \
-               FROM attachments WHERE file_id IN ({placeholders}) AND file_id <> 'a'";
-        let bundles = BlobBundle::load_many(
-            &refs_pool,
-            Some(&cas),
-            projection,
-            [
-                ("one", vec!["a", "b", "missing", "lost"]),
-                ("two", vec!["b"]),
-                ("absent", vec!["missing"]),
-                ("none", vec![]),
-            ],
-        )
-        .await
-        .unwrap();
-        let one = &bundles["one"];
-        assert_eq!(one.len(), 2);
-        let a = one.get("a").expect("a present");
-        assert_eq!(a.bytes, None, "the bytes stay in the CAS");
-        assert_eq!(a.byte_len, 5);
-        assert_eq!(
-            a.held,
-            Held::InStore {
-                step: cas.step().to_string()
-            }
-        );
-        // content_type comes from CAS when projection doesn't supply it
-        assert_eq!(a.content_type.as_deref(), Some("image/png"));
-        assert_eq!(a.upstream_name.as_deref(), Some("alpha.png"));
-        assert!(one.get("missing").is_none());
-        assert!(
-            !one.is_missing("missing"),
-            "no edge: never fetched, not lost"
-        );
-        assert!(one.is_missing("lost"), "an edge naming bytes the CAS lacks");
-        assert!(!one.is_missing("a"));
-        assert_eq!(
-            bundles["two"].get("b").map(|b| b.blake3.as_str()),
-            Some(h2.as_str()),
-            "a ref two keys name reaches both"
-        );
-        assert!(bundles["absent"].is_empty(), "named refs, found none");
-        assert!(
-            !bundles.contains_key("none"),
-            "a key that names no ref gets no bundle"
-        );
-
-        let with_bytes = BlobBundle::load_many_with_bytes(
-            &refs_pool,
-            Some(&cas),
-            projection,
-            [("k", vec!["a"])],
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            with_bytes["k"].get("a").and_then(|b| b.bytes.as_deref()),
-            Some(&b"alpha"[..]),
-            "a render that reads the bytes gets them"
-        );
-
-        let no_cas = BlobBundle::load_many(&refs_pool, None, projection, [("one", vec!["a"])])
-            .await
-            .unwrap();
-        assert!(
-            no_cas["one"].is_missing("a"),
-            "no CAS at all: every held ref is lost"
-        );
-        refs_pool.close().await;
-        cas.close().await;
-    }
-
     struct WidgetBlob {
         id: String,
         owner: String,
@@ -2476,7 +2103,7 @@ mod tests {
     }
 
     /// What a seal publishes is a key: a store's edge tables are found by
-    /// their shape, and an edge that holds its bytes makes `(edge, ref)`
+    /// their check and their index, and an edge that holds its bytes makes `(edge, ref)`
     /// answer them through the blob store's own reader; one
     /// without bytes answers nothing; a second sync moves nothing, and
     /// bytes replaced under the same ref move the key.
@@ -2487,18 +2114,21 @@ mod tests {
             &dir.path().join("x.doltlite_db"),
             &[
                 "CREATE TABLE IF NOT EXISTS file_edges \
-               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
                CHECK (blake3 IS NULL OR length(blake3) = 64))",
-                "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
             ],
         )
         .await
         .unwrap();
         for look_alike in [
             "CREATE TABLE not_an_edge (id TEXT PRIMARY KEY, a TEXT, b TEXT, blake3 TEXT)",
-            // Garmin's activity files: the columns and the index, no check.
-            "CREATE TABLE kinds (id TEXT PRIMARY KEY, owner TEXT, kind TEXT, blake3 TEXT)",
-            "CREATE INDEX kinds_by_kind ON kinds(kind, blake3)",
+            "CREATE TABLE kinds (id TEXT PRIMARY KEY, owner_id TEXT, name TEXT, blake3 TEXT)",
+            "CREATE INDEX kinds_by_name ON kinds(name, blake3)",
+            // An older store's Garmin activity files: the check, no index.
+            "CREATE TABLE activity_files (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, \
+             name TEXT NOT NULL, blake3 TEXT NULL, CHECK (blake3 IS NULL OR length(blake3) = 64))",
+            "CREATE INDEX activity_files_by_owner_id ON activity_files(owner_id)",
         ] {
             Sql::dynamic(test_sql_id!(), look_alike)
                 .query()
@@ -2510,16 +2140,15 @@ mod tests {
         assert_eq!(
             edges,
             [Edge {
-                table: "file_edges".into(),
-                ref_column: "file_id".into()
+                table: "file_edges".into()
             }],
-            "the edge table, by its shape, its check and its ref index; no look-alike"
+            "the edge table, by its check and its index; no look-alike"
         );
         let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
         let cas = BlobCas::open(&cas_path).await.unwrap();
         let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
         for (id, file, blake3) in [("m1#F1", "F1", Some(&tea)), ("m2#F2", "F2", None)] {
-            test_sql!("INSERT INTO file_edges (id, owner, file_id, blake3) VALUES (?, 'm', ?, ?)")
+            test_sql!("INSERT INTO file_edges (id, owner_id, name, blake3) VALUES (?, 'm', ?, ?)")
                 .query()
                 .bind(id)
                 .bind(file)
@@ -2548,7 +2177,7 @@ mod tests {
         assert_eq!(read("F2").await.unwrap(), None);
 
         let coffee = cas.put(b"coffee", Some("text/plain")).await.unwrap();
-        test_sql!("UPDATE file_edges SET blake3 = ? WHERE file_id = 'F1'")
+        test_sql!("UPDATE file_edges SET blake3 = ? WHERE name = 'F1'")
             .query()
             .bind(&coffee)
             .execute(&raw)
@@ -2616,9 +2245,9 @@ mod tests {
             &dir.path().join("x.doltlite_db"),
             &[
                 "CREATE TABLE IF NOT EXISTS file_edges \
-               (id TEXT PRIMARY KEY, owner TEXT NOT NULL, file_id TEXT NOT NULL, blake3 TEXT NULL, \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
                CHECK (blake3 IS NULL OR length(blake3) = 64))",
-                "CREATE INDEX IF NOT EXISTS file_edges_by_file_id ON file_edges(file_id, blake3)",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
             ],
         )
         .await
@@ -2628,7 +2257,7 @@ mod tests {
         let cas = BlobCas::open(&cas_path).await.unwrap();
         let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
         for (id, file) in [("m1#old", "old"), ("m2#kept", "kept"), ("m3#zz", "zz")] {
-            test_sql!("INSERT INTO file_edges (id, owner, file_id, blake3) VALUES (?, 'm', ?, ?)")
+            test_sql!("INSERT INTO file_edges (id, owner_id, name, blake3) VALUES (?, 'm', ?, ?)")
                 .query()
                 .bind(id)
                 .bind(file)
@@ -2647,8 +2276,8 @@ mod tests {
             .await
             .unwrap();
         for change in [
-            test_sql!("UPDATE file_edges SET id = 'm1#new', file_id = 'new' WHERE file_id = 'old'"),
-            test_sql!("DELETE FROM file_edges WHERE file_id = 'zz'"),
+            test_sql!("UPDATE file_edges SET id = 'm1#new', name = 'new' WHERE name = 'old'"),
+            test_sql!("DELETE FROM file_edges WHERE name = 'zz'"),
         ] {
             change.query().execute(&raw).await.unwrap();
         }
@@ -2674,6 +2303,72 @@ mod tests {
                 key("file_edges", "new")
             ]
         );
+        cas.close().await;
+        raw.close().await;
+    }
+
+    /// A record deleted, or read again under another id, left its old key
+    /// answering until the next build's `--prepare`. A seal drops a key
+    /// whose last row went, and keeps one another row still names.
+    #[tokio::test]
+    async fn a_seal_drops_the_keys_it_left_no_row_naming() {
+        let dir = tempdir().unwrap();
+        let raw = crate::doltlite_raw::open(
+            &dir.path().join("x.doltlite_db"),
+            &[
+                "CREATE TABLE IF NOT EXISTS file_edges \
+               (id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, name TEXT NOT NULL, blake3 TEXT NULL, \
+               CHECK (blake3 IS NULL OR length(blake3) = 64))",
+                "CREATE INDEX IF NOT EXISTS file_edges_by_name ON file_edges(name, blake3)",
+            ],
+        )
+        .await
+        .unwrap();
+        let edges = edges_of(&raw).await.unwrap();
+        let cas_path = dir.path().join(datalib_blob_store::BLOBS_DB);
+        let cas = BlobCas::open(&cas_path).await.unwrap();
+        let tea = cas.put(b"tea", Some("text/plain")).await.unwrap();
+        for (id, file) in [
+            ("1", "gone"),
+            ("2", "moved"),
+            ("3", "shared"),
+            ("4", "shared"),
+        ] {
+            test_sql!("INSERT INTO file_edges (id, owner_id, name, blake3) VALUES (?, 'm', ?, ?)")
+                .query()
+                .bind(id)
+                .bind(file)
+                .bind(&tea)
+                .execute(&raw)
+                .await
+                .unwrap();
+        }
+        let from = crate::doltlite_raw::commit_run(&raw, "first")
+            .await
+            .unwrap();
+        sync_refs(&raw, cas.pool(), &edges, Since::Everything)
+            .await
+            .unwrap();
+        for change in [
+            test_sql!("DELETE FROM file_edges WHERE id IN ('1', '3')"),
+            test_sql!("UPDATE file_edges SET name = 'renamed' WHERE id = '2'"),
+        ] {
+            change.query().execute(&raw).await.unwrap();
+        }
+        let to = crate::doltlite_raw::commit_run(&raw, "second")
+            .await
+            .unwrap();
+        let since = Since::Between {
+            from: from.as_deref().unwrap(),
+            to: to.as_deref().unwrap(),
+        };
+        sync_refs(&raw, cas.pool(), &edges, since).await.unwrap();
+        let keys: Vec<String> = test_sql!("SELECT ref FROM refs ORDER BY ref")
+            .query_scalar()
+            .fetch_all(cas.pool())
+            .await
+            .unwrap();
+        assert_eq!(keys, ["renamed", "shared"]);
         cas.close().await;
         raw.close().await;
     }
@@ -2720,17 +2415,17 @@ mod tests {
         pool.close().await;
     }
 
-    async fn fetch_problem(pool: &SqlitePool, id: &str) -> (String, String) {
-        test_sql!("SELECT severity, outcome FROM problems WHERE scope_key = ?")
-            .query_as()
+    async fn fetch_problem(pool: &SqlitePool, id: &str) -> String {
+        test_sql!("SELECT severity FROM problems WHERE scope_key = ?")
+            .query_scalar()
             .bind(format!("widget_blobs:{id}"))
             .fetch_one(pool)
             .await
             .unwrap()
     }
 
-    /// A blob that never landed is dropped, an error; one that landed on
-    /// an earlier flush and failed now is stale, a warning, and keeps the
+    /// A blob that never landed is an error; one that landed on an earlier
+    /// flush and failed now is stale, a warning, and keeps the
     /// bytes it had. The flush used to stamp every edge fetched before
     /// recording its failure, so both read as warnings; and then wrote the
     /// failed edge's NULL over the stored hash.
@@ -2744,18 +2439,12 @@ mod tests {
         acc.add_failed("w1", "never", "HTTP 500");
         acc.add_fetched("w1", "landed", b"bytes".to_vec(), None);
         flush_widget_blobs(&pool, &cas, &acc).await;
-        assert_eq!(
-            fetch_problem(&pool, "w1#never").await,
-            ("error".to_string(), "dropped".to_string())
-        );
+        assert_eq!(fetch_problem(&pool, "w1#never").await, "error");
 
         let mut acc = CasEdgeAccumulator::new();
         acc.add_failed("w1", "landed", "HTTP 500");
         flush_widget_blobs(&pool, &cas, &acc).await;
-        assert_eq!(
-            fetch_problem(&pool, "w1#landed").await,
-            ("warning".to_string(), "ok".to_string())
-        );
+        assert_eq!(fetch_problem(&pool, "w1#landed").await, "warning");
         let kept: Option<String> =
             test_sql!("SELECT blake3 FROM widget_blobs WHERE id = 'w1#landed'")
                 .query_scalar()

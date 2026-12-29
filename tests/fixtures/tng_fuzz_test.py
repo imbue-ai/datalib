@@ -223,7 +223,7 @@ def children(pid: int) -> list[int]:
 
 def snapshot(doltlite: str, workspace: Path) -> dict[str, object]:
     """Every store's content, masked: a document is its render store's
-    `sections` and `drawings` rows."""
+    `sections`, `folds` and `node_renders` rows."""
     shot: dict[str, object] = {}
     for db in sorted(workspace.glob("*/*/*.doltlite_db")):
         rel = str(db.relative_to(workspace))
@@ -247,7 +247,7 @@ def snapshot(doltlite: str, workspace: Path) -> dict[str, object]:
 def query(doltlite: str, db: Path, sql: str) -> list[dict]:
     out = subprocess.run(
         [doltlite, "-readonly", "-json", str(db), sql],
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
         check=True,
     )

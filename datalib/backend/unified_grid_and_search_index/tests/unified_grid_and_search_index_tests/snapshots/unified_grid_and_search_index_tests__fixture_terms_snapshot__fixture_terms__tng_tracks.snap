@@ -1,0 +1,87 @@
+---
+source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_search_index_tests/fixture_terms_snapshot.rs
+expression: source.render()
+---
+00000000-0000-8035-b345-109fee7c968a  Folder
+  title: daily
+00000000-0000-80fe-863e-58dbfa5b1c30  Source
+  title: tng_tracks
+00000000-0000-8205-8871-87e93f07dd88  Folder
+  title: holodeck
+00000000-0000-82d9-9f8c-de9f17300c87  Step
+  title: tng_tracks/render_markdown
+00000000-0000-8683-b925-670a566902f2  Step
+  title: tng_tracks/ingest
+00000000-0000-8684-ae7d-596250cbca71  Folder
+  title: enterprise
+00000000-0000-86e9-8266-c1ecf1294f02  Folder
+  title: shuttlecraft
+00000000-0000-8a88-a62e-ceec3a990339  Source Data
+  title: tng_tracks
+00000000-0000-8dc7-8298-168f1cf4f602  Folder
+  title: routes
+00000000-0000-8865-89c7-51bac38cdf65  GPX File
+  title: Course to Starbase 74
+00000000-0000-8a79-8f35-10c0218b913f  GPX Route
+0b50f410-5400-8b01-b431-f3769a2a1481  GPX File
+  title: Away team, Presidio
+0b50f410-a220-80e8-9826-faf5417be917  GPX Waypoint
+0b50f411-1750-8c67-96d4-328155d156ad  GPX Waypoint
+0b50f410-5400-8a91-a58d-2f625f944ba6  GPX Track
+0b50f410-5400-8690-97bd-8dc873db8a08  GPX Segment
+0b62801e-c240-8dfb-9298-0f57d6c1c8c0  GPX File
+  title: Shuttle Galileo survey
+0b62801e-c240-89eb-943a-faa05d8eb7f3  GPX Track
+0b62801e-c240-8376-9bfa-df72fe338acc  GPX Segment
+0b67f98e-8cf0-8e2f-af2a-d5d37f4bd25a  GPX File
+  title: Driving @ Bozeman
+0b67f98e-8cf0-8b3d-b7a2-febab769229c  GPX Track
+0b67f98e-8cf0-8cfd-b952-dcbabf42b185  GPX Segment
+0b67f997-b4b0-8b9c-b839-ce3a102b4fb3  GPX Segment
+0b6858e6-6b00-89d0-88aa-6da102663988  GPX File
+  title: 2367-06-20
+0b6858e6-6b00-8ec8-8be4-14bc6b29c432  GPX Track
+0b6858e6-6b00-87dd-8834-355a2577e9e8  GPX Segment
+0b685e0c-c700-894e-acad-e1479327e60e  GPX File
+  title: 2367-06-21
+0b685e0c-c700-8fc7-8b6e-cdbe7737206a  GPX Track
+0b685e0c-c700-8d90-bacb-bd7331df9a28  GPX Segment
+0b686333-2300-8909-9b48-188935deb66e  GPX File
+  title: 2367-06-22
+0b68640e-dd00-8257-9185-213c578b2ec6  GPX Waypoint
+0b686333-2300-854f-a3b3-1f734c8d55c9  GPX Track
+0b686333-2300-8c2f-a5ae-6b271348ea13  GPX Segment
+0b686859-7f00-85f5-b458-d6477d4d7e9b  GPX File
+  title: 2367-06-23
+0b68696c-2780-8ade-a62b-3d2bde4b3fda  GPX Waypoint
+0b686859-7f00-8674-a2c3-10d7c5b6496c  GPX Track
+0b686859-7f00-8928-9035-2295427678ea  GPX Segment
+0b6d8130-cd80-8691-8273-353f73791d99  GPX File
+  title: 2368-03-02
+0b6d8130-cd80-8c06-9423-73ff271292f1  GPX Track
+0b6d8130-cd80-8482-8384-ccbb34cbc202  GPX Segment
+0b6d8657-2980-8e3b-9e86-c1c4148c2c35  GPX File
+  title: 2368-03-03
+0b6d8657-2980-8fcf-bfe0-1d6b35a7e304  GPX Track
+0b6d8657-2980-822b-ba63-0d7299dd4545  GPX Segment
+0b6d8b7d-8580-8cd5-b9d4-2f247563f6f1  GPX File
+  title: 2368-03-04
+0b6d8b7d-8580-8c11-ba42-aad6310f9ef2  GPX Track
+0b6d8b7d-8580-8a22-8d87-cb5d3a2cdda1  GPX Segment
+0b6d90a3-e180-8191-b17a-bee75569ca90  GPX File
+  title: 2368-03-05
+0b6d90a3-e180-86de-8754-a4aac0b4daae  GPX Track
+0b6d90a3-e180-84fa-8d67-94e1497f1f23  GPX Segment
+0b6d9601-2c00-82df-a9df-12c3e7263b86  GPX File
+  title: 2368-03-06
+0b6d97b8-a000-89a6-bcb4-5c8fbc649290  GPX Waypoint
+0b6d9601-2c00-877f-9f81-637611072391  GPX Track
+0b6d9601-2c00-895c-9bba-70de6582944e  GPX Segment
+0b6d9b5e-7680-8649-ace9-7f371d565b14  GPX File
+  title: 2368-03-07
+0b6d9b5e-7680-8b4c-bb67-de93910c221f  GPX Track
+0b6d9b5e-7680-87e2-9eef-be0d38f0a21c  GPX Segment
+0b765f36-7960-8d2e-b17b-96fd4f10f1eb  GPX File
+  title: Holodeck 3 hike
+0b765f36-7960-83a5-b4e8-7d84a3387fc2  GPX Track
+0b765f36-7960-8bc1-94a8-e694c7b96ed3  GPX Segment

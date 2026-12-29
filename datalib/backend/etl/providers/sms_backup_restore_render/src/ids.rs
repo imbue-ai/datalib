@@ -14,9 +14,9 @@ pub const KIND_CALL: &str = "call";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, STAMP_PRECISION);
 
-/// `key` carries its `sms:` prefix, as the render unit does.
+/// `key` as the raw store has it: the other side's number.
 pub fn conversation(source_id: &str, key: &str) -> Identity {
-    IDS.mint(source_id, KIND_CONVERSATION, key.to_string(), None)
+    IDS.mint(source_id, KIND_CONVERSATION, format!("sms:{key}"), None)
 }
 
 pub fn message(source_id: &str, row_id: &str, date_ms: Option<i64>) -> Identity {
@@ -37,7 +37,7 @@ mod tests {
     #[test]
     fn natural_key_regenerates_the_uuid() {
         for got in [
-            conversation("src", "sms:+1555"),
+            conversation("src", "+1555"),
             message("src", "r1", MS),
             call("src", "r1", MS),
         ] {

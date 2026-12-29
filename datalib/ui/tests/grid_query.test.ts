@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   filterToken,
-  plainWords,
   quoteValue,
   replaceToken,
   sameSearch,
-  searchDelay,
   tokenValue,
   withToken,
 } from "../src/grid/query";
@@ -43,30 +41,6 @@ describe("withToken", () => {
   it("adds a word once", () => {
     expect(withToken("a", "b:c")).toBe("a b:c");
     expect(withToken("a b:c", "b:c")).toBe("a b:c");
-  });
-});
-
-describe("plainWords", () => {
-  it("is what is left once the filters are taken out", () => {
-    expect(plainWords('warp author:"Jean-Luc Picard" -kind:email core is:do')).toBe("warp core");
-    expect(plainWords('"earl grey" -tea')).toBe('"earl grey" -tea');
-    expect(plainWords("before:2026-01 ")).toBe("");
-  });
-});
-
-describe("searchDelay", () => {
-  /// Each change to the plain words is a ranked search, seconds long and one
-  /// at a time; at 150 ms every pause between keystrokes started another
-  /// that the server finished even after the page had moved on.
-  it("waits longer when the words the search ranks changed", () => {
-    expect(searchDelay("warp co", "warp cor", true)).toBe(600);
-    expect(searchDelay("warp", "warp kind:em", true)).toBe(150);
-    expect(searchDelay("warp kind:em", "warp kind:email", true)).toBe(150);
-  });
-
-  it("does not wait for words nothing ranks", () => {
-    expect(searchDelay("warp co", "warp cor", false)).toBe(150);
-    expect(searchDelay("warp", "", true)).toBe(150);
   });
 });
 

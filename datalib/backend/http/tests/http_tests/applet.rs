@@ -17,7 +17,7 @@ fn applet_command() -> String {
 }
 
 fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str)]) {
-    use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
+    use datalib_etl_render::grid_index::RenderedDocument;
     use datalib_etl_render::indexed_markdown::IndexedMarkdownStore;
     use datalib_schema::data_nodes::DataNodeRow;
     use datalib_schema::datalib_nodes::DatalibNode;
@@ -37,8 +37,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             .item_count(Some(1))
             .created_at(Some(when.to_string()))
             .author(author.map(str::to_string))
-            .message_index(index)
-            .body(text)
+            .words(text)
             .document_uuid(Some(md.to_string()))
             .build()
             .unwrap()
@@ -68,20 +67,24 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
     let mut thread = DataNodeRow::new(md, "slack", Kind::new("Slack Thread"));
     thread.parent_uuid = Some(channel_uuid);
     rows[0].set_node(&thread);
-    let store = IndexedMarkdownStore::open(tree).unwrap();
+    for message in &mut rows[1..] {
+        message.parent_uuid = Some(md.to_string());
+    }
+    let store =
+        IndexedMarkdownStore::open(tree, datalib_schema::providers::Provider::Test).unwrap();
     store
-        .put_nodes(&[
-            RenderedNode::new(channel_node, Provider::Slack, "Slack", "channels", 1).into(),
-        ])
+        .put_places(vec![datalib_etl_render::node_parts::NodeParts::place(
+            &channel_node,
+            Provider::Slack,
+            "Slack",
+        )
+        .unwrap()])
         .unwrap();
     store
         .put_document(&RenderedDocument {
-            text_hash_blake3: None,
+            heading: None,
             document_uuid: md.to_string(),
             source_id: "slack".into(),
-            upstream_cursor: None,
-            render_unit_key: None,
-            render_version: 1,
             rows,
             sections: Vec::new(),
             front: Default::default(),
@@ -89,6 +92,7 @@ fn seed_doc(tree: &Path, md: &str, channel: &str, msgs: &[(i64, &str, &str, &str
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems: Vec::new(),
         })

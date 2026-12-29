@@ -12,12 +12,12 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
-use datalib_problems::{Outcome, Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 use tracing::warn;
 
 use super::db::RawDb;
 use super::schema_raw::{AccountRow, CalendarRow, IcsObjectRow};
-use super::{recorded, FetchSummary};
+use super::{summarized, FetchSummary};
 use crate::ical;
 
 pub struct FetchOptions {
@@ -36,10 +36,9 @@ const ACCOUNT_ID: &str = "ics";
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
     let (pool, stop) = (opts.db.pool().clone(), opts.control.stop.clone());
-    let config = serde_json::json!({"method": "ics", "path": opts.input_path});
     let now = opts.now.clone();
     run_problems::collecting(&pool, &stop, &now, |found| {
-        recorded(found.clone(), &pool, &config, read_folder(opts, found))
+        summarized(found.clone(), read_folder(opts, found))
     })
     .await
 }
@@ -153,10 +152,10 @@ async fn read_folder(opts: FetchOptions, found: RunProblems) -> Result<FetchSumm
 
 /// The `file:` row of a file whose events have no `UID`: nothing tells
 /// one apart from the next run's, so they are not stored.
-fn no_uid_problem(without_uid: usize) -> Option<(Outcome, Problem)> {
+fn no_uid_problem(without_uid: usize) -> Option<(Severity, Problem)> {
     (without_uid > 0).then(|| {
         (
-            Outcome::Dropped,
+            Severity::Error,
             Problem::record(
                 Reason::NoIdentity,
                 &format!("{without_uid} events have no UID, so they cannot be stored"),
@@ -458,7 +457,7 @@ mod tests {
         assert_eq!(
             e.problems().await,
             [(
-                "file:calendar/ics:Bridge.ics".to_string(),
+                "ingested_files:calendar/ics:Bridge.ics".to_string(),
                 "no_identity".to_string()
             )]
         );

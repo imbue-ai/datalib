@@ -25,6 +25,7 @@ pub type Apply = for<'c> fn(
 ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'c>>;
 
 /// One rung. `version` is dense from 1 within a store's ladder.
+#[derive(Clone, Copy)]
 pub struct Migration {
     pub version: u32,
     /// One line; the commit message.

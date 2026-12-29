@@ -12,6 +12,7 @@
 
 use datalib_etl::blob_cas::CasEdgeRow as _;
 use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload, WirePayloadRow};
+use datalib_etl::raw_index::RawIndex;
 use datalib_etl_macros::{CasEdgeRow, RawTable, WirePayloadRow};
 
 pub const FILES: &str = "files";
@@ -44,6 +45,22 @@ pub struct FileRow {
     pub id_and_payload: WirePayload,
 }
 
+/// A file by the account, where the file names it: its address, a space, and
+/// its name.
+pub const FILES_BY_ACCOUNT: RawIndex = RawIndex::new(
+    "files_by_account",
+    FILES,
+    "CASE WHEN {payload->$.owners[0].me} \
+          THEN {payload->$.owners[0].emailAddress} || ' ' \
+               || coalesce({payload->$.owners[0].displayName}, '') \
+          WHEN {payload->$.lastModifyingUser.me} \
+          THEN {payload->$.lastModifyingUser.emailAddress} || ' ' \
+               || coalesce({payload->$.lastModifyingUser.displayName}, '') \
+          WHEN {payload->$.sharingUser.me} \
+          THEN {payload->$.sharingUser.emailAddress} || ' ' \
+               || coalesce({payload->$.sharingUser.displayName}, '') END",
+);
+
 /// Fields of a listing entry that change between two reads of an
 /// unedited file: a freshly signed thumbnail URL every time, avatar URLs
 /// now and then, and `isAppAuthorized`, which says whether the app asking
@@ -75,7 +92,7 @@ pub const REVISION_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["lastModifyingUser"
 /// Listed with `includeDeleted`, so a deleted comment comes back marked
 /// `deleted` rather than missing; never deleted here.
 #[derive(Debug, Clone, RawTable)]
-#[raw_table(table = "comments")]
+#[raw_table(table = "comments", index = "comments_by_file:file_id")]
 pub struct CommentRow {
     pub id_and_payload: WirePayload,
     pub file_id: String,
@@ -93,13 +110,13 @@ pub const COMMENT_VOLATILE_PATHS: &[dr::VolatilePath] = &[
 /// - `version` is Drive's file `version` the listing named; the content
 ///   may be a little newer, if the file was edited while it was fetched.
 /// - `modified_time` is the listing's `modifiedTime`.
-/// - `native_revision_id` is the native JSON's own `revisionId` (Docs
-///   and Slides; Sheets have none).
 /// - `head_revision_id` is the newest Drive revision listed at capture,
 ///   the number old-revision exports are asked for by.
 ///
-/// The sidecar's `volatile_payload` holds the image links taken out of
-/// the native JSON, `{"image_links": {"<JSON pointer>": "<url>"}}`.
+/// The sidecar's `volatile_payload` holds what was taken out of the
+/// native JSON because it moves with nothing edited: the image links, and
+/// the JSON's own `revisionId` (Docs and Slides; Sheets have none), as
+/// `{"image_links": {"<JSON pointer>": "<url>"}, "revision_id": "<token>"}`.
 #[derive(Debug, Clone, RawTable)]
 #[raw_table(table = "captures", index = "captures_by_file:file_id")]
 pub struct CaptureRow {
@@ -107,7 +124,6 @@ pub struct CaptureRow {
     pub file_id: String,
     pub version: String,
     pub modified_time: Option<String>,
-    pub native_revision_id: Option<String>,
     pub head_revision_id: Option<String>,
 }
 
@@ -118,18 +134,21 @@ impl CaptureRow {
 }
 
 /// `capture_parts` — the bytes of one capture in the CAS, keyed
-/// `{capture_id}#{part}`. `part` is one of:
+/// `{owner_id}#{name}`, `owner_id` being the `captures` row's id. `name`
+/// is one of:
 ///
 /// - `native:<file id>` ([`native_part`]): the native API's JSON,
-///   gzipped, with its image links taken out. Google signs each link
-///   afresh on every read, so left in they would make every read of an
-///   unedited file differ;
+///   gzipped, with its image links and its `revisionId` taken out.
+///   Google signs each link afresh on every read and can name an
+///   unedited file's revision two ways, so left in they would make its
+///   reads differ. A part stored before rung 4 still has its
+///   `revisionId`;
 /// - `export:<file id>.<ext>` ([`export_part`]): Drive's export in that
 ///   format;
 /// - `image:<file id><JSON pointer>` ([`image_part`]): an image the
 ///   native JSON points at, by the file and where it points from.
 ///
-/// A part is also its key in the blob store, `…/ref/capture_parts/
+/// A name is also its key in the blob store, `…/ref/capture_parts/
 /// <part>`, so each names its file. Two captures of one file share each
 /// key: a sync points it at the newer capture's bytes, but the pass over
 /// every key an upgrade makes may point it at either.
@@ -142,14 +161,14 @@ impl CaptureRow {
 #[cas_edge_row(table = "capture_parts")]
 pub struct CapturePartRow {
     pub id: String,
-    pub capture_id: String,
-    pub part: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
 /// `revision_exports` — Drive's export of one listed revision in the CAS,
-/// keyed `{revision_id}#{part}`, `revision_id` being the `revisions`
-/// row's id and `part` `export:<file id>:<revision>.<ext>`
+/// keyed `{owner_id}#{name}`, `owner_id` being the `revisions` row's id
+/// and `name` `export:<file id>:<revision>.<ext>`
 /// ([`revision_export_part`]), the key in the blob store. Fetched through the revision's `exportLinks`
 /// once: a revision's content does not change, so an edge is held at no
 /// version and never asked for again. `blake3` is NULL for a revision
@@ -159,8 +178,8 @@ pub struct CapturePartRow {
 #[cas_edge_row(table = "revision_exports")]
 pub struct RevisionExportRow {
     pub id: String,
-    pub revision_id: String,
-    pub part: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -239,6 +258,11 @@ pub const LADDER: &[Migration] = &[
         name: "a native or export part is named by its file, a revision's export by its revision",
         apply: |conn| Box::pin(native_and_export_parts_name_their_file(conn)),
     },
+    Migration {
+        version: 4,
+        name: "a native file's revisionId moves to the capture's sidecar",
+        apply: |conn| Box::pin(revision_id_to_the_sidecar(conn)),
+    },
 ];
 
 /// Rung 2.
@@ -265,38 +289,38 @@ async fn image_parts_name_their_file(conn: &mut sqlx::SqliteConnection) -> anyho
         return Ok(());
     }
     let has_problems = table_exists(conn, "problems").await?;
-    let new_part = "'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.capture_id) \
-                    || substr(p.part, 7)";
+    let new_part = "'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.owner_id) \
+                    || substr(p.name, 7)";
     let statements = [
         (
             datalib_sql::sql_id!("google_drive.rung_image_parts_bookkeeping"),
             format!(
                 "UPDATE capture_parts_bookkeeping \
-                    SET id = (SELECT p.capture_id || '#' || {new_part} FROM capture_parts p \
+                    SET id = (SELECT p.owner_id || '#' || {new_part} FROM capture_parts p \
                                WHERE p.id = capture_parts_bookkeeping.id) \
-                  WHERE id IN (SELECT id FROM capture_parts WHERE part LIKE 'image:/%')"
+                  WHERE id IN (SELECT id FROM capture_parts WHERE name LIKE 'image:/%')"
             ),
         ),
         (
             datalib_sql::sql_id!("google_drive.rung_image_parts_problems"),
             format!(
                 "UPDATE problems \
-                    SET scope_key = (SELECT 'capture_parts:' || p.capture_id || '#' || {new_part} \
+                    SET scope_key = (SELECT 'capture_parts:' || p.owner_id || '#' || {new_part} \
                                        FROM capture_parts p \
                                       WHERE 'capture_parts:' || p.id = problems.scope_key) \
                   WHERE scope_key IN (SELECT 'capture_parts:' || id FROM capture_parts \
-                                       WHERE part LIKE 'image:/%')"
+                                       WHERE name LIKE 'image:/%')"
             ),
         ),
         (
             datalib_sql::sql_id!("google_drive.rung_image_parts"),
             "UPDATE capture_parts AS p \
-                SET part = 'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.capture_id) \
-                           || substr(p.part, 7), \
-                    id = p.capture_id || '#image:' \
-                         || (SELECT c.file_id FROM captures c WHERE c.id = p.capture_id) \
-                         || substr(p.part, 7) \
-              WHERE p.part LIKE 'image:/%'"
+                SET name = 'image:' || (SELECT c.file_id FROM captures c WHERE c.id = p.owner_id) \
+                           || substr(p.name, 7), \
+                    id = p.owner_id || '#image:' \
+                         || (SELECT c.file_id FROM captures c WHERE c.id = p.owner_id) \
+                         || substr(p.name, 7) \
+              WHERE p.name LIKE 'image:/%'"
                 .to_string(),
         ),
     ];
@@ -353,37 +377,37 @@ const CAPTURE_PARTS_NAME_THEIR_FILE: [dr::Statement; 3] = [
     dr::Statement {
         what: "renaming the sidecar rows of native and export parts",
         sql: "UPDATE capture_parts_bookkeeping
-                 SET id = (SELECT p.capture_id || '#'
-                                  || CASE WHEN p.part = 'native.json.gz' THEN 'native:' || c.file_id
-                                          ELSE 'export:' || c.file_id || substr(p.part, 7) END
-                             FROM capture_parts p JOIN captures c ON c.id = p.capture_id
+                 SET id = (SELECT p.owner_id || '#'
+                                  || CASE WHEN p.name = 'native.json.gz' THEN 'native:' || c.file_id
+                                          ELSE 'export:' || c.file_id || substr(p.name, 7) END
+                             FROM capture_parts p JOIN captures c ON c.id = p.owner_id
                             WHERE p.id = capture_parts_bookkeeping.id)
                WHERE id IN (SELECT id FROM capture_parts
-                             WHERE part = 'native.json.gz' OR part LIKE 'export.%')",
+                             WHERE name = 'native.json.gz' OR name LIKE 'export.%')",
     },
     dr::Statement {
         what: "renaming the problems of native and export parts",
         sql: "UPDATE problems
-                 SET scope_key = (SELECT 'capture_parts:' || p.capture_id || '#'
-                                         || CASE WHEN p.part = 'native.json.gz'
+                 SET scope_key = (SELECT 'capture_parts:' || p.owner_id || '#'
+                                         || CASE WHEN p.name = 'native.json.gz'
                                                  THEN 'native:' || c.file_id
-                                                 ELSE 'export:' || c.file_id || substr(p.part, 7) END
-                                    FROM capture_parts p JOIN captures c ON c.id = p.capture_id
+                                                 ELSE 'export:' || c.file_id || substr(p.name, 7) END
+                                    FROM capture_parts p JOIN captures c ON c.id = p.owner_id
                                    WHERE 'capture_parts:' || p.id = problems.scope_key)
                WHERE scope_key IN (SELECT 'capture_parts:' || id FROM capture_parts
-                                    WHERE part = 'native.json.gz' OR part LIKE 'export.%')",
+                                    WHERE name = 'native.json.gz' OR name LIKE 'export.%')",
     },
     dr::Statement {
         what: "naming native and export parts by their file",
         sql: "UPDATE capture_parts AS p
-                 SET part = (SELECT CASE WHEN p.part = 'native.json.gz' THEN 'native:' || c.file_id
-                                         ELSE 'export:' || c.file_id || substr(p.part, 7) END
-                               FROM captures c WHERE c.id = p.capture_id),
-                     id = p.capture_id || '#'
-                          || (SELECT CASE WHEN p.part = 'native.json.gz' THEN 'native:' || c.file_id
-                                          ELSE 'export:' || c.file_id || substr(p.part, 7) END
-                                FROM captures c WHERE c.id = p.capture_id)
-               WHERE p.part = 'native.json.gz' OR p.part LIKE 'export.%'",
+                 SET name = (SELECT CASE WHEN p.name = 'native.json.gz' THEN 'native:' || c.file_id
+                                         ELSE 'export:' || c.file_id || substr(p.name, 7) END
+                               FROM captures c WHERE c.id = p.owner_id),
+                     id = p.owner_id || '#'
+                          || (SELECT CASE WHEN p.name = 'native.json.gz' THEN 'native:' || c.file_id
+                                          ELSE 'export:' || c.file_id || substr(p.name, 7) END
+                                FROM captures c WHERE c.id = p.owner_id)
+               WHERE p.name = 'native.json.gz' OR p.name LIKE 'export.%'",
     },
 ];
 
@@ -393,28 +417,61 @@ const REVISION_EXPORTS_NAME_THEIR_REVISION: [dr::Statement; 3] = [
     dr::Statement {
         what: "renaming the sidecar rows of revision exports",
         sql: "UPDATE revision_exports_bookkeeping
-                 SET id = (SELECT r.revision_id || '#export:' || replace(r.revision_id, '#', ':')
-                                  || substr(r.part, 7)
+                 SET id = (SELECT r.owner_id || '#export:' || replace(r.owner_id, '#', ':')
+                                  || substr(r.name, 7)
                              FROM revision_exports r WHERE r.id = revision_exports_bookkeeping.id)
-               WHERE id IN (SELECT id FROM revision_exports WHERE part LIKE 'export.%')",
+               WHERE id IN (SELECT id FROM revision_exports WHERE name LIKE 'export.%')",
     },
     dr::Statement {
         what: "renaming the problems of revision exports",
         sql: "UPDATE problems
-                 SET scope_key = (SELECT 'revision_exports:' || r.revision_id || '#export:'
-                                         || replace(r.revision_id, '#', ':') || substr(r.part, 7)
+                 SET scope_key = (SELECT 'revision_exports:' || r.owner_id || '#export:'
+                                         || replace(r.owner_id, '#', ':') || substr(r.name, 7)
                                     FROM revision_exports r
                                    WHERE 'revision_exports:' || r.id = problems.scope_key)
                WHERE scope_key IN (SELECT 'revision_exports:' || id FROM revision_exports
-                                    WHERE part LIKE 'export.%')",
+                                    WHERE name LIKE 'export.%')",
     },
     dr::Statement {
         what: "naming revision exports by their revision",
         sql: "UPDATE revision_exports
-                 SET part = 'export:' || replace(revision_id, '#', ':') || substr(part, 7),
-                     id = revision_id || '#export:' || replace(revision_id, '#', ':')
-                          || substr(part, 7)
-               WHERE part LIKE 'export.%'",
+                 SET name = 'export:' || replace(owner_id, '#', ':') || substr(name, 7),
+                     id = owner_id || '#export:' || replace(owner_id, '#', ':')
+                          || substr(name, 7)
+               WHERE name LIKE 'export.%'",
+    },
+];
+
+/// `captures.native_revision_id` becomes `revision_id` in the capture's
+/// `volatile_payload`.
+async fn revision_id_to_the_sidecar(conn: &mut sqlx::SqliteConnection) -> anyhow::Result<()> {
+    let has_column: bool = datalib_sql::sql!(
+        "google_drive.rung_find_native_revision_id",
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('captures') \
+                        WHERE name = 'native_revision_id')"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if !has_column {
+        return Ok(());
+    }
+    dr::run_statements(conn, &REVISION_ID_TO_THE_SIDECAR).await
+}
+
+const REVISION_ID_TO_THE_SIDECAR: [dr::Statement; 2] = [
+    dr::Statement {
+        what: "copying each capture's revision id to its sidecar",
+        sql: "UPDATE captures_bookkeeping
+                 SET volatile_payload = jsonb_set(
+                         COALESCE(volatile_payload, jsonb('{}')), '$.revision_id',
+                         (SELECT c.native_revision_id FROM captures c
+                           WHERE c.id = captures_bookkeeping.id))
+               WHERE id IN (SELECT id FROM captures WHERE native_revision_id IS NOT NULL)",
+    },
+    dr::Statement {
+        what: "dropping captures.native_revision_id",
+        sql: "ALTER TABLE captures DROP COLUMN native_revision_id",
     },
 ];
 
@@ -430,7 +487,7 @@ async fn table_exists(conn: &mut sqlx::SqliteConnection, name: &str) -> anyhow::
 }
 
 pub fn full_ddl() -> Vec<String> {
-    let mut out: Vec<String> = vec![FileRow::ddl()];
+    let mut out: Vec<String> = vec![FileRow::ddl(), FILES_BY_ACCOUNT.create_sql()];
     out.extend(RevisionRow::all_ddl());
     out.extend(CommentRow::all_ddl());
     out.extend(CaptureRow::all_ddl());

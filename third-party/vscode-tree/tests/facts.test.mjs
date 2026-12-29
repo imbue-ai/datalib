@@ -68,8 +68,10 @@ async function waitFor(page, what, fn, arg) {
 
 const row = (page, label) => page.locator('fake-card .monaco-list-row', { hasText: label }).first();
 
+const twistie = (page, label) => row(page, label).locator('.monaco-tl-twistie');
+
 async function openRow(page, label, child) {
-  await row(page, label).click();
+  await twistie(page, label).click();
   await row(page, child).waitFor({ timeout: 5000 });
 }
 
@@ -303,19 +305,29 @@ describe('vs-tree', () => {
     await openRow(page, 'Starfleet', 'Email');
     await openRow(page, 'Email', 'picard@enterprise.example');
     await openRow(page, 'picard@enterprise.example', 'Missions');
-    await row(page, 'Starfleet').click();
+    await twistie(page, 'Starfleet').click();
     await row(page, 'Email').waitFor({ state: 'hidden', timeout: 5000 });
     const saved = await page.evaluate(() => window.tree.viewState);
     assert.deepEqual([...saved.expanded].sort(), ['email/picard', 'src/email']);
 
     await page.evaluate((s) => window.harness.mountElement(s), saved);
     assert.deepEqual(await page.evaluate(() => [...window.tree.viewState.expanded].sort()), ['email/picard', 'src/email']);
-    await row(page, 'Starfleet').click();
+    await twistie(page, 'Starfleet').click();
     await row(page, 'Missions').waitFor({ timeout: 5000 });
     assert.deepEqual(
       await page.evaluate(() => [...window.tree.viewState.expanded].sort()),
       ['email/picard', 'folder/work', 'src/email'],
     );
+    await page.close();
+  });
+
+  test('a_click_on_a_rows_name_shows_nothing_under_it', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement());
+    await row(page, 'Starfleet').locator('.monaco-tl-contents').click();
+    await row(page, 'Starfleet').locator('.monaco-tl-contents').dblclick();
+    assert.equal(await row(page, 'Starfleet').getAttribute('aria-expanded'), 'false');
+    await openRow(page, 'Starfleet', 'Email');
     await page.close();
   });
 
@@ -339,6 +351,22 @@ describe('vs-tree', () => {
     await slack.waitFor({ timeout: 5000 });
     assert.match(await slack.getAttribute('src'), /^data:image\/svg\+xml/);
     assert.equal(await row(page, 'Email').locator('img.icon').isVisible(), false);
+    await page.close();
+  });
+
+  test('a_row_with_nothing_to_open_has_a_dot', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement());
+    await openRow(page, 'Starfleet', 'Slack');
+    await openRow(page, 'Slack', 'Enterprise-D');
+    await openRow(page, 'Enterprise-D', '#sickbay');
+    const mark = (label) =>
+      twistie(page, label).evaluate((el) => {
+        const { content, width, borderRadius } = getComputedStyle(el, '::before');
+        return { content, width, borderRadius };
+      });
+    assert.deepEqual(await mark('#sickbay'), { content: '""', width: '4px', borderRadius: '50%' });
+    assert.equal((await mark('Slack')).width, '10px', 'one that opens has its arrow');
     await page.close();
   });
 
@@ -470,6 +498,25 @@ describe('vs-tree', () => {
     assert.equal(restored.scrollTop, saved.scrollTop);
     // Restoring asks once for the top and once for each open node, nothing more.
     assert.deepEqual([...fetched].sort(), [null, ...saved.expanded].sort());
+    await page.close();
+  });
+
+  /// A page that opened whatever was selected opened, after a reload, what
+  /// the restored state had selected, over what the page had open since.
+  test('only_a_person_selecting_carries_an_event', async () => {
+    const { page } = await openHarness();
+    await page.evaluate(() => window.harness.mountElement());
+    await openRow(page, 'Starfleet', 'Email');
+    await row(page, 'Starfleet').click();
+    const clicked = await page.evaluate(() => window.harness.selects.at(-1));
+    assert.deepEqual(clicked, { ids: ['folder/work'], event: 'click' });
+    const saved = await page.evaluate(() => window.tree.viewState);
+
+    await page.evaluate((s) => window.harness.mountElement(s), saved);
+    await waitFor(page, 'selection restored', () => window.harness.selects.length > 0);
+    const restored = await page.evaluate(() => window.harness.selects);
+    assert.deepEqual(restored.at(-1).ids, saved.selection);
+    assert.ok(restored.every((e) => e.event === null), JSON.stringify(restored));
     await page.close();
   });
 });

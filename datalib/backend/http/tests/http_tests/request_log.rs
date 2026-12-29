@@ -94,7 +94,7 @@ async fn every_request_but_a_read_of_the_log_leaves_a_line() {
         false,
         &[
             ("x-datalib-card", CARD),
-            ("x-datalib-card-type", "gridView"),
+            ("x-datalib-card-type", "searchView"),
         ],
     )
     .await;
@@ -177,7 +177,7 @@ async fn every_request_but_a_read_of_the_log_leaves_a_line() {
     let with_query = fields(&lines[1]);
     assert_eq!(with_query["query"], "x=1");
     assert_eq!(with_query["card"], CARD);
-    assert_eq!(with_query["card_type"], "gridView");
+    assert_eq!(with_query["card_type"], "searchView");
 
     let refused = fields(&lines[2]);
     assert_eq!(refused["status"], 401);

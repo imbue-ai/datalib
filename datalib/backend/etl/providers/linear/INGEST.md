@@ -1,75 +1,28 @@
 # Linear: how the download works
 
 The `linear` source copies one Linear workspace through Linear's
-GraphQL API (`https://api.linear.app/graphql`). It is download-only:
-nothing is rendered (its `render_markdown` step writes only the storage
-report that counts its issues), and the raw store is the copy. Each kind of
+GraphQL API (`https://api.linear.app/graphql`). It is download-only
+(`ingest_only!` in `datalib_step/src/dispatch.rs`). Each kind of
 Linear object gets its own table of `(id, payload)` rows, keyed by
-Linear's id. The payload is the object as the API returned it.
+Linear's id. The payload is the object as the API returned it. How to
+sign in, the options, what is left out, and each table's columns are
+on the source's page,
+[`docs/user/sources/linear.md`](../../../../../docs/user/sources/linear.md)
+(`datalib-step help linear`); this file is how the download works.
 
-## Signing in
-
-Linear is built into latchkey, and browser sign-in works:
-
-```sh
-latchkey auth browser linear
-```
-
-Linear reports what this stores as an API key. A personal API key made
-in Linear (Settings → Security & access → Personal API keys) works too,
-and can be limited to read access:
-
-```sh
-latchkey auth set linear -H "Authorization: lin_api_…"
-```
-
-Note there is no `Bearer`: Linear takes the bare key.
+Linear is built into latchkey, and browser sign-in works; Linear
+reports what it stores as an API key.
 
 ## What is copied
 
-| table | how it is read | narrowed by the selection |
-|---|---|---|
-| `teams`, `users`, `workflow_states`, `issue_labels`, `project_statuses`, `initiatives` | whole, every run | no |
-| `projects` | whole, every run | the chosen projects, and every project a chosen team works on |
-| `cycles` | whole, every run | cycles of a chosen team |
-| `project_milestones` | whole, every run | milestones of a kept project |
-| `issues` | walked newest first | team or project (see below) |
-| `issue_history` | with each issue | follows its issue |
-| `comments` | walked newest first | what the comment is on |
-| `documents` | walked newest first | team or kept project |
-| `project_updates` | walked newest first | kept project |
-| `attachments` | walked newest first | its issue's team or project, decided after reading (Linear cannot filter attachments by team) |
-
-`ingest/fields.rs` lists the fields each table asks for. A reference to
-another object is asked for as `{ id }` only, so a record changes only
-when its own fields change. Some fields are left out on purpose:
-
-- fields whose value depends on who is asking (`favorite`, `isMe`,
-  `subscribers`),
-- AI summaries that Linear regenerates on its own (`aiAnalysis`,
-  `summary`),
-- the collaborative-editing state (`descriptionState`, `contentState`,
-  `bodyData`), which encodes the same text the markdown field already
-  holds.
-
-An archived object is still listed (`includeArchived: true`), with its
-`archivedAt` filled in. Nothing is deleted from the store. An object
-Linear deletes outright stays as it was last fetched.
+`ingest/fields.rs` lists the fields each table asks for, and those left
+out on purpose. A reference to another object is asked for as `{ id }`
+only, so a record changes only when its own fields change.
 
 ## Choosing teams and projects
 
-Leave `teams` and `projects` both empty to copy the whole workspace.
-Otherwise an issue is copied when its team is in `teams` **or** its
-project is in `projects`. Most issues belong to a team and to no
-project, so a list of projects alone leaves most of the workspace out.
-
-- `teams` matches a team by key (`ENG`, ignoring case), name or id.
-- `projects` matches a project by name, slug id or id.
-- A name that matches nothing becomes a `config` problem row, and
-  selects nothing.
-
-The wizard's pickers load both lists from the live workspace
-(`probe.rs`).
+Teams and projects are matched in `ingest/selection.rs`. The wizard's
+pickers load both lists from the live workspace (`probe.rs`).
 
 ## Incremental updates
 
@@ -81,11 +34,8 @@ Two kinds of table, two ways of keeping up:
 
 - **The small lists are read whole every run.** Projects and cycles
   carry progress series that Linear recalculates from their issues,
-  weekly or whenever one of those issues changes. When that happens,
-  the project's own `updatedAt` does not move. On a real workspace,
-  projects untouched for 57 days still gained a point of
-  `issueCountHistory` every week. So `updatedAt` cannot tell us when
-  these changed, and re-reading them is the only way to see it. Re-reading
+  weekly or whenever one of those issues changes, and the project's own
+  `updatedAt` does not move. Re-reading
   them costs about 20 requests. The sidecar is stamped only the first
   time a row is seen (`Stamp::FirstSeen`), so re-reading an unchanged
   row commits nothing.
@@ -105,14 +55,6 @@ Two kinds of table, two ways of keeping up:
   written again (`held_version` in its sidecar). An issue's history
   beyond the 50 entries that come with it is fetched only for an issue
   that changed.
-
-Measured on a workspace of 10,551 issues (including archived ones),
-12,247 comments and 56,161 history entries:
-
-| run | requests | time | rows written |
-|---|---|---|---|
-| first | 425 | 5 min 50 s | 27,119, plus the history |
-| second, nothing changed | 25 | 13 s | 0; no record table changed |
 
 Linear's budget is 2,500 requests and 3,000,000 complexity points an
 hour per user. No single query may cost more than 10,000 points. The
@@ -177,18 +119,8 @@ committed only when a checkpoint is due and at the end; why, and what a
 transaction costs, is in
 [`etl/README.md`](../../README.md#what-a-write-costs-the-transaction-is-the-unit-and-the-key-decides-the-size).
 It matters here because Linear's ids are random, so each page lands all
-over each table. Measured on a first run over a real workspace (about
-92 MB of records):
-
-| writes | checkpoints | store | after `dolt_gc()` |
-|---|---|---|---|
-| a transaction per page, a seal every 15 s to 40 s | 20 | 1.22 GB | 494 MB |
-| one transaction per seal, the interval doubling | 5 | 239 MB | 236 MB |
-
-Committing more often than the seals bought nothing: what no seal
-reached is discarded on the next open anyway. What is left is the
-checkpoints' own history; folded into one commit, the same store is
-122 MB.
+over each table: a transaction per page made a first run's store about
+five times larger (1.22 GB against 239 MB).
 
 ### Why the walk pages by stamp, not by cursor
 
@@ -212,35 +144,10 @@ is requests, not writes.
 ## Volatile fields
 
 Fields that move without anyone editing the record are volatile
-([`etl/README.md`](../../README.md#volatile-fields-split-them-out-dont-diff-them)).
-Each table's list is beside it in `ingest/schema_raw.rs`:
-
-- `updatedAt` everywhere. A comment, a board drag or a sub-issue moves
-  it. On the walked tables it is also the version the record is held at.
-- Sort orders (`sortOrder`, `prioritySortOrder`, `subIssueSortOrder`),
-  which move when someone drags a neighbour on a board.
-- The progress series of projects, cycles and milestones, and
-  derived counts (`issueCount`, `customerTicketCount`, `resourceCount`,
-  `commentCount`).
-- A person's status and `lastSeen`; a project update's `isStale`, which
-  turns true with time alone.
-
-Id lists Linear returns in no promised order (`labelIds`, and any
-`{ nodes: [{ id }] }` connection) are sorted before storing
-(`db::canonicalize`).
-
-## Known gaps
-
-- **Comments on documents** are copied only for the whole workspace.
-  The narrowed comment filter names issues, project updates and
-  projects, not document content.
-- **Relations** come with their issue (up to 50). Linear does not
-  always move an issue's `updatedAt` when a relation is added, so a new
-  relation can wait until the issue next changes.
-- **History written after its issue's `updatedAt`.** On a real
-  workspace, 2 of 50 issues had a history entry stamped up to a minute
-  after the issue itself. History is fetched again only when the
-  issue's `updatedAt` moves, so such a late entry can be missed until
-  the issue next changes.
-- **Uploaded files** (`uploads.linear.app` links in markdown) are not
-  copied. They need the credential to download.
+([`etl/README.md`](../../README.md#volatile-fields-split-them-out-dont-diff-them)):
+`updatedAt`, which a comment, a board drag or a sub-issue moves; sort
+orders, which move when someone drags a neighbour on a board; progress
+series and counts; and a project update's `isStale`, which turns true
+with time alone. Each table's list is beside it in
+`ingest/schema_raw.rs`, and the page names them. Unordered id lists
+are sorted in `db::canonicalize`.

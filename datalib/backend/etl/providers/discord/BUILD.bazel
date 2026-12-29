@@ -29,7 +29,7 @@ rust_library(
         "//datalib/backend/sql:datalib_sql",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:chrono",
+        "@datalib_crates//:jiff",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
@@ -58,6 +58,7 @@ rust_test(
     edition = "2021",
     proc_macro_deps = ["@datalib_crates//:async-trait"],
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         ":datalib_etl_discord",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/etl/providers/discord_config:datalib_etl_discord_config",

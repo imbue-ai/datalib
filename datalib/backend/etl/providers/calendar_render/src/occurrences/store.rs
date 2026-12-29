@@ -37,7 +37,7 @@ const DDL: &[&str] = &[
     )",
     "CREATE TABLE IF NOT EXISTS occurrences_window (
         id INTEGER PRIMARY KEY CHECK (id = 1),
-        from_utc TEXT NOT NULL,
+        from_utc TEXT NULL,
         until_utc TEXT NOT NULL
     )",
 ];
@@ -149,7 +149,7 @@ pub async fn replace(pool: &SqlitePool, listed: &Listed, window: &Window) -> Res
         "INSERT INTO occurrences_window (id, from_utc, until_utc) VALUES (1, ?, ?)"
     )
     .query()
-    .bind(super::utc_text(window.from))
+    .bind(window.from.map(super::utc_text))
     .bind(super::utc_text(window.until))
     .execute(&mut *tx)
     .await

@@ -23,9 +23,6 @@ This README is for working on the image itself.
 |------------------|--------------------------------------------------------------------------------------------------|
 | `Dockerfile`     | Multi-arch Ubuntu 26.04 image, run as uid 1000 (`datalib`). Reads `ARG TARGETARCH` (set by `buildx`) to pick the right tarball, and `ARG CUDA` (`none` or `12`) for the CUDA variant. |
 | `entrypoint.sh`  | Bootstraps `LATCHKEY_ENCRYPTION_KEY` from a per-bind-mount key file. PID 1 wrapper under tini.   |
-| `stage_demo.sh`  | Stages the demo data library, the TNG library `:ingested_tng` builds, into a build context: its archive, its config, the curated stores (`build_docker.sh` and release.yml both call it). |
-| `demo/applets.toml` | The applets the demo's config ends with. |
-| `demo/unpack.sh` | Unpacks the staged archive inside the image build, at `/opt/datalib/demo`. |
 | `doc_test.sh`    | Runs `docs/user/docker.md`'s shell blocks against an image; `//datalib/docker:doc_test` in Bazel, and a release.yml step. |
 
 ## Building locally
@@ -80,8 +77,8 @@ credential store.
 ## Smoke-testing changes
 
 The image build itself runs the shipped pipeline over the demo
-fixtures, so a tarball whose `datalib-pipeline` / `datalib-step` cannot
-ingest them fails the build. After a `--load`, run the walkthrough
+library, so a tarball whose `datalib-pipeline` / `datalib-step` cannot
+read it fails the build. After a `--load`, run the walkthrough
 against the result — it serves the demo, builds the semantic index,
 ingests a mounted mbox, and reads the stores back:
 
@@ -113,8 +110,8 @@ rm -rf "$tmp"
 
 The embedding model and its image projector are about 865 MB of it,
 which `datalib-step pull-models` fetches from their pins
-(`datalib_runtime::models::SHIPPED_MODELS`; the other two pinned models
-are loaded by nothing and left out). The `models` stage runs it and the
+(`datalib_runtime::models::PINNED_MODELS`) into
+`/root/.cache/datalib/models`. The `models` stage runs it and the
 image copies the result in with `COPY --link`, below the binaries, with
 every owner, mode and time fixed, so the layer's digest stays the same
 until a pin moves (`docs/dev/docker.md` §"The embedding models").

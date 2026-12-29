@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use tracing::info;
 
 use datalib_etl::download_problems::RunProblem;
@@ -16,13 +16,11 @@ use datalib_time::IsoOffsetTimestamp;
 
 use super::db::RawDb;
 use super::shapes::M_EMOJI;
-use super::{
-    ask_unless_refused, call, empty_params, interrupted, listing_problem, refusal_problem, Optional,
-};
+use super::{ask_unless_refused, call, empty_params, interrupted, listing_problem, Optional};
 
 const SWEEP: &str = "emoji";
 
-const WITHOUT_EMOJI: &str = "until then the workspace's custom emoji are not listed, and a \
+const WITHOUT_EMOJI: &str = "the workspace's custom emoji are not listed, and a \
                              message shows one it has not listed as its `:name:`";
 
 /// `emoji.list`, at most once per `list_every`, like the user listing:
@@ -31,9 +29,9 @@ const WITHOUT_EMOJI: &str = "until then the workspace's custom emoji are not lis
 /// not be listed is a problem row, never a failed run.
 pub(super) async fn list(
     db: &RawDb,
-    now: &DateTime<Utc>,
+    now: &Timestamp,
     stamp: &IsoOffsetTimestamp,
-    list_every: chrono::Duration,
+    list_every: SignedDuration,
     progress: &datalib_etl::progress::Progress,
     latchkey: &LatchkeySettings,
 ) -> Result<Option<RunProblem>> {
@@ -42,7 +40,7 @@ pub(super) async fn list(
             info!(
                 event = "slack_fetch_emoji_skipped",
                 reason = "ttl",
-                age_s = age.num_seconds().max(0),
+                age_s = age.as_secs().max(0),
                 "the custom emoji listing is fresh enough; not re-listing"
             );
             return Ok(None);
@@ -50,14 +48,19 @@ pub(super) async fn list(
     }
     progress.set_message(M_EMOJI);
     let no_params = empty_params();
-    let answer = ask_unless_refused(db, M_EMOJI, now, call(M_EMOJI, &no_params, latchkey)).await?;
+    let answer = ask_unless_refused(
+        db,
+        M_EMOJI,
+        WITHOUT_EMOJI,
+        now,
+        call(M_EMOJI, &no_params, latchkey),
+    )
+    .await?;
     let resp = match answer {
         Optional::Answered(resp) => resp,
         Optional::Failed(e) if interrupted(&e) => return Ok(None),
         Optional::Failed(e) => return Ok(Some(listing_problem(M_EMOJI, &e))),
-        Optional::Refused { since } => {
-            return Ok(Some(refusal_problem(M_EMOJI, since, WITHOUT_EMOJI)))
-        }
+        Optional::Refused => return Ok(None),
     };
     let listed = resp
         .get("emoji")

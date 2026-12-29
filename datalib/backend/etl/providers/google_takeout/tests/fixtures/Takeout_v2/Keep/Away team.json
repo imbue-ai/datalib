@@ -1,0 +1,26 @@
+{
+  "color": "DEFAULT",
+  "isTrashed": false,
+  "isPinned": false,
+  "isArchived": true,
+  "title": "Away team",
+  "listContent": [
+    {
+      "textHtml": "<p dir=\"ltr\" style=\"line-height:1.38;margin-top:0.0pt;margin-bottom:0.0pt;\"><span>Tricorder</span></p>",
+      "text": "Tricorder",
+      "isChecked": true
+    },
+    {
+      "textHtml": "<p dir=\"ltr\"><span>Phaser, type 2</span></p>",
+      "text": "Phaser, type 2",
+      "isChecked": false
+    }
+  ],
+  "userEditedTimestampUsec": 1780300860250702,
+  "createdTimestampUsec": 1780300800125701,
+  "labels": [
+    {
+      "name": "Away missions"
+    }
+  ]
+}

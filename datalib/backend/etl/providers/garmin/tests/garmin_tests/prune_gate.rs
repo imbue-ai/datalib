@@ -23,10 +23,7 @@ use datalib_sql::{test_sql, Sql};
 use serde_json::{json, Value};
 
 /// The day every run but a `run_on` believes it is.
-pub(crate) const TODAY: chrono::NaiveDate = match chrono::NaiveDate::from_ymd_opt(2369, 4, 15) {
-    Some(d) => d,
-    None => panic!("a real date"),
-};
+pub(crate) const TODAY: jiff::civil::Date = jiff::civil::date(2369, 4, 15);
 
 fn spec_path() -> PathBuf {
     let rel = "datalib/backend/etl/providers/garmin/tests/fixtures/garmin_tng/tng.json";
@@ -104,14 +101,14 @@ impl Account {
     }
 
     /// A run whose clock reads `today`.
-    pub(crate) async fn run_on(&self, today: chrono::NaiveDate) -> FetchSummary {
+    pub(crate) async fn run_on(&self, today: jiff::civil::Date) -> FetchSummary {
         self.run_on_with(today, DownloadControl::default(), Progress::noop())
             .await
     }
 
     async fn run_on_with(
         &self,
-        today: chrono::NaiveDate,
+        today: jiff::civil::Date,
         control: DownloadControl,
         progress: Progress,
     ) -> FetchSummary {
@@ -144,7 +141,7 @@ impl Account {
     }
 
     pub(crate) async fn count(&self, sql: Sql) -> i64 {
-        let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
+        let pool = datalib_pin::open_reader_on_main(&db_path_for(&self.raw))
             .await
             .unwrap();
         let n: i64 = sql.query_scalar().fetch_one(&pool).await.unwrap();
@@ -152,25 +149,24 @@ impl Account {
         n
     }
 
-    /// Every fetch-stage `problems` row, `scope_key → sample`.
+    /// Every `problems` row, `scope_key → sample`.
     pub(crate) async fn problems(&self) -> BTreeMap<String, String> {
-        let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
+        let pool = datalib_pin::open_reader_on_main(&db_path_for(&self.raw))
             .await
             .unwrap();
-        let rows: Vec<(String, String)> = test_sql!(
-            "SELECT scope_key, sample FROM problems WHERE stage = 'fetch' ORDER BY scope_key"
-        )
-        .query_as()
-        .fetch_all(&pool)
-        .await
-        .unwrap();
+        let rows: Vec<(String, String)> =
+            test_sql!("SELECT scope_key, sample FROM problems ORDER BY scope_key")
+                .query_as()
+                .fetch_all(&pool)
+                .await
+                .unwrap();
         pool.close().await;
         rows.into_iter().collect()
     }
 
     /// `(id, blake3)` pairs, as `sql` selects them.
     pub(crate) async fn pairs(&self, sql: Sql) -> Vec<(String, Option<String>)> {
-        let pool = datalib_pin::open_reader(&db_path_for(&self.raw))
+        let pool = datalib_pin::open_reader_on_main(&db_path_for(&self.raw))
             .await
             .unwrap();
         let rows = sql.query_as().fetch_all(&pool).await.unwrap();

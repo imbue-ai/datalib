@@ -8,7 +8,6 @@ import { agentSeedView } from "../src/cards/libs/agentSeedView";
 import { documentView } from "../src/cards/libs/documentView";
 import { logLineView } from "../src/cards/libs/logLineView";
 import { tableView } from "../src/cards/libs/tableView";
-import { GRID_TABLES, listedTable } from "../src/cards/tableUrls";
 import type { CardCtx, CardRender } from "../src/cards/types";
 
 /// A card's arguments come from whoever wrote its source, which may be a
@@ -26,7 +25,7 @@ const ctx = {
   setTitle: () => {},
   setHelp: () => {},
   bus: { publish: () => {}, subscribe: () => () => {} },
-  host: { setState: () => {}, openCards: () => {}, setSource: () => {} },
+  host: { setState: () => {}, open: () => {}, setSource: () => {} },
 } as unknown as CardCtx;
 
 /// What the app's own streams need to exist; nothing here reads them.
@@ -220,8 +219,8 @@ describe("the agent seed card", () => {
   });
 });
 
-describe("a grid or table card", () => {
-  /// `gridView({url})` and `tableView({url})` fetched any path a link
+describe("a table card", () => {
+  /// `tableView({url})` fetched any path a link
   /// named, and drew its answer as columns, rows and an "Open source"
   /// link: a blob a stranger sent, served under `/data/`, became a table
   /// the link chose.
@@ -229,8 +228,8 @@ describe("a grid or table card", () => {
     "/data/0123abcd",
     "/applet/unified_grid_and_search_index/chat/x",
     "/applet/unified_grid_and_search_index/doc/x",
-    "/applet/unified_grid_and_search_index/problems/../../../data/x",
-    "/applet/unified_grid_and_search_index/problems?q=x",
+    "/applet/unified_grid_and_search_index/search/../../../data/x",
+    "/applet/unified_grid_and_search_index/search?q=x",
     "/api/manage/rows/../../data/x",
     "/api/remote_media?url=https://attacker.example/x.json",
     "//attacker.example/api/manage/rows",
@@ -241,8 +240,6 @@ describe("a grid or table card", () => {
 
   it("refuses a table it does not know, and asks for nothing", async () => {
     for (const url of hostile) {
-      // `gridView` itself asks this; GridCard does not load under jsdom.
-      expect(() => listedTable("gridView", url, GRID_TABLES), String(url)).toThrow(/gridView/);
       expect(() => loose(tableView)({ url }), String(url)).toThrow(/tableView/);
       const seen = await requestsDuring(() => openCard(() => loose(tableView)({ url })));
       expect(seen, String(url)).toEqual([]);
@@ -251,15 +248,9 @@ describe("a grid or table card", () => {
 
   it("still opens each table the app itself opens", () => {
     for (const url of [
-      "/applet/unified_grid_and_search_index/problems",
-      "/applet/unified_grid_and_search_index/search",
-    ]) {
-      expect(listedTable("gridView", url, GRID_TABLES), url).toBe(url);
-    }
-    for (const url of [
       "/api/manage/rows",
       "/api/remote_media/allow",
-      "/applet/unified_grid_and_search_index/problems",
+      "/applet/unified_grid_and_search_index/search",
     ]) {
       expect(() => tableView({ url }), url).not.toThrow();
     }
@@ -286,6 +277,16 @@ describe("a document card", () => {
       const withSection = documentView as (a: unknown, b: unknown) => CardRender;
       expect(() => withSection(UUID, id), String(id)).toThrow(/documentView/);
     }
+  });
+
+  it("refuses a place to open at that is no result's", () => {
+    const withQuote = documentView as (a: unknown, b: unknown, c: unknown) => CardRender;
+    const at = { node: UUID, from: 812, hash: "0b5e7f3a91c2d4e6" };
+    const bad = [7, {}, ["a"], "He raged.", { ...at, node: "../x" }, { ...at, from: "812" }];
+    for (const place of bad) {
+      expect(() => withQuote(UUID, UUID, place)).toThrow(/documentView/);
+    }
+    expect(() => documentView(UUID, null, at)).not.toThrow();
   });
 
   it("still opens a document, at a message or not, and the empty card", () => {

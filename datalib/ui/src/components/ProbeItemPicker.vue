@@ -19,6 +19,7 @@ import type {
 } from "@slickgrid-universal/common";
 import type { ProbeItem, ProbeItemKind } from "@/api";
 import { KEEP_COLUMN_WIDTHS } from "@/grid/columnLayout";
+import { keepKeyboard } from "@/grid/keepKeyboard";
 import { stampRowKeys } from "@/grid/rowKeys";
 import { TEXT_ONLY_GRID } from "@/grid/textOnly";
 
@@ -310,6 +311,7 @@ function createGrid() {
     opts,
     shown.value,
   ) as Grid;
+  keepKeyboard(bundle.slickGrid);
   bundle.slickGrid.onSelectedRowsChanged.subscribe(onSelectedRowsChanged);
   stampRowKeys(bundle.slickGrid, bundle.dataView, (item) => (item as ProbeItem).path);
   applySelection();

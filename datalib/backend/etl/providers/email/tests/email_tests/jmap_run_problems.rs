@@ -324,7 +324,7 @@ async fn emails(m: &Mirror) -> Vec<String> {
 /// Each `email_blobs` edge: its email, and whether its bytes landed.
 async fn blobs(m: &Mirror) -> Vec<(String, bool)> {
     m.read(|db: RawDb| async move {
-        test_sql!("SELECT email_id, blake3 IS NOT NULL FROM email_blobs ORDER BY email_id")
+        test_sql!("SELECT owner_id, blake3 IS NOT NULL FROM email_blobs ORDER BY owner_id")
             .query_as()
             .fetch_all(db.pool())
             .await

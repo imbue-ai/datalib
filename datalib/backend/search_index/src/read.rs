@@ -2,20 +2,25 @@
 //! vector with the messages it covers. Read-only, from files a step may
 //! be writing; each read is one snapshot of each. A document's chunks
 //! count only when they were cut from the rendering the keyword index
-//! holds: their sections are numbered in it.
+//! holds: a chunk names its node, and the node's sections are in it.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::vector_file::{self, GenerationGone, Mapped};
-use crate::IndexKey;
+use crate::{bm25, IndexKey, OwnPhrases};
 use anyhow::{bail, Context, Result};
-use datalib_sql::{sql, sql_id, Sql};
+use datalib_sql::{sql, Sql};
+use futures::TryStreamExt;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection, SqlitePool, SqlitePoolOptions};
 
 /// How many hashes go into one statement's bound JSON array.
 const BATCH: usize = 10_000;
+
+/// How many documents' pieces and chunks are read together to build them.
+const BUILT_AT_ONCE: usize = 500;
 
 /// How many times a read starts again when a compaction replaced the
 /// vectors file between reading its generation and opening it.
@@ -76,8 +81,9 @@ impl std::fmt::Debug for Held {
 pub struct HeldDoc {
     pub document_uuid: String,
     pub source_id: String,
-    /// Each section's message uuid, by `seq`.
-    pub sections: Vec<Option<String>>,
+    /// The uuid of each of its pieces, in order; the document's own for
+    /// text that is no message's.
+    pub pieces: Uuids,
     /// Its chunks that have a vector.
     pub chunks: Vec<HeldChunk>,
     /// The slot of each chunk's vector, by its place in `chunks`.
@@ -87,35 +93,162 @@ pub struct HeldDoc {
     missing: Vec<String>,
 }
 
+/// Uuids end to end in one string. A library holds over a million pieces,
+/// and a `String` each doubles what their text takes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Uuids {
+    text: String,
+    /// Where each ends in `text`.
+    ends: Vec<u32>,
+}
+
+impl Uuids {
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+
+    pub fn get(&self, at: usize) -> Option<&str> {
+        let end = *self.ends.get(at)? as usize;
+        let start = match at.checked_sub(1) {
+            Some(before) => self.ends[before] as usize,
+            None => 0,
+        };
+        self.text.get(start..end)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &str> {
+        self.range(0..self.len())
+    }
+
+    /// Those at the places in `at` there are.
+    fn range(&self, at: std::ops::Range<usize>) -> impl Iterator<Item = &str> {
+        at.map_while(|i| self.get(i))
+    }
+
+    fn push(&mut self, uuid: &str) -> Result<()> {
+        self.text.push_str(uuid);
+        self.ends.push(u32::try_from(self.text.len())?);
+        Ok(())
+    }
+
+    /// `uuids`, in no more room than they take.
+    fn of<'a>(uuids: impl Iterator<Item = &'a str>) -> Result<Uuids> {
+        let mut out = Uuids::default();
+        for uuid in uuids {
+            out.push(uuid)?;
+        }
+        out.text.shrink_to_fit();
+        out.ends.shrink_to_fit();
+        Ok(out)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeldChunk {
-    pub start: i64,
-    pub end: i64,
-    pub first_section: i64,
-    pub last_section: i64,
+    /// The place in [`HeldDoc::pieces`] of the piece its node starts at
+    /// ([`crate::IndexNode`]); `None` for the document's own node, which
+    /// starts at the first.
+    pub node: Option<u32>,
+    pub start: u32,
+    pub end: u32,
+    pub first_section: u32,
+    pub last_section: u32,
+}
+
+/// A chunk a search found and where its text is: what the render store
+/// draws again to quote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Passage {
+    /// The rendering and drawing it was cut from: its bytes are no place in
+    /// any other. `None` where the reader checks the words it gets instead.
+    pub key: Option<IndexKey>,
+    /// The node its bytes are counted from ([`crate::IndexNode`]).
+    pub node: String,
+    pub chunk: crate::chunk::Chunk,
+}
+
+/// A chunk a search found, as the document that holds it was read: a
+/// pointer and a number, kept for every hit a search finds, and made a
+/// [`Passage`] only for the rows a page quotes. It keeps that reading of
+/// the document alive, which is the same one the next reading shares
+/// unless the document changed.
+#[derive(Clone)]
+pub struct HeldPassage {
+    doc: Arc<HeldDoc>,
+    chunk: u32,
+}
+
+impl HeldPassage {
+    /// Chunk `chunk` of `doc`, `None` for a picture, which covers no text.
+    pub fn of(doc: &Arc<HeldDoc>, chunk: usize) -> Option<Self> {
+        doc.chunks.get(chunk).filter(|c| c.start < c.end)?;
+        Some(HeldPassage {
+            doc: doc.clone(),
+            chunk: u32::try_from(chunk).ok()?,
+        })
+    }
+
+    pub fn passage(&self) -> Option<Passage> {
+        self.doc.passage(self.chunk as usize)
+    }
+}
+
+impl PartialEq for HeldPassage {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.doc, &other.doc) && self.chunk == other.chunk
+    }
+}
+
+impl Eq for HeldPassage {}
+
+impl std::fmt::Debug for HeldPassage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldPassage")
+            .field("document_uuid", &self.doc.document_uuid)
+            .field("chunk", &self.chunk)
+            .finish()
+    }
 }
 
 impl HeldDoc {
+    /// Chunk `chunk` as a passage, `None` for a picture, which covers no
+    /// text.
+    pub fn passage(&self, chunk: usize) -> Option<Passage> {
+        let c = self.chunks.get(chunk).filter(|c| c.start < c.end)?;
+        let node = match c.node {
+            Some(at) => self.pieces.get(at as usize)?,
+            None => &self.document_uuid,
+        };
+        Some(Passage {
+            key: Some(self.key.clone()),
+            node: node.to_string(),
+            chunk: crate::chunk::Chunk {
+                start: c.start as usize,
+                end: c.end as usize,
+                first_section: c.first_section as usize,
+                last_section: c.last_section as usize,
+            },
+        })
+    }
+
     /// The message uuids chunk `chunk` covers.
     pub fn covered(&self, chunk: usize) -> impl Iterator<Item = &str> {
-        self.sections_of(chunk).iter().filter_map(Option::as_deref)
+        self.covered_rows(chunk)
+            .filter(|uuid| *uuid != self.document_uuid)
     }
 
     /// The row each section of `chunk` is: its message's, or for text
     /// that is no message's (a page's body), the document's own row.
     pub fn covered_rows(&self, chunk: usize) -> impl Iterator<Item = &str> {
-        self.sections_of(chunk)
-            .iter()
-            .map(|uuid| uuid.as_deref().unwrap_or(&self.document_uuid))
-    }
-
-    fn sections_of(&self, chunk: usize) -> &[Option<String>] {
         let c = &self.chunks[chunk];
-        let from = usize::try_from(c.first_section).unwrap_or(0);
-        let to = usize::try_from(c.last_section + 1).unwrap_or(0);
-        self.sections
-            .get(from..to.min(self.sections.len()))
-            .unwrap_or_default()
+        let start = c.node.map_or(0, |at| at as usize);
+        let from = start + c.first_section as usize;
+        let to = start + c.last_section as usize + 1;
+        self.pieces.range(from..to)
     }
 }
 
@@ -184,7 +317,7 @@ impl Held {
         &'a self,
         query: &[f32],
         keep: impl Fn(&'a HeldDoc) -> Option<F>,
-    ) -> Vec<(&'a HeldDoc, f32, usize)> {
+    ) -> Vec<(&'a Arc<HeldDoc>, f32, usize)> {
         let kept: Vec<Option<F>> = self.embedded.iter().map(|d| keep(d)).collect();
         let mut best: Vec<Option<(f32, u32)>> = vec![None; self.embedded.len()];
         let values = self.values();
@@ -217,7 +350,7 @@ impl Held {
         self.embedded
             .iter()
             .zip(best)
-            .filter_map(|(d, b)| b.map(|(score, c)| (d.as_ref(), score, c as usize)))
+            .filter_map(|(d, b)| b.map(|(score, c)| (d, score, c as usize)))
             .collect()
     }
 
@@ -244,8 +377,8 @@ impl Held {
 
 const DOCUMENTS_OF_SOURCE: Sql = sql!(
     "search_index.read.list_documents_of_source",
-    "SELECT document_uuid, text_hash_blake3, text_version FROM search_documents \
-      WHERE source_id = ?"
+    "SELECT document_uuid, text_hash_blake3, text_version \
+     FROM search_documents INDEXED BY search_documents_by_source WHERE source_id = ?"
 );
 
 /// What [`Reader::coverage_of`] reads: one source's documents, or every
@@ -320,7 +453,7 @@ impl Reader {
     pub async fn drawn_by_another_version(&self, source_id: &str) -> Result<bool> {
         let other: Option<i64> = sql!(
             "search_index.read.find_doc_of_other_version",
-            "SELECT 1 FROM search_documents \
+            "SELECT 1 FROM search_documents INDEXED BY search_documents_by_source \
               WHERE source_id = ?1 AND text_version != ?2 LIMIT 1"
         )
         .query_scalar()
@@ -342,6 +475,30 @@ impl Reader {
             .await
             .context("read the indexed documents")?;
         Ok(rows.into_iter().map(keyed).collect())
+    }
+
+    /// The documents of `source_id` with a piece not marked embedded, each
+    /// with the key it was filed with.
+    pub async fn not_embedded(&self, source_id: &str) -> Result<BTreeMap<String, IndexKey>> {
+        let rows: Vec<(String, String, u32)> = sql!(
+            "search_index.read.list_documents_not_embedded",
+            "SELECT d.document_uuid, d.text_hash_blake3, d.text_version \
+               FROM search_documents d INDEXED BY search_documents_by_source \
+              WHERE d.source_id = ? AND EXISTS (SELECT 1 FROM search_nodes n \
+                    INDEXED BY search_nodes_not_embedded \
+                    WHERE n.doc_id = d.doc_id AND n.embedded = 0 AND n.order_key IS NOT NULL)"
+        )
+        .query_as()
+        .bind(source_id)
+        .fetch_all(&self.index)
+        .await
+        .context("look for documents not embedded whole")?;
+        Ok(rows.into_iter().map(keyed).collect())
+    }
+
+    /// The names `source_id` was drawn with.
+    pub async fn names(&self, source_id: &str) -> Result<crate::Names> {
+        crate::names_of(&self.index, source_id).await
     }
 
     /// Whether `source_id`'s last keyword pass finished: until it does,
@@ -491,7 +648,7 @@ impl Reader {
             // One snapshot of the cache: the slots a read uses and the
             // committed part of the file it maps are of one commit.
             let mut tx = cache.begin().await?;
-            let held = self.held_in(&mut tx, cache_path, model, before).await;
+            let held = held_in(&self.index, &mut tx, cache_path, model, before).await;
             tx.rollback().await.ok();
             match held {
                 Err(e) if e.downcast_ref::<GenerationGone>().is_some() && tries + 1 < TRIES => {
@@ -522,223 +679,229 @@ impl Reader {
             }
         }
     }
+}
 
-    async fn held_in(
-        &self,
-        conn: &mut SqliteConnection,
-        cache_path: &Path,
-        model: &str,
-        before: Option<&Held>,
-    ) -> Result<Held> {
-        let started = std::time::Instant::now();
-        // Nothing embedded yet is the usual state until a sync turns
-        // embedding on.
-        let any: Option<i64> = sql!(
-            "search_index.read.find_a_held_vector",
-            "SELECT 1 FROM vectors WHERE model = ? AND slot IS NOT NULL LIMIT 1"
-        )
-        .query_scalar()
-        .bind(model)
-        .fetch_optional(&mut *conn)
-        .await
-        .context("look for a cached vector")?;
-        let at = vector_file::read(&mut *conn, model).await?;
-        let (Some(_), Some(at)) = (any, at) else {
-            return Ok(Held::default());
-        };
-        let dim = at.dim;
-        if before.is_some_and(|b| b.dim != 0 && b.dim != dim) {
-            bail!(
-                "cached vectors of {dim} dimensions, and {} held",
-                before.map_or(0, |b| b.dim)
-            );
+/// [`Reader::held_after`] in one snapshot of the cache.
+async fn held_in(
+    index: &SqlitePool,
+    conn: &mut SqliteConnection,
+    cache_path: &Path,
+    model: &str,
+    before: Option<&Held>,
+) -> Result<Held> {
+    let started = std::time::Instant::now();
+    // Nothing embedded yet is the usual state until a sync turns
+    // embedding on.
+    let any: Option<i64> = sql!(
+        "search_index.read.find_a_held_vector",
+        "SELECT 1 FROM vectors WHERE model = ? AND slot IS NOT NULL LIMIT 1"
+    )
+    .query_scalar()
+    .bind(model)
+    .fetch_optional(&mut *conn)
+    .await
+    .context("look for a cached vector")?;
+    let at = vector_file::read(&mut *conn, model).await?;
+    let (Some(_), Some(at)) = (any, at) else {
+        return Ok(Held::default());
+    };
+    let dim = at.dim;
+    if before.is_some_and(|b| b.dim != 0 && b.dim != dim) {
+        bail!(
+            "cached vectors of {dim} dimensions, and {} held",
+            before.map_or(0, |b| b.dim)
+        );
+    }
+    // A document's slots are in its generation of the file alone.
+    let before = before.filter(|b| b.generation() == Some(at.generation));
+    let mapped = Arc::new(Mapped::open(cache_path, model, &at)?);
+    let cut = crate::chunked::read_cut(&mut *conn, model).await?;
+    // One snapshot of the index: a document's pieces are read after it is
+    // listed, and must be of the rendering listed. It ends before the long
+    // read of the cache, since the index cannot check its log point past an
+    // open one.
+    let mut index = index.begin().await?;
+    let docs: Vec<DocRow> = sql!(
+        "search_index.read.list_documents_with_ids",
+        "SELECT doc_id, document_uuid, source_id, text_hash_blake3, text_version \
+           FROM search_documents"
+    )
+    .query_as()
+    .fetch_all(&mut *index)
+    .await
+    .context("read the indexed documents")?;
+    let unmoved = |row: &DocRow| {
+        let d = before?.docs.get(&row.document_uuid)?;
+        (d.source_id == row.source_id && d.key == row.key()).then_some(d)
+    };
+    let mut held: BTreeMap<String, Arc<HeldDoc>> = BTreeMap::new();
+    let mut build: Vec<DocRow> = Vec::new();
+    let mut waiting: Vec<(DocRow, &Arc<HeldDoc>)> = Vec::new();
+    let mut listed = 0;
+    for row in docs {
+        if cut.get(&row.document_uuid) != Some(&row.key()) {
+            continue;
         }
-        // A document's slots are in its generation of the file alone.
-        let before = before.filter(|b| b.generation() == Some(at.generation));
-        let mapped = Arc::new(Mapped::open(cache_path, model, &at)?);
-        let docs: Vec<DocRow> = sql!(
-            "search_index.read.list_documents_with_ids",
-            "SELECT doc_id, document_uuid, source_id, text_hash_blake3, text_version \
-               FROM search_documents"
-        )
-        .query_as()
-        .fetch_all(&self.index)
-        .await
-        .context("read the indexed documents")?;
-        let cut = crate::chunked::read_cut(&mut *conn, model).await?;
-        let unmoved = |row: &DocRow| {
-            let d = before?.docs.get(&row.document_uuid)?;
-            (d.source_id == row.source_id && d.key == row.key()).then_some(d)
-        };
-        let mut held: BTreeMap<String, Arc<HeldDoc>> = BTreeMap::new();
-        let mut build: Vec<DocRow> = Vec::new();
-        let mut waiting: Vec<(DocRow, &Arc<HeldDoc>)> = Vec::new();
-        let mut listed = 0;
-        for row in docs {
-            if cut.get(&row.document_uuid) != Some(&row.key()) {
-                continue;
-            }
-            listed += 1;
-            match unmoved(&row) {
-                Some(d) if d.missing.is_empty() => {
-                    held.insert(row.document_uuid, d.clone());
-                }
-                Some(d) => waiting.push((row, d)),
-                None => build.push(row),
-            }
-        }
-        let kept = held.len();
-        let asked: Vec<&str> = waiting
-            .iter()
-            .flat_map(|(_, d)| d.missing.iter().map(String::as_str))
-            .collect();
-        let arrived = vectors_held(&mut *conn, model, &asked).await?;
-        for (row, d) in waiting {
-            if d.missing.iter().any(|h| arrived.contains(h)) {
-                build.push(row);
-            } else {
+        listed += 1;
+        match unmoved(&row) {
+            Some(d) if d.missing.is_empty() => {
                 held.insert(row.document_uuid, d.clone());
             }
+            Some(d) => waiting.push((row, d)),
+            None => build.push(row),
         }
-        let built = build.len();
-        let whole = built * 2 >= listed;
-        for doc in self
-            .build(&mut *conn, model, &mapped, &build, whole)
-            .await?
-        {
-            held.insert(doc.document_uuid.clone(), Arc::new(doc));
-        }
-        let held = Held::new(dim, held, mapped);
-        tracing::info!(
-            kept,
-            built,
-            whole,
-            generation = at.generation,
-            chunks = held.chunks(),
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            "read the held vectors"
-        );
-        Ok(held)
     }
-
-    /// `docs` as [`HeldDoc`]s: their sections from the index, their chunks
-    /// and each chunk's slot from the cache. For most of the library
-    /// (`whole`) the slots are read in one pass in key order; for a few,
-    /// by key.
-    async fn build(
-        &self,
-        conn: &mut SqliteConnection,
-        model: &str,
-        mapped: &Mapped,
-        rows: &[DocRow],
-        whole: bool,
-    ) -> Result<Vec<HeldDoc>> {
-        let refs: Vec<&DocRow> = rows.iter().collect();
-        let mut sections_of = self.sections_of(&refs, whole).await?;
-        let mut filed = if whole {
-            crate::chunked::read_filed(&mut *conn, model, None).await?
+    drop(cut);
+    let kept = held.len();
+    let asked: Vec<&str> = waiting
+        .iter()
+        .flat_map(|(_, d)| d.missing.iter().map(String::as_str))
+        .collect();
+    let arrived = vectors_held(&mut *conn, model, &asked).await?;
+    for (row, d) in waiting {
+        if d.missing.iter().any(|h| arrived.contains(h)) {
+            build.push(row);
         } else {
-            let uuids: Vec<String> = rows.iter().map(|r| r.document_uuid.clone()).collect();
-            crate::chunked::read_filed(&mut *conn, model, Some(&uuids)).await?
-        };
-        let mut building: Vec<Building> = Vec::with_capacity(rows.len());
-        let mut filed_of: Vec<Vec<crate::FiledChunk>> = Vec::with_capacity(rows.len());
-        for row in rows {
+            held.insert(row.document_uuid, d.clone());
+        }
+    }
+    let built = build.len();
+    let whole = built * 2 >= listed;
+    let build = with_pieces(&mut index, build).await?;
+    index.rollback().await.context("let the index go")?;
+    for doc in build_docs(&mut *conn, model, &mapped, build, whole).await? {
+        held.insert(doc.document_uuid.clone(), Arc::new(doc));
+    }
+    let held = Held::new(dim, held, mapped);
+    tracing::info!(
+        kept,
+        built,
+        whole,
+        generation = at.generation,
+        chunks = held.chunks(),
+        elapsed_ms = started.elapsed().as_millis() as u64,
+        "read the held vectors"
+    );
+    Ok(held)
+}
+
+/// `rows` as [`HeldDoc`]s: their chunks and each chunk's slot from the
+/// cache. The text rows of a large library come to several times what is
+/// kept of them, so they are read for [`BUILT_AT_ONCE`] documents at a time
+/// and let go. For most of the library (`whole`) the slots are read in one
+/// pass in key order; for a few, by key.
+async fn build_docs(
+    conn: &mut SqliteConnection,
+    model: &str,
+    mapped: &Mapped,
+    mut rows: Vec<(DocRow, Uuids)>,
+    whole: bool,
+) -> Result<Vec<HeldDoc>> {
+    let mut building: Vec<Building> = Vec::with_capacity(rows.len());
+    // About a chunk a piece.
+    let mut wanted: Vec<Wanted> = Vec::with_capacity(rows.iter().map(|(_, p)| p.len()).sum());
+    while !rows.is_empty() {
+        let batch = rows.split_off(rows.len().saturating_sub(BUILT_AT_ONCE));
+        let uuids: Vec<String> = batch.iter().map(|(r, _)| r.document_uuid.clone()).collect();
+        let mut filed = crate::chunked::read_filed(&mut *conn, model, Some(&uuids)).await?;
+        for (row, pieces) in batch {
             let Some((_, chunks)) = filed.remove(&row.document_uuid) else {
                 continue;
             };
-            building.push(Building {
-                doc: HeldDoc {
-                    document_uuid: row.document_uuid.clone(),
-                    source_id: row.source_id.clone(),
-                    sections: sections_of.remove(&row.doc_id).unwrap_or_default(),
-                    chunks: Vec::new(),
-                    slots: Vec::new(),
-                    key: row.key(),
-                    missing: Vec::new(),
-                },
-                found: vec![Found::Not; chunks.len()],
-            });
-            filed_of.push(chunks);
-        }
-        drop(filed);
-        let mut wanted: Vec<(&str, u32, u32)> = Vec::new();
-        for (d, chunks) in filed_of.iter().enumerate() {
-            for (c, chunk) in chunks.iter().enumerate() {
-                wanted.push((chunk.hash.as_str(), u32::try_from(d)?, u32::try_from(c)?));
+            let doc = u32::try_from(building.len())?;
+            for (chunk, c) in chunks.iter().enumerate() {
+                wanted.push(Wanted {
+                    hash: hash_bytes(&c.hash)?,
+                    doc,
+                    chunk: u32::try_from(chunk)?,
+                });
             }
+            building.push(Building::new(row, pieces, chunks)?);
         }
-        wanted.sort_unstable();
-        let committed = mapped.at.slots;
-        let mut take = |hash: &str, slot: Option<i64>| -> Result<()> {
-            let from = wanted.partition_point(|(h, ..)| *h < hash);
-            let to = from + wanted[from..].partition_point(|(h, ..)| *h == hash);
-            let found = match slot {
-                None => Found::Zero,
-                Some(s) if u64::try_from(s).is_ok_and(|s| s < committed) => Found::In(s as u32),
-                Some(s) => {
-                    bail!("the inference cache names slot {s}, past the {committed} committed")
-                }
-            };
-            for (_, d, c) in &wanted[from..to] {
-                building[*d as usize].found[*c as usize] = found;
-            }
-            Ok(())
-        };
-        if whole {
-            scan_slots(&mut *conn, model, &mut take).await?;
-        } else {
-            let mut hashes: Vec<&str> = wanted.iter().map(|(h, ..)| *h).collect();
-            hashes.dedup();
-            slots_by_key(&mut *conn, model, &hashes, &mut take).await?;
-        }
-        building
-            .into_iter()
-            .zip(filed_of)
-            .map(|(b, filed)| b.finish(filed))
-            .collect()
     }
+    drop(rows);
+    wanted.sort_unstable();
+    let committed = mapped.at.slots;
+    let mut take = |hash: &str, slot: Option<i64>| -> Result<()> {
+        let hash = hash_bytes(hash)?;
+        let from = wanted.partition_point(|w| w.hash < hash);
+        let to = from + wanted[from..].partition_point(|w| w.hash == hash);
+        let found = match slot {
+            None => Found::Zero,
+            Some(s) if u64::try_from(s).is_ok_and(|s| s < committed) => Found::In(s as u32),
+            Some(s) => {
+                bail!("the inference cache names slot {s}, past the {committed} committed")
+            }
+        };
+        for w in &wanted[from..to] {
+            building[w.doc as usize].found[w.chunk as usize] = found;
+        }
+        Ok(())
+    };
+    if whole {
+        scan_slots(&mut *conn, model, &mut take).await?;
+    } else {
+        let mut hashes: Vec<[u8; 32]> = wanted.iter().map(|w| w.hash).collect();
+        hashes.dedup();
+        slots_by_key(&mut *conn, model, &hashes, &mut take).await?;
+    }
+    for w in &wanted {
+        let b = &mut building[w.doc as usize];
+        if b.found[w.chunk as usize] == Found::Not {
+            b.doc.missing.push(hash_hex(&w.hash));
+        }
+    }
+    drop(wanted);
+    Ok(building.into_iter().map(Building::finish).collect())
+}
 
-    /// Each of `docs`' sections' message uuids, by `seq`: for most of the
-    /// index (`whole`) read in one pass, for a few by key.
-    async fn sections_of(
-        &self,
-        docs: &[&DocRow],
-        whole: bool,
-    ) -> Result<HashMap<i64, Vec<Option<String>>>> {
-        let ids: HashSet<i64> = docs.iter().map(|r| r.doc_id).collect();
-        let mut out: HashMap<i64, Vec<Option<String>>> = HashMap::new();
-        let mut add = |rows: Vec<(i64, Option<String>)>| {
-            for (doc, uuid) in rows.into_iter().filter(|(doc, _)| ids.contains(doc)) {
-                out.entry(doc).or_default().push(uuid);
-            }
-        };
-        if whole {
-            add(sql!(
-                "search_index.read.list_all_sections",
-                "SELECT doc_id, uuid FROM search_sections ORDER BY doc_id, seq"
-            )
-            .query_as()
-            .fetch_all(&self.index)
-            .await
-            .context("read the indexed sections")?);
-        } else {
-            let ids: Vec<i64> = ids.iter().copied().collect();
-            for batch in ids.chunks(BATCH) {
-                add(sql!(
-                    "search_index.read.list_sections_of_documents",
-                    "SELECT doc_id, uuid FROM search_sections \
-                      WHERE doc_id IN (SELECT value FROM json_each(?)) ORDER BY doc_id, seq"
-                )
-                .query_as()
-                .bind(serde_json::to_string(batch)?)
-                .fetch_all(&self.index)
-                .await
-                .context("read the indexed sections")?);
-            }
+/// Each of `docs` with its pieces' uuids, read [`BUILT_AT_ONCE`] documents
+/// at a time: a piece's order key is several times its uuid.
+async fn with_pieces(
+    index: &mut SqliteConnection,
+    mut docs: Vec<DocRow>,
+) -> Result<Vec<(DocRow, Uuids)>> {
+    // The order the pieces are stored in.
+    docs.sort_unstable_by_key(|r| r.doc_id);
+    let mut out = Vec::with_capacity(docs.len());
+    let mut docs = docs.into_iter().peekable();
+    while docs.peek().is_some() {
+        let batch: Vec<DocRow> = docs.by_ref().take(BUILT_AT_ONCE).collect();
+        let mut pieces_of = pieces_of(&mut *index, &batch).await?;
+        for row in batch {
+            let pieces = pieces_of.remove(&row.doc_id).unwrap_or_default();
+            out.push((row, pieces));
         }
-        Ok(out)
     }
+    Ok(out)
+}
+
+/// The uuid of each of `docs`' pieces, in order.
+async fn pieces_of(index: &mut SqliteConnection, docs: &[DocRow]) -> Result<HashMap<i64, Uuids>> {
+    let ids: Vec<i64> = docs.iter().map(|r| r.doc_id).collect();
+    let rows: Vec<(i64, String, String)> = sql!(
+        "search_index.read.list_pieces_of_documents",
+        "SELECT doc_id, order_key, uuid FROM search_nodes \
+          WHERE doc_id IN (SELECT value FROM json_each(?)) AND order_key IS NOT NULL"
+    )
+    .query_as()
+    .bind(serde_json::to_string(&ids)?)
+    .fetch_all(&mut *index)
+    .await
+    .context("read the indexed pieces")?;
+    let mut out: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+    for (doc, order_key, uuid) in rows {
+        out.entry(doc).or_default().push((order_key, uuid));
+    }
+    out.into_iter()
+        .map(|(doc, mut pieces)| {
+            pieces.sort_unstable();
+            Ok((
+                doc,
+                Uuids::of(pieces.iter().map(|(_, uuid)| uuid.as_str()))?,
+            ))
+        })
+        .collect()
 }
 
 /// [`Reader::held_images`] in one snapshot of the cache.
@@ -774,19 +937,20 @@ async fn held_images_in(
             .or_insert_with(|| HeldDoc {
                 document_uuid,
                 source_id,
-                sections: Vec::new(),
+                pieces: Uuids::default(),
                 chunks: Vec::new(),
                 slots: Vec::new(),
                 key: IndexKey::default(),
                 missing: Vec::new(),
             });
-        let at = doc.sections.len() as i64;
-        doc.sections.push(Some(node_uuid));
+        let at = u32::try_from(doc.pieces.len())?;
+        doc.pieces.push(&node_uuid)?;
         doc.chunks.push(HeldChunk {
+            node: Some(at),
             start: 0,
             end: 0,
-            first_section: at,
-            last_section: at,
+            first_section: 0,
+            last_section: 0,
         });
         doc.slots.push(slot);
     }
@@ -807,35 +971,89 @@ enum Found {
     Zero,
 }
 
-/// A document being built: what was found of each filed chunk.
+/// A filed chunk whose vector is looked for: chunk `chunk` of the
+/// `doc`th document being built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Wanted {
+    hash: [u8; 32],
+    doc: u32,
+    chunk: u32,
+}
+
+/// A chunk's hash as the bytes its hex spells, a quarter of what the
+/// text takes held a million times over.
+fn hash_bytes(hash: &str) -> Result<[u8; 32]> {
+    let hash = blake3::Hash::from_hex(hash)
+        .with_context(|| format!("a chunk's hash is not BLAKE3 in hex: {hash:?}"))?;
+    Ok(*hash.as_bytes())
+}
+
+fn hash_hex(hash: &[u8; 32]) -> String {
+    blake3::Hash::from_bytes(*hash).to_hex().to_string()
+}
+
+/// A document being built with every filed chunk in it, and what was
+/// found of each.
 struct Building {
     doc: HeldDoc,
     found: Vec<Found>,
 }
 
 impl Building {
-    /// The document with the chunks whose vector was found in a slot, in
-    /// order; the others' hashes are what it waits for.
-    fn finish(self, filed: Vec<crate::FiledChunk>) -> Result<HeldDoc> {
-        let Building { mut doc, found } = self;
-        for (crate::FiledChunk { chunk, hash }, found) in filed.into_iter().zip(found) {
-            match found {
-                Found::Not => doc.missing.push(hash),
-                Found::Zero => {}
-                Found::In(slot) => {
-                    doc.slots.push(slot);
-                    doc.chunks.push(HeldChunk {
-                        start: i64::try_from(chunk.start)?,
-                        end: i64::try_from(chunk.end)?,
-                        first_section: i64::try_from(chunk.first_section)?,
-                        last_section: i64::try_from(chunk.last_section)?,
-                    });
-                }
-            }
+    fn new(row: DocRow, pieces: Uuids, filed: Vec<crate::FiledChunk>) -> Result<Building> {
+        // Where each node's first piece is.
+        let mut at: HashMap<&str, u32> = HashMap::with_capacity(pieces.len());
+        for (i, uuid) in pieces.iter().enumerate() {
+            at.entry(uuid).or_insert(u32::try_from(i)?);
         }
-        doc.slots.shrink_to_fit();
+        let mut chunks = Vec::with_capacity(filed.len());
+        for crate::FiledChunk { node, chunk, .. } in &filed {
+            let of_document = *node == row.document_uuid;
+            let node = match at.get(node.as_str()) {
+                _ if of_document => None,
+                Some(at) => Some(*at),
+                None => bail!(
+                    "document {} has chunks of a piece {node} the index does not hold",
+                    row.document_uuid
+                ),
+            };
+            chunks.push(HeldChunk {
+                node,
+                start: u32::try_from(chunk.start)?,
+                end: u32::try_from(chunk.end)?,
+                first_section: u32::try_from(chunk.first_section)?,
+                last_section: u32::try_from(chunk.last_section)?,
+            });
+        }
+        Ok(Building {
+            found: vec![Found::Not; chunks.len()],
+            doc: HeldDoc {
+                key: row.key(),
+                document_uuid: row.document_uuid,
+                source_id: row.source_id,
+                pieces,
+                chunks,
+                slots: Vec::new(),
+                missing: Vec::new(),
+            },
+        })
+    }
+
+    /// The document with only the chunks whose vector is in a slot.
+    fn finish(self) -> HeldDoc {
+        let Building { mut doc, found } = self;
+        doc.slots = found
+            .iter()
+            .filter_map(|f| match f {
+                Found::In(slot) => Some(*slot),
+                Found::Not | Found::Zero => None,
+            })
+            .collect();
+        let mut found = found.into_iter();
+        doc.chunks
+            .retain(|_| matches!(found.next(), Some(Found::In(_))));
         doc.chunks.shrink_to_fit();
-        Ok(doc)
+        doc
     }
 }
 
@@ -905,7 +1123,7 @@ async fn scan_slots(
 async fn slots_by_key(
     conn: &mut SqliteConnection,
     model: &str,
-    hashes: &[&str],
+    hashes: &[[u8; 32]],
     take: &mut impl FnMut(&str, Option<i64>) -> Result<()>,
 ) -> Result<()> {
     for batch in hashes.chunks(BATCH) {
@@ -916,7 +1134,9 @@ async fn slots_by_key(
         )
         .query_as()
         .bind(model)
-        .bind(serde_json::to_string(batch)?)
+        .bind(serde_json::to_string(
+            &batch.iter().map(hash_hex).collect::<Vec<_>>(),
+        )?)
         .fetch_all(&mut *conn)
         .await
         .context("read the cached slots")?;
@@ -960,12 +1180,12 @@ fn keyed((uuid, text_hash_blake3, text_version): KeyRow) -> (String, IndexKey) {
     )
 }
 
-/// A page being matched: each term's best piece score so far, and which
-/// of the terms each piece holds, a bit per term.
-#[derive(Clone)]
+/// A page being matched: each term's best piece score, `None` until the
+/// term is found on it, and which of the terms each piece holds, a bit per
+/// term.
 struct Page {
     document_uuid: String,
-    best: Vec<f64>,
+    best: Vec<Option<f64>>,
     holds: HashMap<i64, (Option<String>, u64)>,
 }
 
@@ -978,203 +1198,336 @@ pub struct MessageHit {
     pub uuid: Option<String>,
 }
 
-/// What a search's filters keep: the documents they keep whole, and the
-/// rows they keep of the rest, by uuid. A piece that is no message's (a
-/// page's body) is its document's own row.
-pub struct KeptRows<'a> {
-    pub whole: Vec<&'a str>,
-    pub messages: Vec<&'a str>,
+/// What a search's filters keep of one document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// The document's own row and no other: all of it.
+    Whole,
+    /// Only these rows, by uuid. A piece that is no message's (a page's
+    /// body) is the document's own row.
+    Sections(HashSet<String>),
 }
 
-/// [`KeptRows`] as each words statement binds it: whether there is a
-/// filter, then the messages and the documents it keeps, each a JSON array.
-type Bound = (bool, String, String);
+/// What a search's filters keep, by document: one not here is left out.
+pub type KeptDocuments = HashMap<String, Kept>;
 
-fn bound(kept: Option<&KeptRows<'_>>) -> Result<Bound> {
-    Ok(match kept {
-        Some(k) => (
-            true,
-            serde_json::to_string(&k.messages)?,
-            serde_json::to_string(&k.whole)?,
-        ),
-        None => (false, "[]".to_string(), "[]".to_string()),
-    })
+/// Words as the FTS5 query a search asks of each of the index's rows, a
+/// document's title or one of its pieces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordsQuery {
+    pub text: String,
+    pub own: OwnPhrases,
 }
 
-/// The condition on a `hit` row that keeps it, taking a [`Bound`]: no
-/// filter, its row kept, or its document kept whole.
-const KEEPS: &str =
-    "(NOT ? OR COALESCE(hit.uuid, hit.document_uuid) IN (SELECT value FROM json_each(?)) \
-     OR hit.document_uuid IN (SELECT value FROM json_each(?)))";
+impl WordsQuery {
+    /// A row holding every one of `terms`, each an FTS5 phrase or group as
+    /// typed, in its own words or its context (its document's title and
+    /// the names above it), and at least one of them in its own: a row
+    /// found by its context alone is the place above it that the words
+    /// name, which is found by its own title. One term is asked of the
+    /// row's own words alone. `None` with no term. The first half names no
+    /// columns: naming all three asks the same and takes twice as long.
+    pub fn every(terms: &[String]) -> Option<WordsQuery> {
+        match terms {
+            [] => None,
+            [_] => Some(Self::any_own(terms)),
+            _ => Some(WordsQuery {
+                text: format!(
+                    "({}) AND {{title body}} : ({})",
+                    terms.join(" AND "),
+                    terms.join(" OR ")
+                ),
+                own: OwnPhrases::SecondHalf,
+            }),
+        }
+    }
+
+    /// One term of a page's, which may be in any of its rows' context;
+    /// [`WordsQuery::any_own`] then asks that one of the page's terms is
+    /// in its own words.
+    pub(crate) fn with_context(term: &str) -> WordsQuery {
+        WordsQuery {
+            text: format!("({term})"),
+            own: OwnPhrases::None,
+        }
+    }
+
+    /// A row holding any of `terms` in its own words.
+    pub(crate) fn any_own(terms: &[String]) -> WordsQuery {
+        WordsQuery {
+            text: format!("{{title body}} : ({})", terms.join(" OR ")),
+            own: OwnPhrases::All,
+        }
+    }
+}
+
+/// A document's title or one of its pieces that holds a [`WordsQuery`], of
+/// those a search keeps.
+struct Piece {
+    doc_id: i64,
+    document_uuid: String,
+    node_id: i64,
+    /// The row it is found on: its message, or `None` for the document's own.
+    uuid: Option<String>,
+    title: bool,
+    score: f64,
+}
+
+impl Piece {
+    /// A document opens on a piece that says the words, and only where
+    /// none does on its title.
+    fn opens_before(&self, other: &Piece) -> bool {
+        (!self.title, self.score) > (!other.title, other.score)
+    }
+}
+
+/// Whether the filters keep a match on `uuid` of `document`, or on its
+/// title, which is every one of its rows': a subject is every email's in
+/// the thread.
+fn is_kept(kept: Option<&KeptDocuments>, document: &str, uuid: Option<&str>, title: bool) -> bool {
+    let Some(kept) = kept else { return true };
+    match kept.get(document) {
+        None => false,
+        Some(Kept::Whole) => true,
+        Some(Kept::Sections(rows)) => title || rows.contains(uuid.unwrap_or(document)),
+    }
+}
+
+/// A word this many rows hold is common, and which of two common words more
+/// hold is not worth reading further to learn.
+const COMMON: i64 = 100_000;
+
+/// Which documents a statement looks for words in.
+#[derive(Clone, Copy)]
+enum Among<'a> {
+    Every,
+    /// The pages: documents that are no conversation.
+    Pages,
+    /// These pages, by `doc_id`.
+    ThesePages(&'a [i64]),
+}
 
 impl Reader {
-    /// The documents whose best message `kept` keeps holds `query`, an FTS5
-    /// query, of `sources` (all when `None`), best first by that message's
-    /// BM25, at most `limit`, each with that message. Each document's best
-    /// is taken before the cut (SQLite gives a bare column of the row
-    /// `MAX` chose), so one long chat cannot fill it.
+    /// The documents whose best message `kept` keeps holds `query`,
+    /// of `sources` (all when `None`), best first by that message's
+    /// BM25, each with that message. Every one of them: a list cut to its
+    /// best would lose the newest, once sorted by date.
     pub async fn words(
         &self,
-        query: &str,
+        query: &WordsQuery,
         sources: Option<&[String]>,
-        kept: Option<&KeptRows<'_>>,
-        limit: usize,
+        kept: Option<&KeptDocuments>,
     ) -> Result<Vec<MessageHit>> {
-        let (filtered, messages, whole) = bound(kept)?;
-        // Audited: `KEEPS` is a literal.
-        let sql = Sql::dynamic(
-            sql_id!("search_index.read.rank_documents_by_words"),
-            format!(
-                "WITH m AS MATERIALIZED ( \
-                 SELECT rowid AS section_id, -bm25(search_fts, 2.0, 1.0) AS score \
-                   FROM search_fts WHERE search_fts MATCH ?), \
-             hit AS MATERIALIZED ( \
-                 SELECT d.document_uuid, s.uuid, m.score \
-                   FROM m JOIN search_sections s ON s.section_id = m.section_id \
-                   JOIN search_documents d ON d.doc_id = s.doc_id \
-                  WHERE NOT ? OR d.source_id IN (SELECT value FROM json_each(?))) \
-             SELECT document_uuid, uuid, MAX(score) AS score FROM hit WHERE {KEEPS} \
-              GROUP BY document_uuid ORDER BY score DESC, document_uuid LIMIT ?"
-            ),
-        );
-        let rows: Vec<(String, Option<String>, f64)> = sql
-            .query_as()
-            .bind(query)
-            .bind(sources.is_some())
-            .bind(serde_json::to_string(&sources.unwrap_or_default())?)
-            .bind(filtered)
-            .bind(messages)
-            .bind(whole)
-            .bind(i64::try_from(limit)?)
-            .fetch_all(&self.index)
-            .await
-            .with_context(|| format!("match {query:?} in the search index"))?;
-        Ok(rows
-            .into_iter()
-            .map(|(document_uuid, uuid, score)| MessageHit {
-                document_uuid,
-                score,
-                uuid,
-            })
-            .collect())
+        let mut best: HashMap<i64, Piece> = HashMap::new();
+        self.each_piece(query, sources, kept, Among::Every, |piece| {
+            match best.entry(piece.doc_id) {
+                Entry::Occupied(mut held) => {
+                    let score = held.get().score.max(piece.score);
+                    if piece.opens_before(held.get()) {
+                        held.insert(piece);
+                    }
+                    held.get_mut().score = score;
+                }
+                Entry::Vacant(free) => {
+                    free.insert(piece);
+                }
+            }
+        })
+        .await?;
+        let hits = best.into_values().map(|p| MessageHit {
+            document_uuid: p.document_uuid,
+            score: p.score,
+            uuid: p.uuid,
+        });
+        Ok(best_first(hits.collect()))
     }
 
     /// Pages (documents that are no conversation) holding every one of
-    /// `terms`, each an FTS5 query, somewhere among the pieces `kept`
-    /// keeps, of `sources` (all when `None`): a page's pieces are parts of
-    /// one thing, where a conversation's messages are each said on their
-    /// own. Best first by the sum of each term's best piece's BM25, at most
-    /// `limit`, each landing on the piece holding the most of the terms, an
-    /// item before the text above them.
+    /// `terms`, each an FTS5 phrase or group as typed, somewhere among the
+    /// pieces `kept` keeps, of `sources` (all when `None`): a page's pieces
+    /// are parts of one thing, where a conversation's messages are each
+    /// said on their own. A term may be in the pieces' context, as long as
+    /// one of them is in the page's own words ([`WordsQuery::every`]).
+    /// The terms are looked for rarest first, each only in the pages the
+    /// ones before it left. Best first by the sum of each term's best
+    /// piece's BM25, each landing on the piece holding the most of the
+    /// terms, an item before the text above them.
     pub async fn page_words(
         &self,
         terms: &[String],
         sources: Option<&[String]>,
-        kept: Option<&KeptRows<'_>>,
-        limit: usize,
+        kept: Option<&KeptDocuments>,
     ) -> Result<Vec<MessageHit>> {
-        let kept = bound(kept)?;
         let mut pages: HashMap<i64, Page> = HashMap::new();
-        for (i, term) in terms.iter().enumerate() {
+        for (nth, i) in self.rarest_first(terms).await?.into_iter().enumerate() {
+            let term = WordsQuery::with_context(&terms[i]);
             let candidates: Vec<i64> = pages.keys().copied().collect();
-            let rows = self
-                .term_pieces(
-                    term,
-                    sources,
-                    &kept,
-                    (i > 0).then_some(candidates.as_slice()),
-                )
-                .await?;
-            let mut next: HashMap<i64, Page> = HashMap::new();
-            for (doc_id, document_uuid, seq, uuid, score) in rows {
-                let page = match pages.get(&doc_id) {
-                    Some(held) if i > 0 => next.entry(doc_id).or_insert_with(|| held.clone()),
-                    None if i == 0 => next.entry(doc_id).or_insert_with(|| Page {
-                        document_uuid,
-                        best: Vec::new(),
-                        holds: HashMap::new(),
-                    }),
-                    _ => continue,
-                };
-                if page.best.len() == i {
-                    page.best.push(score);
-                } else if let Some(b) = page.best.get_mut(i) {
-                    *b = b.max(score);
-                }
-                page.holds.entry(seq).or_insert((uuid, 0)).1 |= 1u64 << i.min(63);
-            }
-            pages = next;
+            let among = match nth {
+                0 => Among::Pages,
+                _ => Among::ThesePages(&candidates),
+            };
+            self.each_piece(&term, sources, kept, among, |piece| {
+                let page = pages.entry(piece.doc_id).or_insert_with(|| Page {
+                    document_uuid: piece.document_uuid,
+                    best: vec![None; terms.len()],
+                    holds: HashMap::new(),
+                });
+                let best = page.best[i].get_or_insert(piece.score);
+                *best = best.max(piece.score);
+                page.holds.entry(piece.node_id).or_insert((piece.uuid, 0)).1 |= 1u64 << i.min(63);
+            })
+            .await?;
+            pages.retain(|_, page| page.best[i].is_some());
             if pages.is_empty() {
                 return Ok(Vec::new());
             }
         }
-        let mut hits: Vec<MessageHit> = pages
+        let candidates: Vec<i64> = pages.keys().copied().collect();
+        let mut own: HashSet<i64> = HashSet::new();
+        let among = Among::ThesePages(&candidates);
+        self.each_piece(&WordsQuery::any_own(terms), sources, kept, among, |piece| {
+            own.insert(piece.doc_id);
+        })
+        .await?;
+        pages.retain(|doc_id, _| own.contains(doc_id));
+        let hits = pages
             .into_values()
             .map(|p| {
                 let landing = p
                     .holds
                     .iter()
-                    .max_by_key(|(seq, (uuid, held))| {
-                        (held.count_ones(), uuid.is_some(), std::cmp::Reverse(**seq))
+                    .max_by_key(|(node, (uuid, held))| {
+                        (held.count_ones(), uuid.is_some(), std::cmp::Reverse(**node))
                     })
                     .and_then(|(_, (uuid, _))| uuid.clone());
                 MessageHit {
                     document_uuid: p.document_uuid,
-                    score: p.best.iter().sum(),
+                    score: p.best.iter().flatten().sum(),
                     uuid: landing,
                 }
             })
             .collect();
-        hits.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.document_uuid.cmp(&b.document_uuid))
-        });
-        hits.truncate(limit);
-        Ok(hits)
+        Ok(best_first(hits))
     }
 
-    /// The pieces of pages holding `term` that `kept` keeps: `(doc_id,
-    /// document_uuid, seq, uuid, score)`, of `within` documents when given.
-    async fn term_pieces(
+    /// The places in `terms` of each term, the one the fewest rows hold
+    /// first: it leaves few pages, and a common word is then looked for in
+    /// those alone. Counting stops at [`COMMON`], so words above it keep
+    /// the order they were typed in.
+    async fn rarest_first(&self, terms: &[String]) -> Result<Vec<usize>> {
+        let mut held: Vec<(i64, usize)> = Vec::with_capacity(terms.len());
+        for (i, term) in terms.iter().enumerate() {
+            let rows = sql!(
+                "search_index.read.count_matches_up_to",
+                "SELECT count(*) FROM ( \
+                   SELECT 1 FROM search_fts WHERE search_fts MATCH ? LIMIT ?)"
+            )
+            .query_scalar()
+            .bind(WordsQuery::with_context(term).text)
+            .bind(COMMON)
+            .fetch_one(&self.index)
+            .await
+            .with_context(|| format!("count the rows holding {term}"))?;
+            held.push((rows, i));
+        }
+        held.sort_unstable();
+        Ok(held.into_iter().map(|(_, i)| i).collect())
+    }
+
+    /// Hands `each` every piece holding `query` that `kept` keeps. What is
+    /// kept is looked up here, not bound: a wide date range keeps a million
+    /// rows, and SQLite took twenty seconds to read their ids as JSON. A
+    /// document's pieces come as one row: a common word is in half a million
+    /// pieces, and handing those over one at a time took twice as long as
+    /// finding them. Scoring a match costs ten times finding it, and looking
+    /// up its node more again, so among a few pages the rest are dropped
+    /// before either.
+    async fn each_piece(
         &self,
-        term: &str,
+        query: &WordsQuery,
         sources: Option<&[String]>,
-        (filtered, messages, whole): &Bound,
-        within: Option<&[i64]>,
-    ) -> Result<Vec<(i64, String, i64, Option<String>, f64)>> {
-        // Audited: `KEEPS` is a literal.
-        let sql = Sql::dynamic(
-            sql_id!("search_index.read.rank_pieces_holding_term"),
-            format!(
+        kept: Option<&KeptDocuments>,
+        among: Among<'_>,
+        mut each: impl FnMut(Piece),
+    ) -> Result<()> {
+        let found = match among {
+            Among::Every | Among::Pages => sql!(
+                "search_index.read.list_matches_by_document",
                 "WITH m AS MATERIALIZED ( \
-                 SELECT rowid AS section_id, -bm25(search_fts, 2.0, 1.0) AS score \
-                   FROM search_fts WHERE search_fts MATCH ?), \
-             hit AS MATERIALIZED ( \
-                 SELECT d.doc_id, d.document_uuid, s.seq, s.uuid, m.score \
-                   FROM m JOIN search_sections s ON s.section_id = m.section_id \
-                   JOIN search_documents d ON d.doc_id = s.doc_id \
-                  WHERE d.conversation = 0 \
-                    AND (NOT ? OR d.source_id IN (SELECT value FROM json_each(?))) \
-                    AND (NOT ? OR d.doc_id IN (SELECT value FROM json_each(?)))) \
-             SELECT doc_id, document_uuid, seq, uuid, score FROM hit WHERE {KEEPS}"
-            ),
-        );
-        sql.query_as()
-            .bind(term)
+                     SELECT rowid AS node_id, -bm25_counted_once(search_fts, ?5, 2.0, 1.0, 0.3) AS score \
+                       FROM search_fts WHERE search_fts MATCH ?1) \
+                 SELECT d.doc_id, d.document_uuid, \
+                        json_group_array(json_array(n.node_id, nullif(n.uuid, d.document_uuid), \
+                                                    n.order_key IS NULL, m.score)) \
+                   FROM m JOIN search_nodes n ON n.node_id = m.node_id \
+                   JOIN search_documents d ON d.doc_id = n.doc_id \
+                  WHERE (NOT ?2 OR d.source_id IN (SELECT value FROM json_each(?3))) \
+                    AND (NOT ?4 OR d.conversation = 0) \
+                  GROUP BY d.doc_id"
+            )
+            .query_as::<(i64, String, String)>()
+            .bind(&query.text)
             .bind(sources.is_some())
             .bind(serde_json::to_string(&sources.unwrap_or_default())?)
-            .bind(within.is_some())
-            .bind(serde_json::to_string(&within.unwrap_or_default())?)
-            .bind(filtered)
-            .bind(messages)
-            .bind(whole)
-            .fetch_all(&self.index)
+            .bind(matches!(among, Among::Pages))
+            .bind(query.own as i64),
+            // The pages were found in `sources`. The `+` keeps FTS5 from
+            // being asked once per row id.
+            Among::ThesePages(ids) => sql!(
+                "search_index.read.list_matches_in_documents",
+                "WITH m AS MATERIALIZED ( \
+                     SELECT rowid AS node_id, -bm25_counted_once(search_fts, ?3, 2.0, 1.0, 0.3) AS score \
+                       FROM search_fts WHERE search_fts MATCH ?1 AND +rowid IN ( \
+                         SELECT node_id FROM search_nodes \
+                          WHERE doc_id IN (SELECT value FROM json_each(?2)))) \
+                 SELECT d.doc_id, d.document_uuid, \
+                        json_group_array(json_array(n.node_id, nullif(n.uuid, d.document_uuid), \
+                                                    n.order_key IS NULL, m.score)) \
+                   FROM m JOIN search_nodes n ON n.node_id = m.node_id \
+                   JOIN search_documents d ON d.doc_id = n.doc_id \
+                  GROUP BY d.doc_id"
+            )
+            .query_as::<(i64, String, String)>()
+            .bind(&query.text)
+            .bind(serde_json::to_string(ids)?)
+            .bind(query.own as i64),
+        };
+        let mut rows = found.fetch(&self.index);
+        while let Some((doc_id, document_uuid, pieces)) = rows
+            .try_next()
             .await
-            .with_context(|| format!("match {term:?} in the search index's pages"))
+            .with_context(|| format!("match {query:?} in the search index"))?
+        {
+            let pieces: Vec<(i64, Option<String>, u8, f64)> =
+                serde_json::from_str(&pieces).context("read a document's matches")?;
+            for (node_id, uuid, title, score) in pieces {
+                let title = title == 1;
+                if is_kept(kept, &document_uuid, uuid.as_deref(), title) {
+                    each(Piece {
+                        doc_id,
+                        document_uuid: document_uuid.clone(),
+                        node_id,
+                        uuid,
+                        title,
+                        score,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 }
 
+fn best_first(mut hits: Vec<MessageHit>) -> Vec<MessageHit> {
+    hits.sort_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| a.document_uuid.cmp(&b.document_uuid))
+    });
+    hits
+}
+
+/// Opens a file to read, scoring words with `bm25_counted_once`.
 pub(crate) async fn connect(path: &Path) -> Result<SqlitePool> {
     let opts = SqliteConnectOptions::new()
         .filename(datalib_runtime::plain_sqlite::uri(path))
@@ -1183,6 +1536,7 @@ pub(crate) async fn connect(path: &Path) -> Result<SqlitePool> {
         .max_connections(1)
         .idle_timeout(None)
         .max_lifetime(None)
+        .after_connect(|conn, _| Box::pin(bm25::register(conn)))
         .connect_with(opts)
         .await
         .with_context(|| format!("open {} to read", path.display()))

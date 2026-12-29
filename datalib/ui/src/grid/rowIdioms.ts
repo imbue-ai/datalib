@@ -21,9 +21,10 @@ export function openRowsOn<T>(
   });
   grid.onKeyDown.subscribe((e: SlickEventData) => {
     const key = e.getNativeEvent<KeyboardEvent>();
-    if (!key || key.key !== "Enter" || key.metaKey || key.ctrlKey || key.altKey || key.shiftKey) {
-      return;
-    }
+    // ⌘, Ctrl and ⌥ say where it opens, as they do on a click; Shift alone
+    // says nothing.
+    const says = key?.metaKey || key?.ctrlKey || key?.altKey;
+    if (!key || key.key !== "Enter" || (key.shiftKey && !says)) return;
     const row = enterOpens(grid.getSelectedRows(), grid.getActiveCell()?.row ?? null);
     const record = row == null ? null : recordAt(row);
     if (record == null) return;

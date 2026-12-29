@@ -46,6 +46,16 @@ pub struct Playback {
     meet: Option<std::sync::Arc<Meet>>,
     max_bytes: Option<u64>,
     asked: Option<Asked>,
+    times_out: Option<String>,
+    moves: Option<std::sync::Arc<Moves>>,
+}
+
+/// Upstream changing under a run ([`Playback::moves_to`]).
+#[derive(Debug)]
+struct Moves {
+    root: PathBuf,
+    once_asked: String,
+    moved: std::sync::atomic::AtomicBool,
 }
 
 /// The URL of every request a [`Playback`] was asked, in order
@@ -84,6 +94,8 @@ impl Playback {
             meet: None,
             max_bytes: None,
             asked: None,
+            times_out: None,
+            moves: None,
         }
     }
 
@@ -149,6 +161,41 @@ impl Playback {
         self
     }
 
+    /// Every request whose URL contains `part` times out, at once and
+    /// however often it is sent, as a file too large for its time limit
+    /// does.
+    pub fn times_out(mut self, part: &str) -> Self {
+        self.times_out = Some(part.to_string());
+        self
+    }
+
+    /// Once a request whose URL contains `once_asked` has been answered,
+    /// every later one is answered from the tape at `root`: a link that
+    /// expired after it was read, and the fresh one asking again gives.
+    pub fn moves_to(mut self, root: impl Into<PathBuf>, once_asked: &str) -> Self {
+        self.moves = Some(std::sync::Arc::new(Moves {
+            root: root.into(),
+            once_asked: once_asked.to_string(),
+            moved: Default::default(),
+        }));
+        self
+    }
+
+    /// The tape `url` is answered from.
+    fn tape_for(&self, url: &str) -> &Path {
+        use std::sync::atomic::Ordering;
+        let Some(moves) = &self.moves else {
+            return &self.root;
+        };
+        if moves.moved.load(Ordering::Relaxed) {
+            return &moves.root;
+        }
+        if url.contains(&moves.once_asked) {
+            moves.moved.store(true, Ordering::Relaxed);
+        }
+        &self.root
+    }
+
     /// Like [`Playback::hold`], but a request waits only once its process
     /// has sealed a checkpoint, so a download publishes something before
     /// it waits.
@@ -172,6 +219,8 @@ impl Playback {
             meet: None,
             max_bytes: None,
             asked: None,
+            times_out: None,
+            moves: None,
         })
     }
 
@@ -215,10 +264,17 @@ impl Playback {
                 "curl: (6) Could not resolve host",
             ));
         }
+        if self.times_out.as_ref().is_some_and(|p| req.url.contains(p)) {
+            return Err(HttpError::Timeout {
+                service: req.service,
+                url: crate::http::ShownUrl::of(req),
+                timeout_ms: req.timeout.as_millis() as u64,
+            });
+        }
         match crate::interrupt::before_request().await {
             Some(crate::interrupt::Strike::Interrupted) => Err(interrupted()),
             None => {
-                let resp = lookup(req, &self.root).await?;
+                let resp = lookup(req, self.tape_for(&req.url)).await?;
                 let cap = self.max_bytes.unwrap_or(u64::MAX).min(req.max_bytes);
                 if req.bypass_latchkey && resp.body.len() as u64 > cap {
                     return Err(crate::http::too_large(req, cap));

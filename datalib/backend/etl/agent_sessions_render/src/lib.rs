@@ -1,48 +1,22 @@
-//! What the agent-session render crates (claude_code, codex) share: the
-//! paged read of the store (`paged`), the item a transcript line
-//! becomes, the folded block a run of tool traffic becomes, and the text
-//! helpers both read their JSON with.
+//! What the agent-session render crates (claude_code, codex) share: a
+//! transcript as a whole (`organize`), the item a transcript line becomes,
+//! the folded block a run of tool traffic becomes, and the text helpers
+//! both read their JSON with.
 
 pub mod kinds;
-mod paged;
-
-pub use paged::{render_paged, titles, PagedOutcome, ReadClock, SessionRender};
+pub mod organize;
 
 use datalib_etl::blob_cas::extension_for_content_type;
 use datalib_etl_agent_sessions::blobs::RecordBlobRow;
 use datalib_etl_chat_common::normalize::json_pretty_sorted;
-use datalib_etl_chat_common::render::RenderProfile;
 use datalib_etl_chat_common::types::{
-    AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChatItem, UpstreamRef,
+    AuthorKind, FileKey, ItemKind, NormalizedAttachment, NormalizedChatItem,
 };
-use datalib_etl_render::html::{escape_text, md_code_block};
-use datalib_etl_render::processor::{Containers, RenderCtx};
+use datalib_etl_render::blocks::{self, Block};
 use datalib_id::Identity;
-use datalib_schema::data_nodes::{DataNodeRow, Lineage};
+use datalib_schema::data_nodes::DataNodeRow;
 use datalib_schema::kinds::Kind;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
-
-/// The `render_unit_query` of an agent-session render's diff scan: the
-/// transcripts the diff since `?1` touched, by `transcripts.id`, over
-/// the three tables every agent-session raw store keeps. An edge in
-/// `record_blobs` that changed re-renders its transcript too.
-pub const TRANSCRIPT_RENDER_UNITS_SQL: &str = "
-    SELECT DISTINCT render_unit FROM (
-        SELECT coalesce(to_transcript_id, from_transcript_id) AS render_unit
-          FROM dolt_diff_records
-         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
-        UNION
-        SELECT coalesce(to_id, from_id)
-          FROM dolt_diff_transcripts
-         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
-        UNION
-        SELECT coalesce(to_transcript_id, from_transcript_id)
-          FROM dolt_diff_record_blobs
-         WHERE from_ref = ?1 AND to_ref = 'HEAD' AND diff_type != 'unchanged'
-    )
-    WHERE render_unit IS NOT NULL
-";
 
 /// `it`, with `images` attached: each a `(ref, media type)` the download
 /// filed an image's bytes under in the blob store, linked by its key.
@@ -80,53 +54,35 @@ pub fn item(
     id: Identity,
     author_display: String,
     date_ms: Option<i64>,
-    text: String,
+    text: Vec<Block>,
     kind_label: Kind,
     is_aside: bool,
 ) -> NormalizedChatItem {
     NormalizedChatItem {
-        reply_to: None,
-        message_uuid: id.uuid,
-        author_handle: None,
         author_kind: AuthorKind::Named,
         author_display,
-        date_ms,
-        date_offset_secs: None,
-        text: (!text.trim().is_empty()).then_some(text),
-        kind: ItemKind::Text,
-        attachments: Vec::new(),
-        reactions: Vec::new(),
-        labels: Vec::new(),
-        system_note: None,
-        source_url: None,
+        text,
         kind_label: Some(kind_label),
-        source_ref: Some(UpstreamRef::new(id.entity_kind, id.natural_key)),
         is_aside,
-        branch: Vec::new(),
-        unread: false,
-        replies: None,
-        recipients: Vec::new(),
-        mentions: Vec::new(),
-        problems: Vec::new(),
+        ..NormalizedChatItem::new(id, date_ms)
     }
 }
 
-/// A collapsed block: `summary`, plain text, shows; `body`, markdown,
-/// opens.
-pub fn details(summary: &str, body: &str) -> String {
-    let summary = escape_text(summary);
-    if body.trim().is_empty() {
-        format!("<details><summary>{summary}</summary>\n\n</details>")
-    } else {
-        format!("<details><summary>{summary}</summary>\n\n{body}\n\n</details>")
-    }
+/// Blocks folded under `summary`.
+pub fn details(summary: &str, body: Vec<Block>) -> Vec<Block> {
+    vec![blocks::fold(vec![blocks::text(summary)], body)]
+}
+
+/// A model's reasoning, folded.
+pub fn thinking(thought: &str) -> Vec<Block> {
+    details("Thinking", vec![Block::Quote(blocks::markdown(thought))])
 }
 
 /// Text the harness put into a session in the person's place (a
 /// skill's instructions, a hook's note, a reminder), folded like a tool
 /// step so its own headings stay shut until someone opens it.
-pub fn harness_details(text: &str) -> String {
-    details(&harness_summary(text), text)
+pub fn harness_details(text: &str) -> Vec<Block> {
+    details(&harness_summary(text), blocks::markdown(text))
 }
 
 /// What a harness message's fold says: the tag it opens with, the skill
@@ -166,13 +122,6 @@ fn harness_summary(text: &str) -> String {
     }
 }
 
-pub fn fenced(s: &str) -> String {
-    if s.trim().is_empty() {
-        return String::new();
-    }
-    md_code_block("", s.trim_end())
-}
-
 /// At most `max_bytes` of `s`, cut on a char boundary, with a line
 /// saying how much was left out and how to see it.
 pub fn clamp(s: &str, max_bytes: usize) -> String {
@@ -204,7 +153,7 @@ pub fn project_of(cwd: &str) -> String {
 /// The project a session ran in: its working directory, a place. Upstream
 /// keeps no record of a project, so the directory is its key, and a
 /// project moved or renamed on disk is a new node.
-pub fn project_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
+fn project_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
     let name = project_of(&id.natural_key);
     DataNodeRow::new(id.uuid, source_id, kind)
         .named(Some(name))
@@ -213,77 +162,22 @@ pub fn project_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
 }
 
 /// The session a sub-agent's transcript ran in, as that session's own
-/// document describes itself, under the same project. The session is its
-/// own document, or, with no transcript of its own, a node emitted once
-/// ([`containers`]).
-pub fn parent_session_node(
-    source_id: &str,
-    kind: Kind,
-    id: Identity,
-    name: Option<&str>,
-) -> DataNodeRow {
-    DataNodeRow::new(id.uuid, source_id, kind)
-        .named(name.map(str::to_string))
-        .upstream(id.entity_kind, id.natural_key, None)
-}
-
-/// The render unit every project, and every parent session with no
-/// transcript of its own, is emitted under.
-pub const CONTAINERS_RENDER_UNIT: &str = "projects";
-pub const CONTAINERS_READ: &[&str] = &["transcripts"];
-
-/// `nodes`, emitted under [`CONTAINERS_RENDER_UNIT`] when it is stale.
-pub fn emit_containers(
-    ctx: &RenderCtx<'_>,
-    profile: &RenderProfile,
-    nodes: Vec<DataNodeRow>,
-) -> anyhow::Result<()> {
-    ctx.emit_containers(
-        &Containers {
-            render_unit_key: CONTAINERS_RENDER_UNIT,
-            reads: CONTAINERS_READ,
-            provider: profile.provider,
-            source_label: &profile.source_label,
-            render_version: profile.render_version,
-        },
-        || Ok(nodes),
-    )?;
-    Ok(())
-}
-
-/// Each container a transcript's chat names (`chains`, each top first: its
-/// project, then for a sub-agent its session), once, under the one above
-/// it; less a session that is a document of its own (`documents`, by
-/// uuid).
-pub fn containers(
-    chains: impl IntoIterator<Item = Vec<DataNodeRow>>,
-    documents: &HashSet<String>,
-) -> Vec<DataNodeRow> {
-    let mut out: BTreeMap<String, DataNodeRow> = BTreeMap::new();
-    for chain in chains {
-        let mut at = Lineage::top();
-        for node in chain {
-            let node = node.under(&at);
-            at = at.below(&node);
-            if !documents.contains(&node.uuid) {
-                out.entry(node.uuid.clone()).or_insert(node);
-            }
-        }
-    }
-    out.into_values().collect()
+/// document describes itself, under the same project.
+fn parent_session_node(source_id: &str, kind: Kind, id: Identity) -> DataNodeRow {
+    DataNodeRow::new(id.uuid, source_id, kind).upstream(id.entity_kind, id.natural_key, None)
 }
 
 pub fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
 
-/// A tool's JSON input or arguments as a fenced block, keys sorted;
+/// A tool's JSON input or arguments as a code block, keys sorted;
 /// empty when there is nothing in it to show.
-pub fn json_block(v: &Value, max_bytes: usize) -> String {
+pub fn json_block(v: &Value, max_bytes: usize) -> Vec<Block> {
     if json_is_empty(v) {
-        return String::new();
+        return Vec::new();
     }
-    md_code_block("json", &clamp(&json_pretty_sorted(v), max_bytes))
+    blocks::code("json", &clamp(&json_pretty_sorted(v), max_bytes))
 }
 
 fn json_is_empty(v: &Value) -> bool {
@@ -305,8 +199,8 @@ mod tests {
     #[test]
     fn a_tool_named_in_markup_renders_escaped() {
         assert_eq!(
-            details("Tool use: <script>x</script> & co", ""),
-            "<details><summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>\n\n</details>"
+            blocks::draw(&details("Tool use: <script>x</script> & co", Vec::new())).trim_end(),
+            "<details>\n\n<summary>Tool use: &lt;script&gt;x&lt;/script&gt; &amp; co</summary>\n\n</details>"
         );
     }
 
@@ -322,22 +216,15 @@ mod tests {
         assert!(clamp(&e, 3).starts_with("é\n"));
     }
 
-    #[test]
-    fn a_fence_outlasts_backticks_in_the_body() {
-        let f = fenced("a\n```\nb");
-        assert!(f.starts_with("````\n"), "{f}");
-        assert!(f.ends_with("\n````"), "{f}");
-    }
-
     /// A loaded skill's instructions showed in full, headings and all,
     /// in an opened tool group, where every tool step shows one line.
     #[test]
     fn a_harness_message_folds_under_what_it_is() {
         let summary = |t: &str| {
-            let out = harness_details(t);
-            assert!(out.starts_with("<details><summary>"), "{out}");
+            let out = blocks::draw(&harness_details(t));
+            assert!(out.starts_with("<details>\n\n<summary>"), "{out}");
             assert!(out.contains(t.trim()), "the whole text opens: {out}");
-            out.split("</summary>").next().unwrap()["<details><summary>".len()..].to_string()
+            out.split("</summary>").next().unwrap()["<details>\n\n<summary>".len()..].to_string()
         };
         assert_eq!(
             summary(

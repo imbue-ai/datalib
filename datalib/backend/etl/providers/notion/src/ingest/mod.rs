@@ -28,7 +28,6 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 use datalib_etl::download_problems::{DownloadProblem, RunProblem};
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::RunBar;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl::run_problems::{self, RunProblems};
@@ -37,13 +36,13 @@ use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Listed, Loop};
 use serde::Serialize;
-use serde_json::json;
 
-pub use db::{db_path_for, AttachmentRow, RawDb};
+pub use db::{db_path_for, RawDb};
 pub use official::{NotionOfficialClient, NotionOfficialError};
 
 use fetchers::{
-    Ancestors, Anchors, Attachments, Bodies, Comments, CommentsForbidden, Objects, Users,
+    Ancestors, Anchors, Attachments, Bodies, Comments, CommentsForbidden, Objects, SignedLinks,
+    Users,
 };
 use listing::Listing;
 use schema_raw::{
@@ -233,11 +232,11 @@ pub(crate) struct Ctx<'a> {
     pub db: &'a RawDb,
     pub opts: &'a FetchOptions,
     pub found: &'a RunProblems,
-    /// Per page, the live signed URL of each attachment slot its body
-    /// named this run. A signed URL lives only in a body's response and
-    /// about an hour, so the attachment loop takes it from here or
-    /// reads the body again.
-    pub signed: Mutex<HashMap<String, HashMap<String, String>>>,
+    /// Per page, the signed URLs its body carried when last read this
+    /// run. One lives only in a body's response, and about an hour, so
+    /// the attachment loop takes it from here while it is fresh and
+    /// reads the body again once it is not.
+    pub signed: Mutex<HashMap<String, SignedLinks>>,
     /// Pages the roots walk asked for that Notion has not got (404) or
     /// will not show (403).
     pub unreadable: Mutex<HashMap<String, NotionOfficialError>>,
@@ -323,22 +322,25 @@ impl Ctx<'_> {
     async fn bodies(&self, s: &mut FetchSummary) -> Result<()> {
         let listed = self.db.pages_listed().await?;
         let owed = owed::owed(self.db.pool(), PAGE_MARKDOWN, listed).await?;
-        let f = Bodies {
-            ctx: self,
-            databases: self.db.database_titles().await?,
-        };
+        let f = self.body_reader().await?;
         let drained = self.drain(PAGE_MARKDOWN, owed, &f, 50, 32 << 20).await?;
         s.bodies += drained.got;
         s.failed_bodies += drained.failed;
         Ok(())
     }
 
+    async fn body_reader(&self) -> Result<Bodies<'_>> {
+        Ok(Bodies {
+            ctx: self,
+            databases: self.db.database_titles().await?,
+        })
+    }
+
     async fn attachments(&self, s: &mut FetchSummary) -> Result<()> {
         let listed = self.db.attachments_listed().await?;
         let owed = owed::owed(self.db.pool(), ATTACHMENTS, listed).await?;
-        let drained = self
-            .drain(ATTACHMENTS, owed, &Attachments(self), 8, 32 << 20)
-            .await?;
+        let f = Attachments(self.body_reader().await?);
+        let drained = self.drain(ATTACHMENTS, owed, &f, 8, 32 << 20).await?;
         s.failed_blobs += drained.failed;
         Ok(())
     }
@@ -373,7 +375,7 @@ impl Ctx<'_> {
     async fn account(&self) -> Result<()> {
         match self.client.get_user("me").await {
             Ok(me) => {
-                self.db.store_self_identity(&me).await?;
+                self.db.store_account(&me, self.found.now()).await?;
                 self.wrote(1).await;
             }
             Err(e) if e.ends_the_run() => return Err(run_over(e)),
@@ -669,14 +671,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({
-        "roots": opts.subtree_pages,
-        "max_pages": opts.max_pages,
-        "page": opts.page,
-        "full_sync": opts.full_sync,
-        "refresh_window_days": opts.refresh_window_days,
-    });
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let client = NotionOfficialClient::with_latchkey(opts.latchkey.clone());
     let ctx = Ctx {
         client: &client,
@@ -722,7 +716,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
             s.failed_pages
         ));
     }
-    run.summarize(&s);
+    found.summarize_run(&s);
     result?;
     Ok(s)
 }

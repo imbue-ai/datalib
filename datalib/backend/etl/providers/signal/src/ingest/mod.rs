@@ -29,7 +29,7 @@ use tracing::info;
 use backups::{Found, Top, LEDGER};
 use datalib_sql::sql;
 pub use db::{db_path_for, RawDb};
-pub use schema_raw::{AccountRow, ChatItemRow, ChatRow, RecipientRow};
+pub use schema_raw::{ChatItemRow, ChatRow, RecipientRow};
 
 pub const DEFAULT_AEP_ENV: &str = datalib_env::SIGNAL_BACKUP_PASSPHRASE;
 
@@ -68,7 +68,7 @@ pub struct FetchSummary {
     pub backups_read: Vec<String>,
     /// The last snapshot read, and what it held.
     pub snapshot: String,
-    /// Blake3 hex of that snapshot (see `schema_raw::SNAPSHOT_BLAKE3_RECIPE_DOC`).
+    /// Blake3 hex of that snapshot (see `schema_raw::INGESTED_BACKUPS_DDL`).
     pub snapshot_blake3: String,
     pub recipients: usize,
     pub chats: usize,
@@ -289,8 +289,8 @@ fn commit_date(backup_time_ms: u64) -> Option<String> {
     let date = i64::try_from(backup_time_ms)
         .ok()
         .filter(|&ms| ms > 0)
-        .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        .and_then(datalib_time::IsoOffsetTimestamp::from_unix_millis)
+        .map(|t| t.to_rfc9557_secs());
     if date.is_none() {
         tracing::warn!(
             backup_time_ms,
@@ -342,7 +342,7 @@ async fn read_snapshot(
     // bulk upsert at the end — every table by the same path. Attachment
     // bytes are decrypted during the frame walk but their CAS and entity writes
     // are batched through `PendingAttachments`.
-    let mut accounts: Vec<AccountRow> = Vec::new();
+    let mut account: Option<backup::AccountData> = None;
     let mut recipients: Vec<RecipientRow> = Vec::new();
     let mut chats: Vec<ChatRow> = Vec::new();
     let mut chat_items: Vec<ChatItemRow> = Vec::new();
@@ -367,23 +367,15 @@ async fn read_snapshot(
             }
         };
         match &frame.item {
-            Some(backup::frame::Item::Account(a)) => {
-                let payload = serde_json::to_string(a).context("serialize account frame")?;
-                accounts.push(AccountRow {
-                    id_and_payload: datalib_etl::doltlite_raw::WirePayload {
-                        id: "self".to_string(),
-                        payload,
-                    },
-                });
-            }
+            Some(backup::frame::Item::Account(a)) => account = Some(a.clone()),
             Some(backup::frame::Item::Recipient(r)) => {
                 let id = keys.add_recipient(r);
-                let (identifier, name) = recipient_pretty(r);
+                let (display_name, phone) = recipient_columns(r);
                 let payload = serde_json::to_string(r).context("serialize recipient frame")?;
                 recipients.push(RecipientRow {
                     id_and_payload: datalib_etl::doltlite_raw::WirePayload { id, payload },
-                    identifier,
-                    display_name: name,
+                    display_name,
+                    phone,
                 });
             }
             Some(backup::frame::Item::Chat(c)) => {
@@ -456,14 +448,17 @@ async fn read_snapshot(
     // left alone after, so a day's commit holds only what that day changed.
     let read_whole = undecoded.is_empty();
     let mut tx = db.pool().begin().await.context("begin snapshot tx")?;
-    bulk_upsert_first_seen_in_tx(&mut tx, &accounts, now).await?;
+    if let Some(account) = &account {
+        // A backup names no id for its own account; `self` is the key
+        // `keys::recipient_key` gives the recipient that is the account.
+        datalib_etl::account::write(&mut tx, "self", account, None, now).await?;
+    }
     bulk_upsert_first_seen_in_tx(&mut tx, &recipients, now).await?;
     bulk_upsert_first_seen_in_tx(&mut tx, &chats, now).await?;
     bulk_upsert_first_seen_in_tx(&mut tx, &chat_items, now).await?;
     read_marks::write(&mut tx, &marks).await?;
     if read_whole {
         let kept = [
-            (AccountRow::TABLE, ids_of(&accounts)),
             (RecipientRow::TABLE, ids_of(&recipients)),
             (ChatRow::TABLE, ids_of(&chats)),
             (ChatItemRow::TABLE, ids_of(&chat_items)),
@@ -580,7 +575,7 @@ impl Held {
     async fn load(db: &RawDb) -> Result<Self> {
         let rows: Vec<(String, String, String)> = sql!(
             "signal.list_stored_attachments",
-            "SELECT id, ref_id, blake3 FROM chat_item_attachments WHERE blake3 IS NOT NULL"
+            "SELECT id, name, blake3 FROM chat_item_attachments WHERE blake3 IS NOT NULL"
         )
         .query_as()
         .fetch_all(db.pool())
@@ -616,10 +611,10 @@ fn ingest_attachment(
     summary: &mut FetchSummary,
 ) {
     let attachment_id = schema_raw::chat_item_attachment_id_recipe(chat_item_pk, slot_idx);
-    let row = |ref_id: String| schema_raw::ChatItemAttachmentRow {
+    let row = |name: String| schema_raw::ChatItemAttachmentRow {
         id: attachment_id.clone(),
-        chat_item_id: chat_item_pk.to_string(),
-        ref_id,
+        owner_id: chat_item_pk.to_string(),
+        name,
         blake3: None,
     };
     let (plaintext_hash, local_key) = match locate(att) {
@@ -698,9 +693,9 @@ fn not_stored(
     pending: &mut PendingAttachments,
     summary: &mut FetchSummary,
 ) {
-    if let Some((ref_id, blake3)) = held.by_row.get(&row.id) {
+    if let Some((name, blake3)) = held.by_row.get(&row.id) {
         pending.rows.push(schema_raw::ChatItemAttachmentRow {
-            ref_id: ref_id.clone(),
+            name: name.clone(),
             blake3: Some(blake3.clone()),
             ..row
         });
@@ -771,17 +766,15 @@ fn blob_failed(ref_id: String, detail: String) -> datalib_etl::blob_cas::BlobNot
     }
 }
 
-fn recipient_pretty(r: &backup::Recipient) -> (Option<String>, Option<String>) {
+/// A recipient's `(display_name, phone)`: the account has no name of its
+/// own in the backup, and a contact known by ACI or PNI alone has no
+/// number.
+fn recipient_columns(r: &backup::Recipient) -> (Option<String>, Option<String>) {
     use backup::recipient::Destination;
     match r.destination.as_ref() {
-        Some(Destination::Self_(_)) => (Some("me".into()), Some("Me".into())),
+        Some(Destination::Self_(_)) => (None, None),
         Some(Destination::Contact(c)) => {
-            let identifier = match (c.e164, c.aci.as_ref(), c.pni.as_ref()) {
-                (Some(n), _, _) if n != 0 => Some(format!("+{n}")),
-                (_, Some(a), _) if !a.is_empty() => Some(hex_lower(a)),
-                (_, _, Some(p)) if !p.is_empty() => Some(hex_lower(p)),
-                _ => None,
-            };
+            let phone = c.e164.filter(|n| *n != 0).map(|n| format!("+{n}"));
             // Best-effort display: prefer profile name; fall back to
             // system name. Matches what `dump.py` surfaces in practice.
             let name = c
@@ -801,9 +794,9 @@ fn recipient_pretty(r: &backup::Recipient) -> (Option<String>, Option<String>) {
                         Some(format!("{g} {f}").trim().to_string())
                     }
                 });
-            (identifier, name)
+            (name, phone)
         }
-        Some(Destination::Group(g)) => (None, group_title(g)),
+        Some(Destination::Group(g)) => (group_title(g), None),
         _ => (None, None),
     }
 }
@@ -823,14 +816,4 @@ fn expand_tilde(p: &Path) -> PathBuf {
         }
     }
     p.to_path_buf()
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0xf) as usize] as char);
-    }
-    out
 }

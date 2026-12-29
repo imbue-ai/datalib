@@ -36,9 +36,9 @@ pub const DATALIB_ID_NS: Uuid = Uuid::from_bytes([
 /// produced, and orphans every link handed out naming them. The only
 /// supported way to change one is to bump that provider's
 /// `RENDER_VERSION` in the same commit: the next render of each of that
-/// provider's sources then renders every document again from the raw
-/// store and deletes the ones it did not produce, so the old ids go out
-/// of the index as deletions (`datalib_step::render`, `RenderPlan`).
+/// provider's sources then builds every node again from the raw store and
+/// deletes the ones it no longer makes, so the old ids go out of the index
+/// as deletions (`datalib_etl_organize`).
 ///
 /// One entry per provider that renders anything, spelled as its
 /// `datalib_nodes.provider` tag; [`IdNamespace::Datalib`] is the one entry
@@ -93,8 +93,14 @@ pub enum IdNamespace {
     Garmin,
     Github,
     Gitlab,
+    /// Google Chat's resource names: a space's id, and a message's id
+    /// within it.
+    GoogleChat,
     /// Drive's file ids, and the comment ids each file mints.
     GoogleDrive,
+    /// GPX files, each named by where and when its recording starts and
+    /// ends, whatever the file is called.
+    Gpx,
     /// Granola's meeting ids (UUIDs it mints for each note).
     Granola,
     GoogleTakeout,
@@ -251,7 +257,7 @@ impl Minter {
 /// The configured source's id is the second component, so rows rendered
 /// by two sources cannot share an id whatever they hold: each source
 /// has its own name, and that is the whole collision story. Which
-/// source a row came from is `documents.source_id`; finding the same
+/// source a row came from is its `source_id`; finding the same
 /// upstream thing across two sources is a query over the backpointer
 /// columns, not something the id does.
 ///
@@ -284,10 +290,11 @@ pub fn entity_id(
     time_prefixed(Uuid::new_v5(&DATALIB_ID_NS, recipe.as_bytes()), at)
 }
 
-/// Lay a v5 hash out as a v8 id: the stamp in the leading 48 bits, the
-/// version nibble set to 8, the variant bits and every other hash bit
-/// kept. The hash's own leading 48 bits are discarded, so the id keeps
-/// 74 bits of hash — plenty for a keyspace a person's data will reach.
+/// The one place a time is put in front of a hash. Lay a v5 hash out as a
+/// v8 id: the stamp in the leading 48 bits, the version nibble set to 8,
+/// the variant bits and every other hash bit kept. The hash's own leading
+/// 48 bits are discarded, stamp or no stamp, so the id keeps 74 bits of hash
+/// — plenty for a keyspace a person's data will reach.
 fn time_prefixed(hash: Uuid, at: Option<i64>) -> Uuid {
     let ms = at.unwrap_or(0).clamp(0, MAX_STAMP_MS) as u64;
     let mut b = hash.into_bytes();
@@ -324,7 +331,7 @@ pub fn stamp_of(id: &str) -> Option<i64> {
 /// vCard `UID` is free text; a contact with none is keyed by an href
 /// fragment, where the `#` is the part that says *which* card, so
 /// dropping or refusing it would collapse every nameless card in a
-/// file onto one id. [`split_composite_key`] reverses this exactly.
+/// file onto one id.
 pub fn composite_key(parts: &[&str]) -> String {
     parts
         .iter()
@@ -341,41 +348,6 @@ pub fn composite_key(parts: &[&str]) -> String {
         })
         .collect::<Vec<_>>()
         .join("#")
-}
-
-/// The parts a [`composite_key`] was built from. For a string that is
-/// not one of our keys this is still well defined — it splits on the
-/// unescaped `#`s and decodes the two escapes — which is what makes it
-/// safe on an `upstream_id` read back out of a store.
-pub fn split_composite_key(key: &str) -> Vec<String> {
-    // One left-to-right pass, not two `replace`s: replacing `%23` first
-    // and `%25` second lets the first pass manufacture an escape for
-    // the second to read, and the part comes back wrong.
-    key.split('#')
-        .map(|p| {
-            let mut out = String::with_capacity(p.len());
-            let mut rest = p;
-            while let Some(i) = rest.find('%') {
-                out.push_str(&rest[..i]);
-                match rest.get(i..i + 3) {
-                    Some("%23") => {
-                        out.push('#');
-                        rest = &rest[i + 3..];
-                    }
-                    Some("%25") => {
-                        out.push('%');
-                        rest = &rest[i + 3..];
-                    }
-                    _ => {
-                        out.push('%');
-                        rest = &rest[i + 1..];
-                    }
-                }
-            }
-            out.push_str(rest);
-            out
-        })
-        .collect()
 }
 
 pub fn entity_id_str(
@@ -420,6 +392,20 @@ pub fn edge_id(
         .to_string()
 }
 
+/// Id for a problem's node, from the problem's own ([`problem_id`]), which
+/// alone decides what makes two problems two. With no stamp: a problem's
+/// `created_at` is when it was first seen, which the recipe cannot know.
+pub fn problem_node_id(problem_uuid: &str) -> String {
+    entity_id_str(
+        IdNamespace::Datalib,
+        "datalib",
+        None,
+        "problem",
+        problem_uuid,
+        None,
+    )
+}
+
 /// Id for one `problems` row — one thing a step could not do to one
 /// record — from what produced it and nothing else.
 ///
@@ -429,6 +415,10 @@ pub fn edge_id(
 /// than a different one, so anything that can vary between two runs of
 /// the same code stays out. `"problem"` as the leading component keeps
 /// it out of every entity id's space.
+///
+/// `thing` is the upstream id of the one thing in the record this is
+/// about, where a record can hold several like it: an image in a deck. It
+/// joins the recipe only when given, so every other problem keeps its id.
 #[allow(clippy::too_many_arguments)]
 pub fn problem_id(
     source_id: &str,
@@ -439,13 +429,18 @@ pub fn problem_id(
     field: Option<&str>,
     reason: &str,
     rule: Option<&str>,
+    thing: Option<&str>,
 ) -> String {
-    let recipe = format!(
+    let mut recipe = format!(
         "problem\u{1f}{source_id}\u{1f}{stage}\u{1f}{scope_kind}\u{1f}{scope_key}\u{1f}{}\u{1f}{}\u{1f}{reason}\u{1f}{}",
         item_uuid.unwrap_or(""),
         field.unwrap_or(""),
         rule.unwrap_or(""),
     );
+    if let Some(thing) = thing {
+        recipe.push('\u{1f}');
+        recipe.push_str(thing);
+    }
     Uuid::new_v5(&DATALIB_ID_NS, recipe.as_bytes())
         .as_hyphenated()
         .to_string()
@@ -478,6 +473,7 @@ mod tests {
             Some("created_at"),
             "coercion_failed",
             None,
+            None,
         );
         let again = problem_id(
             "slack",
@@ -487,6 +483,7 @@ mod tests {
             Some("u-1"),
             Some("created_at"),
             "coercion_failed",
+            None,
             None,
         );
         let other_field = problem_id(
@@ -498,13 +495,40 @@ mod tests {
             Some("modified_at"),
             "coercion_failed",
             None,
+            None,
         );
         assert_eq!(a, again);
         assert_ne!(a, other_field);
+        // A stored problem about no one thing keeps the id it was stored
+        // under.
+        assert_eq!(a, "d16b60b1-3a1e-54aa-84c2-91d5bed8bdea");
+        let image = |id| {
+            problem_id(
+                "drive",
+                "render",
+                "markdown",
+                "deck",
+                Some("slide"),
+                Some("image"),
+                "blob_missing",
+                None,
+                id,
+            )
+        };
+        assert_ne!(image(Some("i1")), image(Some("i2")));
+        assert_ne!(image(Some("i1")), image(None));
         assert_ne!(
             a,
             entity_id_str(IdNamespace::Slack, SRC, None, "problem", "md-1", None)
         );
+    }
+
+    #[test]
+    fn a_problems_node_has_an_id_per_problem() {
+        let id = problem_node_id("p1");
+        assert_eq!(id, problem_node_id("p1"));
+        assert_ne!(id, problem_node_id("p2"));
+        assert!(id.starts_with("00000000-0000-8"), "{id}");
     }
 
     #[test]
@@ -735,11 +759,6 @@ mod tests {
         let mut seen: std::collections::HashMap<String, &[&str]> = std::collections::HashMap::new();
         for parts in lists {
             let key = composite_key(parts);
-            assert_eq!(
-                split_composite_key(&key),
-                parts.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
-                "{parts:?} did not survive {key:?}"
-            );
             if let Some(prev) = seen.insert(key.clone(), parts) {
                 panic!("{parts:?} and {prev:?} both produce {key:?}");
             }

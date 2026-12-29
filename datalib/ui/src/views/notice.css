@@ -1,5 +1,5 @@
 /* A view that fills the app with one card instead of the grid: the
-   first-run screen, a config the app cannot serve, a root a newer build
+   first-run screen, a config the app cannot read, a root a newer build
    wrote. Each includes this as a scoped style and sizes its own card. */
 .notice {
   flex: 1;

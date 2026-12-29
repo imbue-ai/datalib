@@ -2,6 +2,7 @@
 //! temp root, no usage sampler running, and every route behind the one
 //! test token, which a request carries in `x-datalib-token`.
 
+use datalib_http::ReadOnly;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -17,7 +18,11 @@ pub const TEST_TOKEN: &str = "http-test-token";
 
 /// The state for `root`, with the applets its config names.
 pub async fn state(root: &Path) -> AppState {
-    state_with_applets(root, AppletRegistry::from_data_root(root, None)).await
+    state_with_applets(
+        root,
+        AppletRegistry::from_data_root(root, None, ReadOnly::Off),
+    )
+    .await
 }
 
 pub async fn state_with_applets(root: &Path, applets: AppletRegistry) -> AppState {
@@ -35,11 +40,13 @@ pub async fn state_with_applets(root: &Path, applets: AppletRegistry) -> AppStat
         // tree reports as absent — the state a root nobody has walked
         // is in.
         usage: Default::default(),
+        map_tiles: Default::default(),
         newer_root: Vec::new(),
         shutting_down: Default::default(),
         api_token: ApiToken::from_value(TEST_TOKEN, root.as_path()),
         frame_ancestors: Default::default(),
         allowed_hosts: Default::default(),
+        read_only: Default::default(),
         applets: Arc::new(applets),
     }
 }

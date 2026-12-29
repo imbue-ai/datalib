@@ -65,8 +65,8 @@ pub(super) fn row(person_id: &str, person: &Value) -> Option<GooglePhotoRow> {
         .join("/");
     Some(GooglePhotoRow {
         id: GooglePhotoRow::pk_recipe(person_id, &photo_source),
-        person_id: person_id.to_string(),
-        photo_source,
+        owner_id: person_id.to_string(),
+        name: photo_source,
         blake3: None,
     })
 }
@@ -167,7 +167,7 @@ impl Fetcher<Photo> for Photos<'_> {
             }),
             _ => None,
         });
-        let cas = self.db.cas().expect("a download's handle has a blob store");
+        let cas = self.db.cas();
         for (key, blake3) in cas.put_many(got.collect()).await? {
             RawDb::set_google_photo(tx, key, &blake3).await?;
         }

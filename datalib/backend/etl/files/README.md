@@ -21,11 +21,9 @@ host-local cache rather than in the provider's versioned store:
 - **Branching it is a category error.** The cursor describes the live
   filesystem, which has no history; rolling a branch back does not un-modify
   the files on disk.
-- **It was half the store.** Measured at 100k entries on doltlite 0.50.13,
-  `files` + `file_stats` in one store is 322 B/row against 171 B/row for
-  `files` alone,
-  because the cursor re-stores the full path as its own primary key
-  (`providers/file_inventory/src/ingest/STORAGE_NOTES.md` has the table).
+- **It would be half the store**, since the cursor repeats the full path
+  as its own primary key
+  (`providers/file_inventory/src/ingest/STORAGE_NOTES.md`, decision 3).
 
 It is plain SQLite (via the `doltlite_engine=sqlite` URI parameter, the same
 way `datalib_runs::store` opens its file), because losing a cache costs a rehash
@@ -33,9 +31,7 @@ rather than correctness, and it needs no commits, no history and no prolly
 tree.
 
 Keys are **absolute paths**, so there is one cache per host rather than
-per root. This is the part Unison gets wrong: its `fpcache` is per replica *pair*, so
-syncing one tree against two peers hashes the same bytes twice, and scanning
-a directory tells you nothing about its parent.
+per root, and two sources that scan overlapping trees hash a file once.
 
 It lives at `$DATALIB_CACHE_DIR/fingerprints.sqlite`, else under
 `$XDG_CACHE_HOME/datalib`, else `~/Library/Caches/datalib` (macOS) or
@@ -86,9 +82,7 @@ touched comes back `None`, read once and neither parsed nor stamped.
 rollback journal makes one write per file slow. `wanted`, in `changes_since`,
 says which files are this source's: a file it left out is not one it failed to
 read, and a file it named and did not read holds back every deletion, since a
-vanished file may have gone there. `agent_sessions`, `calendar`, `contacts`, `markdown`,
-`airvisual`, `pdf`, `whatsapp`, email's Apple Mail copy and Takeout's
-feeds read this way.
+vanished file may have gone there. Most sources read this way.
 
 **A source that needs hashes before it reads calls `file_changes_scan::scan`**, which is
 `list` then `Listing::hashed`, hashing on every core. Three reasons to: it never
@@ -112,12 +106,12 @@ source that reads an unchanged file again commits nothing for it.
 keyed by path (a `.vcf` file is one address book, an `.ics` file one calendar)
 reads each file through `read_if_changed_by_path`, which reads a moved file as
 new at its new path, then deletes the rows of each path in
-`gone_by_path(&read)` and calls `delete_file_stamp` in the same transaction. The path is removed from the cursor
-only then, so a crash in between just retries. `gone_by_path` is empty
-whenever the walk reported an error, because a folder that failed to list
-looks the same as one whose files were deleted. Report `scan.walk_problems()`
-to the run's `RunProblems`, so the skipped deletions show on
-the Manage row. Key rows against `scan.given_resolved`, not the configured
+`gone_by_path(&read)` and calls `delete_file_stamp` in the same transaction.
+The path is removed from the cursor only then, so a crash in between just
+retries. `gone_by_path` is empty whenever the walk reported an error, because a
+folder that failed to list looks the same as one whose files were deleted.
+Report `scan.walk_problems()` to the run's `RunProblems`, so a person learns of
+the skipped deletions. Key rows against `scan.given_resolved`, not the configured
 path: the scan's paths are resolved, and stripping an unresolved prefix
 fails whenever a symlink is in the way.
 
@@ -134,7 +128,8 @@ on the run where the input shrank.
 A feed whose one file is its whole table (Takeout's Maps reviews, YouTube
 subscriptions, …) goes through `file_checkpoint::ingest_snapshot`: a
 changed file is upserted and the table pruned to what it lists, in one
-transaction. A file the parser cannot read as a whole list — no list at
+transaction. The caller also says whether the rows hold all of the file,
+which is stamped with them. A file the parser cannot read as a whole list — no list at
 all, or entries none of which it could read — is an error: nothing is
 stored or deleted, and the file is not marked read. A file missing from
 the scan deletes nothing either: for an export,
@@ -180,7 +175,7 @@ there, so a source keyed by path keeps their rows, and `changes_since`
 does not count them as removed.
 
 **A file over `max_bytes`** is in `over_max_bytes` too.
-`Scan::report_problems` makes it a `record:<name>:<path>` warning
+`Scan::report_problems` makes it a `<name>:<path>` warning
 (`Reason::OverSizeLimit`), which is how a person learns of a file no scan has
 ever read, since it has no row to keep. The warning is deleted on the run
 in which the file is read, or is gone: the file shrank, the limit rose or
@@ -190,7 +185,7 @@ the file was deleted.
 read it) is there too: it goes in `present_unread` and in `unreadable`, not
 in `errors`. A walk error says the walk may have missed paths, so it holds
 back every deletion under the root; one unopenable file says nothing about
-any other path. `Scan::report_problems` makes it a `record:<name>:<path>`
+any other path. `Scan::report_problems` makes it a `<name>:<path>`
 row beside the walk's `listing:<name>` row, and the row is deleted on the
 run in which the file opens. A source that deletes only after reading
 every file still holds back while one is unread, since that file may hold
@@ -217,9 +212,11 @@ crate, which it uses to parse them, and a test holds it to that crate's answer.
 Most file-backed sources read all of their input or none of it (a
 local source may re-read everything; it keeps no per-file cursor of
 its own). For those, `read_stamp::ReadStamp` is the whole question:
-the scan's files, each with its hash, plus one row hashing the settings
-the read depends on (a label filter, an account name), kept in
-`ingested_files` under the source's scope. `is_current` says whether the
+the scan's files, each with its hash, kept in `ingested_files` under
+the source's scope, and the settings the read depends on (a label
+filter, an account name), kept as the source wrote them in
+`read_settings` under the same scope (`READ_SETTINGS_DDL`, which a
+store that uses it declares). `is_current` says whether the
 last complete read saw exactly that; `record` writes it, and is called
 only after a read that finished cleanly: not stopped, no file it could
 not read, no record it could not parse. A scan with a walk error or an
@@ -232,6 +229,60 @@ The `email` mbox mode and a Gmail source's Takeout use it. The
 stamps its parts per feed, so turning a feed off does not count as a
 change.
 
+## A folder indexed in place
+
+`in_place` is the whole download of a source whose files stay the person's
+own: it lists the folder, hands each file it has not met to the source to
+read, and keeps what the source says of it. `pdf` and `gpx` are on it. A
+source gives it a table name's prefix, a way to tell its files by their path,
+and a function from bytes to one row (`InPlace::Content`), and gets these:
+
+| table | what it holds |
+|---|---|
+| the source's own | one row for each distinct content, by the hash of its bytes |
+| `<p>_paths` | each file in the folder, and the hash of its bytes |
+| `<p>_scan_meta` | the folder scanned |
+| `<p>_deleted_files` | each file that is gone and kept |
+| `<p>_copies` | which files' bytes are in the blob store |
+
+- **A content is read once**, and never again while a path has it. A file
+  that would not read is tried again every scan.
+- **Files are read on every core**, about `InPlace::BYTES_AT_ONCE` of them
+  together, and two copies met together are both read. A source whose parser
+  can take far more memory than the file is long says 0, for one at a time.
+- **A path is named by the bytes that were read**, not by the hash the
+  scan's cache gave, which only decides whether to look.
+- **Copies are made only for a source that keeps deleted files**, and go
+  when the setting does or when nothing names them.
+- **A scan commits at its end.** One that is killed leaves the store as the
+  scan before left it.
+
+The render reads the tables through `datalib_etl_doc_common::in_place`,
+which says where a content's bytes are now: in the folder, or for a deleted
+file, in the blob store.
+
+`markdown` and `media` are not on it. A note is its path and not its bytes,
+and its text is kept; a media library is read in passes over files too large
+to hold, and is never copied.
+
+## When a file is deleted
+
+A complete scan that does not find a file deletes what was kept of it, or
+with `when_deleted_upstream = "keep_local_copy"` keeps it and marks it
+([`deleted_upstream.md`](/docs/dev/deleted_upstream.md)). `in_place` does
+this for its sources. A source that keeps its rows by path calls
+`deleted_files::settle`, which is given what was marked, what is there and
+what is gone, and says which rows to mark, unmark and delete. The same rules
+hold for both:
+
+- **Bytes that are in the folder under another path were moved**, so the old
+  path is deleted and not marked.
+- **A scan that could not read part of the folder deletes and marks
+  nothing.**
+- **A mark is made once** and keeps its time until the file is back or the
+  setting is turned off, which deletes everything marked at the next
+  complete scan.
+
 ## An export as it was sent
 
 `archive` reads an export left as its `.zip` or `.tgz` parts, without
@@ -242,8 +293,8 @@ Takeout's part names; parts of two exports are refused), and
 a reader. An entry nobody reads is skipped (a zip) or read past (a
 `.tgz`). `safe_rel` refuses an entry name that would resolve to a
 path outside the folder it is unpacked into. `google_takeout` unpacks
-the entries its feeds read into a temporary folder; the `email` source streams a Takeout's `.mbox`
-entries straight into its reader.
+the entries its feeds read into a temporary folder; the `email` source
+streams a Takeout's `.mbox` entries straight into its reader.
 
 ## An export can be made by anyone
 

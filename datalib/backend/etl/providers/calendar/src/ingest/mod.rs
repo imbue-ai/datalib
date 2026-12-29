@@ -15,18 +15,17 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use datalib_etl::download_problems;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::run_problems::RunProblems;
 
 pub use db::{db_path_for, RawDb};
 
 /// The days a windowed source mirrors, as instants: from midnight UTC
 /// on `since` to midnight UTC after `until`, either end open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Window {
-    pub start: Option<chrono::NaiveDate>,
+    pub start: Option<jiff::civil::Date>,
     /// The day *after* `until`: the end is exclusive.
-    pub end: Option<chrono::NaiveDate>,
+    pub end: Option<jiff::civil::Date>,
 }
 
 impl Window {
@@ -42,7 +41,7 @@ impl Window {
         let (start, until) = w.days(now)?;
         Ok(Some(Self {
             start,
-            end: until.map(|d| d + chrono::Duration::days(1)),
+            end: until.map(|d| d.tomorrow()).transpose()?,
         }))
     }
 }
@@ -63,17 +62,13 @@ pub struct FetchSummary {
     pub requests: usize,
 }
 
-/// `body`, with its run's row in `sync_runs`; `config` is what the run
-/// was asked to do.
-pub(crate) async fn recorded(
+/// `body`, its summary in the run's `sync_runs` row however it ended.
+pub(crate) async fn summarized(
     found: RunProblems,
-    pool: &sqlx::SqlitePool,
-    config: &serde_json::Value,
     body: impl std::future::Future<Output = Result<FetchSummary>>,
 ) -> Result<FetchSummary> {
-    let run = DownloadRun::start(&found, pool, config).await?;
     let result = body.await;
-    run.summarize(&result.as_ref().cloned().unwrap_or_default());
+    found.summarize_run(&result.as_ref().cloned().unwrap_or_default());
     result
 }
 

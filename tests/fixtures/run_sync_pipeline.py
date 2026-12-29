@@ -128,7 +128,14 @@ Args (positional):
                       File-backed: the bundle is copied under `inputs/`,
                       where the ingest reads it and the photos applet
                       reads its pictures.
-    35: datalib-http binary, optional. Given, every sync goes through a
+    35: google_chat_tng  What a Google Chat account can be answered
+                      (`world.json`) and its messages' file.
+                      `datalib-step synthesize google_chat` expands it
+                      into playback fixtures.
+    36: gpx_tng       A folder of GPX files, each as a different app
+                      writes them. File-backed; the scanner walks its
+                      `path`, and the render reads the files there.
+    37: datalib-http binary, optional. Given, every sync goes through a
                       server on the root, driven over its API the way
                       the web client drives it (`sync_drivers.py`);
                       absent, through `datalib-pipeline`.
@@ -147,10 +154,9 @@ Environment:
                       for a run whose syncs embed. Optional: the
                       fixture's own sync runs no `embed`, which is the
                       one step that reads the model. When given, it is
-                      linked into the root's own
-                      `unified_grid_and_search_index/models/`. Fetching
-                      is turned off either way, so no step reaches
-                      HuggingFace.
+                      linked into a models folder beside the root, which
+                      `DATALIB_MODELS_DIR` names. Fetching is turned off
+                      either way, so no step reaches HuggingFace.
 """
 
 from __future__ import annotations
@@ -171,6 +177,17 @@ from pathlib import Path
 # script's own directory off `sys.path`.
 sys.path.insert(0, str(Path(__file__).parent))
 import make_beeper_texts
+import make_gpx_fixtures
+from library_builder import (
+    ExtraGroup,
+    Source,
+    config_texts,
+    run,
+    stage,
+    step,
+    step_bindir,
+    synthesize,
+)
 from sync_drivers import PROGRAM_AND_LOCKS, CliDriver, HttpDriver, point_playback
 
 # Public fixture AEP — the signal-tng fixture is generated and
@@ -215,6 +232,7 @@ READ_WHERE_THEY_LIE = {
     "linkedin",
     "sms-backup-restore",
     "tng_pdfs",
+    "tng_tracks",
     "tng_notes",
     "ship-air",
     "facebook",
@@ -240,31 +258,6 @@ NOTION_ROOTS = (
 # library down writes the real place (`materialize_tng_root.sh`).
 INPUTS = "@INPUTS@"
 
-# Source types whose data is also time series
-# (`SourceType::renders_time_series` in datalib-step). Each gets a
-# `render_time_series` step, and the time-series index reads them all,
-# so the materialized root has a Time series card to open.
-TIME_SERIES_TYPES = {"garmin", "yolink", "airvisual"}
-# The types whose events have occurrences, which a `render_occurrences`
-# step lists: `SourceType::renders_occurrences`. The wizard gives every
-# such source one (`setOccurrencesStep` in `ui/src/config/sourceSteps.ts`).
-OCCURRENCE_TYPES = {"calendar"}
-# The TNG calendars' events are dated 2026, while the pipeline's clock is
-# 2369 and the window is counted from it, so with the default window they
-# list nothing (and the rule follower stops at 2200 besides,
-# `calendar-common/src/recur.rs`). Reaching back 126,000 days, to 2024,
-# lists them.
-OCCURRENCE_PARAMS = {"days_back": 126_000}
-
-# The DAG config's free-space floor. The default, steps held under 10 GB
-# free, guards a person's library; this one is a few MB, and under the
-# default a machine with less than 10 GB free could not build it. Below
-# this floor the build fails naming it (`sync_drivers.held_for_disk`).
-# The materialized root keeps the default, as any root a person makes does.
-DISK_FLOOR = """[disk_space]
-pause_below_bytes = "200 MB"
-resume_at_bytes = "300 MB\""""
-
 
 @dataclass
 class Prepared:
@@ -285,18 +278,26 @@ class Prepared:
     carddav_v2: Path
     playback_live: Path
     playback_v2: Path
+    takeout_work: Path
+    takeout_v2: Path
 
 
-def _stage_embed_model(workspace: Path) -> None:
+def _stage_embed_model(models: Path) -> None:
+    """Link the given model into `models`, at the `<repo>/<revision>/<file>`
+    its Bazel output path ends with, as the binaries look for it."""
     given = os.environ.get("INGESTED_TNG_EMBED_MODEL")
     if not given:
         return
+    _, sep, relative = given.partition("embedding_models/models/")
+    if not sep:
+        raise SystemExit(
+            f"INGESTED_TNG_EMBED_MODEL is not a pinned model's output: {given}"
+        )
     model = Path(given).resolve()
     if not model.is_file():
         raise SystemExit(f"INGESTED_TNG_EMBED_MODEL is not a file: {model}")
-    models = workspace / "unified_grid_and_search_index" / "models"
-    models.mkdir(parents=True, exist_ok=True)
-    link = models / model.name
+    link = models / relative
+    link.parent.mkdir(parents=True, exist_ok=True)
     link.unlink(missing_ok=True)
     link.symlink_to(model)
 
@@ -342,7 +343,9 @@ def prepare(argv: list[str]) -> Prepared:
     granola_fx = Path(argv[32]).resolve()
     markdown_fx = Path(argv[33]).resolve()
     photos_library = Path(argv[34]).resolve().parent.parent
-    http_bin = Path(argv[35]).resolve() if len(argv) > 35 else None
+    google_chat_fx = Path(argv[35]).resolve()
+    gpx_fx = Path(argv[36]).resolve()
+    http_bin = Path(argv[37]).resolve() if len(argv) > 37 else None
 
     data_root.mkdir(parents=True, exist_ok=True)
     # The DAG config + playback fixtures + per-source input dirs all
@@ -365,6 +368,7 @@ def prepare(argv: list[str]) -> Prepared:
     own_cache_env = {
         **os.environ,
         "DATALIB_CACHE_DIR": str(workspace / "fingerprint_cache"),
+        "DATALIB_MODELS_DIR": str(workspace / "models"),
         "DATALIB_MODELS_NO_FETCH": "1",
         "DATALIB_SQL_CENSUS": str(census),
         # The runner and the server hand a step only the variables they
@@ -381,27 +385,12 @@ def prepare(argv: list[str]) -> Prepared:
             )
         ),
     }
-    _stage_embed_model(workspace)
+    _stage_embed_model(workspace / "models")
 
     # A source that reads files reads a copy of them at
-    # `inputs/<source>/` (READ_WHERE_THEY_LIE), and the config names it
-    # relative to the data root, which a step runs in. A store that
-    # records the path then holds no folder of the build's own. The copies
-    # are real files and writable, as a person's are: a sandbox's inputs
-    # are read-only links, and some readers follow none. A second run over
-    # this workspace finds them as the first left them, as a re-sync would.
+    # `inputs/<source>/` (READ_WHERE_THEY_LIE, `library_builder.stage`).
     def staged(name: str, fixture: Path, as_name: str | None = None) -> Path:
-        rel = Path("inputs") / name / (as_name or fixture.name)
-        dest = workspace / rel
-        if not dest.exists():
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            if fixture.is_dir():
-                shutil.copytree(fixture, dest)
-            else:
-                shutil.copyfile(fixture, dest)
-            for p in [dest, *dest.rglob("*")]:
-                p.chmod(p.stat().st_mode | 0o200)
-        return rel
+        return stage(workspace, name, fixture, as_name)
 
     # Contacts are ingested twice: once from the checked-in address
     # books, once after `carddav_tng_v2/` is copied over them, so the
@@ -413,12 +402,14 @@ def prepare(argv: list[str]) -> Prepared:
     if reset:
         # The raw stores are about to be thrown away, and the commits the
         # diff groups named with them: start both stories over from the
-        # first address books and the first Slack capture.
-        shutil.rmtree(workspace / "inputs" / "tng_contacts", ignore_errors=True)
+        # first address books, Slack capture and Takeout export.
+        for name in ("tng_contacts", TAKEOUT):
+            shutil.rmtree(workspace / "inputs" / name, ignore_errors=True)
         for group in DIFF_GROUPS.values():
             shutil.rmtree(workspace / group, ignore_errors=True)
         _diff_pairs_file(workspace).unlink(missing_ok=True)
     carddav_work = staged("tng_contacts", carddav_fx, "carddav_work")
+    takeout_work = staged(TAKEOUT, gtk_fx)
 
     # Materialize a BeeperTexts-shaped directory from the SQL +
     # media fixtures. Beeper doesn't go through the synth/playback
@@ -426,6 +417,11 @@ def prepare(argv: list[str]) -> Prepared:
     # build the dbs here once and point `beeper_data_dir` at them.
     beeper_data_dir = workspace / "beeper_data"
     make_beeper_texts.lay_out(beeper_fx, beeper_data_dir)
+
+    tracks = staged("tng_tracks", gpx_fx)
+    daily = workspace / tracks / "daily"
+    if not daily.exists():
+        make_gpx_fixtures.write_days(daily)
 
     # Signal: expand the JSON spec into an encrypted snapshot dir. The
     # extractor will scan this dir for `signal-backup-*` subdirs and
@@ -507,7 +503,7 @@ def prepare(argv: list[str]) -> Prepared:
         "google-takeout": (
             "google_takeout",
             gtk_fx,
-            staged("google-takeout", gtk_fx),
+            takeout_work,
         ),
         "linkedin": ("linkedin", linkedin_fx, staged("linkedin", linkedin_fx)),
         "sms-backup-restore": (
@@ -522,6 +518,9 @@ def prepare(argv: list[str]) -> Prepared:
         # File-backed and rendering: PDFs under this tree become
         # markdown + datalib_nodes, so the fan-in steps index them.
         "tng_pdfs": ("pdf", pdf_fx, staged("tng_pdfs", pdf_fx)),
+        # File-backed and rendering: GPX files, their waypoints, and where
+        # each track went.
+        "tng_tracks": ("gpx", gpx_fx, tracks),
         # The synth input is the spec file; the ingest walk replays the
         # fixtures it wrote. The path is unused (the method is `api`).
         "garmin": ("garmin", garmin_spec, garmin_spec),
@@ -548,6 +547,8 @@ def prepare(argv: list[str]) -> Prepared:
         # The same: replayed, its path unused.
         "discord": ("discord", discord_fx, discord_fx),
         # The same: replayed, its path unused.
+        "google-chat": ("google_chat", google_chat_fx, google_chat_fx),
+        # The same: replayed, its path unused.
         "granola": ("granola", granola_fx, granola_fx),
         # A notes folder, copied with its symbolic links made.
         "tng_notes": ("markdown", markdown_fx, _lay_vault(workspace, markdown_fx)),
@@ -571,117 +572,40 @@ def prepare(argv: list[str]) -> Prepared:
     print(f"[run_sync_pipeline] synth → {playback}", flush=True)
     step_env = {**own_cache_env, "DATALIB_DAG_DATA_ROOT": str(workspace)}
     for name, (type_str, synth_input, _extract_input) in sources.items():
-        source: dict = {"fixture_path": str(synth_input)}
-        playback.mkdir(exist_ok=True)
-        params_file = playback / f"synthesize-{name}.params.json"
-        params_file.write_text(json.dumps(source))
-        _run(
-            [
-                str(step_bin),
-                "synthesize",
-                type_str,
-                "--name",
-                name,
-                "--params-file",
-                str(params_file),
-                "--out",
-                str(playback),
-            ],
-            env=step_env,
-        )
+        synthesize(step_bin, name, type_str, synth_input, playback, step_env, _log)
 
     # Slack's second sync replays a second capture — the workspace one
     # sync later, with one channel changed — from a playback tree of its
     # own, because a tape is keyed by its request and the incremental
     # request the resume scan makes can have only one answer per tree.
     playback_v2 = workspace / "playback_v2"
-    playback_v2.mkdir(exist_ok=True)
     slack_v2 = slack_fx.parent / "slack_api_v2"
-    params_file = playback_v2 / "synthesize-slack.params.json"
-    params_file.write_text(json.dumps({"fixture_path": str(slack_v2)}))
-    _run(
-        [
-            str(step_bin),
-            "synthesize",
-            "slack",
-            "--name",
-            "slack",
-            "--params-file",
-            str(params_file),
-            "--out",
-            str(playback_v2),
-        ],
-        env=step_env,
-    )
+    synthesize(step_bin, "slack", "slack", slack_v2, playback_v2, step_env, _log)
 
     # ── DAG config: a download+render pair per source, plus the index
     # fan-in. The `embed` steps are left out here:
     # `:ingested_tng_search_index` builds the search index separately.
     notion_roots = _notion_roots(notion_fx)
-
-    def step(
-        group: str, function: str, command: str, reads: str | None, lock: str | None
-    ) -> str:
-        """A `[[steps]]` header and its keys, as `datalib-step examples`
-        writes one: the id, the command, and the `network`, `reads` and
-        `locks` the runner does not infer (docs/dev/config_model.md)."""
-        fetches = function in ("ingest", "embed") or (
-            function == "render_markdown" and command.endswith(" perseus")
-        )
-        network = "any" if fetches else "none"
-        text = (
-            f'[[steps]]\nid = "{group}/{function}"\ncommand = "{command}"'
-            f'\nnetwork = "{network}"'
-        )
-        if reads:
-            text += f'\nreads = "{reads}"'
-        if lock:
-            text += f'\nlocks = ["{lock}"]'
-        return text
-
-    def run(function: str, type_str: str = "") -> str:
-        return f"datalib-step run {function} {type_str}".rstrip()
-
-    preamble = PROGRAM_AND_LOCKS
-    steps: list[str] = []
-    root_entries: list[str] = []
     ingest_ids: list[str] = []
-    time_series_groups: set[str] = set()
+    built: list[Source] = []
     for name, (type_str, _synth_input, extract_input) in sources.items():
-        # Per-phase params, as a TOML inline table. The source name
-        # isn't in either — each step takes it from its group. Ingest gets
-        # the provider config subtree; render gets only the render-side
-        # knobs (most sources: none).
-        params = _toml_value(
-            _source_config(
-                type_str,
-                extract_input,
-                notion_roots=notion_roots,
-                beeper_data_dir=beeper_data_dir.relative_to(workspace),
-                signal_snapshot_root=signal_snapshot_root.relative_to(workspace),
-                whatsapp_dir=whatsapp_dir.relative_to(workspace),
-            )
+        # The ingest's params; the source name isn't in them — each step
+        # takes it from its group. A source whose store this harness
+        # pre-seeded has no ingest step, so its render declares no inputs,
+        # which also makes it a fringe step the runner always runs.
+        params = _source_config(
+            type_str,
+            extract_input,
+            notion_roots=notion_roots,
+            beeper_data_dir=beeper_data_dir.relative_to(workspace),
+            signal_snapshot_root=signal_snapshot_root.relative_to(workspace),
+            whatsapp_dir=whatsapp_dir.relative_to(workspace),
         )
-        render_params = _render_config(type_str, extract_input)
-        render_params_line = (
-            f"\nparams = {_toml_value(render_params)}" if render_params else ""
-        )
-        # One group per source; each step's id is `<group>/<function>`,
-        # the tree it writes, and its command names the function and the
-        # group's type to `datalib-step`.
-        group_block = f"""[[groups]]
-id = "{name}"
-type = "{type_str}"
-
-"""
-        ingest_head = step(name, "ingest", run("ingest", type_str), None, None)
-
         # The library's own ingest: a source that reads files where they
         # lie reads its copy under the library's inputs; any other is
-        # kept, publishing what its raw store holds.
-        reads_files = name in READ_WHERE_THEY_LIE
-        # A kept source's path names its folder under the inputs too, where
-        # nothing is: as a person's does once the export is gone.
+        # kept, publishing what its raw store holds. A kept source's path
+        # names its folder under the inputs too, where nothing is: as a
+        # person's does once the export is gone.
         inputs_dir = Path(INPUTS) / name
         library_source = _source_config(
             type_str,
@@ -693,165 +617,62 @@ type = "{type_str}"
         )
         if name in PRESEEDED_RAW:
             library_source = _kept_yolink(yolink_spec)
-        if not reads_files:
+        if name not in READ_WHERE_THEY_LIE:
             library_source.setdefault("common", {})["download"] = False
-        # In the library every source has a download, if only a kept one,
-        # so each render reads it.
-        library_inputs_line = f'\ninputs = ["{name}/ingest"]'
-        # A source whose store this harness pre-seeded has no ingest
-        # step to name, so its render declares no inputs — which also
-        # makes it a fringe step the runner always runs.
-        inputs_line = "" if name in PRESEEDED_RAW else f'\ninputs = ["{name}/ingest"]'
         if name not in PRESEEDED_RAW:
             ingest_ids.append(f"{name}/ingest")
-        render_block = step(
-            name,
-            "render_markdown",
-            run("render_markdown", type_str),
-            "files" if type_str == "perseus" else "pinned",
-            None,
-        )
-        series_block = ""
-        if type_str in TIME_SERIES_TYPES:
-            time_series_groups.add(name)
-            series_block = "\n\n" + step(
-                name,
-                "render_time_series",
-                run("render_time_series", type_str),
-                "pinned",
-                None,
+        built.append(
+            Source(
+                id=name,
+                type=type_str,
+                params=None if name in PRESEEDED_RAW else params,
+                library_params=library_source,
+                render_params=_render_config(type_str, extract_input),
             )
-        occurrences_block = ""
-        if type_str in OCCURRENCE_TYPES:
-            occurrences_block = (
-                "\n\n"
-                + step(
-                    name,
-                    "render_occurrences",
-                    run("render_occurrences", type_str),
-                    "pinned",
-                    None,
-                )
-                + f"\nparams = {_toml_value(OCCURRENCE_PARAMS)}"
-            )
-        steps.append(
-            group_block
-            + ("" if name in PRESEEDED_RAW else _ingest_block(ingest_head, params))
-            + render_block
-            + inputs_line
-            + render_params_line
-            + (series_block + inputs_line if series_block else "")
-            + (occurrences_block + inputs_line if occurrences_block else "")
-        )
-        root_entries.append(
-            group_block
-            + _ingest_block(ingest_head, _toml_value(library_source))
-            + render_block
-            + library_inputs_line
-            + render_params_line
-            + (series_block + library_inputs_line if series_block else "")
-            + (occurrences_block + library_inputs_line if occurrences_block else "")
         )
 
-    def config_texts(
+    def texts(
         diffs: dict[str, tuple[str, str]], count: int | None = None
     ) -> tuple[str, str]:
         """The config with the first `count` sources (all by default),
         and a diff group per source whose two commits are known. A diff
         group is `type = "diff"`; its one step is `render_markdown`
         reading the source's ingest tree, its command naming the source's
-        type, and the fan-in names it like any render step. Two texts: the DAG's own,
-        and the TNG library's, which `main` writes as `config_body.toml`:
-        there every source's ingest reads the library's copy of its files
-        or keeps what it has."""
-        names = list(sources)[:count]
-        blocks = [preamble, DISK_FLOOR] + steps[: len(names)]
-        root_blocks = [preamble] + root_entries[: len(names)]
-        # How `datalib-step` is told each group's type: a diff group's
-        # steps also name the type of the source they compare.
-        type_args = {n: sources[n][0] for n in names}
-        rendered = [f'"{n}/render_markdown"' for n in names]
+        type, and the fan-in names it like any render step. Two texts: the
+        DAG's own, and the TNG library's, which `main` writes as
+        `config_body.toml`: there every source's ingest reads the
+        library's copy of its files or keeps what it has."""
+        extras = []
         for source_id, (from_commit, to_commit) in diffs.items():
             group = DIFF_GROUPS[source_id]
-            type_args[group] = f"diff --source-type {sources[source_id][0]}"
+            type_arg = f"diff --source-type {sources[source_id][0]}"
             group_block = f'[[groups]]\nid = "{group}"\ntype = "diff"\n\n' + step(
                 group,
                 "render_markdown",
-                run("render_markdown", type_args[group]),
+                run("render_markdown", type_arg),
                 "pinned",
                 None,
             )
             params_line = (
                 f'params.diff = {{ from = "{from_commit}", to = "{to_commit}" }}'
             )
-            diff_block = (
-                f'{group_block}\ninputs = ["{source_id}/ingest"]\n{params_line}'
-            )
-            blocks.append(diff_block)
-            root_blocks.append(diff_block)
-            rendered.append(f'"{group}/render_markdown"')
-        # The fan-ins read every source by pattern, as the starter config
-        # and the app's config upgrade write them.
-        groups = [r.strip('"').split("/")[0] for r in rendered]
-        series = [g for g in groups if g in time_series_groups]
-        grid_list = '"*/render_markdown"'
-        blocks.append(
-            f"""[[groups]]
-id = "unified_grid_and_search_index"
-
-{step("unified_grid_and_search_index", "unified_grid_and_search_index", run("unified_grid_and_search_index"), "pinned", "index")}
-inputs = [{grid_list}]"""
-        )
-        # The time-series index reads every source's `render_time_series`.
-        # Declared here, so the app's config upgrade (which adds it to a
-        # config without one) leaves this config as written.
-        series_index = (
-            f"""[[groups]]
-id = "unified_time_series_index"
-name = "Time Series Index"
-
-{step("unified_time_series_index", "time_series_index", run("time_series_index"), "pinned", "index")}
-inputs = ["*/render_time_series"]"""
-            if series
-            else ""
-        )
-        if series_index:
-            blocks.append(series_index)
-        dag_text = "\n\n".join(blocks) + "\n"
-        # Everything the library's config needs but `data_root`, the
-        # applets and where its inputs are, which only the one laying it
-        # down knows.
-        root_blocks.append(
-            f"""[[groups]]
-id = "unified_grid_and_search_index"
-name = "Grid and Search Index"
-
-{step("unified_grid_and_search_index", "unified_grid_and_search_index", run("unified_grid_and_search_index"), "pinned", "index")}
-inputs = [{grid_list}]"""
-        )
-        # Each source cuts its documents into chunks and embeds them.
-        # The index arrives pre-built here too.
-        if series_index:
-            root_blocks.append(series_index)
-        for group in groups:
-            root_blocks.append(
-                step(
-                    group, "embed", run("embed", type_args[group]), "files", "embedder"
+            extras.append(
+                ExtraGroup(
+                    group,
+                    type_arg,
+                    f'{group_block}\ninputs = ["{source_id}/ingest"]\n{params_line}',
                 )
-                + '\ninputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]'
             )
-        root_text = "\n\n".join(root_blocks) + "\n"
-        return dag_text, root_text
+        return config_texts(PROGRAM_AND_LOCKS, built[:count], extras)
 
-    # Step commands resolve `datalib-step` via PATH; bazel names the
-    # binary `datalib_step`, so stage a dash-named symlink dir and hand
-    # it to the runner as --binary-dir.
+    # Step commands resolve `datalib-step` via PATH, which the runner is
+    # handed as --binary-dir (`library_builder.step_bindir`).
     #
     # `//datalib/backend:bin` stages exactly this layout, and everywhere
     # else that needed a bindir now depends on it instead of hand-rolling
     # one. NOT here, deliberately: `bazelisk coverage` instruments
     # datalib_dag / datalib_step through `ingested_tng_test`'s *direct*
-    # `data` deps on those two targets — see docs/dev/coverage.md, "Three
+    # `data` deps on those two targets — see docs/dev/coverage.md, "Six
     # things had to be true" #1, which names the
     # `bazel-bin/datalib/backend/{dag/datalib_pipeline_bin,datalib_step/
     # datalib_step}` paths specifically. Routing through a
@@ -860,11 +681,7 @@ inputs = [{grid_list}]"""
     # silent: coverage for the two most important binaries in the tree
     # just reads zero, with nothing failing. Worth ~6 lines only if
     # someone verifies a before/after `tools/run_coverage.sh` run.
-    bindir = workspace / "bindir"
-    bindir.mkdir(exist_ok=True)
-    step_link = bindir / "datalib-step"
-    if not step_link.exists():
-        step_link.symlink_to(step_bin)
+    bindir = step_bindir(workspace, step_bin)
 
     # Anthropic extract reads users.json from `export_dir` (== input_path
     # in our wiring) — that file is a bulk-export artifact, not an HTTP
@@ -899,12 +716,14 @@ inputs = [{grid_list}]"""
         env=pipeline_env,
         sources=list(sources),
         ingest_ids=ingest_ids,
-        config_texts=config_texts,
+        config_texts=texts,
         reset=reset,
         carddav_work=workspace / carddav_work,
         carddav_v2=carddav_v2,
         playback_live=playback_live,
         playback_v2=playback_v2,
+        takeout_work=workspace / takeout_work,
+        takeout_v2=gtk_fx.parent / "Takeout_v2",
     )
 
 
@@ -940,11 +759,6 @@ def main() -> int:
         # run the pipeline as usual.
         if fx.reset:
             driver.reset(fx.ingest_ids)
-            snapshot = os.environ.get("INGESTED_TNG_AFTER_RESET")
-            if snapshot:
-                Path(snapshot).write_text(
-                    json.dumps(_latest_problem_counts(workspace, fx.ingest_ids))
-                )
         driver.sync()
 
         _run_pipeline_twice_and_diff(
@@ -953,6 +767,8 @@ def main() -> int:
             fx.carddav_v2,
             fx.playback_live,
             fx.playback_v2,
+            fx.takeout_work,
+            fx.takeout_v2,
             driver,
             write_config,
         )
@@ -962,7 +778,7 @@ def main() -> int:
 
 
 # Every file of the notes folder is last modified at 1980-01-01T00:00:00
-# UTC, the time `make_sample_library.py` gives every entry of the sample
+# UTC, the time `library_builder.pack_library` gives every entry of the sample
 # library's zip (`ZIP_EPOCH`): a note's date is its file's, and a library
 # unpacked from the zip with its files' times kept then holds the dates
 # the bake stored. A checkout's own file times would differ every bake.
@@ -989,6 +805,8 @@ def _lay_vault(workspace: Path, fixture: Path) -> Path:
     return rel
 
 
+TAKEOUT = "google-takeout"
+
 # The diff group each source gets, by the source's id — the delta
 # between its first ingest and its second (`docs/dev/config_model.md`).
 DIFF_GROUPS = {"tng_contacts": "tng_contacts-diff", "slack": "slack-diff"}
@@ -1000,10 +818,12 @@ def _run_pipeline_twice_and_diff(
     carddav_v2: Path,
     playback_live: Path,
     playback_v2: Path,
+    takeout_work: Path,
+    takeout_v2: Path,
     driver,
     write_config,
 ) -> None:
-    """Give two raw stores a second commit, then a diff group for each.
+    """Give three raw stores a second commit, then two of them a diff group.
 
     The first pipeline run has ingested `carddav_tng` and replayed
     `slack_api`. Make the contacts working copy `carddav_tng_v2`, point
@@ -1012,8 +832,10 @@ def _run_pipeline_twice_and_diff(
     added, one removed, one edited) and drops the deleted `Maquis.vcf`'s
     two, and the Slack ingest replays the
     second capture (a message added, one edited with a reaction, a thread
-    grown by a reply). Then write a diff group per source with its two
-    commits and sync the chains once more, so the render trees are there
+    grown by a reply). The Takeout copy becomes the account's next export,
+    whose dates are in winter time: every record of the first must keep its
+    id (`_assert_a_later_takeout_export_keeps_every_id`). Then write a diff
+    group for contacts and for Slack with its two commits and sync the chains once more, so the render trees are there
     for the index and the goldens. Every run is a sync of named chains
     — what "Compare…" on a source does — so nothing else in the workspace
     re-runs, and a test reading one full run's events sees exactly one.
@@ -1034,10 +856,13 @@ def _run_pipeline_twice_and_diff(
             f.unlink()
     for f in carddav_v2.glob("*.vcf"):
         shutil.copy(f, carddav_work / f.name)
+    for product in takeout_v2.iterdir():
+        shutil.rmtree(takeout_work / product.name)
+        shutil.copytree(product, takeout_work / product.name)
     chains = [f"{s}/ingest" for s in DIFF_GROUPS]
     point_playback(playback_live, playback_v2)
     print("[run_sync_pipeline] second ingest → v2", flush=True)
-    driver.sync(chains)
+    driver.sync([*chains, f"{TAKEOUT}/ingest"])
     after = {s: _ingest_commit(workspace, s) for s in DIFF_GROUPS}
     for s in DIFF_GROUPS:
         if before[s] == after[s]:
@@ -1057,30 +882,6 @@ def _run_pipeline_twice_and_diff(
     # incremental requests now ask past everything v2 holds, and v2
     # answers each with an empty page, so the store does not move.
     driver.sync(chains)
-
-
-def _latest_problem_counts(
-    workspace: Path, steps: list[str]
-) -> dict[str, dict[str, int]]:
-    """`step -> {labels: value}`: each step's newest `problems` sample,
-    picked the way `datalib_runs::latest_metric` picks what the Manage
-    screen's Problems cell shows."""
-    store = workspace / "system" / "runs" / "runs.sqlite"
-    con = sqlite3.connect(f"file:{store}?mode=ro", uri=True)
-    try:
-        rows = con.execute(
-            "SELECT m.step, m.labels, m.value FROM invocation_metrics m "
-            "LEFT JOIN invocations i USING (invocation_id) WHERE m.name = 'problems' "
-            "ORDER BY m.step, m.labels, "
-            "COALESCE(i.started_at_utc, m.updated_at_utc) DESC, m.invocation_id DESC"
-        ).fetchall()
-    finally:
-        con.close()
-    out: dict[str, dict[str, int]] = {}
-    for step, labels, value in rows:
-        if step in steps:
-            out.setdefault(step, {}).setdefault(labels, value)
-    return out
 
 
 def _diff_pairs_file(workspace: Path) -> Path:
@@ -1113,34 +914,6 @@ def _ingest_commit(workspace: Path, source_id: str) -> str:
     if m is None:
         raise SystemExit(f"no entities commit in {version!r} for {step}")
     return m.group(1)
-
-
-def _toml_value(v: object) -> str:
-    """Serialize a JSON-shaped value as a single-line TOML value.
-
-    The params blobs here are plain dict/list/str/bool/int/float trees
-    (they came from JSON), so an inline table is enough and keeps each
-    step to one `params = …` line. Python ships a TOML *reader*
-    (tomllib) but no writer, and this is not worth a third-party dep.
-    Note JSON is not TOML: object keys need bare/quoted-key syntax and
-    `=` rather than `:`, and there is no null.
-    """
-    if isinstance(v, bool):
-        # Before int — bool is a subclass of int.
-        return "true" if v else "false"
-    if isinstance(v, (int, float)):
-        return repr(v)
-    if isinstance(v, str):
-        return json.dumps(v)  # TOML basic strings escape like JSON's
-    if isinstance(v, list):
-        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
-    if isinstance(v, dict):
-        return (
-            "{"
-            + ", ".join(f"{json.dumps(k)} = {_toml_value(x)}" for k, x in v.items())
-            + "}"
-        )
-    raise TypeError(f"no TOML spelling for {type(v).__name__}: {v!r}")
 
 
 def _source_config(
@@ -1240,6 +1013,13 @@ def _source_config(
             "maps_saved_lists": True,
             "my_maps": True,
             "play_books": True,
+            "keep": True,
+            "tasks": True,
+            "my_activity": True,
+            "notebooklm": True,
+            "play_store": True,
+            "google_meet": True,
+            "other_files": True,
         }
     elif type_str == "sms_backup_restore":
         source["backup"] = {"path": str(input_path)}
@@ -1266,7 +1046,7 @@ def _source_config(
                 {"path": str(input_path / "sickbay")},
             ]
         }
-    elif type_str == "markdown":
+    elif type_str in ("markdown", "gpx"):
         source["fswalk"] = {"path": str(input_path)}
     elif type_str == "pdf":
         # The scanner walks `fswalk.path`; the render step reads the
@@ -1282,10 +1062,19 @@ def _source_config(
         # export is asked for.
         source["api"] = {"exports": []}
     elif type_str == "discord":
-        # Two of the account's three servers. The limit is under the size
-        # of one file, which is left out and said to be.
-        source["api"] = {"servers": ["USS Enterprise", "Starfleet Academy"]}
+        # Two of the account's three servers, and one it is not in, which the
+        # download says. The limit is under the size of one file, which is
+        # left out and said to be.
+        source["api"] = {
+            "servers": ["USS Enterprise", "Starfleet Academy", "Deep Space Nine"]
+        }
         source["common"] = {"blob_size_limit_bytes": 1_000_000}
+    elif type_str == "google_chat":
+        # Picard signed in by browser, so latchkey names the account by his
+        # address; a replayed download runs no latchkey to ask, so it is
+        # named here, and his card is the account's.
+        source["api"] = {}
+        source["latchkey_settings"] = {"account": "picard@enterprise.starfleet"}
     elif type_str == "granola":
         # Every meeting: the fixture's tapes answer the listing from the
         # start of time.
@@ -1295,13 +1084,6 @@ def _source_config(
     else:
         source["api"] = {}
     return source
-
-
-def _ingest_block(head: str, params: str) -> str:
-    return f"""{head}
-params = {params}
-
-"""
 
 
 def _kept_yolink(spec: Path) -> dict:
@@ -1350,8 +1132,12 @@ def _notion_roots(notion_fx: Path) -> list[str]:
     return list(NOTION_ROOTS)
 
 
-def _run(argv: list[str], env: dict[str, str] | None = None) -> None:
+def _log(argv: list[str]) -> None:
     print("[run_sync_pipeline] $", " ".join(argv), flush=True)
+
+
+def _run(argv: list[str], env: dict[str, str] | None = None) -> None:
+    _log(argv)
     subprocess.run(argv, check=True, env=env)
 
 

@@ -6,11 +6,8 @@ use datalib_etl::doltlite_raw as dr;
 use datalib_etl::store_handle::RawStoreHandle as _;
 use datalib_etl_codex::ingest::schema_raw::full_ddl;
 use datalib_etl_codex::ingest::{db_path_for, RawDb};
-use datalib_sql::{test_sql, Sql};
-
-async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
-    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
-}
+use datalib_etl_test_support::strings;
+use datalib_sql::test_sql;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_holding_data_urls_opens_with_its_images_in_the_blob_store() {
@@ -56,7 +53,7 @@ async fn a_store_holding_data_urls_opens_with_its_images_in_the_blob_store() {
     assert_eq!(
         strings(
             pool,
-            test_sql!("SELECT transcript_id || ' ' || ref_id || ' ' || blake3 FROM record_blobs")
+            test_sql!("SELECT owner_id || ' ' || name || ' ' || blake3 FROM record_blobs")
         )
         .await,
         [format!("t1 t1#4/image0 {png}")]

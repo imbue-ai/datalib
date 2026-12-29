@@ -9,14 +9,6 @@
 
 set -euo pipefail
 
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || { echo>&2 "ERROR: cannot find bazel runfiles bootstrap"; exit 1; }
-
 version="${1:?usage: bazelisk run //tests/fixtures/curated:freeze -- <X.Y.Z>}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "ERROR: $version is not X.Y.Z" >&2; exit 2; }
 [[ -n "${BUILD_WORKSPACE_DIRECTORY:-}" ]] || { echo "ERROR: run this with bazelisk run" >&2; exit 2; }

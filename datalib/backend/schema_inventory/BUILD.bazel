@@ -30,6 +30,7 @@ rust_test(
         "//datalib/backend/etl/providers/google_takeout:datalib_etl_google_takeout",
         "//datalib/backend/etl/providers/media:datalib_etl_media",
         "//datalib/backend/etl/providers/notion:datalib_etl_notion",
+        "//datalib/backend/etl/providers/gpx:datalib_etl_gpx",
         "//datalib/backend/etl/providers/pdf:datalib_etl_pdf",
         "//datalib/backend/etl/providers/signal:datalib_etl_signal",
         "//datalib/backend/etl/providers/slack:datalib_etl_slack",

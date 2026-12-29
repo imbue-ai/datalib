@@ -15,7 +15,9 @@ import {
   GRID,
   actOnRowByUuid,
   searchAndAwaitResults,
-  MANAGE_WITH_CONFIG,
+  runSearch,
+  SEARCH_TIMEOUT,
+  gotoManageWithConfig,
   savedConfig,
   expectSyncEverything,
   SAVE_ANSWERED,
@@ -43,7 +45,7 @@ async function openGrid(page: Page) {
 /// Replace config.toml through the Manage screen's Advanced editor,
 /// which PUTs through the same validating endpoint everything else uses.
 async function writeConfig(page: Page, text: string): Promise<void> {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
   await fillConfigEditor(page, text);
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -57,7 +59,7 @@ async function writeConfig(page: Page, text: string): Promise<void> {
 let original = "";
 
 test.beforeEach(async ({ page, request }) => {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
   original = await savedConfig(request);
 });
@@ -115,7 +117,12 @@ test("the Source column shows the configured name, and source: filters by id", a
   await expect.poll(() => distinctSourceCells(page)).toEqual(["Work Slack"]);
 
   // The filter token still carries the id, not the name: the index has
-  // never heard of names, and two sources may share one.
-  await searchAndAwaitResults(page, 'source:"Work Slack"');
-  await expect(page.locator(SOURCE_CELLS)).toHaveCount(0);
+  // never heard of names, and two sources may share one. A name is no
+  // source's id, so the search is refused rather than answered empty.
+  await runSearch(page, 'source:"Work Slack"');
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: '`source:"Work Slack"` matches nothing in the library' }),
+  ).toBeVisible({ timeout: SEARCH_TIMEOUT });
 });

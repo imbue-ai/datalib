@@ -1,11 +1,25 @@
 # ChatGPT render
 
 Each conversation in a `chatgpt` group's raw store
-([`../chatgpt/INGEST.md`](../chatgpt/INGEST.md)) becomes one chat-common
-document, kept by its id in the render store like every document
-([`datalib_nodes.md`](../../../../../docs/dev/datalib_nodes.md) §"`source_id`"). The page layout and
-`LAYOUT_VERSION` are in [`chat-common/README.md`](../../chat-common/README.md); how render picks the conversations
-that moved is [`data_architecture_parse_and_render.md` §5](../../../../../docs/dev/data_architecture_parse_and_render.md#5-incrementality-and-deletion).
+([`../chatgpt/INGEST.md`](../chatgpt/INGEST.md)) becomes one document,
+drawn by chat-common
+([`chat-common/README.md`](../../chat-common/README.md)).
+
+## Incrementality
+
+[`organize.rs`](src/organize.rs) is three functions, run by
+[`etl/organize`](/datalib/backend/etl/organize/README.md):
+
+| function | once for each | makes |
+|---|---|---|
+| `messages` | row of `conversations` | everything said in it; for one held in a project or a custom GPT, its row of `organize_chats` |
+| `conversation` | row of `conversations` | the conversation's own node |
+| `gizmo` | project or custom GPT a conversation is in | its node |
+
+A conversation is one raw row with every message in it, so a new message
+makes the nodes of that conversation again, and the store keeps those
+that came out the same. A new account name makes the conversations' own
+nodes again and none of their messages.
 
 ## One conversation, one document
 
@@ -42,45 +56,42 @@ edges; an image is drawn inline.
 
 A conversation held in a project or a custom GPT (its payload's
 `gizmo_id`) sits in it, a place with no name: the store keeps only the
-id. Each is emitted once, under the render unit `projects and custom
-GPTs`, listed by seeks over the raw store's `conversations_by_gizmo`
-index, which reads no payload.
+id.
 
 ChatGPT marks up its text with private-use characters (`U+E200`–`U+E2FF`,
-`src/render/sentinels.rs`): an inline `url` becomes a markdown link, an
+`src/sentinels.rs`): an inline `url` becomes a markdown link, an
 `entity` its name, and every other kind (file and web citations, image
 groups) is dropped.
 
 ## Ids and links
 
-Ids are minted in `src/render/ids.rs` under `IdNamespace::Chatgpt`,
+Ids are minted in `../chatgpt/src/ids.rs` under `IdNamespace::Chatgpt`,
 scoped to the group, never ChatGPT's own ids passed through
 (`docs/dev/entity_ids.md`). A message is keyed within its
 conversation, `{conversation}#{message}`; the next section says why.
 The document keeps ChatGPT's conversation id
 as `external_id` and links back to `https://chatgpt.com/c/<id>`. The
-account is the login's email, from the `me` table.
+account is the login's email, from the `account` table.
 
 ### A message id is not unique across conversations
 
-ChatGPT's "Branch in new chat" starts a new conversation whose
-`mapping` holds the original's messages up to the fork, under the
-original's message ids. The two conversations are separate documents,
-and since every branch is on the page both show those messages: the
-new one on its current branch, the original wherever its shown version
-left them, often a folded branch. A message keyed on its id alone
-would mint one row uuid for both pages, and the index would refuse the
-second ("UNIQUE constraint failed: datalib_nodes.uuid"), failing every
-render of the source. One real account held 28 such messages across two
-conversations. Within one conversation a message id is unique (it is
-the `mapping` key), so the conversation id is all the key needs.
-`branched_chat.rs` in `../chatgpt/tests/chatgpt_tests/` is the test.
+ChatGPT's "Branch in new chat" starts a new conversation whose `mapping`
+holds the original's messages up to the fork, under the original's
+message ids. The two conversations are separate documents, and since
+every branch is on the page both show those messages: the new one on its
+current branch, the original wherever its shown version left them, often
+a folded branch. A message keyed on its id alone would mint one uuid for
+two nodes. Within one conversation a message id is unique (it is the
+`mapping` key), so the conversation id is all the key needs.
+`a_conversation_branched_into_a_new_chat_has_its_own_messages` in
+[`tests/render_store.rs`](tests/render_store.rs) is the test.
 
-Bump [`RENDER_VERSION`](src/render/render.rs) when this crate's output
+Bump [`RENDER_VERSION`](src/render.rs) when this crate's output
 changes.
 
 ## Tests
 
 Insta snapshots over `../chatgpt/tests/fixtures/chatgpt_api/` pin the
 output: the `chatgpt_render` module of `chatgpt/:chatgpt_tests`,
-rewritten by `:chatgpt_tests.update`.
+rewritten by `:chatgpt_tests.update`. `:render_store_test` has the rows
+of a made-up store come, change and go in different orders.

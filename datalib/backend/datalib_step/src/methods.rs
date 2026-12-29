@@ -31,6 +31,7 @@ pub fn ingest_methods(source_type: SourceType) -> &'static [IngestMethod] {
         }
         SourceType::Garmin => datalib_etl_garmin_config::GarminConfig::METHODS,
         SourceType::Discord => datalib_etl_discord_config::DiscordConfig::METHODS,
+        SourceType::GoogleChat => datalib_etl_google_chat_config::GoogleChatConfig::METHODS,
         SourceType::Github => datalib_etl_github_config::GithubConfig::METHODS,
         SourceType::Gitlab => datalib_etl_gitlab_config::GitlabConfig::METHODS,
         SourceType::GoogleTakeout => {
@@ -51,6 +52,7 @@ pub fn ingest_methods(source_type: SourceType) -> &'static [IngestMethod] {
         SourceType::Media => datalib_etl_media_config::MediaConfig::METHODS,
         SourceType::Notion => datalib_etl_notion_config::NotionConfig::METHODS,
         SourceType::Markdown => datalib_etl_markdown_config::MarkdownConfig::METHODS,
+        SourceType::Gpx => datalib_etl_gpx_config::GpxConfig::METHODS,
         SourceType::Pdf => datalib_etl_pdf_config::PdfConfig::METHODS,
         SourceType::Perseus => datalib_etl_perseus_config::PerseusConfig::METHODS,
         SourceType::Signal => datalib_etl_signal_config::SignalConfig::METHODS,
@@ -110,6 +112,7 @@ pub fn refuse_retired_params(source_type: SourceType, params: &serde_json::Value
 const INERT_PARAM_PATHS: &[&str] = &[
     "backup.period",
     "common.always_clear_before_ingest",
+    "common.event_tape",
     "export.fetch_photos",
     "gmail.request_concurrency",
     "period",

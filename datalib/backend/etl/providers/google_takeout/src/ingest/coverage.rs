@@ -1,6 +1,8 @@
 //! Which feed reads each file of the export, and a problem row for each
-//! kind of file none does, so a run over an export says what it left out.
-//! A row names its files by the shape of their path ([`shape_rel`]),
+//! kind of file none does. With [`other_files`] on, what no feed keeps is
+//! only what that one leaves to another source. What a feed that is off would read, or the
+//! source leaves out on purpose, is said in the log.
+//! Both name files by the shape of their path ([`shape_rel`]),
 //! never by their names: in Takeout a name is often what the file says
 //! (a note's title, a person, a phone number).
 
@@ -9,11 +11,13 @@ use std::collections::BTreeMap;
 use datalib_etl::download_problems::SkippedRecord;
 use datalib_etl_files::file_changes_scan;
 use datalib_problems::{Problem, Reason, Severity};
+use strum::VariantArray as _;
 
+use super::export_records::ExportFeed;
 use super::shape::shape_rel;
 use super::{
-    maps_photos, maps_reviews, maps_saved_places, my_maps, play_books, saved_lists,
-    youtube_subscriptions, youtube_watch_history, SyncFlags,
+    keep, maps_photos, maps_reviews, maps_saved_places, my_maps, notebooklm, other_files,
+    play_books, saved_lists, youtube_subscriptions, youtube_watch_history, SyncFlags,
 };
 
 /// The `skipped:` part the rows are filed under, replaced whole each run
@@ -54,7 +58,10 @@ pub fn feed_of(rel: &str) -> Option<&'static str> {
     } else if under(play_books::FEED.dir) && (play_books::FEED.reads)(rel) {
         Some(play_books::FEED.name)
     } else {
-        None
+        ExportFeed::VARIANTS
+            .iter()
+            .find(|feed| feed.reads(rel))
+            .map(|feed| feed.as_str())
     }
 }
 
@@ -72,7 +79,7 @@ fn is_on(sync: &SyncFlags, feed: &str) -> bool {
         "maps_saved_lists" => sync.maps_saved_lists,
         "my_maps" => sync.my_maps,
         "play_books" => sync.play_books,
-        _ => false,
+        _ => ExportFeed::parse(feed).is_some_and(|feed| feed.is_on(sync)),
     }
 }
 
@@ -88,16 +95,27 @@ fn left_out(rel: &str) -> Option<&'static str> {
     if file_changes_scan::is_under(rel, play_books::FEED.dir) {
         return Some("the books themselves");
     }
+    if notebooklm::is_source_text(rel) {
+        return Some("the text of a notebook's sources");
+    }
+    if rel == "Keep/Labels.txt" {
+        return Some("Keep's labels, which each note names its own of");
+    }
+    if file_changes_scan::is_under(rel, keep::FEED.dir) {
+        return Some("a note's web page, or a file on a note, read with it");
+    }
     let product = rel.split('/').next().unwrap_or("");
     Some(match product {
         "Mail" | "Gmail" => "email, which the email source reads",
         "Calendar" => "calendars, which the calendar source reads",
+        "Drive" => "files, which the google_drive source reads",
         "Contacts" => "contacts, which the contacts source reads",
         "Chrome" => "browser history, bookmarks, settings and autofill",
         "Google Pay" | "Google Wallet" => "payments",
         "Fit" | "Fitbit" | "Google Health" => "health measurements",
         "Location History" | "Location History (Timeline)" | "Timeline" => "where the phone was",
         "Nest" | "Home App" => "home devices",
+        "Pixel" => "the phone's diagnostics",
         "Google Account"
         | "Profile"
         | "Access Log Activity"
@@ -106,13 +124,32 @@ fn left_out(rel: &str) -> Option<&'static str> {
     })
 }
 
-/// A row for each shape of file no feed that is on reads: a warning where
-/// no feed reads it at all, a note where one is off or the source leaves
-/// it out on purpose.
-pub fn report<'a>(
-    files: impl IntoIterator<Item = (&'a str, i64)>,
-    sync: &SyncFlags,
-) -> Vec<SkippedRecord> {
+/// The files of an export that no feed that is on reads, one line for each
+/// shape of path.
+#[derive(Debug, Default)]
+pub struct Unread {
+    /// No feed reads these at all.
+    pub by_no_feed: Vec<SkippedRecord>,
+    /// A feed that is off reads them, or the source leaves them out.
+    pub on_purpose: Vec<String>,
+}
+
+impl Unread {
+    /// Logs what was left out on purpose and returns what is a problem.
+    pub fn into_problems(self) -> Vec<SkippedRecord> {
+        if !self.on_purpose.is_empty() {
+            tracing::info!(
+                event = "google_takeout_files_left_out",
+                kinds = self.on_purpose.len(),
+                left_out = self.on_purpose.join("; "),
+                "files of the export not read, on purpose"
+            );
+        }
+        self.by_no_feed
+    }
+}
+
+pub fn unread<'a>(files: impl IntoIterator<Item = (&'a str, i64)>, sync: &SyncFlags) -> Unread {
     #[derive(Default)]
     struct Group {
         files: usize,
@@ -121,6 +158,9 @@ pub fn report<'a>(
     let mut groups: BTreeMap<(String, Why), Group> = BTreeMap::new();
     for (rel, size) in files {
         if rel.split('/').any(|p| p.starts_with('.')) {
+            continue;
+        }
+        if sync.other_files && other_files::keeps(rel) {
             continue;
         }
         let why = match feed_of(rel) {
@@ -135,36 +175,26 @@ pub fn report<'a>(
         g.files += 1;
         g.bytes += size.max(0);
     }
-    groups
-        .into_iter()
-        .map(|((shape, why), g)| {
-            let what = format!("{shape}: {} ({})", files_word(g.files), bytes_word(g.bytes));
-            let problem = match why {
-                Why::NoFeed => Problem::explained(
+    let mut unread = Unread::default();
+    for ((shape, why), g) in groups {
+        let what = format!("{shape}: {} ({})", files_word(g.files), bytes_word(g.bytes));
+        match why {
+            Why::NoFeed => unread.by_no_feed.push(SkippedRecord {
+                entry: shape,
+                severity: Severity::Warning,
+                problem: Problem::explained(
                     Reason::UncoveredType,
                     Some("file".to_string()),
                     &format!("{what} that no feed reads"),
-                )
-                .severity(Severity::Warning),
-                Why::Off(feed) => Problem::explained(
-                    Reason::Noted,
-                    Some("file".to_string()),
-                    &format!("{what} not read: the {feed} feed is off"),
-                )
-                .severity(Severity::Info),
-                Why::LeftOut(why) => Problem::explained(
-                    Reason::Noted,
-                    Some("file".to_string()),
-                    &format!("{what} left out on purpose: {why}"),
-                )
-                .severity(Severity::Info),
-            };
-            SkippedRecord {
-                entry: shape,
-                problem,
-            }
-        })
-        .collect()
+                ),
+            }),
+            Why::Off(feed) => unread
+                .on_purpose
+                .push(format!("{what}, which the {feed} feed reads and is off")),
+            Why::LeftOut(why) => unread.on_purpose.push(format!("{what}, {why}")),
+        }
+    }
+    unread
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -216,6 +246,8 @@ mod tests {
                 "google_voice",
             ),
             ("Voice/Spam/x.html", "google_voice_include_spam"),
+            ("Keep/Away team.json", "keep"),
+            ("My Activity/Search/MyActivity.html", "my_activity"),
         ] {
             assert_eq!(feed_of(rel), Some(feed), "{rel}");
         }
@@ -226,54 +258,46 @@ mod tests {
         );
     }
 
-    /// A file no feed reads is a warning, one a feed that is off reads a
-    /// note, one left out on purpose a note; a file read is nothing.
+    /// A file no feed reads is a warning; one a feed that is off reads, or
+    /// one left out on purpose, is only said in the log; a file read is
+    /// nothing.
     #[test]
-    fn rows_say_why_a_kind_of_file_was_not_read() {
+    fn only_a_file_no_feed_reads_is_a_problem() {
         let sync = SyncFlags {
             google_chat: true,
             ..SyncFlags::default()
         };
-        let rows = report(
+        let unread = unread(
             [
-                ("Keep/Away team.json", 2_000),
-                ("Keep/Shore leave.json", 1_000),
+                ("Groups/Away team.json", 2_000),
+                ("Groups/Shore leave.json", 1_000),
                 ("Google Chat/Groups/DM X/messages.json", 10),
                 ("Voice/Bills.html", 5),
                 ("Chrome/History.json", 7),
-                ("Keep/.DS_Store", 7),
+                ("Groups/.DS_Store", 7),
             ],
             &sync,
         );
-        let got: Vec<(String, Option<Severity>, String)> = rows
+        assert_eq!(
+            unread.on_purpose,
+            [
+                "Chrome/History.json: 1 file (7 bytes), browser history, bookmarks, settings \
+                 and autofill",
+                "Voice/Bills.html: 1 file (5 bytes), which the google_voice feed reads and is off",
+            ]
+        );
+        let problems: Vec<_> = unread
+            .by_no_feed
             .iter()
-            .map(|r| {
-                (
-                    r.entry.clone(),
-                    r.problem.severity,
-                    r.problem.sample.clone(),
-                )
-            })
+            .map(|r| (r.entry.as_str(), r.severity, r.problem.sample.as_str()))
             .collect();
         assert_eq!(
-            got,
-            [
-                (
-                    "Chrome/History.json".to_string(),
-                    Some(Severity::Info),
-                    "Chrome/History.json: 1 file (7 bytes) left out on purpose: browser history, bookmarks, settings and autofill".to_string()
-                ),
-                (
-                    "Keep/<name>.json".to_string(),
-                    Some(Severity::Warning),
-                    "Keep/<name>.json: 2 files (3.0 KB) that no feed reads".to_string()
-                ),
-                (
-                    "Voice/Bills.html".to_string(),
-                    Some(Severity::Info),
-                    "Voice/Bills.html: 1 file (5 bytes) not read: the google_voice feed is off".to_string()
-                ),
-            ]
+            problems,
+            [(
+                "Groups/<name>.json",
+                Severity::Warning,
+                "Groups/<name>.json: 2 files (3.0 KB) that no feed reads"
+            )]
         );
     }
 }

@@ -12,16 +12,19 @@ import {
   cardOf,
   expandGroup,
   type GridApi,
-  MANAGE_WITH_CONFIG,
+  gotoManageWithConfig,
   pipelineRow,
   savedConfig,
   SEARCH_ROWS,
   searchAndAwaitResults,
   searchHeader,
   shownCards,
+  shownTabName,
   TABLE_ROWS,
   expectSyncEverything,
   SAVE_ANSWERED,
+  firstPane,
+  viewTab as paneTab,
 } from "./grid-helpers";
 
 const ROWS = TABLE_ROWS;
@@ -66,7 +69,7 @@ function columnValues(page: Page, colId: string) {
 }
 
 async function openManage(page: Page) {
-  await page.goto(MANAGE_WITH_CONFIG);
+  await gotoManageWithConfig(page);
   await expectSyncEverything(page);
   await page.locator(ROWS).first().waitFor({ timeout: 10_000 });
 }
@@ -87,8 +90,8 @@ const groupRowOf = (page: Page, groupId: string) =>
 const browseButton = (page: Page, groupId: string) =>
   groupRowOf(page, groupId).getByRole("button", { name: /^Browse/ });
 
-const viewTab = (page: Page, name: string) =>
-  shownCards(page).getByRole("tab", { name, exact: true });
+// A view tab of the leftmost pane, which is the search's in this spec.
+const viewTab = (page: Page, name: string) => paneTab(firstPane(page), name);
 
 /// Click Browse, wait until the card is up, then show its table, whose
 /// columns the tests below are about. A source's Browse opens on the
@@ -102,7 +105,7 @@ async function browse(page: Page, groupId: string, expectQuery: string) {
   await expect(page.locator(SEARCH)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator(SEARCH)).toHaveAttribute("data-query", expectQuery);
   if (groupId !== "unified_grid_and_search_index") {
-    await expect(viewTab(page, "List and preview")).toHaveAttribute("aria-selected", "true");
+    await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
   }
   await viewTab(page, "Table").click();
   await page.locator(SEARCH_ROWS).first().waitFor({ timeout: 30_000 });
@@ -132,7 +135,7 @@ test("a source's row opens that source, with its type's columns", async ({ page 
 
   // The card is named for what it holds, not for its query, and keeps
   // that name while the person searches inside it (checked below).
-  const name = page.locator(".ct-main .ct-card-title").last();
+  const name = shownTabName(page);
   await expect(name).toHaveText(/ documents$/);
 
   // Every row came from this source, and every row is a document: one
@@ -206,15 +209,13 @@ test("a Browse opens on the list, and a click shows the document", async ({ page
   await expect(page.locator(SEARCH)).toHaveAttribute("data-query", "source:slack is:document", {
     timeout: 30_000,
   });
-  await expect(viewTab(page, "List and preview")).toHaveAttribute("aria-selected", "true");
+  await expect(viewTab(page, "List")).toHaveAttribute("aria-selected", "true");
   const first = shownCards(page)
-    .getByRole("list", { name: "Results" })
+    .getByRole("listbox", { name: "Results" })
     .locator(".sc-result")
     .first();
   await first.click();
-  await expect(
-    shownCards(page).getByRole("region", { name: "Preview" }).locator(".chat-preview").first(),
-  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(".br-panes .chat-preview").first()).toBeVisible({ timeout: 30_000 });
 });
 
 test("a different type gets a different column set", async ({ page }) => {

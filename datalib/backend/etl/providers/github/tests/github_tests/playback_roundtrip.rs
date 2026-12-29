@@ -1,25 +1,21 @@
 //! End-to-end synth → playback → download round-trip for GitHub.
 
-use std::collections::HashMap;
+use datalib_etl_test_support::write_event;
 use std::fs;
 use std::time::Duration;
 
-use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_github::ingest::{
-    block_on_load_all, db_path_for, fetch, FetchOptions, RawDb, ENTITY_ISSUE_COMMENT, ENTITY_PR,
-    ENTITY_PR_REVIEW, ENTITY_PR_REVIEW_COMMENT, ENTITY_SELF,
+    db_path_for, fetch, FetchOptions, RawDb, ENTITY_ISSUE_COMMENT, ENTITY_PR, ENTITY_PR_REVIEW,
+    ENTITY_PR_REVIEW_COMMENT, ENTITY_SELF,
 };
 use datalib_etl_github::synthesize::GithubSynth;
 use datalib_etl_web::playback;
 use datalib_etl_web::synthesize::Synthesizer;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map};
 use tempfile::tempdir;
 
-fn write_event(api: &std::path::Path, entity: &str, key: Map<String, Value>, raw: Value) {
-    let rec = make_record(key, raw);
-    diff_and_save(api, entity, &[rec], &HashMap::new(), |r| r.to_string()).unwrap();
-}
+use crate::support::payloads;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_synth_playback_extract_roundtrip() {
@@ -41,6 +37,7 @@ async fn github_synth_playback_extract_roundtrip() {
     let repo = "octocat/hello";
     let num = 7u64;
     let pr_raw = json!({
+        "id": 1_701_000 + num,
         "number": num,
         "title": "T",
         "state": "open",
@@ -97,17 +94,14 @@ async fn github_synth_playback_extract_roundtrip() {
     assert_eq!(summary.new_reviews, 1);
     assert_eq!(summary.new_review_comments, 1);
 
-    let raw = block_on_load_all(&db_path_for(&out_db)).expect("load db");
-    let me = raw.self_identity.expect("self identity present");
-    assert_eq!(me["id"], 42);
-    assert_eq!(me["login"], "octocat");
-
-    assert_eq!(raw.pull_requests.len(), 1);
-    assert_eq!(raw.pull_requests[0].payload, pr_raw);
-    assert_eq!(raw.issue_comments.len(), 1);
-    assert_eq!(raw.issue_comments[0].payload, ic_raw);
-    assert_eq!(raw.pr_reviews.len(), 1);
-    assert_eq!(raw.pr_reviews[0].payload, rev_raw);
-    assert_eq!(raw.pr_review_comments.len(), 1);
-    assert_eq!(raw.pr_review_comments[0].payload, rc_raw);
+    let held = |table| payloads(&out_db, table);
+    let me = held("account").await;
+    assert_eq!(
+        (&me[0]["id"], &me[0]["login"]),
+        (&json!(42), &json!("octocat"))
+    );
+    assert_eq!(held("pull_requests").await, [pr_raw]);
+    assert_eq!(held("issue_comments").await, [ic_raw]);
+    assert_eq!(held("pr_reviews").await, [rev_raw]);
+    assert_eq!(held("pr_review_comments").await, [rc_raw]);
 }

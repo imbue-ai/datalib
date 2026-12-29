@@ -1,5 +1,5 @@
-//! The download `DataProcessor` for the yolink source; the render one is
-//! in `datalib_etl_yolink_render`.
+//! The download `DataProcessor` for the yolink source; the render is
+//! `datalib_etl_yolink_render`.
 //! The source owns its raw store (open/commit/checkpoint); the step's
 //! ingest driver (`datalib_step/lib/src/ingest.rs`) only calls `run`.
 
@@ -60,8 +60,7 @@ impl DataProcessor for YolinkIngest {
         ctx.run_store(pool, None, |sealer| async {
             let now_ms = datalib_time::parse_strict(ctx.now)
                 .with_context(|| format!("yolink: run stamp {:?}", ctx.now))?
-                .inner()
-                .timestamp_millis();
+                .to_unix_millis();
             let s = ingest::fetch(ingest::FetchOptions {
                 db,
                 sync: self.sync.clone(),

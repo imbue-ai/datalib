@@ -52,7 +52,9 @@ test("a search card logs how long its rows and a document took to show", async (
       expect.objectContaining({ trigger: "search", outcome: "rows", q: "-is:document" }),
     );
 
-  await searchAndAwaitResults(page, "is:document");
+  // A note, whose body is text and so has a size; a photo is drawn by the
+  // photos applet and logs none.
+  await searchAndAwaitResults(page, "is:document source:tng_notes");
   await openRowByUuid(page, await firstRowUuid(page));
   await expect
     .poll(() => waits("doc_shown"), POSTED)

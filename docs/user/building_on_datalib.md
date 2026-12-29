@@ -19,6 +19,79 @@ layout and the commands. [Reading the raw stores](raw_stores.md) says
 what each source's tables hold. This page answers the questions an app
 meets after that.
 
+## The mirror or the service's API
+
+Datalib is, for now, about getting your data out of its silos en masse.
+It can also take a targeted part of a source: only recent history
+(`since`), particular Slack channels (`channels`), particular mail
+labels (`only_extract_labels`). Some things make less sense to build on
+it:
+
+- An app designed around always asking for the latest content may do
+  better querying the service's API directly. The mirror is only as
+  fresh as its last sync.
+- An app that publishes (sends a message, files a label, makes an
+  event) must use the API to do so. Datalib only reads.
+
+Many apps successfully combine the two, say reading history in bulk
+from the mirror and using the API for the newest items and for every
+write. Datalib is designed for this: a raw store re-uses the service's
+identifiers, so an id from an API response finds its row in the mirror,
+and a row in the mirror names what to send the API. A few ids are
+normalized on the way in, such as Gmail's, which are padded to 16 hex
+digits; the "Which id is which" table on each source's page, under "The
+raw store" ([the pages](getting_your_data.md#sources)), gives the
+mapping. [When to ask the service
+instead](#when-to-ask-the-service-instead) lists, source by source, what
+the mirror does not hold, and [Your app's own
+writes](#your-apps-own-writes) says how a write reaches it.
+
+## Keeping what your app adds: a sidecar store
+
+**Extend the raw stores from beside them; never modify them.** To
+annotate or extend what a source downloaded (a tag, a score, a field
+you extracted), don't write to `<group>/ingest/entities.doltlite_db`.
+Each raw store has one writer, its `ingest` step: a writable session's
+commits are overwritten by the next sync without an error, and a
+transaction left open stalls the sync.
+
+Instead, create a parallel store of your own, a *sidecar*, whose rows
+refer to records by their primary keys in the raw store (Slack's
+`messages.id`, Gmail's `emails.id`). Those keys are meant to be stable,
+so a row of yours stays attached to its record as the mirror syncs. Two
+things to allow for:
+
+- A record can leave the mirror for a while or for good: a reset empties
+  the store until the next sync brings the records back, and a windowed
+  calendar drops events the window has moved past. Treat a key with no
+  row as "not here now", and keep your row.
+- A rare migration changes what an id looks like, as when v0.46.0 changed
+  Gmail's thread ids from decimal to hex. The release notes list every
+  one under "Changes to the raw stores".
+
+A sidecar can be doltlite, plain SQLite or any other backing store. **We
+recommend doltlite** for its version control: every commit is kept, so
+you can see what changed and when. You can always delete history you
+have, but you can't recover history you never kept. `datalib-doltlite
+<file>` creates one; commit each change with `SELECT dolt_commit('-Am',
+'<what changed>')`, and keep to one writing process per file.
+
+Where it lives depends on whether it can be rebuilt. Data computed from
+the mirror belongs in a step's own tree ([Your app's derived data as a
+step](#your-apps-derived-data-as-a-step)), which then runs whenever the
+mirror moves. Data nothing could rebuild, such as a person's notes,
+stays out of `<data_root>/<group>/`, because deleting a group deletes
+that directory. An app writing such data keeps it in
+`<data_root>/datalib_curated/<your_app>/`, one directory per app, which
+no reset or deletion of a source touches, or in a clearly marked folder
+of its own under the data root, with a name no group uses. Neither is
+for a step, which writes only its own tree.
+
+The contacts app is this pattern in Datalib itself: a doltlite store of
+its own under `datalib_curated/`, every write a commit, whose rows refer
+to a person's handles rather than a raw store's keys, since one person
+spans many sources.
+
 ## Nothing syncs on its own: your app asks
 
 Datalib has no schedule. Nothing in the config, the command line or
@@ -31,16 +104,20 @@ datalib-pipeline sync <data_root> gmail/ingest slack/ingest --by today
 ```
 
 A sync is a **request**: a row in `<data_root>/system/supervisor.sqlite`
-naming the steps to sync and who asked (`--by`). Everything that reads
-those steps runs after them: the source's render, the search index,
-and any step of your own that reads them. With the app up, the same
-request over HTTP is
+naming the steps to sync (its *roots*) and who asked (`--by`). Everything
+that reads those steps runs after them, a step of your own included.
+With the app up, the same request over HTTP, sent with the [API
+token](../agent_user.md#the-api-token), is
 
 ```sh
 curl -X POST -H "Authorization: Bearer $(cat <data_root>/system/api-token)" \
   -d '{"roots": ["gmail/ingest", "slack/ingest"], "by": "today"}' \
   <origin>/api/requests
 ```
+
+With no `roots` it syncs every source. It opens one request per source
+the roots belong to, so each can be stopped alone, and answers once the
+loop has taken them on, with the list of them, each with its `id`.
 
 How often is up to you. A request made while the same download is
 already running does not start a second copy beside it: the step runs
@@ -53,10 +130,11 @@ not add one.
 
 When picking how often: a routine Slack sync asks for history only in
 the conversations with something new (Slack's own sidebar says which),
-so it costs about what happened. Once an hour it also re-reads each
+so it costs about what happened. About once a day it also re-reads each
 conversation's last `refresh_window_days` for edits and deletions,
 which costs about one request per channel, one after another: a minute
-or so for a hundred channels. `refresh_every_minutes` sets that hour.
+or so for a hundred channels. `refresh_every_minutes` sets how often
+(1380, 23 hours, by default).
 
 An app that only needs what involves the account (its DMs, mentions and
 its own messages) can set `scope = "involves_me"`: a few searches choose
@@ -66,12 +144,16 @@ is in.
 
 ## Waiting, not waiting, and stopping
 
-`datalib-pipeline sync` waits until its request is done and exits with
-its outcome: 0 done, 2 failed, 130 stopped. One process runs the
-**loop** that serves every request on a data root: the app while it is
-open, otherwise the first `datalib-pipeline` that needed one. Any other
-`datalib-pipeline` hands its request to that loop, prints `following
-request <id>`, and waits for it.
+One process runs the **loop** that serves every request on a data root:
+the app while it is open, or a `datalib-pipeline serve <config>`, which
+holds the loop until it is stopped; otherwise the first
+`datalib-pipeline` that needed one. Every other `datalib-pipeline`
+hands its request to that loop, says `following request <id>`, and
+waits for it. So you can sync while the app or another
+`datalib-pipeline` is syncing the same root, and your source runs
+beside theirs, not after. `datalib-pipeline sync` waits until its own
+request is done and exits with its outcome: 0 done, 2 failed, 130
+stopped.
 
 **If your app cannot wait** as long as a first sync takes (hours, for a
 large mailbox), start `datalib-pipeline` detached, in its own process
@@ -81,14 +163,60 @@ today. Each download seals what it has fetched as it goes, so the
 stores are readable and consistent while the sync carries on (see "How
 fresh is the mirror?"). With the app up, `POST /api/requests` is the
 open-and-return form: it answers as soon as the loop has taken the
-request on. The command line has no flag that does the same.
+request on. With a loop running, `datalib-pipeline sync --no-follow` is
+the command line's: it prints the request's id on stdout and exits 0 at
+once, and the loop runs the request whatever becomes of the process
+that filed it. It is refused, exit 1 and nothing filed, when no loop is
+running, since nothing would run the request.
 
-**To wait for the downloads only**, not the render and indexes after
-them, ask about your request's steps rather than the request. A
-request stays open until everything downstream of its roots has run,
-which for an app that reads only the raw stores is time spent waiting
-on the search index. With the app up, `GET /api/requests/<id>` answers
-with the request and each step it covers, its roots first:
+**Watching.** `GET /api/requests` lists the open requests, then the
+newest closed ones, each with its `roots`, `by`, and `state`: `open`,
+or how it ended (`done`, `failed`, `stopped`). From a shell,
+`datalib-pipeline status <data_root>/config.toml` prints the open
+requests, the steps turned off and the steps running now, one line
+each, starting `request `, `off ` or `running `. A line
+`owed <step>  <n>  as of run <id>` follows for each step at rest whose
+last run ended short of done (stopped, failed, given up) with work it
+saw waiting and did not get to: a Slack sync that was stopped, say,
+with the conversations, threads and files it had not reached. The next
+sync starts on them. With none of these there is one line starting
+`idle:`. To wait for a request someone else opened, with no app up,
+poll it:
+
+```sh
+while datalib-pipeline status <data_root>/config.toml | grep -Eq '^(request|running) '; do sleep 10; done
+```
+
+What each step is doing is in the loop's record, which the Manage
+screen's Status column reads directly:
+
+```sh
+sqlite3 <data_root>/system/supervisor.sqlite \
+  'select step, state, waiting_for, state_detail, turned_off_by, requests from steps'
+```
+
+`state` is `running`, `waiting`, `off`, `blocked`, `failed`, or at rest
+(`idle`, `stale`, `fresh`); `requests` is the open requests it is being
+run for, a JSON list of their ids. A step that is `waiting` names what
+kind of thing holds it in `waiting_for` (`upstream`, `reader`, `lock`,
+`disk_space`, `config`, `prepare`, `backoff`, `upgrade`) and which one
+in `state_detail`:
+
+- `disk_space` means the data root's disk is under the config's
+  `[disk_space]` floor: nothing starts until space is freed, so say so
+  rather than wait.
+- `upgrade` means a new build is re-running what it must and then the
+  index: the sync starts once that is done, which can take a while on a
+  large library.
+- `backoff` means a transient or rate-limited failure is waiting to be
+  tried again.
+
+**To wait for the downloads only**, not what runs after them, ask about
+your request's steps rather than the request. A request stays open until
+everything downstream of its roots has run, which for an app that reads
+only the raw stores is time spent waiting for nothing. With the app up,
+`GET /api/requests/<id>` answers with the request and each step it covers,
+its roots first:
 
 ```sh
 curl -H "Authorization: Bearer $(cat <data_root>/system/api-token)" \
@@ -108,19 +236,11 @@ Each step's `phase` is where it stands for your request: `pending` (it
 has work left: waiting its turn, or the loop has not taken the request
 on yet), `running`, or `done` (nothing left for it). Once a root is
 `done`, `last_run.status` says how its last invocation ended:
-`succeeded`, `failed` or `stopped`. A step turned off is done without running, and its
-`state` says `off`. A step whose `state` is `waiting` names what
-kind of thing holds it in `waiting_for` (`upstream`, `reader`, `lock`,
-`disk_space`, `config`, `prepare`, `upgrade`, `backoff`) and which one in
-`state_detail`. `disk_space`
-means the data root's disk is under the config's `[disk_space]` floor:
-nothing starts until space is freed, so say so rather than wait.
-`upgrade` means a new build is re-running what it must and then the
-index: the sync starts once that is done, which can take a while on a
-large library.
-`progress` is what the step has reported in the
-loop's current run: the same numbers as `GET /api/runs/{run}/steps`
-(see "How fresh is the mirror?").
+`succeeded`, `failed` or `stopped`. A step turned off is done without
+running, and its `state` says `off`; its `state`, `waiting_for` and
+`state_detail` are the loop's record's, above. `progress` is what the
+step has reported in the loop's current run: the same numbers as `GET
+/api/runs/{run}/steps` (see "How fresh is the mirror?").
 
 **Don't poll on a timer; subscribe.** `GET /api/sync/stream` is the
 server-sent-event stream the app's own pages use to know when to fetch
@@ -162,11 +282,11 @@ sqlite3 <data_root>/system/supervisor.sqlite "
 A row back means done, and `last_status` says how: `succeeded`,
 `failed` (with `last_failure_kind`) or `stopped`. The start is
 compared, not the finish, because a download already running when you
-asked runs once more after it ends. `POST /api/requests` answers with
-a list of requests, one per group it names, each with its `id`.
+asked runs once more after it ends.
 
-**To stop your sync**, send your `datalib-pipeline` one SIGINT or SIGTERM,
-or run `datalib-pipeline stop <data_root>/config.toml <request-id>`. That
+**To stop your sync**, send your `datalib-pipeline` one SIGINT or SIGTERM
+(Ctrl-C), or run `datalib-pipeline stop <data_root>/config.toml
+<request-id>`, or with the app up `POST /api/requests/<id>/stop`. That
 stops your request and nothing else: its steps stop at their next
 consistent point and keep what they had sealed, and the next sync
 carries on from there. If that process was running the loop, it goes
@@ -191,6 +311,9 @@ steps at once). What happens then:
   gap, not a design.
 - A follower killed hard leaves its request open. The loop runs it to
   the end anyway; nobody waits for the outcome.
+- **To file a request without holding its fate**, pass `--no-follow`: a
+  follower's SIGINT or SIGTERM stops its request, and a request filed
+  this way is stopped only by `datalib-pipeline stop <config> <id>`.
 
 ## How fresh is the mirror?
 
@@ -294,23 +417,23 @@ are the signals, from cheapest to most exact:
     ```
 
   - **Gmail** (and JMAP): the listing is complete for a label when
-    `listed_whole` has a row for it (or `*` for the whole account), and
+    `messages_listings` has a row for it (or `*` for the whole account), and
     every listed message is fetched when this counts zero:
 
     ```sql
     SELECT count(*) FROM listed_messages l
       LEFT JOIN listed_messages_bookkeeping b ON b.id = l.id
-     WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.stamp;
+     WHERE b.fetched_at_utc IS NULL OR b.held_version IS NOT l.version;
     ```
 
-  - **CalDAV**: the same over `dav_resources` and its sidecar. Google
+  - **CalDAV**: the same over `listed_dav_resources` and its sidecar. Google
     Calendar lists a calendar's events whole and stores them page by
     page, so a calendar with a `sync_token` has finished its listing
     (a calendar with `since` or `until` set keeps none).
 
 The `_bookkeeping` and listing tables are the download's own records.
 Their shape can change with a migration, and the test that keeps
-[raw_stores.md](raw_stores.md) honest will say so when it does.
+each source's page honest about its tables will say so when it does.
 
 **As of when does it know?** "There is nothing newer" needs a time, and
 the data does not hold one. The newest row says what the newest thing
@@ -331,14 +454,14 @@ a day. Ask the record of when the download looked instead:
 
   Read this on `main`. The commit `DATALIB_READS` hands a step is the last
   one whose content moved, so its `sync_runs` stops there, however many
-  syncs have since found nothing. A source with no `sync_runs` rows
-  (Garmin, YoLink, contacts, most that read local files) has
-  `last_success_at_utc` in the loop's record above, which is when the run
-  ended rather than when it began.
+  syncs have since found nothing. Older builds wrote no rows for Garmin,
+  YoLink, contacts and most sources that read local files; until such a
+  store's next sync, `last_success_at_utc` in the loop's record above
+  stands in, which is when the run ended rather than when it began.
 
 - **One Slack conversation:** `checked_at_utc` in `coverage_checked`,
   since a conversation can fall behind the rest of its source. The rule
-  for one message is in [raw_stores.md](raw_stores.md) § "Slack".
+  for one message is on [Slack's page](sources/slack.md#the-raw-store).
 
 ## Usable in minutes, complete later: a staged `since`
 
@@ -402,7 +525,7 @@ the source still owes" for step 5, where it has one.
 
 5. **Know when it is done:** the newest `sync_runs` row is `ok` and
    started after your edit, and the count in "What the source still owes"
-   above is zero. A `listed_whole` row says nothing here, since the short
+   above is zero. A `messages_listings` row says nothing here, since the short
    window's walk already wrote it. Then go back to step 3 for the next
    stage.
 
@@ -416,16 +539,16 @@ A few things to keep in mind:
 - **A kept message brings its whole thread** with `only_extract_labels`
   and `whole_threads`, so a short window can still bring in older mail.
 - **Not everything needs the same depth.** On Gmail, `fetch` sections give
-  each label its own `since`: all of the Inbox and 90 days of Sent, say
-  ([getting_your_data.md](getting_your_data.md) § "Different labels to
-  different depths"). They are written in the config; the Add source form
-  does not support them.
+  each label its own `since`: all of the Inbox and 90 days of Sent, say.
+  They are written in the config, as [Gmail's
+  page](sources/email.md#different-labels-to-different-depths) shows; the
+  Add source form does not support them.
 - **Fastmail and other JMAP mail has no `since`,** though the Gmail table
   of the same source does. It needs no stages for this: a run writes every
   message's envelope and preview before it downloads any `.eml`.
 - **A Takeout does the most**, if you have one: it supplies the old mail
-  and leaves only the labels to ask for
-  ([getting_your_data.md](getting_your_data.md) § "Gmail").
+  and leaves only the labels to ask for, as [Gmail's
+  page](sources/email.md#gmail) says.
 
 ## Reading from your program
 
@@ -434,27 +557,12 @@ three ways:
 
 1. **SQL over HTTP.** With the app up, `POST
    /applet/unified_grid_and_search_index/sql` runs one `SELECT` you write
-   against any store under the data root (a raw store, a render store,
-   the grid index, the log) and answers a page of rows as JSON:
-
-   ```sh
-   curl -s -H "Authorization: Bearer $(cat <data_root>/system/api-token)" \
-     -H "Content-Type: application/json" \
-     -d '{"store": "gmail/ingest/entities.doltlite_db",
-          "sql": "SELECT id, subject FROM emails WHERE datetime(received_at) > :after ORDER BY datetime(received_at)",
-          "params": {"after": "2026-11-01"}, "limit": 100}' \
-     <origin>/applet/unified_grid_and_search_index/sql
-   ```
-
-   It needs nothing installed, so it suits an agent or app that can make
-   HTTP requests and run nothing else, in a container or on another
-   machine. It reads and nothing else, and stops a query after 20
-   seconds. It costs a store open per page and works only while the app
-   runs, so [a step of your own in the
-   pipeline](#your-apps-derived-data-as-a-step), which may run with no app
-   up, reads the store itself.
-   Listing the stores, parameters, paging across commits and errors:
-   [the applets](applets.md#reading-any-store-with-sql).
+   against any store and answers a page of rows as JSON
+   ([the applets](applets.md#reading-any-store-with-sql)). It needs
+   nothing installed, so it suits an app in a container or on another
+   machine. It costs a store open per page and works only while the app
+   runs, so [a step of your own](#your-apps-derived-data-as-a-step),
+   which may run with no app up, reads the store itself.
 2. **A connection in your own process**, the fastest: a query on an open
    connection takes about 0.01 ms. From Python, under any interpreter,
    `uv add imbue-datalib-reader==<version>`, the version `datalib-pipeline --version`
@@ -470,11 +578,52 @@ three ways:
 ## Showing a rendered document
 
 `GET /applet/unified_grid_and_search_index/doc/{document_uuid}` serves
-a document (an email thread, a Slack thread) as markdown. A person in it
-is a link whose href is their handle, a time is a `<time datetime=…>`,
-and an attachment is a `/data/…` link behind the same token. [Showing a
-rendered document in your app](rendered_documents.md) has each shape,
-how to treat it, and what a viewer must sanitize.
+a document (an email thread, a Slack thread) as markdown. [Showing a
+rendered document in your app](rendered_documents.md) says how it writes
+a person, a time and an attachment, and what a viewer must sanitize.
+
+## Showing Datalib inside your app
+
+To show Datalib itself, its search and its cards, load the app in an
+iframe. It refuses to be framed until you say who may frame it, because
+a hostile page could otherwise lay an invisible copy of it under its own
+buttons and have a person click in their library without knowing.
+
+1. **Name your page.** Start `datalib-http` with `DATALIB_FRAME_ANCESTORS`
+   set to the origin your page is served from, or several separated by
+   spaces:
+
+   ```sh
+   DATALIB_FRAME_ANCESTORS="https://myapp.example" datalib-http <data_root>
+   ```
+
+   It takes the sources a CSP `frame-ancestors` takes, such as
+   `http://localhost:*` or `https://*.myapp.example`.
+2. **Sign the frame in.** Open it at `/?token=<token>`, with the [API
+   token](../agent_user.md#the-api-token) read when you make the frame.
+   The server answers with its session cookie and sends the frame on to
+   the same address without the token. Give the token only to a page
+   you would trust with the whole library.
+3. **Serve both over `https:`**, or the browser drops the cookie and the
+   frame says a token is needed. While developing on `http:`, use the
+   same host name for both, `localhost` or `127.0.0.1`: Safari drops the
+   cookie when one page uses each.
+
+**Behind a proxy**, two things change:
+
+- **The name needs no setting.** A request that carries the token or the
+  cookie is answered whatever host name it was sent to.
+- **The proxy can decide who frames the app.** A browser enforces every
+  `frame-ancestors` it is sent, so if your proxy adds one of its own to
+  every response, `DATALIB_FRAME_ANCESTORS="https:"` is enough and the
+  proxy's list decides. Do this only when nobody can reach
+  `datalib-http` except through that proxy: `https:` alone lets any
+  `https:` page frame the app. The proxy has to add its header beside
+  Datalib's, not replace it, since Datalib's also limits what scripts
+  the page may run.
+
+If the frame stays blank, the browser's console names the
+`frame-ancestors` policy that refused it.
 
 ## Your app's derived data as a step
 
@@ -492,7 +641,7 @@ name = "Today"
 [[steps]]
 id = "today/owed"
 command = "/Users/me/today/bin/derive-owed"
-network = "any"
+network = "none"
 inputs = ["gmail/ingest", "slack/ingest"]
 reads = "pinned"
 [steps.params]
@@ -584,7 +733,7 @@ recipe and its edge cases are in [raw_stores.md](raw_stores.md)
 The mirror answers for what it has fetched. Ask the service when a
 question reaches outside that:
 
-- **Slack**: what [raw_stores.md](raw_stores.md) § "Slack" lists as
+- **Slack**: what [Slack's page](sources/slack.md#the-raw-store) lists as
   not mirrored (anything before `since`, DMs unless `dms = true`,
   channels the account is not in, …), a `ts` its `coverage` rule there
   does not vouch for, and a thread whose
@@ -603,8 +752,8 @@ question reaches outside that:
 - **Calendar**: with `since` or `until` set, only events with an
   occurrence in that window, and an event a relative window moves past is
   dropped from the mirror. Repeating events are stored as series; the
-  `render_occurrences` step lists their dates, but only inside its
-  `occurrences_window` ([raw_stores.md](raw_stores.md) § "A calendar's
+  `render_occurrences` step lists their dates, but only up to the last
+  day of its `occurrences_window` ([raw_stores.md](raw_stores.md) § "A calendar's
   occurrences").
 - **Anything sent a moment ago**: see "Your app's own writes" below.
 
@@ -625,29 +774,17 @@ id, current at every seal:
 
 ```sh
 datalib-doltlite -readonly gmail/ingest/entities.doltlite_db \
-  "SELECT severity, outcome, reason, scope_key, sample
+  "SELECT severity, reason, scope_key, sample
      FROM problems ORDER BY changed_at_utc DESC LIMIT 20"
 ```
 
-With the app up, `GET /applet/unified_grid_and_search_index/problems?q=…`
-serves every step's rows together, a page at a time, in the search
-bar's grammar: `source:gmail severity:error`, with `outcome:`,
-`reason:`, `stage:` and `field:` too. There a download's problem is
-linked to the document its record renders into, once render has run.
-The route reads the copy of every step's problems that
-`unified_grid_and_search_index` makes at the end of each of its runs,
-so it answers as of the index's last run; the raw store's table above
-has a download's problems as of its last seal.
+With the app up, the search finds every step's problems together, since
+each is a node under what it is about:
+`GET /applet/unified_grid_and_search_index/search?q=kind:Problem source:gmail severity:error`,
+with `code:` and `step:` too. It answers as of the index's last run; the
+raw store's table above has a download's problems as of its last seal.
 
-The errors and warnings cell on the Manage screen counts each step's
-rows in its own stores, less the problems a person muted there
-(`muted:yes` lists those; `POST /problems/mute`,
-[applets.md](applets.md)). While a step runs, the cell shows instead
-the counts the step reports, its `problems` series in the run store's
-`invocation_metrics`, one per `severity=` label. A muted problem is
-still in its table.
-
-Reading a download's problem (`stage = 'fetch'`):
+Reading a download's problem:
 
 - **`scope_key`** says what it is about: `<table>:<id>` for one record
   (`emails:018f…`, `slack_attachments:…`), `listing:…` for a listing
@@ -655,12 +792,17 @@ Reading a download's problem (`stage = 'fetch'`):
   `phase:…` for a part of the run that gave up early.
 - **`severity`** is `error` for a record the mirror never got, and
   `warning` where an earlier fetch left a copy that may be stale, or
-  where a limit in the config kept the record out on purpose.
-- **`reason`** is why: `fetch_failed`; `over_size_limit` (the source's
-  size limit kept an attachment, an `.eml` or a local file out); `not_found` or
-  `forbidden` for something the config names that the service does not
-  have or will not show (a misspelled label or channel, reported every
-  run until the config is fixed).
+  where a limit or a rule kept the record, or a part of it, out on
+  purpose, with one row for each cause. Whether the mirror has any of a
+  record is for the record's own table to say.
+- **`reason`** is why: `fetch_failed`; `over_size_limit` (a size limit,
+  the source's or the service's own, kept an attachment, an `.eml`, a
+  local file or an export out); `not_found` or `forbidden` for something
+  the config names that the service does not have or will not show (a
+  misspelled label or channel, reported every run until the config is
+  fixed), or a part of a record the service will not give this account;
+  `deliberate_loss` for a rule of Datalib's that left something out on
+  purpose, named in `rule`.
 - **`sample`** is what the service or the download said.
 
 So before your app concludes that something does not exist, look for a
@@ -707,17 +849,11 @@ what the stopped run sealed is kept.
 config only when it goes from idle to busy. A `datalib-pipeline sync`
 started after your edit hands its request to that loop, which runs it
 with the **old** params and does not say so (a known bug, Datalib issue
-1363). Until that is fixed, after editing, let the open requests finish (or stop
-them) before syncing again. A `datalib-pipeline sync` waits for its own
-request and exits when it closes (0 done, 2 failed, 130 stopped), so
-wait for the one you started to exit: run it in the foreground, or
-`wait` on it. For a request someone else opened, poll `datalib-pipeline
-status`, which prints a line starting `request ` for each open request
-and `running ` for each step in progress:
-
-```sh
-while datalib-pipeline status <data_root>/config.toml | grep -Eq '^(request|running) '; do sleep 10; done
-```
+1363). Until that is fixed, after editing, let the open requests finish
+(or stop them) before syncing again: wait for the `datalib-pipeline
+sync` you started to exit, and for a request someone else opened, poll
+`datalib-pipeline status` as [Waiting, not waiting, and
+stopping](#waiting-not-waiting-and-stopping) shows.
 
 `datalib-pipeline check <data_root>/config.toml` checks an edit without
 running anything.
@@ -743,12 +879,12 @@ Even then, a few writes take longer to show:
 
 - **A Slack reply, an edit or a deletion.** A sync re-reads the last
   `refresh_window_days` of each conversation when it has not done so
-  for `refresh_every_minutes` (60 by default), so an edit or a deletion
-  in that window shows on the first sync after that, and so does a
-  reply under a root in it. A reply under an older root is
-  found only through Slack's search, which the download asks up to half
-  an hour before now: it shows on the first sync more than half an hour
-  later, if the search finds it at all.
+  for `refresh_every_minutes` (1380, 23 hours, by default), so an edit
+  or a deletion in that window shows on the first sync after that. A
+  reply is found through Slack's search, which the download asks up to
+  half an hour before now: it shows on the first sync more than half an
+  hour later, if the search finds it, or when the window is re-read, if
+  its root is in the window.
 - **A Gmail message filed outside the mirrored labels.** With
   `only_extract_labels` set, a message the app sends is mirrored only
   if one of those labels (`SENT`, say) is on it.

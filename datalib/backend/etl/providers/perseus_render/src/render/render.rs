@@ -2,12 +2,13 @@
 //! emitting into the render store all rows for that doc.
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use datalib_etl::progress::Progress;
+use datalib_etl_render::blocks::{attrs, para, text as plain, Block, Inline};
 use datalib_etl_render::front_matter::Front;
-use datalib_etl_render::grid_index::{RenderedDocument, RenderedNode};
-use datalib_etl_render::html::{escape_md_block, escape_md_inline};
+use datalib_etl_render::grid_index::RenderedDocument;
+use datalib_etl_render::node_parts::NodeParts;
 use datalib_etl_render::section::Section as DocSection;
 use datalib_schema::datalib_nodes::DatalibNode;
 use datalib_schema::edges::EdgeRow;
@@ -17,24 +18,21 @@ use datalib_schema::providers::Provider;
 use super::align::{split, PerseusAlignments, Sentence};
 use super::parse::{Book, Chapter, Edition, ParsedPerseus, Section};
 use super::tree;
-use super::RENDER_VERSION;
 use crate::ids;
 use datalib_etl_perseus::{WORK_SHORT, WORK_TITLE, WORK_URN};
-use datalib_id::edge_id;
+use datalib_id::{edge_id, Identity};
 
 /// The edition a book page links out to: the one Scaife opens by default.
 const DEFAULT_EDITION_URN: &str = "urn:cts:greekLit:tlg0003.tlg001.perseus-grc2";
 
 /// Synthetic `created_at` base. Drives the grid's global sort so default
 /// ordering yields reading order (Book 1 Chapter 1 first).
-fn ts_base() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
+fn ts_base() -> Timestamp {
+    "2026-01-01T00:00:00Z".parse().expect("a literal instant")
 }
 
-fn render_synth_ts(ts: DateTime<Utc>) -> String {
-    datalib_time::IsoOffsetTimestamp::try_from(ts)
-        .expect("a reading-order stamp is in 2026")
-        .to_rfc3339()
+fn render_synth_ts(ts: Timestamp) -> String {
+    datalib_time::IsoOffsetTimestamp::utc(ts).to_rfc3339()
 }
 
 #[derive(Debug, Default, Clone)]
@@ -44,29 +42,12 @@ pub struct RenderSummary {
     pub rows_emitted: usize,
 }
 
-/// The whole tree renders as one unit every run, so it is one render unit:
-/// what the store holds under it that a run did not emit is gone.
-pub fn render_unit_key(source_id: &str) -> String {
-    source_id.to_string()
-}
-
-/// The work and its editions, emitted once under the same render unit as
-/// every document, since everything renders every run.
-pub fn emit_containers(
-    parsed: &ParsedPerseus,
-    source_id: &str,
-    emit: &mut dyn FnMut(RenderedNode) -> Result<()>,
-) -> Result<()> {
-    for node in tree::containers(source_id, &parsed.editions) {
-        emit(RenderedNode::new(
-            node,
-            Provider::Perseus,
-            "Perseus",
-            render_unit_key(source_id),
-            RENDER_VERSION,
-        ))?;
-    }
-    Ok(())
+/// The work and its editions.
+pub fn containers(parsed: &ParsedPerseus, source_id: &str) -> Result<Vec<NodeParts>> {
+    tree::containers(source_id, &parsed.editions)
+        .iter()
+        .map(|node| NodeParts::place(node, Provider::Perseus, "Perseus"))
+        .collect()
 }
 
 pub fn render_all(
@@ -139,7 +120,7 @@ fn render_book(
     on_doc_complete: &mut dyn FnMut(RenderedDocument) -> Result<()>,
 ) -> Result<()> {
     let m_uuid = ids::book(source_id, &book.n).uuid;
-    let (front, md) = render_book_md(book);
+    let (front, says) = render_book_says(book);
 
     let mut problems: Vec<ProblemRow> = Vec::new();
     let mut rows: Vec<DatalibNode> = book_datalib_node(source_id, book, &m_uuid, &mut problems)
@@ -151,19 +132,17 @@ fn render_book(
 
     summary.rows_emitted += rows.len();
     on_doc_complete(RenderedDocument {
-        text_hash_blake3: None,
+        heading: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
-        render_unit_key: Some(render_unit_key(source_id)),
-        render_version: RENDER_VERSION,
         rows,
         front,
-        sections: vec![DocSection::unkeyed(md)],
+        sections: vec![DocSection::says(Some(&m_uuid), says)],
         edges,
         contact: None,
         filings: Vec::new(),
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems,
     })
@@ -223,16 +202,30 @@ fn render_chapter(
         &conversation_name(&book.n, &chapter.n, edition),
     );
     tree::place(&mut rows, &chain);
+    if alignments.is_aligned(&edition.id) {
+        for sec in &chapter.sections {
+            let uuid = ids::section(source_id, &book.n, &chapter.n, &sec.n, &edition.id).uuid;
+            let Some(within) = rows.iter().find(|r| r.uuid == uuid).cloned() else {
+                continue;
+            };
+            let id = |nth| ids::sentence(source_id, &book.n, &chapter.n, &sec.n, &edition.id, nth);
+            let sentences = split::split_for(&edition.lang, sec.text(&edition.id));
+            rows.extend(sentence_nodes(
+                &within,
+                &sentences,
+                id,
+                source_id,
+                &mut problems,
+            ));
+        }
+    }
     let edges = chapter_edges(source_id, book, chapter, edition, &m_uuid, alignments);
 
     summary.rows_emitted += rows.len();
     on_doc_complete(RenderedDocument {
-        text_hash_blake3: None,
+        heading: None,
         document_uuid: m_uuid.clone(),
         source_id: source_id.to_string(),
-        upstream_cursor: None,
-        render_unit_key: Some(render_unit_key(source_id)),
-        render_version: RENDER_VERSION,
         rows,
         front,
         sections,
@@ -240,6 +233,7 @@ fn render_chapter(
         contact: None,
         filings: Vec::new(),
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems,
     })
@@ -269,7 +263,7 @@ fn book_title(book_n: &str) -> String {
     format!("{WORK_SHORT} Book {bn}")
 }
 
-fn render_book_md(book: &Book) -> (Front, String) {
+fn render_book_says(book: &Book) -> (Front, Vec<Block>) {
     let title = book_title(&book.n);
     let front = Front::new()
         .plain("provider", "perseus")
@@ -277,8 +271,7 @@ fn render_book_md(book: &Book) -> (Front, String) {
         .plain("work_urn", WORK_URN)
         .text("book", &book.n)
         .text("name", &title);
-    let md = format!("{}# {title}\n\n", front.draw());
-    (front, md)
+    (front, vec![Block::Heading(1, vec![plain(title)])])
 }
 
 /// A chapter's front matter, and its sections: the head, then one per
@@ -299,8 +292,9 @@ fn render_chapter_sections(
         .text("chapter", &chapter.n)
         .text("name", &title)
         .text("language", &edition.lang);
-    let head = format!("{}# {}\n\n", front.draw(), escape_md_inline(&title));
-    let mut sections = vec![DocSection::unkeyed(head)];
+    let head = Block::Heading(1, vec![plain(title)]);
+    let chapter_uuid = ids::chapter(source_id, &chapter.book_n, &chapter.n, &edition.id).uuid;
+    let mut sections = vec![DocSection::says(Some(&chapter_uuid), vec![head])];
     let aligned = alignments.is_aligned(&edition.id);
     for sec in &chapter.sections {
         let text = sec.text(&edition.id);
@@ -322,49 +316,42 @@ fn render_chapter_sections(
                 .uuid
             })
         } else {
-            escape_md_block(text)
+            para(text)
         };
-        let inside = format!(
-            "### {}.{}.{}\n\n{}\n\n",
-            chapter.book_n, chapter.n, sec.n, body
-        );
-        sections.push(DocSection::boxed(
+        let at = format!("{}.{}.{}", chapter.book_n, chapter.n, sec.n);
+        sections.push(DocSection::in_box(
             &s_uuid,
             "msg msg--perseus".to_string(),
-            &inside,
+            vec![Block::Heading(3, vec![plain(at)]), body],
         ));
     }
     (front, sections)
 }
 
+/// `text` with each sentence in a span of its own, which an edge to it
+/// names.
 fn wrap_sentences(
     text: &str,
     sentences: &[Sentence],
     anchor_for: impl Fn(usize) -> String,
-) -> String {
-    // Escaped slice by slice: the sentence offsets are into the text as
-    // the edition has it.
-    if sentences.is_empty() {
-        return escape_md_block(text);
-    }
-    let mut out = String::with_capacity(text.len() + sentences.len() * 64);
+) -> Block {
+    let mut runs = Vec::new();
     let mut cursor = 0usize;
     for (i, sent) in sentences.iter().enumerate() {
         if sent.start > cursor {
-            out.push_str(&escape_md_block(&text[cursor..sent.start]));
+            runs.push(plain(&text[cursor..sent.start]));
         }
-        let uuid = anchor_for(i);
-        out.push_str("<span data-section-uuid=\"");
-        out.push_str(&uuid);
-        out.push_str("\">");
-        out.push_str(&escape_md_block(&text[sent.start..sent.end]));
-        out.push_str("</span>");
+        runs.push(Inline::Element {
+            tag: "span".to_string(),
+            attrs: attrs(&[("data-section-uuid", &anchor_for(i))]),
+            text: vec![plain(&text[sent.start..sent.end])],
+        });
         cursor = sent.end;
     }
     if cursor < text.len() {
-        out.push_str(&escape_md_block(&text[cursor..]));
+        runs.push(plain(&text[cursor..]));
     }
-    out
+    Block::Para(runs)
 }
 
 fn chapter_text_for_grid(chapter: &Chapter, edition: &Edition) -> String {
@@ -390,7 +377,7 @@ fn book_text_for_grid(book: &Book) -> String {
 fn synth_stamp(book_n: &str, ch_n: i64) -> String {
     let bi: i64 = book_n.parse().unwrap_or(0);
     let offset = bi * 10_000 + ch_n;
-    render_synth_ts(ts_base() + Duration::seconds(offset))
+    render_synth_ts(ts_base() + SignedDuration::from_secs(offset))
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
@@ -411,7 +398,7 @@ fn book_datalib_node(
         .created_at(Some(synth_stamp(&book.n, 0)))
         .author(Some("Thucydides".to_string()))
         .name(Some(book_title(&book.n)))
-        .body(book_text_for_grid(book))
+        .words(book_text_for_grid(book))
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{DEFAULT_EDITION_URN}:{}/",
             book.n
@@ -419,7 +406,7 @@ fn book_datalib_node(
         .upstream_id(Some(ids::book(stanza, &book.n).natural_key))
         .upstream_entity_kind(Some(ids::KIND_BOOK.to_string()))
         .document_uuid(Some(bk_uuid.to_string()))
-        .build_or_record(stanza, bk_uuid, RENDER_VERSION, problems)
+        .build_or_record(stanza, bk_uuid, problems)
 }
 
 /// `None`, with the reason recorded on `problems`, when the row will
@@ -446,7 +433,7 @@ fn chapter_datalib_node(
         .created_at(Some(synth_stamp(&book.n, ci)))
         .author(Some("Thucydides".to_string()))
         .name(Some(conversation_name(&book.n, &chapter.n, edition)))
-        .body(chapter_text_for_grid(chapter, edition))
+        .words(chapter_text_for_grid(chapter, edition))
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{WORK_URN}.{}:{bi}.{ci_u}/",
             edition.id
@@ -456,7 +443,7 @@ fn chapter_datalib_node(
         ))
         .upstream_entity_kind(Some(ids::KIND_CHAPTER.to_string()))
         .document_uuid(Some(ch_uuid.to_string()))
-        .build_or_record(stanza, ch_uuid, RENDER_VERSION, problems)
+        .build_or_record(stanza, ch_uuid, problems)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -480,7 +467,9 @@ fn section_datalib_node(
     let created_at = {
         let ci_i64: i64 = ci as i64;
         let chapter_secs = bi as i64 * 10_000 + ci_i64;
-        let ts = ts_base() + Duration::seconds(chapter_secs) + Duration::milliseconds(idx + 1);
+        let ts = ts_base()
+            + SignedDuration::from_secs(chapter_secs)
+            + SignedDuration::from_millis(idx + 1);
         render_synth_ts(ts)
     };
     DatalibNode::builder()
@@ -490,8 +479,7 @@ fn section_datalib_node(
         .source_label("Perseus")
         .created_at(Some(created_at))
         .author(Some("Thucydides".to_string()))
-        .message_index(Some(idx))
-        .body(text.to_string())
+        .words(text.to_string())
         .source_url(Some(format!(
             "https://scaife.perseus.org/reader/{WORK_URN}.{}:{bi}.{ci}.{si}/",
             edition.id
@@ -501,7 +489,42 @@ fn section_datalib_node(
         ))
         .upstream_entity_kind(Some(ids::KIND_SECTION.to_string()))
         .document_uuid(Some(ch_uuid.to_string()))
-        .build_or_record(stanza, ch_uuid, RENDER_VERSION, problems)
+        .build_or_record(stanza, ch_uuid, problems)
+}
+
+/// The sentences of the section `within`, each a node, since that is what a
+/// link starts at.
+fn sentence_nodes(
+    within: &DatalibNode,
+    sentences: &[Sentence],
+    id: impl Fn(usize) -> Identity,
+    stanza: &str,
+    problems: &mut Vec<ProblemRow>,
+) -> Vec<DatalibNode> {
+    let chapter = within.document_uuid.as_deref().unwrap_or_default();
+    let node = |(nth, sentence): (usize, &Sentence)| {
+        let id = id(nth);
+        let row = DatalibNode::builder()
+            .uuid(id.uuid)
+            .provider(Provider::Perseus)
+            .kind(crate::kinds::SENTENCE)
+            .source_label("Perseus")
+            .created_at(within.created_at.clone())
+            .author(within.author.clone())
+            .words(sentence.text.clone())
+            .source_url(within.source_url.clone())
+            .upstream_id(Some(id.natural_key))
+            .upstream_entity_kind(Some(id.entity_kind.to_string()))
+            .document_uuid(Some(chapter.to_string()))
+            .build_or_record(stanza, chapter, problems)?;
+        Some(DatalibNode {
+            parent_uuid: Some(within.uuid.clone()),
+            place_uuid: within.place_uuid.clone(),
+            sort_key: format!("{nth:010}"),
+            ..row
+        })
+    };
+    sentences.iter().enumerate().filter_map(node).collect()
 }
 
 /// Edges from this edition's chapter doc to its configured alignment
@@ -587,6 +610,7 @@ fn chapter_edges(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::align::align_all;
     use crate::render::parse::{Book, Chapter, Edition, Section};
     use datalib_etl_render::section::join;
     use std::collections::BTreeMap;
@@ -656,24 +680,13 @@ mod tests {
         let section = ids::section("perseus", "1", "1", "1", "perseus-grc2").uuid;
         let book_doc = &docs[0];
         assert_eq!(book_doc.rows[0].parent_uuid.as_deref(), Some(work.as_str()));
-        let mut emitted = Vec::new();
-        emit_containers(&parsed, "perseus", &mut |n| {
-            emitted.push(n);
-            Ok(())
-        })
-        .unwrap();
-        let emitted: Vec<_> = emitted
+        let places = containers(&parsed, "perseus").unwrap();
+        let places: Vec<_> = places
             .iter()
-            .map(|n| {
-                (
-                    n.node.uuid.as_str(),
-                    n.node.parent_uuid.as_deref(),
-                    n.node.is_place,
-                )
-            })
+            .map(|n| (n.uuid(), n.row.parent_uuid.as_deref(), n.row.is_place))
             .collect();
         assert_eq!(
-            emitted,
+            places,
             [
                 (work.as_str(), None, true),
                 (edition.as_str(), Some(work.as_str()), true)
@@ -724,9 +737,7 @@ mod tests {
             sections: vec![section("1", &[("perseus-grc2", "<b>x</b> & co.")])],
         };
         let md = render_chapter_md("perseus", &chapter, &ed, &PerseusAlignments::default());
-        let (_, body) = md
-            .split_once("---\n\n")
-            .expect("front matter, then the body");
+        let body = md.as_str();
         assert!(
             !body.contains("<script>") && !body.contains("<b>"),
             "{body}"
@@ -748,7 +759,10 @@ mod tests {
         };
         let sentences = [sentence(0, 14), sentence(15, 20)];
         assert_eq!(
-            wrap_sentences(text, &sentences, |i| format!("s{i}")),
+            datalib_etl_render::blocks::draw(&[wrap_sentences(text, &sentences, |i| format!(
+                "s{i}"
+            ))])
+            .trim_end(),
             "<span data-section-uuid=\"s0\">&lt;b&gt;x&lt;/b&gt; &amp; co.</span> \
              <span data-section-uuid=\"s1\">Next.</span>"
         );
@@ -788,5 +802,58 @@ mod tests {
             conversation_name("6", "98", &ed),
             "6.98 History of the Peloponnesian War — Crawley"
         );
+    }
+
+    /// A link starts at a node, so an aligned edition's sentences are nodes
+    /// of the section they are in, and the store takes the chapter.
+    #[test]
+    fn a_link_between_two_editions_starts_at_a_sentence() {
+        let (grc, eng) = ("perseus-grc2", "1st1K-eng1");
+        let both = [(grc, "Θουκυδίδης ξυνέγραψε."), (eng, "Thucydides wrote.")];
+        let parsed = ParsedPerseus {
+            books: vec![Book {
+                n: "1".into(),
+                chapters: vec![Chapter {
+                    book_n: "1".into(),
+                    n: "1".into(),
+                    sections: vec![section("1", &both)],
+                }],
+            }],
+            editions: vec![edition(grc, "grc", "Greek"), edition(eng, "eng", "English")],
+            ..ParsedPerseus::default()
+        };
+        let pair = [(grc.to_string(), eng.to_string())];
+        // One sentence a side, so no model is loaded.
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let alignments = runtime.unwrap().block_on(align_all(&parsed, &pair));
+        let alignments = alignments.unwrap();
+        let mut nodes = Vec::new();
+        render_all(
+            &parsed,
+            &alignments,
+            "perseus",
+            &Progress::noop(),
+            &mut |d| {
+                for part in d.into_parts()? {
+                    nodes.push(part.checked()?);
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+
+        let sentence = |e| ids::sentence("perseus", "1", "1", "1", e, 0).uuid;
+        for (own, other) in [(grc, eng), (eng, grc)] {
+            let node = nodes.iter().find(|n| n.uuid() == sentence(own));
+            let node: &NodeParts = node.expect("the sentence is a node");
+            let section = ids::section("perseus", "1", "1", "1", own).uuid;
+            assert_eq!(node.row.parent_uuid, Some(section));
+            let to: Vec<_> = node
+                .edges
+                .iter()
+                .map(|e| e.dst_anchor_uuid.clone())
+                .collect();
+            assert_eq!(to, [Some(sentence(other))]);
+        }
     }
 }

@@ -1,0 +1,386 @@
+# When and where each chapter of the novel happens, written into the
+# library's copy of `novel/` as the lines under its heading:
+#
+#     ## Chapter 18
+#
+#     date:: 1811-11-26T20:00+00:00
+#     [Netherfield Park, Hertfordshire](geo:51.8205,-0.092)
+#
+# `at` is a day, or a time with its offset; `place` is a place's id in
+# cast.toml, or a `{ name, lat, lon }` of its own. A chapter that moves
+# to another day or place has a `[[chapter.scene]]` for each move: a
+# `### <chapter>.<k> <title>` heading, k counting from 2 (the chapter's
+# own heading is its first scene), put before the paragraph that `starts` with those
+# words (curly quotes read as straight ones, a leading `>` or quote mark
+# skipped), with its own `at` and `place`. Austen gives few dates; these
+# follow the chronology chapters.toml keeps for the story, and the
+# weekdays she names.
+
+[[chapter]]
+n = 1
+at = 1811-09-23
+place = "longbourn"
+
+[[chapter]]
+n = 2
+at = 1811-10-01
+place = "longbourn"
+
+[[chapter]]
+n = 3
+at = 1811-10-08
+place = "longbourn"
+
+[[chapter.scene]]
+starts = "Mr. Bingley was good-looking and gentlemanlike"
+title = "The assembly"
+at = 1811-10-15T20:00:00+00:00
+place = "meryton"
+
+[[chapter.scene]]
+starts = "The evening altogether passed off pleasantly"
+title = "Home from the assembly"
+at = 1811-10-15T23:00:00+00:00
+place = "longbourn"
+
+[[chapter]]
+n = 4
+at = 1811-10-15T23:30:00+00:00
+place = "longbourn"
+
+[[chapter]]
+n = 5
+at = 1811-10-16
+place = "longbourn"
+
+[[chapter]]
+n = 6
+at = 1811-11-05T20:00:00+00:00
+place = "lucas_lodge"
+
+[[chapter]]
+n = 7
+at = 1811-11-12
+place = "longbourn"
+
+[[chapter.scene]]
+starts = "Elizabeth, feeling really anxious, determined to go to her"
+title = "Elizabeth walks to Netherfield"
+at = 1811-11-13T09:00:00+00:00
+place = "netherfield"
+
+[[chapter]]
+n = 8
+at = 1811-11-13T17:00:00+00:00
+place = "netherfield"
+
+[[chapter]]
+n = 9
+at = 1811-11-14
+place = "netherfield"
+
+[[chapter]]
+n = 10
+at = 1811-11-15
+place = "netherfield"
+
+[[chapter]]
+n = 11
+at = 1811-11-15T19:00:00+00:00
+place = "netherfield"
+
+[[chapter]]
+n = 12
+at = 1811-11-16
+place = "netherfield"
+
+[[chapter.scene]]
+starts = "They were not welcomed home very cordially"
+title = "Home to Longbourn"
+at = 1811-11-17T13:00:00+00:00
+place = "longbourn"
+
+[[chapter]]
+n = 13
+at = 1811-11-18
+place = "longbourn"
+
+[[chapter]]
+n = 14
+at = 1811-11-18T19:00:00+00:00
+place = "longbourn"
+
+[[chapter]]
+n = 15
+at = 1811-11-19
+place = "meryton"
+
+[[chapter]]
+n = 16
+at = 1811-11-20T19:00:00+00:00
+place = { name = "Mr. Philips's house, Meryton", lat = 51.7962, lon = -0.0790 }
+
+[[chapter]]
+n = 17
+at = 1811-11-21
+place = "longbourn"
+
+[[chapter]]
+n = 18
+at = 1811-11-26T20:00:00+00:00
+place = "netherfield"
+
+[[chapter]]
+n = 19
+at = 1811-11-27
+place = "longbourn"
+
+[[chapter]]
+n = 20
+at = 1811-11-27T12:00:00+00:00
+place = "longbourn"
+
+[[chapter]]
+n = 21
+at = 1811-11-28
+place = "longbourn"
+
+[[chapter]]
+n = 22
+at = 1811-11-29
+place = "lucas_lodge"
+
+[[chapter]]
+n = 23
+at = 1811-12-01
+place = "longbourn"
+
+[[chapter]]
+n = 24
+at = 1811-12-10
+place = "longbourn"
+
+[[chapter]]
+n = 25
+at = 1811-12-23
+place = "longbourn"
+
+[[chapter]]
+n = 26
+at = 1811-12-30
+place = "longbourn"
+
+[[chapter.scene]]
+starts = "Four weeks passed away, and Jane saw nothing of him"
+title = "Jane in town"
+at = 1812-02-05
+place = "gracechurch"
+
+[[chapter]]
+n = 27
+at = 1812-02-25
+place = "longbourn"
+
+[[chapter.scene]]
+starts = "It was a journey of only twenty-four miles"
+title = "Gracechurch Street by noon"
+at = 1812-03-02T12:00:00+00:00
+place = "gracechurch"
+
+[[chapter]]
+n = 28
+at = 1812-03-03
+place = "hunsford"
+
+[[chapter]]
+n = 29
+at = 1812-03-04T17:00:00+00:00
+place = "rosings"
+
+[[chapter]]
+n = 30
+at = 1812-03-27
+place = "hunsford"
+
+[[chapter]]
+n = 31
+at = 1812-03-29T19:00:00+00:00
+place = "rosings"
+
+[[chapter]]
+n = 32
+at = 1812-03-30
+place = "hunsford"
+
+[[chapter]]
+n = 33
+at = 1812-03-31
+place = "rosings"
+
+[[chapter.scene]]
+starts = "She was engaged one day, as she walked, in re-perusing Jane's last"
+title = "Colonel Fitzwilliam in the park"
+at = 1812-04-09T11:00:00+00:00
+place = "rosings"
+
+[[chapter]]
+n = 34
+at = 1812-04-09T19:00:00+00:00
+place = "hunsford"
+
+[[chapter]]
+n = 35
+at = 1812-04-10T08:00:00+00:00
+place = "rosings"
+
+[[chapter]]
+n = 36
+at = 1812-04-10T10:00:00+00:00
+place = "rosings"
+
+[[chapter]]
+n = 37
+at = 1812-04-11
+place = "rosings"
+
+[[chapter]]
+n = 38
+at = 1812-05-09
+place = "hunsford"
+
+[[chapter]]
+n = 39
+at = 1812-05-14
+
+[[chapter]]
+n = 40
+at = 1812-05-15
+place = "longbourn"
+
+[[chapter]]
+n = 41
+at = 1812-05-20
+place = "longbourn"
+
+[[chapter]]
+n = 42
+at = 1812-06-02
+place = "longbourn"
+
+[[chapter.scene]]
+starts = "It is not the object of this work to give a description of Derbyshire"
+title = "Derbyshire"
+at = 1812-08-02
+place = "lambton"
+
+[[chapter]]
+n = 43
+at = 1812-08-03T11:00:00+00:00
+place = "pemberley"
+
+[[chapter]]
+n = 44
+at = 1812-08-04
+place = "lambton"
+
+[[chapter]]
+n = 45
+at = 1812-08-05
+place = "pemberley"
+
+[[chapter]]
+n = 46
+at = 1812-08-06
+place = "lambton"
+
+[[chapter]]
+n = 47
+at = 1812-08-06T14:00:00+00:00
+
+[[chapter.scene]]
+starts = "They travelled as expeditiously as possible"
+title = "Longbourn by dinnertime"
+at = 1812-08-07T17:00:00+00:00
+place = "longbourn"
+
+[[chapter]]
+n = 48
+at = 1812-08-17
+place = "longbourn"
+
+[[chapter]]
+n = 49
+at = 1812-08-20
+place = "longbourn"
+
+[[chapter]]
+n = 50
+at = 1812-08-22
+place = "longbourn"
+
+[[chapter]]
+n = 51
+at = 1812-08-31
+place = "longbourn"
+
+[[chapter]]
+n = 52
+at = 1812-09-07
+place = "longbourn"
+
+[[chapter.scene]]
+starts = "Gracechurch Street, _Sept. 6_"
+title = "Mrs. Gardiner's letter"
+at = 1812-09-06
+place = "gracechurch"
+
+[[chapter.scene]]
+starts = "The contents of this letter threw Elizabeth into a flutter"
+title = "In the copse"
+at = 1812-09-07T10:00:00+00:00
+place = "longbourn"
+
+[[chapter]]
+n = 53
+at = 1812-09-10
+place = "longbourn"
+
+[[chapter]]
+n = 54
+at = 1812-09-22
+place = "longbourn"
+
+[[chapter]]
+n = 55
+at = 1812-09-28
+place = "longbourn"
+
+[[chapter]]
+n = 56
+at = 1812-10-07
+place = "longbourn"
+
+[[chapter]]
+n = 57
+at = 1812-10-09
+place = "longbourn"
+
+[[chapter]]
+n = 58
+at = 1812-10-14
+place = "longbourn"
+
+[[chapter]]
+n = 59
+at = 1812-10-14T22:00:00+00:00
+place = "longbourn"
+
+[[chapter]]
+n = 60
+at = 1812-10-16
+place = "longbourn"
+
+[[chapter]]
+n = 61
+at = 1812-12-10
+place = "longbourn_church"

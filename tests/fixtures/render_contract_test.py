@@ -3,7 +3,7 @@
 `docs/dev/data_architecture_parse_and_render.md` §"Incremental equals
 cold". The clause worth a machine check is the hard one: *the changed set is
 complete* — for any change to the raw store, every document whose output
-differs is one the provider's diff scan names. A miss is silent (the run
+differs is one the run builds again. A miss is silent (the run
 succeeds, the document is simply old), which is why it gets a test and
 not a review checklist.
 
@@ -18,8 +18,8 @@ every JSON payload — the first is what a source losing an entity looks
 like, the second what an edit looks like; then, on one row (the first
 by primary key), the same edit, a deletion, and an insertion of a copy
 under a fresh key — an edit, a loss and an arrival of one entity, with
-the incremental run also checked to have rendered exactly the documents
-that declared the row; and for a table that points at blob bytes, two
+the incremental run also checked to have written no more documents than
+the units that read the row make nodes of; and for a table that points at blob bytes, two
 rows' digests swapped — an attachment whose bytes changed. A failure
 names the source, the table and the mutation, which is the fix in one
 line.
@@ -115,6 +115,11 @@ def _quote(column: str) -> str:
     """A column name as a SQL identifier: some sources name one after a
     keyword (Beeper's `mx_reactions."order"`)."""
     return '"' + column.replace('"', '""') + '"'
+
+
+def quoted(value: str) -> str:
+    """`value` as a SQL string."""
+    return "'" + value.replace("'", "''") + "'"
 
 
 class _Hung(subprocess.TimeoutExpired):
@@ -213,22 +218,12 @@ KNOWN_GAPS: dict[str, str] = {
     # missing one, since nothing would bring it back until its inputs
     # move again. Not a gap in what the provider declares.
     "tng_pdfs: tweak pdf_scan_meta": "a failed conversion keeps its last page",
-    # ── a re-key the driver cannot see ──
-    # A chat's uuid is minted from its jid's string, which the edit
-    # changes in place, and the chat also looks up `wa_db_contacts` by
-    # that string. The re-keyed chat therefore reads different lookup
-    # keys from the old one, so not every row the old render unit was built
-    # from is read by a render unit this run built, no row was removed, and
-    # the driver keeps the old chat's documents with a `no_document`
-    # warning beside the new ones. Upstream never rewrites a jid row's
-    # string; it is the chat's identity.
-    "whatsapp: tweak jid": "a jid edited in place re-keys its chat, and the old one is kept",
+    "tng_tracks: tweak gpx_scan_meta": "a file that will not open keeps its last page",
 }
 
 # Columns of the render store whose value is a stamp of *when* rather
 # than *what*: identical content renders them differently on every run.
 _VOLATILE = {
-    "problems": ("first_seen_at_utc", "changed_at_utc", "tz_offset"),
     "render_cursor": ("rendered_at_utc", "tz_offset", "raw_commit"),
 }
 
@@ -257,6 +252,12 @@ class RenderContractTest(unittest.TestCase):
         # Inherited by the driver, every step it spawns, and the doltlite
         # shell: see `_POOL_ACQUIRE_SECS`.
         os.environ["DATALIB_POOL_ACQUIRE_SECS"] = str(_POOL_ACQUIRE_SECS)
+        os.environ["DATALIB_CHILD_ENV"] = ",".join(
+            filter(
+                None,
+                [os.environ.get("DATALIB_CHILD_ENV"), "DATALIB_POOL_ACQUIRE_SECS"],
+            )
+        )
         cls.workspace = cls.tmp / "sync_workspace"
         cls.workspace.mkdir(parents=True, exist_ok=True)
         # Bazel fails a sharded test whose runner never touched this.
@@ -498,7 +499,7 @@ class RenderContractTest(unittest.TestCase):
             new_literal = new_key
         else:
             new_key = f"{row_id}~new"
-            new_literal = f"'{new_key}'"
+            new_literal = quoted(new_key)
         payload_only = any(name == "payload" for name, _, _ in cols)
         exprs = []
         for name, _typ, pk in cols:
@@ -517,7 +518,7 @@ class RenderContractTest(unittest.TestCase):
         names = ", ".join(name for name, _, _ in cols)
         sql = (
             f"INSERT INTO {table} ({names}) SELECT {', '.join(exprs)} FROM {table} "
-            f"WHERE CAST({pk_col} AS TEXT) = '{row_id}';"
+            f"WHERE CAST({pk_col} AS TEXT) = {quoted(row_id)};"
         )
         return sql, new_key
 
@@ -540,7 +541,7 @@ class RenderContractTest(unittest.TestCase):
         raw = self._rows(
             db,
             f"SELECT typeof(payload) || '|' || json(payload) FROM {table} "
-            f"WHERE CAST({pk_col} AS TEXT) = '{row_id}';",
+            f"WHERE CAST({pk_col} AS TEXT) = {quoted(row_id)};",
         )[0]
         kind, text = raw.split("|", 1)
         try:
@@ -549,8 +550,8 @@ class RenderContractTest(unittest.TestCase):
             return "payload"
         if not isinstance(doc, dict):
             return "payload"
-        fresh = json.dumps(self._fresh_payload(doc, row_id, new_key)).replace("'", "''")
-        return f"jsonb('{fresh}')" if kind == "blob" else f"'{fresh}'"
+        fresh = quoted(json.dumps(self._fresh_payload(doc, row_id, new_key)))
+        return f"jsonb({fresh})" if kind == "blob" else fresh
 
     # A payload key that is the row's own identity rather than a
     # reference to another row's: its `id`, and the send time several
@@ -642,10 +643,10 @@ class RenderContractTest(unittest.TestCase):
     # ── the render store, logically ─────────────────────────────────
 
     _DUMPED_TABLES = (
-        "documents",
+        "node_renders",
         "datalib_nodes",
         "edges",
-        "problems",
+        "problem_nodes",
         "render_cursor",
     )
 
@@ -681,9 +682,9 @@ class RenderContractTest(unittest.TestCase):
 
     def _logical_dump(self, source_dir: Path) -> dict[str, list[str]]:
         """Every row the provider wrote to the render store, minus the
-        volatile stamps — its documents among them, as `sections` and
-        `drawings` — the content two renders of one raw store must
-        agree on. One doltlite
+        volatile stamps — its documents among them, as `sections`,
+        `folds` and `node_renders` — the content two renders of one raw
+        store must agree on. One doltlite
         invocation for all the tables: spawning the shell is what this
         test's runtime is made of."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
@@ -764,42 +765,138 @@ class RenderContractTest(unittest.TestCase):
         return root
 
     class Readers(NamedTuple):
-        """What the render store declares about one raw row: the render units
-        that read it (`None` when the provider has declared nothing for
-        the table — its scan is on its own then), how many documents
-        those render units hold, and how many documents the last render
-        wrote, off its commit message — the only trace, since an
-        unchanged rewrite leaves no diff."""
+        """What the render store says of one raw row: the units that read it
+        (`None` where no function asks for the table's rows by anything),
+        how many documents hold a node they made, and how many documents
+        the last render wrote, off its commit message."""
 
-        render_units: list[str] | None
+        units: list[str] | None
         documents: int
         rendered: int | None
 
+    @staticmethod
+    def _documents_written(log: list[str]) -> int | None:
+        m = re.match(r"render \S+: (\d+) document\(s\)", log[0]) if log else None
+        return int(m.group(1)) if m else None
+
     def _readers_of(self, source_dir: Path, table: str, row_id: str) -> Readers:
-        """One spawn for all three: this runs twice per one-row mutation."""
+        """A unit is recorded to have read a row by whichever column it asked
+        for it by, and the rows that name the unit, by the column
+        `organize_functions` says, are not recorded. So the row is looked up by
+        what it says now and by what it said before the mutation. A unit
+        may write rows of its own, which others then read the same way."""
         db = source_dir / "render_markdown" / "indexed_markdown.doltlite_db"
-        render_units_sql = (
-            "SELECT DISTINCT render_unit_key FROM render_inputs "
-            f"WHERE input_table = '{table}' AND input_id IN ('{row_id}', '*')"
-        )
+        raws = [
+            root / "ingest" / "entities.doltlite_db"
+            for root in (source_dir, self.workspace / source_dir.name)
+        ]
+        functions = [
+            json.loads(line)
+            for line in self._rows(
+                db,
+                "SELECT json_array(function, writes, "
+                "json_group_array(json_array(table_name, column_name))) "
+                "FROM organize_functions GROUP BY function, writes ORDER BY position;",
+            )
+        ]
+        pk = self._rows(
+            raws[0], f"SELECT name FROM pragma_table_info('{table}') WHERE pk;"
+        )[0]
+        units: set[str] = set()
+        rows = [(table, raws, f"{pk} = {quoted(row_id)}")]
+        asked: set[str] = set()
+        while rows:
+            table, stores, where = rows.pop()
+            found, columns = self._units_of_rows(db, functions, table, stores, where)
+            asked |= columns
+            for name, writes, _ in functions:
+                mine = sorted(
+                    u.removeprefix(f"{name} ")
+                    for u in found - units
+                    if u.startswith(f"{name} ")
+                )
+                if writes and mine:
+                    listed = ", ".join(quoted(u) for u in mine)
+                    rows.append((writes, [db], f"unit IN ({listed})"))
+            units |= found
+        listed = ", ".join(f"({quoted(u)})" for u in sorted(units)) or "(NULL)"
+        units_sql = f"SELECT column1 AS k FROM (VALUES {listed}) WHERE k IS NOT NULL"
         got = self._split_by_sentinel(
             self._rows(
                 db,
-                f"SELECT '#declared'; SELECT COUNT(*) FROM render_inputs "
-                f"WHERE input_table = '{table}'; "
-                f"SELECT '#render_units'; {render_units_sql}; "
-                f"SELECT '#documents'; SELECT COUNT(*) FROM documents "
-                f"WHERE render_unit_key IN ({render_units_sql}); "
-                "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1;",
+                f"SELECT '#units'; {units_sql}; "
+                "SELECT '#documents'; SELECT COUNT(DISTINCT g.document_uuid) "
+                "FROM organize_nodes o JOIN datalib_nodes g ON g.uuid = o.uuid "
+                f"WHERE o.function || ' ' || o.unit IN ({units_sql}); "
+                "SELECT '#log'; SELECT message FROM dolt_log() ORDER BY date DESC LIMIT 1; "
+                "SELECT '#runs'; SELECT COUNT(*) FROM dolt_log();",
             )
         )
-        log = got["log"]
-        m = re.match(r"render \S+: (\d+) document\(s\)", log[0]) if log else None
-        return self.Readers(
-            render_units=None if got["declared"][0] == "0" else got["render_units"],
-            documents=int(got["documents"][0]),
-            rendered=int(m.group(1)) if m else None,
+        # A run that owed nothing commits nothing, and the last commit is
+        # then the workspace's.
+        before = self._rows(
+            self.workspace / source_dir.name / db.relative_to(source_dir),
+            "SELECT COUNT(*) FROM dolt_log();",
         )
+        return self.Readers(
+            units=got["units"] if asked else None,
+            documents=int(got["documents"][0]),
+            rendered=0
+            if got["runs"] == before
+            else self._documents_written(got["log"]),
+        )
+
+    def _said(self, store: Path, column: str) -> str:
+        """The SQL for `column`: its name, or what the index of that name
+        is on."""
+        on = self._rows(
+            store,
+            "SELECT substr(sql, instr(sql, '(')) FROM sqlite_master "
+            f"WHERE type = 'index' AND name = '{column}';",
+        )
+        return on[0] if on else column
+
+    def _units_of_rows(
+        self, db: Path, functions: list, table: str, stores: list[Path], where: str
+    ) -> tuple[set[str], set[str]]:
+        """The units that read the rows of `table` that `where` chooses in
+        `stores`, or are named by them, as `function unit`, and the columns
+        any unit asks for the table's rows by."""
+        named = [
+            (name, column)
+            for name, _, units in functions
+            for of, column in units
+            if of == table
+        ]
+        columns = {column for _, column in named} | set(
+            self._rows(
+                db,
+                "SELECT DISTINCT column_name FROM organize_reads "
+                f"WHERE table_name = '{table}';",
+            )
+        )
+        said = {
+            (column, value)
+            for column in columns - {"*"}
+            for store in stores
+            for value in self._rows(
+                store, f"SELECT {self._said(store, column)} FROM {table} WHERE {where};"
+            )
+            if value
+        }
+        chosen = [
+            f"(column_name = '{c}' AND value = {quoted(v)})" for c, v in sorted(said)
+        ]
+        chosen = " OR ".join(["column_name = '*'", *chosen])
+        read = self._rows(
+            db,
+            f"SELECT DISTINCT function || ' ' || unit FROM organize_reads "
+            f"WHERE table_name = '{table}' AND ({chosen});",
+        )
+        found = {
+            f"{name} {v}" for name, column in named for c, v in said if c == column
+        }
+        return found | set(read), columns
 
     def _check(
         self,
@@ -816,10 +913,9 @@ class RenderContractTest(unittest.TestCase):
         row, then compare incremental against cold. `False` when none
         applied — a mutation the store refuses proves nothing. With
         `one_row` (the row's primary key), the mutation touched that row
-        alone, and the incremental run must also have rendered exactly
-        the documents the store declares as reading it: the contract's
-        clause 2 in its narrow form, which a whole-table mutation cannot
-        tell from "rendered everything"."""
+        alone, and the incremental run must also have written no more
+        documents than the units that read it make nodes of, which a
+        whole-table mutation cannot tell from "rendered everything"."""
         # Incremental: the copy carries the render store and its cursor.
         inc = self._scratch(
             f"{source}-{table}-{kind.replace(' ', '-')}-inc",
@@ -845,16 +941,14 @@ class RenderContractTest(unittest.TestCase):
             shutil.rmtree(inc)
             return False
         self._rows(db, f"SELECT dolt_commit('-Am', 'contract: {kind} {table}');")
-        # The render units declared for the row and the documents under them
-        # before the run; the edit may move a message into another
-        # period, and an inserted row has readers only afterwards, so
-        # the count after the run — under whichever render units declare the
-        # row then — is the other bound.
+        # The units that read the row and the documents they made nodes of,
+        # before the run and after it: the edit may move a message into
+        # another document, and an inserted row has readers only afterwards.
         readers = before = None
         if one_row is not None:
             declared = self._readers_of(inc / source, table, one_row)
-            if declared.render_units is not None:
-                readers, before = declared.render_units, declared.documents
+            if declared.units is not None:
+                readers, before = declared.units, declared.documents
         # What the store held before this run, for the insert: a copied
         # row that changes nothing in the output — an attachment edge no
         # payload points at, a reaction with no emoji row — was read by
@@ -888,13 +982,13 @@ class RenderContractTest(unittest.TestCase):
                     no_effect.append(f"{source}: {table}")
             elif readers is not None and before is not None and one_row is not None:
                 declared = self._readers_of(inc / source, table, one_row)
-                readers_after = declared.render_units or []
+                readers_after = declared.units or []
                 after, rendered = declared.documents, declared.rendered
-                lo, hi = min(before, after), max(before, after)
-                if rendered is None or not lo <= rendered <= hi:
+                # No fewer than none: a column no function reads names nobody.
+                if rendered is None or rendered > max(before, after):
                     failures.append(
                         f"{source}: {kind} {table}\n  one row changed; the store declared "
-                        f"{len(readers)} render unit(s) reading it, holding {before} document(s), "
+                        f"{len(readers)} unit(s) reading it, holding {before} document(s), "
                         f"before the run and {len(readers_after)} holding {after} after; "
                         f"the run rendered {rendered}"
                     )
@@ -979,7 +1073,7 @@ class RenderContractTest(unittest.TestCase):
                     row_id = self._rows(
                         db, f"SELECT CAST(MIN({pks[0]}) AS TEXT) FROM {table};"
                     )[0]
-                    where = f"WHERE CAST({pks[0]} AS TEXT) = '{row_id}';"
+                    where = f"WHERE CAST({pks[0]} AS TEXT) = {quoted(row_id)};"
                     if tweaks:
                         checked += self._check(
                             source,

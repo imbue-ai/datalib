@@ -51,8 +51,8 @@ pub struct TranscriptRow {
 /// `response_item`, `event_msg`, `compacted`. Query the type as
 /// `payload->>'$.type'` and the item's as `payload->>'$.payload.type'`.
 ///
-/// `transcript_id` and `line_no` are the promoted columns: the render's
-/// diff groups its render units by the first and orders on the second.
+/// `transcript_id` and `line_no` are the promoted columns: a
+/// session's lines are found by the first and ordered by the second.
 #[derive(Debug, Clone, WirePayloadRow)]
 #[wire_payload_row(table = "records")]
 pub struct RecordRow {

@@ -21,30 +21,26 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::DateTime;
-use datalib_etl::bulk::bulk_upsert_in_tx;
-use datalib_etl::doltlite_raw::{self as dr, WirePayload};
+use datalib_etl::account;
+use datalib_etl::doltlite_raw as dr;
 use datalib_etl::download_problems::{ignored_beside, DownloadProblem};
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
 use datalib_etl::upstream::Upstream;
 use datalib_etl_web::http::LatchkeySettings;
 use datalib_etl_web::owed::{self, Fetcher, Listed, Loop};
 use datalib_time::IsoOffsetTimestamp;
+use jiff::Timestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::time::sleep;
 use tracing::{info, info_span, instrument, Instrument};
 
 pub use api::{ChatGPTClient, ChatGPTError};
-use datalib_sql::sql;
-pub use db::{db_path_for, Conversation, FileRef, LoadedConversation, LoadedRaw, RawDb};
+pub use db::{db_path_for, Conversation, FileRef, RawDb};
 use export::ExportFiles;
 use fetchers::{Attachments, Conversations};
-use schema_raw::{
-    MeRow, ATTACHMENTS, CONVERSATIONS, CONVERSATION_VOLATILE_PATHS, ME_VOLATILE_PATHS,
-};
+use schema_raw::{ACCOUNT_VOLATILE_PATHS, ATTACHMENTS, CONVERSATIONS, CONVERSATION_VOLATILE_PATHS};
 
 /// Between listing pages. ChatGPT doesn't appear to throttle us at any
 /// polite rate; 100ms keeps us from looking like a tight loop.
@@ -182,23 +178,10 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({
-        "max_listing_pages": opts.max_listing_pages,
-        "max_conversations_per_run": opts.max_conversations_per_run,
-        "refetch_newest_conversations": opts.refetch_newest_conversations,
-        "since": opts.since,
-        "conv_uuids": opts.conv_uuids,
-        "export": opts.export,
-    });
     let export = opts.export.as_deref().map(ExportFiles::open).transpose()?;
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
-    let held = db.load_me().await?;
+    let held = account::load(db.pool()).await?;
     let client = ChatGPTClient::with_latchkey(opts.latchkey.clone())
-        .holding_account(
-            held.as_ref()
-                .and_then(|me| me["id"].as_str())
-                .map(String::from),
-        )
+        .holding_account(held.map(|(id, _)| id))
         .renewing_by_browser_login();
     let ctx = Ctx {
         client: &client,
@@ -217,7 +200,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     summary.new_blobs = ctx.counts.new_blobs.load(Ordering::Relaxed);
     summary.skipped_blobs = ctx.counts.skipped_blobs.load(Ordering::Relaxed);
     summary.blobs_from_export = ctx.counts.blobs_from_export.load(Ordering::Relaxed);
-    run.summarize(&summary);
+    found.summarize_run(&summary);
     result?;
     Ok(summary)
 }
@@ -540,7 +523,7 @@ async fn phases(ctx: &Ctx<'_>, s: &mut FetchSummary) -> Result<()> {
     if let Some(export) = ctx.export {
         export.check_account(&me)?;
     }
-    upsert_me(ctx, &me).await?;
+    store_account(ctx, &me).await?;
     info!(
         event = "chatgpt_me",
         email = me.get("email").and_then(|v| v.as_str()).unwrap_or(""),
@@ -631,48 +614,15 @@ fn current(held: &owed::Held, listed: &Option<String>) -> bool {
             && matches!((secs(&held.version), secs(listed)), (Some(h), Some(l)) if h >= l))
 }
 
-async fn upsert_me(ctx: &Ctx<'_>, payload: &Value) -> Result<()> {
+async fn store_account(ctx: &Ctx<'_>, payload: &Value) -> Result<()> {
     let id = payload
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("/me response missing id"))?;
-    let now = ctx.found.now();
-    let (base, volatile) = dr::split_volatile(payload, ME_VOLATILE_PATHS);
-    let row = MeRow {
-        id_and_payload: WirePayload {
-            id: id.to_string(),
-            payload: serde_json::to_string(&base).context("serialize /me")?,
-        },
-        email: payload
-            .get("email")
-            .and_then(Value::as_str)
-            .map(String::from),
-        name: payload
-            .get("name")
-            .and_then(Value::as_str)
-            .map(String::from),
-    };
-    let mut tx = ctx.db.pool().begin().await.context("begin upsert_me tx")?;
-    bulk_upsert_in_tx(&mut tx, &[row], now).await?;
-    let volatile = volatile
-        .as_ref()
-        .map(serde_json::to_string)
-        .transpose()
-        .context("serialize /me's volatile fields")?;
-    sql!(
-        "chatgpt.upsert_me_volatile_fields",
-        "INSERT INTO me_bookkeeping (id, attempt_count, volatile_payload) \
-         VALUES (?, 0, jsonb(?)) \
-         ON CONFLICT(id) DO UPDATE SET volatile_payload = excluded.volatile_payload"
-    )
-    .query()
-    .bind(id)
-    .bind(volatile)
-    .execute(&mut *tx)
-    .await
-    .context("store /me's volatile fields")?;
-    tx.commit().await.context("commit upsert_me tx")?;
-    Ok(())
+    let (base, volatile) = dr::split_volatile(payload, ACCOUNT_VOLATILE_PATHS);
+    let mut tx = ctx.db.pool().begin().await.context("begin account tx")?;
+    account::write(&mut tx, id, &base, volatile.as_ref(), ctx.found.now()).await?;
+    tx.commit().await.context("commit account tx")
 }
 
 /// One conversation as the detail endpoint answered it, ready to store.
@@ -751,9 +701,9 @@ pub(crate) fn canonicalize_conversation_payload(payload: &Value) -> Value {
 fn update_time_secs(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_f64().map(|f| f.floor() as i64),
-        Value::String(s) if !s.is_empty() => DateTime::parse_from_rfc3339(s)
+        Value::String(s) if !s.is_empty() => datalib_time::parse_strict(s)
             .ok()
-            .map(|dt| dt.timestamp())
+            .map(|t| unix_secs(t.timestamp()))
             // Tolerate a stringified epoch just in case the API ever
             // quotes the number.
             .or_else(|| s.parse::<f64>().ok().map(|f| f.floor() as i64)),
@@ -998,7 +948,13 @@ fn parse_since_secs(s: &str) -> Result<i64> {
     let t = datalib_time::parse_strict(s)
         .or_else(|_| datalib_time::parse_yyyy_mm_dd_assumed_utc(s))
         .with_context(|| format!("expected RFC 3339 or YYYY-MM-DD, got {s:?}"))?;
-    Ok(t.inner().timestamp())
+    Ok(unix_secs(t.timestamp()))
+}
+
+/// Whole seconds since 1970, floored: a part-second before 1970 counts
+/// back, as the float epoch's `floor` does.
+fn unix_secs(at: Timestamp) -> i64 {
+    at.as_second() - i64::from(at.subsec_nanosecond() < 0)
 }
 
 #[cfg(test)]
@@ -1008,10 +964,7 @@ mod tests {
 
     fn iso_for_epoch(epoch: f64) -> String {
         let micros = (epoch * 1_000_000.0).round() as i64;
-        DateTime::from_timestamp_micros(micros)
-            .unwrap()
-            .format("%Y-%m-%dT%H:%M:%S%.6f+00:00")
-            .to_string()
+        IsoOffsetTimestamp::utc(Timestamp::from_microsecond(micros).unwrap()).to_rfc3339_micros()
     }
 
     #[test]

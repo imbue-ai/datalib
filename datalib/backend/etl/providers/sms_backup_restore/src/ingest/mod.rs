@@ -20,7 +20,7 @@ use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl_files::file_changes_scan;
 use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fswalk;
-use datalib_problems::{Outcome, Problem, Reason, Severity};
+use datalib_problems::{Problem, Reason, Severity};
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
 use serde_json::json;
@@ -215,8 +215,8 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
     acc.flush(db.pool(), db.cas(), &now, |owning, ref_id, blake3| {
         SmsAttachmentRow {
             id: SmsAttachmentRow::pk_recipe(owning, ref_id),
-            message_id: owning.to_string(),
-            ref_name: ref_id.to_string(),
+            owner_id: owning.to_string(),
+            name: ref_id.to_string(),
             blake3: blake3.map(str::to_string),
         }
     })
@@ -248,13 +248,12 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
                         "{n} MMS part(s) hold no data, as in a backup taken without media, so \
                          they are not in the mirror"
                     ),
-                )
-                .severity(Severity::Warning);
+                );
                 file_checkpoint::record_file_with_problem(
                     &mut tx,
                     SCOPE,
                     f,
-                    Some((Outcome::Nulled, problem)),
+                    Some((Severity::Warning, problem)),
                     &now,
                 )
                 .await?;
@@ -271,7 +270,7 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
             &mut tx,
             SCOPE,
             f,
-            Some((Outcome::Dropped, problem)),
+            Some((Severity::Error, problem)),
             &now,
         )
         .await?;
@@ -280,13 +279,12 @@ async fn read_backups(opts: FetchOptions, found: RunProblems) -> Result<FetchSum
         let problem = Problem::record(
             Reason::Undeserializable,
             "the file is XML but not an <smses> or <calls> export, so nothing in it was read",
-        )
-        .severity(Severity::Warning);
+        );
         file_checkpoint::record_file_with_problem(
             &mut tx,
             SCOPE,
             f,
-            Some((Outcome::Dropped, problem)),
+            Some((Severity::Warning, problem)),
             &now,
         )
         .await?;
@@ -370,7 +368,8 @@ async fn prune_unseen(
 type Read = (String, Option<bool>);
 
 /// The marks to write, and the ids whose marks to delete
-/// (`read_marks::delete`). A message is in several
+/// (`read_marks::delete`). A message the person sent has no mark, as in
+/// every other source: its read flag is `None`. A message is in several
 /// backups; the file read last has the last word, as it does on the
 /// message's row.
 fn last_word_on_each(reads: &[Read]) -> (Vec<ReadMarkRow>, Vec<String>) {
@@ -417,14 +416,14 @@ fn ingest_sms(s: &SmsRecord, rows: &mut Vec<SmsMessageRow>, reads: &mut Vec<Read
         "contact_name": s.contact_name,
         "attachments": Vec::<String>::new(),
     });
-    reads.push((id.clone(), s.read));
+    reads.push((id.clone(), s.read.filter(|_| !is_me)));
     rows.push(SmsMessageRow {
         id_and_payload: WirePayload {
             id,
             payload: payload.to_string(),
         },
         conversation_key: Some(tel),
-        when_ts: when,
+        occurred_at: when,
         kind: Some("sms".to_string()),
         box_kind: Some(box_kind.to_string()),
     });
@@ -501,14 +500,14 @@ fn ingest_mms(
             .map(|a| json!({"address": a.address, "type": a.type_}))
             .collect::<Vec<_>>(),
     });
-    reads.push((id.clone(), m.read));
+    reads.push((id.clone(), m.read.filter(|_| !is_me)));
     rows.push(SmsMessageRow {
         id_and_payload: WirePayload {
             id,
             payload: payload.to_string(),
         },
         conversation_key: Some(tel),
-        when_ts: when,
+        occurred_at: when,
         kind: Some("mms".to_string()),
         box_kind: Some(box_kind.to_string()),
     });
@@ -542,7 +541,7 @@ fn ingest_call(c: &CallRecord, rows: &mut Vec<SmsCallRow>) {
             payload: payload.to_string(),
         },
         conversation_key: Some(tel),
-        when_ts: when,
+        occurred_at: when,
         call_type: Some(call_type.to_string()),
     });
 }
@@ -611,14 +610,10 @@ fn call_type_str(t: i64) -> &'static str {
 }
 
 fn ms_to_rfc3339(ms: i64) -> Option<String> {
-    use chrono::TimeZone;
     if ms <= 0 {
         return None;
     }
-    chrono::Utc
-        .timestamp_millis_opt(ms)
-        .single()
-        .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, false))
+    datalib_time::IsoOffsetTimestamp::from_unix_millis(ms).map(|t| t.to_rfc3339_millis())
 }
 
 #[cfg(test)]

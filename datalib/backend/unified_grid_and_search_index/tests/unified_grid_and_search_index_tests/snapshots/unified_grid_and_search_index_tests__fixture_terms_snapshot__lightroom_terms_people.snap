@@ -3,5 +3,10 @@ source: datalib/backend/unified_grid_and_search_index/tests/unified_grid_and_sea
 expression: people
 ---
 # each handle and the names it was seen under
+lightroom:d1e2f3a4-0207-4000-8000-000000000207	Jean-Luc Picard
+lightroom:d1e2f3a4-0208-4000-8000-000000000208	Data
+lightroom:d1e2f3a4-0209-4000-8000-000000000209	Deanna Troi
+lightroom:d1e2f3a4-0210-4000-8000-000000000210	Worf
+lightroom:d1e2f3a4-0211-4000-8000-000000000211	Guinan
 
 # each source's own handles, what `me` finds

@@ -23,7 +23,7 @@ describe("component namespaces", () => {
   });
 
   it("ignores a bare identifier that merely looks like a namespace", () => {
-    expect(componentOf("gridView()")).toBeNull();
+    expect(componentOf("searchView()")).toBeNull();
     expect(componentOf("something.user.x()")).toBeNull();
   });
 });

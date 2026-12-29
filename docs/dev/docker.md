@@ -27,20 +27,22 @@ security model the walkthrough's bind-mount rules rest on.
   for itself (the runtime, the embedding model, a package) is fetched at run
   time: a missing piece is a failed step naming it
   ([`runtime_fetch.md`](runtime_fetch.md) § "When anything may be
-  fetched");
+  fetched"). The image also sets `DATALIB_CHILD_ENV=DATALIB_NO_FETCH`,
+  since a step or an applet is handed a variable of Datalib's own only
+  where that names it, so a `-e DATALIB_CHILD_ENV=…` of your own keeps
+  `DATALIB_NO_FETCH` in its list;
 - the embedding model (about 310 MB) and its image projector (about
-  555 MB), put in `/root/.cache/qmd/models` by `datalib-step
+  555 MB), put in `/root/.cache/datalib/models` by `datalib-step
   pull-models` at build time from their pinned HuggingFace revision and
   sha256-verified, so search by meaning, of text and of pictures, works
-  with nothing fetched (§"The embedding models"). The query-expansion
-  and reranker models are pinned too but nothing loads them, so nothing
-  fetches or ships them. The models are Google's EmbeddingGemma 2, under
-  Apache 2.0, and its notice, with the license's text, is beside them,
-  `/root/.cache/qmd/models/NOTICE`
+  with nothing fetched (§"The embedding models"). The models are
+  Google's EmbeddingGemma 2, under Apache 2.0, and its notice, with the
+  license's text, is beside them, `/root/.cache/datalib/models/NOTICE`
   ([`third-party/embedding_models/NOTICE`](../../third-party/embedding_models/NOTICE)),
   and the same text in the tarball's `licenses/gemma/NOTICE`;
-- the demo data library at `/opt/datalib/demo`, the TNG library,
-  synced at image build time (see below);
+- the demo data library at `/opt/datalib/demo`, Elizabeth Bennet's
+  Pride and Prejudice library, synced again at image build time (see
+  below);
 - `tini` as PID 1 and [`entrypoint.sh`](../../datalib/docker/entrypoint.sh),
   which provisions latchkey's encryption key;
 - a user, `datalib` (uid and gid 1000), that everything runs as
@@ -82,7 +84,7 @@ plain image it holds:
   `ggml-cuda-x86_64-unknown-linux-gnu.tar.gz` asset unpacked, which
   `datalib-step` loads from `lib/` beside itself when there is a GPU
   ([`embedder/README.md`](../../datalib/backend/embedder/README.md)
-  § "Measured by hand");
+  § "CUDA");
 - **cuBLAS 12** (`libcublas.so.12`, `libcublasLt.so.12`) in
   `/usr/local/lib/datalib-cuda/cublas`, on `LD_LIBRARY_PATH`. NVIDIA's
   container runtime passes a container the driver (`libcuda.so.1`) and
@@ -110,21 +112,16 @@ archive at `/` (`cuda/rootfs-cuda-libs.tar` holds
 `opt/datalib/…`), every entry dated 1970 as `stage_cuda.sh` dates its
 own. Added to a directory instead (`ADD … /opt/datalib/`), BuildKit
 makes the destination and its parents itself and stamps them with the
-build's clock, so each build gets new digests for the same bytes:
-measured with BuildKit v0.34.2, two builds from a cold cache a few
-minutes apart gave different layers, over the same Ubuntu and over
-different ones, and the rooted archives gave the same two layers both
-times (583 MB and 105 MB compressed). The comparison is of what a
-registry holds after a push, which is what a pull compares; a `--load`
-into the local Docker store says nothing about it.
-`.github/workflows/cuda.yml` builds the variant up to its demo
+build's clock, so each build gets new digests for the same bytes. The
+comparison is of what a registry holds after a push, which is what a
+pull compares; a `--load` into the local Docker store says nothing about
+it. `.github/workflows/cuda.yml` builds the variant up to its demo
 (`--target app`) twice from a cold cache, the second time over Ubuntu
 24.04, pushes both to a registry on the runner, and fails if the two
 CUDA layers' digests differ (`scripts/release/cuda_layer_digests.py`).
-It runs on every change that could move them.
-A machine with no GPU runs the variant on the
-CPU, as the plain image does: `docker-publish-cuda` checks the
-walkthrough against it on a runner that has none.
+It runs on every change that could move them. A machine with no GPU runs
+the variant on the CPU, as the plain image does: `docker-publish-cuda`
+checks the walkthrough against it on a runner that has none.
 
 Published by the `cuda`, `docker-image-cuda` and `docker-publish-cuda`
 jobs, apart from the plain image's, so the plain image neither waits for
@@ -135,9 +132,12 @@ the CUDA build nor fails with it. Each release carries its digest as
 
 **The models sit below the release too, in a layer of their own.** The
 Dockerfile's `models` stage unpacks `datalib-step` from the tarball and
-runs `datalib-step pull-models --models-dir
-/models-root/root/.cache/qmd/models`, which fetches the text model and
-its image projector (`datalib_runtime::models::SHIPPED_MODELS`). The
+runs `datalib-step pull-models` with `XDG_CACHE_HOME` set to
+`/models-root/root/.cache`, which fetches the text model and its image
+projector (`datalib_runtime::models::PINNED_MODELS`) into
+`datalib/models` there. The stage takes whichever `*/models` folder the
+binary filled, because a pull request's `cuda` workflow builds the image
+from the last release's binaries, which may keep the models in another. The
 stage then gives every entry under `/models-root` a time in 1970, uid
 and gid 1000, and mode 0755 or 0644, and runs `pull-models` once more
 so that the stamp it keeps beside each model names that time. The next
@@ -156,37 +156,15 @@ would hash the models again.
 
 ## The demo library
 
-The demo is the TNG library, the one `bazelisk run //datalib:dev_tng`
-opens ([`tests/fixtures/README.md`](../../tests/fixtures/README.md)
-§"Start here"): every TNG source, eleven of them reading the files
-under `inputs/` and thirteen keeping what their raw stores hold
-(`common.download = false`). `:ingested_tng` builds its archive,
-`library.tar`, and its config; in a release that is the `tng-library`
-job, whose artifact the image jobs take.
-[`stage_demo.sh`](../../datalib/docker/stage_demo.sh) copies the
-archive into the build context, finishes the config with where the
-inputs land and the applets in
-[`demo/applets.toml`](../../datalib/docker/demo/applets.toml), and
-unpacks Picard's curated stores beside them, which
-`//tests/fixtures/curated:tng` makes through the applets' routes. It
-does not unpack the library's archive: it runs in the
-job that pushes the image, and the archive is another job's artifact
-(`release_steps.md`). A `RUN` step in the Dockerfile unpacks it with
-[`demo/unpack.sh`](../../datalib/docker/demo/unpack.sh) and syncs. That
-run is also the one end-to-end smoke test of the shipped pipeline: a
-tarball whose binaries cannot read the fixtures, bring the stores to
-their shape or render them fails the image build.
-
-The image carries the whole search index: every step in the demo
-config runs at image time, `unified_grid_and_search_index`'s keyword pass and each
-source's `embed` included, so search by words and by meaning
-both answer the moment the container starts.
-
-The demo config is in the shape `datalib-http` leaves as written, so a
-container start does not rewrite it and leave a `config.toml.bak`:
-`//datalib/backend/dag:copy_restore_test` checks that the staged config
-is in that shape, as `config_examples_test.rs` in `datalib-step` checks
-every config the repo ships or documents.
+The demo is the Pride and Prejudice sample library a release publishes
+([`examples/pride_and_prejudice/README.md`](../../examples/pride_and_prejudice/README.md)),
+already synced, its embeddings and curated stores included. The image
+jobs take the zip from the `sample-libraries` job,
+`stage_docker_context.sh` unzips it into the build context as `demo/`
+(the image has no `unzip`), and the Dockerfile copies it in as its last
+layer and syncs it. That sync is the one end-to-end smoke test of the
+shipped pipeline. `doc_test.sh` checks that serving the demo does not
+rewrite its config.
 
 ## Checking the walkthrough against an image
 
@@ -237,13 +215,15 @@ The image sets `DATALIB_BIND=0.0.0.0:8731`, so `datalib-http` listens on
 the container's own interface, and `-p` decides what the host exposes.
 The walkthrough's `-p 127.0.0.1:<port>:8731` keeps it to the host's
 loopback, where the browser sends `Host: 127.0.0.1:<port>`, which the
-server answers. It answers no other name: a request sent to
-`http://192.168.1.5:8731/` or `http://datalib.lan:8731/` gets a `421`
-naming that host (`datalib_http::allowed_hosts`). To reach the image from
-another machine, or through a proxy that passes its own `Host` on,
-publish the port on that interface and name the host:
-`-e DATALIB_ALLOWED_HOSTS="datalib.lan 192.168.1.5"`. Every request
-still needs the token.
+server answers. By any other name it answers only a request that carries
+the token: without it, `http://192.168.1.5:8731/` or
+`http://datalib.lan:8731/` gets a `421` naming that host
+(`datalib_http::allowed_hosts`). So to reach the image from another
+machine, or through a proxy that passes its own `Host` on, publish the
+port on that interface and open `/?token=<token>` there once.
+`-e DATALIB_ALLOWED_HOSTS="datalib.lan 192.168.1.5"` makes it answer
+those names without the token too, with the page that says one is needed
+and the agent guides.
 
 ### Latchkey's encryption key is provisioned inside the bind mount
 
@@ -288,9 +268,9 @@ the runtime under `/opt/datalib` are root's and read-only to it.
 
 Its home stays `/root`, which is only a path: every `docker run` a
 person has written mounts `/root/.latchkey`, and the image puts the
-embedding model in `/root/.cache/qmd/models`, the shared cache
-(`datalib_embedding_models::shared_models_dir`) every data root reads
-under that home.
+embedding model in `/root/.cache/datalib/models`, the models folder
+(`datalib_runtime::models::models_dir`) every data root reads under that
+home.
 
 uid 1000 is the first user on most Linux desktops, so a folder such a
 user mounts is already writable. Docker Desktop on macOS maps ownership

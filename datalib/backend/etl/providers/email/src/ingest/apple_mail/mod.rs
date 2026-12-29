@@ -4,7 +4,7 @@
 //! has, where each is filed and its flags; each message's bytes are its
 //! `.emlx` file, with any attachments Mail keeps beside a `.partial.emlx`
 //! put back. How Mail's folder is laid out:
-//! `docs/dev/email_download_modes.md` §6.
+//! `datalib/backend/etl/providers/email/DOWNLOAD_MODES.md` §6.
 
 pub mod emlx;
 mod index;
@@ -431,6 +431,7 @@ async fn read_accounts(opts: FetchOptions, found: RunProblems) -> Result<FetchSu
                 summary.read_errors += 1;
                 unread.push(SkippedRecord {
                     entry: message_file.rel.clone(),
+                    severity: datalib_problems::Severity::Error,
                     problem: datalib_problems::Problem::record(
                         datalib_problems::Reason::Undeserializable,
                         &format!("{e:#}"),
@@ -450,6 +451,7 @@ async fn read_accounts(opts: FetchOptions, found: RunProblems) -> Result<FetchSu
                 summary.read_errors += 1;
                 unread.push(SkippedRecord {
                     entry: message_file.rel.clone(),
+                    severity: datalib_problems::Severity::Error,
                     problem: datalib_problems::Problem::record(
                         datalib_problems::Reason::Undeserializable,
                         &format!("{e:#}"),

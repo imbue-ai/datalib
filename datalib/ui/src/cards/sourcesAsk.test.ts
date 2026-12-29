@@ -28,10 +28,10 @@ const SLACK = {
 } as unknown as ActionRow;
 
 function actionsOn(rows: ActionRow[]) {
-  const openCards = vi.fn((..._sources: string[]) => [] as string[]);
+  const open = vi.fn((_source: string) => {});
   const actions = rowActions({
     api: {} as Api,
-    host: { openCards },
+    host: { open },
     rows: () => rows,
     run: () => null,
     say: () => {},
@@ -39,15 +39,15 @@ function actionsOn(rows: ActionRow[]) {
     busy: ref(false),
     reload: async () => {},
   });
-  return { actions, openCards };
+  return { actions, open };
 }
 
 describe("a chip's hand-off to the Sources card", () => {
   it("opens the Sources card and leaves it the entry, for one card to take once", async () => {
     for (const action of ["edit", "rename", "remove"] as const) {
-      const { actions, openCards } = actionsOn([SLACK]);
+      const { actions, open } = actionsOn([SLACK]);
       expect(await actions.runMenuAction(action, [SLACK])).toBe(true);
-      expect(openCards.mock.calls).toEqual([[SOURCES_CARD]]);
+      expect(open.mock.calls).toEqual([[SOURCES_CARD]]);
       expect(takeSourcesAsk()).toMatchObject({ action, kind: "group", id: "slack" });
       expect(takeSourcesAsk()).toBeNull();
     }
@@ -63,10 +63,10 @@ describe("a chip's hand-off to the Sources card", () => {
   });
 
   it("runs Compare where it is asked, opening the history ready to compare", async () => {
-    const { actions, openCards } = actionsOn([SLACK]);
+    const { actions, open } = actionsOn([SLACK]);
     expect(await actions.runMenuAction("compare", [SLACK as ManageRow as ActionRow])).toBe(true);
-    expect(openCards).toHaveBeenCalledTimes(1);
-    expect(openCards.mock.calls[0][0]).toContain("compare");
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open.mock.calls[0][0]).toContain("compare");
     expect(takeSourcesAsk()).toBeNull();
   });
 });

@@ -56,15 +56,14 @@ impl DataProcessor for GarminIngest {
     async fn run(&self, ctx: &RunCtx<'_>) -> Result<String> {
         let run_at = datalib_time::parse_strict(ctx.now)
             .with_context(|| format!("garmin: run stamp {:?}", ctx.now))?;
-        let today = run_at.inner().date_naive();
+        let today = run_at.wall().date();
         let mut api = self.api.clone();
         let (since, until) =
             datalib_time::TimeWindow::parse(api.since.as_deref(), api.until.as_deref())?
                 .days(&run_at)
                 .context("garmin: api")?;
-        let ymd = |d: chrono::NaiveDate| d.format("%Y-%m-%d").to_string();
-        api.since = since.map(ymd);
-        api.until = until.map(ymd);
+        api.since = since.map(|d| d.to_string());
+        api.until = until.map(|d| d.to_string());
         let db = ingest::RawDb::open(&ingest::db_path_for(&self.raw_path)).await?;
         let (pool, cas_pool) = (db.pool().clone(), db.cas().pool().clone());
         ctx.run_store(pool, Some(cas_pool), |sealer| async {

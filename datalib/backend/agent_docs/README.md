@@ -14,9 +14,8 @@ A doc is printed for a reader with no repo, so its links change:
 - A link to another doc here prints as the command that prints it:
   ``[the runner's README](../../datalib/backend/dag/README.md)`` reads
   ``the runner's README (`datalib-step help runner`)``. An anchor names
-  its heading, and an anchor into a section of
-  `getting_your_data.md` that declares a source type prints as
-  `datalib-step help <type>`, which is that section alone.
+  its heading. A link to a source's page prints as `datalib-step help
+  <type>`, and on that page itself as the heading alone.
 - A link to any other file in the repo prints as the raw file at the
   build's commit (`raw.githubusercontent.com`), never as a GitHub page,
   which is many times the file's size.
@@ -38,8 +37,9 @@ link anywhere. Every anchor into a doc here must name a heading.
   check` would, with a stand-in step for each input it names and does
   not declare and datalib-step's `[[locks]]` where it declares none
   (`datalib_step`'s `agent_docs_test.rs`). Part of a config
-  (one params table, say) is marked ` ```toml fragment `, and is only
-  parsed as TOML.
+  (one params table, say), or TOML that is not a config (a step's
+  `Cargo.toml`), is marked ` ```toml fragment `, and is only parsed as
+  TOML.
 - A command in a shell block (` ```sh `, ` ```bash `, or no language)
   that runs `datalib-pipeline`, `datalib-step`, `datalib-applet`,
   `datalib-migrate-config` or `datalib-http` is put through that
@@ -52,3 +52,32 @@ link anywhere. Every anchor into a doc here must name a heading.
 Add a `Doc` to `DOCS`, the file to `compile_data` in `BUILD.bazel`, and
 the file to its package's `exports_files`. Its topic must not be a
 source type, a function or a command (a test says so).
+
+## A source's page
+
+Each source type has one page, `docs/user/sources/<type>.md`, listed in
+`SOURCES` (`src/sources.rs`) and printed by `datalib-step help <type>`,
+whole or a part at a time. Every page has one shape, which
+`sources::parse` checks and is the only code that reads:
+
+- `# <title> (`<type>`)`, and nothing more before the first `##`;
+- one `##` section per way in, alphabetical, each with a `` `type =
+  "<type>"` `` line and a `### Limitations`; one of them has the page's
+  `### Reading the copy`;
+- `## The raw store` last: ids, example queries, an optional `### Is
+  the copy complete?`, then a `` ### `<table>` `` per table with its
+  columns, which `datalib_step`'s `raw_stores_doc_test.rs` holds to what
+  the code creates.
+
+Each fact has one of those places. A way in's opening text says what it
+copies, how to sign in (a fenced `latchkey …` block, which an auth
+failure's hint prints, `sources::sign_in`) and each option; Limitations
+say what is missing and why, without restating an option; Reading the
+copy is the nodes and documents; the raw store is everything about
+tables. The provider's `INGEST.md` links the page and does not repeat
+it.
+
+A new source type needs its page, its line in `SOURCES` and in
+`docs/user/getting_your_data.md` § "Sources", and a README grid cell
+for each way in; `datalib_step`'s tests name whichever is missing.
+

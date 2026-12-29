@@ -18,7 +18,9 @@ published from a local machine — the tag is the trigger.
 - Must match the `version = "..."` fields in
   `datalib/backend/dag/BUILD.bazel`,
   `datalib/backend/http/BUILD.bazel` and
-  `datalib/backend/runtime/BUILD.bazel` — asserted by
+  `datalib/backend/runtime/BUILD.bazel`, and `[package].version` in
+  `datalib/backend/step_protocol/Cargo.toml` and
+  `datalib/backend/parent_watch/Cargo.toml` — asserted by
   `//datalib/backend:version_consistency_test`, which names the
   offending file on failure. If that test's `data` list has grown, bump
   every file it checks.
@@ -55,8 +57,9 @@ published from a local machine — the tag is the trigger.
 2. Pick the version by reviewing what's shipping:
    `git log --first-parent v<last>..origin/main --oneline` (find `<last>` with
    `git tag | sort -V | tail -1` — fetch tags first).
-3. Bump all four version fields: `Cargo.toml` and the three
-   `BUILD.bazel`. Then record the raw-store shapes this release leaves
+3. Bump every version field `version_consistency_test` checks:
+   `datalib/backend/Cargo.toml`, the three `BUILD.bazel`, and the
+   `Cargo.toml` of `step_protocol/` and `parent_watch/`. Then record the raw-store shapes this release leaves
    behind, so later builds are tested migrating them: run
    `bazel run //datalib/backend/datalib_step:raw_shapes.update`, and if
    `datalib/backend/datalib_step/raw_shapes/current.json` differs from
@@ -124,14 +127,15 @@ published from a local machine — the tag is the trigger.
    `scripts/lint_repo.py`'s check 3 fails locally — but neither of those
    is the version test you just ran, so stage it whenever that command
    prints anything.
-7. Commit as `Release vX.Y'.Z'` with a short summary of what the
+7. Commit as `Release vX.Y.Z` with a short summary of what the
    release carries (see commit `eeacde63a` for the shape, under its old
    title). The tag sits on this PR's merge commit, so its title is the
    line GitHub shows beside the release and `git log --first-parent`
    shows for it; `tools/release_notes.py` leaves it out of the PR list
    by that title. Expected files: `Cargo.toml`,
    `Cargo.lock`, the three `BUILD.bazel`, a new
-   `raw_shapes/X.Y.Z.json` when step 3 made one, and
+   `raw_shapes/X.Y.Z.json` when step 3 made one, a new
+   `tests/fixtures/curated/shapes/X.Y.Z/` when step 3 kept it, and
    `MODULE.bazel.lock` (per step 6 — expect it, don't treat it as a
    surprise), plus possibly `datalib/tauri/Cargo.lock`.
    Sanity-check before pushing: re-run step 6's *second* (env-var-free)
@@ -147,7 +151,7 @@ published from a local machine — the tag is the trigger.
    ```sh
    git push -u origin release-vX.Y.Z
    gh pr create --base main --head release-vX.Y.Z \
-     --title "Release vX.Y'.Z'"
+     --title "Release vX.Y.Z"
    gh pr checks <n> --watch --fail-fast
    gh pr merge <n> --merge
    ```
@@ -210,6 +214,11 @@ published from a local machine — the tag is the trigger.
     (`docs/dev/release_steps.md` §"Pinning what people get by default").
     If it refuses the release, say so rather than editing the pins by
     hand. Open a PR with what it changed, and land it like any other.
+
+    If the tag's `devcontainer.yml` failed and a re-run fails the same
+    way, there is no image for this version and never will be. Fix the
+    Dockerfile on `main`, run `gh workflow run devcontainer.yml --ref main`,
+    and pass the tag it prints: `--devcontainer-tag sha-<commit>`.
 
     It needs to read the image on ghcr.io. If the image check fails with
     "the provided token was denied access", it is a credentials problem,

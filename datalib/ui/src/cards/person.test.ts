@@ -3,11 +3,11 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { NormalizedContact, Who } from "./contacts";
+import type { ContactEdit, NormalizedContact, Who } from "./contacts";
 import type { PageAnswer } from "./contactPages";
 import {
+  alsoTheirs,
   handleMenu,
-  linkableHandles,
   linkState,
   offerNote,
   offers,
@@ -15,8 +15,10 @@ import {
   personHandles,
   personModel,
   recordHandles,
+  savedLines,
   sectionLines,
   shownHandles,
+  wroteText,
   type Answers,
   type Subject,
 } from "./person";
@@ -144,49 +146,66 @@ describe("personHandles", () => {
 });
 
 describe("sectionLines", () => {
-  it("says the other names, the role, the details, the note and how much was seen", () => {
+  it("says the other names, the role, the details and the note", () => {
     const c: NormalizedContact = {
       ...contact("whatsapp", "jid-1", ["Riker", "Will"]),
       title: "First officer",
       org: "Starfleet",
       details: [{ label: "Birthday", value: "2335-08-19" }],
       note: "  plays trombone ",
-      seen: { items: 1, last_at: "2364-03-01T09:00:00Z" },
     };
-    expect(sectionLines(c).map(({ label, value }) => ({ label, value }))).toEqual([
+    expect(sectionLines(c)).toEqual([
       { label: "Also called", value: "Will" },
       { label: "Title", value: "First officer" },
       { label: "Organization", value: "Starfleet" },
       { label: "Birthday", value: "2335-08-19" },
       { label: "Note", value: "plays trombone" },
-      { label: "Seen", value: "1 item, last 2364-03-01T09:00:00Z" },
     ]);
-    expect(sectionLines(c, () => "Mar 1")).toContainEqual({
-      label: "Seen",
-      value: "1 item, last Mar 1",
-      use: null,
-    });
   });
 
-  it("offers each line a contact can hold to Use, as the line it would be", () => {
-    const c: NormalizedContact = {
-      ...contact("contacts", "riker.vcf", ["Riker", "Will"]),
-      title: "First officer",
-      details: [{ label: "Address (home)", value: "Valdez, Alaska" }],
-      note: "plays trombone",
-      seen: { items: 1, last_at: null },
-    };
-    expect(sectionLines(c).map((l) => l.use)).toEqual([
-      null,
-      { part: "field", kind: "title", label: null, value: "First officer" },
-      { part: "field", kind: "address", label: "home", value: "Valdez, Alaska" },
-      { part: "note", value: "plays trombone" },
-      null,
-    ]);
+  it("says how much they wrote, and nothing where they wrote nothing", () => {
+    const wrote = (items: number, last_at: string | null) =>
+      wroteText({ ...whatsapp, seen: { items, last_at } }, () => "Mar 1");
+    expect(wrote(1, "2364-03-01T09:00:00Z")).toBe("wrote 1 item, last Mar 1");
+    expect(wrote(13, null)).toBe("wrote 13 items");
+    expect(wrote(0, null)).toBeNull();
+    expect(wroteText(whatsapp, () => "Mar 1")).toBeNull();
   });
 
   it("says nothing it does not have", () => {
     expect(sectionLines(contact("sms_backup", "1", ["Number One"]))).toEqual([]);
+  });
+});
+
+/** What was saved while a contact could be edited still shows, and a field
+ *  that is one of its handles shows once, as the handle. */
+describe("savedLines", () => {
+  it("says the fields and the note, and leaves out what is a handle already", () => {
+    const field = (
+      kind: ContactEdit["fields"][number]["kind"],
+      label: string | null,
+      value: string,
+    ) => ({
+      kind,
+      label,
+      value,
+    });
+    const saved: ContactEdit = {
+      name: "William Riker",
+      note: "plays trombone\n",
+      fields: [
+        { ...field("email", "work", "riker@enterprise.org"), handle: EMAIL },
+        field("address", "home", "Valdez, Alaska"),
+        field("title", null, "First officer"),
+        field("other", "Holodeck program", "Riker 3"),
+      ],
+    };
+    expect(savedLines(saved, mine)).toEqual([
+      { label: "Address (home)", value: "Valdez, Alaska" },
+      { label: "Title", value: "First officer" },
+      { label: "Holodeck program", value: "Riker 3" },
+      { label: "Note", value: "plays trombone" },
+    ]);
   });
 });
 
@@ -219,22 +238,46 @@ describe("why a source is on the card, and what is linked", () => {
 
   it("offers to add only what nobody holds, and only to a contact", () => {
     const m = personModel(by(EMAIL), null, all);
-    const [section] = m.sections;
-    expect(linkableHandles(section, m, whoOf, nothing)).toEqual(["slack:T1/U2"]);
-    expect(linkableHandles(section, { ...m, mine: null }, whoOf, nothing)).toEqual([]);
-    const withTaken = {
-      ...section,
-      contact: contact("slack", "T1/U9", ["Tom"], ["slack:T1/U9", EMAIL]),
-    };
-    expect(linkableHandles(withTaken, m, whoOf, nothing)).toEqual([]);
+    const offered = (model: typeof m) =>
+      alsoTheirs(model, whoOf, nothing).map((h) => [h.handle, h.sources]);
+    expect(offered(m)).toEqual([["slack:T1/U2", ["slack"]]]);
+    expect(offered({ ...m, mine: null })).toEqual([]);
+    const onSomeoneElse = contact("slack", "T1/U9", ["Tom"], ["slack:T1/U9", EMAIL]);
+    expect(offered({ ...m, sections: [{ ...m.sections[0], contact: onSomeoneElse }] })).toEqual([]);
   });
 
-  /** "Not theirs" is remembered: the record still holds the handle, and
-   *  the page does not offer it again. */
-  it("does not offer again what was said not to be theirs", () => {
+  it("offers a handle two sources name once, with both", () => {
     const m = personModel(by(EMAIL), null, all);
-    const taken = new Set(["slack:T1/U2"]);
-    expect(linkableHandles(m.sections[0], m, whoOf, taken)).toEqual([]);
+    const book = contact("tng_contacts", "riker.vcf", ["Riker"], ["slack:T1/U2"]);
+    const both = {
+      ...m,
+      sections: [...m.sections, { ...m.sections[0], sourceId: "tng_contacts", contact: book }],
+    };
+    expect(alsoTheirs(both, whoOf, nothing)).toEqual([
+      {
+        handle: "slack:T1/U2",
+        shown: "T1/U2",
+        label: null,
+        sources: ["slack", "tng_contacts"],
+        card: { source_id: "slack", key: "T1/U2" },
+      },
+    ]);
+  });
+
+  /** Robert and Marie share an address, so Robert's card is on Marie's
+   *  page. What else it lists is his. */
+  it("does not offer what a record found only by a shared address lists", () => {
+    const m = personModel(by(EMAIL), null, all);
+    const shared: typeof whoOf = (h) =>
+      h === EMAIL ? { mine: [linkedByEmail, other], sourceContacts: [slack] } : whoOf(h);
+    expect(alsoTheirs(m, shared, nothing)).toEqual([]);
+  });
+
+  /** Taking a handle off is remembered: the record still holds it, and
+   *  the page does not offer it again. */
+  it("does not offer again what was taken off", () => {
+    const m = personModel(by(EMAIL), null, all);
+    expect(alsoTheirs(m, whoOf, new Set(["slack:T1/U2"]))).toEqual([]);
   });
 
   it("asks about every handle any section holds", () => {
@@ -484,7 +527,21 @@ describe("an address two contacts share", () => {
     const m = personModel(by(MARIE), null, a);
     expect([m.mine, m.sharedBy]).toEqual([marie, []]);
     expect(linkState(VINEYARD, marie, a.who)).toBe("this");
-    expect(handleMenu(VINEYARD, m, a.who).map((e) => e.id)).toContain("handle-remove");
+    expect(handleMenu(VINEYARD, m, a.who).map((e) => e.label)).toEqual([
+      "No longer works",
+      "Remove from Marie Picard",
+    ]);
+  });
+
+  it("marked as old on her contact, can be said to work again", () => {
+    const [vineyard, ...rest] = marie.handles;
+    const old = { ...marie, handles: [{ ...vineyard!, stopped_working_by: "2360" }, ...rest] };
+    const b = answers({ [vineyard!.handle!]: { mine: [old], sourceContacts: [book] } });
+    const m = personModel(by(vineyard!.handle!), null, b);
+    expect(handleMenu(vineyard!.handle!, m, b.who).map((e) => e.label)).toEqual([
+      "Works again",
+      "Remove from Marie Picard",
+    ]);
   });
 
   it("is offered unticked, naming who has it, when adding someone else", () => {

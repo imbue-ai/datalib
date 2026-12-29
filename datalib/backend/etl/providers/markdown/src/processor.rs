@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use datalib_etl::processor::{DataProcessor, PlanContext, RunCtx};
 use datalib_etl::raw_layout;
 use datalib_etl_files::fingerprint_cache::{self, FingerprintCache};
-use datalib_etl_markdown_config::MarkdownConfig;
+use datalib_etl_markdown_config::{MarkdownConfig, WhenDeletedUpstream};
 
 use crate::ingest;
 
@@ -35,6 +35,7 @@ pub fn plan_ingest(
         root,
         ignore: config.scan_ignores(),
         max_bytes: config.max_bytes,
+        when_deleted: config.when_deleted_upstream,
     })])
 }
 
@@ -44,6 +45,7 @@ struct MarkdownIngest {
     root: PathBuf,
     ignore: Vec<String>,
     max_bytes: Option<u64>,
+    when_deleted: WhenDeletedUpstream,
 }
 
 #[async_trait]
@@ -63,18 +65,20 @@ impl DataProcessor for MarkdownIngest {
                 root: self.root.clone(),
                 ignore: self.ignore.clone(),
                 max_bytes: self.max_bytes,
+                when_deleted: self.when_deleted,
                 cache: FingerprintCache::open(&fingerprint_cache::default_cache_path()?).await?,
                 now: ctx.now.to_string(),
                 progress: ctx.progress.clone(),
             })
             .await?;
             Ok(format!(
-                "files={} added={} changed={} unchanged={} removed={} images={} too_large={} errors={}",
+                "files={} added={} changed={} unchanged={} removed={} kept_deleted_upstream={} images={} too_large={} errors={}",
                 s.files_seen,
                 s.added,
                 s.changed,
                 s.unchanged,
                 s.removed,
+                s.kept_deleted,
                 s.images,
                 s.too_large,
                 s.errors,

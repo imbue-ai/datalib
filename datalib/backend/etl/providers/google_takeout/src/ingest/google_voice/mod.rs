@@ -82,14 +82,14 @@ pub async fn ingest(
     let mut unread = |f: &file_changes_scan::ScannedFile, reason: Reason, detail: String| {
         skipped.push(SkippedRecord {
             entry: f.rel.clone(),
+            severity: match reason {
+                Reason::NotFound => Severity::Warning,
+                _ => Severity::Error,
+            },
             problem: Problem::record(
                 reason,
                 &format!("{}: {detail}", crate::ingest::shape::shape_rel(&f.rel)),
-            )
-            .severity(match reason {
-                Reason::NotFound => Severity::Warning,
-                _ => Severity::Error,
-            }),
+            ),
         });
     };
     // Files that would not read at all; their records are unknown.
@@ -241,8 +241,8 @@ pub async fn ingest(
             found.now(),
             |owning, ref_id, blake3| VoiceAttachmentRow {
                 id: VoiceAttachmentRow::pk_recipe(owning, ref_id),
-                message_id: owning.to_string(),
-                ref_name: ref_id.to_string(),
+                owner_id: owning.to_string(),
+                name: ref_id.to_string(),
                 blake3: blake3.map(str::to_string),
             },
         )
@@ -565,7 +565,7 @@ fn ingest_text_thread(
                 payload: payload.to_string(),
             },
             conversation_key: Some(conversation_key.clone()),
-            when_ts: when,
+            occurred_at: when,
             kind: Some("text".to_string()),
             folder: Some(folder.to_string()),
         });
@@ -639,7 +639,7 @@ fn ingest_event(
             payload: payload.to_string(),
         },
         conversation_key: Some(conversation_key),
-        when_ts: when,
+        occurred_at: when,
         kind: Some(kind.as_str().to_string()),
         folder: Some(folder.to_string()),
     });
@@ -700,7 +700,7 @@ fn ingest_orphan_audio(
             payload: payload.to_string(),
         },
         conversation_key: Some(conversation_key),
-        when_ts: when,
+        occurred_at: when,
         kind: Some(kind.as_str().to_string()),
         folder: Some(folder.to_string()),
     });

@@ -6,6 +6,8 @@
 use datalib_query::table::{Column, Direction, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeColumn};
 
+use crate::kind_columns::KindColumn;
+
 /// What one step of an order sorts by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SortBy<C> {
@@ -13,6 +15,8 @@ pub enum SortBy<C> {
     /// text has none, and comes in its default order instead.
     Rank,
     Column(C),
+    /// What only one kind of row has (`crate::kind_columns`).
+    OfKind(&'static KindColumn),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,15 +73,16 @@ pub fn order_by<C: Column>(order: &[Sort<C>]) -> Option<String> {
     let first = order.first()?;
     let keys: Vec<String> = order
         .iter()
-        .map(|s| match s.by {
-            SortBy::Rank => None,
-            SortBy::Column(c) => {
-                let column = <C::Table as SearchTable>::sorts_by(c).as_str();
-                Some(format!(
-                    "NULLIF({column}, '') IS NULL, {column} COLLATE NOCASE {}",
-                    s.direction()
-                ))
-            }
+        .map(|s| {
+            let value = match s.by {
+                SortBy::Rank => return None,
+                SortBy::Column(c) => <C::Table as SearchTable>::sorts_by(c).value_sql(),
+                SortBy::OfKind(k) => k.value_sql,
+            };
+            Some(format!(
+                "NULLIF({value}, '') IS NULL, {value} COLLATE NOCASE {}",
+                s.direction()
+            ))
         })
         .collect::<Option<_>>()?;
     Some(format!(
@@ -152,11 +157,11 @@ mod tests {
     /// the last. A stamp sorts by its UTC twin.
     #[test]
     fn an_order_reads_most_significant_first() {
-        let order = grid_order("author:desc,created_at").unwrap();
+        let order = grid_order("kind:desc,created_at").unwrap();
         assert_eq!(
             order_by(&order).as_deref(),
             Some(
-                "NULLIF(author, '') IS NULL, author COLLATE NOCASE DESC, \
+                "NULLIF(kind, '') IS NULL, kind COLLATE NOCASE DESC, \
                  NULLIF(created_at_utc, '') IS NULL, created_at_utc COLLATE NOCASE ASC, \
                  uuid DESC"
             )

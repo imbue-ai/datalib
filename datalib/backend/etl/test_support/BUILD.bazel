@@ -1,0 +1,30 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "datalib_etl_test_support",
+    testonly = True,
+    srcs = glob(["src/**/*.rs"]),
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    proc_macro_deps = ["@datalib_crates//:async-trait"],
+    deps = [
+        "//datalib/backend/etl:datalib_etl",
+        "//datalib/backend/etl/web:datalib_etl_web",
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/time:datalib_time",
+        "@datalib_crates//:anyhow",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:sqlx",
+    ],
+)
+
+rust_test(
+    name = "test_support_unittests",
+    size = "small",
+    crate = ":datalib_etl_test_support",
+    edition = "2021",
+    deps = [
+        "@datalib_crates//:tempfile",
+        "@datalib_crates//:tokio",
+    ],
+)

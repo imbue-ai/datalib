@@ -32,10 +32,12 @@ Claude Organization "USS Enterprise"  00000000-0000-8614-94ad-3237b89d71eb [plac
     Tool Call  0b75b50c-bcb0-860c-8a1c-1ac59b44471a
     LLM Response  0b75b50c-bcb0-8a31-ba67-66bd98ccee9e
   Chat "Tricorder Image Diagnostic"  00000000-0000-89b3-8bed-0eecc97d45ce [document]
+    Problem "A record of claude_attachments could not be fetched from the source: no recorded response: GET https://claude.ai/api/organizations/0aa00000-1701-4d00-8000-0000000000aa/files/f0000001-1701-4d00-8000-0000000f0001/contents (c0000004-1701-4d00-8000-00000000c004#f0000001-1701-4d00-8000-0000000f0001)"  00000000-0000-8e1a-984e-405882c58ebc
     User Input  0b75ba14-bb40-8501-9598-88138f280023
     LLM Response  0b75ba15-6b08-8383-8951-f09944757e19
   Chat "Poisoned: a message with an unreadable stamp"  00000000-0000-8fda-8a1d-506771450366 [document]
     LLM Response  0b75c4b3-d900-82bf-a477-9591b8f289e5
+      Problem "created_at was not in the form expected and was left empty: stardate 47988.1"  00000000-0000-8ca5-8d66-23a72e8fac26
     User Input  0b75c4b3-d900-8b7b-8e0c-d46db3ce97ce
   Chat "Warp Field Recalibration"  00000000-0000-81ce-8161-7a771ae8bff5 [document]
     User Input  0b75c9a3-4680-86b2-82cb-16793b644d6b

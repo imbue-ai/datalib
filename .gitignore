@@ -44,3 +44,12 @@ datalib/tauri/gen/
 
 # The lock file doltlite leaves beside a store it opened.
 .*.doltlite_db-lock
+
+# A crate a step takes from git (lint_repo check 28) is a library: cargo
+# writes a lockfile beside it, which nothing keeps.
+/datalib/backend/step_protocol/Cargo.lock
+/datalib/backend/parent_watch/Cargo.lock
+
+# What `bazelisk run @rules_rust//tools/rust_analyzer:gen_rust_project` writes.
+/rust-project.json
+/.rules_rust_analyzer/

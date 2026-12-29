@@ -30,21 +30,34 @@ pub struct PartOf {
     pub message: String,
 }
 
+/// An image a node carries: a message's attached picture, one in a note or an
+/// email.
 #[derive(Debug, Clone, Serialize, Deserialize, PortableTable, sqlx::FromRow)]
 #[portable_table(table = "row_images", primary_key = "document_uuid, row_uuid, blake3")]
 pub struct RowImageRow {
-    #[col(sql = "VARCHAR(96)")]
+    /// The document the node is in.
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
-    #[col(sql = "VARCHAR(96)")]
+    /// The node that carries it: a message, or the document itself.
+    #[col(sql = "TEXT")]
     pub row_uuid: String,
-    #[col(sql = "VARCHAR(64)")]
+    /// The BLAKE3 hash of the image's bytes, in hex, which the blob store
+    /// keeps them under.
+    #[col(sql = "TEXT")]
     pub blake3: String,
-    #[col(sql = "VARCHAR(128)")]
+    /// The source, as in `datalib_nodes.source_id`.
+    #[col(sql = "TEXT")]
     pub source_id: String,
-    #[col(sql = "VARCHAR(256)")]
+    /// The step whose blob store has the bytes, as its folder in the
+    /// library: `discord/ingest`.
+    #[col(sql = "TEXT")]
     pub blob_step: String,
-    #[col(sql = "VARCHAR(128)")]
+    /// Where the image is a part of a stored email rather than a file of
+    /// its own: that email's row in the blob store's `refs` table, by its
+    /// `edge`. NULL otherwise.
+    #[col(sql = "TEXT")]
     pub message_edge: Option<String>,
+    /// With `message_edge`, that row's `ref`.
     #[col(sql = "TEXT")]
     pub message_ref: Option<String>,
 }

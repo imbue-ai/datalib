@@ -28,7 +28,7 @@ describe("parseCardSource", () => {
   });
 
   it("reads JSON5: unquoted keys, single quotes, trailing commas", () => {
-    expect(parseCardSource("gridView({ q: 'picard', columns: ['kind',], },)").args).toEqual([
+    expect(parseCardSource("searchView({ q: 'picard', columns: ['kind',], },)").args).toEqual([
       { q: "picard", columns: ["kind"] },
     ]);
   });
@@ -45,14 +45,14 @@ describe("parseCardSource", () => {
   /** A URL path segment holding JavaScript once ran with `new Function`. */
   it.each([
     ["an arrow function", '(root) => { root.textContent = "hi" }'],
-    ["a call on a call's result", "gridView().constructor"],
-    ["two statements", "gridView(); fetch('/api/config')"],
-    ["a call followed by more code", "gridView() + fetch('/api/config')"],
+    ["a call on a call's result", "searchView().constructor"],
+    ["two statements", "searchView(); fetch('/api/config')"],
+    ["a call followed by more code", "searchView() + fetch('/api/config')"],
     ["a nested call", "documentView(fetch('/api/config'))"],
-    ["an identifier argument", "gridView(window)"],
+    ["an identifier argument", "searchView(window)"],
     ["a template literal", "searchView(`${document.cookie}`)"],
-    ["an argument that closes the list", "gridView(1], [2)"],
-    ["a bare name", "gridView"],
+    ["an argument that closes the list", "searchView(1], [2)"],
+    ["a bare name", "searchView"],
     ["an empty string", ""],
   ])("refuses %s", (_what, source) => {
     expect(() => parseCardSource(source)).toThrow(CardSourceError);
@@ -62,7 +62,7 @@ describe("parseCardSource", () => {
 describe("componentName", () => {
   it("splits comp.<ns>.<name> and nothing else", () => {
     expect(componentName("comp.user.tetris")).toEqual({ ns: "user", name: "tetris" });
-    expect(componentName("gridView")).toBeNull();
+    expect(componentName("searchView")).toBeNull();
     expect(componentName("comp.user")).toBeNull();
     expect(componentName("comp.user.a.b")).toBeNull();
     expect(componentName("x.user.tetris")).toBeNull();
@@ -70,10 +70,10 @@ describe("componentName", () => {
 });
 
 describe("lookupFunction", () => {
-  const table = { gridView: () => "grid", notAFunction: 3 };
+  const table = { searchView: () => "grid", notAFunction: 3 };
 
   it("finds an own function", () => {
-    expect(lookupFunction(table, "gridView")?.()).toBe("grid");
+    expect(lookupFunction(table, "searchView")?.()).toBe("grid");
   });
 
   it("finds nothing the table does not own", () => {

@@ -17,15 +17,8 @@
 set -euo pipefail
 
 # --- locate the page and the fixture, under bazel or from a checkout ---
-f=bazel_tools/tools/bash/runfiles/runfiles.bash
-# shellcheck disable=SC1090
-source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null \
-  || source "$(grep -sm1 "^$f " "${RUNFILES_MANIFEST_FILE:-/dev/null}" | cut -f 2- -d ' ')" 2>/dev/null \
-  || source "$0.runfiles/$f" 2>/dev/null \
-  || source "$0.runfiles/_main/$f" 2>/dev/null \
-  || true
-
-if declare -F rlocation >/dev/null 2>&1 && [[ -n "${RUNFILES_DIR:-}${RUNFILES_MANIFEST_FILE:-}" ]]; then
+# Under bazel the target's launcher has already defined `rlocation`.
+if declare -F rlocation >/dev/null 2>&1; then
     DOC="$(rlocation _main/docs/user/docker.md)"
     FIXTURE_MBOX="$(rlocation _main/datalib/backend/etl/providers/email/tests/fixtures/mbox/star_trek.mbox)"
 else
@@ -128,14 +121,18 @@ doc_test_after() {
     case "$1" in
         demo-serve)
             wait_healthy datalib-demo
-            assert_rows "" 50 Claude Mail PDF LinkedIn
-            assert_rows "Picard" 1
+            assert_rows "" 50 Mail WhatsApp Markdown Contacts
+            assert_rows "Darcy" 1
+            if docker exec datalib-demo test -e /opt/datalib/demo/config.toml.bak; then
+                echo "doc_test: the server rewrote the demo's config, as it would on every start" >&2
+                return 1
+            fi
             ;;
         demo-index)
             docker exec datalib-demo datalib-doltlite -readonly \
                 /opt/datalib/demo/unified_grid_and_search_index/unified_grid_and_search_index/db.sqlite \
                 "SELECT count(*) FROM search_documents;" | grep -qv '^0$'
-            assert_rows "warp%20core" 1
+            assert_rows "Pemberley" 1
             ;;
         demo-sql|own-sql)
             ;;  # the block itself fails if the store cannot be read

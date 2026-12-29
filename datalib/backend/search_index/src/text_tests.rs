@@ -3,7 +3,7 @@ use super::*;
 fn item(author: &str, created_at: &str, text: &str) -> Piece {
     Piece {
         uuid: Some(format!("m-{author}")),
-        text: text.into(),
+        words: text.into(),
         author: Some(author.into()).filter(|a: &String| !a.is_empty()),
         created_at: Some(created_at.into()).filter(|t: &String| !t.is_empty()),
         ..Piece::default()
@@ -44,8 +44,7 @@ fn golden() -> Vec<Piece> {
     let mut slack = item(
         "Data",
         "2026-03-03T22:05:00Z",
-        "[@Jean-Luc Picard](slack://user?team=T_NCC1701D&id=U_PICARD \"@Jean-Luc Picard \
-         (slack:T_NCC1701D/U_PICARD)\"), acknowledged.",
+        "@Jean-Luc Picard, acknowledged.",
     );
     slack.author_handle = Some("slack:T_NCC1701D/U_DATA".into());
     vec![
@@ -55,7 +54,7 @@ fn golden() -> Vec<Piece> {
         item("", "", "A note with no author and no time."),
         Piece {
             uuid: None,
-            text: "<div>Page 2: the warp core schematic</div>\n".into(),
+            words: "Page 2: the warp core schematic\n".into(),
             framed: true,
             ..Piece::default()
         },
@@ -65,8 +64,8 @@ fn golden() -> Vec<Piece> {
         item(
             "Worf",
             "2026-03-06T08:00:00-08:00",
-            "<details><summary>Tool use: phaser_check</summary>\n\n&lt;armed&gt; \\| ready\n\n\
-             thread '<unnamed>' panicked; a Vec<String> of <T>\n\n</details>",
+            "Tool use: phaser_check\n\n<armed> | ready &amp; *able*\n\n\
+             thread '<unnamed>' panicked; a Vec<String> of <T>",
         ),
     ]
 }
@@ -95,32 +94,23 @@ fn a_name_that_carries_its_address_names_it_once() {
     );
 }
 
-/// A page as a renderer keeps it: one piece whole, front matter, tags,
-/// links and escapes and all, and the facts its front matter holds.
+/// A page as its reader hands it over: each piece whole, and the facts
+/// its front matter holds.
 fn golden_page() -> (Vec<Piece>, Facts) {
-    let text = "---\ndocument_uuid: 00000000-0000-8000-8000-000000000001\nprovider: calendar\n\
-                kind: Recurring Event\ncalendar: \"Bridge\"\nname: \"Senior staff\"\n\
-                external_id: \"c_1701@group.calendar.test#a1\"\n---\n\n\
-                <h1 class=\"page-title\" data-page-title-uuid=\"p\">Senior staff \
-                <a class=\"source-link\" href=\"https://calendar.test/e\" target=\"_blank\">↗</a></h1>\n\n\
-                | | |\n| --- | --- |\n\
-                | When | <span class=\"time-range\"><time datetime=\"2026-03-03T09:00:00-08:00\" \
-                title=\"2026-03-03 09:00:00 -08:00\">Tue Mar 3rd, 2026 at 09:00</time></span> |\n\
-                | Organizer | [Will Riker](mailto:riker@enterprise.test \"Will Riker <riker@enterprise.test>\") |\n\n\
-                <dl class=\"contact-fields\">\n<dt>Room</dt><dd>Observation&nbsp;lounge</dd>\n</dl>\n\n\
-                Saucer \\| drive section &amp; [the log](datalib:node/x \"Log\")<br>Q&A &bogus;\n\n\
-                `<b>kept</b> &amp;` and <https://enterprise.test> and <picard@enterprise.test>\n";
+    let text = "Senior staff\n\n\
+                When | Tue Mar 3rd, 2026 at 09:00\n\
+                Organizer | Will Riker <riker@enterprise.test>\n\n\
+                Room: Observation\u{a0}lounge\n";
     let page = vec![
         Piece {
             uuid: None,
-            text: text.into(),
+            words: text.into(),
             framed: true,
             ..Piece::default()
         },
         Piece {
             uuid: Some("m-2".into()),
-            text: "---\nnot: front matter\n---\n<div id=\"m-2\">Page 2 &lt;draft&gt;</div>\n"
-                .into(),
+            words: "---\nnot: front matter\n---\nPage 2 <draft>\n".into(),
             framed: true,
             ..Piece::default()
         },
@@ -155,11 +145,68 @@ fn drawn_golden() -> String {
         .collect()
 }
 
-/// A page was indexed as its rendered markdown: YAML front matter, tags
-/// and their ids, link targets and escapes, half of each chunk on some
-/// pages, and words like `class` and `data` matched every page. It is
-/// drawn as the words a person reads, after a line of the facts worth
-/// searching for.
+/// A chunk cut from inside a message reads back from a whole word, with the
+/// marks in it left out and nothing of the envelope, whose bytes its own
+/// are counted after.
+#[test]
+fn a_passage_is_its_chunks_words_alone() {
+    let mut said = item("Worf", "", "Set **phasers** to naïve stun");
+    said.marks = [4..6, 13..15]
+        .map(|at| Mark {
+            at,
+            reads: String::new(),
+        })
+        .into();
+    let pieces = [said, item("Data", "", "Aye.")];
+    let drawn = draw(&pieces, &Facts::default());
+    let node = format!("{}{}", drawn[0].text, drawn[1].text);
+    let of = |from: &str, to: &str| {
+        let chunk = Chunk {
+            start: node.find(from).unwrap(),
+            end: node.find(to).unwrap() + to.len(),
+            first_section: 0,
+            last_section: 1,
+        };
+        passage(&pieces, &drawn, &chunk)
+    };
+    assert_eq!(of("Worf", "Aye."), "Set phasers to naïve stun\n\nAye.");
+    assert_eq!(of("asers", "stun"), " to naïve stun");
+    assert_eq!(of("naïve", "naïve"), "naïve");
+    assert_eq!(of("Worf", "Worf"), "", "the envelope alone");
+}
+
+/// Someone the source names by handle alone is no word in the index, and
+/// their name where the passage is read.
+#[test]
+fn a_passage_names_who_the_index_does_not() {
+    let mut said = item("", "", "Hail @ and @ now");
+    said.marks = [(6, "Worf"), (12, "Data")]
+        .map(|(at, who)| Mark {
+            at: at..at,
+            reads: who.into(),
+        })
+        .into();
+    let drawn = draw(std::slice::from_ref(&said), &Facts::default());
+    let at = drawn[0].text.find("Hail").unwrap();
+    let of = |from: usize, to: usize| {
+        let chunk = Chunk {
+            start: at + from,
+            end: at + to,
+            first_section: 0,
+            last_section: 0,
+        };
+        passage(std::slice::from_ref(&said), &drawn, &chunk)
+    };
+    assert_eq!(of(0, 16), "Hail @Worf and @Data now");
+    assert_eq!(
+        of(7, 16),
+        "and @Data now",
+        "one before the passage is not in it"
+    );
+}
+
+/// A page is drawn after a line of the facts worth searching for, each
+/// piece whole, its words as they come: `<draft>` is text.
 #[test]
 fn a_page_opens_with_its_facts_and_reads_as_its_words() {
     let (page, facts) = golden_page();
@@ -168,32 +215,30 @@ fn a_page_opens_with_its_facts_and_reads_as_its_words() {
         drawn[0].text,
         "Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event\n\n\
          Senior staff\n\n\
-         | When | Tue Mar 3rd, 2026 at 09:00 |\n\
-         | Organizer | Will Riker <riker@enterprise.test> |\n\n\
-         Room: Observation\u{a0}lounge\n\n\
-         Saucer | drive section & the log\nQ&A &bogus;\n\n\
-         `<b>kept</b> &amp;` and <https://enterprise.test> and <picard@enterprise.test>\n"
+         When | Tue Mar 3rd, 2026 at 09:00\n\
+         Organizer | Will Riker <riker@enterprise.test>\n\n\
+         Room: Observation\u{a0}lounge\n"
     );
     assert_eq!(drawn[0].lead, None);
     assert_eq!(
         drawn[1].text, "---\nnot: front matter\n---\nPage 2 <draft>\n",
-        "only the page's opening piece holds its front matter"
+        "a piece is drawn whole: nothing in its text is front matter"
     );
 }
 
-/// A page whose first piece is its front matter alone: the facts line
-/// stood as a chunk of its own, apart from every word it describes.
+/// A page whose first piece has no words: the facts line stood as a chunk
+/// of its own, apart from every word it describes.
 #[test]
 fn the_facts_open_the_first_piece_with_words() {
     let (_, facts) = golden_page();
     let page = [
         Piece {
-            text: "---\nprovider: calendar\n---\n\n".into(),
+            words: String::new(),
             framed: true,
             ..Piece::default()
         },
         Piece {
-            text: "# Senior staff\n".into(),
+            words: "# Senior staff\n".into(),
             framed: true,
             ..Piece::default()
         },
@@ -207,72 +252,18 @@ fn the_facts_open_the_first_piece_with_words() {
     );
 }
 
-/// A message's body carried its renderer's markup to the index: every
-/// thinking block and tool call wrapped in `<details><summary>`, a voice
-/// note's `<audio>`, a `<time>`, an SMS's `&lt;#&gt;`. It is drawn as its
-/// words, as a page is; a conversation has no facts line.
-#[test]
-fn a_message_is_drawn_as_its_words_and_has_no_facts_line() {
-    let (_, facts) = golden_page();
-    let body = item(
-        "Data",
-        "2026-03-03T22:05:00Z",
-        "<details><summary>Tool use: tricorder_scan</summary>\n\n\
-         &lt;#&gt; code \\| <b>x</b> at <time datetime=\"2369-01-01\">1 Jan</time>\n\n\
-         <audio controls src=\"/data/x/blob/1\"></audio>\n\n`<b>kept</b>`\n\n</details>",
-    );
-    let drawn = draw(&[body], &facts);
-    assert_eq!(
-        drawn[0].text,
-        "Data — Tue 3 Mar 2026 22:05\n\nTool use: tricorder_scan\n\n\
-         <#> code | x at 1 Jan\n\n`<b>kept</b>`\n\n"
-    );
-}
-
 /// A page's head is its facts line, which every chunk repeats; a
 /// conversation has none, since its chunks repeat their item's envelope.
 #[test]
 fn a_page_has_a_head_and_a_conversation_does_not() {
     let (page, facts) = golden_page();
+    let drawn = head(&page, &facts).unwrap();
     assert_eq!(
-        head(&page, &facts).as_deref(),
-        Some("Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event")
+        drawn.line,
+        "Source: Calendar\nIn: Bridge (Calendar)\nKind: Recurring Event"
     );
-    assert!(draw(&page, &facts)[0]
-        .text
-        .starts_with(&head(&page, &facts).unwrap()));
+    assert!(draw(&page, &facts)[0].text.starts_with(&drawn.line));
     assert_eq!(head(&golden(), &facts), None);
-}
-
-/// A `<word>` was taken for a tag whatever the word, so a panic's
-/// `thread '<unnamed>'` was indexed as `thread ''`. Only HTML's own
-/// elements are tags; any other `<word>` is text.
-#[test]
-fn only_an_html_element_is_a_tag() {
-    for (body, drawn) in [
-        ("thread '<unnamed>' panicked", "thread '<unnamed>' panicked"),
-        ("a Vec<String> of <T>", "a Vec<String> of <T>"),
-        ("<b>bold</b> and <Summary>S</Summary>", "bold and S"),
-        ("<custom-tag>x</custom-tag>", "<custom-tag>x</custom-tag>"),
-    ] {
-        assert_eq!(flatten(body), drawn, "{body}");
-    }
-}
-
-/// A link whose text spans lines, as a mail's HTML converts to
-/// (`[[\n\nFollow](…)](…)`), was left as written, its addresses and all,
-/// since links were found one line at a time.
-#[test]
-fn a_link_whose_text_spans_lines_is_drawn_as_its_text() {
-    assert_eq!(
-        flatten("[[ \n\n Follow](https://x.test/follow?id=1701)](https://x.test/track?u=2)\nnext"),
-        " \n\n Follow\nnext"
-    );
-    assert_eq!(
-        flatten("a [ bracket that\nnever closes\nand more"),
-        "a [ bracket that\nnever closes\nand more",
-        "an unclosed bracket stays as written"
-    );
 }
 
 /// The source is named as its renderer labels it, else by the product's
@@ -407,6 +398,32 @@ const DRAWN: &[(u32, &str)] = &[
         9,
         "c6c9bd402a6def5d58042d6d879f42b6231ec2c0b768cb30ecef8c6fd198495c",
     ),
+    // A piece comes as plain words, so the golden's are words too.
+    (
+        10,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
+    // The same drawing, of a piece that comes with its structure marked.
+    (
+        11,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
+    // The same drawing, filed under a key that moves with the front
+    // matter: what was filed before may hold facts that have since changed.
+    (
+        12,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
+    // The same drawing, each section indexed with its context beside it.
+    (
+        13,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
+    // The same drawing, its symbols left out of the keyword index.
+    (
+        14,
+        "24cac9bbd66ea2018cdbbeaf63f10344faf751a1cfbddcb83beff0f8f9c45593",
+    ),
 ];
 
 /// The guard on [`INDEX_TEXT_VERSION`]: a drawing that changes while the
@@ -471,7 +488,7 @@ fn a_date_keeps_the_offset_it_was_written_in() {
 }
 
 #[test]
-fn a_framed_piece_is_drawn_as_its_words_and_an_empty_item_as_its_envelope() {
+fn a_framed_piece_is_drawn_whole_and_an_empty_item_as_its_envelope() {
     let drawn = draw(&golden(), &Facts::default());
     assert_eq!(drawn[4].text, "Page 2: the warp core schematic\n");
     assert_eq!(drawn[4].lead, None);
@@ -481,35 +498,110 @@ fn a_framed_piece_is_drawn_as_its_words_and_an_empty_item_as_its_envelope() {
     assert_eq!(draw(&[item("", "", "")], &Facts::default())[0].text, "");
 }
 
-/// A body's links say what a person reads: a mention its name, an email
-/// or phone link the address beside it, an image its alt text, a shared
-/// link its text. Code keeps its brackets.
-#[test]
-fn a_bodys_links_are_drawn_as_their_text() {
-    for (body, drawn) in [
+/// The golden pieces as the index takes them: one conversation and one
+/// page, each with its title, head and sections as `index_docs` draws them.
+fn golden_docs() -> Vec<crate::IndexDoc> {
+    let (page, facts) = golden_page();
+    let conversation_facts = Facts {
+        source_name: "Slack".into(),
+        places: vec![Place {
+            path: vec!["Enterprise-D".into(), "Away missions".into()],
+            kind: "Channel".into(),
+        }],
+        ..Facts::default()
+    };
+    [
         (
-            "[@Geordi](slack://user?team=T&id=U \"@Geordi (slack:T/U)\") ready?",
-            "@Geordi ready?",
+            "d-away",
+            Some("Away team".to_string()),
+            golden(),
+            conversation_facts,
         ),
-        (
-            "ask [Deanna Troi](mailto:troi@enterprise.starfleet \"Deanna Troi\")",
-            "ask Deanna Troi <troi@enterprise.starfleet>",
-        ),
-        ("call [+17015550101](tel:+17015550101)", "call +17015550101"),
-        (
-            "![a tribble](/data/x/blob/1) and [the log](https://x.test/a)",
-            "a tribble and the log",
-        ),
-        (
-            "`arr[i](x)` stays, [Q] is no link",
-            "`arr[i](x)` stays, [Q] is no link",
-        ),
-        ("```\n[a](b)\n```\n[a](b)", "```\n[a](b)\n```\na"),
-        (
-            "[nested [brackets]](https://x.test \"a ) in a title\")",
-            "nested [brackets]",
-        ),
-    ] {
-        assert_eq!(flatten(body), drawn, "{body}");
+        ("d-staff", None, page, facts),
+    ]
+    .into_iter()
+    .map(|(uuid, name, pieces, facts)| {
+        let title = title(name, &facts);
+        crate::IndexDoc {
+            source_id: "tng".into(),
+            document_uuid: uuid.into(),
+            key: crate::IndexKey::drawn_now("h"),
+            context: context(&title, &facts),
+            title,
+            head: head(&pieces, &facts),
+            sections: draw(&pieces, &facts),
+        }
+    })
+    .collect()
+}
+
+/// What feeds the embeddings: each drawn section, and each chunk's hash,
+/// which the inference cache files a vector under.
+fn embedded(docs: &[crate::IndexDoc]) -> (String, String) {
+    let mut sections = blake3::Hasher::new();
+    let mut chunks = blake3::Hasher::new();
+    for doc in docs {
+        for s in &doc.sections {
+            sections.update(
+                format!(
+                    "{:?}\x1e{:?}\x1e{:?}\x1e{}\x1f",
+                    s.uuid, s.lead, s.parts, s.text
+                )
+                .as_bytes(),
+            );
+        }
+        for p in doc.prompted(&crate::chunk::four_bytes_a_token).unwrap() {
+            chunks.update(p.hash.as_bytes());
+            chunks.update(b"\x1f");
+        }
     }
+    (
+        sections.finalize().to_hex().to_string(),
+        chunks.finalize().to_hex().to_string(),
+    )
+}
+
+/// Indexing a section's context beside it moved no drawn section and no
+/// chunk's hash, so no vector was made again: these are the hashes the
+/// golden documents had before the context was indexed.
+#[test]
+fn the_context_moves_no_chunk() {
+    let docs = golden_docs();
+    assert!(docs.iter().all(|d| !d.context.is_empty()));
+    let (sections, chunks) = embedded(&docs);
+    assert_eq!(
+        sections,
+        "ec3604d5cb888b1ee552361e44c77075bf566096403b919920105eb57a9f6238"
+    );
+    assert_eq!(
+        chunks,
+        "2c3939bbef2fa99f977b5bb7db78c5f0f54cc637cd446acf0bbb49f8bc2e6c7e"
+    );
+}
+
+/// A document's context is its title, then the names above it, top down:
+/// where it sits, then each place it is filed under. No kind and no `In:`.
+#[test]
+fn a_documents_context_is_its_title_and_the_names_above_it() {
+    let facts = Facts {
+        places: vec![
+            Place {
+                path: vec!["Enterprise-D".into(), " ".into(), "Engineering".into()],
+                kind: "Folder".into(),
+            },
+            Place {
+                path: vec!["Away missions".into()],
+                kind: "Label".into(),
+            },
+        ],
+        ..Facts::default()
+    };
+    assert_eq!(
+        context("Warp core tuning", &facts),
+        "Warp core tuning\nEnterprise-D\nEngineering\nAway missions"
+    );
+    assert_eq!(context("", &Facts::default()), "");
+    let [away, staff] = golden_docs().try_into().unwrap();
+    assert_eq!(away.context, "Away team\nEnterprise-D\nAway missions");
+    assert_eq!(staff.context, "Senior staff\nBridge");
 }

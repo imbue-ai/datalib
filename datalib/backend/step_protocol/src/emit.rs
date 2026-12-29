@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
-use crate::event::{Event, LogLevel};
+use crate::event::{Event, LogLevel, NeededFile};
 use crate::outcome::Outcome;
 use crate::problems::{Covered, Problem};
 
@@ -100,6 +100,10 @@ impl Emitter {
             streams_output,
             version,
         })
+    }
+
+    pub fn needs_file(&self, file: &NeededFile) -> std::io::Result<()> {
+        self.event(&Event::NeedsFile(file.clone()))
     }
 
     pub fn problem(&self, problem: &Problem) -> std::io::Result<()> {

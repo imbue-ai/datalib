@@ -177,16 +177,19 @@ async fn app() -> (PathBuf, axum::Router) {
         root_tx: tokio::sync::broadcast::channel(16).0,
         echoes: Default::default(),
         usage: Default::default(),
+        map_tiles: Default::default(),
         newer_root: Vec::new(),
         shutting_down: Default::default(),
         applets: Arc::new(datalib_http::applets::AppletRegistry::build(
             Vec::new(),
             (*root).clone(),
             None,
+            Default::default(),
         )),
         api_token: ApiToken::from_value(TOKEN, root.as_path()),
         frame_ancestors: Default::default(),
         allowed_hosts: Default::default(),
+        read_only: Default::default(),
     };
     ((*root).clone(), router(state))
 }

@@ -17,3 +17,10 @@ pub const FACEBOOK_POST: Kind = Kind::new("Facebook Post");
 pub const FACEBOOK_POST_MESSAGE: Kind = Kind::new("Facebook Post Message");
 pub const FACEBOOK_INBOX: Kind = Kind::new("Facebook Inbox").found_by(NodeKey::Project);
 pub const FACEBOOK_GROUP: Kind = Kind::new("Facebook Group").found_by(NodeKey::Project);
+/// A file of the export as a page, a record on it, and the folder of the
+/// export it is in.
+pub const FACEBOOK_EXPORT_PAGE: Kind = Kind::new("Facebook Export Page");
+pub const FACEBOOK_EXPORT_RECORD: Kind = Kind::new("Facebook Export Record");
+pub const FACEBOOK_EXPORT_FOLDER: Kind =
+    Kind::new("Facebook Export Folder").found_by(NodeKey::Project);
+pub const FACEBOOK_VIDEO: Kind = Kind::new("Facebook Video");

@@ -1,13 +1,15 @@
-//! The TNG fixture's picture vectors. The fixture's build does not embed
-//! its pictures, since its inputs change on every build: `update` embeds every
-//! picture of the groups named with the real model, through the step's own
-//! code, and writes `tests/fixtures/picture_vectors.tsv`, which is checked
-//! in; `replay` files those vectors in the root's inference cache through
-//! the same code, and fails on a picture the file does not hold; `check`
-//! embeds again and compares with the file.
+//! A built library's picture vectors: the TNG fixture's and the Pride and
+//! Prejudice example's. Their builds do not embed their pictures, since
+//! their inputs change on every build: `update` embeds every picture of the
+//! groups named with the real model, through the step's own code, and
+//! writes a `picture_vectors.tsv` that is checked in beside the build;
+//! `replay` files those vectors in the root's inference cache through the
+//! same code, fails on a picture the file does not hold, and marks in the
+//! search index what the cache then holds, as an `embed` does; `check` embeds
+//! again and compares with the file.
 //!
 //! The file's first line is `# <image key>`; then one line per picture,
-//! `<picture hash>\t<vector as JSON>` or `<picture hash>\tnot decoded\t<why>`.
+//! `<hash of its pixels>\t<vector as JSON>`.
 //!
 //! Usage: fixture_pictures replay <root> <vectors.tsv> <group>...
 //!        fixture_pictures update <root> <model> <projector> <vectors.tsv> <group>...
@@ -21,52 +23,31 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, ensure, Context, Result};
-use datalib_embedder::Image;
+use datalib_embedder::ModelPicture;
 use datalib_etl::progress::Progress;
 use datalib_etl::stop::StopFlag;
-use datalib_step_lib::embed_images::{
-    embed_images_with, open_embedder, picture_hash, Done, EmbedImage,
-};
+use datalib_step_lib::embed_images::{embed_images_with, open_embedder, Done, EmbedImage};
 
-const UPDATE: &str = "bazelisk run //tests/fixtures:picture_vectors.update";
+/// The command that rewrites the vectors file at `path`, a path under
+/// the checkout: the `picture_vectors.update` target of its package.
+fn update(path: &str) -> String {
+    let package = Path::new(path)
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    format!("bazelisk run //{package}:picture_vectors.update")
+}
 
 /// Two embeddings of one picture on two machines agree at least this well.
 const SAME: f32 = 0.999;
 
-#[derive(Debug, Clone, PartialEq)]
-enum Answer {
-    Vector(Vec<f32>),
-    NotDecoded(String),
-}
-
-impl Answer {
-    fn of(image: &Image) -> Answer {
-        match image {
-            Image::Embedded { vector, .. } => Answer::Vector(vector.clone()),
-            Image::NotDecoded { why } => Answer::NotDecoded(why.clone()),
-        }
-    }
-
-    fn image(&self) -> Image {
-        match self {
-            Answer::Vector(vector) => Image::Embedded {
-                vector: vector.clone(),
-                tokens: 0,
-            },
-            Answer::NotDecoded(why) => Image::NotDecoded { why: why.clone() },
-        }
-    }
-}
-
-type Answers = BTreeMap<String, Answer>;
+/// Each picture's vector under the hash of its pixels.
+type Answers = BTreeMap<String, Vec<f32>>;
 
 fn written(answers: &Answers) -> Result<String> {
     let mut out = format!("# {}\n", datalib_search_index::image_key());
-    for (hash, answer) in answers {
-        match answer {
-            Answer::Vector(v) => out.push_str(&format!("{hash}\t{}\n", serde_json::to_string(v)?)),
-            Answer::NotDecoded(why) => out.push_str(&format!("{hash}\tnot decoded\t{why}\n")),
-        }
+    for (hash, vector) in answers {
+        out.push_str(&format!("{hash}\t{}\n", serde_json::to_string(vector)?));
     }
     Ok(out)
 }
@@ -78,16 +59,13 @@ fn read(path: &str) -> Result<Answers> {
     let want = datalib_search_index::image_key();
     ensure!(
         key == Some(want.as_str()),
-        "{path} was embedded with {key:?}, and this build embeds with {want}; run `{UPDATE}`"
+        "{path} was embedded with {key:?}, and this build embeds with {want}; run `{}`",
+        update(path)
     );
     let mut answers = Answers::new();
     for line in lines {
-        let (hash, rest) = line.split_once('\t').context("a line with no tab")?;
-        let answer = match rest.strip_prefix("not decoded\t") {
-            Some(why) => Answer::NotDecoded(why.to_string()),
-            None => Answer::Vector(serde_json::from_str(rest)?),
-        };
-        answers.insert(hash.to_string(), answer);
+        let (hash, vector) = line.split_once('\t').context("a line with no tab")?;
+        answers.insert(hash.to_string(), serde_json::from_str(vector)?);
     }
     Ok(answers)
 }
@@ -99,13 +77,13 @@ struct Recording<E> {
 }
 
 impl<E: EmbedImage> EmbedImage for Recording<E> {
-    fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
-        let image = self.inner.embed_image(bytes, orientation)?;
+    fn embed_picture(&mut self, picture: &ModelPicture) -> Result<Vec<f32>> {
+        let vector = self.inner.embed_picture(picture)?;
         self.made
             .lock()
             .unwrap()
-            .insert(picture_hash(bytes, orientation), Answer::of(&image));
-        Ok(image)
+            .insert(picture.hash(), vector.clone());
+        Ok(vector)
     }
 }
 
@@ -113,20 +91,24 @@ impl<E: EmbedImage> EmbedImage for Recording<E> {
 struct Replay {
     answers: Arc<Answers>,
     asked: Arc<Mutex<BTreeSet<String>>>,
+    update: String,
 }
 
 impl EmbedImage for Replay {
-    fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
-        let hash = picture_hash(bytes, orientation);
-        let Some(answer) = self.answers.get(&hash) else {
+    fn embed_picture(&mut self, picture: &ModelPicture) -> Result<Vec<f32>> {
+        let hash = picture.hash();
+        let Some(vector) = self.answers.get(&hash) else {
+            let rgb = picture.rgb();
             bail!(
-                "picture {hash} ({} bytes, turned {orientation}) has no vector in the \
-                 checked-in file; run `{UPDATE}`",
-                bytes.len()
+                "picture {hash} ({}x{} as the model takes it) has no vector in the \
+                 checked-in file; run `{}`",
+                rgb.width,
+                rgb.height,
+                self.update
             );
         };
         self.asked.lock().unwrap().insert(hash);
-        Ok(answer.image())
+        Ok(vector.clone())
     }
 }
 
@@ -159,15 +141,19 @@ impl<E> Clone for Shared<E> {
 }
 
 impl<E: EmbedImage> EmbedImage for Shared<E> {
-    fn embed_image(&mut self, bytes: &[u8], orientation: u16) -> Result<Image> {
-        self.0.lock().unwrap().embed_image(bytes, orientation)
+    fn embed_picture(&mut self, picture: &ModelPicture) -> Result<Vec<f32>> {
+        self.0.lock().unwrap().embed_picture(picture)
     }
 }
 
 async fn embed(root: &Path, model: &str, projector: &str, groups: &[String]) -> Result<Answers> {
     let made = Arc::new(Mutex::new(Answers::new()));
     let recording = Recording {
-        inner: open_embedder(Path::new(model), Path::new(projector))?,
+        inner: open_embedder(
+            Path::new(model),
+            Path::new(projector),
+            datalib_embedder::Device::Best,
+        )?,
         made: made.clone(),
     };
     each_group(root, groups, Shared(Arc::new(Mutex::new(recording)))).await?;
@@ -181,15 +167,17 @@ async fn replay(root: &Path, path: &str, groups: &[String]) -> Result<()> {
     let replay = Replay {
         answers: answers.clone(),
         asked: asked.clone(),
+        update: update(path),
     };
     each_group(root, groups, Shared(Arc::new(Mutex::new(replay)))).await?;
-    let asked = asked.lock().unwrap();
+    let asked = asked.lock().unwrap().clone();
     let unasked: Vec<&String> = answers.keys().filter(|h| !asked.contains(*h)).collect();
     ensure!(
         unasked.is_empty(),
-        "{path} holds pictures the fixture no longer has, {unasked:?}; run `{UPDATE}`"
+        "{path} holds pictures the library no longer has, {unasked:?}; run `{}`",
+        update(path)
     );
-    Ok(())
+    datalib_step_lib::search_index::mark_every_source_embedded(root).await
 }
 
 fn cosine(a: &[f32], b: &[f32]) -> f32 {
@@ -204,13 +192,11 @@ fn differences(kept: &Answers, now: &Answers) -> Vec<String> {
     hashes
         .into_iter()
         .filter_map(|hash| match (kept.get(hash), now.get(hash)) {
-            (Some(Answer::Vector(a)), Some(Answer::Vector(b))) => {
+            (Some(a), Some(b)) => {
                 let c = cosine(a, b);
                 (c < SAME).then(|| format!("{hash}: cosine {c} to the model's vector now"))
             }
-            (Some(a), Some(b)) if a == b => None,
-            (Some(_), Some(_)) => Some(format!("{hash}: the model now decodes it otherwise")),
-            (Some(_), None) => Some(format!("{hash}: no picture of the fixture")),
+            (Some(_), None) => Some(format!("{hash}: no picture of the library")),
             (None, _) => Some(format!("{hash}: not in the checked-in file")),
         })
         .collect()
@@ -235,7 +221,8 @@ async fn main() -> Result<()> {
             let differ = differences(&kept, &now);
             ensure!(
                 differ.is_empty(),
-                "{path} is not what the model makes now; run `{UPDATE}`:\n{}",
+                "{path} is not what the model makes now; run `{}`:\n{}",
+                update(path),
                 differ.join("\n")
             );
             println!("[fixture_pictures] {} pictures as checked in", kept.len());

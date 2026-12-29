@@ -1,49 +1,43 @@
-// The Library card's decisions, apart from what draws them: what a level
+// The Library tree.s decisions, apart from what draws them: what a level
 // of the tree holds, how it is ordered, what a node opens and what its card
 // searches (cards/LibraryCard.ce.vue, cards/libs/nodeView.ts).
-import type { LibraryChild } from "@/api";
-import { filterToken } from "@/grid/query";
+import type { LibraryChild, NamedPerson } from "@/api";
+import { filterToken, queryWords, unquoteValue } from "@/grid/query";
+import { DEFAULT_QUERY } from "./searchDefaults";
 import {
-  isConfigId,
   isUuid,
   parseApplet,
   parseContact,
-  parseGroup,
   parseHandle,
   parseNode,
-  parseStep,
+  uuidAtEnd,
   writeApplet,
-  writeGroup,
+  writeContact,
+  writeHandle,
   writeNode,
 } from "@/uri";
+import { entries, entryKey, type ConfigEntry } from "./entities";
 import {
   appletBrowseSource,
   contactSubject,
-  librarySource,
   nodeSource,
   personSource,
   sourceSource,
-  type LibraryOpts,
   type NodeViewOpts,
 } from "./cardSources";
 import { LIBRARY_AREAS } from "@/generated/libraryAreas";
-import { annotationsSource, MARK } from "./annotations";
-import type { MenuItem } from "./chipActions";
+import { annotationsSource } from "./annotations";
+import type { MenuItem } from "@/grid/menu";
 import { SOURCES_CARD } from "./sourcesAsk";
+import { parseCardSource } from "./cardCall";
+import { DATA, openingView, viewsOf } from "./nodeViews";
+import type { ViewId } from "./viewOrder";
 
-/// The `datalib:` name a node card shows: a place's (`datalib:node/…`) or
-/// a source's top (`datalib:group/…`). A layout saved by Datalib 0.56 to
-/// 0.58 names it the way those builds wrote it, a bare uuid or
-/// `source:<group id>`, and such a tab still opens: it is read here and
-/// nowhere else, and nothing writes it. Null for anything else: a card's
-/// arguments come from whoever wrote its source, and this one goes into a
-/// search.
+/// The `datalib:` name a node card shows, `datalib:node/<uuid>`; null for
+/// anything else: a card's arguments come from whoever wrote its source,
+/// and this one goes into a search.
 export function nodeCardName(node: unknown): string | null {
-  if (typeof node !== "string") return null;
-  if (parseGroup(node) !== null || parseNode(node) !== null) return node;
-  const group = node.startsWith("source:") ? node.slice("source:".length) : null;
-  if (group !== null) return isConfigId(group) ? writeGroup(group) : null;
-  return isUuid(node) ? writeNode(node) : null;
+  return typeof node === "string" && parseNode(node) !== null ? node : null;
 }
 
 /// One node of the tree, as `<vs-tree>` draws it.
@@ -53,62 +47,79 @@ export type TreeNode = {
   /// Applets and under Manage, a place under a link to it) is two rows.
   id: string;
   /// The `datalib:` name it is called by: what the tree route is asked
-  /// for to open it, a link to it names and a pin of it opens.
+  /// for to open it, and what a link to it names.
   name: string;
   label: string;
   /// An image's URL, drawn before the label: a source's mark.
   icon?: string;
-  kind?: string;
+  /// What the node is ("Slack Channel"), for its chip; not `kind`, which
+  /// `<vs-tree>` would draw after the label.
+  nodeKind?: string;
   description?: string;
+  /// How many rows are below it, at any depth: what `under:` it finds
+  /// besides itself. Drawn at the row's right edge.
+  count?: number;
+  /// What the count says when pointed at: how much of it meaning finds.
+  countTitle?: string;
   hasChildren: boolean;
-  /// The document the place, or what a link of Home names, is, when it is
-  /// one: a Notion page, a contact group's card.
+  /// The document the place is, when it is one: a Notion page, a contact
+  /// group's card.
   doc?: string;
   /// A source's mark, by its icon name: what its chip leads with until the
   /// server says what the source is now.
   mark?: string;
-  /// The source whose data this node is, or a link names, by its group id:
-  /// the node is drawn as that group's chip.
+  /// The source whose data this node is, by its group id: the node is
+  /// drawn as that group's chip.
   source?: string;
-  /// A folder or a link a person keeps under Home.
-  home?: boolean;
-  /// What a link names.
-  target?: string;
-  /// A link whose target the library no longer has.
-  gone?: boolean;
-  /// Seen through a link of Home, not where it lives.
-  viaLink?: true;
+  /// That group's node, as its chip names it.
+  sourceNode?: string;
   /// A label a person made, which the Annotations applet places under its
   /// node: the label's uuid.
   annotationLabel?: string;
+  /// The group of the config this node is, by its id.
+  group?: string;
+  /// The step of the config this node is, by its id.
+  step?: string;
+  /// Who a conversation with no name of its own is named after: its chip
+  /// is titled by what each is called now.
+  people?: NamedPerson[];
 };
 
-/// The contacts applet's node: the Contacts tab is the tree pinned there.
+/// The contacts applet's node.
 export const CONTACTS_APPLET = writeApplet("datalib_contacts");
 
 /// The Annotations applet's node, under which it places a person's labels.
 export const ANNOTATIONS_NODE = writeApplet("datalib_annotations");
 
+/// How much of what search holds under a node is embedded. Whole percents,
+/// and 100% only for all of it.
+function embeddedOf(embedded: number, searched: number): string {
+  const percent = Math.floor((100 * embedded) / searched);
+  const [e, s] = [embedded, searched].map((n) => n.toLocaleString("en-US"));
+  return `${e} of ${s} messages and texts embedded (${percent}%)`;
+}
+
 /// A node as the tree route answers it under `parent`, as `<vs-tree>`
 /// draws it. What each level holds and its order are the route's
 /// (`library.rs` in the `unified_grid_and_search_index` applet).
 export function treeNode(c: LibraryChild, parent: TreeNode | null = null): TreeNode {
-  const viaLink = parent !== null && (parent.target !== undefined || parent.viaLink === true);
   return {
     id: parent ? `${parent.id}>${c.name}` : c.name,
     name: c.name,
-    label: c.annotation_label ? `${MARK} ${c.label}` : c.label,
+    label: c.label,
     hasChildren: c.has_children,
-    ...(c.kind ? { kind: c.kind } : {}),
+    ...(c.kind ? { nodeKind: c.kind } : {}),
     ...(c.description ? { description: c.description } : {}),
+    ...(c.items !== undefined ? { count: c.items } : {}),
+    ...(c.searched ? { countTitle: embeddedOf(c.embedded ?? 0, c.searched) } : {}),
     ...(c.doc ? { doc: c.doc } : {}),
     ...(c.mark ? { mark: c.mark } : {}),
     ...(c.source ? { source: c.source } : {}),
-    ...(c.home ? { home: true } : {}),
-    ...(c.target ? { target: c.target } : {}),
-    ...(c.gone ? { gone: true } : {}),
-    ...(viaLink ? { viaLink: true as const } : {}),
+    ...(c.source_node ? { sourceNode: c.source_node } : {}),
     ...(c.annotation_label ? { annotationLabel: parseNode(c.name) ?? "" } : {}),
+    ...(c.group ? { group: c.group } : {}),
+    ...(c.step ? { step: c.step } : {}),
+    ...(c.people?.length ? { people: c.people } : {}),
   };
 }
 
@@ -125,212 +136,142 @@ export function isArea(name: string): boolean {
   return AREAS.has(name);
 }
 
-/// The Library rooted at Manage, which shows the Sources table: the pin
-/// that holds what the Sources card did, and what "Open Sources" shows.
-export const MANAGE_CARD = librarySource({ root: areaName("manage"), name: "Manage" });
-
 /// What the menu entry that shows a thing where it lives says: the place
 /// `realpath` would name for it, a link followed to what it names.
 export const LOCATE_LABEL = "Show in canonical location";
 
-/// A thing asked to be shown where it lives, held in this page's memory
-/// until the whole Library takes it: the tab already open may not have
-/// drawn its card yet, and one that has not hears no `card.reopened`.
-/// One the Library is opened for takes it at once, so an older one was
-/// never taken and is dropped rather than shown on the next open.
-let askedToLocate: { name: string; at: number } | null = null;
-const TAKEN_WITHIN_MS = 10_000;
-
-export function askToLocate(name: string, now = Date.now()): void {
-  askedToLocate = { name, at: now };
-}
-
-/// The thing waiting to be shown where it lives, once.
-export function takeLocateAsk(now = Date.now()): string | null {
-  const ask = askedToLocate;
-  askedToLocate = null;
-  return ask && now - ask.at <= TAKEN_WITHIN_MS ? ask.name : null;
-}
-
 /// Whether `name` names a node of the tree, as the tree route takes one:
-/// a group, a step, an applet, a node (a page among them), or one of your
-/// contacts.
+/// an applet, a node (a page, a group or a step among them), or one of
+/// your contacts.
 export function isTreeName(name: string): boolean {
-  return (
-    parseGroup(name) !== null ||
-    parseStep(name) !== null ||
-    parseApplet(name) !== null ||
-    parseNode(name) !== null ||
-    parseContact(name) !== null
-  );
+  return parseApplet(name) !== null || parseNode(name) !== null || parseContact(name) !== null;
 }
 
-/// Whether a link of Home may name `name`: a node of the tree, or a
+/// Whether `name` may be filed under a label: a node of the tree, or a
 /// handle, which lives nowhere in it.
 export function isLinkName(name: string): boolean {
   return isTreeName(name) || parseHandle(name) !== null;
 }
 
-/// Whether a Library card can be rooted at `root`: a group, an applet or
-/// a node, which can hold others.
-export function isRootName(root: string): boolean {
-  return parseGroup(root) !== null || parseApplet(root) !== null || parseNode(root) !== null;
+/// Whether names may be dropped on `n`: a label files them.
+export function takesNames(n: TreeNode): boolean {
+  return n.annotationLabel !== undefined;
 }
 
-/// A Library card's arguments, as card source gave them, or why they will
-/// not do: each goes into a request, so it is taken only as a name.
-export function libraryCardProps(opts: Partial<LibraryOpts> | undefined): {
-  root: string | null;
-  name: string | null;
-  reveal: string | null;
-} {
-  const root = opts?.root;
-  if (root !== undefined && (typeof root !== "string" || !isRootName(root))) {
-    throw new Error(
-      'libraryTreeView roots the tree at a source, an applet or a node by its name: libraryTreeView({ root: "datalib:node/<uuid>" })',
-    );
-  }
-  const reveal = opts?.reveal;
-  if (reveal !== undefined && (typeof reveal !== "string" || !isTreeName(reveal))) {
-    throw new Error(
-      'libraryTreeView shows a source, a step, an applet, a node or a document where it lives, by its name: libraryTreeView({ reveal: "datalib:node/<uuid>" })',
-    );
-  }
-  return {
-    root: root ?? null,
-    name: typeof opts?.name === "string" ? opts.name : null,
-    reveal: reveal ?? null,
-  };
-}
-
-/// Home, the person's own part of the tree: the folders they made and the
-/// links in them (datalib/backend/home/README.md).
-export const HOME = areaName("home");
-
-/// A folder or a link of Home where it lives, not as seen through a link
-/// to the folder it is in: what a person can rename, move and remove.
-export function isHomeEntry(n: TreeNode): boolean {
-  return n.home === true && n.viaLink !== true;
-}
-
-/// Home itself or one of its folders, where it lives: what takes new
-/// folders and links.
-export function isHomeFolder(n: TreeNode): boolean {
-  return n.name === HOME || (isHomeEntry(n) && n.target === undefined);
-}
-
-/// The uuid a folder or link of Home is kept by in its store.
-export function homeUuid(n: TreeNode): string | null {
-  return n.home ? parseNode(n.name) : null;
-}
-
-/// The `datalib:` name a link to `n` carries, a pin of it opens and a drag
-/// of it carries: its own, and for a link of Home what it names.
-export function nameOf(n: TreeNode): string {
-  return (n.home ? n.target : undefined) ?? n.name;
-}
-
-/// The name a link may point at, from text a drag carried (a
-/// `text/uri-list`'s first link, or a chip's own href); null for any
-/// other text.
-export function linkTargetOf(text: string): string | null {
-  const first = text
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .find((l) => l !== "" && !l.startsWith("#"));
-  return first && isLinkName(first) ? first : null;
-}
-
-/// What dropping `dragged` on `target` does: a folder of Home's own moves
-/// in; anything else gets a link there, called what it is called now.
-/// Null when it cannot land there: only Home and its folders take a drop,
-/// and a folder never goes into itself.
+/// What dropping things on a label does: a label goes inside it, to the
+/// top on the app's own node, and anything else is filed under it.
 export type Drop =
-  | { op: "move"; uuid: string; parent: string | null }
-  | { op: "link"; target: string; name: string; parent: string | null };
+  | { op: "nest"; label: string; parent: string | null }
+  | { op: "file"; target: string; name: string; label: string };
 
+/// Null when they cannot land on `target`, and for a label dropped on
+/// itself.
 export function dropOn(target: TreeNode | null, dragged: TreeNode[]): Drop[] | null {
-  if (!target || !isHomeFolder(target) || dragged.length === 0) return null;
-  const parent = target.name === HOME ? null : homeUuid(target);
-  const drops: Drop[] = [];
-  for (const n of dragged) {
-    const uuid = isHomeEntry(n) ? homeUuid(n) : null;
-    if (uuid) {
-      if (uuid === parent) return null;
-      drops.push({ op: "move", uuid, parent });
-      continue;
+  if (!target || dragged.length === 0) return null;
+  const label = target.annotationLabel;
+  if (label !== undefined || target.name === ANNOTATIONS_NODE) {
+    const labels = dragged.flatMap((n) => n.annotationLabel ?? []);
+    if (labels.length === dragged.length) {
+      if (labels.some((l) => l === label)) return null;
+      return labels.map((l) => ({ op: "nest", label: l, parent: label ?? null }));
     }
-    drops.push({ op: "link", target: nameOf(n), name: n.label, parent });
+    if (labels.length > 0) return null;
   }
-  return drops;
+  return dropNames(
+    target,
+    dragged.map((n) => ({ target: n.name, name: n.label })),
+  );
+}
+
+/// The same for names from outside the tree.
+export function dropNames(
+  target: TreeNode,
+  names: { target: string; name: string }[],
+): Drop[] | null {
+  const label = target.annotationLabel;
+  if (label === undefined) return null;
+  return names.map((n) => ({ op: "file", ...n, label }));
 }
 
 /// The cards the Manage entries show, by their name. Manage itself shows
-/// the Sources table, so that a pin of Manage opens on it.
+/// the Sources table.
+/// The views that run a search, so can look for words.
+const SEARCHING: readonly ViewId[] = ["list", "table", "map"];
+
 const MANAGE_PANES: Record<string, string> = {
   [areaName("manage")]: SOURCES_CARD,
   [areaName("manage/sources")]: SOURCES_CARD,
-  [areaName("manage/packages")]: "sourcesView({ packages: true })",
+  [areaName("manage/packages")]: "packagesView()",
+  [areaName("manage/settings")]: "settingsView()",
   [areaName("manage/config")]: "configView()",
 };
 
 /// The chip a node of the tree is drawn as: a group as its own and a step
-/// as its own (docs/dev/chips.md § "A group or a step"), a source's data as
-/// its group's, a place as its node's (§ "A node"), a link of Home as what
-/// it names'. Null for the rest, which draw as text: an area, an applet, a
-/// contact label, a folder of Home, a link to what is gone.
+/// as its own (docs/dev/chips.md), a source's data as
+/// its group's, a place as its node's (§ "A node"). Null for the rest,
+/// which draw as text: an area, an applet, a person's label.
 export type TreeChip =
   | { kind: "group" | "step"; uri: string; shown: string; mark: string | null }
-  | { kind: "node"; id: string; name: string; nodeKind: string; doc: string | null };
+  | {
+      kind: "node";
+      id: string;
+      name: string;
+      nodeKind: string;
+      doc: string | null;
+      people: NamedPerson[];
+    };
 
 export function treeChip(node: TreeNode): TreeChip | null {
-  if (node.gone) return null;
   if (node.source !== undefined) {
-    return {
-      kind: "group",
-      uri: writeGroup(node.source),
-      shown: node.label,
-      mark: node.mark ?? null,
-    };
-  }
-  if (node.home) {
-    return node.target ? chipOfName(node.target, node.label, null, "", node.doc ?? null) : null;
+    return node.sourceNode
+      ? { kind: "group", uri: node.sourceNode, shown: node.label, mark: node.mark ?? null }
+      : null;
   }
   if (node.annotationLabel !== undefined) return null;
-  return chipOfName(node.name, node.label, node.mark ?? null, node.kind ?? "", node.doc ?? null);
+  return chipOfName(
+    node.name,
+    node,
+    node.label,
+    node.mark ?? null,
+    node.nodeKind ?? "",
+    node.doc ?? null,
+    node.people ?? [],
+  );
 }
 
-/// The chip a name is drawn as, for a node or a link to one.
+/// The chip a name is drawn as: a group's or a step's when the tree says
+/// the name is one.
 function chipOfName(
   name: string,
+  entry: { group?: string; step?: string },
   shown: string,
   mark: string | null,
   nodeKind: string,
   doc: string | null,
+  people: NamedPerson[] = [],
 ): TreeChip | null {
-  if (parseGroup(name) !== null) return { kind: "group", uri: name, shown, mark };
-  if (parseStep(name) !== null) return { kind: "step", uri: name, shown, mark: null };
+  if (entry.group !== undefined) return { kind: "group", uri: name, shown, mark };
+  if (entry.step !== undefined) return { kind: "step", uri: name, shown, mark: null };
   const node = parseNode(name);
-  if (node && !isArea(name)) return { kind: "node", id: node, name: shown, nodeKind, doc };
+  if (node && !isArea(name)) return { kind: "node", id: node, name: shown, nodeKind, doc, people };
   return null;
 }
 
-/// The card a node shows beside the tree, and opens as a card of its own:
-/// a source's data its source card, a group that card's Sync tab, a step
-/// that tab at its section,
-/// an applet its screen, a person's label what is filed under it, a
-/// Manage entry its table or file, a place its node card, a contact or a
-/// handle the person's page. Null for a node that only holds others: an
-/// area, Comparisons, Indexes, an applet with no screen, a folder of Home.
-export function paneSource(opts: Shown): string | null {
-  if (opts.folder) return null;
+/// The card a node of the tree opens as: Data, a source's data, a place and
+/// a document the first of its views (`viewsOf`), or the first that
+/// searches when there are words in the toolbar's box (`showing`,
+/// `placeQuery`); a heading its document at it; a source's group its card
+/// (how it syncs), a step that card at its section, an applet its screen,
+/// a person's label what is filed under it, a Manage entry its table or
+/// file, a contact or a handle the person's page. Null for a node that
+/// only holds others: Comparisons, Indexes, an applet with no screen.
+export function paneSource(opts: Shown, showing: string | null = null): string | null {
   if (opts.annotationLabel !== undefined) return annotationsSource({ label: opts.annotationLabel });
-  if (opts.source !== undefined) return sourceSource({ group: opts.source });
   const name = opts.node;
-  const group = parseGroup(name);
-  if (group !== null) return sourceSource({ group, tab: "sync" });
-  const step = parseStep(name);
-  if (step !== null) return sourceSource({ group: step.split("/")[0], step, tab: "sync" });
+  const placeName = opts.name ?? null;
+  if (opts.group !== undefined) return sourceSource({ group: opts.group });
+  if (opts.step !== undefined)
+    return sourceSource({ group: opts.step.split("/")[0], step: opts.step });
   const applet = parseApplet(name);
   if (applet !== null) return appletBrowseSource(applet);
   if (name in MANAGE_PANES) return MANAGE_PANES[name];
@@ -338,67 +279,122 @@ export function paneSource(opts: Shown): string | null {
   if (contact !== null) return personSource(contactSubject(contact));
   const handle = parseHandle(name);
   if (handle !== null) return personSource(handle);
-  const node = isArea(name) ? null : parseNode(name);
-  return node ? nodeSource({ node: name, name: opts.name ?? null, doc: opts.doc ?? null }) : null;
+  const node = isArea(name) && name !== DATA ? null : parseNode(name);
+  if (!node) return null;
+  const place = { node: name, name: placeName ?? "" };
+  const q = placeQuery(place, showing);
+  const viewed = { ...opts, name: placeName };
+  const views = viewsOf(viewed, q);
+  // Words to look for are searched for under the node, whichever of its
+  // views comes first: a document that holds nothing has no such view of
+  // its own, and lists where the words are in it.
+  if (hasWords(showing)) {
+    const searching = views.find((v) => SEARCHING.includes(v.id));
+    return searching?.source ?? nodeSource({ node: name, name: placeName, q });
+  }
+  return openingView(viewed, views).source;
 }
 
 /// What the tree opens onto the first time, before anything was opened in
 /// it: Data, each source's data.
 export const FIRST_OPEN = { expanded: [areaName("sources")] };
 
-/// What each way of picking a node in the tree does: `pane` shows it
-/// beside the tree, `card` opens its chip's card, as a chip's double-click
-/// does everywhere. One table, so it can become a setting.
-export const TREE_PICKS = {
-  select: "pane",
-  enter: "pane",
-  doubleClickOnChip: "card",
-  doubleClickElsewhere: "pane",
-} as const satisfies Record<string, "pane" | "card">;
+/// A place of the Library a node card opens on: its `datalib:` name and
+/// what it is called.
+export type Place = { node: string; name: string };
 
-/// What a node's card holds its search to, in the search's own words:
-/// what is directly in a place (`at:`), or the whole of a source
-/// (`source:`).
-export function scopeOf(name: string): string {
-  const group = parseGroup(name);
-  return group !== null
-    ? filterToken("source", group, false)
-    : filterToken("at", parseNode(name) ?? "", false);
+/// Whether `showing` asks for anything but documents and where to look.
+/// Whether a query looks for anything beyond where it looks.
+export function hasWords(showing: string | null): boolean {
+  return wordsOf(showing).some((w) => w !== DEFAULT_QUERY);
+}
+
+/// The term a search holds itself to a place by: the place and everything
+/// under it, however deep (`under:`). A source's data is a place like any
+/// other, above every node of the source.
+export function placeTerm(place: Place): string {
+  return filterToken("under", parseNode(place.node) ?? "", false);
+}
+
+/// The keys that say where a search looks. A pick of a place replaces
+/// them, as a pick of a folder in a file browser replaces the folder.
+const WHERE_KEYS: ReadonlySet<string> = new Set(["under", "at", "source"]);
+
+/// What a query asks for, less where it looks.
+function wordsOf(query: string | null): string[] {
+  return queryWords(query ?? "").filter((w) => {
+    const colon = w.indexOf(":");
+    return colon <= 0 || !WHERE_KEYS.has(w.slice(0, colon));
+  });
+}
+
+/// What picking `place` searches: its term first, then what the box held
+/// (`showing`) less where that looked, or every document of
+/// the place when nothing was. An excluded place (`-under:`) stays out.
+export function placeQuery(place: Place, showing: string | null): string {
+  const kept = wordsOf(showing);
+  return [placeTerm(place), ...(kept.length ? kept : [DEFAULT_QUERY])].join(" ");
+}
+
+/// Whether `q` still searches `place`, as the place's card opened on it:
+/// a query without its term is a search of its own, under its own crumbs.
+export function holdsPlace(q: string, place: Place): boolean {
+  return queryWords(q).includes(placeTerm(place));
+}
+
+/// The cards whose `q` is a search: its results, and where they are.
+const SEARCHES: ReadonlySet<string> = new Set(["searchView", "placesView"]);
+
+/// The node a search is in, by its `datalib:` name: its one `under:` or
+/// `at:` term's, for the crumbs over it. Null for a search in none or
+/// several, and for any other card.
+export function withinOf(source: string): string | null {
+  try {
+    const call = parseCardSource(source);
+    const [opts] = call.args as { q?: unknown }[];
+    if (!SEARCHES.has(call.name) || typeof opts?.q !== "string") return null;
+    const places = queryWords(opts.q).filter((w) => /^(under|at):/.test(w));
+    const id =
+      places.length === 1
+        ? uuidAtEnd(unquoteValue(places[0]!.slice(places[0]!.indexOf(":") + 1)))
+        : null;
+    return id ? writeNode(id) : null;
+  } catch {
+    return null;
+  }
 }
 
 /// What the pane beside the tree shows, by the node's name: what a node
-/// card takes, a folder of Home (which only holds what is under it), a
-/// person's label (what is filed under it), or a source's data (its
-/// source's card).
+/// card takes, or a person's label (what is filed under it).
 export type Shown = {
   node: string;
   name?: string | null;
+  /// What it is ("Slack Channel").
+  kind?: string;
+  /// The document it is, or is a part of: a heading's page.
   doc?: string | null;
-  folder?: true;
   annotationLabel?: string;
+  /// The group or step of the config the node is, as the tree says.
+  group?: string;
+  step?: string;
+  /// The source whose data the node is.
   source?: string;
+  hasChildren?: boolean;
 };
 
-/// What the pane shows for a node of the tree: a link shows what it
-/// names, a folder of Home nothing of its own.
+/// What the pane shows for a node of the tree.
 export function nodeOpts(node: TreeNode): Shown {
-  if (node.home && node.target === undefined) {
-    return { node: node.name, name: node.label, folder: true };
-  }
-  if (node.source !== undefined) {
-    return {
-      node: node.home && node.target ? node.target : node.name,
-      name: node.label,
-      source: node.source,
-    };
-  }
-  if (node.home && node.target) {
-    return { node: node.target, name: node.label, ...(node.doc ? { doc: node.doc } : {}) };
-  }
+  const entry = {
+    ...(node.group !== undefined ? { group: node.group } : {}),
+    ...(node.step !== undefined ? { step: node.step } : {}),
+    ...(node.source !== undefined ? { source: node.source } : {}),
+    ...(node.hasChildren ? { hasChildren: true } : {}),
+    ...(node.nodeKind ? { kind: node.nodeKind } : {}),
+  };
   if (node.annotationLabel !== undefined) {
     return { node: node.name, name: node.label, annotationLabel: node.annotationLabel };
   }
-  return { node: node.name, name: node.label, ...(node.doc ? { doc: node.doc } : {}) };
+  return { node: node.name, name: node.label, ...entry, ...(node.doc ? { doc: node.doc } : {}) };
 }
 
 /// What the pane shows once the tree is opened down to `at`, where
@@ -414,62 +410,44 @@ export function shownAt(at: TreeNode, open: string | undefined): Shown {
 }
 
 /// A node card's arguments, as card source gave them, or why they will
-/// not do. `node` goes into a search and `doc` names a document to read,
-/// so each is taken only in the one shape it has.
+/// not do. `node` goes into a search, so it is taken only in the one
+/// shape it has.
 export function nodeCardProps(opts: Partial<NodeViewOpts> | undefined): {
   node: string;
   name: string | null;
-  doc: string | null;
+  q: string | null;
 } {
   const node = nodeCardName(opts?.node);
   if (node === null) {
     throw new Error(
-      'nodeView needs the node it shows, by its name: nodeView({ node: "datalib:node/<uuid>" }) or nodeView({ node: "datalib:group/<id>" })',
+      'nodeView needs the node it shows, by its name: nodeView({ node: "datalib:node/<uuid>" })',
     );
   }
-  const doc = opts?.doc ?? null;
-  if (doc !== null && !isUuid(doc)) {
-    throw new Error(
-      'nodeView takes the document a node is by its uuid: nodeView({ node, doc: "<uuid>" })',
-    );
+  const q = opts?.q ?? null;
+  if (q !== null && typeof q !== "string") {
+    throw new Error('nodeView takes the search it opens on as text: nodeView({ node, q: "…" })');
   }
-  return { node, name: typeof opts?.name === "string" ? opts.name : null, doc };
+  return { node, name: typeof opts?.name === "string" ? opts.name : null, q };
 }
 
-/// The card a pin of `n` opens: the Library rooted at it, called what it
-/// is called. Null for a node no card can be rooted at (a step).
-export function pinOf(n: TreeNode): { source: string; name: string } | null {
-  const root = nameOf(n);
-  if (!isRootName(root)) return null;
-  return { source: librarySource({ root, name: n.label }), name: n.label };
-}
-
-/// What the tree's menu adds after a chip's own entries: a new folder in
-/// Home or one of its folders; renaming and removing a folder or a link
-/// where it lives; a link in Home to anything with a name; and pinning
-/// anything a Library card can be rooted at.
-export type TreeAction = "new-folder" | "rename" | "remove" | "add-to-home" | "pin";
+/// What the tree's menu adds after a chip's own entries: making, renaming
+/// and removing a label, and filing anything with a name under the
+/// bookmarks label.
 const TREE_ACTION = "tree:";
-const TREE_ACTIONS: readonly TreeAction[] = [
-  "new-folder",
-  "rename",
-  "remove",
-  "add-to-home",
-  "pin",
-];
+const TREE_ACTIONS = ["bookmark", "new-label", "rename-label", "remove-label"] as const;
+export type TreeAction = (typeof TREE_ACTIONS)[number];
 
 export function treeMenu(node: TreeNode): MenuItem[] {
   const out: MenuItem[] = [];
   const item = (action: TreeAction, label: string, danger = false) =>
     out.push({ id: `${TREE_ACTION}${action}`, label, ...(danger ? { danger } : {}) });
-  if (isHomeFolder(node)) item("new-folder", "New folder…");
-  if (isHomeEntry(node)) {
-    item("rename", "Rename…");
-    item("remove", node.target === undefined ? "Remove folder" : "Remove link", true);
-  } else if (node.name !== HOME) {
-    item("add-to-home", "Add a link to Home");
+  if (node.name === ANNOTATIONS_NODE) item("new-label", "New label…");
+  if (node.annotationLabel !== undefined) {
+    item("new-label", "New label inside…");
+    item("rename-label", "Rename…");
+    item("remove-label", "Remove label…", true);
   }
-  if (pinOf(node)) item("pin", "Pin to sidebar");
+  item("bookmark", "Add to Bookmarks");
   if (out.length) out[0] = { ...out[0], separator: true };
   return out;
 }
@@ -479,4 +457,82 @@ export function treeActionOf(id: string): TreeAction | null {
   if (!id.startsWith(TREE_ACTION)) return null;
   const action = id.slice(TREE_ACTION.length);
   return TREE_ACTIONS.find((a) => a === action) ?? null;
+}
+
+/// The cards that show a node of the tree without arguments.
+const AREA_CARDS: Record<string, string> = {
+  dashboardView: DATA,
+  sourcesView: areaName("manage/sources"),
+  packagesView: areaName("manage/packages"),
+  settingsView: areaName("manage/settings"),
+  configView: areaName("manage/config"),
+  contactsView: writeApplet("datalib_contacts"),
+  annotationsView: writeApplet("datalib_annotations"),
+  timeSeriesView: DATA,
+};
+
+/// The group or step a source card shows, by its arguments.
+function cardEntry(opts: Record<string, unknown>): ConfigEntry | null {
+  if (typeof opts.step === "string") return { kind: "step", id: opts.step };
+  return typeof opts.group === "string" ? { kind: "group", id: opts.group } : null;
+}
+
+/// Asks the server what `treeNameOf` needs and the card's arguments do
+/// not say: a source card names its group or step by id, and the node's
+/// name is the server's to write.
+export async function knowTreeName(source: string): Promise<void> {
+  let call;
+  try {
+    call = parseCardSource(source);
+  } catch {
+    return;
+  }
+  if (call.name !== "sourceView") return;
+  const [first] = call.args as unknown[];
+  const entry = cardEntry(
+    (typeof first === "object" && first !== null ? first : {}) as Record<string, unknown>,
+  );
+  if (entry) await entries.ask([entryKey(entry)]);
+}
+
+/// The `datalib:` name of what the card `source` shows, which the tree
+/// knows where to find (`fetchLibraryPath`): a document's node, a place, a
+/// source or one of its steps, a person, a screen of Manage or an applet.
+/// Null for a card that shows no one thing (a search, the logs).
+export function treeNameOf(source: string): string | null {
+  let call;
+  try {
+    call = parseCardSource(source);
+  } catch {
+    return null;
+  }
+  const [first] = call.args as unknown[];
+  const opts = (typeof first === "object" && first !== null ? first : {}) as Record<
+    string,
+    unknown
+  >;
+  switch (call.name) {
+    case "documentView":
+      return typeof first === "string" && isUuid(first) ? writeNode(first) : null;
+    case "trackView": {
+      const shown = call.args[1] ?? first;
+      return isUuid(shown) ? writeNode(shown) : null;
+    }
+    case "nodeView":
+    case "placesView":
+      return typeof opts.node === "string" ? opts.node : null;
+    case "timeSeriesView":
+      return typeof opts.node === "string" ? opts.node : DATA;
+    case "sourceView": {
+      const entry = cardEntry(opts);
+      return entry ? (entries.get(entryKey(entry))?.row?.node ?? null) : null;
+    }
+    case "personView": {
+      if (typeof first !== "string") return null;
+      if (first.startsWith("contact:")) return writeContact(first.slice("contact:".length));
+      return writeHandle(first);
+    }
+    default:
+      return call.args.length === 0 ? (AREA_CARDS[call.name] ?? null) : null;
+  }
 }

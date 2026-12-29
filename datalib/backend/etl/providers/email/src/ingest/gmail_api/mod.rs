@@ -22,7 +22,6 @@ use datalib_etl::bulk::{bulk_upsert_bookkeeping, BulkUpsertable as _};
 use datalib_etl::control::DownloadControl;
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::download_problems::DownloadProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::progress::{Progress, RunBar};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::stop::StopFlag;
@@ -287,9 +286,8 @@ fn window_widened(listed_from: Option<&str>, since: Option<&IsoOffsetTimestamp>)
     match (listed_from, since) {
         (None, _) => false,
         (Some(_), None) => true,
-        (Some(from), Some(since)) => {
-            datalib_time::parse_strict(from).map_or(true, |from| since.inner() < from.inner())
-        }
+        (Some(from), Some(since)) => datalib_time::parse_strict(from)
+            .map_or(true, |from| since.timestamp() < from.timestamp()),
     }
 }
 
@@ -305,30 +303,12 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn sync_account(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-
-    // Stamp a `sync_runs` row for this run, the same as every other
-    // live source. It is what the DAG-level run-2 incrementality golden
-    // reads: a source with no row there is reported as file-backed, so
-    // skipping this would make a Gmail incrementality regression
-    // invisible to the golden whose whole job is catching one.
-    let run = DownloadRun::start(
-        &found,
-        db.pool(),
-        &json!({
-            "user_id": opts.config.user_id(),
-            "account": opts.latchkey.account(),
-            "fetch": opts.sections,
-            "message_budget": opts.config.message_budget,
-        }),
-    )
-    .await?;
-
     let result = run_sync(&db, &opts, &found).await;
     // Even on error, record a summary stub so the row has the same
     // fields a successful one does — the defaults populated as far as
     // the run got. Mirrors the JMAP path.
     let summary_for_bookkeeping = result.as_ref().cloned().unwrap_or_default();
-    run.summarize(&summary_for_bookkeeping);
+    found.summarize_run(&summary_for_bookkeeping);
     result
 }
 
@@ -707,7 +687,10 @@ impl Run<'_> {
                 return Ok(());
             }
             let indexing = scope == listed::THREAD_INDEX;
-            let after = self.plan.since(&scope).map(|t| t.inner().timestamp());
+            let after = self
+                .plan
+                .since(&scope)
+                .map(|t| t.to_unix_millis().div_euclid(1000));
             let label_id = (scope != WHOLE_ACCOUNT && !indexing).then_some(scope.as_str());
             let label = match label_id {
                 _ if indexing => "threads".to_string(),
@@ -1154,7 +1137,7 @@ async fn held_bytes(pool: &sqlx::SqlitePool) -> Result<HashMap<String, HeldBytes
     let rows: Vec<(String, String, String, Option<String>)> = sql!(
         "email.gmail.list_held_emails_with_bytes",
         "SELECT e.id, b.blake3, e.thread_id, e.preview FROM emails e
-         JOIN email_blobs b ON b.email_id = e.id
+         JOIN email_blobs b ON b.owner_id = e.id
          WHERE b.blake3 IS NOT NULL"
     )
     .query_as()
@@ -1494,11 +1477,11 @@ async fn held_without_bytes(pool: &sqlx::SqlitePool, cap: Option<u64>) -> Result
         sql_id!("email.gmail.list_listed_without_bytes"),
         format!(
             // Audited: a constant expression over the row; the cap is bound.
-            "SELECT l.id, l.stamp FROM listed_messages l
+            "SELECT l.id, l.version FROM listed_messages l
          JOIN emails e ON e.id = {EMAIL_ID_OF_SQL}
-         WHERE (?1 IS NULL OR e.size <= ?1)
+         WHERE (?1 IS NULL OR e.size_bytes <= ?1)
            AND NOT EXISTS (SELECT 1 FROM email_blobs b
-                           WHERE b.email_id = e.id AND b.blake3 IS NOT NULL)
+                           WHERE b.owner_id = e.id AND b.blake3 IS NOT NULL)
          ORDER BY l.id DESC"
         ),
     )

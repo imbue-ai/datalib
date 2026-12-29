@@ -1,8 +1,9 @@
 //! The Modal spend cell: what a step's Modal Sandboxes cost at list
 //! price, summed over the invocations (and an older build's runs) the run
-//! store keeps, with the total climbing one by one behind it. Only an `embed` step that sent chunks
-//! to Modal reports it (`datalib_metrics::MODAL_COST`); every other row
-//! is blank, and the column hides while every row is.
+//! store keeps, with the total climbing one by one behind it. Only an
+//! `embed` or `embed_images` step that sent work to Modal reports it
+//! (`datalib_metrics::MODAL_COST`), and the group above them shows the sum;
+//! every other row is blank, and the column hides while every row is.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -104,6 +105,55 @@ pub fn by_step(
         .collect()
 }
 
+/// A group's cell, from its steps' by name: the one that spent, or what
+/// they came to together, climbing in the order their runs came.
+pub fn of_group(steps: &[(&str, &Timeseries)]) -> Timeseries {
+    let spent: Vec<(&str, &Timeseries)> = steps
+        .iter()
+        .copied()
+        .filter(|(_, t)| t.value.is_some())
+        .collect();
+    if let [] | [_] = spent.as_slice() {
+        return spent.first().map(|(_, t)| (*t).clone()).unwrap_or_default();
+    }
+    let mut came_to: Vec<(&str, i64)> = Vec::new();
+    for (_, cell) in &spent {
+        let mut before = 0;
+        for s in &cell.samples {
+            came_to.push((s.at.as_str(), s.value - before));
+            before = s.value;
+        }
+    }
+    came_to.sort();
+    let mut climbed = 0;
+    let samples = came_to
+        .into_iter()
+        .map(|(at, micro_usd)| {
+            climbed += micro_usd;
+            Sample {
+                at: at.to_string(),
+                value: climbed,
+            }
+        })
+        .collect();
+    let total: i64 = spent.iter().filter_map(|(_, t)| t.value).sum();
+    let by_step: Vec<String> = spent
+        .iter()
+        .map(|(name, t)| format!("{name}: {}", t.detail.as_deref().unwrap_or_default()))
+        .collect();
+    Timeseries {
+        value: Some(total),
+        unit: UNIT.into(),
+        samples,
+        window_secs: WINDOW.as_secs(),
+        detail: Some(format!(
+            "about {} over its steps. {}",
+            dollars(total),
+            by_step.join(" ")
+        )),
+    }
+}
+
 fn detail(total: i64, runs: &[Run]) -> String {
     let n = runs.len();
     let mut out = format!(
@@ -175,6 +225,63 @@ mod tests {
     }
 
     const EMBED: &str = "ten-forward/embed";
+
+    /// A source whose text and pictures both went to Modal costs what the
+    /// two came to, not what the first of them did.
+    #[test]
+    fn a_group_adds_up_the_steps_that_spent() {
+        let c = datalib_metrics::MODAL_COST;
+        let cells = by_step(
+            &[
+                row(
+                    "r1",
+                    EMBED,
+                    c,
+                    "gpu=T4",
+                    "2369-11-18T10:00:00+00:00",
+                    1_000_000,
+                ),
+                row(
+                    "r3",
+                    EMBED,
+                    c,
+                    "gpu=T4",
+                    "2369-11-18T12:00:00+00:00",
+                    4_000_000,
+                ),
+                row(
+                    "r2",
+                    "ten-forward/embed_images",
+                    c,
+                    "gpu=T4",
+                    "2369-11-18T11:00:00+00:00",
+                    2_000_000,
+                ),
+            ],
+            &[],
+            &[],
+        );
+        let (text, pictures) = (&cells[EMBED], &cells["ten-forward/embed_images"]);
+        let blank = Timeseries::default();
+        let group = of_group(&[
+            ("ingest", &blank),
+            ("embed", text),
+            ("embed_images", pictures),
+        ]);
+        assert_eq!(group.value, Some(7_000_000));
+        let climbed: Vec<i64> = group.samples.iter().map(|s| s.value).collect();
+        assert_eq!(climbed, [1_000_000, 3_000_000, 7_000_000]);
+        let detail = group.detail.unwrap();
+        for said in [
+            "about $7.00 over its steps",
+            "embed: about $5.00",
+            "embed_images: about $2.00",
+        ] {
+            assert!(detail.contains(said), "{detail}");
+        }
+        assert_eq!(of_group(&[("ingest", &blank), ("embed", text)]), *text);
+        assert_eq!(of_group(&[("ingest", &blank)]), blank);
+    }
 
     /// Each run's spend adds to the last, oldest first, whichever GPUs
     /// it ran on; the hover names the latest run's Sandboxes; a step that

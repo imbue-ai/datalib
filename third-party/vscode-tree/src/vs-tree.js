@@ -1,7 +1,7 @@
 // <vs-tree>: VS Code's AsyncDataTree, built from VS Code's own source, as a
 // custom element with its own shadow root. The page hands it a data
-// source of plain nodes, `{ id, label, icon?, kind?, description?, hasChildren }`;
-// the element keeps VS Code's renderer and delegate plumbing to itself and
+// source of plain nodes, `{ id, label, icon?, kind?, description?, count?,
+// countTitle?, hasChildren }`; the element keeps VS Code's renderer and delegate plumbing to itself and
 // says what is open by id, so a page can save and restore it. It fires
 // `select` as the selection moves, `open` on a double-click or Enter and
 // `menu` on a right-click. A page may draw a row's label itself
@@ -55,12 +55,19 @@ const OWN_CSS = `
 /* Upstream draws the twistie with the codicon font, and a font declared
    inside a shadow root is never loaded. */
 .monaco-tl-twistie.collapsible::before { content: ""; display: inline-block;
-  width: 6px; height: 6px; margin: 0 5px; border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0; border-radius: 0; opacity: .7;
-  transform: rotate(45deg) translate(-2px, -2px); }
-.monaco-tl-twistie.collapsible.collapsed::before { transform: rotate(-45deg) translate(-1px, -1px); }
+  width: 10px; height: 10px; margin: 0 3px; background: currentColor; opacity: .7;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask: var(--chevron) center / contain no-repeat;
+  mask: var(--chevron) center / contain no-repeat; }
+.monaco-tl-twistie.collapsible.collapsed::before { transform: rotate(-90deg); }
+/* A row with nothing to open has a dot where the arrow would be: with a gap
+   there, it reads as a child of the open row above it. */
+.monaco-tl-twistie:not(.collapsible, .codicon-tree-item-loading)::before { content: "";
+  width: 4px; height: 4px; margin: 0 6px; border-radius: 50%;
+  background: currentColor; opacity: .45; }
 .monaco-tl-twistie.codicon-tree-item-loading::before { content: ""; width: 8px; height: 8px;
-  margin: 0 4px; border: 1.5px solid currentColor; border-right-color: transparent;
+  margin: 0 4px; background: none; -webkit-mask: none; mask: none;
+  border: 1.5px solid currentColor; border-right-color: transparent;
   border-radius: 50%; transform: none; animation: vs-tree-spin .8s linear infinite; }
 @keyframes vs-tree-spin { to { transform: rotate(360deg); } }
 .row { display: flex; gap: 6px; align-items: baseline; white-space: nowrap; overflow: hidden; }
@@ -69,6 +76,8 @@ const OWN_CSS = `
 .label { overflow: hidden; text-overflow: ellipsis; }
 .kind { opacity: .55; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
 .desc { opacity: .6; font-size: 12px; }
+.count { margin-left: auto; padding: 0 8px 0 12px; opacity: .55; font-size: 11px;
+  font-variant-numeric: tabular-nums; }
 `;
 
 const ROOT = Object.freeze({ id: '\u0000root', label: '' });
@@ -89,7 +98,13 @@ class Renderer {
       el.className = cls;
       return el;
     };
-    return { icon, label: part('label'), kind: part('kind'), desc: part('desc') };
+    return {
+      icon,
+      label: part('label'),
+      kind: part('kind'),
+      desc: part('desc'),
+      count: part('count'),
+    };
   }
   renderElement(treeNode, _index, template) {
     const node = treeNode.element;
@@ -99,6 +114,8 @@ class Renderer {
     if (!this.drawLabel(node, template.label)) template.label.textContent = node.label;
     template.kind.textContent = node.kind ?? '';
     template.desc.textContent = node.description ?? '';
+    template.count.textContent = node.count === undefined ? '' : node.count.toLocaleString();
+    template.count.title = node.countTitle ?? '';
   }
   disposeTemplate() {}
 }
@@ -225,7 +242,8 @@ export class VsTree extends HTMLElement {
         identityProvider: { getId: (n) => n.id },
         keyboardNavigationLabelProvider: { getKeyboardNavigationLabel: (n) => n.label },
         typeNavigationEnabled: true,
-        expandOnlyOnTwistieClick: false,
+        expandOnlyOnTwistieClick: true,
+        expandOnDoubleClick: false,
         accessibilityProvider: {
           getAriaLabel: (n) => n.label,
           getWidgetAriaLabel: () => this.getAttribute('aria-label') ?? 'Tree',
@@ -234,7 +252,8 @@ export class VsTree extends HTMLElement {
         renderIndentGuides: 'always',
         enableStickyScroll: true,
         stickyScrollMaxItemCount: 4,
-        indent: 10,
+        // The arrow's own width.
+        indent: 16,
       },
     );
     tree.style(THEMED);
@@ -247,7 +266,7 @@ export class VsTree extends HTMLElement {
       if (node && node !== ROOT && !e.node.collapsed) this.#reopenUnder(tree, node);
       this.#emit('viewstatechange');
     });
-    tree.onDidChangeSelection((e) => this.#emit('select', { nodes: e.elements }));
+    tree.onDidChangeSelection((e) => this.#emit('select', { nodes: e.elements, event: e.browserEvent }));
     tree.onMouseDblClick((e) => e.element && this.#emit('open', { node: e.element, event: e.browserEvent }));
     tree.onContextMenu((e) => {
       if (!e.element) return;

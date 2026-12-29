@@ -132,7 +132,7 @@ pub fn addressbook_pk(account_id: &str, href: &str) -> String {
 
 /// `contacts` — one row per vCard, keyed `"<addressbook_id>#<UID>"`
 /// (RFC 6350 mandates a non-empty `UID:`). A card from a server that
-/// has none is held in `dav_resources` with a warning and no row here;
+/// has none is held in `listed_dav_resources` with a warning and no row here;
 /// a `.vcf` file's card gets a synthesized one.
 #[derive(Debug, Clone, WirePayloadRow)]
 #[wire_payload_row(table = "contacts")]
@@ -200,8 +200,7 @@ impl ContactRow {
 #[derive(Debug, Clone, PartialEq, Eq, RawTable)]
 #[raw_table(
     table = "contact_group_members",
-    index = "contact_group_members_by_group:group_id",
-    index = "contact_group_members_by_member:member_id"
+    index = "contact_group_members_by_group:group_id"
 )]
 pub struct GroupMemberRow {
     pub id: String,
@@ -250,8 +249,7 @@ impl GroupMemberRow {
 #[derive(Debug, Clone, PartialEq, Eq, RawTable)]
 #[raw_table(
     table = "contact_categories",
-    index = "contact_categories_by_contact:contact_id",
-    index = "contact_categories_by_category:category"
+    index = "contact_categories_by_contact:contact_id"
 )]
 pub struct ContactCategoryRow {
     pub id: String,
@@ -285,19 +283,19 @@ impl ContactCategoryRow {
 
 /// `contact_photos` — the blob-store hash of each card's inline `PHOTO`,
 /// which the download put in the source's blob store before the card.
-/// `card` is the card's place in its row's text ([`cards_of`]), since a
-/// server's object may hold several. Derived from the card on every write
+/// `owner_id` is the card's row and `name` the card's place in its text
+/// ([`cards_of`]), since a server's object may hold several. Derived from the card on every write
 /// of it, like [`GroupMemberRow`]; the card keeps its photo as the server
 /// sent it.
 #[derive(Debug, Clone, PartialEq, Eq, RawTable)]
 #[raw_table(
     table = "contact_photos",
-    index = "contact_photos_by_contact:contact_id"
+    index = "contact_photos_by_owner_id:owner_id"
 )]
 pub struct ContactPhotoRow {
     pub id: String,
-    pub contact_id: String,
-    pub card: i64,
+    pub owner_id: String,
+    pub name: i64,
     pub blake3: String,
 }
 
@@ -311,8 +309,8 @@ impl ContactPhotoRow {
             .into_iter()
             .map(|(card, photo)| Self {
                 id: format!("{contact_id}#{card}"),
-                contact_id: contact_id.to_string(),
-                card: card as i64,
+                owner_id: contact_id.to_string(),
+                name: card as i64,
                 blake3: datalib_etl::blob_cas::blake3_hex(&photo.bytes),
             })
             .collect()
@@ -366,8 +364,8 @@ pub const GOOGLE_GROUP_VOLATILE_PATHS: &[dr::VolatilePath] = &[&["etag"]];
 #[cas_edge_row(table = "google_photos")]
 pub struct GooglePhotoRow {
     pub id: String,
-    pub person_id: String,
-    pub photo_source: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 
@@ -488,13 +486,13 @@ pub const LADDER: &[Migration] = &[
                     for p in ContactPhotoRow::from_vcard(&id, &vcard) {
                         sql!(
                             "contacts.migrate.insert_photos_from_cards",
-                            "INSERT INTO contact_photos (id, contact_id, card, blake3) \
+                            "INSERT INTO contact_photos (id, owner_id, name, blake3) \
                              VALUES (?, ?, ?, ?)"
                         )
                         .query()
                         .bind(&p.id)
-                        .bind(&p.contact_id)
-                        .bind(p.card)
+                        .bind(&p.owner_id)
+                        .bind(p.name)
                         .bind(&p.blake3)
                         .execute(&mut *conn)
                         .await?;
@@ -519,6 +517,43 @@ pub const LADDER: &[Migration] = &[
                 Ok(())
             })
         },
+    },
+    Migration {
+        version: 8,
+        name: "contact_photos names a card's row owner_id and its place name",
+        apply: |conn| {
+            Box::pin(dr::rename_columns(
+                conn,
+                "contact_photos",
+                &[("contact_id", "owner_id"), ("card", "name")],
+            ))
+        },
+    },
+    Migration {
+        version: 9,
+        name: "no index on a category or a group's member, which nothing reads by",
+        apply: |conn| {
+            Box::pin(async move {
+                for sql in [
+                    sql!(
+                        "contacts.migrate.drop_contact_categories_by_category",
+                        "DROP INDEX IF EXISTS contact_categories_by_category"
+                    ),
+                    sql!(
+                        "contacts.migrate.drop_contact_group_members_by_member",
+                        "DROP INDEX IF EXISTS contact_group_members_by_member"
+                    ),
+                ] {
+                    sql.query().execute(&mut *conn).await?;
+                }
+                Ok(())
+            })
+        },
+    },
+    Migration {
+        version: 10,
+        name: "dav_resources is listed_dav_resources, its etag the version",
+        apply: |conn| Box::pin(datalib_etl_web::dav::state::rung_rename_listing(conn)),
     },
 ];
 

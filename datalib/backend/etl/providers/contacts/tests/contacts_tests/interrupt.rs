@@ -1,5 +1,5 @@
 //! A CardDAV download cut off at any request, then run again, ends with
-//! the store an uninterrupted run leaves (`datalib_etl_web::interrupt`).
+//! the store an uninterrupted run leaves (`datalib_etl_test_support::interrupt`).
 //! The tape lists two cards with their data and two without, so a
 //! `multiget` follows the listing; run from an empty store, and from the
 //! store that run left against an address book where a card was edited,
@@ -11,10 +11,9 @@ use anyhow::Result;
 use async_trait::async_trait;
 use datalib_etl::control::DownloadControl;
 use datalib_etl::stop::StopFlag;
-use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_contacts::ingest::{self, api, db_path_for, RawDb};
+use datalib_etl_test_support::interrupt::{dump_tables, every_cut_resumes, run_whole, Rig};
 use datalib_etl_web::http::{HttpMethod, LatchkeySettings};
-use datalib_etl_web::interrupt::{dump_tables, every_cut_resumes, How, Rig};
 use datalib_etl_web::playback;
 
 use crate::carddav_playback::{
@@ -32,7 +31,7 @@ const TABLES: &[&str] = &[
     "contacts",
     "contact_group_members",
     "contact_categories",
-    "dav_resources",
+    "listed_dav_resources",
     "dav_unconfirmed",
 ];
 
@@ -41,7 +40,7 @@ async fn contents(db: &RawDb) -> Result<String> {
     out.push_str("== held\n");
     let held: Vec<(String, bool, Option<String>)> = test_sql!(
         "SELECT id, fetched_at_utc IS NOT NULL, held_version \
-         FROM dav_resources_bookkeeping ORDER BY id"
+         FROM listed_dav_resources_bookkeeping ORDER BY id"
     )
     .query_as()
     .fetch_all(db.pool())
@@ -151,14 +150,8 @@ struct Carddav {
 impl Rig for Carddav {
     type Store = RawDb;
 
-    async fn seed(&self, dir: &Path) -> Result<()> {
-        if let Some(earlier) = &self.earlier {
-            for entry in std::fs::read_dir(earlier)? {
-                let entry = entry?;
-                std::fs::copy(entry.path(), dir.join(entry.file_name()))?;
-            }
-        }
-        Ok(())
+    fn earlier(&self) -> Option<&Path> {
+        self.earlier.as_deref()
     }
 
     async fn open(&self, dir: &Path) -> Result<RawDb> {
@@ -182,22 +175,9 @@ impl Rig for Carddav {
         playback::scope(&self.playback, download).await.map(|_| ())
     }
 
-    async fn seal(&self, db: RawDb) -> Result<()> {
-        db.commit_all("test").await?;
-        db.close().await;
-        Ok(())
+    async fn contents(&self, db: &RawDb) -> Result<String> {
+        contents(db).await
     }
-
-    async fn contents(&self, dir: &Path) -> Result<String> {
-        let db = self.open(dir).await?;
-        let out = contents(&db).await;
-        db.close().await;
-        out
-    }
-}
-
-fn every(n: u64) -> Vec<u64> {
-    (1..=n).collect()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -207,12 +187,7 @@ async fn a_first_sync_cut_off_at_any_request_resumes_to_the_same_store() {
         playback: tape(d.path(), Edition::Before),
         earlier: None,
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
 }
 
 /// From an empty store nothing is ever *changed*; a download that reads
@@ -225,19 +200,11 @@ async fn a_later_sync_cut_off_at_any_request_resumes_to_the_same_store() {
         earlier: None,
     };
     let earlier = d.path().join("earlier");
-    std::fs::create_dir_all(&earlier).unwrap();
-    let db = first.open(&earlier).await.unwrap();
-    first.download(&db, StopFlag::new()).await.unwrap();
-    first.seal(db).await.unwrap();
+    run_whole(&first, &earlier).await.unwrap();
 
     let rig = Carddav {
         playback: tape(d.path(), Edition::After),
         earlier: Some(earlier),
     };
-    for how in [How::Kill, How::Stop] {
-        let scratch = d.path().join(format!("cuts-{how:?}"));
-        every_cut_resumes(&rig, how, &scratch, every)
-            .await
-            .unwrap_or_else(|e| panic!("{how:?}: {e:#}"));
-    }
+    every_cut_resumes(&rig, d.path()).await.unwrap();
 }

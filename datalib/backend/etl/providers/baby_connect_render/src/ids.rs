@@ -2,15 +2,26 @@
 //! service for each kind of object, so a child's and an entry's natural
 //! key is Baby Connect's id alone, as the raw store keys it.
 
-use datalib_id::{IdNamespace, Identity, Minter};
+use datalib_id::{composite_key, IdNamespace, Identity, Minter};
 use datalib_time::{record_stamp_ms, RecordStampPrecision};
 
 pub const ID_NAMESPACE: IdNamespace = IdNamespace::BabyConnect;
 
 pub const KIND_KID: &str = "kid";
 pub const KIND_ENTRY: &str = "entry";
+pub const KIND_PART: &str = "part";
 
 const IDS: Minter = Minter::new(ID_NAMESPACE, RecordStampPrecision::Millis);
+
+/// A part of a child's document Datalib composes, by what it is:
+/// `["day", date]` for a day's entries, `date` being
+/// `undated` for those with no time. No stamp: a part has no time of its
+/// own.
+pub fn part(source_id: &str, kid_id: &str, what: &[&str]) -> Identity {
+    let mut key = vec![kid_id];
+    key.extend_from_slice(what);
+    IDS.mint(source_id, KIND_PART, composite_key(&key), None)
+}
 
 /// No stamp: a child is a container, and its entries carry the times.
 pub fn kid(source_id: &str, kid_id: &str) -> Identity {

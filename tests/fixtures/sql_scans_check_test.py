@@ -1,11 +1,21 @@
 """`sql_scans_test.check` refuses a scan the allowlist does not name, and an
 entry naming a statement that no longer scans, so the list can only shrink
-as statements are fixed.
+as statements are fixed. The same holds for a statement with no name, a
+search by an index the statement does not name, an index nothing reads and
+a package that writes `problems` itself. A list of `?`s to match is refused
+outright.
 """
 
 import unittest
 
-from sql_scans_test import check, unnamed_problems
+from sql_scans_test import (
+    check,
+    placeholder_list_problems,
+    problems_writer_problems,
+    unnamed_index_problems,
+    unnamed_problems,
+    unread_index_problems,
+)
 
 SCAN = "SELECT id FROM t WHERE v = ?"
 GONE = "SELECT id FROM t WHERE w = ?"
@@ -34,10 +44,29 @@ class Check(unittest.TestCase):
         [error] = check([row(SCAN)], {"scan": []})
         self.assertIn(f'statement = "{SCAN}"', error)
 
+    def test_a_scan_is_allowed_by_its_name_while_one_so_named_runs(self):
+        named = {"name": r"e\.list\[\w+\]", "why": "a reason"}
+        allowed: dict[str, object] = {"scan_named": [named]}
+        listed = [row(f"/* sql:e.list[{t}] */ {SCAN}") for t in ("t", "u")]
+        self.assertEqual(check(listed, allowed), [])
+        [error] = check([row(SCAN, scans=False)], allowed)
+        self.assertIn("matches no statement", error)
+        [error, _] = check([row(f"/* sql:e.list */ {SCAN}")], allowed)
+        self.assertIn("does not name it", error)
+
     def test_an_entry_the_sync_no_longer_runs_fails(self):
         [error] = check([row(SCAN)], {"scan": [entry(SCAN), entry(GONE)]})
         self.assertIn("no longer runs", error)
         self.assertIn(GONE, error)
+
+    def test_an_entry_not_every_sync_runs_may_go_unrun_but_must_still_scan(self):
+        allowed: dict[str, object] = {
+            "scan": [entry(SCAN), {**entry(GONE), "not_every_sync": True}]
+        }
+        self.assertEqual(check([row(SCAN)], allowed), [])
+        self.assertEqual(check([row(SCAN), row(GONE)], allowed), [])
+        [error] = check([row(SCAN), row(GONE, scans=False)], allowed)
+        self.assertIn("no longer walks", error)
 
     def test_an_entry_whose_plan_no_longer_scans_fails(self):
         recorded = [row(SCAN), row(GONE, scans=False)]
@@ -85,6 +114,76 @@ class Check(unittest.TestCase):
         reasons, and nothing noticed."""
         [error] = check([row(SCAN)], {"scan": [entry(SCAN), entry(SCAN)]})
         self.assertIn("two entries", error)
+
+    def test_a_search_by_an_index_the_statement_does_not_name_fails(self):
+        unnamed = {
+            **row("/* sql:slack.list */ SELECT id FROM messages WHERE channel_id = ?"),
+            "searches": ["messages_by_channel"],
+        }
+        [error] = unnamed_index_problems([unnamed], {})
+        self.assertIn("messages_by_channel", error)
+        named = {
+            **row(
+                "/* sql:slack.list */ SELECT id FROM messages INDEXED BY messages_by_channel"
+            ),
+            "searches": ["messages_by_channel"],
+        }
+        self.assertEqual(unnamed_index_problems([named], {}), [])
+        listed: dict[str, object] = {
+            "index_unnamed": [{"name": r"slack\..*", "why": "a reason"}]
+        }
+        self.assertEqual(unnamed_index_problems([unnamed], listed), [])
+        [stale] = unnamed_index_problems([named], listed)
+        self.assertIn("matches nothing", stale)
+
+    def test_an_index_nothing_reads_fails_unless_listed(self):
+        indexes = [
+            {"store": "*/ingest/s.db", "index": "t_by_a", "read": True},
+            {"store": "*/ingest/s.db", "index": "t_by_b", "read": False},
+        ]
+        [error] = unread_index_problems(indexes, {})
+        self.assertIn("t_by_b", error)
+        listed: dict[str, object] = {
+            "index_unread": [
+                {"store": r"\*/ingest/s\.db", "index": "t_by_b", "why": "app"}
+            ]
+        }
+        self.assertEqual(unread_index_problems(indexes, listed), [])
+        indexes[1]["read"] = True
+        [stale] = unread_index_problems(indexes, listed)
+        self.assertIn("no index the sync leaves unread", stale)
+
+    def test_a_package_that_writes_problems_itself_fails_unless_listed(self):
+        shared = {
+            **row(
+                "/* sql:etl.download_problems.insert_problem */ INSERT INTO problems"
+            ),
+            "writes": ["problems"],
+        }
+        own = {
+            **row("/* sql:garmin.delete_daily_problems */ DELETE FROM problems"),
+            "writes": ["problems"],
+        }
+        listed: dict[str, object] = {
+            "problems_writer": [{"package": "etl", "why": "shared"}]
+        }
+        self.assertEqual(problems_writer_problems([shared], listed), [])
+        [error] = problems_writer_problems([shared, own], listed)
+        self.assertIn("`garmin`", error)
+        [stale] = problems_writer_problems([], listed)
+        self.assertIn("writes no `problems` table any more", stale)
+
+    def test_a_list_of_placeholders_to_match_fails(self):
+        one = row(
+            "/* sql:a.b */ SELECT id FROM t WHERE id IN (SELECT value FROM json_each(?))"
+        )
+        listed = row("/* sql:a.c */ SELECT id FROM t WHERE id IN (?…)")
+        pairs = row("/* sql:a.d */ SELECT id FROM t WHERE (a, b) IN ((?…)…)")
+        rows = row("/* sql:a.e */ INSERT INTO t (a, b) VALUES (?…)…")
+        self.assertEqual(placeholder_list_problems([one, rows]), [])
+        errors = placeholder_list_problems([listed, pairs])
+        self.assertEqual(len(errors), 2)
+        self.assertIn("json_each", errors[0])
 
 
 if __name__ == "__main__":

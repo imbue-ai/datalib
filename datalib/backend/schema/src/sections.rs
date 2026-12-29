@@ -1,80 +1,164 @@
 // What each piece of a rendered document says, in order, kept apart from
 // how it is drawn, so the viewer, an export and the search index can each
-// draw it their own way (docs/dev/plans/documents_to_blocks.md
-// §"Store the body, format on read"). An item's piece keeps what its box
-// shows that its grid row does not hold; who wrote it, when, and who
-// reacted are read from the rows when it is drawn. `drawings` keeps only
-// the layout between items. Held by the render store alone; the grid index
-// never copies it.
+// draw it their own way (docs/dev/plans/documents_to_blocks.md,
+// "Store the body, format on read"). An item's piece keeps what its box
+// shows that its node does not hold; who wrote it, when, and who
+// reacted are read from the rows when it is drawn. No layout is kept: what
+// is drawn between items (a chat's heading, its folds) is worked out from
+// these facts whenever the document is read. Held by the render store
+// alone; the grid index never copies it.
 
 use datalib_etl_macros::PortableTable;
 use serde::{Deserialize, Serialize};
 
-/// One piece of a document, carried by the document.
+/// What a document says, piece by piece: one row for each node with text of
+/// its own, and for each piece that is no node's.
 #[derive(
     Debug, Clone, Default, PartialEq, Serialize, Deserialize, PortableTable, sqlx::FromRow,
 )]
-#[portable_table(table = "sections", primary_key = "document_uuid, seq")]
+#[portable_table(table = "sections", primary_key = "document_uuid, order_key")]
 pub struct SectionRow {
-    #[col(sql = "VARCHAR(96)")]
+    /// The document, a `datalib_nodes.uuid`.
+    #[col(sql = "TEXT")]
     pub document_uuid: String,
-    /// Its place in the document, from 0.
-    #[col(sql = "INTEGER")]
-    pub seq: i64,
-    /// The item it is, its `data-section-uuid`; null for a piece that is
-    /// no item's.
-    #[col(sql = "VARCHAR(96)")]
+    /// Where the piece sits in its document: sort by this, as text. Numbers
+    /// and words written so that they sort as themselves; it says nothing
+    /// else.
+    ///
+    /// `datalib_etl_render::order_key`.
+    #[col(sql = "TEXT")]
+    pub order_key: String,
+    /// The node whose words these are, a `datalib_nodes.uuid`; null for a
+    /// piece that is no node's.
+    ///
+    /// An item's `data-section-uuid`.
+    #[col(sql = "TEXT")]
     pub uuid: Option<String>,
+    /// What the piece says, in the form `text_form` names.
     #[col(sql = "TEXT")]
     pub text: String,
-    /// `text` is the piece whole, as drawn, by a renderer that has not
-    /// split an item's body off its header yet: what reads it draws
-    /// nothing around it. Otherwise `text` is an item's body, and the
-    /// rest of its piece is drawn from the columns below.
-    #[col(sql = "INTEGER")]
-    pub framed: bool,
-    /// How an item's piece is drawn around its body ([`ItemForm`]); null
-    /// for a piece kept whole.
+    /// How `text` holds it: `plain`, `markdown`, `blocks` (a JSON list of
+    /// paragraphs, quotes, lists and the like) or `event` (a calendar event's
+    /// facts as JSON).
+    ///
+    /// [`TextForm`]. Drawn as markdown, and read for its words, only when the
+    /// document is read.
+    #[col(sql = "TEXT")]
+    pub text_form: String,
+    /// How the piece is drawn: `message` under a header with who and when,
+    /// `chat` the same in a run of messages, `event` as one small line. Null
+    /// for a piece drawn just as `text` has it.
+    ///
+    /// [`ItemForm`]. Null is the piece of a renderer that has not split an
+    /// item's body off its header, or of no item. Its box and its fold are
+    /// drawn around it from `class` and `folds`; `text` never holds either.
     #[col(sql = "TEXT")]
     pub form: Option<String>,
-    /// What the item's header shows where an author would be, for an
-    /// item no one wrote: "Description", a file's name. Null for an item
-    /// whose header names its grid row's `author`, and draws its time and
-    /// handle from that row too.
+    /// What the header shows in place of an author, for a piece no one wrote:
+    /// "Description", a file's name. Null where the header names the node's
+    /// `author`.
     #[col(sql = "TEXT")]
     pub heading: Option<String>,
-    /// The item's own page at its source, its header's `↗`.
+    /// The piece's own page at its source.
+    ///
+    /// Its header's `↗`.
     #[col(sql = "TEXT")]
     pub link: Option<String>,
-    /// The reactions on the item, in the order they are drawn: a JSON list
-    /// of [`ReactionRef`], each naming the reaction's grid row, which says
-    /// who reacted and how many. Null for none.
+    /// The reactions to it, in the order they are drawn: a JSON list, each
+    /// with its emoji and the `uuid` of its own node, which says who reacted
+    /// or how many. Null for none.
+    ///
+    /// A list of [`ReactionRef`].
     #[col(sql = "TEXT")]
     pub reactions: Option<String>,
     /// How many replies the thread this item opens has upstream; null
-    /// where the source does not say.
+    /// where the source does not say. Those held are the document's other
+    /// pieces.
     #[col(sql = "INTEGER")]
     pub replies: Option<i64>,
-    /// How many of those replies the mirror holds.
+    /// A message that is machinery rather than conversation, an
+    /// assistant's tool call or its result: a chat folds each run of them.
     #[col(sql = "INTEGER")]
-    pub replies_held: Option<i64>,
-    /// A chat message that continues a run of its author's messages, so
-    /// it is drawn under the header of the first of them.
+    pub aside: bool,
+    /// The versions of the conversation the message sits in where the
+    /// account edited or regenerated it, outermost first, as a JSON list
+    /// of each version's first message id: a chat folds each run of
+    /// messages on a version it left. Null on the version the account
+    /// last saw.
+    #[col(sql = "TEXT")]
+    pub branch: Option<String>,
+    /// The source itself says of this message that the account has not read
+    /// it.
     #[col(sql = "INTEGER")]
-    pub continues: bool,
-    /// Who the item was addressed to where it says so itself, as an
-    /// email's To and Cc do: a JSON list of [`Addressee`]. Null for none.
+    pub unread: bool,
+    /// Where the source instead keeps how far the account has read: whose
+    /// `node_renders.read_through` says so for this message, its `document`'s
+    /// or that of the `place` the document is in. It is unread where its
+    /// `order_key` is past that. Null for the account's own message, and
+    /// where the source keeps no such mark.
+    ///
+    /// [`ReadWith`].
+    #[col(sql = "TEXT")]
+    pub read_with: Option<String>,
+    /// The item's node's `author` names who wrote it: a person, or the
+    /// account. False where it stands in for an author the source does not
+    /// name ("Unknown", one of several deleted accounts), whom no two
+    /// messages are known to share.
+    #[col(sql = "INTEGER")]
+    pub author_named: bool,
+    /// Who it was addressed to where it says so itself, as an email's To and
+    /// Cc do: a JSON list of `role`, `name` and `handle`. Null for none.
+    ///
+    /// A list of [`Addressee`].
     #[col(sql = "TEXT")]
     pub addressed: Option<String>,
     /// Where the item is filed upstream, as it names them: an email's
     /// labels and mailboxes. A JSON list of strings; null for none.
     #[col(sql = "TEXT")]
     pub labels: Option<String>,
-    /// The class of the box the piece is drawn in, where it is in one:
-    /// a `<div>` naming the item, around what the piece says
-    /// (`Section::boxed`). Null for a piece in no box.
+    /// How the box around the piece is styled, where it has one.
+    ///
+    /// A `<div>` naming the item, around what the piece says
+    /// (`Section::in_box`).
     #[col(sql = "TEXT")]
     pub class: Option<String>,
+}
+
+/// How a piece's `text` holds what it says.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum TextForm {
+    /// Text as a person typed it.
+    Plain,
+    /// Markdown someone else wrote.
+    Markdown,
+    /// A JSON list of blocks built from a record's fields
+    /// (`datalib_etl_render::blocks`).
+    Blocks,
+    /// A calendar event's facts, as JSON (`datalib_etl_render::event`).
+    Event,
+}
+
+impl TextForm {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+    /// `None` for a spelling this build does not know.
+    pub fn parse(s: &str) -> Option<Self> {
+        s.parse().ok()
+    }
 }
 
 /// How an item's piece is drawn around its body.
@@ -114,10 +198,42 @@ impl ItemForm {
     }
 }
 
+/// What the account reads a message with: how far it has read there says
+/// whether it has read the message.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    strum::EnumString,
+    strum::IntoStaticStr,
+    strum::VariantArray,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum ReadWith {
+    Document,
+    /// Where the document is: a channel, for a thread in it.
+    Place,
+}
+
+impl ReadWith {
+    pub fn as_str(self) -> &'static str {
+        self.into()
+    }
+    /// `None` for a spelling this build does not know.
+    pub fn parse(s: &str) -> Option<Self> {
+        s.parse().ok()
+    }
+}
+
 /// One reaction on an item, as its item draws it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reaction {
-    /// The reaction's own uuid: its grid row, and its anchor in the item.
+    /// The reaction's own uuid: its node, and its anchor in the item.
     pub uuid: String,
     pub emoji: String,
     /// Who reacted, as the source shows them; `None` for nobody named.
@@ -135,7 +251,7 @@ pub struct Reaction {
     pub image: Option<String>,
 }
 
-/// A reaction as `sections.reactions` keeps it: its grid row, and what
+/// A reaction as `sections.reactions` keeps it: its node, and what
 /// that row cannot say. The row keeps its emoji only as a plain-text
 /// preview, which may not spell it as drawn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,9 +370,21 @@ mod tests {
             assert_eq!(ItemForm::parse(form.as_str()), Some(*form));
         }
         assert_eq!(ItemForm::parse("page"), None);
+        for form in TextForm::VARIANTS {
+            let json = serde_json::to_string(form).unwrap();
+            assert_eq!(json, format!("\"{}\"", form.as_str()));
+            assert_eq!(TextForm::parse(form.as_str()), Some(*form));
+        }
+        assert_eq!(TextForm::parse("html"), None);
+        for with in ReadWith::VARIANTS {
+            let json = serde_json::to_string(with).unwrap();
+            assert_eq!(json, format!("\"{}\"", with.as_str()));
+            assert_eq!(ReadWith::parse(with.as_str()), Some(*with));
+        }
+        assert_eq!(ReadWith::parse("message"), None);
     }
 
-    /// A reaction is kept as its grid row's uuid, its emoji, and what is
+    /// A reaction is kept as its node's uuid, its emoji, and what is
     /// shown in place of a reactor no one is named; the rest is its row's.
     #[test]
     fn a_reaction_is_kept_as_its_row_and_none_is_null() {

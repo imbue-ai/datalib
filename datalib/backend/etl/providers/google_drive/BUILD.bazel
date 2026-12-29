@@ -61,6 +61,7 @@ rust_test(
     edition = "2021",
     proc_macro_deps = ["@datalib_crates//:async-trait"],
     deps = [
+        "//datalib/backend/etl/test_support:datalib_etl_test_support",
         ":datalib_etl_google_drive",
         "//datalib/backend/blob_store:datalib_blob_store",
         "//datalib/backend/etl:datalib_etl",

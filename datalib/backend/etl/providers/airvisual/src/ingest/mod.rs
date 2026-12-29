@@ -27,7 +27,7 @@ use datalib_etl_files::file_checkpoint;
 use datalib_etl_files::fingerprint_cache::FingerprintCache;
 
 use datalib_etl_airvisual_config::AirvisualDevice;
-use datalib_problems::{Outcome, Problem, Reason};
+use datalib_problems::{Problem, Reason, Severity};
 
 use datalib_sql::sql;
 use schema_raw::{
@@ -40,7 +40,7 @@ const HISTORY_SUFFIX: &str = "_AirVisual_values.txt";
 const LATEST_JSON: &str = "latest_config_measurements.json";
 const CLOCK_HISTORY: &str = "history.txt";
 
-datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl());
+datalib_etl::raw_db!(pub RawDb: EntityStore, full_ddl(), schema_raw::LADDER);
 
 pub struct FetchOptions {
     /// The store this run writes into, opened and closed by the caller.
@@ -134,7 +134,7 @@ pub fn identify(dev: &AirvisualDevice, info: &DeviceInfo) -> Result<Identity> {
     Ok(Identity { id, name })
 }
 
-/// The raw table a file's `record:` problem row names; the id is
+/// The raw table a file's `<table>:<id>` problem row names; the id is
 /// `<device>/<path under its folder>`.
 pub const FILES_TABLE: &str = "airvisual_files";
 
@@ -231,15 +231,15 @@ async fn read_clock(
     trouble.extend(model.unplaced_archives(scan.files.iter().map(|f| f.rel.as_str())));
     let newest: Option<(i64, String)> = sql!(
         "airvisual.find_newest_sample_of_device",
-        "SELECT ts_ms, source_file FROM airvisual_samples WHERE device_id = ? \
-         ORDER BY ts_ms DESC LIMIT 1"
+        "SELECT wall_ms, source_file FROM airvisual_samples WHERE device_id = ? \
+         ORDER BY wall_ms DESC LIMIT 1"
     )
     .query_as()
     .bind(device)
     .fetch_optional(&mut **tx)
     .await?;
     if let Some((wall_ms, source_file)) = newest {
-        let now_ms = chrono::Utc::now().timestamp_millis();
+        let now_ms = jiff::Timestamp::now().as_millisecond();
         trouble.extend(clock::ahead_of_now(
             model.real_ms(&source_file, wall_ms),
             now_ms,
@@ -409,7 +409,7 @@ async fn fetch_device(
                     &mut tx,
                     &scope,
                     &bytes.file,
-                    Some((Outcome::Dropped, problem)),
+                    Some((Severity::Error, problem)),
                     now,
                 )
                 .await?;
@@ -439,8 +439,8 @@ async fn fetch_device(
     }
     sql!(
         "airvisual.update_device_last_sample_time",
-        "UPDATE airvisual_devices SET last_ts_ms =
-            (SELECT MAX(ts_ms) FROM airvisual_samples WHERE device_id = ?)
+        "UPDATE airvisual_devices SET last_wall_ms =
+            (SELECT MAX(wall_ms) FROM airvisual_samples WHERE device_id = ?)
          WHERE id = ?"
     )
     .query()
@@ -479,7 +479,7 @@ async fn upsert_device(
         app_version: info.app_version.clone(),
         system_version: info.system_version.clone(),
         timezone: info.timezone.clone(),
-        last_ts_ms: None,
+        last_wall_ms: None,
     };
     type Stored = (
         String,
@@ -587,7 +587,7 @@ async fn write_one(
             device_id: device.to_string(),
             source_file: f.rel.clone(),
             line_no: u.line_no,
-            device_ts_s: u.device_ts_s,
+            since_boot_s: u.since_boot_s,
         })
         .collect();
     schema_raw::upsert_samples(tx, &rows).await?;
@@ -607,22 +607,22 @@ async fn write_one(
 /// The file's one problem row, when some of its lines could not be used or
 /// a column of it is not stored: it stands until the file changes and is read
 /// again.
-fn file_problem(parsed: &parse::Parsed) -> Option<(Outcome, Problem)> {
+fn file_problem(parsed: &parse::Parsed) -> Option<(Severity, Problem)> {
     let columns = (!parsed.unknown_columns.is_empty())
         .then(|| format!("columns not stored: {}", parsed.unknown_columns.join(", ")));
     let Some(first) = parsed.first_bad.as_deref() else {
         return columns.map(|said| {
             (
-                Outcome::Nulled,
+                Severity::Warning,
                 Problem::explained(Reason::UncoveredType, None, &said),
             )
         });
     };
     let (bad, dropped) = (parsed.stats.bad_lines, parsed.lines_dropped);
     let outcome = if dropped > 0 {
-        Outcome::Dropped
+        Severity::Error
     } else {
-        Outcome::Nulled
+        Severity::Warning
     };
     Some((
         outcome,
@@ -777,7 +777,7 @@ mod tests {
             3
         );
         let co2: f64 =
-            test_sql!("SELECT co2_ppm FROM airvisual_samples WHERE ts_ms = 1788221736000")
+            test_sql!("SELECT co2_ppm FROM airvisual_samples WHERE wall_ms = 1788221736000")
                 .query_scalar()
                 .fetch_one(e.db.pool())
                 .await
@@ -785,7 +785,7 @@ mod tests {
         assert_eq!(co2, 430.0);
         let last: i64 = count(
             e.db.pool(),
-            test_sql!("SELECT last_ts_ms FROM airvisual_devices WHERE id = 'KITCHEN01'"),
+            test_sql!("SELECT last_wall_ms FROM airvisual_devices WHERE id = 'KITCHEN01'"),
         )
         .await;
         assert_eq!(last, 1_788_221_736_000);
@@ -796,9 +796,10 @@ mod tests {
     }
 
     /// The fixture pipeline asserts an unchanged run reads nothing
-    /// downstream, which holds only if an unchanged run writes nothing.
+    /// downstream, which holds only if an unchanged run writes nothing
+    /// but its own `sync_runs` row.
     #[tokio::test]
-    async fn an_unchanged_run_leaves_the_working_set_clean() {
+    async fn an_unchanged_run_writes_only_its_run() {
         let e = env().await;
         std::fs::write(
             e.root.join(LATEST_JSON),
@@ -817,12 +818,19 @@ mod tests {
         fetch(opts(&e, vec![device(&e.root, None, None)]))
             .await
             .unwrap();
-        let dirty: i64 = test_sql!("SELECT COUNT(*) FROM dolt_status")
-            .query_scalar()
-            .fetch_one(e.db.pool())
-            .await
-            .unwrap();
-        assert_eq!(dirty, 0, "a second identical run must not touch the store");
+        let dirty: Vec<String> = test_sql!(
+            "SELECT DISTINCT table_name FROM dolt_status \
+                 WHERE table_name != 'sqlite_sequence' ORDER BY 1"
+        )
+        .query_scalar()
+        .fetch_all(e.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            dirty,
+            ["sync_runs"],
+            "a second identical run must touch nothing but its run's row"
+        );
         e.db.close().await;
     }
 
@@ -1173,7 +1181,7 @@ mod tests {
     #[tokio::test]
     async fn a_reading_in_the_future_is_a_row() {
         let e = env().await;
-        let now_s = chrono::Utc::now().timestamp();
+        let now_s = jiff::Timestamp::now().as_second();
         std::fs::write(
             e.root.join("202609_AirVisual_values.txt"),
             format!("{HEADER}{}", line(now_s, "1.0", "425")),
@@ -1203,7 +1211,7 @@ mod tests {
         let s = fetch(opts(&e, kitchen(&e))).await.unwrap();
         assert_eq!((s.errors, s.samples), (1, 1), "the other file still landed");
         let rows = problems(e.db.pool()).await;
-        let key = "file:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt";
+        let key = "ingested_files:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt";
         assert_eq!(keys(&rows), [key]);
         assert!(rows[0].1.contains("no Timestamp column"), "{rows:?}");
 
@@ -1287,7 +1295,7 @@ mod tests {
         assert_eq!(tz.as_deref(), Some("Europe/Zurich"));
         assert_eq!(
             keys(&problems(e.db.pool()).await),
-            ["record:airvisual_files:KITCHEN01/latest_config_measurements.json"]
+            ["airvisual_files:KITCHEN01/latest_config_measurements.json"]
         );
 
         std::fs::write(&json, latest_json("KITCHEN01", "kitchen")).unwrap();
@@ -1304,7 +1312,7 @@ mod tests {
         let json = e.root.join(LATEST_JSON);
         std::fs::write(&json, r#"{"serial_number": "KITCH"#).unwrap();
         fetch(opts(&e, kitchen(&e))).await.unwrap();
-        let row = "record:airvisual_files:KITCHEN01/latest_config_measurements.json";
+        let row = "airvisual_files:KITCHEN01/latest_config_measurements.json";
         assert_eq!(keys(&problems(e.db.pool()).await), [row]);
 
         let away = e.root.with_file_name("airvisual-away");
@@ -1341,7 +1349,7 @@ mod tests {
         let rows = problems(e.db.pool()).await;
         assert_eq!(
             keys(&rows),
-            ["file:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt"]
+            ["ingested_files:airvisual/export/KITCHEN01:archive1/202501_AirVisual_values.txt"]
         );
         assert!(rows[0].1.contains("line 3"), "{rows:?}");
 

@@ -66,7 +66,7 @@ async function loadSources() {
   }
   const ctrl = (asked = new AbortController());
   try {
-    const r = await fetchGroups<SearchRow>(props.lastRun, "source_ref", ctrl.signal);
+    const r = await fetchGroups(props.lastRun, "source_ref", ctrl.signal);
     if (asked === ctrl) sources.value = r.groups;
   } catch {
     /* the chips are a convenience; the search says what went wrong */

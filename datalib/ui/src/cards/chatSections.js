@@ -40,6 +40,23 @@ export function scrollSectionToTop(el) {
 }
 
 /**
+ * Scroll `el`'s pane so that `range`, which starts in `el`, is on the
+ * screen with some of what comes before it above; nothing where it is.
+ * The bottom of the screen does not count: a chip drawn after this can
+ * push what is there off it.
+ * @param {Element} el
+ * @param {Range} range
+ */
+export function scrollIntoSight(el, range) {
+  const p = scrollPane(el);
+  if (!p) return;
+  const { top, bottom } = range.getBoundingClientRect();
+  const height = p.pane.clientHeight;
+  if (top >= p.top && bottom <= p.top + (height * 3) / 4) return;
+  p.pane.scrollTop += top - p.top - height / 4;
+}
+
+/**
  * The element that answers to `uuid`: the outermost one naming it. A
  * message's box is drawn by the app around what the message says, so a
  * copy of another message's `data-section-uuid` that a message carries

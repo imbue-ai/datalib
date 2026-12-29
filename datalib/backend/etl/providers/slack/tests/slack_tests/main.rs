@@ -19,6 +19,7 @@ mod involves_me;
 mod list_every;
 mod new_since_last_sync;
 mod newest_first;
+mod parents;
 mod playback_roundtrip;
 mod probe;
 mod progress_countdown;

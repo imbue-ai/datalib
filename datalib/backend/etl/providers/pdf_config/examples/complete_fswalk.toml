@@ -16,11 +16,9 @@ ignore = ["drafts/**", "**/.Trash/**"]  # gitignore-style patterns to skip, on t
                                         # .gitignore in the tree; default none
 max_bytes = "512 MiB"  # skip a larger file, with a warning naming it; the default
 ocr = false            # OCR for pages with no text: not supported yet, so it must stay false
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
+when_deleted_upstream = "keep_local_copy"  # a PDF you delete stays, marked deleted; this
+                                           # copies every PDF into the library. The
+                                           # default, "delete_local_copy", copies nothing
 
 [steps.params.fswalk]
 path = "~/Documents/papers"  # the folder to scan, and everything under it
@@ -30,7 +28,7 @@ path = "~/Documents/papers"  # the folder to scan, and everything under it
 [[steps]]
 id = "pdf/render_markdown"
 command = "datalib-step run render_markdown pdf"
-network = "any"
+network = "none"
 inputs = ["pdf/ingest"]
 reads = "pinned"
 

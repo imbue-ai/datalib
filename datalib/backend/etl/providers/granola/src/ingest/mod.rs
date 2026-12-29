@@ -19,7 +19,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::upstream::Upstream;
@@ -35,8 +34,7 @@ use sqlx::{Sqlite, Transaction};
 pub use db::{db_path_for, RawDb};
 pub use mcp::McpError;
 
-use db::Stamp;
-use schema_raw::{AccountT, MeetingsT, TranscriptsT, ACCOUNT_ROW, MEETINGS};
+use schema_raw::{MeetingsT, TranscriptsT, MEETINGS};
 use wire::{MeetingAnswer, TranscriptAnswer, Unavailable};
 
 /// The most meetings `search_meetings` answers in one page.
@@ -185,13 +183,7 @@ impl Ctx<'_> {
             serde_json::from_str(&text).context("get_account_info answered something not JSON")?;
         let now = self.now.clone();
         let tx = self.writes.tx().await?;
-        db::write::<AccountT>(
-            tx,
-            &[(ACCOUNT_ROW.to_string(), account)],
-            Stamp::FirstSeen,
-            &now,
-        )
-        .await?;
+        db::write_account(tx, &account, &now).await?;
         self.writes.wrote(1).await
     }
 
@@ -446,8 +438,8 @@ impl Fetcher<Meeting> for Meetings<'_> {
                 }
             }
         }
-        db::write::<MeetingsT>(tx, &meetings, Stamp::Fetched, self.now).await?;
-        db::write::<TranscriptsT>(tx, &transcripts, Stamp::Fetched, self.now).await?;
+        db::write::<MeetingsT>(tx, &meetings, self.now).await?;
+        db::write::<TranscriptsT>(tx, &transcripts, self.now).await?;
         Ok(())
     }
 
@@ -480,11 +472,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
 
 async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({
-        "since": opts.sync.since,
-        "workspace_notes": opts.sync.workspace_notes,
-    });
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let requests = AtomicU64::new(0);
     let mut ctx = Ctx {
         opts: &opts,
@@ -499,7 +486,7 @@ async fn download(opts: FetchOptions, found: RunProblems) -> Result<FetchSummary
     let result = run_ended::record_run_ended(result, "Granola", anything_came, &found);
     s.requests = requests.load(Ordering::Relaxed);
     let result = ctx.writes.finish_or_roll_back(result).await;
-    run.summarize(&s);
+    found.summarize_run(&s);
     result.map(|()| s)
 }
 

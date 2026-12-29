@@ -123,8 +123,13 @@ pub enum Table {
     #[serde(rename = "disk")]
     #[strum(serialize = "disk")]
     Disk,
+    /// `GET /api/pipeline/model_starts`: the search model started on a mac's
+    /// GPU, in a step or an applet.
+    #[serde(rename = "model_starts")]
+    #[strum(serialize = "model_starts")]
+    ModelStarts,
     /// What a person curated: a store under `datalib_curated/` (the
-    /// contacts app's, the problem mutes) published a new commit. A
+    /// contacts app's, the Annotations app's) published a new commit. A
     /// draft's autosave is no commit, so it sends none.
     #[serde(rename = "curated")]
     #[strum(serialize = "curated")]
@@ -210,6 +215,8 @@ enum Moved {
     Frontend,
     GridIndex,
     TimeSeriesIndex,
+    /// `system/model-start-ms`.
+    ModelStarts,
     /// A store under `datalib_curated/`, or that tree appearing.
     Curated,
     /// The watch's own marker: it delivers.
@@ -229,6 +236,9 @@ fn classify(root: &Path, path: &Path) -> Option<Moved> {
     let system = root.join("system");
     if path.parent() == Some(system.as_path()) && name.starts_with(READY_MARKER) {
         return Some(Moved::Ready);
+    }
+    if path == system.join(datalib_runtime::model_starts::FILE) {
+        return Some(Moved::ModelStarts);
     }
     let frontend = system.join("frontend");
     // A component lives under the directory; the directory itself
@@ -438,7 +448,7 @@ async fn index_head(root: &Path) -> anyhow::Result<Option<String>> {
     if !path.exists() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(&path).await?;
+    let pool = datalib_pin::open_reader_on_main(&path).await?;
     let generation = datalib_pin::generation(&pool).await;
     pool.close().await;
     Ok(generation?)
@@ -458,7 +468,7 @@ async fn store_head(path: &Path) -> anyhow::Result<Option<String>> {
     if !path.exists() {
         return Ok(None);
     }
-    let pool = datalib_pin::open_reader(path).await?;
+    let pool = datalib_pin::open_reader_on_main(path).await?;
     let head = datalib_pin::head(&pool).await;
     pool.close().await;
     Ok(head?.map(|pin| pin.commit().to_string()))
@@ -483,7 +493,7 @@ async fn curated_heads(root: &Path) -> BTreeMap<PathBuf, String> {
                 continue;
             }
             let head = async {
-                let pool = datalib_pin::open_reader(&path).await?;
+                let pool = datalib_pin::open_reader_on_main(&path).await?;
                 let head = datalib_pin::head(&pool).await;
                 pool.close().await;
                 anyhow::Ok(head?.map(|pin| pin.commit().to_string()))
@@ -568,9 +578,6 @@ async fn expand(
                 Ok(head) if head != seen.index_head => {
                     seen.index_head = head;
                     out.insert(RootEvent::IndexChanged);
-                    // A row's count leaves out the muted problems the
-                    // index holds, which this may have changed.
-                    out.insert(table(Table::ManageRows));
                 }
                 Ok(_) => {}
                 Err(e) => tracing::debug!("watch: the grid index's head is unreadable now: {e:#}"),
@@ -585,10 +592,13 @@ async fn expand(
                     tracing::debug!("watch: the time-series index's head is unreadable now: {e:#}")
                 }
             },
+            Moved::ModelStarts => {
+                out.insert(table(Table::ModelStarts));
+            }
             Moved::Curated => {
                 if curated_moved(curated_heads(root).await, &mut seen.curated_heads) {
                     out.insert(table(Table::Curated));
-                    // The mutes store is curated, and a mute moves a count.
+                    // A mute is a filing in a curated store, and moves a count.
                     out.insert(table(Table::ManageRows));
                 }
             }
@@ -677,7 +687,6 @@ enum Ears {
 /// Tells a [`spawn_fed`] watch that a file moved.
 pub struct Feed {
     root: PathBuf,
-    listeners: PathBuf,
     raw_tx: tokio::sync::mpsc::UnboundedSender<Moved>,
 }
 
@@ -696,17 +705,26 @@ impl Feed {
             _ => path.to_path_buf(),
         };
         if let Some(moved) = classify(&self.root, &resolved) {
-            hear(moved, &self.listeners, &self.raw_tx);
+            hear(moved, &self.root, &self.raw_tx);
         }
     }
 }
 
+/// Announce to the loop, which re-reads its config when told to, that the
+/// config under `root` changed. Every function here that writes the config
+/// calls this: the OS can report a write late, or never.
+pub(crate) fn announce_config(root: &Path) {
+    use datalib_supervisor_store::announce::{
+        announce, listeners_dir, CONFIG_CHANGED, FROM_SERVER,
+    };
+    announce(&listeners_dir(root), FROM_SERVER, CONFIG_CHANGED);
+}
+
 /// One move heard, from the OS or a [`Feed`]. A config change is also
-/// announced to the loop, which re-reads its config when told to.
-fn hear(moved: Moved, listeners: &Path, raw_tx: &tokio::sync::mpsc::UnboundedSender<Moved>) {
+/// announced to the loop: it may be someone else's write.
+fn hear(moved: Moved, root: &Path, raw_tx: &tokio::sync::mpsc::UnboundedSender<Moved>) {
     if moved == Moved::Config {
-        use datalib_supervisor_store::announce::{announce, CONFIG_CHANGED, FROM_SERVER};
-        announce(listeners, FROM_SERVER, CONFIG_CHANGED);
+        announce_config(root);
     }
     let _ = raw_tx.send(moved);
 }
@@ -770,7 +788,6 @@ fn start(
         raw_tx.clone(),
         listening_tx,
     ));
-    let listeners = datalib_supervisor_store::announce::listeners_dir(&root);
 
     let mut feed = None;
     let mut make_watcher: Option<MakeWatcher> = None;
@@ -782,14 +799,13 @@ fn start(
         Ears::Fed => {
             feed = Some(Feed {
                 root: root.clone(),
-                listeners,
                 raw_tx,
             });
         }
         Ears::Os => {
             let make: MakeWatcher = {
                 let (root, raw_tx) = (root.clone(), raw_tx.clone());
-                Box::new(move || watcher_for(root.clone(), listeners.clone(), raw_tx.clone()))
+                Box::new(move || watcher_for(root.clone(), raw_tx.clone()))
             };
             let mut w = match make() {
                 Ok(w) => w,
@@ -929,7 +945,6 @@ fn start(
 /// A watcher reporting what [`classify`] names under `root`.
 fn watcher_for(
     root: PathBuf,
-    listeners: PathBuf,
     raw_tx: tokio::sync::mpsc::UnboundedSender<Moved>,
 ) -> notify::Result<notify::RecommendedWatcher> {
     notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -941,7 +956,7 @@ fn watcher_for(
             );
         }
         for moved in moved_by(&root, &ev) {
-            hear(moved, &listeners, &raw_tx);
+            hear(moved, &root, &raw_tx);
         }
     })
 }
@@ -1266,6 +1281,15 @@ mod tests {
             .flat_map(|p| tables_of(p).iter().copied())
             .collect();
         assert_eq!(tables, HashSet::from([Table::Processes]));
+    }
+
+    #[test]
+    fn a_model_start_is_its_own_change() {
+        let root = Path::new("/data");
+        assert_eq!(
+            classify(root, &root.join("system/model-start-ms")),
+            Some(Moved::ModelStarts)
+        );
     }
 
     /// The reason the directory watch filters by name at all: `system/`

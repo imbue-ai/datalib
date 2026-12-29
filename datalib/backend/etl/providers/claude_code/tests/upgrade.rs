@@ -10,7 +10,8 @@ use datalib_etl::store_handle::RawStoreHandle as _;
 use datalib_etl_agent_sessions::{raw_ddl, RECORDS_BY_TRANSCRIPT};
 use datalib_etl_claude_code::ingest::schema_raw::{RecordRow, TranscriptRow, LADDER};
 use datalib_etl_claude_code::ingest::{db_path_for, RawDb};
-use datalib_sql::{test_sql, Sql};
+use datalib_etl_test_support::strings;
+use datalib_sql::test_sql;
 
 /// `records` as the builds before the rung declared it.
 const RECORDS_BY_UUID: &str = "CREATE TABLE IF NOT EXISTS records (
@@ -18,10 +19,6 @@ const RECORDS_BY_UUID: &str = "CREATE TABLE IF NOT EXISTS records (
     payload        TEXT NULL,
     transcript_id  TEXT NOT NULL
 )";
-
-async fn strings(pool: &sqlx::SqlitePool, sql: Sql) -> Vec<String> {
-    sql.query_scalar::<String>().fetch_all(pool).await.unwrap()
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_store_keyed_by_uuid_opens_keyed_by_transcript_holding_every_record() {
@@ -166,7 +163,7 @@ async fn a_store_holding_base64_opens_with_its_images_in_the_blob_store() {
     assert_eq!(
         strings(
             pool,
-            test_sql!("SELECT transcript_id || ' ' || ref_id || ' ' || blake3 FROM record_blobs")
+            test_sql!("SELECT owner_id || ' ' || name || ' ' || blake3 FROM record_blobs")
         )
         .await,
         [format!("picard r-1/image0 {png}")]
@@ -217,7 +214,7 @@ async fn a_store_opens_with_the_remote_media_its_records_load_listed() {
         strings(
             db.pool(),
             test_sql!(
-                "SELECT transcript_id || ' ' || url FROM record_remote_media \
+                "SELECT owner_id || ' ' || name FROM record_remote_media \
                  WHERE blake3 IS NULL ORDER BY id"
             )
         )

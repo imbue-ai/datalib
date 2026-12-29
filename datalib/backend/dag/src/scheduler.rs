@@ -16,12 +16,14 @@ use anyhow::{Context, Result};
 use datalib_config::Verb;
 
 use crate::events::{Event, EventSink, NoopSink, StepProgress};
-use crate::graph::Graph;
+use crate::needed_files::{Models, Needs};
 use crate::step::{
     ArtifactState, FailureKind, StepCtx, StepError, StepId, StepOutcome, StepRun, StepSpec,
     StopSignal,
 };
 use crate::subprocess::Shrink;
+use crate::Graph;
+use datalib_step_graph::Command;
 use datalib_supervisor_store::record::{LastInvocation, LoopState};
 use datalib_supervisor_store::run_state::RunState;
 
@@ -38,10 +40,19 @@ pub(crate) struct Serves {
 /// and its "now".
 pub(crate) fn invocation_env(
     base: &BTreeMap<String, String>,
+    models: &Models,
     invocation: &str,
     now: &str,
 ) -> BTreeMap<String, String> {
     let mut env = base.clone();
+    // The folder the runner puts a `needs_file` in, so the step finds it
+    // there (docs/dev/step_protocol.md §"Files your runs read").
+    if let Ok(dir) = &models.dir {
+        env.insert(
+            datalib_runtime::models::MODELS_DIR_ENV.into(),
+            dir.to_string_lossy().into_owned(),
+        );
+    }
     env.insert(
         datalib_step_protocol::env::DATALIB_DAG_INVOCATION_ID.into(),
         invocation.into(),
@@ -93,6 +104,9 @@ pub struct Runner {
     /// How long the loop hears no announcement before it looks at its
     /// store anyway (`supervisor::announce`).
     pub backstop: Duration,
+    /// Where the files a step's `--prepare` names go, and where they come
+    /// from (`crate::needed_files`).
+    pub models: Arc<Models>,
 }
 
 impl Runner {
@@ -108,7 +122,13 @@ impl Runner {
             stop_grace: crate::step::STOP_GRACE,
             reload: None,
             backstop: datalib_supervisor_store::announce::BACKSTOP,
+            models: Arc::new(Models::from_env()),
         }
+    }
+
+    pub fn models(mut self, models: Models) -> Self {
+        self.models = Arc::new(models);
+        self
     }
 
     pub fn stop_on(mut self, rx: tokio::sync::watch::Receiver<bool>) -> Self {
@@ -300,7 +320,7 @@ impl Runner {
         let data_root = self.data_root.clone();
         let sink = self.sink.clone();
         let invocation = new_invocation_id();
-        let child_env = invocation_env(&self.steps_env(), &invocation, &serves.now);
+        let child_env = invocation_env(&self.steps_env(), &self.models, &invocation, &serves.now);
         sink.emit(&Event::InvocationStart {
             step: spec.id.clone(),
             invocation: invocation.clone(),
@@ -312,12 +332,12 @@ impl Runner {
             reads: BTreeMap::new(),
         });
         async move {
-            let StepRun::Subprocess {
+            let StepRun::Subprocess(Command {
                 argv,
                 env,
                 params,
                 network,
-            } = &spec.run
+            }) = &spec.run
             else {
                 return Err(InvokeError::Failed("not a subprocess step".to_string()));
             };
@@ -788,8 +808,21 @@ fn rows_of(seals: impl Iterator<Item = Seal>) -> u64 {
     seals.map(|(_, n)| n.unwrap_or(0)).sum()
 }
 
-/// One attempt at a step: one process, or one call of an in-process step.
-/// Whether it is tried again is the tick's to say.
+/// What a run needs before its process starts.
+pub(crate) enum Before {
+    /// `--prepare` has run for the step as the config has it, and named
+    /// these files, or none.
+    Place(Option<Needs>),
+    /// It has not: the loop was already going when the step was added or
+    /// changed, or the last one failed.
+    Prepare,
+}
+
+/// One attempt at a step: one process, or one call of an in-process step,
+/// after what `before` says. Whether it is tried again is the tick's to
+/// say. Beside how it ended, what `--prepare` reported, if this ran it and
+/// it succeeded.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn invoke(
     run: &StepRun,
     ctx: StepCtx,
@@ -797,40 +830,99 @@ pub(crate) async fn invoke(
     retry: &RetryPolicy,
     sink: &Arc<dyn EventSink>,
     child_env: &BTreeMap<String, String>,
-) -> Result<StepOutcome, StepError> {
+    models: &Models,
+    before: Before,
+) -> (Option<StepOutcome>, Result<StepOutcome, StepError>) {
     sink.emit(&Event::StepStart {
         step: ctx.step_id.clone(),
         attempt,
     });
-    let res = match run {
-        StepRun::InProcess(f) => f(ctx.clone()).await,
-        StepRun::Subprocess {
+    let mut prepared = None;
+    let res = async {
+        let needs = match before {
+            Before::Place(needs) => needs,
+            Before::Prepare => {
+                let outcome = prepare_first(run, &ctx, attempt, sink, child_env).await?;
+                Needs::of(&prepared.insert(outcome).needs_files)
+            }
+        };
+        if let Some(needs) = needs {
+            crate::needed_files::put_in_place(&ctx.step_id, models, &needs, &ctx.progress).await?;
+        }
+        run_step(run, &ctx, attempt, sink, child_env, None).await
+    }
+    .await;
+    // A step interrupted mid-request can come back `transient`; trying it
+    // again would start it after the stop.
+    let res = res.map_err(|mut e| {
+        if ctx.stop.is_requested() && retry.max_attempts(e.kind) > 1 {
+            e.kind = FailureKind::Cancelled;
+        }
+        e
+    });
+    (prepared, res)
+}
+
+/// The step's `--prepare`, as part of the run it comes before: its output
+/// is in that run's log, and a stop reaches it.
+async fn prepare_first(
+    run: &StepRun,
+    ctx: &StepCtx,
+    attempt: u32,
+    sink: &Arc<dyn EventSink>,
+    child_env: &BTreeMap<String, String>,
+) -> Result<StepOutcome, StepError> {
+    let ctx = StepCtx {
+        changed_inputs: Vec::new(),
+        failed_inputs: Vec::new(),
+        reads: BTreeMap::new(),
+        checkpoint: crate::step::CheckpointSink::disconnected(),
+        ..ctx.clone()
+    };
+    run_step(run, &ctx, attempt, sink, child_env, Some(Verb::Prepare))
+        .await
+        .map_err(|mut e| {
+            e.error = e.error.context("the --prepare that runs before it failed");
+            e
+        })
+}
+
+async fn run_step(
+    run: &StepRun,
+    ctx: &StepCtx,
+    attempt: u32,
+    sink: &Arc<dyn EventSink>,
+    child_env: &BTreeMap<String, String>,
+    verb: Option<Verb>,
+) -> Result<StepOutcome, StepError> {
+    match run {
+        StepRun::InProcess(f) => match verb {
+            None => f(ctx.clone()).await,
+            Some(_) => Err(StepError::new(
+                FailureKind::Data,
+                anyhow::anyhow!("not a subprocess step"),
+            )),
+        },
+        StepRun::Subprocess(Command {
             argv,
             env,
             params,
             network,
-        } => {
+        }) => {
+            let argv: Vec<String> = argv.iter().cloned().chain(verb.map(|v| v.flag())).collect();
             crate::subprocess::run_subprocess(
-                argv,
+                &argv,
                 env,
                 params.as_deref(),
                 *network,
                 child_env,
                 attempt,
-                &ctx,
+                ctx,
                 sink,
             )
             .await
         }
-    };
-    // A step interrupted mid-request can come back `transient`; trying it
-    // again would start it after the stop.
-    res.map_err(|mut e| {
-        if ctx.stop.is_requested() && retry.max_attempts(e.kind) > 1 {
-            e.kind = FailureKind::Cancelled;
-        }
-        e
-    })
+    }
 }
 
 #[cfg(test)]
@@ -891,8 +983,10 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, version)],
                         exit: None,
                         needs_rerun: false,
+                        read_files: Default::default(),
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }
             }),
@@ -1055,8 +1149,10 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, "final")],
                         exit: None,
                         needs_rerun: false,
+                        read_files: Default::default(),
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }
             }),
@@ -1100,8 +1196,10 @@ mod tests {
                     outputs: vec![ArtifactState::versioned(&pat, version)],
                     exit: None,
                     needs_rerun: false,
+                    read_files: Default::default(),
                     store_bytes: None,
                     warnings: Vec::new(),
+                    needs_files: Vec::new(),
                 })
             }),
         )
@@ -1135,8 +1233,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "c1")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }
@@ -1249,8 +1349,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final").with_rows(5)],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1408,8 +1510,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1500,8 +1604,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1559,8 +1665,10 @@ mod tests {
                     outputs: vec![ArtifactState::versioned(&pat, "final")],
                     exit: None,
                     needs_rerun: false,
+                    read_files: Default::default(),
                     store_bytes: None,
                     warnings: Vec::new(),
+                    needs_files: Vec::new(),
                 })
             }),
         );
@@ -1654,8 +1762,10 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, "final")],
                         exit: None,
                         needs_rerun: false,
+                        read_files: Default::default(),
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }),
             )
@@ -1743,8 +1853,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -1912,8 +2024,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2161,8 +2275,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "final")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2272,8 +2388,10 @@ mod tests {
                     outputs: vec![ArtifactState::versioned(&pat, "fast-v1")],
                     exit: None,
                     needs_rerun: false,
+                    read_files: Default::default(),
                     store_bytes: None,
                     warnings: Vec::new(),
+                    needs_files: Vec::new(),
                 })
             }),
         )
@@ -2305,8 +2423,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "slow-v1")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2369,8 +2489,10 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, version)],
                         exit: None,
                         needs_rerun: false,
+                        read_files: Default::default(),
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }
             }),
@@ -2425,8 +2547,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "slow-v1")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2438,7 +2562,7 @@ mod tests {
             slow,
             quick("slow/keyword", &["slow/render"]),
             quick(
-                "unified_grid_and_search_index/qmd",
+                "unified_grid_and_search_index/index",
                 &["fast/keyword", "slow/keyword"],
             ),
         ])
@@ -2465,7 +2589,7 @@ mod tests {
             .collect();
         assert_eq!(
             finishes.last().map(String::as_str),
-            Some("unified_grid_and_search_index/qmd"),
+            Some("unified_grid_and_search_index/index"),
             "{finishes:?}"
         );
     }
@@ -2505,8 +2629,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "slow-v1")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2563,8 +2689,10 @@ mod tests {
                         outputs: vec![ArtifactState::versioned(&pat, "stable")],
                         exit: None,
                         needs_rerun: false,
+                        read_files: Default::default(),
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }),
             )
@@ -2655,8 +2783,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "early-final")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2687,8 +2817,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "late-final")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }),
@@ -2785,8 +2917,10 @@ mod tests {
                             outputs: vec![ArtifactState::versioned(&pat, "v-final")],
                             exit: None,
                             needs_rerun: false,
+                            read_files: Default::default(),
                             store_bytes: None,
                             warnings: Vec::new(),
+                            needs_files: Vec::new(),
                         })
                     }
                 }
@@ -3718,8 +3852,10 @@ mod tests {
                             .collect(),
                         exit: None,
                         needs_rerun: false,
+                        read_files: Default::default(),
                         store_bytes: None,
                         warnings: Vec::new(),
+                        needs_files: Vec::new(),
                     })
                 }),
             )

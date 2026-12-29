@@ -3,8 +3,8 @@
 //! that moves a fact fails here by name: fix the fact in doltlite.md, then
 //! the test, then whatever in the tree leaned on it. Facts about a writer
 //! and a reader in two processes live in
-//! `//datalib/backend/etl:doltlite_two_process_test` instead, but for
-//! the one about a reader's open, whose reader is the pinned CLI.
+//! `//datalib/backend/etl:doltlite_two_process_test` instead, but for the
+//! two about a reader's hold on the read lock, whose reader is the pinned CLI.
 //!
 //! Every store is a fresh tempdir file, and every connection is a single
 //! sqlx connection, so the library under test is the one the pipeline
@@ -448,6 +448,146 @@ mod locks {
         }
         reader
     }
+
+    /// Once a transaction has 64 MB of new chunks in memory, doltlite writes
+    /// them to the store under EXCLUSIVE. Upstream tries for that lock for
+    /// about 0.1 s whatever the busy timeout, so a reader catching up with a
+    /// grown store fails the transaction (dolthub/doltlite#6638); ours waits
+    /// (`drain_waits_for_readers.patch`).
+    #[tokio::test]
+    async fn a_transaction_past_64_mb_waits_out_the_busy_timeout_for_a_reader() {
+        const BUSY: Duration = Duration::from_secs(3);
+        let s = Store::new();
+        let mut writer = connect(&s.path.display().to_string(), false, BUSY).await;
+        ok(
+            &mut writer,
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, v BLOB)",
+        )
+        .await;
+        commit(&mut writer, "table").await;
+
+        let probe = std::fs::File::open(&s.path).expect("open the store to probe its locks");
+        let mut reader = CatchingUp::new(&s);
+        reader.stop_holding_the_lock(&mut writer, &probe).await;
+
+        // The rows are chunks only once they are flushed, here by `COMMIT`.
+        let over_the_limit = random_rows(40_000);
+        ok(&mut writer, &over_the_limit).await;
+        let started = std::time::Instant::now();
+        err_contains(exec(&mut writer, "COMMIT").await, "database is locked");
+        let waited = started.elapsed();
+        assert!(waited >= BUSY, "it gave up after {waited:?} of {BUSY:?}");
+        assert_eq!(shared_lock_holder(&probe), Some(reader.pid()));
+
+        reader.go_on();
+        let _ = exec(&mut writer, "ROLLBACK").await;
+        ok(&mut writer, "BEGIN").await;
+        ok(&mut writer, &over_the_limit).await;
+        ok(&mut writer, "COMMIT").await;
+        writer.close().await.unwrap();
+        drop(probe);
+    }
+
+    /// Inserts this many rows of 2,000 random bytes.
+    fn random_rows(count: u32) -> String {
+        format!(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {count}) \
+             INSERT INTO t (v) SELECT randomblob(2000) FROM n"
+        )
+    }
+
+    /// A `doltlite -readonly` process with the store open, which takes SHARED
+    /// when it is asked to read a store that has grown.
+    struct CatchingUp {
+        child: std::process::Child,
+    }
+
+    impl CatchingUp {
+        fn new(s: &Store) -> CatchingUp {
+            let child = Command::new(cli())
+                .args(["-readonly", &s.path.display().to_string()])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("start a doltlite reader");
+            let mut reader = CatchingUp { child };
+            reader.ask();
+            reader.answer();
+            reader
+        }
+
+        fn pid(&self) -> i32 {
+            self.child.id() as i32
+        }
+
+        fn ask(&mut self) {
+            use std::io::Write;
+            let stdin = self.child.stdin.as_mut().unwrap();
+            writeln!(stdin, "SELECT COUNT(*) FROM t;").expect("ask the reader");
+        }
+
+        fn answer(&mut self) {
+            use std::io::Read;
+            let stdout = self.child.stdout.as_mut().unwrap();
+            let mut byte = [0];
+            while byte != *b"\n" {
+                stdout.read_exact(&mut byte).expect("the reader's answer");
+            }
+        }
+
+        fn signal(&self, signal: rustix::process::Signal) {
+            let pid = rustix::process::Pid::from_child(&self.child);
+            rustix::process::kill_process(pid, signal).expect("signal the reader");
+        }
+
+        fn go_on(&self) {
+            self.signal(rustix::process::Signal::CONT);
+        }
+
+        /// Stop the reader where it holds SHARED, with a transaction open on
+        /// `writer`. It lets go once it has read what the store grew by, so
+        /// one stopped too late goes on and is asked again after more growth.
+        async fn stop_holding_the_lock(
+            &mut self,
+            writer: &mut SqliteConnection,
+            probe: &std::fs::File,
+        ) {
+            use rustix::process::{waitpid, Pid, Signal, WaitOptions};
+            for _ in 0..10 {
+                ok(writer, &random_rows(10_000)).await;
+                commit(writer, "more to catch up with").await;
+                ok(writer, "BEGIN").await;
+                self.ask();
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                while shared_lock_holder(probe) != Some(self.pid())
+                    && std::time::Instant::now() < deadline
+                {
+                    std::hint::spin_loop();
+                }
+                self.signal(Signal::STOP);
+                waitpid(Some(Pid::from_child(&self.child)), WaitOptions::UNTRACED)
+                    .expect("wait for the reader to stop");
+                if shared_lock_holder(probe) == Some(self.pid()) {
+                    return;
+                }
+                self.go_on();
+                self.answer();
+                ok(writer, "ROLLBACK").await;
+            }
+            panic!(
+                "the reader never stopped holding SHARED: it no longer takes the lock to catch \
+                 up, so restate this fact (docs/dev/doltlite.md § Locks and writers)"
+            );
+        }
+    }
+
+    impl Drop for CatchingUp {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
 }
 
 // ── What a read-only connection may do ──────────────────────────────
@@ -848,6 +988,53 @@ mod diffs {
             texts(&mut w, &row(&added, &dropped)).await,
             vec!["'u' '' dropped"]
         );
+    }
+
+    /// `dolt_patch` names every difference in the database, whatever
+    /// table it is in: its statements turn the one tree into the other.
+    #[tokio::test]
+    async fn a_patch_run_on_the_first_commit_makes_the_second() {
+        let (s, _) = store_with_rows().await;
+        let mut w = s.rw().await;
+        ok(&mut w, "CREATE TABLE goes (id TEXT PRIMARY KEY)").await;
+        ok(&mut w, "INSERT INTO goes VALUES ('g')").await;
+        let from = commit(&mut w, "before").await;
+        ok(&mut w, "DELETE FROM t WHERE id = 'a'").await;
+        ok(&mut w, "UPDATE t SET v = 20 WHERE id = 'b'").await;
+        ok(&mut w, "INSERT INTO t VALUES ('it''s new', 3)").await;
+        ok(&mut w, "DROP TABLE goes").await;
+        ok(&mut w, "CREATE TABLE comes (id TEXT PRIMARY KEY, n INT)").await;
+        ok(&mut w, "INSERT INTO comes VALUES ('c', 1)").await;
+        let to = commit(&mut w, "after").await;
+
+        let statements = |args: &str| {
+            format!("SELECT statement FROM dolt_patch({args}) ORDER BY statement_order")
+        };
+        let patch = texts(&mut w, &statements(&format!("'{from}', '{to}'"))).await;
+        ok(
+            &mut w,
+            &format!("SELECT dolt_checkout('-b', 'patched', '{from}')"),
+        )
+        .await;
+        for statement in &patch {
+            ok(&mut w, statement).await;
+        }
+        let made = commit(&mut w, "patched").await;
+        let tree = |at: &str| format!("SELECT dolt_hashof_db('{at}')");
+        assert_eq!(
+            text(&mut w, &tree(&made)).await,
+            text(&mut w, &tree(&to)).await,
+            "{patch:#?}"
+        );
+
+        let one_table = texts(&mut w, &statements(&format!("'{from}', '{to}', 'comes'"))).await;
+        assert!(!one_table.is_empty() && one_table.len() < patch.len());
+        assert!(
+            one_table.iter().all(|s| s.contains("comes")),
+            "{one_table:?}"
+        );
+        let range = texts(&mut w, &statements(&format!("'{from}..{to}'"))).await;
+        assert_eq!(range, patch);
     }
 
     #[tokio::test]
@@ -1319,15 +1506,25 @@ mod drafts {
     }
 
     #[tokio::test]
-    async fn a_squash_merge_is_one_commit_with_one_parent() {
+    async fn a_squash_merge_stages_and_the_commit_after_it_has_one_parent() {
         let (s, _) = store_with_draft().await;
         both_edit_riker(&s, "note", "first officer").await;
         let mut m = s.rw().await;
+        err_contains(
+            exec(&mut m, "SELECT dolt_merge('--squash', '--commit', 'draft')").await,
+            "cannot be used together",
+        );
         let main_before = head(&mut m).await;
-        let squashed = text(&mut m, "SELECT dolt_merge('--squash', 'draft')")
-            .await
-            .expect("a squash returns its commit");
-        assert_eq!(head(&mut m).await, squashed, "committed, not staged");
+        assert_eq!(
+            int(&mut m, "SELECT dolt_merge('--squash', 'draft')").await,
+            0
+        );
+        assert_eq!(head(&mut m).await, main_before, "staged, not committed");
+        assert_eq!(
+            texts(&mut m, "SELECT table_name FROM dolt_status WHERE staged").await,
+            ["p"]
+        );
+        commit(&mut m, "save").await;
         assert_eq!(parents_of_head(&mut m).await, 1);
         assert_eq!(
             text(
@@ -1344,22 +1541,21 @@ mod drafts {
                 "SELECT message FROM dolt_log() WHERE message NOT LIKE 'Initialize data repository%'"
             )
             .await,
-            [
-                "Merge branch 'draft' into main",
-                "base",
-                "edit on main"
-            ],
+            ["base", "edit on main", "save"],
             "the draft's own commits are not on main"
         );
     }
 
     #[tokio::test]
     async fn a_merge_commit_and_a_squash_both_revert() {
-        for how in ["'draft'", "'--squash', 'draft'"] {
+        for (how, staged) in [("'draft'", false), ("'--squash', 'draft'", true)] {
             let (s, _) = store_with_draft().await;
             both_edit_riker(&s, "note", "first officer").await;
             let mut m = s.rw().await;
             ok(&mut m, &format!("SELECT dolt_merge({how})")).await;
+            if staged {
+                commit(&mut m, "save").await;
+            }
             let save = head(&mut m).await;
             ok(&mut m, &format!("SELECT dolt_revert('{save}')")).await;
             let row: (String, String) = test_sql!("SELECT name, note FROM p WHERE id = 'r'")
@@ -1834,6 +2030,53 @@ mod plans {
         );
     }
 
+    /// Through edits, commits and a merge, an expression index holds what
+    /// the rows say. A row its expression fails on is refused, so one over
+    /// JSON asks `json_valid` first, and leaves out what will not parse.
+    #[tokio::test]
+    async fn an_expression_index_follows_its_rows_and_can_refuse_one() {
+        let s = Store::new();
+        let mut w = s.rw().await;
+        const BARE: &str = "payload ->> '$.g'";
+        const GUARDED: &str = "CASE WHEN json_valid(payload, 10) THEN payload ->> '$.g' END";
+        for (table, value) in [("bare", BARE), ("guarded", GUARDED)] {
+            ok(
+                &mut w,
+                &format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, payload BLOB)"),
+            )
+            .await;
+            let index = format!("CREATE INDEX {table}_by_g ON {table} ({value})");
+            ok(&mut w, &index).await;
+        }
+        let torn = |table: &str| format!("INSERT INTO {table} VALUES ('torn', 'not json')");
+        err_contains(exec(&mut w, &torn("bare")).await, "malformed JSON");
+        ok(&mut w, &torn("guarded")).await;
+        let says = |id: &str, g: &str| {
+            format!("INSERT INTO guarded VALUES ('{id}', jsonb('{{\"g\": \"{g}\"}}'))")
+        };
+        for (id, g) in [("a", "bridge"), ("b", "bridge"), ("c", "bridge")] {
+            ok(&mut w, &says(id, g)).await;
+        }
+        commit(&mut w, "rows").await;
+        ok(&mut w, "SELECT dolt_checkout('-b', 'side')").await;
+        ok(&mut w, &says("d", "bridge")).await;
+        commit(&mut w, "one more").await;
+        ok(&mut w, "SELECT dolt_checkout('main')").await;
+        ok(
+            &mut w,
+            "UPDATE guarded SET payload = jsonb('{\"g\": \"sickbay\"}') WHERE id = 'a'",
+        )
+        .await;
+        ok(&mut w, "DELETE FROM guarded WHERE id = 'b'").await;
+        commit(&mut w, "one moved, one gone").await;
+        ok(&mut w, "SELECT dolt_merge('side')").await;
+        let on_the_bridge =
+            format!("SELECT id FROM guarded INDEXED BY guarded_by_g WHERE {GUARDED} = 'bridge'");
+        assert_eq!(texts(&mut w, &on_the_bridge).await, ["c", "d"]);
+        let p = plan(&mut w, &on_the_bridge).await;
+        assert!(p.contains("guarded_by_g (<expr>=?)"), "{p}");
+    }
+
     #[tokio::test]
     async fn dbstat_is_not_supported() {
         let (s, _) = store_with_rows().await;
@@ -2031,7 +2274,7 @@ mod gc {
         let mut w = s.rw().await;
         small_commits(&mut w, 4).await;
         let open = s.size();
-        assert!(open > MIB, "four small commits left {open} bytes");
+        assert!(open >= MIB, "four small commits left {open} bytes");
         w.close().await.expect("close");
         let closed = s.size();
         assert!(
@@ -2043,7 +2286,7 @@ mod gc {
         ok(&mut w, "INSERT INTO t VALUES (100, 'one more')").await;
         commit(&mut w, "one more").await;
         assert!(
-            s.size() > MIB,
+            s.size() >= MIB,
             "a reopened store's next small commit did not zero-fill: {} bytes",
             s.size()
         );
@@ -2833,6 +3076,157 @@ mod compat {
                 Some(limit) => assert!(wal <= limit, "the -wal was not cut back: {wal} bytes"),
             }
         }
+    }
+
+    /// `VACUUM INTO` of a plain WAL file another process keeps writing is
+    /// one moment, even when the reader may not write the `-shm`: the
+    /// Lightroom ingest's snapshot of a running catalog on a mac, where the
+    /// step hold refuses the write (`lightroom/INGEST.md` §"Reading a live
+    /// catalog"). `readonly_shm=1` puts the reader in the mode a refused
+    /// write does. The writer, the pinned CLI, moves a value between two
+    /// tables in each transaction and folds its `-wal` back in every 50
+    /// pages, so a snapshot that mixed moments would not sum to zero.
+    #[tokio::test]
+    async fn a_snapshot_of_a_busy_wal_file_is_one_moment_with_a_read_only_shm() {
+        const ROWS: u64 = 20_000;
+        let s = Store::new();
+        let plain = s.path.with_file_name("busy.sqlite");
+        let mut c = connect(
+            &format!("file:{}?doltlite_engine=sqlite", plain.display()),
+            false,
+            Duration::from_secs(5),
+        )
+        .await;
+        text(&mut c, "PRAGMA journal_mode = wal").await;
+        for t in ["a", "b"] {
+            ok(
+                &mut c,
+                &format!("CREATE TABLE {t} (id INTEGER PRIMARY KEY, v, pad)"),
+            )
+            .await;
+            ok(
+                &mut c,
+                &format!(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {ROWS}) \
+                     INSERT INTO {t} SELECT i, 0, randomblob(300) FROM n"
+                ),
+            )
+            .await;
+        }
+        c.close().await.expect("close");
+
+        let held = |path: &Path| format!("file:{}?mode=ro&readonly_shm=1", path.display());
+        // Honoured: a plain read-only read makes the `-shm`, this one never does.
+        for (name, query) in [
+            ("plain.sqlite", "mode=ro"),
+            ("held.sqlite", "mode=ro&readonly_shm=1"),
+        ] {
+            let copy = s.path.with_file_name(name);
+            std::fs::copy(&plain, &copy).unwrap();
+            let read = match try_connect(
+                &format!("file:{}?{query}", copy.display()),
+                true,
+                Duration::from_secs(5),
+            )
+            .await
+            {
+                Ok(mut r) => {
+                    let read = exec(&mut r, "SELECT COUNT(*) FROM a").await;
+                    r.close().await.expect("close");
+                    read
+                }
+                Err(e) => Err(e),
+            };
+            let made_shm = copy.with_file_name(format!("{name}-shm")).exists();
+            assert_eq!(
+                made_shm,
+                name == "plain.sqlite",
+                "{name}: read {read:?}, made a -shm: {made_shm}"
+            );
+        }
+
+        let mut seed: u64 = 7;
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n + 1
+        };
+        let mut script = String::from(
+            ".timeout 60000\nPRAGMA synchronous = OFF;\nPRAGMA wal_autocheckpoint = 50;\n",
+        );
+        for _ in 0..20_000 {
+            let (id, d) = (next(ROWS), next(9));
+            script.push_str(&format!(
+                "BEGIN; UPDATE a SET v = v + {d}, pad = randomblob(300) WHERE id = {id}; \
+                 UPDATE b SET v = v - {d}, pad = randomblob(300) WHERE id = {id}; COMMIT;\n"
+            ));
+        }
+        let script_path = s.path.with_file_name("writer.sql");
+        std::fs::write(&script_path, script).unwrap();
+        let mut writer = Command::new(cli())
+            .arg(&plain)
+            .stdin(std::fs::File::open(&script_path).unwrap())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("start the CLI");
+        let shm = plain.with_file_name("busy.sqlite-shm");
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while !shm.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the writer never made busy.sqlite-shm"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        let mut moments = std::collections::BTreeSet::new();
+        let mut round = 0;
+        while writer.try_wait().unwrap().is_none() {
+            round += 1;
+            let snap = s.path.with_file_name(format!("snap-{round}.sqlite"));
+            let snapped = match try_connect(&held(&plain), true, Duration::from_secs(30)).await {
+                Ok(mut r) => {
+                    let done = exec(&mut r, &format!("VACUUM INTO '{}'", snap.display())).await;
+                    r.close().await.expect("close");
+                    done
+                }
+                Err(e) => Err(e),
+            };
+            // The writer's last close folds its `-wal` in and deletes it and
+            // the `-shm`, and a reader that may not make a `-shm` cannot open
+            // the file in that moment.
+            if let Err(e) = snapped {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while writer.try_wait().unwrap().is_none() {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "snapshot {round} failed while the writer ran: {e}"
+                    );
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                break;
+            }
+            let mut k = connect(&snap.display().to_string(), true, Duration::from_secs(5)).await;
+            assert_eq!(
+                int(
+                    &mut k,
+                    "SELECT (SELECT SUM(v) FROM a) + (SELECT SUM(v) FROM b)"
+                )
+                .await,
+                0,
+                "snapshot {round} mixed two moments"
+            );
+            moments.insert(int(&mut k, "SELECT SUM(v) FROM a").await);
+            k.close().await.expect("close");
+            std::fs::remove_file(&snap).unwrap();
+        }
+        assert!(writer.wait().unwrap().success());
+        assert!(
+            moments.len() >= 3,
+            "only {} distinct moments in {round} snapshots: the writer was not busy during them",
+            moments.len()
+        );
     }
 
     /// A writer waiting on a plain WAL file gets in between another

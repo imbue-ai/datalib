@@ -15,9 +15,12 @@ use datalib_unified_grid_and_search_index::dolt_repo::{
     SHOWN_SQL,
 };
 use datalib_unified_grid_and_search_index::people::{Counted, People};
+use datalib_unified_grid_and_search_index::places::Key;
+use datalib_unified_grid_and_search_index::query::parse_query;
 use datalib_unified_grid_and_search_index::repo::IndexRepo;
+use datalib_uri::library::source_data_uuid;
 
-use crate::dolt_backend_integration::{unique_db_path, writer};
+use crate::dolt_backend_integration::{order, unique_db_path, writer};
 use datalib_sql::{test_sql_id, Sql};
 
 const RIKER: &str = "email:riker@enterprise.org";
@@ -57,7 +60,7 @@ fn wrote(
             ))
             .author_handle(Some(handle.to_string()))
             .author(Some(name.to_string()))
-            .body("")
+            .words("")
             .document_uuid(Some(document.clone()))
             .build()
             .expect("a valid row");
@@ -81,17 +84,15 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         .source_label("Mail")
         .is_document(true)
         .created_at(Some("2369-01-01T10:00:00+00:00".to_string()))
-        .body("")
+        .item_count(Some(1))
+        .words("")
         .document_uuid(Some(uuid.to_string()))
         .build()
         .expect("a valid row");
     RenderedDocument {
-        text_hash_blake3: None,
+        heading: None,
         document_uuid: uuid.to_string(),
         source_id: "mail".into(),
-        upstream_cursor: None,
-        render_unit_key: None,
-        render_version: 1,
         rows: vec![row],
         sections: Vec::new(),
         front: Default::default(),
@@ -99,6 +100,7 @@ fn document(uuid: &str, contact: Option<NormalizedContact>) -> RenderedDocument 
         contact: contact.map(Box::new),
         filings: Vec::new(),
         photos: Vec::new(),
+        track: Vec::new(),
         images: Vec::new(),
         problems: Vec::new(),
     }
@@ -123,6 +125,64 @@ async fn asked(repo: &DoltRepo, handles: &[&str], pages: &[&str]) -> People {
     let owned = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     let rows = repo.people(&owned(handles), &owned(pages)).await;
     People::of(rows.expect("people"))
+}
+
+/// A message whose record has only its writer's handle is shown, sorted and
+/// grouped under the name on their card, its own source's before another's,
+/// and its preview names whoever it mentions the same way.
+#[tokio::test]
+async fn a_row_with_a_handle_alone_reads_as_the_name_on_the_card() {
+    let card = |source: &str, address: &str, name: &str| {
+        let mut c = record(address, &[name]);
+        c.source_id = source.into();
+        let mut md = document(&format!("card-{source}-{address}"), Some(c));
+        md.source_id = source.into();
+        md
+    };
+    let said = |uuid: &str, handle: &str, text: String| {
+        let mut md = wrote(
+            document(uuid, None),
+            handle,
+            "",
+            1,
+            "2369-01-01T10:00:00+00:00",
+        );
+        md.rows[1].author = None;
+        md.rows[1].preview = text;
+        md
+    };
+    let troi = datalib_handle::Handle::parse(TROI).unwrap().in_text();
+    let nobody = datalib_handle::Handle::email("q@continuum.test").unwrap();
+    let (repo, _w) = index_of(&[
+        card("abook", "riker@enterprise.org", "William Riker"),
+        card("mail", "riker@enterprise.org", "Number One"),
+        card("abook", "troi@enterprise.org", "Deanna Troi"),
+        said(
+            "t-1",
+            RIKER,
+            format!("Hail {troi} and {}", nobody.in_text()),
+        ),
+        said("t-2", TROI, "Aye".into()),
+        said("t-3", nobody.as_str(), "Tut".into()),
+    ])
+    .await;
+    let listed = repo
+        .ordered_uuids(&parse_query("kind:Email"), &order("author:asc"), &[])
+        .await
+        .unwrap();
+    let rows = repo.rows_by_uuids(&listed.uuids).await.unwrap();
+    let shown: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| (r.author.as_str(), r.snippet.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Deanna Troi", "Aye"),
+            ("Number One", "Hail Deanna Troi and q@continuum.test"),
+            ("", "Tut"),
+        ]
+    );
 }
 
 /// A person in many documents is one answer per source, its names those
@@ -297,6 +357,58 @@ async fn a_conversation_names_its_people_from_its_own_document() {
     );
 }
 
+/// The Library tree titles a conversation by the people it is named
+/// after: the place a level lists and the node a link opens each carry
+/// them, read as the search grid reads them, the most active first. A
+/// message in it is not called by them.
+#[tokio::test]
+async fn a_conversations_place_carries_its_people() {
+    let mut chat = document("t-1", None);
+    chat.rows[0].is_place = true;
+    chat.rows[0].set_people([
+        member(RIKER, Some("Will Riker")),
+        member(TROI, Some("Deanna Troi")),
+    ]);
+    let chat = wrote(chat, TROI, "Deanna Troi", 3, "2369-01-01T10:00:00+00:00");
+    let message = chat.rows.last().expect("what Troi wrote").uuid.clone();
+    let mut named = document("t-2", None);
+    named.rows[0].is_place = true;
+    let (repo, _w) = index_of(&[chat, named]).await;
+    let order = |people: &[datalib_unified_grid_and_search_index::search::SubjectPerson]| {
+        people.iter().map(|p| p.value.clone()).collect::<Vec<_>>()
+    };
+
+    let level = repo
+        .places(&source_data_uuid("mail"), &Key::default(), 10)
+        .await
+        .expect("list the places");
+    let by_uuid: BTreeMap<&str, Vec<String>> = level
+        .places
+        .iter()
+        .map(|p| (p.uuid.as_str(), order(&p.named_after)))
+        .collect();
+    assert_eq!(
+        by_uuid,
+        BTreeMap::from([("t-1", vec![TROI.into(), RIKER.into()]), ("t-2", vec![])])
+    );
+
+    let node = repo
+        .node("t-1")
+        .await
+        .expect("read t-1")
+        .expect("t-1 is a node");
+    assert_eq!(order(&node.named_after), [TROI, RIKER]);
+    assert_eq!(node.named_after[0].name.as_deref(), Some("Deanna Troi"));
+
+    let message = repo
+        .node(&message)
+        .await
+        .expect("read the message")
+        .expect("the message is a node");
+    assert_eq!(message.document_uuid.as_deref(), Some("t-1"));
+    assert!(order(&message.named_after).is_empty());
+}
+
 /// A card's own row is its contact, by the name it shows, and gets the
 /// handles the card carries; a row with no card is nobody's, whatever its
 /// name.
@@ -377,7 +489,9 @@ async fn a_person_in_many_documents_is_not_read_once_per_document() {
 }
 
 /// Who a handle is reads that handle's cards, the lines naming it and
-/// what it wrote by the author index, and no table whole.
+/// what it wrote by the author index, and no table whole; and never a row
+/// of `datalib_nodes` itself, which took 20 s for the people of one page
+/// when a name's source was read there.
 #[tokio::test]
 async fn who_a_handle_is_is_read_by_its_handle() {
     let (_repo, w) = index_of(&[]).await;
@@ -396,7 +510,7 @@ async fn who_a_handle_is_is_read_by_its_handle() {
             vec![
                 "SEARCH datalib_nodes USING COVERING INDEX nodes_by_author (author_handle=?)",
                 "SEARCH p USING INDEX row_people_by_handle (handle=?)",
-                "SEARCH g USING INTEGER PRIMARY KEY (rowid=?)",
+                "SEARCH s USING INTEGER PRIMARY KEY (rowid=?)",
             ],
         ),
         (
@@ -422,7 +536,57 @@ async fn who_a_handle_is_is_read_by_its_handle() {
             !plan.iter().any(|d| d.starts_with("SCAN ") && !d.contains("json_each")),
             "{plan:#?}"
         );
+        // Each statement's other tables go by one letter, and `g` was
+        // `datalib_nodes`.
+        assert!(
+            !plan.iter().any(|d| {
+                d.starts_with("SEARCH g ")
+                    || (d.starts_with("SEARCH datalib_nodes ") && !d.contains("COVERING"))
+            }),
+            "reads whole rows: {plan:#?}"
+        );
     }
+}
+
+/// A call the phone logged as it was dialled is by a handle that says no
+/// country. Whoever holds a full number with those digits is offered as a
+/// match, and never answered as who it is.
+#[tokio::test]
+async fn a_caller_with_no_country_code_is_matched_by_the_digits() {
+    let card = |key: &str, number: &str| {
+        let mut c = NormalizedContact::new("book", key, ContactKind::Person);
+        c.names = vec![key.into()];
+        c.handles = vec![ContactHandle::phone(None, number)];
+        document(key, Some(c))
+    };
+    let local = "tel_local:2025550103";
+    let (repo, _w) = index_of(&[
+        card("troi", "+1 202 555 0103"),
+        card("lwaxana", "(202) 555-0103"),
+        // The same last seven digits, and another number.
+        card("ro", "+1 907 555 0103"),
+        wrote(
+            document("call", None),
+            local,
+            "Deanna",
+            1,
+            "2369-01-01T10:00:00+00:00",
+        ),
+    ])
+    .await;
+    let got = asked(&repo, &[local], &[]).await;
+    let mut names: Vec<&str> = got.same_digits[local]
+        .iter()
+        .map(|c| c.contact.names[0].as_str())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["lwaxana", "troi"]);
+    let named: Vec<&str> = got.people[local]
+        .iter()
+        .flat_map(|c| &c.contact.names)
+        .map(String::as_str)
+        .collect();
+    assert_eq!(named, ["Deanna"], "only what the call showed");
 }
 
 /// Kalita's card writes her number the way it is dialled at home, so it

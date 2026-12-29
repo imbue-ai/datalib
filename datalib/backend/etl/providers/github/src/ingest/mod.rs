@@ -15,7 +15,6 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
-use chrono::Utc;
 use datalib_etl::bulk::BulkUpsertable;
 use datalib_etl::raw_store::Sealer;
 use datalib_etl_forge_ingest_common::{
@@ -28,11 +27,11 @@ use datalib_etl_web::http::{
 };
 use datalib_time::IsoOffsetTimestamp;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
 pub use datalib_etl_forge_ingest_common::PER_PAGE;
-pub use db::{block_on_load_all, db_path_for, LoadedChild, LoadedPullRequest, LoadedRaw, RawDb};
+pub use db::{db_path_for, RawDb};
 
 use schema_raw::{pr_pk, GithubAttachmentRow, GithubRemoteMediaRow, PullRequestRow};
 
@@ -144,7 +143,7 @@ fn github_retryability(resp: &HttpResponse) -> Retryability {
     if resp.header("x-ratelimit-remaining") == Some("0") {
         let retry_after = resp.header("x-ratelimit-reset").and_then(|reset| {
             reset.parse::<i64>().ok().map(|ts| {
-                let now = chrono::Utc::now().timestamp();
+                let now = jiff::Timestamp::now().as_second();
                 Duration::from_secs(((ts - now).max(0) as u64).saturating_add(1))
             })
         });
@@ -190,7 +189,7 @@ impl Forge for Github<'_> {
     }
 
     async fn store_self(&self, me: &Value) -> Result<()> {
-        self.db.upsert_self_identity(me, self.now).await
+        self.db.store_account(me, self.now).await
     }
 
     async fn search(
@@ -386,10 +385,7 @@ pub fn since_param(stamp: &str) -> String {
 
 /// `at` as GitHub spells `updated_at`: UTC, to the second, `Z`.
 pub fn stamp(at: &IsoOffsetTimestamp) -> String {
-    at.inner()
-        .with_timezone(&Utc)
-        .format("%Y-%m-%dT%H:%M:%SZ")
-        .to_string()
+    IsoOffsetTimestamp::from_timestamp(at.timestamp()).to_rfc9557_secs()
 }
 
 pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
@@ -398,13 +394,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
         github_retryability,
         opts.latchkey.clone(),
     );
-    let run_config = json!({
-        "scopes": opts.scopes,
-        "refresh_window_days": opts.refresh_window_days,
-        "max_prs": opts.max_prs,
-        "targets": opts.targets,
-        "full_sync": opts.full_sync,
-    });
     sync(
         &Github {
             db: &opts.db,
@@ -422,7 +411,6 @@ pub async fn fetch(opts: FetchOptions) -> Result<FetchSummary> {
             sleep_between: opts.sleep_between,
             progress: &opts.progress,
             sealer: opts.sealer.as_ref(),
-            run_config,
         },
     )
     .await
@@ -528,7 +516,7 @@ mod tests {
                 Some(7),
                 "{status}: retry-after comes first"
             );
-            let reset = (chrono::Utc::now().timestamp() + 1000).to_string();
+            let reset = (jiff::Timestamp::now().as_second() + 1000).to_string();
             let until_reset = waits(&answer(
                 status,
                 &[

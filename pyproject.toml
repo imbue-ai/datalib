@@ -24,7 +24,7 @@ dev = [
     # checks what docs/dev/doltlite.md tells a Python program to do. The
     # version is DOLTLITE_VERSION's; `//tools:version_pins_test` holds
     # them together.
-    "doltlite==0.51.16",
+    "doltlite==0.51.20",
     # `//tools:zizmor_test` checks `.github/` with it.
     "zizmor>=1.33.1",
 ]
@@ -48,6 +48,7 @@ include = [
     "datalib/backend/etl/providers/lightroom/tests/capture_time",
     "datalib/backend/lightroom_retime/tests",
     "datalib/reader",
+    "examples",
     "scripts",
     "tests/fixtures",
     "tools",
@@ -67,3 +68,10 @@ exclude = [
 # `//tools/lint:pyright_test`, which runs in a sandbox that has no such
 # directory.
 pythonVersion = "3.13"
+# An example library's scripts import the corpus tooling it shares by
+# putting `tests/fixtures` on `sys.path`, as Bazel's `imports` does, and its
+# search questions the eval in `scripts`.
+executionEnvironments = [
+    { root = "examples/pride_and_prejudice", extraPaths = ["tests/fixtures", "scripts"] },
+    { root = "." },
+]

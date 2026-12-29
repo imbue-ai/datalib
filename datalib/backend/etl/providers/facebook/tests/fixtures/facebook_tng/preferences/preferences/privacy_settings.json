@@ -1,0 +1,42 @@
+{
+  "media": [],
+  "label_values": [
+    {
+      "title": "Settings",
+      "dict": [
+        {
+          "label": "Who can see your future posts?",
+          "value": "Your friends"
+        },
+        {
+          "label": "Who can see your friends list?",
+          "value": "Your friends"
+        },
+        {
+          "label": "Who can see your birthday?",
+          "value": "Your friends"
+        },
+        {
+          "label": "Who can see your hometown?",
+          "value": "Your friends"
+        },
+        {
+          "label": "Who can see your current city?",
+          "value": "Your friends"
+        },
+        {
+          "label": "Who can see your phone number?",
+          "value": "Your friends"
+        },
+        {
+          "label": "Who can see your followers?",
+          "value": "Your friends"
+        }
+      ]
+    },
+    {
+      "label": "Last reviewed"
+    }
+  ],
+  "fbid": "170100000000406"
+}

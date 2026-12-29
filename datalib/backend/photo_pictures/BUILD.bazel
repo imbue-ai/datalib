@@ -1,7 +1,9 @@
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 
-# The pictures a photo's own app drew of it, for every source of photos:
-# which are on this computer, which to read for a size, and their bytes.
+# The pictures of a photo, for every source of photos: the ones its own app
+# drew, and its original drawn as the app shows it where the app drew none
+# large enough; which are on this computer, which to read for a size, and
+# their bytes.
 # Linked by the photos applet and by `datalib-step`'s `embed_images`;
 # each app's own layout is in `lightroom_previews` and
 # `apple_photos_derivatives`.
@@ -13,6 +15,7 @@ rust_library(
     visibility = ["//datalib:__subpackages__"],
     deps = [
         "//datalib/backend/apple_photos_derivatives:datalib_apple_photos_derivatives",
+        "//datalib/backend/image_decode:datalib_image_decode",
         "//datalib/backend/lightroom_previews:datalib_lightroom_previews",
         "//datalib/backend/photo_schema:datalib_photo_schema",
         "@datalib_crates//:anyhow",

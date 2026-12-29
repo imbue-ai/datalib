@@ -2,11 +2,12 @@
 
 *Proposal (2026-10-08), partly built. Built: the `fields` table,
 drafts, the save with its stale check, their routes (autosave is
-`PUT …/draft`, not `PATCH`), the card as a viewer, and the card as an
-editor of the name, note, fields and photo, with the three-way marks,
-how each address or number field stands against the links, and copying
-from sources (see [`../contacts.md`](../contacts.md) §"Fields, and
-editing a contact through a draft"). The live push is the existing
+`PUT …/draft`, not `PATCH`), and the card as a viewer (see
+[`../contacts.md`](../contacts.md) §"Fields, and editing a contact
+through a draft"). The editor this plan describes was built, then taken
+out of the app on 2026-12-16: a person's page is about which handles are
+theirs, and the form hid that. The last tree with it is e60ea6ef1
+(`ContactEditor.ce.vue`, `contactEdit.ts`, `contactFields.ts`). The live push is the existing
 `curated` frame, not a `LiveTable` variant. Not built: history and
 undo, the export, and publishing to CardDAV. The contacts app's
 store, its routes and how chips read it are in

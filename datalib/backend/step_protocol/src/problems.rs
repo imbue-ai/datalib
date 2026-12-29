@@ -6,62 +6,15 @@
 use serde::{Deserialize, Serialize};
 
 crate::closed_set! {
-    /// How loudly the app shows a problem. The count on the Manage row is
-    /// errors and warnings; `info` is a grid filter and never a count.
+    /// Whether something was lost. A finding that says nothing was is a
+    /// log line, not a problem.
+    #[derive(Default)]
     pub enum Severity {
+        /// The record, or the part of it, is not in the library.
+        #[default]
         Error = "error",
+        /// It is, but not all of it, or not as upstream had it.
         Warning = "warning",
-        Info = "info",
-    }
-}
-
-impl Severity {
-    /// The severity of a problem that names none: a record that was lost
-    /// is an error, one that was degraded a warning, one that survived
-    /// intact a finding.
-    pub fn default_for(outcome: Outcome) -> Severity {
-        match outcome {
-            Outcome::Dropped => Severity::Error,
-            Outcome::Nulled => Severity::Warning,
-            Outcome::Ok => Severity::Info,
-        }
-    }
-}
-
-crate::closed_set! {
-    /// Which stage noticed the problem. The fix is in a different place
-    /// for each.
-    pub enum Stage {
-        /// Fetching the record from upstream.
-        Fetch = "fetch",
-        /// Deserializing the stored payload.
-        Parse = "parse",
-        /// Projecting it to markdown.
-        Render = "render",
-        /// Building the record's row in the grid.
-        DatalibNode = "datalib_node",
-        /// Reading a source's time series.
-        TimeSeries = "time_series",
-        /// Listing a calendar's occurrences.
-        Occurrences = "occurrences",
-        /// Embedding a record for search by meaning.
-        Embed = "embed",
-        /// The step's process as a whole, outside any one record: what the
-        /// runner saw it do.
-        Run = "run",
-    }
-}
-
-crate::closed_set! {
-    /// What happened to the record the problem is about. Kept apart from
-    /// [`Severity`], which is how it is shown.
-    pub enum Outcome {
-        /// The record did not reach the index at all.
-        Dropped = "dropped",
-        /// It did, with at least one field discarded.
-        Nulled = "nulled",
-        /// It did, intact: a finding that claims nothing was lost.
-        Ok = "ok",
     }
 }
 
@@ -93,25 +46,26 @@ crate::closed_set! {
         /// The download once stored this attachment's bytes, and they are
         /// gone; it renders without them.
         BlobMissing = "blob_missing",
-        /// A limit in the config said not to fetch this record. Nothing
-        /// failed, but the record is not in the mirror.
+        /// A size limit said not to fetch this record or a part of it:
+        /// the config's, the download's own, or the service's (an export
+        /// Google will not make past 10 MB). Nothing failed, but what it
+        /// covers is not in the mirror.
         OverSizeLimit = "over_size_limit",
-        /// A configured entry (a label, a channel) that upstream does not
-        /// have; reported every run until the config is corrected.
+        /// What was asked for is not there: a configured entry (a label,
+        /// a channel) upstream does not have, or a file a record names
+        /// that is missing from the export or the folder.
         NotFound = "not_found",
-        /// A configured entry that exists and this credential cannot read.
+        /// Something that exists and this credential may not read: a
+        /// configured entry, or a part of a record its owner keeps from
+        /// this account (a Drive file with download turned off).
         Forbidden = "forbidden",
         /// A setting the run did not use because another one the config
-        /// gives takes its place.
+        /// gives takes its place, or an id a record gives itself that
+        /// another record already has.
         Ignored = "ignored",
-        /// A unit a render looked at produced no document, though its rows
-        /// are still upstream; an earlier document is kept.
-        NoDocument = "no_document",
         /// A configured entry upstream has sent nothing new for a while,
         /// such as a sensor out of battery.
         Silent = "silent",
-        /// Nothing was lost; a finding worth publishing.
-        Noted = "noted",
         /// The record has no picture this could read, such as a photo its
         /// app has drawn no preview of; it is not in search by meaning.
         NoPicture = "no_picture",
@@ -121,6 +75,12 @@ crate::closed_set! {
         /// A process of a step held to no network tried to reach it and
         /// was refused; the row names the program and what it tried.
         NetworkRefused = "network_refused",
+        /// A process of a step tried to write where its sandbox does not
+        /// let it, on a mac; the row names the program and the path.
+        WriteRefused = "write_refused",
+        /// A process of a step tried to read a file its sandbox keeps from
+        /// it, on a mac, such as the server's API token.
+        ReadRefused = "read_refused",
     }
 }
 
@@ -131,7 +91,7 @@ crate::closed_set! {
         Markdown = "markdown",
         /// The step's own key for the record, file or part of its run:
         /// `<table>:<id>`, `file:<path>`, `listing:<name>`,
-        /// `phase:<name>`, or `process:<program>` for a run-stage row.
+        /// `phase:<name>`, or `process:<program>` for one the runner found.
         /// What a [`Covered`] line matches.
         Entity = "entity",
     }
@@ -141,14 +101,12 @@ crate::closed_set! {
 /// fills the rest of the row (its id, the step's group, the times).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
-    pub stage: Stage,
     pub scope_kind: ScopeKind,
     pub scope_key: String,
-    pub outcome: Outcome,
     pub reason: Reason,
-    /// [`Severity::default_for`] the outcome when `None`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub severity: Option<Severity>,
+    /// An error where the line says none.
+    #[serde(default)]
+    pub severity: Severity,
     /// What happened, in a few words: `HTTP 404`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sample: String,
@@ -174,20 +132,12 @@ pub struct Problem {
 
 impl Problem {
     /// A problem with only the fields every one has.
-    pub fn new(
-        stage: Stage,
-        scope_kind: ScopeKind,
-        scope_key: impl Into<String>,
-        outcome: Outcome,
-        reason: Reason,
-    ) -> Problem {
+    pub fn new(scope_kind: ScopeKind, scope_key: impl Into<String>, reason: Reason) -> Problem {
         Problem {
-            stage,
             scope_kind,
             scope_key: scope_key.into(),
-            outcome,
             reason,
-            severity: None,
+            severity: Severity::default(),
             sample: String::new(),
             item_uuid: None,
             field: None,

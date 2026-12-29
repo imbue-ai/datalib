@@ -10,9 +10,9 @@ use datalib_unified_grid_and_search_index::places::Node;
 use super::Index;
 
 /// An error is `{"error": …}`, as the gateway's own are.
-type Refusal = (StatusCode, Json<serde_json::Value>);
+pub(super) type Refusal = (StatusCode, Json<serde_json::Value>);
 
-fn refuse(status: StatusCode, why: String) -> Refusal {
+pub(super) fn refuse(status: StatusCode, why: String) -> Refusal {
     (status, Json(serde_json::json!({ "error": why })))
 }
 

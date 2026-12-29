@@ -15,7 +15,7 @@ use datalib_schema::search_terms::{
 use datalib_sql::{sql, sql_id, Sql};
 use sqlx::SqliteConnection;
 
-/// Rewrite the terms of the grid rows `uuids` names, as `datalib_nodes` holds
+/// Rewrite the terms of the nodes `uuids` names, as `datalib_nodes` holds
 /// them on `conn` now: a row it no longer holds only loses its terms.
 /// Says after each part how many of the rows are done, of how many: a
 /// source that changed every row takes minutes here. Returns the terms
@@ -70,23 +70,20 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
     ] {
         sql.query().execute(&mut *conn).await?;
     }
-    for chunk in uuids.chunks(CHUNK) {
-        let p = placeholders(chunk.len(), 1);
-        for sql in [
-            format!(
-                "INSERT OR IGNORE INTO temp.cleared SELECT row_id FROM rows WHERE uuid IN ({p})"
-            ),
-            format!(
-                "INSERT OR IGNORE INTO temp.cleared SELECT rowid FROM datalib_nodes WHERE uuid IN ({p})"
-            ),
-        ] {
-            // Audited: a placeholder per value, every value bound.
-            let mut q = Sql::dynamic(sql_id!("etl.render.terms.stage_cleared_rows"), sql).query();
-            for uuid in chunk {
-                q = q.bind(uuid);
-            }
-            q.execute(&mut *conn).await?;
-        }
+    let uuids_json = serde_json::to_string(uuids)?;
+    for sql in [
+        sql!(
+            "etl.render.terms.stage_cleared_term_rows",
+            "INSERT OR IGNORE INTO temp.cleared SELECT row_id FROM rows \
+             WHERE uuid IN (SELECT value FROM json_each(?))"
+        ),
+        sql!(
+            "etl.render.terms.stage_cleared_grid_rows",
+            "INSERT OR IGNORE INTO temp.cleared SELECT rowid FROM datalib_nodes \
+             WHERE uuid IN (SELECT value FROM json_each(?))"
+        ),
+    ] {
+        sql.query().bind(&uuids_json).execute(&mut *conn).await?;
     }
     for sql in [
         sql!(
@@ -107,27 +104,36 @@ async fn write_part(conn: &mut SqliteConnection, uuids: &[String]) -> Result<usi
             "DELETE FROM row_people INDEXED BY row_people_by_row \
              WHERE row_id IN (SELECT row_id FROM temp.cleared)"
         ),
+        sql!(
+            "etl.render.terms.write_part.delete_row_sources",
+            "DELETE FROM row_sources WHERE row_id IN (SELECT row_id FROM temp.cleared)"
+        ),
     ] {
         sql.query().execute(&mut *conn).await?;
     }
-    for chunk in uuids.chunks(CHUNK) {
-        // Audited: a placeholder per value, every value bound.
-        let sql = Sql::dynamic(
-            sql_id!("etl.render.terms.insert_rows_from_grid"),
-            format!(
-                "INSERT INTO rows (row_id, uuid, doc_row_id, is_document) \
-             SELECT g.rowid, g.uuid, d.rowid, g.is_document FROM datalib_nodes g \
-             LEFT JOIN datalib_nodes d ON d.uuid = g.document_uuid WHERE g.uuid IN ({})",
-                placeholders(chunk.len(), 1)
-            ),
-        );
-        let mut q = sql.query();
-        for uuid in chunk {
-            q = q.bind(uuid);
-        }
-        q.execute(&mut *conn).await?;
-    }
+    sql!(
+        "etl.render.terms.insert_rows_from_grid",
+        "INSERT INTO rows (row_id, uuid, doc_row_id, is_document) \
+         SELECT g.rowid, g.uuid, d.rowid, g.is_document FROM datalib_nodes g \
+         LEFT JOIN datalib_nodes d ON d.uuid = g.document_uuid \
+         WHERE g.uuid IN (SELECT value FROM json_each(?))"
+    )
+    .query()
+    .bind(&uuids_json)
+    .execute(&mut *conn)
+    .await?;
     write_row_people(conn, &rows).await?;
+    sql!(
+        "etl.render.terms.write_part.insert_row_sources",
+        "INSERT INTO row_sources (row_id, source_id) \
+         SELECT g.rowid, g.source_id FROM datalib_nodes g WHERE g.rowid IN (\
+           SELECT p.row_id FROM row_people p INDEXED BY row_people_by_row \
+            WHERE p.row_id IN (SELECT row_id FROM temp.cleared))"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("write the sources of the rows that name people")?;
     let terms = every_term(&rows)?;
     for chunk in terms.chunks(CHUNK) {
         // Audited: three placeholders per term, every value bound.
@@ -239,23 +245,51 @@ async fn write_row_people(conn: &mut SqliteConnection, rows: &[SearchTermSource]
     Ok(())
 }
 
+/// Fill `row_sources` from the rows the index holds when it is empty and
+/// `row_people` is not: after a build added it or changed its shape.
+/// Whether it did.
+pub(crate) async fn fill_row_sources_when_empty(conn: &mut SqliteConnection) -> Result<bool> {
+    let empty: bool = sql!(
+        "etl.render.terms.row_sources_is_empty_beside_people",
+        "SELECT NOT EXISTS (SELECT 1 FROM row_sources) AND EXISTS (SELECT 1 FROM row_people)"
+    )
+    .query_scalar()
+    .fetch_one(&mut *conn)
+    .await?;
+    if !empty {
+        return Ok(false);
+    }
+    sql!(
+        "etl.render.terms.fill_row_sources",
+        "INSERT INTO row_sources (row_id, source_id) \
+         SELECT g.rowid, g.source_id FROM datalib_nodes g \
+          WHERE g.rowid IN (SELECT row_id FROM row_people)"
+    )
+    .query()
+    .execute(&mut *conn)
+    .await
+    .context("fill the sources of the rows that name people")?;
+    Ok(true)
+}
+
 fn people_of(row: &SearchTermSource) -> Result<Vec<RowPerson>> {
     match row.people.as_deref() {
         Some(json) => decode_people(json)
             .map_err(anyhow::Error::msg)
-            .with_context(|| format!("grid row {}", row.uuid)),
+            .with_context(|| format!("node {}", row.uuid)),
         None => Ok(Vec::new()),
     }
 }
 
 /// Every `(handle, name)` pair a row showed: its author's, read from
-/// `nodes_by_author` alone, and the rest, from `row_people_by_handle`
+/// `nodes_by_author_name` alone, and the rest, from `row_people_by_handle`
 /// alone. Pinned, so a dropped or renamed index fails the pass instead of
 /// reading every row (#1803).
 const SHOWN: Sql = sql!(
     "etl.render.terms.list_names_shown",
-    "SELECT DISTINCT author_handle, trim(author) FROM datalib_nodes INDEXED BY nodes_by_author \
-      WHERE author_handle > '' AND trim(author_handle) > '' AND trim(author) > '' \
+    "SELECT DISTINCT author_handle, trim(author) FROM datalib_nodes INDEXED BY nodes_by_author_name \
+      WHERE author_handle > '' AND author > '' \
+        AND trim(author_handle) > '' AND trim(author) > '' \
      UNION \
      SELECT DISTINCT handle, name FROM row_people INDEXED BY row_people_by_handle \
       WHERE handle IS NOT NULL AND name IS NOT NULL"
@@ -425,28 +459,20 @@ async fn rows_by_uuid(
     conn: &mut SqliteConnection,
     uuids: &[String],
 ) -> Result<Vec<SearchTermSource>> {
-    let mut out = Vec::new();
-    for chunk in uuids.chunks(CHUNK) {
-        // Audited: a placeholder per value, every value bound.
-        let sql = Sql::dynamic(
-            sql_id!("etl.render.terms.read_datalib_nodes_for_terms"),
-            format!(
-                "SELECT {} FROM datalib_nodes WHERE uuid IN ({})",
-                SearchTermSource::COLUMNS,
-                placeholders(chunk.len(), 1)
-            ),
-        );
-        let mut q = sql.query_as::<SearchTermSource>();
-        for uuid in chunk {
-            q = q.bind(uuid);
-        }
-        out.extend(
-            q.fetch_all(&mut *conn)
-                .await
-                .context("read changed datalib_nodes")?,
-        );
-    }
-    Ok(out)
+    // Audited: the columns are `SearchTermSource`'s own constant; the
+    // uuids are bound.
+    Sql::dynamic(
+        sql_id!("etl.render.terms.read_datalib_nodes_for_terms"),
+        format!(
+            "SELECT {} FROM datalib_nodes WHERE uuid IN (SELECT value FROM json_each(?))",
+            SearchTermSource::COLUMNS,
+        ),
+    )
+    .query_as::<SearchTermSource>()
+    .bind(serde_json::to_string(uuids)?)
+    .fetch_all(&mut *conn)
+    .await
+    .context("read changed datalib_nodes")
 }
 
 /// Every term of `rows`: what each derives from its columns, then what
@@ -457,7 +483,7 @@ fn every_term(rows: &[SearchTermSource]) -> Result<Vec<(&SearchTermSource, Searc
         let supplied = match row.supplied_terms.as_deref() {
             Some(json) => decode_supplied(json)
                 .map_err(anyhow::Error::msg)
-                .with_context(|| format!("grid row {}", row.uuid))?,
+                .with_context(|| format!("node {}", row.uuid))?,
             None => Vec::new(),
         };
         let people = people_of(row)?;
@@ -480,12 +506,7 @@ fn every_term(rows: &[SearchTermSource]) -> Result<Vec<(&SearchTermSource, Searc
 const CHUNK: usize = 500;
 
 fn placeholders(rows: usize, per_row: usize) -> String {
-    let one = if per_row == 1 {
-        "?".to_string()
-    } else {
-        format!("({})", vec!["?"; per_row].join(", "))
-    };
-    vec![one; rows].join(", ")
+    vec![format!("({})", vec!["?"; per_row].join(", ")); rows].join(", ")
 }
 
 #[cfg(test)]
@@ -573,20 +594,18 @@ mod tests {
             .kind(datalib_schema::kinds::Kind::new("Chat"))
             .source_label("Claude")
             .is_document(true)
+            .item_count(Some(1))
             .created_at(Some("2026-01-01T09:00:00+00:00".to_string()))
             .name(Some(title.to_string()))
             .author_handle(Some(handle.to_string()))
-            .body("")
+            .words("")
             .document_uuid(Some(uuid.to_string()))
             .build()
             .unwrap();
         RenderedDocument {
-            text_hash_blake3: None,
+            heading: None,
             document_uuid: uuid.to_string(),
             source_id: "enterprise".into(),
-            upstream_cursor: None,
-            render_unit_key: None,
-            render_version: 1,
             rows: vec![row],
             sections: Vec::new(),
             front: Default::default(),
@@ -594,6 +613,7 @@ mod tests {
             contact: None,
             filings: Vec::new(),
             photos: Vec::new(),
+            track: Vec::new(),
             images: Vec::new(),
             problems: Vec::new(),
         }
@@ -682,6 +702,11 @@ mod tests {
             "{plan:?}"
         );
         assert!(!plan.iter().any(|p| p == "SCAN row_people"), "{plan:?}");
+        assert!(
+            plan.iter()
+                .any(|p| p.contains("datalib_nodes USING COVERING INDEX nodes_by_author_name")),
+            "{plan:?}"
+        );
     }
 
     /// A forged `From: "picard@enterprise.org" <q@continuum.test>` made
@@ -833,6 +858,48 @@ mod tests {
         for gone in ["email:riker@enterprise.org", "email:picard@enterprise.org"] {
             assert_eq!(names_of(gone).await, Vec::<String>::new(), "{gone}");
         }
+    }
+
+    /// `row_sources` has the source of each row with a line in
+    /// `row_people`, and no other: a row with nobody in it has none, one
+    /// another source takes over says so, and one removed goes.
+    #[tokio::test]
+    async fn the_sources_of_rows_that_name_people_follow_the_rows() {
+        use datalib_schema::row_people::PersonRole;
+        let g = Grid::new().await;
+        let to = |source: &str, uuid: &str| {
+            let mut md = doc(uuid, "email:picard@enterprise.org", "Away team");
+            md.source_id = source.into();
+            md.rows[0].set_people([RowPerson::new(
+                PersonRole::To,
+                Some("email:riker@enterprise.org".into()),
+                None,
+            )
+            .unwrap()]);
+            md
+        };
+        let sources = || async {
+            test_sql!(
+                "SELECT coalesce(r.uuid, 'no row'), s.source_id FROM row_sources s \
+                 LEFT JOIN rows r ON r.row_id = s.row_id ORDER BY 1"
+            )
+            .query_as::<(String, String)>()
+            .fetch_all(&g.pool)
+            .await
+            .unwrap()
+        };
+        let of = |uuid: &str, source: &str| (uuid.to_string(), source.to_string());
+
+        let nobody = doc("c-c", "email:troi@enterprise.org", "Bridge");
+        g.seal(&[to("mail", "c-a"), to("mail", "c-b"), nobody], &[])
+            .await;
+        assert_eq!(sources().await, [of("c-a", "mail"), of("c-b", "mail")]);
+
+        g.seal(&[to("slack", "c-a")], &[]).await;
+        assert_eq!(sources().await, [of("c-a", "slack"), of("c-b", "mail")]);
+
+        g.seal(&[], &["c-b"]).await;
+        assert_eq!(sources().await, [of("c-a", "slack")]);
     }
 
     fn supplied(md: &mut RenderedDocument, terms: &[(SearchTermKind, &str)]) {

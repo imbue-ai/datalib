@@ -1,8 +1,7 @@
 //! Notion synth → playback → download round-trip.
 
-use std::collections::HashMap;
+use datalib_etl_test_support::write_event;
 
-use datalib_etl::event_store::{diff_and_save, make_record};
 use datalib_etl_notion::ingest::{fetch, FetchOptions, RawDb};
 use datalib_etl_notion::synthesize::NotionSynth;
 use datalib_etl_web::playback;
@@ -10,10 +9,7 @@ use datalib_etl_web::synthesize::Synthesizer;
 use serde_json::{json, Map, Value};
 use tempfile::tempdir;
 
-fn write_event(api: &std::path::Path, entity: &str, key: Map<String, Value>, raw: Value) {
-    let rec = make_record(key, raw);
-    diff_and_save(api, entity, &[rec], &HashMap::new(), |r| r.to_string()).unwrap();
-}
+use crate::support::{stored_anchors, stored_bodies, stored_users};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn notion_synth_playback_extract_roundtrip() {
@@ -112,24 +108,24 @@ async fn notion_synth_playback_extract_roundtrip() {
     let summary = playback::scope(&playback, download).await.unwrap();
     assert_eq!(summary.new_pages, 1);
 
-    let pages = out.load_pages().await.unwrap();
+    let pages = out.load_payloads("pages").await.unwrap();
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0]["id"], pid);
-    let bodies = out.load_page_markdown().await.unwrap();
+    let bodies = stored_bodies(&out).await;
     assert_eq!(bodies.len(), 1);
     assert_eq!(bodies[0].0, pid);
     assert!(bodies[0].1.contains("A paragraph."));
-    let comments = out.load_comments().await.unwrap();
+    let comments = out.load_payloads("comments").await.unwrap();
     assert_eq!(comments.len(), 1);
-    assert_eq!(comments[0].0["id"], cid);
+    assert_eq!(comments[0]["id"], cid);
 
     // Page authors need the users table; comment authors do not.
-    let names = out.load_user_names().await.unwrap();
-    assert_eq!(names.get(uid).map(String::as_str), Some("Jean-Luc Picard"));
+    let users = stored_users(&out).await;
+    assert_eq!(users, [(uid.into(), Some("Jean-Luc Picard".into()), None)]);
 
     // And the comment's anchor must be recoverable, or the thread reads
     // as a reply to nothing.
-    let anchors = out.load_comment_anchors().await.unwrap();
+    let anchors = stored_anchors(&out).await;
     assert_eq!(
         anchors.get(bid).map(String::as_str),
         Some("Warp core alignment")

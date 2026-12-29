@@ -53,7 +53,7 @@ def _tracked_markdown(root: Path, paths: list[str]) -> list[str]:
         ["git", "ls-files", "-z", "--", *(specs or ["*.md"])],
         cwd=root,
         check=True,
-        capture_output=True,
+        stdout=subprocess.PIPE,
         text=True,
     ).stdout
     return sorted(p for p in out.split("\0") if p and not p.startswith(SKIP_PREFIXES))
@@ -142,7 +142,7 @@ def main() -> int:
         subprocess.run(
             ["git", "rev-parse", "--show-toplevel"],
             check=True,
-            capture_output=True,
+            stdout=subprocess.PIPE,
             text=True,
         ).stdout.strip()
     )

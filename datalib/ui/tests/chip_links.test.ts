@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   contactFromUri,
   contactPageFromUri,
-  entityFromUri,
   handleFromUri,
   uriFromHandle,
   writeContactPage,
@@ -18,6 +17,7 @@ describe("handleFromUri / uriFromHandle", () => {
     for (const [handle, uri] of [
       ["email:riker@enterprise.org", "mailto:riker@enterprise.org"],
       ["tel:+15550123456", "tel:+15550123456"],
+      ["tel_local:2025550103", "datalib:handle/tel_local/2025550103"],
       ["slack:T01/U02", "slack://user?team=T01&id=U02"],
       ["discord:175928847299117063", "datalib:handle/discord/175928847299117063"],
       [
@@ -32,6 +32,7 @@ describe("handleFromUri / uriFromHandle", () => {
       ["facebook:deleted/1000000002", "datalib:handle/facebook/deleted/1000000002"],
       ["linkedin:jlpicard", "https://www.linkedin.com/in/jlpicard"],
       ["google:name/Geordi La Forge", "datalib:handle/google/name/Geordi%20La%20Forge"],
+      ["google:id/110000000000000001708", "datalib:handle/google/id/110000000000000001708"],
       ["linkedin:jürgen-müller-1a2b", "https://www.linkedin.com/in/j%C3%BCrgen-m%C3%BCller-1a2b"],
       ["github:data-soong", "datalib:handle/github/data-soong"],
       ["github:dependabot[bot]", "datalib:handle/github/dependabot%5Bbot%5D"],
@@ -41,6 +42,14 @@ describe("handleFromUri / uriFromHandle", () => {
         "datalib:handle/notion/00000001-1701-4d00-8000-000000000001",
       ],
       ["whatsapp:100000000000108", "datalib:handle/whatsapp/100000000000108"],
+      [
+        "apple_photos:c1d2e3f4-0081-4000-8000-000000000081",
+        "datalib:handle/apple_photos/c1d2e3f4-0081-4000-8000-000000000081",
+      ],
+      [
+        "lightroom:c1d2e3f4-0207-4000-8000-000000000207",
+        "datalib:handle/lightroom/c1d2e3f4-0207-4000-8000-000000000207",
+      ],
       ["me:self", "datalib:handle/me/self"],
       ["ai_model:claude-opus-4-7", "datalib:handle/ai_model/claude-opus-4-7"],
     ]) {
@@ -55,6 +64,9 @@ describe("handleFromUri / uriFromHandle", () => {
     expect(handleFromUri("slack://channel?team=T01&id=C03")).toBeNull();
     expect(handleFromUri("datalib:group/slack")).toBeNull();
     expect(handleFromUri("datalib:handle/tel/+15550123456")).toBe("tel:+15550123456");
+    expect(handleFromUri("datalib:handle/tel_local/12025550103")).toBe("tel_local:2025550103");
+    expect(handleFromUri("datalib:handle/tel_local/8880")).toBeNull();
+    expect(handleFromUri("tel:2025550103")).toBeNull();
     expect(handleFromUri("datalib:handle/fax/+15550123456")).toBeNull();
     expect(handleFromUri("datalib:handle/signal_aci/0195683AD14087F9BDF6234DA6D6880C")).toBe(
       "signal_aci:0195683a-d140-87f9-bdf6-234da6d6880c",
@@ -65,6 +77,7 @@ describe("handleFromUri / uriFromHandle", () => {
     expect(handleFromUri("datalib:handle/gitlab/jlpicard")).toBeNull();
     expect(handleFromUri("datalib:handle/notion/not-a-uuid")).toBeNull();
     expect(handleFromUri("datalib:handle/whatsapp/12ab")).toBeNull();
+    expect(handleFromUri("datalib:handle/lightroom/Deanna%20Troi")).toBeNull();
     expect(handleFromUri("datalib:handle/me/you")).toBeNull();
     expect(handleFromUri("datalib:handle/ai_model/an%20answer")).toBeNull();
     expect(handleFromUri("datalib:handle/facebook/name/Q%2")).toBeNull();
@@ -73,6 +86,8 @@ describe("handleFromUri / uriFromHandle", () => {
     expect(handleFromUri("datalib:handle/facebook/other/Q")).toBeNull();
     expect(handleFromUri("datalib:handle/google/name/%20")).toBeNull();
     expect(handleFromUri("datalib:handle/google/other/Q")).toBeNull();
+    expect(handleFromUri("datalib:handle/google/id/17o8")).toBeNull();
+    expect(handleFromUri("datalib:handle/google/id/")).toBeNull();
     expect(handleFromUri("http://fr.linkedin.com/in/JLPicard/?trk=x")).toBe("linkedin:jlpicard");
     expect(handleFromUri("https://www.linkedin.com/in/j%c3%bcrgen-m%c3%bcller-1a2b")).toBe(
       "linkedin:jürgen-müller-1a2b",
@@ -129,20 +144,6 @@ describe("handleFromUri refuses a handle that does not show as it is", () => {
   });
 });
 
-/// The group and step URIs `datalib_columns::Entity` writes and reads.
-describe("entityFromUri", () => {
-  it("reads a group and a step, and nothing else", () => {
-    expect(entityFromUri("datalib:group/slack")).toEqual({ kind: "group", id: "slack" });
-    expect(entityFromUri("datalib:step/slack/ingest")).toEqual({
-      kind: "step",
-      id: "slack/ingest",
-    });
-    expect(entityFromUri("datalib:group/")).toBeNull();
-    expect(entityFromUri("datalib:handle/tel/+15550123456")).toBeNull();
-    expect(entityFromUri("mailto:riker@enterprise.org")).toBeNull();
-  });
-});
-
 /// The URI `datalib_contact_schema::contact_page_uri` writes for a card with
 /// no handle, which a document's heading carries.
 describe("a contact's page", () => {
@@ -164,7 +165,6 @@ describe("contactFromUri", () => {
     expect(contactFromUri("datalib:contact/")).toBeNull();
     expect(contactFromUri("datalib:group/slack")).toBeNull();
     expect(handleFromUri("datalib:contact/7f1c-uuid")).toBeNull();
-    expect(entityFromUri("datalib:contact/7f1c-uuid")).toBeNull();
   });
 });
 
@@ -189,18 +189,6 @@ describe("the chipLinks markdown plugin", () => {
     expect(chips[0].getAttribute("href")).toBe("mailto:riker@enterprise.org");
     expect(chips[0].textContent).toBe("Will Riker");
     expect(chips[1].getAttribute("href")).toBe("slack://user?team=T01&id=U02");
-  });
-
-  it("marks a link naming a group or a step with its URI", () => {
-    const div = page(
-      "Stored by [Slack](datalib:group/slack), fetched by [ingest](datalib:step/slack/ingest).\n",
-    );
-    const chips = Array.from(div.querySelectorAll<HTMLAnchorElement>("a.chip"));
-    expect(chips.map((a) => a.dataset.entity)).toEqual([
-      "datalib:group/slack",
-      "datalib:step/slack/ingest",
-    ]);
-    expect(chips.every((a) => a.dataset.handle === undefined)).toBe(true);
   });
 
   /** A bare address in running text is a link linkify made, not one the

@@ -32,12 +32,8 @@ test.describe("free-text search is ranked by the search index", () => {
     await rankedSearch(page, "grey earl");
   });
 
-  test('explicit qmd:"..." predicate also returns rows', async ({ page }) => {
-    await rankedSearch(page, 'qmd:"earl grey"');
-  });
-
-  test('the older qmd_vsearch:"..." spelling also returns rows', async ({ page }) => {
-    await rankedSearch(page, 'qmd_vsearch:"earl grey"');
+  test('a quoted "..." phrase returns rows', async ({ page }) => {
+    await rankedSearch(page, '"earl grey"');
   });
 
   test("semantic:off answers from the words alone", async ({ page }) => {

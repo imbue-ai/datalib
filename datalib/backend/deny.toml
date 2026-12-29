@@ -28,10 +28,11 @@ ignore = [
     # pdf-inspector -> ttf-parser (font parsing for the pdf provider).
     # lopdf itself has moved to skrifa; pdf-inspector has not.
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser, via pdf-inspector" },
-    # chrono is used throughout for parsing and formatting stamps; the
-    # advisory names no flaw, only that the crate has no maintainer.
-    # Moving to jiff is its own change.
-    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; no known flaw, and a move to jiff is its own change" },
+    # pdf-inspector -> lopdf -> chrono. lopdf takes chrono through its
+    # default `chrono-clock` feature, which pdf-inspector leaves on. Our own
+    # code uses jiff and names no chrono. The advisory names no flaw, only
+    # that the crate has no maintainer.
+    { id = "RUSTSEC-2026-0543", reason = "chrono, via pdf-inspector's lopdf; no known flaw" },
 ]
 
 [bans]

@@ -31,8 +31,8 @@ pub struct VoiceMessageRow {
     /// `label:<name>` when the file names no number, `group:<hash>` for
     /// several numbers, or `unknown`.
     pub conversation_key: Option<String>,
-    /// RFC3339 (millis) event time, for sorting + month bucketing.
-    pub when_ts: Option<String>,
+    /// RFC3339 (millis) event time, for sorting.
+    pub occurred_at: Option<String>,
     /// `text|voicemail|missed|placed|received|recorded`.
     pub kind: Option<String>,
     /// `calls|spam` — which folder it came from.
@@ -56,14 +56,14 @@ pub struct VoiceGreetingRow {
 }
 
 /// `voice_attachments` — per-provider CAS edge for blobs referenced by
-/// voice messages (MMS images, voicemail/recording audio). Owning
-/// entity: the message id. Ref: the attachment's filename.
+/// voice messages (MMS images, voicemail/recording audio). `owner_id` is
+/// the message's id and `name` the attachment's filename.
 #[derive(Debug, Clone, CasEdgeRow)]
 #[cas_edge_row(table = "voice_attachments")]
 pub struct VoiceAttachmentRow {
     pub id: String,
-    pub message_id: String,
-    pub ref_name: String,
+    pub owner_id: String,
+    pub name: String,
     pub blake3: Option<String>,
 }
 

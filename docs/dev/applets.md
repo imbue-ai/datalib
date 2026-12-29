@@ -24,7 +24,7 @@ no artifacts: it reads what steps already wrote.
 [[applets]]
 id = "slack_work"
 command = "datalib-applet slack"
-network = "any"
+network = "none"
 [applets.params]
 tree = "slack/render_markdown"
 ```
@@ -47,15 +47,15 @@ applet is handed the same short list of the server's own environment as
 a step, but none of latchkey's `LATCHKEY_*` variables.
 
 `network` is what the applet may reach over the network, as for a step
-([`config_model.md`](config_model.md#what-a-step-may-reach-network)):
-left out it is `"any"`, and every applet Datalib writes says `"any"`.
-With `"none"` the gateway starts the applet so that it can open no
-socket but a unix one, which is all the gateway needs.
-`datalib-applet unified_grid_and_search_index` needs `"any"` because it
-fetches the search model the first time it searches by meaning; every
-other applet `datalib-applet` serves works under `"none"`. Each attempt the sandbox refuses is an error line in the
-server's log naming the applet, the program and what it tried, as far
-as the platform reports it ([`config_model.md`](config_model.md#what-a-step-may-reach-network)).
+([`config_model.md`](config_model.md#what-a-step-may-reach-network)): left
+out it is `"any"`. With `"none"` the gateway starts the applet so that it
+can open no socket but a unix one, which is all the gateway needs. On a
+mac, whatever its `network`, it also writes only its library, the
+temp and cache folders and its socket's folder
+([`config_model.md`](config_model.md#what-a-step-may-write-on-a-mac)). Each
+attempt the sandbox refuses is an error line in the server's log naming
+the applet, the program and what it tried, as far as the platform reports
+it ([`config_model.md`](config_model.md#what-a-step-may-reach-network)).
 
 The child also gets four variables:
 
@@ -100,7 +100,7 @@ grid.
 One invocation, one process:
 
 ```
-<command> --socket /tmp/datalib-<random>/s --frontend-dir <root>/system/frontend/<id>
+<command> [--read-only] --socket /tmp/datalib-<random>/s --frontend-dir <root>/system/frontend/<id>
 ```
 
 **Write the directory, listen on the unix socket `--socket` names, then
@@ -122,10 +122,6 @@ at any port, write `127.0.0.1:<port>` into the file `--socket` names,
 then print the line. The gateway refuses any address that is not
 loopback, and the secret below is then the only thing keeping another
 local program out ([`windows.md`](windows.md)).
-
-An applet that prints `DATALIB_APPLET_PORT=<port>`, the line the gateway
-once waited for, is refused as soon as it prints it, with a message
-saying to listen on `--socket` instead.
 
 To try an applet by hand, start it as the gateway would and ask it with
 curl:
@@ -188,8 +184,26 @@ fixing, one line from the exit that fixes it. Write best-effort
 (`let _ = writeln!(…)`), the way `print_ready` and
 `datalib_parent_watch::report` do.
 
-That is the whole contract. There is no protocol version, no handshake,
-and no registration call.
+### A library served read-only
+
+When the server runs as `datalib-http --read-only`, it adds
+`--read-only` to each applet's command line, beside `--socket` and
+`--frontend-dir`. The applet must then refuse every route that changes
+anything, with a `403`, and print `DATALIB_APPLET_READY read_only`
+instead of the bare line. The gateway starts no applet that prints the
+bare line, and refuses one that prints `read_only` when it was not
+asked to, so an applet that has never heard of the mode is not proxied
+to at all; one whose argument parser refuses an unknown flag stops
+before it is ready, which comes to the same. A read that is sent as a `POST`,
+because its question is long, is still a read.
+
+In `datalib-applet` the gate does this (`applets/src/gate.rs`): each
+applet hands it the routes it answers read-only, by method and by the
+path its router spells. The contacts and Annotations applets hand it
+their routes of kind `read`.
+
+That is the whole contract. There is no protocol version and no
+registration call; the `read_only` word is the one reply an applet owes.
 
 ## Applets are started eagerly and kept running
 
@@ -224,7 +238,7 @@ Two kinds of file, and that is all:
 
 | File | Meaning |
 | --- | --- |
-| `<blake3>.js` | An ES module whose default export is the component factory, named by the lowercase hex blake3 of its bytes. The server re-hashes it and skips the file if the name does not match its contents. Builds before blake3 named it by its sha256; `datalib-http` renames such a file at boot and rewrites each `<name>.json` that names it (`frontend::rekey_by_blake3`). |
+| `<blake3>.js` | An ES module whose default export is the component factory, named by the lowercase hex blake3 of its bytes. The server re-hashes it and skips the file if the name does not match its contents. A file an older build named by its sha256 is renamed at boot (`frontend::rekey_by_blake3`). |
 | `<name>.json` | Either `{title, description, component_hash, component_args, icon?, dev_tool?, serves?}` or `{renamed_to}`. |
 
 Each component document does two things: it defines
@@ -240,7 +254,11 @@ JPEG, GIF, WebP or SVG (`"data:image/svg+xml;base64,…"`). It is drawn
 through `<img>`, so an SVG's scripts never run. Leaving it out draws the
 generic component glyph. `"dev_tool": true` says the component is a
 tool for working on the library rather than a view of its data, which
-puts its gallery entry under "Developer tools".
+puts its gallery entry under "Developer tools". `"serves": ["photo"]`
+says the applet answers `datalib:photo/…` names: the UI looks for it to
+find whom to ask for a photo, at `/photo/{uuid}/image` and
+`/photo/{uuid}`, and draws its component, called with the photo's uuid,
+where a photo is opened.
 
 **There is one mechanism.** Nothing that reads this store knows what an
 applet is. An applet's only privilege is being *called* to write a
@@ -249,25 +267,18 @@ exactly like ones a user dropped in by hand. Writing the two files
 yourself into `system/frontend/user/` defines a component with no
 applet and no config entry involved.
 
-**A component's card writes a date as `<time datetime="…">`** and the
-app draws it as the date chip a document draws, with its clicks
-([`chips.md`](chips.md#a-date)). A component has none of the app's code,
-so this is how its dates follow the status bar's clock. A `datetime`
-the chip cannot read stays as written.
+**A component's card writes a date as `<time datetime="…">`**, and the
+app draws it as a date chip ([`chips.md`](chips.md#a-date)).
 
-### Why the name is a hash and the metadata is separate
+The name is a hash because the browser never evicts a module: a new
+URL is the only way an edited component is evaluated again, and
+byte-identical components in two namespaces share one `/modules/<hash>`.
+So the `.js` stays byte-identical to what the browser evaluates, and
+title, description and arguments live in the sibling `<name>.json`.
 
-Addressing code by content buys two things. The browser keeps one
-module instance per resolved URL, so byte-identical components in two
-namespaces resolve to the same `/modules/<hash>` and are evaluated
-once. And editing a component becomes an ordinary write of a new file
-plus a one-line metadata update — the old bytes stay addressable for
-anything mid-render, and the URL changes, which is the only way a
-module registry that never evicts will re-evaluate anything.
-
-The `.js` therefore has to stay byte-identical to what the browser
-evaluates, which is why title, description and arguments live in a
-sibling `<name>.json` rather than as frontmatter.
+Components come from a directory, not an endpoint, because the
+gallery lists them and card source resolves against them before
+anything knows to ask a particular applet.
 
 ## Starting an applet is destructive to its namespace, and `user` is reserved
 
@@ -289,14 +300,6 @@ exactly why an applet may not take that id. The config loader rejects
 it (`datalib_config::RESERVED_APPLET_ID`); an applet allowed to
 claim `user` would have the user's own work deleted on the next
 reload.
-
-## Why components come from a directory, not an endpoint
-
-The gallery lists components, card source resolves against them, and
-the browser imports their code — all of which has to work before
-anything knows to ask a particular applet for anything. Reading them
-off the filesystem is what makes that possible; an endpoint would mean
-you could not list a component until something had already opened it.
 
 ## Authentication
 
@@ -322,16 +325,10 @@ weaker guard against a stray local process (see the table above).
 
 ## Two instances of one command
 
-The case the design is built around:
-
-- Both write **byte-identical component code**, so the store holds one
-  address and the browser evaluates it once.
-- Both write **different `component_args`**, each naming its own
-  instance, so the gallery shows two rows that call the same component
-  with different arguments.
-- If the two are on **drifted builds**, they write different bytes,
-  get different hashes, and stop sharing. That is correct rather than a
-  special case, and nothing has to detect it.
+The case the design is built around: two instances write one
+component's bytes, so the browser evaluates it once, and each its own
+`component_args`, so the gallery shows a row for each. Two on drifted
+builds write different bytes and simply stop sharing.
 
 ## When the store is re-read
 
@@ -398,17 +395,13 @@ config that never saved. Files the store *could* read but not use — a
 that is not there — are reported per namespace in `problems`, for the
 same reason.
 
-A request to an applet that is configured but not running answers
-`502` with a JSON `error` naming it — a different message from one
-that is not configured at all, since the two want different fixes.
-One that is running but sends nothing for 30 seconds answers `504`,
-`applet "<id>" did not answer within 30s`. The `unified_grid_and_search_index` applet
-builds a search's whole answer before sending any of it, so a big
-search on a machine short of memory is the usual cause there. The
-embedding model is not: a search by meaning waits at most 20 seconds for
-the model to be verified (`EMBED_DEADLINE`), and a model still on its
-way answers with a `search_error` naming it. Once loaded, the model
-stays loaded in the applet for every later search.
+A request to an applet that is configured but not running answers `502`
+with a JSON `error` naming it — a different message from one that is not
+configured at all, since the two want different fixes. One that is running
+but sends nothing for 30 seconds answers `504`,
+`applet "<id>" did not answer within 30s`. The clock runs until the
+applet's next byte, so one that builds its whole answer before sending any
+of it has that long to build it.
 
 A read the caller gives up on is hung up on: when the browser cancels
 a `GET` (a search the person has typed past), the gateway closes its
@@ -429,20 +422,14 @@ whose last words are the reason, and then for at most two seconds.
 ## An applet that contributes no components
 
 `unified_grid_and_search_index` is the other shape the contract allows: a server that
-contributes **endpoints only**. The
-grid, the document view and the document picker are builtins in the app
-bundle, so there is nothing to write into a namespace — the gateway
-still passes `--frontend-dir`, and the applet ignores it.
+contributes **endpoints only**, as `datalib_contacts` and
+`datalib_annotations` do. The cards that read it are built into the app,
+so there is nothing to write into a namespace: the gateway still passes
+`--frontend-dir`, and the applet ignores it.
 
-It is also the applet the app cannot run without. A data root whose
-config does not declare it has no search, which is why the starter
-config (`http/src/starter.rs`) and the config examples all write it and `datalib-migrate-config` carries it
-through. The UI calls it directly at
-`/applet/unified_grid_and_search_index/…`; there is no `/api/` alias,
-and `datalib-http` does not know those routes exist. The gateway also
-answers the applet's earlier names, `/applet/unified_index/…` and
-`/applet/unified_document_index/…`, for card scripts and agents written
-against them.
+The UI calls it at `/applet/unified_grid_and_search_index/…` like any
+other: there is no `/api/` alias, and `datalib-http` does not know those
+routes exist.
 
 That separation is checkable. From a checkout,
 
@@ -451,66 +438,25 @@ bazel query 'somepath(//datalib/backend/http:datalib_http, \
                       //datalib/backend/unified_grid_and_search_index:datalib_unified_grid_and_search_index)'
 ```
 
-comes back empty. The index crate is linked by `datalib-step`, which
-writes the indexes, and by `datalib-applet`, which serves them.
+comes back empty.
 
 ## Reference implementation
 
-`datalib/backend/applets` — `datalib-applet`, one subcommand per
-applet (`slack`, `unified_grid_and_search_index`, `unified_time_series_index`,
-`datalib_contacts`, `datalib_annotations` and `photos`), the same shape
-as `datalib-step`.
-Each one's routes are in [`docs/user/applets.md`](../user/applets.md).
-It ships beside `datalib-step`, so a config names it bare. One binary
-rather than one per applet keeps the shared machinery in one place;
-adding an applet is a subcommand plus a module.
+`datalib/backend/applets` is `datalib-applet`, which serves every applet
+Datalib ships, each as a subcommand. It ships beside `datalib-step`, so
+a config names it bare. Adding an applet is a subcommand plus a module:
 
-- `photos` reads the `NormalizedPhoto` each render stored in the grid
-  index, and says where a picture came from in `X-Datalib-Image-From`
-  (`original` when no preview served). Its component's metadata says
-  `"serves": ["photo"]`, which is how the UI finds the applet to draw a
-  `datalib:photo/…` name with: the grid's and the search list's
-  thumbnails come from its `/photo/{uuid}/image`, and a photo's
-  document card draws its component, called with the photo's uuid, as
-  the body under the card's title bar.
-- `unified_time_series_index` reads the points from each source's own
-  store, at the commit the index recorded for it.
-- `datalib_contacts` and `datalib_annotations` write: each is the only
-  writer of its store under `datalib_curated/`, and like
-  `unified_grid_and_search_index` each contributes endpoints only.
-  Their routes are registered with what each says about itself
-  (`route_list.rs`), and `GET /` and `--help` list them.
-- `search` is not an applet: it answers one `/search` with no server,
-  through the same function the route calls, so the command and the
-  search box cannot drift apart.
+- **`slack`** is the smallest one with a component of its own, and can
+  run as several instances. It reads one source's render store and takes
+  which one in `params`.
+- **`datalib_contacts` and `datalib_annotations` write**: each is the
+  only writer of its store under `datalib_curated/`. Their routes are
+  registered with what each says about itself (`route_list.rs`), and
+  `GET /` and `--help` list them.
+
+A component opens a document in the app's own document view,
+`ctx.host.open('documentView("<uuid>")')`, rather than drawing it again.
 
 In the server, the store is `datalib/backend/http/src/frontend.rs`,
 which knows nothing about applets, and the calling side is
 `datalib/backend/http/src/applets.rs`.
-
-The Slack applet reads the cross-provider `datalib_nodes` table in a
-source's render store rather than linking the schema or provider
-crates, which keeps an applet a small program. A row's channel is the
-parent (`parent_uuid`) of its thread's row, where that parent's row has
-`search_key` `channel`.
-
-Its three-level shape mirrors the Slack app, and follows from how the
-data is rendered: one document per *thread*, with every message in it
-carrying that thread's `document_uuid` and a `message_index`.
-
-| Level | Where it lives | What it shows |
-| --- | --- | --- |
-| channels | `/channels` | every channel, with thread and message counts |
-| one channel | `/channel?name=…` | each thread's **opening message** (index 0), replies collapsed behind a "N replies" link |
-| one thread | `documentView` | the whole conversation |
-
-The third level is deliberately not an endpoint. The thread document is
-real rendered markdown with formatting, media and edges, so the card
-opens it with the builtin document view rather than reimplementing all
-of that badly. The first two navigate in place, so a workspace never
-costs more than one column until you open a thread.
-
-Going straight from a channel to "its" document would pick one
-arbitrary thread and make a 45-message channel look like it held a
-single message. Check what a `document_uuid` actually identifies before
-treating it as "the document for this thing".

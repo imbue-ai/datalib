@@ -95,10 +95,13 @@ pub enum HttpService {
     Garmin,
     Github,
     Gitlab,
-    /// The Gmail API, one of the `email` source's three download modes.
+    /// The Gmail API, one of the `email` source's four download modes.
     Gmail,
     /// The Google Calendar API, one of the `calendar` source's modes.
     GoogleCalendar,
+    /// The Google Chat API (`chat.googleapis.com`), the `google_chat`
+    /// source, and the files people uploaded to it.
+    GoogleChat,
     /// Drive and the Docs, Sheets and Slides APIs, for `google_drive`.
     /// latchkey signs each host with its own Google service.
     GoogleDrive,
@@ -776,9 +779,9 @@ pub fn parse_retry_after(value: Option<&str>) -> Option<Duration> {
     if let Ok(secs) = v.parse::<u64>() {
         return Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER));
     }
-    if let Ok(when) = chrono::DateTime::parse_from_rfc2822(v) {
-        let delta = when.with_timezone(&chrono::Utc) - chrono::Utc::now();
-        let secs = delta.num_seconds().max(0) as u64;
+    if let Ok(when) = jiff::fmt::rfc2822::parse(v) {
+        let delta = when.timestamp() - jiff::Timestamp::now();
+        let secs = delta.as_secs().max(0) as u64;
         return Some(Duration::from_secs(secs).min(MAX_RETRY_AFTER));
     }
     None

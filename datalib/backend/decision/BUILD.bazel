@@ -1,0 +1,32 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# A decision a person's store keeps and who made it, a person or an
+# agent: the enum the contacts app's links and the Annotations app's
+# annotations share, and the columns, rule and SQL predicate of a row an
+# agent may propose. It links neither store, so either can take it.
+rust_library(
+    name = "datalib_decision",
+    srcs = ["src/lib.rs"],
+    crate_name = "datalib_decision",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = [
+        "@datalib_crates//:serde",
+        "@datalib_crates//:sqlx",
+        "@datalib_crates//:strum",
+    ],
+)
+
+rust_test(
+    name = "decision_unittests",
+    size = "small",
+    crate = ":datalib_decision",
+    edition = "2021",
+    proc_macro_deps = ["//datalib/backend/etl/macros:datalib_etl_macros"],
+    deps = [
+        "//datalib/backend/sql:datalib_sql",
+        "//datalib/backend/table:datalib_table",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tokio",
+    ],
+)

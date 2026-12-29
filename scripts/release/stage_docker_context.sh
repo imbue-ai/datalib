@@ -12,19 +12,18 @@
 # layers' digests are then the same from one release to the next
 # (docs/dev/docker.md § "The CUDA variant").
 #
-#   scripts/release/stage_docker_context.sh <ctx> <arch> <triple> <assets dir> <library dir> [<cuda dir>]
+#   scripts/release/stage_docker_context.sh <ctx> <arch> <triple> <assets dir> <library zip> [<cuda dir>]
 #
-# <library dir> holds the TNG library's `library.tar`,
-# `config_body.toml` and `datalib_curated.tar` (release.yml's
-# `tng-library` job), which
-# datalib/docker/stage_demo.sh stages as the demo; `-` stages no demo,
-# for a build of the image without it (`--target app`).
+# <library zip> is `pride_and_prejudice_library.zip` (release.yml's
+# `sample-libraries` job), unzipped as the demo, whose one top folder
+# becomes `demo/`; `-` stages no demo, for a build of the image without
+# it (`--target app`).
 #
 # Run by release.yml's two image jobs and by .github/workflows/cuda.yml.
 set -euo pipefail
 
 if [[ $# -lt 5 || $# -gt 6 ]]; then
-    echo "usage: $0 <ctx> <arch> <triple> <assets dir> <library dir|-> [<cuda dir>]" >&2
+    echo "usage: $0 <ctx> <arch> <triple> <assets dir> <library zip|-> [<cuda dir>]" >&2
     exit 2
 fi
 ctx="$1"
@@ -41,7 +40,7 @@ mkdir -p "$ctx/dist/$arch"
 cp "$repo_root/datalib/docker/Dockerfile" "$repo_root/datalib/docker/entrypoint.sh" "$ctx/"
 cp "$repo_root/third-party/embedding_models/NOTICE" "$ctx/gemma-NOTICE"
 if [[ "$library" != - ]]; then
-    "$repo_root/datalib/docker/stage_demo.sh" "$ctx" "$library" "$library/datalib_curated.tar"
+    unzip -q "$library" -d "$ctx" && mv "$ctx"/*.datalib "$ctx/demo"
 fi
 cp "$assets/datalib-$triple.tar.gz" \
    "$assets/runtime-$triple.tar.gz" \

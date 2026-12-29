@@ -4,12 +4,15 @@
 //! keeps it with the photo's document, and the `photos` applet reads
 //! nothing else (`docs/dev/datalib_nodes.md` § "`h3`").
 
+pub mod shown;
+
+use datalib_handle::Handle;
 use serde::{Deserialize, Serialize};
 use strum::{EnumString, IntoStaticStr, VariantArray};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NormalizedPhoto {
-    /// The photo's grid row, which is its own document.
+    /// The photo's node, which is its own document.
     pub uuid: String,
     pub source_id: String,
     pub kind: MediaKind,
@@ -106,9 +109,18 @@ impl MediaKind {
 pub enum OffsetFrom {
     /// The offset on the metadata's original capture time.
     DateTimeOriginal,
-    /// The offset on the metadata's creation time, where the capture
-    /// time carries none.
+    /// The offset on the metadata's IPTC date created
+    /// (`photoshop:DateCreated`), where the original capture time carries
+    /// none.
+    DateCreated,
+    /// The offset on the metadata's creation time, where neither of the
+    /// above carries one: mostly a video's.
     CreateDate,
+    /// The offset on the library's own capture time: Lightroom's
+    /// `captureTime`, which Lightroom gives one only from a file's modify
+    /// date or the time it was imported: the zone the file was saved or
+    /// imported in, not necessarily the one the photo was taken in.
+    CaptureTime,
     /// The source's configured `capture_time_zone`.
     ConfiguredZone,
     /// The offset the source's own library keeps beside the time: Apple
@@ -140,12 +152,16 @@ pub struct Exposure {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Person {
     pub name: String,
+    /// Who the source says they are: its own id for them, as a handle.
+    /// `None` where it keeps none.
+    pub handle: Option<Handle>,
     /// Where their face is, when it was tagged on a face rather than
     /// only as a keyword.
     pub face: Option<Rect>,
 }
 
-/// A rectangle in 0–1 picture coordinates, top-left origin.
+/// A rectangle in 0–1 coordinates of the picture as the source's app
+/// shows it (turned and cropped), top-left origin.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub left: f64,
@@ -187,10 +203,41 @@ pub struct H3Cell {
 
 /// The original file. `relative_to_catalog` is for a Lightroom library
 /// that moved with its catalog, and is tried when `absolute` is not there.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Original {
     pub absolute: Option<String>,
     pub relative_to_catalog: Option<String>,
+    /// How the source's app turns and crops the file to show it; `None`
+    /// where it says nothing, and the file's own EXIF turns it. Left out
+    /// of the JSON when `None`, so a source that never says is stored as
+    /// it was before this was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shown: Option<Shown>,
+}
+
+/// The geometry of an app's edits to a photo, which a picture drawn from
+/// the original applies; its tones and colours are not here.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Shown {
+    /// EXIF's Orientation (1–8) that turns the file's stored pixels, once
+    /// cropped, to show them.
+    pub turn: u16,
+    pub crop: Option<Crop>,
+}
+
+/// The part of the stored pixels kept, before the turn, in 0–1
+/// coordinates of their width and height from the top left:
+/// (`left`, `top`) and (`right`, `bottom`) are opposite corners of the
+/// kept rectangle, whose sides are turned `angle_degrees` clockwise from
+/// the stored pixels' rows and columns. This is how Lightroom keeps a
+/// crop (`CropLeft` … `CropAngle`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Crop {
+    pub left: f64,
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub angle_degrees: f64,
 }
 
 /// How to find the source's own rendered pictures of the photo at the

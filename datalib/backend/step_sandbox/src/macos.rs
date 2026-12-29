@@ -3,23 +3,29 @@
 //! reads the kernel's reports of those refusals back and hands each to
 //! the start its tag names.
 //!
-//! The report gives the process's name and pid and the call, but no
-//! address: `network-outbound remote:*:443`. What macOS logs is not every
-//! refusal. A program of Apple's has each refusal logged; for any other,
-//! the first refusal of each kind is not logged, and its repeats are, as
-//! "1 duplicate report for Sandbox: …" naming the same process. So a
-//! program of ours that tries once goes unreported here, and one that
-//! retries, or tries IPv6 and then IPv4, is reported.
+//! The report gives the process's name and pid and the call, with the
+//! path for a file but no address for a socket:
+//! `network-outbound remote:*:443`, `file-write-create /private/tmp/a`.
+//! Repeats of one call come as "1 duplicate report for Sandbox: …".
+//! A refusal made before the stream reads is not reported, which is why
+//! [`ensure_stream`] waits for it. After a few minutes with no sandbox
+//! refusal, macOS also drops the reports of the next 8 refusals by
+//! programs that are not Apple's, ours included; an Apple program's are
+//! all reported. The refusal still fails the call with `EPERM`.
+//! `docs/dev/config_model.md` §"A refused attempt is reported" has the
+//! measurements.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{BufRead as _, BufReader};
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use super::{Attempt, Outer, Report};
+use super::{sbpl, Attempt, Limits, Outer, Report};
 
 pub(super) const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 
@@ -29,20 +35,6 @@ const READY_WITHIN: Duration = Duration::from_secs(30);
 /// How long after a watch ends its reports are still passed on.
 const LATE_REPORTS: Duration = Duration::from_secs(2);
 
-/// Later rules win over earlier ones.
-fn profile(tag: &str) -> String {
-    format!(
-        r#"(version 1)
-(allow default)
-(deny network* (with message "{tag}"))
-(allow network* (local unix-socket))
-(allow network* (remote unix-socket))
-(deny network* (remote unix-socket (path-literal "/private/var/run/mDNSResponder")) (with message "{tag}"))
-(deny mach-lookup (global-name "com.apple.dnssd.service") (with message "{tag}"))
-"#
-    )
-}
-
 /// What every tag of this process starts with: its pid and when it
 /// started, so a later process given the same pid tags differently.
 fn tag_prefix() -> &'static str {
@@ -51,7 +43,7 @@ fn tag_prefix() -> &'static str {
         let started = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        format!("datalib-network-hold:{}-{started}-", std::process::id())
+        format!("datalib-hold:{}-{started}-", std::process::id())
     })
 }
 
@@ -122,7 +114,8 @@ struct Stream {
 }
 
 /// Start this process's `log stream` unless it is running, and wait until
-/// it reads.
+/// it reads. It reads only the kernel's messages (`--process 0`), so a
+/// program that floods the system log costs it nothing.
 fn ensure_stream() -> std::io::Result<()> {
     static STREAM: Mutex<Option<Stream>> = Mutex::new(None);
     let mut stream = STREAM.lock().unwrap();
@@ -137,7 +130,7 @@ fn ensure_stream() -> std::io::Result<()> {
     let mut child = Command::new("/bin/sh")
         .args([
             "-c",
-            r#"/usr/bin/log stream --style ndjson --predicate "$0" & p=$!; read _; kill $p"#,
+            r#"/usr/bin/log stream --process 0 --style ndjson --predicate "$0" & p=$!; read _; kill $p"#,
             &predicate,
         ])
         .stdin(Stdio::piped())
@@ -183,14 +176,36 @@ fn ensure_stream() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Where Metal keeps the shaders it compiled for a program that is not in
+/// an app bundle. Refused it, a program that uses the GPU still runs, but
+/// compiles them all again at each start, which takes seconds.
+pub(super) fn metal_cache_dir() -> Option<PathBuf> {
+    let mut buf = [0u8; libc::PATH_MAX as usize];
+    // Safety: `confstr` writes at most `buf.len()` bytes, its NUL included.
+    let len = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_CACHE_DIR,
+            buf.as_mut_ptr().cast(),
+            buf.len(),
+        )
+    };
+    if len == 0 || len > buf.len() {
+        return None;
+    }
+    let caches = std::ffi::OsStr::from_bytes(&buf[..len - 1]);
+    Some(Path::new(caches).join("com.apple.metal"))
+}
+
 pub(super) struct Hold {
     /// Empty once watched.
     tag: String,
+    limits: Limits,
 }
 
 impl Hold {
-    pub(super) fn new(outer: Outer) -> std::io::Result<Option<Hold>> {
-        if outer == Outer::RefusesNetwork {
+    /// Every process is held for its writes, so every process is held.
+    pub(super) fn new(limits: &Limits, outer: Outer) -> std::io::Result<Option<Hold>> {
+        if outer == Outer::Sandboxed {
             return Ok(None);
         }
         ensure_stream()?;
@@ -200,15 +215,16 @@ impl Hold {
             .lock()
             .unwrap()
             .insert(tag.clone(), Route::Waiting(Vec::new()));
-        Ok(Some(Hold { tag }))
+        Ok(Some(Hold {
+            tag,
+            limits: limits.clone(),
+        }))
     }
 
     pub(super) fn argv(&self, program: OsString, args: Vec<OsString>) -> (OsString, Vec<OsString>) {
-        let mut wrapped = vec![
-            OsString::from("-p"),
-            OsString::from(profile(&self.tag)),
-            program,
-        ];
+        let profile = sbpl::profile(&self.tag, self.limits.network, Some(&self.limits.writes));
+        let mut wrapped = profile.args();
+        wrapped.push(program);
         wrapped.extend(args);
         (OsString::from(SANDBOX_EXEC), wrapped)
     }

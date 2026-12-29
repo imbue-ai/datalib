@@ -8,10 +8,11 @@
 # What the build needs from the host is short, because Bazel brings its
 # own Node, Python, Rust, doltlite and models: a C/C++ toolchain
 # and the libraries two build scripts link, `python3` for the fixture
-# scripts, `rsync` for the e2e wrapper, the stock `sqlite3` CLI for the
+# scripts, `rsync` for the runtime staging, the stock `sqlite3` CLI for the
 # beeper extract, and Playwright's browsers with their OS libraries.
-# Node and latchkey are here for the person, not the build: the app
-# falls back to `npx -y latchkey@<pin>` for auth.
+# Node and latchkey are here for the person, not the build: a checkout
+# build runs latchkey from a staged runtime (docs/dev/first_time_dev.md),
+# never from the host.
 #
 # Published by `.github/workflows/devcontainer.yml` — on every `v*`
 # tag, and on demand — as
@@ -23,8 +24,8 @@
 # on pull, the way the uv binary below already arrives. The tag is
 # documentation; the digest is what is fetched. A bump moves both, and
 # the version check after each COPY fails the build if only one moved.
-ARG NODE_VERSION=22.23.4
-ARG NODE_IMAGE_DIGEST=sha256:4b150b48b4116e2a22f2c39cc27025fbf4f153e2078fd3b14d159fdb5c7279da
+ARG NODE_VERSION=22.24.0
+ARG NODE_IMAGE_DIGEST=sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 FROM node:${NODE_VERSION}-bookworm-slim@${NODE_IMAGE_DIGEST} AS node_dist
 
 # The Playwright version the UI's lockfile resolves, read out in a stage
@@ -49,8 +50,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # git               workspace_status.sh, crate fetches that vendor from git.
 # gdb               a `datalib-step` whose exit stalls prints every thread's
 #                   stack through it (datalib_step/lib/src/exit_watchdog.rs).
-# rsync             `//datalib/ui:e2e_test`'s wrapper stages the spec
-#                   tree with `rsync -aL`.
+# rsync             `scripts/stage_runtime.sh`, which
+#                   `//tools:stage_runtime_test` runs.
 # sqlite3           the beeper extract shells out to the *stock* CLI
 #                   (doltlite misreads stock type codes); libsqlite3-0
 #                   alone does not carry it.
@@ -90,7 +91,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && test "$(node --version)" = "v${NODE_VERSION}" \
     || { echo "node is $(node --version), not v${NODE_VERSION}: NODE_IMAGE_DIGEST and NODE_VERSION moved apart" >&2; exit 1; } \
     && npm --version
-ARG LATCHKEY_VERSION=3.30.1
+ARG LATCHKEY_VERSION=3.34.0
 RUN npm install -g "latchkey@${LATCHKEY_VERSION}" && npm cache clean --force
 
 # Playwright's browsers + their OS libraries, for `//datalib/ui:e2e_test`.
@@ -126,9 +127,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.20 /uv /uvx /bin/
 # release assets come from the same place as the assets, so they only
 # catch a bad download, not a substituted one. A bump moves the version
 # and both digests together, or the build fails on the mismatch.
-ARG BAZELISK_VERSION=1.30.0
-ARG BAZELISK_SHA256_AMD64=a248ae2b2b62b5baebb748f6fba7203bff1a27e5d01b55399a8406744cb539e8
-ARG BAZELISK_SHA256_ARM64=b2bcc040c213b44586b121bda6d983c35df121b917c3a7a66fb16f2fa0df1a4f
+ARG BAZELISK_VERSION=1.31.0
+ARG BAZELISK_SHA256_AMD64=37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1
+ARG BAZELISK_SHA256_ARM64=202bd85dfd6b427187ffa0cf4892dbae7796ddd37a66f69c75519260492c4aaf
 ARG TARGETARCH
 RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
     && case "$ARCH" in \
@@ -184,6 +185,11 @@ WORKDIR /workspaces/datalib
 # base under /root/.cache/bazel, which `devcontainer.json` puts on a
 # named volume; only the CI publish passes `PREFETCH_OUTPUT_BASE=true`.
 ARG PREFETCH_OUTPUT_BASE=false
+# rules_python keeps its interpreter's bytecode in this directory, or, when
+# it is unset, in one under $HOME. Bazel fetches a repository again when a
+# variable its rule read has changed, and a CI runner's HOME is not this
+# one, so unset it costs every run a download of Python.
+ENV RULES_PYTHON_PYCACHE_DIR=/opt/bazel/python-pycache
 RUN --mount=type=bind,source=.,target=/workspaces/datalib,rw \
     if [ "${PREFETCH_OUTPUT_BASE}" = "true" ]; then \
         bazelisk --batch --host_jvm_args=-Xmx2048m \

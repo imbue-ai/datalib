@@ -13,8 +13,8 @@ use datalib_etl::doltlite_raw;
 use crate::schema::annotations::AnnotationRow;
 use crate::schema::labels::LabelRow;
 use crate::{
-    about_in, all_labels, all_rows_in, filed_under_in, labels_in, store_path, Annotation,
-    AnnotationKind, Label, Role, LADDER,
+    about_in, all_labels, all_rows_in, filed_under_in, filings_under_in, labels_in, store_path,
+    Annotation, AnnotationKind, Label, Role, LADDER,
 };
 
 pub struct AnnotationsReader {
@@ -66,6 +66,17 @@ impl AnnotationsReader {
 
     pub async fn about(&self, targets: &[String]) -> Result<Vec<Annotation>> {
         about_in(self.reader.pool(), targets).await
+    }
+
+    /// What is filed in the label with `role`, settled: for
+    /// [`Role::Muted`], the problems a person muted.
+    pub async fn filed_in(&self, role: Role) -> Result<Vec<AnnotationRow>> {
+        let pool = self.reader.pool();
+        let labels = all_labels(pool).await?;
+        match labels.iter().find(|l| l.role == Some(role)) {
+            Some(label) => filings_under_in(pool, &label.label_uuid).await,
+            None => Ok(Vec::new()),
+        }
     }
 
     /// Everything a person has said, or said Yes to.

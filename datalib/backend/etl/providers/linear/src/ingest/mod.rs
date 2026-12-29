@@ -22,7 +22,6 @@ use std::collections::HashSet;
 
 use anyhow::Result;
 use datalib_etl::download_problems::RunProblem;
-use datalib_etl::download_run::DownloadRun;
 use datalib_etl::raw_store::{Batch, Sealer};
 use datalib_etl::run_problems::{self, RunProblems};
 use datalib_etl::upstream::Upstream;
@@ -531,8 +530,6 @@ pub async fn fetch_with(api: &dyn Api, opts: FetchOptions) -> Result<FetchSummar
 
 async fn download(api: &dyn Api, opts: FetchOptions, found: RunProblems) -> Result<FetchSummary> {
     let db = opts.db.clone();
-    let run_config = json!({ "teams": opts.sync.teams, "projects": opts.sync.projects });
-    let run = DownloadRun::start(&found, db.pool(), &run_config).await?;
     let mut ctx = Ctx {
         api,
         opts: &opts,
@@ -543,7 +540,7 @@ async fn download(api: &dyn Api, opts: FetchOptions, found: RunProblems) -> Resu
     let result = phases(&mut ctx, &mut s).await;
     let result = ctx.writes.finish_or_roll_back(result).await;
     s.requests = api.requests();
-    run.summarize(&s);
+    found.summarize_run(&s);
     result.map(|()| s)
 }
 

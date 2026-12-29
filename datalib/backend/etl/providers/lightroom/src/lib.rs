@@ -3,3 +3,4 @@
 
 pub mod ingest;
 pub mod processor;
+pub mod schema_raw;

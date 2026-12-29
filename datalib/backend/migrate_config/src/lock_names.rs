@@ -229,7 +229,7 @@ name = "gpu"
     fn held(text: &str, id: &str) -> Vec<String> {
         let check = crate::check_as_current(text);
         let spec = check.graph.steps.iter().find(|s| s.id == id).unwrap();
-        datalib_dag::supervisor::locks::held_by(spec)
+        datalib_step_graph::locks::held_by(spec)
             .into_iter()
             .map(|(name, _)| name)
             .collect()

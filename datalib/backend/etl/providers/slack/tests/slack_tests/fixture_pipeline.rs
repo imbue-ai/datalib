@@ -107,9 +107,7 @@ async fn both_captures_answer_every_request_the_pipelines_syncs_make() {
     assert_eq!(
         column(
             &out,
-            test_sql!(
-                "SELECT file_id || ' ' || COALESCE(blake3, 'no bytes') FROM slack_attachments"
-            )
+            test_sql!("SELECT name || ' ' || COALESCE(blake3, 'no bytes') FROM slack_attachments")
         )
         .await,
         ["F_DELTA_SHIELD no bytes"]
@@ -134,7 +132,7 @@ async fn both_captures_answer_every_request_the_pipelines_syncs_make() {
     assert_eq!(
         column(
             &out,
-            test_sql!("SELECT name FROM custom_emoji_images ORDER BY name")
+            test_sql!("SELECT owner_id FROM custom_emoji_images ORDER BY owner_id")
         )
         .await,
         ["latinum", "tribble"]

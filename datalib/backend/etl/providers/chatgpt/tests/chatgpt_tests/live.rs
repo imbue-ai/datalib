@@ -13,7 +13,7 @@
 
 use std::time::Duration;
 
-use datalib_etl_chatgpt::ingest::{self as chatgpt, db::block_on_load_all, db::db_path_for};
+use datalib_etl_chatgpt::ingest::{self as chatgpt, db::db_path_for};
 use insta::assert_json_snapshot;
 use serde_json::{json, Value};
 
@@ -40,13 +40,8 @@ async fn chatgpt_live_single_conv_snapshot() {
     r.expect("chatgpt fetch failed");
 
     let db_path = db_path_for(&tmp);
-    let raw = block_on_load_all(&db_path).expect("load db");
-    let conv: Value = raw
-        .conversations
-        .into_iter()
-        .find(|c| c.id == TARGET_ID)
-        .expect("conv present in db")
-        .payload;
+    let (_, mut conversations) = crate::support::loaded(&db_path).await;
+    let conv = conversations.remove(TARGET_ID).expect("conv present in db");
 
     // Walk the mapping in create_time order so the snapshot doesn't
     // depend on hashmap iteration order. Skip nodes with no message

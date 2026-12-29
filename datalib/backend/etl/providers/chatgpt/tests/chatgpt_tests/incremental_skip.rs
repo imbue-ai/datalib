@@ -1,9 +1,8 @@
 //! Two-pass resume / skip-check round-trip.
 
-use std::fs;
+use datalib_etl_test_support::write_json;
 use std::time::Duration;
 
-use chrono::DateTime;
 use datalib_etl::store_handle::RawStoreHandle;
 use datalib_etl_chatgpt::ingest::{db_path_for, fetch, FetchOptions, RawDb};
 use datalib_etl_chatgpt::synthesize::ChatgptSynth;
@@ -12,17 +11,10 @@ use datalib_etl_web::synthesize::Synthesizer;
 use serde_json::{json, Value};
 use tempfile::tempdir;
 
-fn write_json(path: &std::path::Path, v: &Value) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, serde_json::to_vec_pretty(v).unwrap()).unwrap();
-}
-
 fn iso_for_epoch(epoch: f64) -> String {
     let micros = (epoch * 1_000_000.0).round() as i64;
-    DateTime::from_timestamp_micros(micros)
-        .unwrap()
-        .format("%Y-%m-%dT%H:%M:%S%.6f+00:00")
-        .to_string()
+    let at = jiff::Timestamp::from_microsecond(micros).unwrap();
+    datalib_time::IsoOffsetTimestamp::utc(at).to_rfc3339_micros()
 }
 
 async fn run_fetch(

@@ -69,10 +69,17 @@ name = "Grid and Search Index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
-network = "any"
+config_entries = true
+network = "none"
 inputs = ["*/render_markdown"]
 reads = "pinned"
 locks = ["index"]
+
+# The name a message is found by where it holds only its people's ids:
+# "contact_or_source", the contact you linked them to, else as "source";
+# "source", what the source calls them; "off", none.
+[steps.params]
+resolve_names = "contact_or_source"
 
 # The app's search, grid and document view.
 [[applets]]
@@ -87,7 +94,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_contacts"
 command = "datalib-applet datalib_contacts"
-network = "any"
+network = "none"
 
 # The Annotations app: labels, stars, thumbs and comments on anything, the
 # contacts' labels among them. `datalib-step help annotations-app`.
@@ -95,7 +102,7 @@ network = "any"
 group = "unified_grid_and_search_index"
 id = "datalib_annotations"
 command = "datalib-applet datalib_annotations"
-network = "any"
+network = "none"
 
 # The time-series index reads every source's time series, without copying
 # the points, for the charts.
@@ -106,7 +113,7 @@ name = "Time Series Index"
 [[steps]]
 id = "unified_time_series_index/time_series_index"
 command = "datalib-step run time_series_index"
-network = "any"
+network = "none"
 inputs = ["*/render_time_series"]
 reads = "pinned"
 locks = ["index"]
@@ -115,7 +122,7 @@ locks = ["index"]
 group = "unified_time_series_index"
 id = "unified_time_series_index"
 command = "datalib-applet unified_time_series_index"
-network = "any"
+network = "none"
 
 # --- airvisual by `export` ----------------------------------------------
 
@@ -150,7 +157,7 @@ path = "~/Downloads/airvisual-export/ten-forward"
 [[steps]]
 id = "airvisual/render_markdown"
 command = "datalib-step run render_markdown airvisual"
-network = "any"
+network = "none"
 inputs = ["airvisual/ingest"]
 reads = "pinned"
 
@@ -158,7 +165,7 @@ reads = "pinned"
 [[steps]]
 id = "airvisual/render_time_series"
 command = "datalib-step run render_time_series airvisual"
-network = "any"
+network = "none"
 inputs = ["airvisual/ingest"]
 reads = "pinned"
 
@@ -200,7 +207,7 @@ path = "~/Library/Messages"
 [[steps]]
 id = "apple_messages/render_markdown"
 command = "datalib-step run render_markdown apple_messages"
-network = "any"
+network = "none"
 inputs = ["apple_messages/ingest"]
 reads = "pinned"
 
@@ -261,7 +268,7 @@ path = "~/Pictures/Photos Library.photoslibrary"
 [[steps]]
 id = "apple_photos/render_markdown"
 command = "datalib-step run render_markdown apple_photos"
-network = "any"
+network = "none"
 inputs = ["apple_photos/ingest"]
 reads = "pinned"
 [steps.params]
@@ -307,7 +314,7 @@ until = "2372-12-31"
 [[steps]]
 id = "baby_connect/render_markdown"
 command = "datalib-step run render_markdown baby_connect"
-network = "any"
+network = "none"
 inputs = ["baby_connect/ingest"]
 reads = "pinned"
 
@@ -327,7 +334,8 @@ locks = ["embedder"]
 # --- beeper by `texts` --------------------------------------------------
 
 # The Beeper Texts desktop app's local data, with every option set, and
-# searchable. No sign-in; it reads the app's data directory.
+# searchable. It reads the app's data directory, after paging every chat
+# back through Beeper's local API so the app downloads the older messages.
 [[groups]]
 id = "beeper"
 name = "Beeper"
@@ -343,11 +351,17 @@ path = "~/Library/Application Support/BeeperTexts"  # the app's data directory; 
                                                     # the default on macOS
 media = true         # copy the app's cached media into blobs; false keeps the
                      # attachments' names without their bytes; default true
+fetch_history = true  # first page every chat back through Beeper's API, so
+                      # Beeper downloads its older messages; default false
+token_env_var = "BEEPER_API_TOKEN"  # the environment variable holding the
+                                    # API token; this is the default
+url = "http://127.0.0.1:23373"  # where the API answers; this is the desktop
+                                # app's, the default
 
 [[steps]]
 id = "beeper/render_markdown"
 command = "datalib-step run render_markdown beeper"
-network = "any"
+network = "none"
 inputs = ["beeper/ingest"]
 reads = "pinned"
 
@@ -385,11 +399,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -408,7 +417,7 @@ until = "+21d"  # last day mirrored, included, the same way; omit for no end. Wi
 [[steps]]
 id = "calendar-google/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-google/ingest"]
 reads = "pinned"
 
@@ -422,20 +431,20 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
 id = "calendar-google/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-google/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `fastmail` ---------------------------------------------
 
@@ -458,11 +467,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 # Fastmail's calendar and contacts app passwords share `fastmail-dav`, so
@@ -482,7 +486,7 @@ until = "2026-12-31"  # last day mirrored, included; omit for no end. With eithe
 [[steps]]
 id = "calendar-fastmail/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-fastmail/ingest"]
 reads = "pinned"
 
@@ -496,20 +500,20 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
 id = "calendar-fastmail/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-fastmail/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `caldav` -----------------------------------------------
 
@@ -531,11 +535,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -556,7 +555,7 @@ until = "2026-12-31"  # last day mirrored, included; omit for no end. With eithe
 [[steps]]
 id = "calendar-caldav/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-caldav/ingest"]
 reads = "pinned"
 
@@ -570,20 +569,20 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
 id = "calendar-caldav/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-caldav/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `calendly` ---------------------------------------------
 
@@ -606,11 +605,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -626,7 +620,7 @@ until = "+21d"        # last day mirrored, included, the same way; omit for no e
 [[steps]]
 id = "calendar-calendly/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-calendly/ingest"]
 reads = "pinned"
 
@@ -640,20 +634,20 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every meeting in a window of days around now, one row each, in
+# Every meeting, from the first to 400 days from now, one row each, in
 # render_occurrences/occurrences.doltlite_db, the way the other calendar
-# methods list their occurrences. The window moves when the step runs,
+# methods list their occurrences. The last day moves when the step runs,
 # which is when ingest has stored something new.
 [[steps]]
 id = "calendar-calendly/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-calendly/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- calendar by `ics` --------------------------------------------------
 
@@ -669,18 +663,13 @@ id = "calendar-ics/ingest"
 command = "datalib-step run ingest calendar"
 network = "any"
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 [steps.params.ics]
 path = "~/Downloads/calendar-export"  # the folder; each `.ics` file in it is one calendar
 
 [[steps]]
 id = "calendar-ics/render_markdown"
 command = "datalib-step run render_markdown calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-ics/ingest"]
 reads = "pinned"
 
@@ -694,20 +683,20 @@ inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
 locks = ["embedder"]
 
-# Every occurrence of every event in a window of days around now, one row
-# each, the way Google's `singleEvents=true` lists them, in
-# render_occurrences/occurrences.doltlite_db. The window moves when the
+# Every occurrence of every event, from the first to 400 days from now,
+# one row each, the way Google's `singleEvents=true` lists them, in
+# render_occurrences/occurrences.doltlite_db. The last day moves when the
 # step runs, which is when ingest has stored something new.
 [[steps]]
 id = "calendar-ics/render_occurrences"
 command = "datalib-step run render_occurrences calendar"
-network = "any"
+network = "none"
 inputs = ["calendar-ics/ingest"]
 reads = "pinned"
 
 [steps.params]
-days_back = 30    # the default
-days_ahead = 400  # the default
+days_ahead = 400   # the default
+# days_back = 30   # list only this many days back; leave it out for the entire past
 
 # --- chatgpt by `api` ---------------------------------------------------
 
@@ -768,7 +757,7 @@ path = "~/Downloads/chatgpt-export.zip"
 [[steps]]
 id = "chatgpt-api/render_markdown"
 command = "datalib-step run render_markdown chatgpt"
-network = "any"
+network = "none"
 inputs = ["chatgpt-api/ingest"]
 reads = "pinned"
 
@@ -812,7 +801,7 @@ path = "~/Downloads/chatgpt-export.zip"  # the .zip, or the folder it was unzipp
 [[steps]]
 id = "chatgpt-export/render_markdown"
 command = "datalib-step run render_markdown chatgpt"
-network = "any"
+network = "none"
 inputs = ["chatgpt-export/ingest"]
 reads = "pinned"
 
@@ -885,7 +874,7 @@ cowork_session_ids = [                # only these Cowork tasks, by id or pasted
 [[steps]]
 id = "claude-api/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "any"
+network = "none"
 inputs = ["claude-api/ingest"]
 reads = "pinned"
 
@@ -930,7 +919,7 @@ path = "~/Downloads/claude-export"  # the folder holding `conversations.json`
 [[steps]]
 id = "claude-export/render_markdown"
 command = "datalib-step run render_markdown claude"
-network = "any"
+network = "none"
 inputs = ["claude-export/ingest"]
 reads = "pinned"
 
@@ -971,7 +960,7 @@ path = "~/Downloads/claude-code-backup/projects"  # a copy of another machine's
 [[steps]]
 id = "claude_code/render_markdown"
 command = "datalib-step run render_markdown claude_code"
-network = "any"
+network = "none"
 inputs = ["claude_code/ingest"]
 reads = "pinned"
 
@@ -1014,7 +1003,7 @@ path = "~/Downloads/codex-backup"  # a copy of another machine's Codex home, the
 [[steps]]
 id = "codex/render_markdown"
 command = "datalib-step run render_markdown codex"
-network = "any"
+network = "none"
 inputs = ["codex/ingest"]
 reads = "pinned"
 
@@ -1058,11 +1047,6 @@ blob_size_limit_bytes = "5 MB"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -1076,7 +1060,7 @@ labels = ["Bridge crew", "Away team"]
 [[steps]]
 id = "contacts-google/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "any"
+network = "none"
 inputs = ["contacts-google/ingest"]
 reads = "pinned"
 
@@ -1111,11 +1095,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 # Fastmail's contacts and calendar app passwords share `fastmail-dav`, so
@@ -1130,7 +1109,7 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
 [[steps]]
 id = "contacts-fastmail/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "any"
+network = "none"
 inputs = ["contacts-fastmail/ingest"]
 reads = "pinned"
 
@@ -1164,11 +1143,6 @@ network = "any"
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 50        # the default
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -1184,7 +1158,7 @@ addressbooks = ["Enterprise Crew"]  # names as the server shows them, matched ex
 [[steps]]
 id = "contacts-carddav/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "any"
+network = "none"
 inputs = ["contacts-carddav/ingest"]
 reads = "pinned"
 
@@ -1212,11 +1186,6 @@ id = "contacts-vcf/ingest"
 command = "datalib-step run ingest contacts"
 network = "any"
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 [steps.params.vcf]
 # The folder. Each `.vcf` in it is an address book: a card a file no longer
 # carries, or every card of a file that is gone, leaves the mirror on the
@@ -1226,7 +1195,7 @@ path = "~/Downloads/contacts-export"
 [[steps]]
 id = "contacts-vcf/render_markdown"
 command = "datalib-step run render_markdown contacts"
-network = "any"
+network = "none"
 inputs = ["contacts-vcf/ingest"]
 reads = "pinned"
 
@@ -1295,7 +1264,7 @@ list_every_hours = 6           # list roles and threads at most this often; defa
 [[steps]]
 id = "discord/render_markdown"
 command = "datalib-step run render_markdown discord"
-network = "any"
+network = "none"
 inputs = ["discord/ingest"]
 reads = "pinned"
 
@@ -1353,7 +1322,7 @@ blob_download_concurrency = 8  # .eml files downloaded at once; default 8, 1 is 
 [[steps]]
 id = "email-jmap/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 inputs = ["email-jmap/ingest"]
 reads = "pinned"
 
@@ -1435,7 +1404,7 @@ path = "~/Takeout/Mail"
 [[steps]]
 id = "email-gmail/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 inputs = ["email-gmail/ingest"]
 reads = "pinned"
 
@@ -1480,7 +1449,7 @@ whole_threads = true  # also keep the rest of the thread of a message the labels
 # Everything but `path` names the account row the mailbox is filed under.
 [steps.params.mbox]
 path = "~/Downloads/email-export/All mail Including Spam and Trash.mbox"  # the file, a folder holding one, or a Takeout's .zip or folder of parts
-account_id = "picard_gmail"           # the account's id; default made from the file's name
+account_id = "picard_gmail"           # the account's id; default made from the file's name at the first sync
 display_name = "Picard's Gmail"       # the account's name; default its account_id
 email_address = "picard@example.com"  # the account's address; unset by default
 is_personal = true                    # a personal (not work) account; default true
@@ -1488,7 +1457,7 @@ is_personal = true                    # a personal (not work) account; default t
 [[steps]]
 id = "email-mbox/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 inputs = ["email-mbox/ingest"]
 reads = "pinned"
 
@@ -1542,7 +1511,7 @@ is_personal = true                               # a personal (not work) account
 [[steps]]
 id = "email-apple_mail/render_markdown"
 command = "datalib-step run render_markdown email"
-network = "any"
+network = "none"
 inputs = ["email-apple_mail/ingest"]
 reads = "pinned"
 
@@ -1580,7 +1549,7 @@ path = "~/Downloads/facebook-export"  # the folder the export's zips were unzipp
 [[steps]]
 id = "facebook/render_markdown"
 command = "datalib-step run render_markdown facebook"
-network = "any"
+network = "none"
 inputs = ["facebook/ingest"]
 reads = "pinned"
 
@@ -1619,7 +1588,7 @@ path = "~/Documents/starfleet"  # the tree to scan; `~` is your home folder
 [[steps]]
 id = "file_inventory/render_markdown"
 command = "datalib-step run render_markdown file_inventory"
-network = "any"
+network = "none"
 inputs = ["file_inventory/ingest"]
 reads = "pinned"
 
@@ -1671,7 +1640,7 @@ wellness_files = false     # each day's wellness FIT bundle (one zip a day, sens
 [[steps]]
 id = "garmin/render_markdown"
 command = "datalib-step run render_markdown garmin"
-network = "any"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"
 
@@ -1679,7 +1648,7 @@ reads = "pinned"
 [[steps]]
 id = "garmin/render_time_series"
 command = "datalib-step run render_time_series garmin"
-network = "any"
+network = "none"
 inputs = ["garmin/ingest"]
 reads = "pinned"
 
@@ -1721,7 +1690,7 @@ pull_requests = [         # only these PRs, as `owner/repo#NUM` or a github.com 
 [[steps]]
 id = "github/render_markdown"
 command = "datalib-step run render_markdown github"
-network = "any"
+network = "none"
 inputs = ["github/ingest"]
 reads = "pinned"
 
@@ -1774,7 +1743,7 @@ merge_requests = [        # only these MRs, as `namespace/project!IID` or a gitl
 [[steps]]
 id = "gitlab/render_markdown"
 command = "datalib-step run render_markdown gitlab"
-network = "any"
+network = "none"
 inputs = ["gitlab/ingest"]
 reads = "pinned"
 
@@ -1783,6 +1752,66 @@ reads = "pinned"
 [[steps]]
 id = "gitlab/embed"
 command = "datalib-step run embed gitlab"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
+# --- google_chat by `api` -----------------------------------------------
+
+# Google Chat as your own Workspace account, signed in through latchkey, with
+# every option set, and searchable. It only reads.
+[[groups]]
+id = "google_chat"
+name = "Google Chat"
+type = "google_chat"
+
+[[steps]]
+id = "google_chat/ingest"
+command = "datalib-step run ingest google_chat"
+network = "any"
+
+[steps.params.common]
+blob_size_limit_bytes = "5 MB"  # skip a file larger than this; unset is no limit
+
+# When to give up on rate limits. The download always honours a 429's
+# Retry-After and backs off; these only decide when to stop.
+[steps.params.common.download_params]
+maximum_time_without_progress_in_minutes = 30  # the default
+maximum_sequential_failed_requests = 50        # the default
+
+# Which stored latchkey account to use (`latchkey auth list`). Omit it to
+# use the only one.
+[steps.params.latchkey_settings]
+account = "picard@enterprise.starfleet"
+
+[steps.params.api]
+spaces = ["Bridge Officers", "spaces/AAAABridge", "https://chat.google.com/dm/RikerDM01"]
+                               # only these spaces, by display name, `spaces/<id>` or
+                               # pasted link; omit for every space you are in,
+                               # direct messages included
+since = "2025-01-01"           # oldest message: a day ("2025-01-01"), an RFC 3339 instant
+                               # ("2025-01-01T09:00:00-08:00"), or an offset back from each
+                               # sync ("-30d": a rolling window). Omit it for the whole
+                               # history, 100 messages a request
+media = true                   # download the files people uploaded; on unless set
+refresh_every_minutes = 360    # read a quiet space's edits, reactions and deletions at
+                               # most this often; default 360, 0 reads them every sync
+list_every_hours = 6           # list a space's members at most this often; default 6,
+                               # 0 lists them on every sync
+
+[[steps]]
+id = "google_chat/render_markdown"
+command = "datalib-step run render_markdown google_chat"
+network = "none"
+inputs = ["google_chat/ingest"]
+reads = "pinned"
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "google_chat/embed"
+command = "datalib-step run embed google_chat"
 network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
@@ -1831,12 +1860,12 @@ file_ids = [               # only these files, as a bare id or a pasted docs.goo
   "https://docs.google.com/document/d/1PicardCaptainsLogStardate41153/edit",
 ]
 
-# Each Doc as one document, its comment threads folded in; Sheets and
-# Slides are kept but not rendered yet. No options.
+# Each Doc, Sheet and Slides deck as one document, its comment threads
+# folded in. No options.
 [[steps]]
 id = "google_drive/render_markdown"
 command = "datalib-step run render_markdown google_drive"
-network = "any"
+network = "none"
 inputs = ["google_drive/ingest"]
 reads = "pinned"
 
@@ -1882,11 +1911,18 @@ my_maps = true                     # My Maps maps: pins, lines, shapes and their
 play_books = true                  # Play Books highlights, notes, bookmarks, listening positions
 youtube_watch_history = true       # every video you watched
 youtube_subscriptions = true       # the channels you subscribe to
+keep = true                        # Keep notes and lists, with the pictures on them
+tasks = true                       # Google Tasks lists
+my_activity = true                 # My Activity pages: searches, files opened (Gemini has its own feed)
+notebooklm = true                  # NotebookLM chats, and what each notebook's sources are
+play_store = true                  # what you installed, acquired and bought on Google Play
+google_meet = true                 # the Meet calls you were on
+other_files = true                 # every other file, kept whole, so the export can be deleted
 
 [[steps]]
 id = "google_takeout/render_markdown"
 command = "datalib-step run render_markdown google_takeout"
-network = "any"
+network = "none"
 inputs = ["google_takeout/ingest"]
 reads = "pinned"
 
@@ -1895,6 +1931,54 @@ reads = "pinned"
 [[steps]]
 id = "google_takeout/embed"
 command = "datalib-step run embed google_takeout"
+network = "any"
+inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
+reads = "files"
+locks = ["embedder"]
+
+# --- gpx by `fswalk` ----------------------------------------------------
+
+# Every GPX file under a folder on this machine, with every option set, and
+# searchable. No account and no credentials. The files stay where they are.
+[[groups]]
+id = "gpx"
+name = "GPS tracks"
+type = "gpx"
+
+[[steps]]
+id = "gpx/ingest"
+command = "datalib-step run ingest gpx"
+network = "any"
+
+[steps.params]
+ignore = ["drafts/**", "**/.Trash/**"]  # gitignore-style patterns to skip, on top of any
+                                        # .gitignore in the tree; default none
+max_bytes = "256 MiB"  # skip a larger file, with a warning naming it; the default
+when_deleted_upstream = "keep_local_copy"  # a file you delete stays, marked deleted; this
+                                           # copies every file into the library. The
+                                           # default, "delete_local_copy", copies nothing
+
+[steps.params.fswalk]
+path = "~/Documents/tracks"  # the folder to scan, and everything under it
+
+[[steps]]
+id = "gpx/render_markdown"
+command = "datalib-step run render_markdown gpx"
+network = "none"
+inputs = ["gpx/ingest"]
+reads = "pinned"
+
+# How finely a track is indexed by place and time. Changing either indexes
+# every file again.
+[steps.params]
+h3_resolution = 9         # H3 cells about 350 m across; 0 to 15, and 9 is the default
+time_bucket_minutes = 60  # 1 to 1440; 60 is the default
+
+# Search by meaning: cuts this source's documents into chunks and embeds
+# them. Leave it out and keyword search still finds it.
+[[steps]]
+id = "gpx/embed"
+command = "datalib-step run embed gpx"
 network = "any"
 inputs = ["unified_grid_and_search_index/unified_grid_and_search_index"]
 reads = "files"
@@ -1939,7 +2023,7 @@ workspace_notes = true
 [[steps]]
 id = "granola/render_markdown"
 command = "datalib-step run render_markdown granola"
-network = "any"
+network = "none"
 inputs = ["granola/ingest"]
 reads = "pinned"
 
@@ -1997,7 +2081,7 @@ path = "~/Pictures/Lightroom/Enterprise.lrcat"
 [[steps]]
 id = "lightroom-catalog/render_markdown"
 command = "datalib-step run render_markdown lightroom"
-network = "any"
+network = "none"
 inputs = ["lightroom-catalog/ingest"]
 reads = "pinned"
 
@@ -2048,7 +2132,7 @@ path = "~/Pictures/Lightroom/Backups"
 [[steps]]
 id = "lightroom-backups/render_markdown"
 command = "datalib-step run render_markdown lightroom"
-network = "any"
+network = "none"
 inputs = ["lightroom-backups/ingest"]
 reads = "pinned"
 
@@ -2089,13 +2173,13 @@ projects = ["Warp core refit"]  # by name, as Linear shows it
 [[steps]]
 id = "linear/render_markdown"
 command = "datalib-step run render_markdown linear"
-network = "any"
+network = "none"
 inputs = ["linear/ingest"]
 reads = "pinned"
 
 # --- linkedin by `export` -----------------------------------------------
 
-# LinkedIn's "Get a copy of your data" export, unzipped, with every option
+# LinkedIn's "Download your data" export, unzipped, with every option
 # set, and searchable. Render emits the message threads, your posts and
 # comments, your skills, and your connections as contacts. Unzip each
 # newer export over the folder.
@@ -2115,7 +2199,7 @@ path = "~/Downloads/linkedin-export"  # the unzipped export: the folder of CSVs
 [[steps]]
 id = "linkedin/render_markdown"
 command = "datalib-step run render_markdown linkedin"
-network = "any"
+network = "none"
 inputs = ["linkedin/ingest"]
 reads = "pinned"
 
@@ -2148,11 +2232,8 @@ network = "any"
 ignore = ["templates/**", "**/archive/**"]  # gitignore-style patterns to skip, on top of any
                                             # .gitignore in the tree; default none
 max_bytes = "16 MiB"  # skip a larger file, with a warning naming it; the default
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
+when_deleted_upstream = "keep_local_copy"  # a note you delete stays, marked deleted; the
+                                           # default, "delete_local_copy", removes it here too
 
 [steps.params.fswalk]
 path = "~/Documents/Notes"  # the folder to scan, and everything under it
@@ -2162,7 +2243,7 @@ path = "~/Documents/Notes"  # the folder to scan, and everything under it
 [[steps]]
 id = "markdown/render_markdown"
 command = "datalib-step run render_markdown markdown"
-network = "any"
+network = "none"
 inputs = ["markdown/ingest"]
 reads = "pinned"
 
@@ -2180,7 +2261,7 @@ locks = ["embedder"]
 
 # A folder of music, photos and video on disk, with every option set. Files
 # are keyed on content hash, so one song in three folders is one row with
-# three locations. See the provider's INGEST.md for queries.
+# three locations. `datalib-step help media` has queries.
 [[groups]]
 id = "media"
 name = "Media"
@@ -2200,6 +2281,9 @@ payload_max_bytes = "8 GiB"    # above this, skip the tag-independent payload ha
 playlists = true               # index .m3u / .m3u8 playlists; default true
 skip_dataless = true           # skip cloud placeholders (Dropbox online-only, iCloud
                                # evicted files) rather than download them; default true
+when_deleted_upstream = "keep_local_copy"  # what was recorded about a file you delete
+                                           # stays, marked deleted; never the file itself.
+                                           # The default is "delete_local_copy"
 
 [steps.params.fswalk]
 path = "~/Music"  # the folder to scan
@@ -2209,7 +2293,7 @@ path = "~/Music"  # the folder to scan
 [[steps]]
 id = "media/render_markdown"
 command = "datalib-step run render_markdown media"
-network = "any"
+network = "none"
 inputs = ["media/ingest"]
 reads = "pinned"
 
@@ -2257,7 +2341,7 @@ attachments = true       # files attached to pages; default true
 [[steps]]
 id = "notion/render_markdown"
 command = "datalib-step run render_markdown notion"
-network = "any"
+network = "none"
 inputs = ["notion/ingest"]
 reads = "pinned"
 
@@ -2291,11 +2375,9 @@ ignore = ["drafts/**", "**/.Trash/**"]  # gitignore-style patterns to skip, on t
                                         # .gitignore in the tree; default none
 max_bytes = "512 MiB"  # skip a larger file, with a warning naming it; the default
 ocr = false            # OCR for pages with no text: not supported yet, so it must stay false
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
+when_deleted_upstream = "keep_local_copy"  # a PDF you delete stays, marked deleted; this
+                                           # copies every PDF into the library. The
+                                           # default, "delete_local_copy", copies nothing
 
 [steps.params.fswalk]
 path = "~/Documents/papers"  # the folder to scan, and everything under it
@@ -2305,7 +2387,7 @@ path = "~/Documents/papers"  # the folder to scan, and everything under it
 [[steps]]
 id = "pdf/render_markdown"
 command = "datalib-step run render_markdown pdf"
-network = "any"
+network = "none"
 inputs = ["pdf/ingest"]
 reads = "pinned"
 
@@ -2333,11 +2415,6 @@ type = "perseus"
 id = "perseus/ingest"
 command = "datalib-step run ingest perseus"
 network = "any"
-
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
 
 [steps.params.github]
 # TEI files to fetch, as paths inside PerseusDL/canonical-greekLit's
@@ -2391,11 +2468,6 @@ id = "signal/ingest"
 command = "datalib-step run ingest signal"
 network = "any"
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 [steps.params.backup]
 path = "~/Downloads/signal-backup"  # the folder holding the signal-backup-* snapshots
 aep_env_var = "SIGNAL_BACKUP_PASSPHRASE_PICARD"  # env var holding the passphrase;
@@ -2404,7 +2476,7 @@ aep_env_var = "SIGNAL_BACKUP_PASSPHRASE_PICARD"  # env var holding the passphras
 [[steps]]
 id = "signal/render_markdown"
 command = "datalib-step run render_markdown signal"
-network = "any"
+network = "none"
 inputs = ["signal/ingest"]
 reads = "pinned"
 
@@ -2441,11 +2513,6 @@ blob_size_limit_bytes = "1 MB"  # skip an attachment larger than this; unset is 
 maximum_time_without_progress_in_minutes = 30  # the default
 maximum_sequential_failed_requests = 100       # Slack rate-limits hard; the default is 50
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # Which stored latchkey account to use (`latchkey auth list`). Omit it to
 # use the only one.
 [steps.params.latchkey_settings]
@@ -2472,8 +2539,8 @@ dm_conversations = ["D024BE7LH", "https://enterprise.slack.com/archives/G0ABC12D
                                # shows it open with new messages, and daily if closed
 refresh_window_days = 30       # re-walk this many trailing days for edits, reactions
                                # and deletions; default 30, 0 turns it off
-refresh_every_minutes = 60     # re-walk that window at most this often; default 60,
-                               # 0 re-walks it on every sync
+refresh_every_minutes = 1380   # re-walk that window at most this often; default 1380
+                               # (23 hours), 0 re-walks it on every sync
 list_every_hours = 6           # re-read the user list and bookmarks at most this often;
                                # default 6, 0 re-reads them on every sync. New authors are
                                # looked up as their messages land either way
@@ -2489,7 +2556,7 @@ context_after = "+2d"          # walk only this long after each one; unset walks
 [[steps]]
 id = "slack/render_markdown"
 command = "datalib-step run render_markdown slack"
-network = "any"
+network = "none"
 inputs = ["slack/ingest"]
 reads = "pinned"
 
@@ -2517,11 +2584,6 @@ id = "sms_backup_restore/ingest"
 command = "datalib-step run ingest sms_backup_restore"
 network = "any"
 
-# A JSONL copy of every row written, under ingest/events/, for debugging.
-# Nothing reads it and it grows every run.
-[steps.params.common.event_tape]
-enabled = false
-
 # The directory is the whole archive: every *.xml in it is read, and a
 # message no backup file still holds leaves the mirror on the next sync.
 [steps.params.backup]
@@ -2530,7 +2592,7 @@ path = "~/Downloads/sms-backup"
 [[steps]]
 id = "sms_backup_restore/render_markdown"
 command = "datalib-step run render_markdown sms_backup_restore"
-network = "any"
+network = "none"
 inputs = ["sms_backup_restore/ingest"]
 reads = "pinned"
 
@@ -2583,7 +2645,7 @@ since = "2024-01-01"
 [[steps]]
 id = "todoist/render_markdown"
 command = "datalib-step run render_markdown todoist"
-network = "any"
+network = "none"
 inputs = ["todoist/ingest"]
 reads = "pinned"
 
@@ -2630,7 +2692,7 @@ key_env_var = "WHATSAPP_ENTERPRISE_PHONE_KEY"  # the variable holding the key as
 [[steps]]
 id = "whatsapp/render_markdown"
 command = "datalib-step run render_markdown whatsapp"
-network = "any"
+network = "none"
 inputs = ["whatsapp/ingest"]
 reads = "pinned"
 
@@ -2695,7 +2757,7 @@ device_udid = "ffeeddccbbaa99887766554433221100"
 [[steps]]
 id = "yolink/render_markdown"
 command = "datalib-step run render_markdown yolink"
-network = "any"
+network = "none"
 inputs = ["yolink/ingest"]
 reads = "pinned"
 
@@ -2703,6 +2765,6 @@ reads = "pinned"
 [[steps]]
 id = "yolink/render_time_series"
 command = "datalib-step run render_time_series yolink"
-network = "any"
+network = "none"
 inputs = ["yolink/ingest"]
 reads = "pinned"

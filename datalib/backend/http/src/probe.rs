@@ -95,7 +95,7 @@ pub async fn start_probe(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let named = datalib_dag::subprocess::env_vars_named_in(&params);
+    let named = datalib_step_protocol::env::env_vars_named_in(&params);
     datalib_env::inherit_only(cmd.as_std_mut(), datalib_env::Child::Step, &named);
     let child = cmd
         .spawn()
@@ -128,15 +128,12 @@ fn probe_command(
     source_type: &str,
 ) -> Result<Command, (StatusCode, Json<Value>)> {
     let text = std::fs::read_to_string(datalib_config::root_config_path(root)).unwrap_or_default();
-    let cfg = datalib_dag::config_check::check_text(&text).cfg;
+    let cfg = datalib_step_graph::config_check::check_text(&text).cfg;
     let mut cmd = program_command(root, &cfg, source_type)?;
     // The `PATH` a step gets, so a probe finds the programs its steps do.
-    let path = datalib_dag::supervisor::host::step_path(
-        &cfg,
-        crate::binaries::resolve_binary_dir().as_deref(),
-        root,
-    )
-    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")))?;
+    let path =
+        datalib_config::step_path(&cfg, crate::binaries::resolve_binary_dir().as_deref(), root)
+            .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")))?;
     cmd.env("PATH", path);
     Ok(cmd)
 }

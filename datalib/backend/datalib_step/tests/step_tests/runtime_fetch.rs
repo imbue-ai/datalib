@@ -127,7 +127,6 @@ impl Install {
                     .args(args)
                     .env("XDG_CACHE_HOME", cache_home)
                     .env_remove("DATALIB_RUNTIME_DIR")
-                    .env_remove("DATALIB_ALLOW_NPX")
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped()),
             )

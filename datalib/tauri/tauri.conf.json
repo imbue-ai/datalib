@@ -21,6 +21,19 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
+    "fileAssociations": [
+      {
+        "ext": ["datalib"],
+        "name": "Datalib Library",
+        "description": "Datalib library",
+        "role": "Editor",
+        "rank": "Owner",
+        "exportedType": {
+          "identifier": "com.imbue.datalib.library",
+          "conformsTo": ["com.apple.package", "public.directory"]
+        }
+      }
+    ],
     "resources": [
       "binaries/datalib-http",
       "binaries/datalib-pipeline",

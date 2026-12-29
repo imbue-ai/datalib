@@ -223,7 +223,7 @@ export default function channels(appletId) {
     // a builtin view — an applet composes with the rest of the app
     // through card source like anything else.
     function openThread(documentUuid) {
-      ctx.host.openCards(`documentView(${JSON.stringify(documentUuid)})`);
+      ctx.host.open(`documentView(${JSON.stringify(documentUuid)})`);
     }
 
     ctx.setTitle("Slack");

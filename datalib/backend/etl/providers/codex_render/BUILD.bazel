@@ -15,16 +15,16 @@ rust_library(
     deps = [
         "//datalib/backend/etl/agent_sessions_render:datalib_etl_agent_sessions_render",
         "//datalib/backend/etl/chat-common:datalib_etl_chat_common",
+        "//datalib/backend/etl/organize:datalib_etl_organize",
         "//datalib/backend/etl/providers/codex:datalib_etl_codex",
         "//datalib/backend/etl/providers/codex_config:datalib_etl_codex_config",
         "//datalib/backend/etl/render:datalib_etl_render",
         "//datalib/backend/etl:datalib_etl",
         "//datalib/backend/handle:datalib_handle",
+        "//datalib/backend/id:datalib_id",
         "//datalib/backend/schema:datalib_schema",
-        "//datalib/backend/sql:datalib_sql",
         "@datalib_crates//:anyhow",
         "@datalib_crates//:serde_json",
-        "@datalib_crates//:sqlx",
     ],
 )
 
@@ -33,4 +33,18 @@ rust_test(
     size = "small",
     crate = ":datalib_etl_codex_render",
     edition = "2021",
+)
+
+rust_test(
+    name = "render_store_test",
+    size = "small",
+    srcs = ["tests/render_store.rs"],
+    edition = "2021",
+    deps = [
+        ":datalib_etl_codex_render",
+        "//datalib/backend/etl/organize_replay:datalib_etl_organize_replay",
+        "//datalib/backend/etl/providers/codex:datalib_etl_codex",
+        "@datalib_crates//:serde_json",
+        "@datalib_crates//:tokio",
+    ],
 )

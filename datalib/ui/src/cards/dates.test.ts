@@ -7,6 +7,7 @@ import {
   dateCopyText,
   dateMenu,
   dateText,
+  listDateText,
   dateTitle,
   datesInText,
   dayQuery,
@@ -30,6 +31,7 @@ function inZone(name: string): TimeView {
 }
 
 const VIENNA = inZone("Europe/Vienna");
+const UTC_VIEW = inZone("UTC");
 const NOW = Date.parse("2026-04-18T10:05:00Z");
 
 function stamp(datetime: string): Stamp {
@@ -390,5 +392,27 @@ describe("a chat's day dividers", () => {
     root.firstElementChild!.classList.remove("msg--chat");
     decorateChatDays(root, inZone("UTC"));
     expect(root.querySelector(".day-divider")).toBeNull();
+  });
+});
+
+describe("a list row's date", () => {
+  /** "214 years ago" on every row of a search told no two rows apart. */
+  it("is the date itself once it is more than a day old", () => {
+    expect(listDateText("1812-12-28T10:00:00+00:00", NOW, UTC_VIEW)).toBe("Dec 28, 1812, 10:00");
+    expect(listDateText("2026-04-10T10:00:00Z", NOW, UTC_VIEW)).toBe("Fri, Apr 10, 10:00");
+  });
+
+  it("is how long ago within the last day", () => {
+    expect(listDateText("2026-04-18T07:05:00Z", NOW, UTC_VIEW)).toBe("3 hours ago");
+  });
+
+  it("is a day for a day, and its distance from T0 while one is set", () => {
+    expect(listDateText("1812-12-28", NOW, UTC_VIEW)).toBe("Mon, Dec 28, 1812");
+    const fromT0: TimeView = { ...UTC_VIEW, t0: { ms: NOW, offsetMin: 0 } };
+    expect(listDateText("2026-04-18T10:06:05Z", NOW, fromT0)).toBe("+1:05.000");
+  });
+
+  it("keeps what it cannot read", () => {
+    expect(listDateText("yesterday", NOW, UTC_VIEW)).toBe("yesterday");
   });
 });

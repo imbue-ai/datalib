@@ -8,8 +8,57 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use datalib_store_diff::content::{content_drift, table_drift, Drift, StoreAt};
+use datalib_store_diff::content::{content_drift, rows_moved, table_drift, Drift, RowsOf, StoreAt};
 use datalib_store_diff::{grid_index, plain};
+use serde_json::Value;
+
+/// The tables a rung renamed: each side's name, and an expression over
+/// its columns that reads the same for a row before and after.
+const RENAMED: &[(RowsOf<'static>, RowsOf<'static>)] = &[
+    (
+        rows("me", "json(payload)"),
+        rows("account", "json(payload)"),
+    ),
+    (
+        rows("self_identity", "json(payload)"),
+        rows("account", "json(payload)"),
+    ),
+    (
+        rows("dav_resources", "json_array(id, collection, href, etag)"),
+        rows(
+            "listed_dav_resources",
+            "json_array(id, collection, href, version)",
+        ),
+    ),
+    (
+        rows("page_comments", "id"),
+        rows("page_comments_listings", "id"),
+    ),
+    (
+        rows("listed_whole", "scope"),
+        rows("messages_listings", "id"),
+    ),
+    (
+        rows("members", "json(payload)"),
+        rows("account_memberships", "json(payload)"),
+    ),
+];
+
+const fn rows(table: &'static str, row: &'static str) -> RowsOf<'static> {
+    RowsOf { table, row }
+}
+
+/// Whether `table`, gone from the store, was renamed with every row it
+/// held saying what it said.
+fn renamed(before: &StoreAt, after: &StoreAt, table: &str) -> bool {
+    RENAMED.iter().any(|&(from, to)| {
+        from.table == table && {
+            let (held, holds) =
+                block_on(rows_moved(before, after, from, to)).expect("read the rows");
+            held == holds
+        }
+    })
+}
 
 /// Every sync runs at the corpus's own "now" (`tests/fixtures/README.md`),
 /// so what a step stamps from the run's clock is the same in both
@@ -30,14 +79,6 @@ fn env(var: &str) -> String {
 /// The staged binary dir (`//datalib/backend:bin`).
 fn bin_dir() -> PathBuf {
     runfile(&env("BIN_RLOC"))
-}
-
-fn temp_dir() -> tempfile::TempDir {
-    match std::env::var_os("TEST_TMPDIR") {
-        Some(t) => tempfile::tempdir_in(t),
-        None => tempfile::tempdir(),
-    }
-    .expect("a temp dir")
 }
 
 fn block_on<F: std::future::Future>(f: F) -> F::Output {
@@ -255,6 +296,25 @@ const INFERENCE_CACHE: &str = "unified_grid_and_search_index/search_index/infere
 /// what it says last changed, and the offset of the clock that read them.
 const PROBLEM_STAMPS: &[&str] = &["first_seen_at_utc", "changed_at_utc", "tz_offset"];
 
+/// Takes out what only an `embed` writes in the grid index: neither library
+/// runs one ([`drop_embeds`]), and the sample was made by a sync that did.
+fn drop_marks_of_embeds(view: &mut Value) {
+    for (table, columns) in [
+        ("search_nodes", &["embedded"][..]),
+        ("node_counts", &["own_unembedded", "unembedded"][..]),
+    ] {
+        let rows = view[table].as_array_mut().expect("a table's rows");
+        for row in rows.iter_mut() {
+            let row = row.as_object_mut().expect("a row");
+            for column in columns {
+                row.remove(*column).expect("an embed's column");
+            }
+        }
+        // The view sorted them by every column.
+        rows.sort_by_cached_key(Value::to_string);
+    }
+}
+
 /// How the store at `rel` differs between the upgraded library and the
 /// fresh one. A carried raw store is the same file in both and is not
 /// compared here.
@@ -264,10 +324,16 @@ fn compare(upgraded: &Path, fresh: &Path, rel: &str, carried: &BTreeSet<String>)
     }
     if rel == GRID_INDEX {
         let view = |root: &Path| {
-            block_on(grid_index::view(&root.join(rel)))
-                .unwrap_or_else(|e| panic!("read {rel}: {e:#}"))
+            let mut view = block_on(grid_index::view(&root.join(rel)))
+                .unwrap_or_else(|e| panic!("read {rel}: {e:#}"));
+            drop_marks_of_embeds(&mut view);
+            view
         };
         return plain::differences(rel, &view(upgraded), &view(fresh));
+    }
+    if rel.ends_with("/blobs.sqlite") {
+        let view = |root: &Path| block_on(plain::view(&root.join(rel)));
+        return blobs_missing(rel, &view(upgraded), &view(fresh));
     }
     if rel.ends_with(".sqlite") {
         let view = |root: &Path| block_on(plain::view(&root.join(rel)));
@@ -285,6 +351,20 @@ fn compare(upgraded: &Path, fresh: &Path, rel: &str, carried: &BTreeSet<String>)
         found.extend(problems.map(|d| d.to_string()));
     }
     found
+}
+
+/// The blobs the fresh library holds and the upgraded one does not. It may
+/// hold more: the bytes of a file since replaced stay, because the store's
+/// history still names them.
+fn blobs_missing(rel: &str, upgraded: &Value, fresh: &Value) -> Vec<String> {
+    let held = |v: &Value| -> BTreeSet<String> {
+        let blobs = v["cas_objects"].as_array().expect("a blob store's blobs");
+        blobs.iter().map(ToString::to_string).collect()
+    };
+    held(fresh)
+        .difference(&held(upgraded))
+        .map(|blob| format!("{rel}: the upgraded library lacks {blob}"))
+        .collect()
 }
 
 /// Each sample the BUILD names, as `<what it is>=<runfiles path>`.
@@ -317,6 +397,14 @@ fn a_zip_entry_time_is_read_as_utc() {
     assert_eq!(at(2000, 2, 29, 23, 59, 58), 951_868_798);
 }
 
+#[test]
+fn an_upgraded_blob_store_may_hold_more_and_never_less() {
+    let both = serde_json::json!({"cas_objects": [{"blake3": "a"}, {"blake3": "b"}]});
+    let one = serde_json::json!({"cas_objects": [{"blake3": "a"}]});
+    assert!(blobs_missing("x", &both, &one).is_empty());
+    assert_eq!(blobs_missing("x", &one, &both).len(), 1);
+}
+
 /// Guards an upgrade that changes what a library holds: a rung that
 /// rewrites a value otherwise than a fresh build writes it, a render store
 /// climbed in place that differs from one rendered anew, a source's
@@ -327,7 +415,7 @@ fn a_zip_entry_time_is_read_as_utc() {
 fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
     let mut findings = Vec::new();
     for (sample, archive) in samples() {
-        let dir = temp_dir();
+        let dir = tempfile::tempdir().expect("a temp dir");
         let upgraded = unpack(&archive, &dir.path().join("upgraded"));
         let up_cache = dir.path().join("upgraded_cache");
         drop_embeds(&upgraded);
@@ -362,7 +450,8 @@ fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
 
         // What a carried store held, it still holds. A rung of its ladder
         // may rename keys, which removes as many rows as it adds; what the
-        // renamed rows mean is the rung's own test's to check.
+        // renamed rows mean is the rung's own test's to check. A rung may
+        // rename a table, which holds every payload it held.
         for (before, height) in &kept_before {
             let after = head(&upgraded, &before.name);
             let climbed = ladder_height(&upgraded, &before.name) > *height;
@@ -375,6 +464,7 @@ fn every_sample_library_upgrades_to_what_this_build_makes_afresh() {
                         modified: 0,
                         ..
                     } if climbed && added == removed => {}
+                    Drift::Gone { ref table, .. } if climbed && renamed(before, &after, table) => {}
                     lost => findings.push(format!("{sample}: the upgrade lost rows: {lost}")),
                 }
             }

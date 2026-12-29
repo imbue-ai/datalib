@@ -2,6 +2,7 @@
 //! (serde + anyhow), so `datalib-step` can name [`MarkdownConfig`]
 //! without linking the provider.
 
+pub use datalib_source_common::WhenDeletedUpstream;
 use datalib_source_common::{byte_size, LocalPath, SourceCommon};
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +60,12 @@ pub struct MarkdownConfig {
     )]
     #[schemars(with = "Option<byte_size::ByteSize>")]
     pub max_bytes: Option<u64>,
+
+    /// What becomes of a note or an image you delete from the folder. By default it goes
+    /// from Datalib too. `"keep_local_copy"` keeps it here as it was last
+    /// read, marked as deleted.
+    #[serde(default)]
+    pub when_deleted_upstream: WhenDeletedUpstream,
 }
 
 fn default_max_bytes() -> Option<u64> {

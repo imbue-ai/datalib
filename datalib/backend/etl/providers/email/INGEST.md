@@ -2,12 +2,17 @@
 
 The `email` source has four download modes writing one raw schema:
 JMAP, the Gmail API, an mbox and Apple Mail.
-[`docs/dev/email_download_modes.md`](/docs/dev/email_download_modes.md)
-says what each mode is and how they meet in one store. This file is
+[`DOWNLOAD_MODES.md`](DOWNLOAD_MODES.md) is the Gmail API, mbox and
+Apple Mail modes and how the modes meet in one store. This file is
 the JMAP mode (RFC 8620 core + RFC 8621 mail, `[steps.params.jmap]`),
 tested against Fastmail and meant for any conformant server (Stalwart,
 etc.), and what every mode shares: listed, held and owed, whole
-threads, the problems a sync records, and the raw store's shape.
+threads, the problems a sync records, and the raw store's shape. How to
+sign in, the options, what is left out, and each table's columns are on
+the source's page,
+[`docs/user/sources/email.md`](../../../../../docs/user/sources/email.md)
+(`datalib-step help email`). Where a thread sits and what the label
+filter renders is in [`TRANSLATE.md`](../email_render/TRANSLATE.md).
 
 Each phase upserts upstream payloads as JSONB into per-type tables;
 the full RFC 5322 `.eml` source of every email lands in the per-source
@@ -18,34 +23,22 @@ for the rationale behind the table shape.
 
 ## Auth
 
-Requests go out as `latchkey curl` ([`docs/dev/latchkey.md`](/docs/dev/latchkey.md)),
-which adds `Authorization: Bearer <token>` by the request's URL host.
-For Fastmail, the steps are in
-[`docs/user/getting_your_data.md`](/docs/user/getting_your_data.md)
-§"Fastmail", and which Fastmail credential reaches what is in
-[`docs/dev/fastmail.md`](/docs/dev/fastmail.md).
+Requests go out as `latchkey curl`
+([`docs/dev/latchkey.md`](/docs/dev/latchkey.md)), which adds
+`Authorization: Bearer <token>` by the request's URL host. For Fastmail,
+the steps are in
+[its page](/docs/user/sources/email.md#fastmail), and which Fastmail credential reaches what is in
+[`latchkey.md`](/docs/dev/latchkey.md#fastmail).
 
-For another JMAP server (Stalwart, etc.), register a latchkey service
-for its host and store its token (the service name is only a label;
-the URL host drives routing):
-
-```sh
-latchkey services register mail-example --base-api-url="https://mail.example.com/"
-latchkey auth set mail-example -H "Authorization: Bearer $(pbpaste)"
-```
-
-Blob bytes come from the session's `downloadUrl`, which may be on a
-different host than the API (Fastmail's is `www.fastmailusercontent.com`);
-that host needs a credential too. Then set `jmap.hostname =
-"mail.example.com"`; session discovery does the rest. Every key the
-mode takes is in `../email_config/examples/complete_jmap.toml`.
+Another JMAP server signs in as the page says: a latchkey service of
+its own, whose name is only a label, since the URL host drives
+routing. Session discovery from `jmap.hostname` does the rest. Every
+key the mode takes is in `../email_config/examples/complete_jmap.toml`.
 
 The state token from `Email/changes` is kept per account in
 `sync_scope_state`, so a run touches only the emails created, updated
 or destroyed since the last one (§"Incrementality"). To list and fetch
 the account again from nothing, reset the step (`datalib-pipeline reset`).
-To mirror only some mailboxes, name them by their full label path
-(`Work/Projects`) in `only_extract_labels`.
 
 ## API surface used
 
@@ -73,17 +66,17 @@ email's is the listing and how a batch is fetched and written
 (`src/ingest/listed.rs`). The Gmail API mode keeps the same tables.
 
 - `listed_messages` has a row per email upstream named, keyed by
-  upstream's id, with a **stamp**: the state token of the response that
+  upstream's id, at a **version**: the state token of the response that
   last named it as changed. It is stored because a delta's answer cannot
   be asked for again once the token has moved.
 - What is held for an email is `held_version` on its
-  `listed_messages_bookkeeping` row: the stamp its row was fetched for,
+  `listed_messages_bookkeeping` row: the version its row was fetched for,
   written by the loop in the transaction that writes the email.
 - An email is **owed** when it is listed and not held at its listed
-  stamp (`owed::owed`). Nothing marks an email as done and nothing
+  version (`owed::owed`). Nothing marks an email as done and nothing
   remembers which emails a run meant to fetch, so a run that is killed,
   stopped or refused part-way leaves exactly the unfetched emails owed.
-- `listed_whole` has a row per scope (a mailbox id, or `*` for the
+- `messages_listings` has a row per scope (a mailbox id, or `*` for the
   account) that an enumeration has listed to its end.
 
 A run does three things with emails, in this order:
@@ -95,7 +88,7 @@ A run does three things with emails, in this order:
    advances. The token never waits on a fetch. With no token to replay
    from — a first run, or `cannotCalculateChanges` —
    the run asks for the account's state now, saves it, deletes every
-   `listed_whole` row, and lists every email again so that all of them
+   `messages_listings` row, and lists every email again so that all of them
    are owed. No other error does this: an `Email/changes` that
    fails is a `problems` row, and the run goes on with what is stored.
    Listing again costs an `Email/get` of every email's envelope, but no
@@ -109,7 +102,7 @@ A run does three things with emails, in this order:
    answers (about a second each, ~40 KB): hence the batch size in step 3.
 2. **Enumerates what is not listed whole.** The scopes wanted are the
    mailboxes `only_extract_labels` admits, or `*`. `Email/query` walks
-   the ones with no `listed_whole` row, listing each page's ids; an
+   the ones with no `messages_listings` row, listing each page's ids; an
    email already listed is left as it is. The walk starts again every
    run until one reaches its end. Its last transaction records the
    scopes as listed whole and, when the walk covered the whole account,
@@ -143,9 +136,7 @@ its row goes, the same as one `Mailbox/changes` reports destroyed.
 ## Whole threads
 
 Under a label filter, every mode keeps whole threads by default
-(`whole_threads`, a sibling of `only_extract_labels`, on unless set to
-false): a message the filter keeps brings every other message of its
-thread, whatever its labels or mailboxes. Archiving takes `INBOX` off
+(`whole_threads`). Archiving takes `INBOX` off
 the start of a conversation, so the filter alone would mirror only its
 newest messages.
 
@@ -154,7 +145,7 @@ The two API modes share one mechanism (`listed.rs`):
 - **Which thread each message is in** is `thread_members`: a row per
   message in the account, mirrored or not, with its thread. One walk
   of the whole account fills it, recorded as the scope `#threads` in
-  `listed_whole` once it reaches its end, when it also deletes every
+  `messages_listings` once it reaches its end, when it also deletes every
   member it did not name. Gmail walks `messages.list`, whose pages name
   each message's `threadId` (5 quota units a page of 500), and
   `history.list` keeps it current, naming each message with its
@@ -202,14 +193,6 @@ Turning `whole_threads` off keeps what it mirrored until those messages
 change (JMAP, Gmail) or for good (mbox, which never deletes for the
 filter), as narrowing `only_extract_labels` does.
 
-A store written before these tables existed is carried over by two
-rungs of the migration ladder (`listed::migrate_from_cursors`, then
-`listed::migrate_held_into_the_sidecar`): what it holds is listed and
-held under no stamp, so its tokens stay good and nothing is fetched
-again. A store from the days of a `fetched_messages` table runs only
-the second rung, which moves the stamp each email was fetched for
-into the sidecar.
-
 ## When part of a sync fails
 
 Whatever part of a sync fails becomes a row in `problems`, and the
@@ -241,12 +224,11 @@ with nothing listed to go on with.
 - Some download failures stop the `.eml` phase early: a refused
   credential (401/403), a retry loop that gave up, or twenty failures in
   a row. Any of these would fail every remaining `.eml` the same way.
-  The run stops downloading, records one `phase:eml_download` row that says
-  why, how many it downloaded and how many are left, and commits
+  The run stops downloading, records one `phase:eml_download` row that
+  says why, how many it downloaded and how many are left, and commits
   everything it downloaded. The step then ends `incomplete` rather than
-  `succeeded`, and render reads what was committed. The next run
-  downloads the rest, and the row clears once a run gets through the
-  phase.
+  `succeeded`. The next run downloads the rest, and the row clears once
+  a run gets through the phase.
 - A run that is killed keeps what it had sealed: each `.eml` flush
   (above) is a point where it may seal.
 
@@ -279,7 +261,7 @@ with nothing listed to go on with.
   and the next run walks it again; until a walk reaches its end, no
   thread's count changes.
 - A Takeout the source starts from
-  ([`email_download_modes.md`](/docs/dev/email_download_modes.md)
+  ([`DOWNLOAD_MODES.md`](DOWNLOAD_MODES.md)
   §"Starting from a Takeout") reports a file it cannot read as a
   `listing:mbox <file>` row, as the mbox mode does, and messages with
   no Gmail id as one `skipped:takeout` row per file. Neither stops the
@@ -311,8 +293,11 @@ gets one stores what it read and deletes every email no file holds,
 every name-keyed label no message carries (when no label filter is
 set), and everything filed under an account other than the configured
 one: its emails, threads and name-keyed labels, then its row. That is
-how a changed `account_id` (configured, or made from the input's name)
-moves the mail. A changed `only_extract_labels` changes the stamp, so
+how a changed `account_id` moves the mail. With none configured, a store
+that holds one account keeps it, and only a store that holds none, or
+several, takes one made from the input's name: the account is part of
+every email's, thread's and label's id, and a newer export often has
+another name. A changed `only_extract_labels` changes the stamp, so
 the next run reads everything, and the prune counts every message it
 met, filtered or not, so narrowing the filter deletes nothing.
 
@@ -352,24 +337,7 @@ placeholder). The `jmap_*.rs` tests replay hand-written answers in the
 shapes RFC 8621 gives, built by `jmap_tape.rs` from a small model of an
 account. `jmap_interrupt.rs` and `gmail_interrupt.rs` are the
 interruption test: a download cut off at each request in turn and run
-again must leave the store an uninterrupted run leaves, from an empty
-store and from the store an earlier run left. `tests/email_tests/jmap_render.rs` builds a parsed store in
-memory with real `.eml` bytes and renders it; `jmap_mbox.rs` runs the
-mbox mode end to end over `tests/fixtures/mbox/star_trek.mbox`.
-`gmail_takeout_seed.rs` starts a Gmail mirror from a Takeout: no seeded
-message is fetched whole, a message Gmail no longer has goes and stays
-gone, and a relabel asks for labels alone.
-`gmail_preview_and_muted.rs` holds the snippet through a relabel, fills a
-missing preview from the bytes at no quota, and follows the muted search
-both ways and through a failure.
-`gmail_whole_threads.rs` and `jmap_whole_threads.rs` keep the start
-of a thread whose newest message the filter keeps, drop a thread the
-filter no longer keeps, and count a message the filter drops toward
-its thread; `jmap_mbox.rs` and `mbox.rs`'s own tests do the same for an
-mbox.
-`jmap_start_over_prunes.rs` lists an account again: what upstream
-destroyed meanwhile goes, and each `Email/get` names as many emails as
-the session's `maxObjectsInGet` allows.
+again must leave the store an uninterrupted run leaves.
 
 **Most tests call a download function directly**, with options they
 build by hand, so they do not see how a config becomes those options
@@ -384,9 +352,8 @@ should go through it.
 
 ## The raw store's shape
 
-One schema regardless of where the data came from — mbox and JMAP both
-populate it, and the mbox path synthesizes a JMAP-shaped envelope so the two
-are identical downstream.
+One schema regardless of where the data came from: the modes that are not
+JMAP synthesize a JMAP-shaped envelope.
 
 ### The `.eml` is the canonical body
 
@@ -395,75 +362,51 @@ every MIME part, attachments included. It is stored in the shared per-source
 CAS, its edge in `email_blobs` named by the `blobId` in the email's
 payload, and everything else is metadata around it.
 
-One header is kept out of it. A Takeout writes each message's Gmail labels
-into its bytes, as `X-Gmail-Labels:`, so a relabel in Gmail would make the
-next export of the same message a different file. The mbox download cuts
-that header out before it hashes and stores the bytes, and keeps it in the
-payload as `_source.xGmailLabels`: `header`, its lines exactly, and `at`,
-the byte offset it came from. `envelope::with_labels_header` puts the
-message back together as exported. The labels themselves are read from
-the header into `mailboxIds` and `keywords`, as before. Rung 14 forgot
-every mbox's read stamp, so a store from before is read again once and
-its messages stored without the header. The copy with the header that an
-older build stored is then deleted from the blob store, key and bytes,
-once the run is sealed: the download hands it to the session only when
-its hash is the hash of the message just read, so the stored `.eml` and
-the kept header make exactly those bytes again. Any other replaced
-`.eml` stays in the blob store.
+Every download stores an `.eml` typed `message/rfc822`, the type the
+blob store takes a message apart by (`datalib_blob_store::part_of`). The
+JMAP download does not keep the type the server answers with: Fastmail
+answers a `.eml` `text/plain; charset=utf-8`.
 
-Concretely, there is no `email_attachments` table. The parts inside an `.eml`
-are reachable by mail-parsing the bytes at render time, so we don't download
-them into separate CAS entries during ingest. Both mbox and JMAP store *only
-the `.eml`*.
+One header is kept out of it. A Takeout writes each message's Gmail
+labels into its bytes, as `X-Gmail-Labels:`, so a relabel in Gmail would
+make the next export of the same message a different file. The mbox
+download cuts that header out before it hashes and stores the bytes, and
+keeps it in the payload as `_source.xGmailLabels`: `header`, its lines
+exactly, and `at`, the byte offset it came from, which is where to put it
+back for the message as exported. The labels themselves are read from the header into
+`mailboxIds` and `keywords`. Where an older build stored the same
+message with the header in it, that copy is deleted from the blob store
+once the run is sealed, since the stored `.eml` and the kept header make
+exactly those bytes again. Any other replaced `.eml` stays in the blob
+store.
+
+There is no `email_attachments` table: the parts are inside the `.eml`,
+and only the `.eml` is stored.
 
 ### A remote image a person let load is a copy in the CAS
 
 An email's HTML can load images from its sender's host, and loading one
-tells that host the email was read. The viewer loads none until a person
-lets it, by a row in the app's allow store (`docs/dev/app_stores.md`
-§"Remote media"). Every run, whatever the method, ends with one pass
-(`ingest/remote_images.rs`):
+tells that host the email was read, so one is fetched only once a person
+let it load
+([`etl/README.md`](../../README.md#a-documents-remote-media)). Every run,
+whatever the method, ends with one pass (`ingest/remote_images.rs`):
 
 1. **List.** Each email whose `.eml` is held and has not been read for
-   them is read once: every `src`, `srcset` candidate, `poster`,
-   `background` and style `url(…)` its HTML parts load from another
-   host (`datalib_etl::remote_media`, the reader every source shares)
-   becomes an edge in `email_remote_media`
-   keyed by its URL, without bytes. `email_remote_scans` keeps which
-   `.eml` each email was read from, so a replaced `.eml` is read again.
-2. **Fetch what a person let load.** An edge without bytes whose URL an
-   allow row covers (the URL, its host, the email's thread's document, or
-   this source: `app_schema::remote_media::covering`) is owed, and is
-   fetched through `datalib_remote_fetch`
-   (`datalib_etl_web::remote_media::fetch_allowed`). That fetch reaches only public
+   them is read once: every image its HTML parts load from another host
+   becomes an edge in `email_remote_media` keyed by its URL, without
+   bytes. `email_remote_scans` keeps which `.eml` each email was read
+   from, so a replaced `.eml` is read again. They are read 200 at a
+   time in email id order, each batch starting after the last email of
+   the one before, and the step's status line counts them.
+2. **Fetch what a person let load.** That fetch reaches only public
    addresses, keeps only an image, video or audio answer, and holds it to
-   `common.blob_size_limit_bytes` and 50 MiB. A URL the app server's
-   retired proxy kept a copy of under `system/remote_media/` is taken
-   from that copy instead, and its host is not asked
-   (`datalib_core::asked_for::kept`). Its bytes go into this source's CAS
-   like any other file, and the same URL under another email is not
-   fetched again.
+   `common.blob_size_limit_bytes` and 50 MiB. The same URL under another
+   email is not fetched again.
 
 An answer that no later run would change (a 404 or 410, not media, a
 private address, too many redirects) deletes the edge, and the email is
 not read for it again. A failure that might pass is owed again next run.
 An image nobody let load is listed and never fetched.
-
-Render points every reference at its key,
-`/data/<group>/<function>/ref/email_remote_media/<url>`
-(`remote_media::rewrite`, beside the `cid:` rewrite), whether or not the
-store holds it, so a thread's bytes do not change when an image lands
-and nothing renders again. The edge's key resolves once the image is
-held. Until then the viewer holds the image back, as it does any remote
-reference, and a person's **Load** writes the allow row and starts a
-sync of this source's ingest step, which fetches it. The edge's name
-ends in `_remote_media`, which is how the viewer tells a third party's
-image from a file of the source's own
-(`datalib/backend/blob_store/README.md` §"Keys").
-
-The tables came with ladder rung 11, which creates them so that a new
-table does not clear the mailbox's cursors. The first run after it reads
-every held `.eml` once.
 
 ### `emails` carries the envelope as `payload`
 
@@ -486,9 +429,7 @@ read). `$seen` is then kept nowhere else: not in `email_keywords`, not
 in the payload's `keywords`, and `UNREAD` is not in `label_ids`. A mark
 changes often and on its own, and kept on the row it would rewrite the
 whole envelope each time; in its own narrow table it costs one small
-row. It is content, so a read upstream moves the store's version and
-the render redraws the thread holding that email (`read_marks::moved`).
-Rung 8 of the ladder moves the `$seen` an older build kept into marks.
+row.
 
 Whether its thread is muted sits beside `read`, in `muted`, for the same
 reason. JMAP's is the keyword `$muted`, and an mbox's a `Muted` entry in
@@ -501,11 +442,7 @@ Gmail's API has no such label: it is absent from `labels.list`, and
 fetches, and at the end writes the marks that differ. A search that fails is a
 `listing:messages.list muted` row and moves no mark, since a list that
 stopped short would read as messages being unmuted; a message fetched in
-that run has `muted` NULL until a later run's search succeeds. A mute
-moves the store's version but is not a moved mark (`read_marks::moved`),
-since no document shows it. Rung 9 adds the column, moves a `$muted`
-the store already holds, and clears the mbox's read stamp so its labels
-are read again.
+that run has `muted` NULL until a later run's search succeeds.
 
 ### `emails.preview` is a line of the body
 
@@ -521,8 +458,7 @@ something to say:
 3. **The bytes** (`envelope::preview`): for an mbox and a Takeout, which have
    no snippet, and at the end of a Gmail or JMAP run for any row whose
    `preview` is NULL with its `.eml` held
-   (`preview::fill_from_held_bytes`). That covers what a store held before
-   the column existed, at no quota.
+   (`preview::fill_from_held_bytes`), at no quota.
 
 An empty string means the message has no text, and it is not asked again. On
 one Fastmail account a third of the mail had an empty `preview`, and each
@@ -535,19 +471,11 @@ over the size limit has what upstream said or, with nothing said, NULL.
 
 ### Gmail's own ids and labels
 
-For Gmail, `id` and `thread_id` are Gmail's message and thread ids,
-spelled one way whether the API or a Takeout named them: lowercase hex
-zero-padded to 16 digits (`envelope::GmailId::key`). Gmail's web URLs
-and the API spell the same hex without the padding, which only an id
-from Gmail's first months has. A row the Gmail API answered for also
-carries `label_ids`, Gmail's label ids as a sorted JSON array
-(`["INBOX","STARRED"]`). The labels are read back from the row's
-mailboxes and keywords, so `STARRED` and `IMPORTANT` are among them;
-`UNREAD` is the email's read mark and is not. A label filter naming
-`UNREAD` keeps the emails whose mark says unread. It is NULL for JMAP and mbox rows, and for
-a Takeout's until Gmail sends its labels. Rung 6 of the ladder fills it
-on a store from before; rung 7 rewrites the decimal thread ids older
-builds stored (the spelling of a Takeout's `X-GM-THRID`) in hex.
+For Gmail, `id` and `thread_id` are spelled one way whether the API or
+a Takeout named them, padded as the page says
+(`envelope::GmailId::key`). `label_ids` is read back from the row's
+mailboxes and keywords, so `STARRED` and `IMPORTANT` are among them and
+`UNREAD`, the email's read mark, is not.
 
 ### The `.eml` hash lives on `email_blobs`, not on `emails`
 
@@ -558,59 +486,57 @@ re-upserting a changed envelope (flag or move churn) never clobbers a stored
 hash.
 
 An email has one edge, for the `blobId` its payload names. Its bytes can
-still change under the same id: an mbox message whose body was edited,
-an Apple Mail message whose file Mail rewrote, or every Gmail mbox
-message once, when rung 14 has it read again without its labels header. The transaction
+still change under the same id: an mbox message whose body was edited
+or an Apple Mail message whose file Mail rewrote. The transaction
 that writes the new edge deletes the email's other edges, with their
 sidecar rows and their `email_blobs:` problems
-(`db::drop_superseded_eml_edges_in_tx`). Rung 13 did the same to a store
-from before, keeping the edge the dropped `emails.blob_id` named.
+(`db::drop_superseded_eml_edges_in_tx`).
 
-### Where a thread sits
+### A mailbox row keeps the server's own keys
 
-A thread sits in its account, a place, and is filed under every mailbox
-any of its emails is in. A JMAP mailbox nests by `parentId`; a Gmail
-label, and an mbox's or Apple Mail's mailbox, by the `/` in its name,
-with a level no mailbox is named for keyed by its path. Every account and
-every mailbox the store holds is emitted once, an empty one too, as the
-mail client lists it (`email_render/src/render/render.rs`, `containers`),
-under one render unit that reads `accounts` and `mailboxes` whole. An mbox has no mailbox list of its
-own, so its mailboxes are the labels its messages carry. The label
-filter below chooses which threads render, not which mailboxes are
-listed.
+Only a mailbox's counts are kept out of `payload` (they go in the
+sidecar's `volatile_payload`); every other key the server returns is
+stored as it came. Fastmail adds keys of its own to a mailbox
+(`autoLearn`, `hidden`, `splits`, `purgeOlderThanDays` and others), and
+it has been seen to drop them from one mailbox between two syncs, so a
+changed mailbox row does not mean its name or parent moved.
 
-### The render's label filter
+### Google Talk chats
 
-When the render step sets `only_render_labels`, a thread renders if any
-of its emails is filed under one of those mailboxes, and the whole
-thread renders. The filter is decided in SQL (`KEPT_THREADS` in
-`email_render/src/render/parse.rs`): a run loads the rows of the
-threads it keeps and nothing of the others. On a full walk the threads
-it keeps out are listed by key alone, so that any documents they still
-have go.
+Before Hangouts (May 2013), Gmail kept each Google Talk chat as one
+email under the label `Chat`, and an import of that mail (Fastmail's
+"Gmail Import", a Takeout mbox) keeps them as ordinary emails. Such an
+email:
 
-A run renders every thread the filter keeps, not just the changed ones,
-only when the mailbox tree changes in a way that can move a thread
-into or out of the filter: a mailbox added or removed, or its name or
-parent changed (`MAILBOX_TREE_MOVED`). Any other change to a mailbox
-row re-renders only the threads that looked that mailbox up. This
-matters because only a mailbox's counts are kept out of `payload`
-(they go in the sidecar's `volatile_payload`); every other key the
-server returns is stored as it came. Fastmail adds keys of its own to a
-mailbox (`autoLearn`, `hidden`, `splits`, `purgeOlderThanDays` and
-others), and it has been seen to drop them from one mailbox between two
-syncs; re-rendering on such a change would re-render every thread the
-filter keeps for a change no document shows.
+- has no `Subject`, no `Date`, and a `Message-ID` ending in
+  `.chat@gmail.com`;
+- is `From` the other person, named by their address (`"addr" <addr>`,
+  which the render shows once), and `To` the account;
+- is `multipart/alternative`: a `text/xml` part holding the chat, and a
+  `text/html` copy of it as bold names and lines.
+
+The XML is a `<conversation>` in the namespace
+`google:archive:conversation`, holding one Jabber `<message>` per line
+said, each with `from` and `to` (bare addresses, or with a `/resource`),
+a plain `<body>`, sometimes an XHTML copy of it, and
+`<time ms="…" xmlns="google:timestamp"/>`, Unix milliseconds.
+
+The render (`email_render/src/google_talk.rs`) draws each line as
+a `Google Talk Message` of the email's thread, after the email's own
+row. That row keeps the email's ids and labels and says how many lines
+follow, in place of the HTML copy. A line's uuid is
+`ids::talk_message`, the email's id and the line's place in the chat. A
+thread of chats alone, with no subject, is named after the person the
+chats are from. An XML part the render cannot read leaves the email as
+it was, with a problem on it.
 
 ### Tables
 
-| table | shape |
-|---|---|
-| `accounts`, `mailboxes`, `threads`, `emails` | payload-shaped entity tables, each with a paired `<table>_bookkeeping` sidecar; a mailbox's counts live in the sidecar's `volatile_payload` |
-| `listed_messages` | JMAP and Gmail API modes: a row per message upstream named, with the token that last named it as changed; its `_bookkeeping` sidecar counts the fetches and holds, in `held_version`, the token the email was fetched for |
-| `listed_whole` | JMAP and Gmail API modes: the mailboxes or labels (or `*`) an enumeration has listed to its end, and `#threads` for a whole `thread_members` |
-| `thread_members` | JMAP and Gmail API modes under a label filter: a row per message in the account, keyed by upstream's id, naming its `threads` row; see "Whole threads" |
-| `email_mailboxes`, `email_keywords` | N:M join tables with a synthesized `id` PK, refreshed delete-then-insert per email upsert; no sidecars. Indexed on `email_id`, which that delete and render's load both look up by, and on the other side (`mailbox_id`, `keyword`). `email_keywords` never holds `$seen` |
-| `read_marks` | one row per email: whether it was read (`read`) and whether its thread is muted (`muted`), keyed by the email's id; written with the email, gone with it |
-| `email_blobs` | CAS edge carrying the `.eml` `blake3`, NULL until the bytes land; one per email, indexed on `email_id` |
-| `ingested_files` | the shared per-file stamps (`datalib_etl_files`): `email/mbox_read` (an mbox read through), `email/takeout_seed` (a Takeout seeded beside `gmail`) and `email/apple_mail` (Mail's message files); JMAP writes none |
+Each entity table has its `<table>_bookkeeping` sidecar.
+`email_mailboxes` and `email_keywords` have none: they are N:M joins
+with a made-up `id`, rewritten delete-then-insert with their email, and
+indexed on `email_id` and on the other side (`mailbox_id`, `keyword`).
+`ingested_files` holds the shared per-file stamps (`datalib_etl_files`):
+`email/mbox_read` (an mbox read through), `email/takeout_seed` (a
+Takeout seeded beside `gmail`) and `email/apple_mail` (Mail's message
+files); JMAP writes none.

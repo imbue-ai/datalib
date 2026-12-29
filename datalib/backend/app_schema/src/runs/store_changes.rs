@@ -51,14 +51,14 @@ impl StorePart {
 #[portable_table(table = "store_changes", primary_key = "what")]
 pub struct StoreChangeRow {
     /// A [`StorePart`], as text.
-    #[col(sql = "VARCHAR(32)")]
+    #[col(sql = "TEXT")]
     pub what: String,
     /// Bumped by one per write. Only ever compared for inequality.
-    #[col(sql = "BIGINT")]
+    #[col(sql = "INTEGER")]
     pub version: i64,
     /// UTC; when it last moved.
-    #[col(sql = "VARCHAR(40)")]
+    #[col(sql = "TEXT")]
     pub changed_at_utc: String,
-    #[col(sql = "VARCHAR(8)")]
+    #[col(sql = "TEXT")]
     pub tz_offset: Option<String>,
 }

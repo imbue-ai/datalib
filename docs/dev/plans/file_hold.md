@@ -1,7 +1,24 @@
 # Holding a step's files to what it is declared to touch
 
-**Status: proposed 2026-12-04, nothing built.** This follows the network
-hold:
+**Status: proposed 2026-12-04; stage 0 and a coarser stage 1, mac only,
+built 2026-12-23** ([`config_model.md`](../config_model.md) §"What a step
+may write, on a mac"). What the measurement changed:
+
+- A step cannot be held to its own folder: reading a store writes beside
+  it (doltlite's lock file, SQLite's `-shm` and `-wal`), so a render
+  writes in its ingest's folder and the index step in every render's.
+  A mac holds every step and applet to its whole library instead, less
+  `config.toml`, `system/bin`, `system/packages` and the server's own
+  files, so no `files.write` key was needed.
+- §6 was half right about macOS: after a few idle minutes it drops the
+  reports of the next 8 refusals by programs that are not Apple's, then
+  reports every one (`config_model.md` §"A refused attempt is
+  reported"). A reported refusal is a `write_refused` or `read_refused`
+  problem.
+
+Not built: Linux (Landlock), and reads (stages 2 to 4).
+
+This follows the network hold:
 
 - #2277 holds a step whose `network` is `"none"` to no internet socket.
 - #2289 does the same for applets, and reports each refused attempt.

@@ -3,13 +3,17 @@
 //! `datalib_query::table`), what `is:` and `before:`/`after:` mean, and,
 //! for a table search indexes, `semantic:`, which says how free text is searched.
 
-use datalib_query::table::{self, Column, FreeText, SearchKey, SearchTable};
+use datalib_query::table::{Column, SearchKey};
 use datalib_schema::datalib_nodes::DatalibNodeColumn;
 
 use crate::at_node::Arms;
 use crate::db::ANY_VALUE;
-use crate::terms_keys::{self, TermsKey, TermsValue, TERMS_KEYS};
-use crate::under_node::{self, Under};
+use crate::forge_reference;
+use crate::keys::{self, Keys, Reads};
+use crate::kind_columns::KindColumn;
+use crate::terms_keys::{self, TermsKey, TermsValue};
+use crate::tracks::Tracks;
+use crate::under_node::Under;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Field<C: 'static> {
@@ -20,6 +24,9 @@ pub enum Field<C: 'static> {
     Is(C),
     /// A key that compares one column.
     Column(&'static SearchKey<C>),
+    /// A key that compares what only one kind of row has
+    /// (`crate::kind_columns`).
+    OfKind(&'static KindColumn),
     /// A key that reads the search terms (`crate::terms_keys`).
     Terms(&'static TermsKey),
     /// The row's text holds these words in this order: a quoted phrase or a
@@ -35,13 +42,22 @@ pub enum Field<C: 'static> {
     At,
     /// A node and every row under it, however deep (`crate::under_node`).
     Under(Under),
+    /// `muted:yes`, the problems a person muted, or `muted:no`, every other
+    /// row ([`FilterTerm::said`] holds which are).
+    Muted,
 }
 
 /// One filter occurrence from the query string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilterTerm<C: 'static> {
     pub field: Field<C>,
+    /// The key it was typed on, by its name; `None` for free text.
+    pub key: Option<&'static str>,
     pub value: String,
+    /// On a key that folds case and matches a value whole, the spellings
+    /// of `value` the library holds, read when the search runs
+    /// (`IndexRepo::read_values`); until then, `value` as typed.
+    pub held: Option<Vec<String>>,
     pub negate: bool,
     /// The value was quoted: a key that matches in part matches it whole.
     pub quoted: bool,
@@ -51,10 +67,19 @@ pub struct FilterTerm<C: 'static> {
     /// For `at:`, what puts a row there, read when the search
     /// runs.
     pub arms: Arms,
-    /// On a key that finds what a person said ([`terms_keys::Said`]), the
-    /// rows of what their matching annotations are about, read when the
-    /// search runs; `None` finds none of theirs.
+    /// On a key that finds what a person said ([`terms_keys::Said`], or
+    /// `muted:`), the rows of what that is about, read when the search
+    /// runs; `None` finds none of theirs.
     pub said: Option<SaidRows>,
+}
+
+impl<C> FilterTerm<C> {
+    /// The values it matches whole: those held, once read, else as typed.
+    pub fn values(&self) -> Vec<String> {
+        self.held
+            .clone()
+            .unwrap_or_else(|| vec![self.value.clone()])
+    }
 }
 
 /// The rows of what a person's annotations are about, by how each is
@@ -120,105 +145,121 @@ pub struct ParsedQuery<C: 'static = DatalibNodeColumn> {
     /// AND-ed downstream (tree-zoom).
     pub terms: Vec<FilterTerm<C>>,
     /// The words to rank by, space-separated, with no quotes: every bare,
-    /// quoted and `+` word (`qmd:` and `qmd_vsearch:` being other
-    /// spellings, and `caption:` a phrase). Empty when nothing is to be
-    /// ranked: the filters are
-    /// then listed in order.
+    /// quoted and `+` word (`caption:` being a phrase). Empty when
+    /// nothing is to be ranked: the filters are then listed in order.
     pub free_text: String,
     pub semantic: Semantic,
+    /// The recorded tracks that were where and when it asks, read when the
+    /// search runs.
+    pub tracks: Tracks,
     refusal: Option<String>,
 }
 
 impl<C: Column> ParsedQuery<C> {
     pub fn parse(s: &str) -> Self {
-        Self::parse_with(s, &[])
+        Self::parse_with(s, &Keys::of_table())
     }
 
-    /// `parse`, reading `terms` as keys too: the grid's search, whose
-    /// reader has the search terms attached.
-    pub fn parse_with(s: &str, terms_keys: &'static [TermsKey]) -> Self {
-        let ranked = matches!(<C::Table as SearchTable>::FREE_TEXT, FreeText::Ranked);
+    /// `parse`, reading the keys `keys` names.
+    pub fn parse_with(s: &str, keys: &Keys<C>) -> Self {
         let mut terms: Vec<FilterTerm<C>> = Vec::new();
         let mut free_terms: Vec<String> = Vec::new();
         let mut refusal: Option<String> = None;
+        let mut no_word: Option<String> = None;
         // Multiple occurrences: the last one wins.
-        let mut semantic = Semantic::DEFAULT;
+        let mut semantic: Option<Semantic> = None;
         for tok in datalib_query::parse(s) {
             match tok {
-                datalib_query::Token::Term(t) if ranked && t.key == "semantic" => {
-                    match Semantic::parse(&t.value, t.negate) {
-                        Ok(asked) => semantic = asked,
-                        Err(why) => {
-                            refusal.get_or_insert(why);
-                        }
-                    }
-                }
-                // `qmd:` and `qmd_vsearch:` are what free text once had to
-                // be spelled as, kept for the saved searches that do. A
-                // search now has one answer, so both are plain free text.
-                datalib_query::Token::Term(t)
-                    if ranked && !t.negate && (t.key == "qmd" || t.key == "qmd_vsearch") =>
-                {
-                    // `qmd:"earl grey"` was a phrase.
-                    let typed = if t.value.contains(char::is_whitespace) {
-                        datalib_query::quote(&t.value)
-                    } else {
-                        t.value
-                    };
-                    free_token(&typed, &mut terms, &mut free_terms);
-                }
                 // `caption:` read a photo's caption from the terms; it is
                 // now in the photo's document, so a saved `caption:` search
-                // is that phrase in the text.
-                datalib_query::Token::Term(t) if ranked && t.key == "caption" => {
+                // is that phrase in the text. It is no key.
+                datalib_query::Token::Term(t) if t.key == "caption" => {
                     let not = if t.negate { "-" } else { "" };
                     let typed = format!("{not}{}", datalib_query::quote(&t.value));
-                    free_token(&typed, &mut terms, &mut free_terms);
+                    free_token(&typed, &mut terms, &mut free_terms, &mut no_word);
                 }
-                datalib_query::Token::Term(t) => match field::<C>(&t.key, &t.value, terms_keys) {
-                    Ok(field) => terms.push(FilterTerm {
-                        // A node is named one way however its uuid, or the
-                        // link to it, was written; a kind by its old
-                        // spelling too.
-                        value: match field {
-                            Field::At | Field::Under(Under::Id) => {
-                                datalib_uuid_text::at_end(&t.value).unwrap_or(t.value)
+                datalib_query::Token::Term(t) => {
+                    let read = match keys.find(&t.key) {
+                        Some(key) => key.read_value(&t.key, &t.value).map(|value| (key, value)),
+                        None => Err(keys.unknown(&t.key)),
+                    };
+                    let (key, value) = match read {
+                        Ok(read) => read,
+                        Err(why) => {
+                            refusal.get_or_insert(why);
+                            continue;
+                        }
+                    };
+                    if key.reads == Reads::Semantic {
+                        match Semantic::parse(&value, t.negate) {
+                            Ok(asked) => semantic = Some(asked),
+                            Err(why) => {
+                                refusal.get_or_insert(why);
                             }
-                            Field::Column(k) if k.key == KIND_KEY => {
-                                datalib_schema::kinds::current_spelling(&t.value).to_string()
-                            }
-                            _ => t.value,
-                        },
+                        }
+                        continue;
+                    }
+                    let Some(field) = key.field(&value) else {
+                        continue;
+                    };
+                    terms.push(FilterTerm {
                         field,
+                        key: Some(key.key),
+                        value,
+                        held: None,
                         negate: t.negate,
                         quoted: t.quoted,
                         handles: None,
                         arms: Arms::UNREAD,
                         said: None,
-                    }),
-                    Err(why) => {
-                        refusal.get_or_insert(why);
-                    }
-                },
-                datalib_query::Token::Free(raw) if ranked => {
-                    free_token(&raw, &mut terms, &mut free_terms)
+                    });
                 }
-                datalib_query::Token::Free(raw) => free_terms.push(raw),
+                datalib_query::Token::Free(raw) => {
+                    free_token(&raw, &mut terms, &mut free_terms, &mut no_word)
+                }
             }
         }
+        let looks_in_text = |t: &FilterTerm<C>| matches!(t.field, Field::Text | Field::Names);
+        if let (Some(typed), true) = (no_word, free_terms.is_empty()) {
+            if !terms.iter().any(looks_in_text) {
+                refusal.get_or_insert(format!(
+                    "`{typed}` has no letter or number to search for: a search passes over \
+                     punctuation and emoji"
+                ));
+            }
+        }
+        // A pull request's name means nothing but that pull request: by
+        // meaning it is near everything that talks of its repository.
+        let only_names = !free_terms.is_empty()
+            && free_terms
+                .iter()
+                .all(|w| forge_reference::parse(w).is_some());
+        let unasked = if only_names {
+            Semantic::Off
+        } else {
+            Semantic::DEFAULT
+        };
         ParsedQuery {
             terms,
             free_text: free_terms.join(" "),
-            semantic,
+            semantic: semantic.unwrap_or(unasked),
+            tracks: Tracks::default(),
             refusal,
         }
     }
 
     /// Why the search cannot read this query, worded for the search bar:
-    /// the first key it does not have, or `is:` it does not know. A term
-    /// dropped instead would quietly match everything the rest matches.
+    /// the first key it does not have, or a value its key cannot match. A
+    /// term dropped instead would quietly match everything the rest
+    /// matches, and one kept would quietly match nothing.
     pub fn refusal(&self) -> Option<String> {
         self.refusal.clone()
+    }
+
+    /// This query refused for `why`, unless it is refused already.
+    pub fn refused(mut self, why: String) -> Self {
+        self.refusal.get_or_insert(why);
+        self
     }
 
     /// `is:<word>` on this column: true, false for `-is:<word>`, `None`
@@ -285,6 +326,22 @@ impl<C: Column> ParsedQuery<C> {
         self
     }
 
+    /// Whether the search asks which problems are muted.
+    pub fn asks_muted(&self) -> bool {
+        self.terms.iter().any(|t| t.field == Field::Muted)
+    }
+
+    /// Each `muted:` term given the problems a person muted.
+    pub fn with_muted(mut self, muted: &[String]) -> Self {
+        for t in self.terms.iter_mut().filter(|t| t.field == Field::Muted) {
+            t.said = Some(SaidRows {
+                nodes: muted.to_vec(),
+                handles: Vec::new(),
+            });
+        }
+        self
+    }
+
     /// Whether a term names the owner (`from:me`).
     pub fn names_me(&self) -> bool {
         self.terms.iter().any(is_me)
@@ -320,14 +377,6 @@ impl<C: Column> ParsedQuery<C> {
         }
         self
     }
-
-    /// The first positive `before:` or `after:`, as typed.
-    pub fn bound(&self, field: Field<C>) -> Option<&str> {
-        self.terms
-            .iter()
-            .find(|t| t.field == field && !t.negate)
-            .map(|t| t.value.as_str())
-    }
 }
 
 impl ParsedQuery<DatalibNodeColumn> {
@@ -341,20 +390,43 @@ impl ParsedQuery<DatalibNodeColumn> {
 /// The key that holds a search to one node of the tree.
 pub const AT: &str = "at";
 
-/// The key a row's kind is matched by, whose value may be a kind's old
-/// spelling.
-const KIND_KEY: &str = "kind";
+/// The key that keeps or leaves out the problems a person muted.
+pub const MUTED: &str = "muted";
+pub const MUTED_WORDS: &[&str] = &[MUTED_YES, "no"];
+const MUTED_YES: &str = "yes";
+
+/// The rows a `muted:` term keeps, as one clause and what it binds.
+pub(crate) fn muted_clause<C>(pk: &str, term: &FilterTerm<C>) -> (String, Vec<String>) {
+    let muted = term.said.as_ref().map_or(&[][..], |said| &said.nodes);
+    let not = if (term.value == MUTED_YES) == term.negate {
+        "NOT "
+    } else {
+        ""
+    };
+    (
+        format!("{pk} {not}IN (SELECT value FROM json_each(?))"),
+        vec![serde_json::Value::from(muted.to_vec()).to_string()],
+    )
+}
 
 /// One free token of a ranked table's query. An id or an address is a
 /// filter on the row's terms; a quoted, `+` or `-` one a filter on its
-/// text; every word but an excluded one is ranked by.
-fn free_token<C>(raw: &str, terms: &mut Vec<FilterTerm<C>>, words: &mut Vec<String>) {
+/// text; every word but an excluded one is ranked by. The first with no
+/// word in it is `no_word`.
+fn free_token<C>(
+    raw: &str,
+    terms: &mut Vec<FilterTerm<C>>,
+    words: &mut Vec<String>,
+    no_word: &mut Option<String>,
+) {
     let (text, negate) = datalib_query::free_text(raw);
     let body = raw.strip_prefix('-').filter(|_| negate).unwrap_or(raw);
     let quoted = body.len() >= 2 && body.starts_with('"') && body.ends_with('"');
     let filter = |field, value: String| FilterTerm {
         field,
+        key: None,
         value,
+        held: None,
         negate,
         quoted,
         handles: None,
@@ -371,6 +443,7 @@ fn free_token<C>(raw: &str, terms: &mut Vec<FilterTerm<C>>, words: &mut Vec<Stri
     };
     // Punctuation alone (`warp - core`) is no word: the index holds none.
     if !text.chars().any(char::is_alphanumeric) {
+        no_word.get_or_insert_with(|| raw.to_string());
         return;
     }
     if quoted || required || negate {
@@ -407,103 +480,10 @@ fn contact_of<C>(t: &FilterTerm<C>) -> Option<&str> {
     }
 }
 
-fn field<C: Column>(
-    key: &str,
-    value: &str,
-    terms: &'static [TermsKey],
-) -> Result<Field<C>, String> {
-    if let Some(k) = terms
-        .iter()
-        .find(|k| k.key == key || k.aliases.contains(&key))
-    {
-        return Ok(Field::Terms(k));
-    }
-    // The search terms are the grid's, and the tree is in the same index.
-    if key == AT && !terms.is_empty() {
-        return match datalib_uuid_text::at_end(value) {
-            Some(_) => Ok(Field::At),
-            None => Err(format!(
-                "`at:` takes a place by its id, not `{value}`; a source is `source:`"
-            )),
-        };
-    }
-    if let Some(under) = under_node::key(key).filter(|_| !terms.is_empty()) {
-        return Ok(Field::Under(under));
-    }
-    let t = || <C::Table as SearchTable>::FLAGS;
-    let ranged = <C::Table as SearchTable>::RANGE.is_some();
-    match key {
-        // `since:` is `after:`, in the word a source's window uses.
-        "before" | "after" | "since" if ranged => {
-            if !value.is_empty() && datalib_time::normalize_user_time_to_utc(value).is_none() {
-                return Err(format!(
-                    "`{key}:{value}` is not a time the search can read; write a day \
-                     (`2026-11-01`, `2026/11/01`, `\"April 3, 2026\"`), a month or a \
-                     year (`2026-11`, `2026`), a time \
-                     (`2026-11-01T09:00`), or an offset from now (`-30d`, `-12h`, `-2w`)"
-                ));
-            }
-            Ok(if key == "before" {
-                Field::Before
-            } else {
-                Field::After
-            })
-        }
-        "is" if !t().is_empty() => t()
-            .iter()
-            .find(|(word, _)| *word == value)
-            .map(|(_, c)| Field::Is(*c))
-            .ok_or_else(|| {
-                let words: Vec<String> = t().iter().map(|(w, _)| format!("`is:{w}`")).collect();
-                format!(
-                    "`is:{value}` is not something the search knows; try {}",
-                    words.join(" or ")
-                )
-            }),
-        _ => table::key::<C::Table>(key)
-            .map(|k| within_vocabulary(key, k, value).map(|()| Field::Column(k)))
-            .unwrap_or_else(|| {
-                let mut known: Vec<&str> = <C::Table as SearchTable>::KEYS
-                    .iter()
-                    .map(|k| k.key)
-                    .collect();
-                if ranged {
-                    known.extend(["before", "after"]);
-                }
-                if !t().is_empty() {
-                    known.push("is");
-                }
-                known.extend(terms.iter().map(|k| k.key));
-                if !terms.is_empty() {
-                    known.push(AT);
-                    known.extend(under_node::names());
-                }
-                Err(format!(
-                    "`{key}:` is not something the search can filter on; try one of {}",
-                    known.join(", ")
-                ))
-            }),
-    }
-}
-
-/// A closed key takes one of its words, or `*`.
-fn within_vocabulary<C>(typed: &str, key: &SearchKey<C>, value: &str) -> Result<(), String> {
-    let Some(words) = key.vocabulary.map(|words| words()) else {
-        return Ok(());
-    };
-    if value == crate::db::ANY_VALUE || words.contains(&value) {
-        return Ok(());
-    }
-    Err(format!(
-        "`{typed}:` takes one of {}, not `{value}`",
-        words.join(", ")
-    ))
-}
-
 /// The grid's query: `datalib_nodes`, its keys, the search terms' keys, and
 /// the search index for free text.
 pub fn parse_query(s: &str) -> ParsedQuery {
-    ParsedQuery::parse_with(s, TERMS_KEYS)
+    ParsedQuery::parse_with(s, keys::grid())
 }
 
 #[cfg(test)]
@@ -511,7 +491,8 @@ mod tests {
     use super::*;
 
     fn col(key: &str) -> Field<DatalibNodeColumn> {
-        Field::Column(table::key::<datalib_schema::datalib_nodes::DatalibNode>(key).unwrap())
+        let key = datalib_query::table::key::<datalib_schema::datalib_nodes::DatalibNode>(key);
+        Field::Column(key.unwrap())
     }
 
     /// The values the query keeps for a field: its positive terms.
@@ -568,7 +549,7 @@ mod tests {
         assert!(parse_query("is:unread")
             .refusal()
             .unwrap()
-            .contains("is:unread"));
+            .contains("`is:` takes one of document, not `unread`"));
         // Last one wins, and the free text is untouched.
         let q = parse_query("treemap is:document -is:document");
         assert_eq!(q.documents(), Some(false));
@@ -578,7 +559,7 @@ mod tests {
     #[test]
     fn structured_filters_collected() {
         let q = parse_query("before:2025-01-01 channel:bridge hello");
-        assert_eq!(q.bound(Field::Before), Some("2025-01-01"));
+        assert_eq!(kept(&q, Field::Before), ["2025-01-01"]);
         assert_eq!(
             kept(
                 &q,
@@ -608,7 +589,7 @@ mod tests {
             assert_eq!(q.free_text, "hello", "{typed}");
         }
         let q = parse_query(r#"since:"April 3, 2029""#);
-        assert_eq!(q.bound(Field::After), Some("April 3, 2029"));
+        assert_eq!(kept(&q, Field::After), ["April 3, 2029"]);
         assert!(
             parse_query(r#"before:"Monday, April 3, 2029""#)
                 .refusal()
@@ -621,11 +602,23 @@ mod tests {
     fn a_bound_is_a_gmail_day_or_refused() {
         let q = parse_query("after:2026/11/01 hello");
         assert_eq!(q.refusal(), None);
-        assert_eq!(q.bound(Field::After), Some("2026/11/01"));
+        assert_eq!(kept(&q, Field::After), ["2026/11/01"]);
         let why = parse_query("before:yesterday")
             .refusal()
             .expect("an unreadable bound is refused, not dropped");
         assert!(why.contains("`before:yesterday`"), "{why}");
+    }
+
+    /// `bbox:` reads a box or refuses, never a place's name; a box written
+    /// with negative numbers stays one value.
+    #[test]
+    fn a_box_is_four_numbers_or_refused() {
+        let q = parse_query("bbox:-122.52,37.70,-122.35,37.83 bridge");
+        assert_eq!(q.refusal(), None);
+        assert_eq!(q.terms[0].value, "-122.52,37.70,-122.35,37.83");
+        assert_eq!(q.free_text, "bridge");
+        let why = parse_query("bbox:Paris").refusal().expect("not a box");
+        assert!(why.contains("`Paris`"), "{why}");
     }
 
     #[test]
@@ -709,35 +702,60 @@ mod tests {
     #[test]
     fn source_and_kind_keys_recognized() {
         let q = parse_query("source:slack kind:Chat");
-        assert_eq!(kept(&q, col("source_id")), ["slack"]);
+        assert_eq!(kept(&q, col("source")), ["slack"]);
         assert_eq!(kept(&q, col("kind")), ["Chat"]);
     }
 
-    /// A search saved before a kind was respelled finds it by the new
-    /// spelling.
+    /// Retired spellings of `source:`, `subject:` and `from:` are gone. A
+    /// saved query that still names one is refused by name, not searched
+    /// as free text.
     #[test]
-    fn a_kind_s_old_spelling_matches_its_new_one() {
-        let q = parse_query(r#"kind:"Address book" -kind:"Lightroom keyword""#);
-        assert_eq!(kept(&q, col("kind")), ["Address Book"]);
-        assert_eq!(q.terms[1].value, "Lightroom Keyword");
+    fn the_retired_keys_are_refused() {
+        for old in [
+            "source_id:slack",
+            "source_name:slack",
+            r#"conversation:"Away team""#,
+            "author_handle:email:bo@example.com",
+            "place:Risa",
+            "place:86283082fffffff",
+        ] {
+            let parsed = parse_query(old);
+            assert!(parsed.refusal().is_some(), "{parsed:?}");
+        }
+        let why = parse_query("place:Risa").refusal().unwrap();
+        assert!(
+            why.contains("h3") && why.contains("near"),
+            "it names the keys there are: {why}"
+        );
     }
 
-    /// `source_id:` was the key's name before `source:`; a saved query or
-    /// a link that still says it finds the same rows.
+    /// `h3:` takes a cell and `near:` a circle; anything else is refused
+    /// with the form it wants, a cell with no radius included.
     #[test]
-    fn source_id_is_still_the_source_key() {
-        let q = parse_query("source_id:slack");
-        assert_eq!(q.refusal(), None);
-        assert_eq!(kept(&q, col("source_id")), ["slack"]);
-    }
-
-    /// `source_name:` (an older spelling of `source:`) is gone. A saved
-    /// query that still names it is refused by name, not searched as
-    /// free text.
-    #[test]
-    fn the_retired_source_key_is_refused() {
-        let parsed = parse_query("source_name:slack");
-        assert!(parsed.refusal().is_some(), "{parsed:?}");
+    fn a_place_is_a_cell_or_a_circle_or_refused() {
+        for ok in [
+            "h3:86283082fffffff",
+            "near:51.5,-0.12,2km",
+            "near:51.5,-0.12,750m",
+            "near:86283082fffffff,500m",
+            "-near:51.5,-0.12,2km",
+        ] {
+            assert_eq!(parse_query(ok).refusal(), None, "{ok}");
+        }
+        assert_eq!(
+            parse_query("near:51.5,-0.12,2km").terms[0].value,
+            "51.5,-0.12,2km"
+        );
+        for (refused, wants) in [
+            ("h3:Risa", "an H3 cell"),
+            ("h3:51.5,-0.12", "an H3 cell"),
+            ("near:86283082fffffff", "a radius"),
+            ("near:51.5,-0.12", "a radius"),
+            ("near:Risa,2km", "a radius"),
+        ] {
+            let why = parse_query(refused).refusal().expect(refused);
+            assert!(why.contains(wants), "{refused}: {why}");
+        }
     }
 
     /// A word whose 36th byte from the end falls inside a character
@@ -779,16 +797,20 @@ mod tests {
         let q = parse_query("warp - core + \"--\"");
         assert_eq!(q.free_text, "warp core");
         assert!(q.terms.is_empty(), "{:?}", q.terms);
+        assert_eq!(q.refusal(), None);
     }
 
-    /// `qmd:` and `qmd_vsearch:` are free text: a value of several words a
-    /// phrase.
+    /// An emoji or a `*` alone was passed over, which left a search of
+    /// nothing: it listed the whole library.
     #[test]
-    fn qmd_values_are_free_text() {
-        let q = parse_query("qmd:\"earl grey\" source:slack");
-        assert_eq!(q.free_text, "earl grey");
-        assert_eq!(q.terms[0].field, Field::Text);
-        assert_eq!(parse_query("qmd_vsearch:tea").free_text, "tea");
+    fn a_search_with_no_word_in_it_is_refused() {
+        for typed in ["💐", "*", "'", "💐 kind:Photo"] {
+            let why = parse_query(typed).refusal().expect(typed);
+            assert!(why.contains("no letter or number"), "{typed}: {why}");
+        }
+        for typed in ["", "kind:Photo", "roses 💐", "-roses 💐", "会議 *"] {
+            assert_eq!(parse_query(typed).refusal(), None, "{typed}");
+        }
     }
 
     /// A saved `caption:` search is its value as a phrase in the text,
@@ -895,6 +917,16 @@ mod tests {
         );
         assert_eq!(Semantic::AtLeast(300).cutoff(), Some(0.3));
         assert_eq!(Semantic::Off.cutoff(), None);
+
+        // A pull request named and nothing else is not searched by meaning.
+        assert_eq!(semantic("warp-core#1701"), Semantic::Off);
+        assert_eq!(
+            semantic("https://github.com/enterprise/warp-core/pull/1701"),
+            Semantic::Off
+        );
+        assert_eq!(semantic("warp-core#1701 breach"), Semantic::DEFAULT);
+        assert_eq!(semantic("warp-core#1701 semantic:on"), Semantic::DEFAULT);
+        assert_eq!(semantic("from:data"), Semantic::DEFAULT);
 
         let q = parse_query("warp semantic:0.3");
         assert_eq!(q.free_text, "warp", "it is no part of the words");

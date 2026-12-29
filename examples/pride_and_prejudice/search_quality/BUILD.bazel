@@ -1,0 +1,61 @@
+load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
+
+# How well the search box finds things in Elizabeth's library (README.md).
+# A package of its own, so a new question does not rebuild the library,
+# whose inputs are every `.toml` file beside its story.
+
+py_library(
+    name = "measuring",
+    srcs = [
+        "eval_set.py",
+        "measure.py",
+    ],
+    data = ["questions.toml"],
+    imports = ["."],
+    deps = [
+        "//:search_eval",
+        "//tests/fixtures:library_builder",
+    ],
+)
+
+LIBRARY_ARGS = [
+    "$(rootpath //examples/pride_and_prejudice:library)",
+    "$(rootpath //datalib/backend:bin)",
+]
+
+LIBRARY_DATA = [
+    "//datalib/backend:bin",
+    "//examples/pride_and_prejudice:library",
+    "//third-party/embedding_models:embeddinggemma",
+]
+
+# A search by meaning embeds what was typed.
+MODEL = {"INGESTED_TNG_EMBED_MODEL": "$(rootpath //third-party/embedding_models:embeddinggemma)"}
+
+# The whole report, and a file to compare with another run's.
+py_binary(
+    name = "measure",
+    srcs = ["measure.py"],
+    args = LIBRARY_ARGS,
+    data = LIBRARY_DATA,
+    env = MODEL,
+    deps = [":measuring"],
+)
+
+# Every answer is in the library, and the search finds most of them.
+py_test(
+    name = "search_quality_test",
+    size = "medium",
+    srcs = ["search_quality_test.py"],
+    args = LIBRARY_ARGS,
+    data = LIBRARY_DATA,
+    env = MODEL,
+    deps = [":measuring"],
+)
+
+# This package's contribution to `//:python_sources`.
+filegroup(
+    name = "python_sources",
+    srcs = glob(["*.py"]),
+    visibility = ["//visibility:public"],
+)

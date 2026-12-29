@@ -24,7 +24,7 @@ use datalib_dirtree_diff::store::{self as scratch, Commit};
 /// newer, of the token each listed message was last named under (Gmail's
 /// is account-wide, so any new mail restamps every row a re-list names),
 /// of the files or scans a file-backed ingest has already been through,
-/// and of the raw commit each document was rendered from. A store's
+/// and of the raw commit a store was rendered from. A store's
 /// `problems` are compared on their own ([`keys_moved`], [`table_drift`]).
 pub const NON_CONTENT_TABLES: &[&str] = &[
     "_datalib_meta",
@@ -38,6 +38,7 @@ pub const NON_CONTENT_TABLES: &[&str] = &[
     "scan_meta",
     "media_scan_meta",
     "pdf_scan_meta",
+    "gpx_scan_meta",
     "markdown_scan_meta",
     "render_cursor",
 ];
@@ -49,6 +50,42 @@ pub const NON_CONTENT_TABLES: &[&str] = &[
 /// moves to a bookkeeping sidecar or out of the payload; the check
 /// then holds that table to the byte. Empty is the goal.
 pub const KNOWN_STAMP_LEAKS: &[(&str, &str)] = &[];
+
+/// Rows an upstream names in one answer and leaves out of the next with
+/// nothing changed, as `(store, table, how the row's id ends)`. Google
+/// Drive leaves a file's first revision out of some listings
+/// (`etl/providers/google_drive/INGEST.md`). A
+/// comparison of two downloads asks [`left_out_upstream`]; one of two
+/// builds' stores of the same download never does.
+pub const UPSTREAM_LEAVES_OUT: &[(&str, &str, &str)] = &[(
+    "google_drive/ingest/entities.doltlite_db",
+    "revisions",
+    "#1",
+)];
+
+/// The rows behind `drift`, when every one of them is there on one side
+/// and missing on the other as [`UPSTREAM_LEAVES_OUT`] allows; `None`
+/// when any other row moved, or one changed.
+pub async fn left_out_upstream(
+    drift: &Drift,
+    before: &StoreAt,
+    after: &StoreAt,
+) -> Result<Option<Vec<String>>> {
+    let Drift::Rows { store, table, .. } = drift else {
+        return Ok(None);
+    };
+    let Some((_, _, ending)) = UPSTREAM_LEAVES_OUT
+        .iter()
+        .find(|(s, t, _)| s == store && t == table)
+    else {
+        return Ok(None);
+    };
+    let moved = keys_moved(before, after, table, "id").await?;
+    let allowed = moved
+        .iter()
+        .all(|m| !m.starts_with("modified ") && m.ends_with(ending));
+    Ok(allowed.then_some(moved))
+}
 
 /// A table whose rows are content: neither a `*_bookkeeping` sidecar nor
 /// one of [`NON_CONTENT_TABLES`].
@@ -69,7 +106,7 @@ pub struct StoreAt {
 impl StoreAt {
     /// The store at `path` as its `main` stands now.
     pub async fn head(name: &str, path: &Path) -> Result<Self> {
-        let pool = datalib_pin::open_reader(path)
+        let pool = datalib_pin::open_reader_on_main(path)
             .await
             .with_context(|| format!("open {} read-only", path.display()))?;
         let commit = scratch::resolve_ref(&pool, "HEAD").await;
@@ -100,7 +137,7 @@ async fn tables(pool: &SqlitePool) -> Result<Vec<String>> {
 /// one, else a scratch store in `tmp` both are fetched into.
 async fn pool_for(before: &StoreAt, after: &StoreAt, tmp: &Path) -> Result<SqlitePool> {
     match before.path == after.path {
-        true => datalib_pin::open_reader(&before.path)
+        true => datalib_pin::open_reader_on_main(&before.path)
             .await
             .with_context(|| format!("open {} read-only", before.path.display())),
         false => scratch::unify(&tmp.join("scratch.doltlite_db"), &before.path, &after.path).await,
@@ -243,6 +280,52 @@ async fn drift_on(pool: &SqlitePool, before: &StoreAt, after: &StoreAt) -> Resul
     Ok(findings)
 }
 
+/// One table at one commit, as a rename compares it: `row` is an SQL
+/// expression over its columns that says what each row holds, and reads
+/// the same before and after the rename.
+#[derive(Clone, Copy)]
+pub struct RowsOf<'a> {
+    pub table: &'a str,
+    pub row: &'a str,
+}
+
+/// What each row of `from` said at `before` and each of `to` says at
+/// `after`, each sorted, rows whose `row` is NULL left out: equal when a
+/// rung moved the rows to another table, or renamed their columns, and
+/// kept what they say.
+pub async fn rows_moved(
+    before: &StoreAt,
+    after: &StoreAt,
+    from: RowsOf<'_>,
+    to: RowsOf<'_>,
+) -> Result<(Vec<String>, Vec<String>)> {
+    let tmp = tempfile::tempdir().context("a scratch dir")?;
+    let pool = pool_for(before, after, tmp.path()).await?;
+    let mut read = Vec::new();
+    for (side, commit) in [(&from, &before.commit), (&to, &after.commit)] {
+        let RowsOf { table, row } = side;
+        // Audited: the commit is hex (`Commit`), and the table and the
+        // expression are the caller's constants.
+        read.push(
+            Sql::dynamic(
+                sql_id!("store_diff.list_rows_at"),
+                format!(
+                    "SELECT {row} FROM \"dolt_at_{table}\"('{commit}') \
+                     WHERE ({row}) IS NOT NULL ORDER BY 1"
+                ),
+            )
+            .query_scalar()
+            .fetch_all(&pool)
+            .await
+            .with_context(|| format!("{}#{table}: its rows at {commit}", after.name)),
+        );
+    }
+    pool.close().await;
+    let after_rows = read.pop().expect("two reads")?;
+    let before_rows = read.pop().expect("two reads")?;
+    Ok((before_rows, after_rows))
+}
+
 /// How `table` differs between the two commits, passing over the columns
 /// named in `ignoring` as well as [`COMMIT_COLUMNS`] and known stamp
 /// leaks; `None` when it does not. Both commits must have the table.
@@ -372,7 +455,7 @@ fn moved_columns(t: &str, rows: &[SqliteRow], ignoring: &[&str]) -> Moved {
         example: None,
     };
     for row in rows {
-        let kind: String = row.try_get("diff_type").unwrap_or_default();
+        let kind: String = row.try_get("diff_type").expect("dolt_diff has diff_type");
         let mut here: Vec<String> = Vec::new();
         for col in row.columns() {
             let Some(c) = col.name().strip_prefix("to_") else {
@@ -421,7 +504,7 @@ fn moved_columns(t: &str, rows: &[SqliteRow], ignoring: &[&str]) -> Moved {
 fn cell_for_diff(row: &SqliteRow, name: &str) -> Value {
     let raw = row.try_get_raw(name).expect("try_get_raw");
     if !raw.is_null() && raw.type_info().into_owned().name() == "BLOB" {
-        let bytes: Vec<u8> = row.try_get(name).unwrap_or_default();
+        let bytes: Vec<u8> = row.try_get(name).expect("a BLOB cell reads as bytes");
         return match String::from_utf8(bytes) {
             Ok(text) => Value::String(text),
             Err(e) => {
@@ -470,47 +553,53 @@ fn short_cell(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use datalib_sql::test_sql;
+    use datalib_sql::{test_sql, test_sql_id};
 
-    /// A store at `path` holding `rows` of content and one bookkeeping row
-    /// stamped `stamp`, committed; its head.
     async fn store(path: &Path, rows: &[(&str, &str)], stamp: &str) -> StoreAt {
+        store_of(path, "messages", rows, stamp).await
+    }
+
+    /// A store at `path` whose `table` holds `rows` of content, with one
+    /// bookkeeping row each stamped `stamp`, committed; its head.
+    async fn store_of(path: &Path, table: &str, rows: &[(&str, &str)], stamp: &str) -> StoreAt {
         let pool = scratch::open_scratch(path).await.unwrap();
-        test_sql!(
-            "CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, payload BLOB NOT NULL)"
-        )
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
-        test_sql!(
-            "CREATE TABLE IF NOT EXISTS messages_bookkeeping(\
-             id TEXT PRIMARY KEY, fetched_at_utc TEXT NOT NULL)"
-        )
-        .query()
-        .execute(&pool)
-        .await
-        .unwrap();
-        test_sql!("DELETE FROM messages")
+        for statement in [
+            format!(
+                "CREATE TABLE IF NOT EXISTS {table}(id TEXT PRIMARY KEY, payload BLOB NOT NULL)"
+            ),
+            format!(
+                "CREATE TABLE IF NOT EXISTS {table}_bookkeeping(\
+                 id TEXT PRIMARY KEY, fetched_at_utc TEXT NOT NULL)"
+            ),
+            format!("DELETE FROM {table}"),
+        ] {
+            Sql::dynamic(test_sql_id!(), statement)
+                .query()
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (id, payload) in rows {
+            Sql::dynamic(
+                test_sql_id!(),
+                format!("INSERT INTO {table} VALUES (?, jsonb(?))"),
+            )
             .query()
+            .bind(id)
+            .bind(payload)
             .execute(&pool)
             .await
             .unwrap();
-        for (id, payload) in rows {
-            test_sql!("INSERT INTO messages VALUES (?, jsonb(?))")
-                .query()
-                .bind(id)
-                .bind(payload)
-                .execute(&pool)
-                .await
-                .unwrap();
-            test_sql!("INSERT OR REPLACE INTO messages_bookkeeping VALUES (?, ?)")
-                .query()
-                .bind(id)
-                .bind(stamp)
-                .execute(&pool)
-                .await
-                .unwrap();
+            Sql::dynamic(
+                test_sql_id!(),
+                format!("INSERT OR REPLACE INTO {table}_bookkeeping VALUES (?, ?)"),
+            )
+            .query()
+            .bind(id)
+            .bind(stamp)
+            .execute(&pool)
+            .await
+            .unwrap();
         }
         test_sql!("SELECT dolt_commit('-Am', 'rows')")
             .query()
@@ -558,6 +647,66 @@ mod tests {
                 && found[0].contains("payload×1"),
             "{found:?}"
         );
+    }
+
+    /// The bake's re-download check failed on a revision Drive left out
+    /// of one listing. Only a first revision, only there or not there,
+    /// and only in that table, is passed over.
+    #[tokio::test]
+    async fn only_a_first_drive_revision_may_be_left_out() {
+        const STORE: &str = "google_drive/ingest/entities.doltlite_db";
+        const FIRST: (&str, &str) = ("1Picard#1", r#"{"id":"1"}"#);
+        const LATER: (&str, &str) = ("1Picard#41", r#"{"id":"41"}"#);
+        type Rows = &'static [(&'static str, &'static str)];
+        let cases: [(&str, &str, Rows, Rows, Option<&str>); 6] = [
+            (
+                STORE,
+                "revisions",
+                &[FIRST, LATER],
+                &[LATER],
+                Some("removed 1Picard#1"),
+            ),
+            (
+                STORE,
+                "revisions",
+                &[LATER],
+                &[FIRST, LATER],
+                Some("added 1Picard#1"),
+            ),
+            (STORE, "revisions", &[FIRST, LATER], &[FIRST], None),
+            (
+                STORE,
+                "revisions",
+                &[FIRST],
+                &[("1Picard#1", r#"{"id":"2"}"#)],
+                None,
+            ),
+            (STORE, "comments", &[FIRST, LATER], &[LATER], None),
+            (
+                "gmail/ingest/entities.doltlite_db",
+                "revisions",
+                &[FIRST, LATER],
+                &[LATER],
+                None,
+            ),
+        ];
+        for (name, table, before, after, want) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("entities.doltlite_db");
+            let named = |at: StoreAt| StoreAt {
+                name: name.to_string(),
+                ..at
+            };
+            let before = named(store_of(&path, table, before, "2369-04-15").await);
+            let after = named(store_of(&path, table, after, "2369-04-16").await);
+            let drifts = content_drift(&before, &after).await.unwrap();
+            assert_eq!(drifts.len(), 1, "{name}#{table}: {drifts:?}");
+            let got = left_out_upstream(&drifts[0], &before, &after)
+                .await
+                .unwrap();
+            let want = want.map(|row| vec![row.to_string()]);
+            assert_eq!(got, want, "{name}#{table}: {drifts:?}");
+        }
     }
 
     /// Two commits of one store compare the same way, and a row's key is

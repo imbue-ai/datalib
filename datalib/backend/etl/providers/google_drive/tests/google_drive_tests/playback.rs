@@ -8,8 +8,8 @@ use datalib_etl_google_drive::ingest::{self, api, db_path_for, FetchSummary, Raw
 use datalib_etl_google_drive_config::{
     ExportFormat, Exports, FileKind, GoogleDriveApi, PerKindExports,
 };
+use datalib_etl_test_support::interrupt::dump_tables;
 use datalib_etl_web::http::LatchkeySettings;
-use datalib_etl_web::interrupt::dump_tables;
 use datalib_etl_web::playback;
 
 use crate::tape::{self, Edition, DECK, DOC, SHEET, VIEW_ONLY_DOC};
@@ -63,7 +63,7 @@ async fn scalar(db: &RawDb, sql: Sql) -> i64 {
 }
 
 async fn parts_of(db: &RawDb, capture: &str) -> Vec<(String, Option<String>)> {
-    test_sql!("SELECT part, blake3 FROM capture_parts WHERE capture_id = ? ORDER BY part")
+    test_sql!("SELECT name, blake3 FROM capture_parts WHERE owner_id = ? ORDER BY name")
         .query_as()
         .bind(capture)
         .fetch_all(db.pool())
@@ -148,17 +148,15 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
 
     // The Doc's capture: its native JSON byte for byte, its image by
     // where the JSON points at it, its export.
-    let (version, head, native_rev): (String, Option<String>, Option<String>) = test_sql!(
-        "SELECT version, head_revision_id, native_revision_id FROM captures WHERE file_id = ?"
-    )
-    .query_as()
-    .bind(DOC)
-    .fetch_one(db.pool())
-    .await
-    .unwrap();
+    let (version, head): (String, Option<String>) =
+        test_sql!("SELECT version, head_revision_id FROM captures WHERE file_id = ?")
+            .query_as()
+            .bind(DOC)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
     assert_eq!(version, "12");
     assert_eq!(head.as_deref(), Some("29"));
-    assert_eq!(native_rev.as_deref(), Some("ALm37BW-rev12"));
     let parts = parts_of(&db, &format!("{DOC}#12")).await;
     let names: Vec<&str> = parts.iter().map(|(p, _)| p.as_str()).collect();
     assert_eq!(
@@ -180,9 +178,10 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
         .unwrap()
         .remove("contentUri")
         .unwrap();
+    let revision_id = sent.as_object_mut().unwrap().remove("revisionId").unwrap();
     assert_eq!(
         native, sent,
-        "the native JSON is kept as Google sent it, less its image link"
+        "the native JSON is kept as Google sent it, less its image link and its revision id"
     );
     let volatile: String =
         test_sql!("SELECT json(volatile_payload) FROM captures_bookkeeping WHERE id = ?")
@@ -200,6 +199,7 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
         .unwrap()],
         link
     );
+    assert_eq!(volatile["revision_id"], revision_id);
     assert_eq!(
         blob(&db, parts[1].1.as_deref().unwrap()).await,
         tape::ENTERPRISE_PNG
@@ -216,15 +216,12 @@ async fn a_first_sync_captures_every_file_in_its_native_form() {
     assert!(deck
         .iter()
         .any(|(p, b)| *p == format!("native:{DECK}") && b.is_some()));
-    let (severity, detail): (String, String) =
-        test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
-            .query_as()
-            .bind(format!("files:{DECK}"))
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(severity, "warning");
-    assert!(detail.contains("odp"), "{detail}");
+    let [lost] = left_out(&db, &format!("files:{DECK}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(lost.what(), "over_size_limit warning - -");
+    assert!(lost.sample.contains("odp"), "{lost:?}");
 
     let held: Vec<(String, Option<String>)> =
         test_sql!("SELECT id, held_version FROM files_bookkeeping ORDER BY id")
@@ -654,30 +651,28 @@ async fn a_download_past_the_size_cap_is_left_out_with_a_warning() {
     assert_eq!((s.captured, s.failed, s.images), (3, 0, 0), "{s:?}");
 
     let db = open(&store).await;
-    let warning = |key: String| {
-        let db = &db;
-        async move {
-            test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
-                .query_as::<(String, String)>()
-                .bind(key)
-                .fetch_one(db.pool())
-                .await
-                .unwrap()
-        }
-    };
     let doc = parts_of(&db, &format!("{DOC}#12")).await;
     let image = doc.iter().find(|(p, _)| p.starts_with("image:")).unwrap();
     assert_eq!(image.1, None, "{doc:?}");
     assert!(doc
         .iter()
         .any(|(p, b)| *p == format!("native:{DOC}") && b.is_some()));
-    let (severity, detail) = warning(format!("files:{DOC}")).await;
-    assert_eq!(severity, "warning");
-    assert!(detail.contains("image"), "{detail}");
+    let [lost] = left_out(&db, &format!("files:{DOC}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        lost.what(),
+        "over_size_limit warning - /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
+    );
+    assert!(lost.sample.contains("image"), "{lost:?}");
 
-    let (severity, detail) = warning(format!("revision_exports:{DOC}#1#export:{DOC}:1.odt")).await;
-    assert_eq!(severity, "warning");
-    assert!(detail.contains("MiB"), "{detail}");
+    let [lost] = left_out(&db, &format!("revision_exports:{DOC}#1#export:{DOC}:1.odt"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(lost.what(), "over_size_limit warning - -");
+    assert!(lost.sample.contains("MiB"), "{lost:?}");
     db.close().await;
 }
 
@@ -715,15 +710,15 @@ async fn an_image_link_off_googles_hosts_is_not_fetched() {
     let doc = parts_of(&db, &format!("{DOC}#12")).await;
     let image = doc.iter().find(|(p, _)| p.starts_with("image:")).unwrap();
     assert_eq!(image.1, None, "{doc:?}");
-    let (severity, detail): (String, String) =
-        test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
-            .query_as()
-            .bind(format!("files:{DOC}"))
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(severity, "warning");
-    assert!(detail.contains("holodeck.example"), "{detail}");
+    let [lost] = left_out(&db, &format!("files:{DOC}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        lost.what(),
+        "deliberate_loss warning google_hosts_only /tabs/0/documentTab/inlineObjects/kix.enterprise/inlineObjectProperties/embeddedObject/imageProperties/contentUri"
+    );
+    assert!(lost.sample.ends_with(elsewhere), "{lost:?}");
     db.close().await;
 }
 
@@ -752,7 +747,9 @@ async fn a_doc_the_account_may_only_view_is_read_without_suggestions() {
     );
     let native: serde_json::Value =
         serde_json::from_slice(&gunzip(&blob(&db, parts[1].1.as_deref().unwrap()).await)).unwrap();
-    assert_eq!(native, tape::view_only_native());
+    let mut sent = tape::view_only_native();
+    sent.as_object_mut().unwrap().remove("revisionId").unwrap();
+    assert_eq!(native, sent);
     assert_eq!(native["suggestionsViewMode"], "PREVIEW_WITHOUT_SUGGESTIONS");
     db.close().await;
 }
@@ -776,17 +773,14 @@ async fn a_doc_the_account_may_not_download_is_kept_without_its_export() {
     assert_eq!(parts[0], (format!("export:{VIEW_ONLY_DOC}.odt"), None));
     assert_eq!(parts[1].0, format!("native:{VIEW_ONLY_DOC}"));
     assert!(parts[1].1.is_some());
-    let (severity, detail): (String, String) =
-        test_sql!("SELECT severity, sample FROM problems WHERE scope_key = ?")
-            .query_as()
-            .bind(format!("files:{VIEW_ONLY_DOC}"))
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-    assert_eq!(severity, "warning");
+    let [lost] = left_out(&db, &format!("files:{VIEW_ONLY_DOC}"))
+        .await
+        .try_into()
+        .unwrap();
+    assert_eq!(lost.what(), "forbidden warning - -");
     assert!(
-        detail.contains("odt") && detail.contains("download"),
-        "{detail}"
+        lost.sample.contains("odt") && lost.sample.contains("download"),
+        "{lost:?}"
     );
     db.close().await;
 }
@@ -875,13 +869,16 @@ async fn a_new_version_is_captured_beside_the_old_one() {
     );
 
     let db = open(&store).await;
-    let captures: Vec<(String, Option<String>)> =
-        test_sql!("SELECT version, native_revision_id FROM captures WHERE file_id = ? ORDER BY id")
-            .query_as()
-            .bind(DOC)
-            .fetch_all(db.pool())
-            .await
-            .unwrap();
+    let captures: Vec<(String, Option<String>)> = test_sql!(
+        "SELECT c.version, b.volatile_payload ->> '$.revision_id' \
+             FROM captures c JOIN captures_bookkeeping b ON b.id = c.id \
+             WHERE c.file_id = ? ORDER BY c.id"
+    )
+    .query_as()
+    .bind(DOC)
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
     assert_eq!(
         captures,
         vec![
@@ -976,7 +973,7 @@ async fn an_image_is_stored_with_the_type_its_response_names() {
 
     let db = open(&store).await;
     let blake3: String =
-        test_sql!("SELECT blake3 FROM capture_parts WHERE capture_id = ? AND part LIKE 'image:%'")
+        test_sql!("SELECT blake3 FROM capture_parts WHERE owner_id = ? AND name LIKE 'image:%'")
             .query_scalar()
             .bind(format!("{DECK}#30"))
             .fetch_one(db.pool())
@@ -1090,7 +1087,7 @@ async fn exports_follow_each_kinds_list() {
 
     let db = open(&store).await;
     let exports: Vec<String> =
-        test_sql!("SELECT id FROM capture_parts WHERE part LIKE 'export:%' ORDER BY id")
+        test_sql!("SELECT id FROM capture_parts WHERE name LIKE 'export:%' ORDER BY id")
             .query_scalar()
             .fetch_all(db.pool())
             .await
@@ -1122,7 +1119,7 @@ async fn the_default_keeps_the_json_and_fetches_no_odf() {
     assert_eq!(
         scalar(
             &db,
-            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE part LIKE 'export:%'")
+            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE name LIKE 'export:%'")
         )
         .await,
         0
@@ -1134,7 +1131,7 @@ async fn the_default_keeps_the_json_and_fetches_no_odf() {
     assert_eq!(
         scalar(
             &db,
-            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE part LIKE 'native:%'")
+            test_sql!("SELECT COUNT(*) FROM capture_parts WHERE name LIKE 'native:%'")
         )
         .await,
         3
@@ -1187,7 +1184,7 @@ async fn each_parts_key_answers_its_own_files_bytes() {
         &store,
         "capture_parts",
         test_sql!(
-            "SELECT id, part, blake3 FROM capture_parts WHERE blake3 IS NOT NULL ORDER BY id"
+            "SELECT id, name, blake3 FROM capture_parts WHERE blake3 IS NOT NULL ORDER BY id"
         ),
     )
     .await;
@@ -1210,7 +1207,7 @@ async fn each_parts_key_answers_its_own_files_bytes() {
         &store,
         "revision_exports",
         test_sql!(
-            "SELECT id, part, blake3 FROM revision_exports WHERE blake3 IS NOT NULL ORDER BY id"
+            "SELECT id, name, blake3 FROM revision_exports WHERE blake3 IS NOT NULL ORDER BY id"
         ),
     )
     .await;
@@ -1224,4 +1221,48 @@ async fn each_parts_key_answers_its_own_files_bytes() {
         wrong.is_empty(),
         "these revisions' keys answer another: {wrong:?}"
     );
+}
+
+/// One problem row about a record, as these tests read it.
+#[derive(Debug)]
+struct LeftOut {
+    reason: String,
+    severity: String,
+    rule: Option<String>,
+    path: Option<String>,
+    sample: String,
+}
+
+impl LeftOut {
+    fn what(&self) -> String {
+        format!(
+            "{} {} {} {}",
+            self.reason,
+            self.severity,
+            self.rule.as_deref().unwrap_or("-"),
+            self.path.as_deref().unwrap_or("-")
+        )
+    }
+}
+
+/// Every problem row keyed `key`.
+async fn left_out(db: &RawDb, key: &str) -> Vec<LeftOut> {
+    test_sql!(
+        "SELECT reason, severity, rule, path, sample FROM problems \
+         WHERE scope_key = ? ORDER BY reason"
+    )
+    .query_as::<(String, String, Option<String>, Option<String>, String)>()
+    .bind(key)
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+    .into_iter()
+    .map(|(reason, severity, rule, path, sample)| LeftOut {
+        reason,
+        severity,
+        rule,
+        path,
+        sample,
+    })
+    .collect()
 }

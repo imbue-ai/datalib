@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use datalib_etl::processor::PlanContext;
 
-use crate::planned_source::{Phase, PlannedSource, Processors};
+use crate::planned_source::{Phase, PlannedSource, Processors, RendersNothing};
 use crate::source_type::SourceType;
 
 /// What a download that no longer runs plans (`Processors::Kept`), or why
@@ -53,6 +53,7 @@ pub fn plan(
     for path in crate::methods::drop_inert_params(&mut source) {
         tracing::warn!(source = %name, "`{path}` has no effect; delete it from the config");
     }
+    let params = source.clone();
     // Read before `source` is handed to serde: which of the provider's
     // declared methods these params hold. Judged after `validate`, so a
     // misspelled table is reported as the unknown field it is.
@@ -85,6 +86,7 @@ pub fn plan(
                         raw_path,
                         reach: Some(reach),
                         download_params,
+                        params,
                         processors: if cfg.common.download {
                             Processors::Ingest($dlp::processor::plan_ingest(ctx, cfg)?)
                         } else {
@@ -109,15 +111,16 @@ pub fn plan(
                         reach: None,
                         // Rate-limit bounds are download-only machinery.
                         download_params: Default::default(),
-                        processors: Processors::Render($rnp::processor::plan_render(ctx, cfg)?),
+                        params,
+                        processors: $rnp::processor::plan_render(ctx, cfg)?.into(),
                     }
                 }
             }
         }};
     }
 
-    // A source that renders nothing: it plans ingest processors and no
-    // render processors. The render config is still parsed, so a typo in
+    // A source that renders nothing: its render
+    // has no functions. The render config is still parsed, so a typo in
     // a render step's params is still rejected rather than ignored.
     macro_rules! ingest_only {
         ($cfgty:ty, $rcfgty:ty, $dlp:ident) => {{
@@ -138,6 +141,7 @@ pub fn plan(
                         raw_path: cfg.common.raw_path().to_path_buf(),
                         reach: Some(crate::methods::reach_or_refuse(source_type, &held)?),
                         download_params: cfg.common.download_params.clone(),
+                        params,
                         processors: if cfg.common.download {
                             Processors::Ingest($dlp::processor::plan_ingest(ctx, cfg)?)
                         } else {
@@ -156,7 +160,8 @@ pub fn plan(
                         raw_path: cfg.common.raw_path().to_path_buf(),
                         reach: None,
                         download_params: Default::default(),
-                        processors: Processors::Render(Vec::new()),
+                        params,
+                        processors: Processors::Render(Box::new(RendersNothing(name.to_string()))),
                     }
                 }
             }
@@ -189,6 +194,12 @@ pub fn plan(
             datalib_etl_discord_config::DiscordRenderConfig,
             datalib_etl_discord,
             datalib_etl_discord_render
+        ),
+        SourceType::GoogleChat => arm!(
+            datalib_etl_google_chat_config::GoogleChatConfig,
+            datalib_etl_google_chat_config::GoogleChatRenderConfig,
+            datalib_etl_google_chat,
+            datalib_etl_google_chat_render
         ),
         SourceType::Github => arm!(
             datalib_etl_github_config::GithubConfig,
@@ -272,6 +283,12 @@ pub fn plan(
             datalib_etl_markdown_config::MarkdownRenderConfig,
             datalib_etl_markdown,
             datalib_etl_markdown_render
+        ),
+        SourceType::Gpx => arm!(
+            datalib_etl_gpx_config::GpxConfig,
+            datalib_etl_gpx_config::GpxRenderConfig,
+            datalib_etl_gpx,
+            datalib_etl_gpx_render
         ),
         SourceType::Pdf => arm!(
             datalib_etl_pdf_config::PdfConfig,
@@ -387,6 +404,7 @@ pub async fn migrate(step_type: &str, raw_dir: &Path) -> Result<()> {
         SourceType::Chatgpt => datalib_etl_chatgpt::processor::migrate(raw_dir).await,
         SourceType::Slack => datalib_etl_slack::processor::migrate(raw_dir).await,
         SourceType::Discord => datalib_etl_discord::processor::migrate(raw_dir).await,
+        SourceType::GoogleChat => datalib_etl_google_chat::processor::migrate(raw_dir).await,
         SourceType::Github => datalib_etl_github::processor::migrate(raw_dir).await,
         SourceType::Gitlab => datalib_etl_gitlab::processor::migrate(raw_dir).await,
         SourceType::Notion => datalib_etl_notion::processor::migrate(raw_dir).await,
@@ -401,6 +419,7 @@ pub async fn migrate(step_type: &str, raw_dir: &Path) -> Result<()> {
         SourceType::BabyConnect => datalib_etl_baby_connect::processor::migrate(raw_dir).await,
         SourceType::Media => datalib_etl_media::processor::migrate(raw_dir).await,
         SourceType::Markdown => datalib_etl_markdown::processor::migrate(raw_dir).await,
+        SourceType::Gpx => datalib_etl_gpx::processor::migrate(raw_dir).await,
         SourceType::Pdf => datalib_etl_pdf::processor::migrate(raw_dir).await,
         SourceType::Perseus => datalib_etl_perseus::processor::migrate(raw_dir).await,
         SourceType::Garmin => datalib_etl_garmin::processor::migrate(raw_dir).await,
@@ -471,6 +490,23 @@ mod tests {
         assert!(format!("{err:#}").contains("unknown field"), "{err:#}");
     }
 
+    /// The event tape went too, table and all.
+    #[test]
+    fn a_retired_event_tape_table_still_plans() {
+        let td = tempfile::tempdir().unwrap();
+        plan(
+            "slack",
+            Phase::Ingest,
+            "slack",
+            raw_dir(td.path(), "slack", Phase::Ingest),
+            serde_json::json!({
+                "api": {"channels": ["bridge"]},
+                "common": {"event_tape": {"enabled": true}}
+            }),
+        )
+        .unwrap();
+    }
+
     /// LinkedIn's photo fetch went when linkedin.com stopped showing a
     /// profile to anyone signed out; a config that turned it on still syncs.
     #[test]
@@ -530,7 +566,7 @@ mod tests {
             serde_json::json!({}),
         )
         .unwrap();
-        assert_eq!(rn.processors.len(), 1);
+        assert!(!rn.processors.is_empty());
 
         // Download-shaped params on a render step fail loudly instead
         // of being silently ignored.
@@ -606,7 +642,7 @@ mod tests {
             ),
             (Phase::Render, serde_json::json!({"period": "day"})),
         ] {
-            let planned = plan(
+            plan(
                 "signal",
                 phase,
                 "signal",
@@ -614,7 +650,6 @@ mod tests {
                 params,
             )
             .unwrap();
-            assert_eq!(planned.processors.len(), 1);
         }
     }
 
@@ -655,10 +690,8 @@ mod tests {
             params,
         )
         .unwrap();
-        let Processors::Render(processors) = planned.processors else {
-            panic!("{source_type}: a render plan holds render processors");
-        };
-        crate::render::declared_render_params(&processors)
+        let params = planned.processors.declared_params();
+        params.unwrap_or_else(|| panic!("{source_type}: a render plan holds a source to render"))
     }
 
     /// Every knob of every render config is a render param, so changing
@@ -681,6 +714,8 @@ mod tests {
             ("codex", json!({"max_tool_result_bytes": 1})),
             ("email", json!({"outlink_format": "gmail"})),
             ("email", json!({"only_render_labels": ["Inbox"]})),
+            ("gpx", json!({"h3_resolution": 8})),
+            ("gpx", json!({"time_bucket_minutes": 15})),
             ("lightroom", json!({"capture_time_zone": "Europe/Berlin"})),
             (
                 "lightroom",
@@ -897,7 +932,7 @@ mod tests {
             serde_json::json!({}),
         )
         .unwrap();
-        assert_eq!(rn.processors.len(), 1);
+        assert!(!rn.processors.is_empty());
 
         // Both at once is refused at plan time, where `--check` sees it.
         let err = plan(
@@ -1022,11 +1057,8 @@ mod tests {
                 assert!(ty.item_table().is_none(), "{ty}: no render plan to check");
                 continue;
             };
-            let Processors::Render(processors) = planned.processors else {
-                panic!("{ty}: a render phase planned other than render processors");
-            };
             assert_eq!(
-                processors.is_empty(),
+                planned.processors.is_empty(),
                 ty.item_table().is_some(),
                 "{ty}: renders nothing exactly when it names an item table"
             );

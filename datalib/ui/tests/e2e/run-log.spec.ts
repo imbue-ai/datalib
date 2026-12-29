@@ -9,7 +9,7 @@
 // round-trip are exercised end to end.
 
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { menuEntry, shownCards, stubClipboard } from "./grid-helpers";
+import { menuEntry, shownCards, shownTabName, stubClipboard } from "./grid-helpers";
 
 // The commit playwright.config.ts handed the backends. Node's globals
 // are not in this tsconfig, as in api-token.spec.ts.
@@ -60,8 +60,8 @@ async function scrollLogToStart(dialog: Locator) {
   await expect(dialog.locator(`${ROWS}[data-row="0"]`)).toBeVisible();
 }
 
-// By a link, which opens the log in a Columns container, so a line
-// opens beside it. (The toolbar's Logs gives the log a tab to itself.)
+// By a link, which opens the log in a tab of its own, in the list column,
+// so a line opens beside it.
 async function openServerLog(page: Page) {
   await page.goto("/logView()");
   const dialog = shownCards(page).filter({ has: page.locator(".rl-panel") });
@@ -79,7 +79,7 @@ async function openServerLog(page: Page) {
   await scope.selectOption(value);
   await loaded;
   await expect(dialog.locator(".rl-panel")).toHaveAttribute("aria-busy", "false");
-  await expect(dialog.locator(".ct-card-title")).toHaveText("Server log");
+  await expect(shownTabName(page)).toHaveText("Server log");
   await expect(dialog.locator(ROWS).first()).toBeVisible({ timeout: 10_000 });
   return dialog;
 }
@@ -333,8 +333,9 @@ test("a clicked line is only selected; a double-click opens it, and it can narro
   await page.keyboard.press("Escape");
   await expect(openEntry).toBeHidden();
 
-  await first.locator('.slick-cell[col-id="msg"]').dblclick();
-  // The card mounts in a new column after the double-click; on a loaded
+  // ⌥, so the line opens beside the log and not in its place.
+  await first.locator('.slick-cell[col-id="msg"]').dblclick({ modifiers: ["Alt"] });
+  // The card mounts in a new pane after the double-click; on a loaded
   // runner give it what the first row got above.
   await expect(inspector).toBeVisible({ timeout: 10_000 });
   await expect(inspector.locator(".ll-msg")).toHaveText(msg);
@@ -402,9 +403,10 @@ test("the copy key puts the selected lines on the clipboard as TSV", async ({ pa
   expect(lines.slice(1).map((l) => l.split("\t")[5])).toEqual(msgs);
 });
 
-/// Source is drawn from `fields`, so the grid's own Copy, which copies
-/// the raw field, put the whole JSON on the clipboard.
-test("a cell's right-click copies the cell as it reads", async ({ page }) => {
+/// The menu's copy is the copy key's: whole lines as TSV, not the one cell.
+/// Source is drawn from `fields`, so it must copy as it reads and not as
+/// the raw JSON.
+test("the right-click menu copies lines as the copy key does", async ({ page }) => {
   const dialog = await openServerLog(page);
   await scrollLogToStart(dialog);
   const cell = dialog.locator(`${ROWS}[data-row="0"] .slick-cell[col-id="source"]`);
@@ -412,11 +414,33 @@ test("a cell's right-click copies the cell as it reads", async ({ page }) => {
   expect(shown, "the first line should have a source").not.toBe("");
   const readClipboard = await stubClipboard(page);
 
-  const copy = menuEntry(page, /^Copy Source$/);
-  await rightClick(cell, copy);
-  await expect(menuEntry(page, /^Copy$/)).toHaveCount(0);
-  await copy.click();
-  await expect.poll(readClipboard, { message: "clipboard after Copy Source" }).toBe(shown);
+  // Nothing selected: the line under the click.
+  const copyOne = menuEntry(page, /^Copy row to clipboard$/);
+  await rightClick(cell, copyOne);
+  await expect(menuEntry(page, /^Copy/)).toHaveCount(1);
+  await copyOne.click();
+  await expect.poll(readClipboard, { message: "nothing was copied" }).not.toBeNull();
+  const one = (await readClipboard())!.split("\n");
+  expect(one).toHaveLength(2);
+  expect(one[1].split("\t")[4]).toBe(shown);
+
+  // On one of several selected lines: all of them, as the key copies them.
+  await cell.click();
+  await dialog
+    .locator(`${ROWS}[data-row="2"] .slick-cell[col-id="source"]`)
+    .click({ modifiers: ["Shift"] });
+  await page.keyboard.press("ControlOrMeta+c");
+  await expect
+    .poll(async () => (await readClipboard())!.split("\n").length, {
+      message: "lines the copy key copied",
+    })
+    .toBe(4);
+  const byKey = (await readClipboard())!;
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  const copyThree = menuEntry(page, /^Copy 3 rows to clipboard$/);
+  await rightClick(cell, copyThree);
+  await copyThree.click();
+  await expect.poll(readClipboard, { message: "clipboard after Copy 3 rows" }).toBe(byKey);
 });
 
 /// The Level header dragged onto the row-group bar, with the browser's
@@ -521,15 +545,14 @@ test("a dragged column width outlives the panel resizing", async ({ page }) => {
   // ran on every resize of the grid used to put every column back.
   const grid = dialog.locator(".rl-grid .slickgrid-container");
   const gridBefore = (await grid.boundingBox())!.width;
-  // A column's edge is the handle right after it in its container.
-  const column = page.locator(".ct-main .ct-child").filter({ has: page.locator(".rl-panel") });
-  const edge = (await column.locator("xpath=following-sibling::*[1]").boundingBox())!;
+  // The log fills the tab, so a narrower sidebar widens it.
+  const edge = (await page.getByRole("separator", { name: "Resize the sidebar" }).boundingBox())!;
   const ex = edge.x + edge.width / 2;
   const ey = edge.y + edge.height / 2;
   await page.mouse.move(ex, ey);
   await page.mouse.down();
-  await page.mouse.move(ex + 100, ey);
-  await page.mouse.move(ex + 200, ey);
+  await page.mouse.move(ex - 60, ey);
+  await page.mouse.move(ex - 120, ey);
   await page.mouse.up();
   await expect
     .poll(async () => (await grid.boundingBox())!.width)

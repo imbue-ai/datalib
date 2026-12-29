@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -267,28 +268,40 @@ impl Fetcher<Body> for Bodies<'_> {
 }
 
 impl Bodies<'_> {
-    /// One page's body: its holes followed, its signed URLs kept for the
-    /// attachment loop and reduced to slots in what is stored. A 404 is
-    /// an empty body, held: Notion answers it for a page deleted or no
-    /// longer shared, and the page is asked again only once it is edited.
-    async fn one(&self, pid: &str) -> Result<Outcome<Body>, NotionOfficialError> {
-        let ctx = self.ctx;
-        let resp = match ctx.client.get_page_markdown(pid).await {
+    /// A page's body as Notion has it now, its holes followed and its
+    /// signed URLs kept for the attachment loop. `None` for a 404.
+    async fn read(
+        &self,
+        pid: &str,
+    ) -> Result<Option<(markdown::PageBody, Holes)>, NotionOfficialError> {
+        let resp = match self.ctx.client.get_page_markdown(pid).await {
             Ok(resp) => resp,
-            Err(NotionOfficialError::NotFound(_)) => {
-                return Ok(Outcome::Got(Body {
-                    row: PageMarkdownUpsert {
-                        id: pid.to_string(),
-                        ..Default::default()
-                    },
-                    slots: Vec::new(),
-                    complete: true,
-                }));
-            }
+            Err(NotionOfficialError::NotFound(_)) => return Ok(None),
             Err(e) => return Err(e),
         };
         let mut body = markdown::parse(&resp);
         let holes = self.fill_holes(&mut body).await?;
+        let links = SignedLinks::of(&body);
+        let mut signed = self.ctx.signed.lock().unwrap();
+        signed.insert(pid.to_string(), links);
+        Ok(Some((body, holes)))
+    }
+
+    /// One page's body, its signed URLs reduced to slots. A 404 is
+    /// an empty body, held: Notion answers it for a page deleted or no
+    /// longer shared, and the page is asked again only once it is edited.
+    async fn one(&self, pid: &str) -> Result<Outcome<Body>, NotionOfficialError> {
+        let ctx = self.ctx;
+        let Some((body, holes)) = self.read(pid).await? else {
+            return Ok(Outcome::Got(Body {
+                row: PageMarkdownUpsert {
+                    id: pid.to_string(),
+                    ..Default::default()
+                },
+                slots: Vec::new(),
+                complete: true,
+            }));
+        };
         if let Some((block, e)) = holes.failed.first() {
             return Ok(Outcome::Failed(format!(
                 "{} hole(s) did not fetch, so the body is incomplete; \
@@ -305,12 +318,6 @@ impl Bodies<'_> {
                 "page contains block types markdown cannot express"
             );
         }
-        // Signed URLs are captured before the rewrite strips them: they
-        // are the only way to fetch the bytes, and they live only here.
-        ctx.signed
-            .lock()
-            .unwrap()
-            .insert(pid.to_string(), signed_by_slot(&body.markdown));
         let (stable, slots) = slots::rewrite(&body.markdown);
         let unresolved: Vec<&str> = body
             .unresolved
@@ -337,17 +344,25 @@ impl Bodies<'_> {
                 .fetch_add(1, Ordering::Relaxed);
             return Ok(Outcome::Unusable(
                 fetched,
-                datalib_problems::Reason::DeliberateLoss,
-                format!(
-                    "the body has {wanted} holes and one run follows \
-                     {MAX_HOLE_FOLLOWUPS}, so the rest is missing"
-                ),
+                vec![datalib_problems::Problem::explained(
+                    datalib_problems::Reason::DeliberateLoss,
+                    None,
+                    &format!(
+                        "the body has {wanted} holes and one run follows \
+                         {MAX_HOLE_FOLLOWUPS}, so the rest is missing"
+                    ),
+                )],
             ));
         }
         Ok(match body.what_is_lost() {
-            Some(said) => {
-                Outcome::Unusable(fetched, datalib_problems::Reason::DeliberateLoss, said)
-            }
+            Some(said) => Outcome::Unusable(
+                fetched,
+                vec![datalib_problems::Problem::explained(
+                    datalib_problems::Reason::DeliberateLoss,
+                    None,
+                    &said,
+                )],
+            ),
             None => Outcome::Got(fetched),
         })
     }
@@ -457,7 +472,58 @@ pub enum Blob {
     Fetched(Vec<u8>, Option<String>),
 }
 
-pub(crate) struct Attachments<'a>(pub(crate) &'a Ctx<'a>);
+const FILE_TIMEOUT: Duration = Duration::from_secs(300);
+/// A file that breaks this many times in a row fails alone, and stays
+/// owed for the next run, rather than holding up every file after it.
+const FILE_ATTEMPTS: u32 = 3;
+
+/// How long after a body was read its signed URLs are still used. Notion
+/// signs them for about an hour.
+const SIGNED_URL_LASTS: Duration = Duration::from_secs(45 * 60);
+
+/// The signed URLs one read of a page's body carried.
+pub(crate) struct SignedLinks {
+    /// This clock stands still while a Mac sleeps, so a URL can be older
+    /// than it says; the file host's 403 catches that one.
+    read_at: Instant,
+    by_slot: HashMap<String, String>,
+    /// Whether the read is missing a subtree, and maybe links with it.
+    missing_text: bool,
+}
+
+/// What a read of a page says of one of its files.
+enum Link {
+    Signed(String),
+    /// The page no longer links it.
+    Gone,
+    /// Not in what came of the body, some of which did not.
+    NotSeen,
+}
+
+impl SignedLinks {
+    fn of(body: &markdown::PageBody) -> Self {
+        SignedLinks {
+            read_at: Instant::now(),
+            by_slot: signed_by_slot(&body.markdown),
+            missing_text: body.is_missing_text(),
+        }
+    }
+
+    fn fresh_at(&self, now: Instant) -> bool {
+        now.duration_since(self.read_at) < SIGNED_URL_LASTS
+    }
+
+    fn link(&self, slot: &str) -> Link {
+        match self.by_slot.get(slot) {
+            Some(url) => Link::Signed(url.clone()),
+            None if self.missing_text => Link::NotSeen,
+            None => Link::Gone,
+        }
+    }
+}
+
+/// Holds what reads a page's body, since a file is fetched through it.
+pub(crate) struct Attachments<'a>(pub(crate) Bodies<'a>);
 
 #[async_trait]
 impl Fetcher<Blob> for Attachments<'_> {
@@ -466,10 +532,10 @@ impl Fetcher<Blob> for Attachments<'_> {
         for listed in batch {
             let answer = self.one(&listed.key).await;
             out.push(Fetched {
-                outcome: outcome(self.0, answer)?,
+                outcome: outcome(self.0.ctx, answer)?,
                 listed,
             });
-            self.0.bar.did(1);
+            self.0.ctx.bar.did(1);
         }
         Ok(out)
     }
@@ -491,7 +557,8 @@ impl Fetcher<Blob> for Attachments<'_> {
                 _ => None,
             })
             .collect();
-        let stored = self.0.db.cas().put_many(inserts).await?;
+        let db = self.0.ctx.db;
+        let stored = db.cas().put_many(inserts).await?;
         for f in batch {
             match &f.outcome {
                 Outcome::Got(blob) | Outcome::Unusable(blob, ..) => {
@@ -499,9 +566,9 @@ impl Fetcher<Blob> for Attachments<'_> {
                         Blob::Held(held) => held,
                         Blob::Fetched(..) => &stored[f.listed.key.as_str()],
                     };
-                    self.0.db.store_blob(tx, &f.listed.key, blake3).await?;
+                    db.store_blob(tx, &f.listed.key, blake3).await?;
                 }
-                Outcome::Gone => self.0.db.delete_attachment_edge(tx, &f.listed.key).await?,
+                Outcome::Gone => db.delete_attachment_edge(tx, &f.listed.key).await?,
                 Outcome::Failed(_) | Outcome::Skipped(..) => {}
             }
         }
@@ -517,26 +584,47 @@ impl Fetcher<Blob> for Attachments<'_> {
 }
 
 impl Attachments<'_> {
-    /// One edge's bytes. The signed URL lives only in the body's
-    /// response: the one the body loop read this run, or a fresh read
-    /// of the body. A slot the body no longer links, or a file Notion
-    /// no longer serves, is gone.
+    /// One edge's bytes, by the link the page's body gives it. A link
+    /// kept from an earlier read may have expired, which the file host
+    /// answers with a 403, so that one is read again and tried once more.
     async fn one(&self, key: &str) -> Result<Outcome<Blob>, NotionOfficialError> {
-        let ctx = self.0;
+        let ctx = self.0.ctx;
         let Some((pid, slot)) = split_edge_key(key) else {
             return Ok(Outcome::Failed(format!("{key}: not an attachment key")));
         };
         if let Some(blake3) = ctx.db.blake3_of_slot(slot).await.map_err(store_failed)? {
             return Ok(Outcome::Got(Blob::Held(blake3)));
         }
-        let Some(url) = self.signed_url(pid, slot).await? else {
-            return Ok(Outcome::Gone);
+        let mut kept = self.kept_link(pid, slot);
+        let answer = loop {
+            let was_kept = kept.is_some();
+            let link = match kept.take() {
+                Some(link) => link,
+                None => self.read_link(pid, slot).await?,
+            };
+            let url = match link {
+                Link::Signed(url) => url,
+                Link::Gone => return Ok(Outcome::Gone),
+                Link::NotSeen => {
+                    return Ok(Outcome::Failed(
+                        "part of the page's body did not come, and this file's link with it".into(),
+                    ))
+                }
+            };
+            let answer = latchkey_curl(&file_request(&url)).await;
+            let refused = matches!(&answer, Ok(resp) if resp.status == 403);
+            if !(refused && was_kept) {
+                break answer;
+            }
         };
-        let mut req = HttpRequest::get(HttpService::Notion, &url);
-        if !host_is_notion(&url) {
-            req = req.plain();
+        // The tries of a file that did not arrive count toward the retry
+        // guard's limits for all of Notion. With no link kept, the next
+        // file starts by asking Notion for its page, and an answer resets
+        // them: several slow files in a row do not end the run.
+        if !matches!(&answer, Ok(resp) if resp.status < 500) {
+            ctx.signed.lock().unwrap().clear();
         }
-        match latchkey_curl(&req).await {
+        match answer {
             Ok(resp) if (200..300).contains(&resp.status) => {
                 let content_type = resp.header("content-type").map(String::from);
                 ctx.counts.new_blobs.fetch_add(1, Ordering::Relaxed);
@@ -553,24 +641,30 @@ impl Attachments<'_> {
         }
     }
 
-    async fn signed_url(
-        &self,
-        pid: &str,
-        slot: &str,
-    ) -> Result<Option<String>, NotionOfficialError> {
-        let ctx = self.0;
-        if let Some(by_slot) = ctx.signed.lock().unwrap().get(pid) {
-            return Ok(by_slot.get(slot).cloned());
+    /// The link from a read of the page recent enough to trust.
+    fn kept_link(&self, pid: &str, slot: &str) -> Option<Link> {
+        let signed = self.0.ctx.signed.lock().unwrap();
+        let links = signed.get(pid)?;
+        links.fresh_at(Instant::now()).then(|| links.link(slot))
+    }
+
+    async fn read_link(&self, pid: &str, slot: &str) -> Result<Link, NotionOfficialError> {
+        if self.0.read(pid).await?.is_none() {
+            return Ok(Link::Gone);
         }
-        let resp = match ctx.client.get_page_markdown(pid).await {
-            Ok(resp) => resp,
-            Err(NotionOfficialError::NotFound(_)) => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let by_slot = signed_by_slot(&markdown::parse(&resp).markdown);
-        let url = by_slot.get(slot).cloned();
-        ctx.signed.lock().unwrap().insert(pid.to_string(), by_slot);
-        Ok(url)
+        let signed = self.0.ctx.signed.lock().unwrap();
+        Ok(signed.get(pid).map_or(Link::NotSeen, |l| l.link(slot)))
+    }
+}
+
+fn file_request(url: &str) -> HttpRequest {
+    let req = HttpRequest::get(HttpService::Notion, url)
+        .timeout(FILE_TIMEOUT)
+        .attempts(FILE_ATTEMPTS);
+    if host_is_notion(url) {
+        req
+    } else {
+        req.plain()
     }
 }
 
@@ -947,5 +1041,14 @@ mod tests {
             Some(signed)
         );
         assert_eq!(by_slot.len(), 1);
+    }
+
+    /// The links of a body read hours ago were used as if just read.
+    #[test]
+    fn links_read_most_of_an_hour_ago_are_not_used() {
+        let links = SignedLinks::of(&markdown::PageBody::default());
+        let after = |minutes: u64| links.read_at + Duration::from_secs(minutes * 60);
+        assert!(links.fresh_at(after(10)));
+        assert!(!links.fresh_at(after(55)));
     }
 }
