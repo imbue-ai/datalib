@@ -49,6 +49,15 @@ import SearchList from "./SearchList.ce.vue";
 
 const ctx = { cardId: "c", cardType: "search", host: { open: () => {} } } as unknown as CardCtx;
 
+const asking = (query: string) => ({
+  ctx,
+  query,
+  active: true,
+  sort: null,
+  selected: new Set<string>(),
+  current: null,
+});
+
 describe("SearchList", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -77,6 +86,51 @@ describe("SearchList", () => {
     });
     expect(list.get(".sc-title").text()).not.toContain("+44");
     expect(list.get<HTMLElement>(".sc-title a.chip").element.dataset.handle).toBe(JANE);
+  });
+
+  /** A row's author line gave the bare number of someone your contacts name. */
+  it("names who wrote a message as your contacts do", async () => {
+    const jane = { source_id: "datalib_contacts", key: "c-jane", names: ["Jane Bennet"] };
+    vi.spyOn(people, "lookup").mockReturnValue({
+      mine: [{ ...jane, handles: [{ value: "+447700900102", handle: JANE }] }],
+      sourceContacts: [],
+    } as unknown as ReturnType<typeof people.lookup>);
+    const number = "+447700900102";
+    const row = { ...ROW, author: number, author_ref: { id: JANE, label: number } };
+    vi.mocked(fetchSearch).mockResolvedValue({
+      ...(await fetchSearch("")),
+      rows: [row] as unknown as SearchRow[],
+      total: 1,
+    });
+    const list = mount(SearchList, { props: asking("carriage") });
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(list.get(".sc-meta").text()).toBe("Messages · Jane Bennet");
+    });
+    expect(list.get("[data-testid=search-list-count]").text()).toBe("1 result");
+  });
+
+  /** A refused search left the last one's rows and count under its own title. */
+  it("says the rows are another search's when the one asked for is refused", async () => {
+    const answer = await fetchSearch("");
+    vi.mocked(fetchSearch).mockImplementation(async (q) =>
+      q === "kind:Bogus" ? { ...answer, rows: [], total: 0, refused: ["no such kind"] } : answer,
+    );
+    const list = mount(SearchList, { props: asking("carriage") });
+    const count = () => list.get("[data-testid=search-list-count]").text();
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(count()).toBe("1 result");
+    });
+    expect(list.find(".sc-list--stale").exists()).toBe(false);
+    await list.setProps({ query: "kind:Bogus" });
+    await vi.waitFor(async () => {
+      await flushPromises();
+      expect(list.get(".sc-notice").text()).toContain("no such kind");
+    });
+    expect(list.get(".sc-notice").text()).toContain("from the previous search");
+    expect(list.find(".sc-list--stale").exists()).toBe(true);
+    expect(count()).toBe("");
   });
 
   it("marks what was deleted at its source and kept here", async () => {

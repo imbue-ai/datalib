@@ -121,8 +121,8 @@ async fn matching(s: &Index, q: &str, errors: &mut Vec<String>) -> HashSet<Strin
     }
     let (parsed, q) = match super::with_people(s, q, parsed).await {
         Ok(read) => read,
-        Err(why) => {
-            errors.push(why);
+        Err(unread) => {
+            errors.push(unread.why());
             return HashSet::new();
         }
     };

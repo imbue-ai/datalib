@@ -23,16 +23,26 @@ export function clampView(v: View): View {
   };
 }
 
-/// What a hexagon counts: the search's nodes with a place there, or the
-/// recorded tracks it finds that went through.
-export type Counted = "cells" | "track_cells";
-
 /// The cell tiles' URL template for a search, as MapLibre fills it in;
-/// MapLibre needs it absolute.
-export function cellsTileUrl(origin: string, counted: Counted, q: string, detail: number): string {
-  const params = new URLSearchParams({ q });
-  if (detail) params.set("detail", String(detail));
-  return `${origin}${UNIFIED_GRID_AND_SEARCH_INDEX}/${counted}/{z}/{x}/{y}?${params.toString()}`;
+/// MapLibre needs it absolute. With `tracks`, the recorded tracks the search
+/// finds are counted too.
+export function cellsTileUrl(
+  origin: string,
+  asked: { q: string; detail: number; tracks: boolean },
+): string {
+  const params = new URLSearchParams({ q: asked.q });
+  if (asked.detail) params.set("detail", String(asked.detail));
+  if (asked.tracks) params.set("tracks", "true");
+  return `${origin}${UNIFIED_GRID_AND_SEARCH_INDEX}/cells/{z}/{x}/{y}?${params.toString()}`;
+}
+
+/// Why the map could not draw a tile, for the person who searched: what the
+/// applet answered, where it answered, since MapLibre's own message is the
+/// status and the address.
+export async function whyNotDrawn(error: unknown): Promise<string> {
+  const { body, message } = (error ?? {}) as { body?: unknown; message?: string };
+  const answered = body instanceof Blob ? (await body.text()).trim() : "";
+  return answered || message || "The map could not load.";
 }
 
 /// The smallest box holding every point, `[lng, lat]`, taken the short

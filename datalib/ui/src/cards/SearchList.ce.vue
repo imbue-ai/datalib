@@ -15,9 +15,10 @@ import { iconUrl } from "@/config/icons";
 import { ensureFrontend } from "./frontendRegistry";
 import { thumbnailUrl } from "./photos";
 import { markWords, titleWithin } from "./search";
+import { countOf } from "./placesMap";
 import { datesInText, listDateText } from "./dates";
 import { contactPageCell, contactPages } from "./contactPages";
-import { people, peopleTitle } from "./contacts";
+import { nameInText, people, peopleTitle } from "./contacts";
 import { contactPageFromUri, handleFromUri } from "./chipLinks";
 import { nodeCopyText, nodes } from "./nodeChip";
 import { endWait, startWait, type Wait } from "@/telemetry";
@@ -90,6 +91,10 @@ const notice = ref<string | null>(null);
 const loading = ref(false);
 // The query the results on screen answer; null before the first answer.
 const shownQuery = ref<string | null>(null);
+// The results on screen are another search's: the one asked for has none.
+const showingStale = computed(
+  () => notice.value !== null && results.value.length > 0 && shownQuery.value !== props.query,
+);
 // That query with the order it was answered in.
 let answered: string | null = null;
 const keyNow = () => `${props.sort ?? ""}\u0000${props.query}`;
@@ -451,6 +456,13 @@ function drawTitle(el: unknown, row: SearchRow) {
   el.replaceChildren(title);
 }
 
+/// Who wrote it, as your contacts name them.
+function authorOf(row: SearchRow): string {
+  void peopleAnswered.value;
+  const handle = row.author_ref && handleFromUri(row.author_ref.id);
+  return handle ? nameInText(handle, row.author) : row.author;
+}
+
 // What a person said of each result, drawn with its source.
 const saidAnswered = ref(0);
 const stopSaid = said.subscribe(() => saidAnswered.value++);
@@ -520,18 +532,24 @@ onBeforeUnmount(() => {
   <div ref="listEl" class="sc">
     <div class="sc-bar">
       <p class="sc-count" aria-live="polite" data-testid="search-list-count">
-        {{ loading ? "Searching…" : `${total.toLocaleString()} results`
+        {{ loading ? "Searching…" : showingStale ? "" : countOf(total, "result")
         }}<template v-if="pickedRows.length > 1"> · {{ pickedRows.length }} selected</template>
       </p>
       <slot />
     </div>
-    <p v-if="notice" class="sc-notice">{{ notice }}</p>
+    <p v-if="notice" class="sc-notice" role="status">
+      {{ notice }}
+      <span v-if="showingStale" class="sc-notice-stale"
+        >The results below are from the previous search.</span
+      >
+    </p>
 
     <div class="sc-main" :data-shown-query="shownQuery">
       <span ref="beforeList" class="sc-edge" tabindex="-1" />
       <ul
         ref="rowsEl"
         class="sc-list"
+        :class="{ 'sc-list--stale': showingStale }"
         role="listbox"
         aria-multiselectable="true"
         aria-label="Results"
@@ -582,7 +600,7 @@ onBeforeUnmount(() => {
             >
             <span class="sc-meta">
               {{ r.source_ref?.label ?? r.source
-              }}<template v-if="r.author"> · {{ r.author }}</template
+              }}<template v-if="r.author"> · {{ authorOf(r) }}</template
               ><template v-if="sortsBySize(sort) && r.size_bytes != null">
                 · {{ formatBytes(r.size_bytes) }}</template
               ><template v-if="r.deleted_upstream_at_utc"> · deleted at its source</template
@@ -643,6 +661,9 @@ onBeforeUnmount(() => {
   color: var(--datalib-warn-fg);
   border-bottom: 1px solid var(--datalib-warn-border);
 }
+.sc-notice-stale {
+  display: block;
+}
 .sc-main {
   flex: 1 1 auto;
   min-height: 0;
@@ -653,6 +674,9 @@ onBeforeUnmount(() => {
   height: 0;
   overflow: hidden;
   outline: none;
+}
+.sc-list--stale {
+  opacity: 0.5;
 }
 .sc-list {
   --sc-beside-w: 32px;

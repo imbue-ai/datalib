@@ -2,7 +2,7 @@
 //! the resolution a zoom level draws at, and the cells with their counts as a
 //! Mapbox Vector Tile (README.md).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::f64::consts::PI;
 use std::ops::RangeInclusive;
 
@@ -20,9 +20,11 @@ pub const MAX_LAT: f64 = 85.051_128_779_806_59;
 /// Tile coordinates run 0..EXTENT across a tile, as the format's default.
 pub const EXTENT: u32 = 4096;
 
-/// The layer holding each cell's outline, and the one holding the point
-/// its count is drawn at.
+/// The layers holding the outline of each cell with nodes in it and of each
+/// that tracks went through, and the one holding the point a cell's number is
+/// drawn at.
 pub const CELLS_LAYER: &str = "cells";
+pub const TRACKS_LAYER: &str = "tracks";
 pub const LABELS_LAYER: &str = "labels";
 
 /// A map shows a tile 512 pixels across at its own zoom.
@@ -145,29 +147,66 @@ pub fn cells_touching(tile: TileId, resolution: Resolution) -> Option<Vec<CellIn
     datalib_h3::cover(&reach, covered_at)
 }
 
-/// The tile as a Mapbox Vector Tile: [`CELLS_LAYER`] holds each cell's
-/// outline, and [`LABELS_LAYER`] a point at each centre that falls inside
-/// this tile, so a cell across a tile edge is labelled once. Both carry
-/// `cell` (as H3 writes it) and `count`.
-pub fn encode(tile: TileId, counts: &[(CellIndex, i64)]) -> Vec<u8> {
-    let mut cells = LayerBuilder::new(CELLS_LAYER);
+/// The tile as a Mapbox Vector Tile: [`CELLS_LAYER`] and [`TRACKS_LAYER`]
+/// hold the outlines of the cells in `nodes` and in `tracks`, and
+/// [`LABELS_LAYER`] a point at each centre that falls inside this tile, with
+/// the cell's [`numbers`], so a cell across a tile edge is labelled once. All
+/// carry `cell` (as H3 writes it) and `count`.
+pub fn encode(tile: TileId, nodes: &[(CellIndex, i64)], tracks: &[(CellIndex, i64)]) -> Vec<u8> {
     let mut labels = LayerBuilder::new(LABELS_LAYER);
     let e = f64::from(EXTENT);
-    for &(cell, count) in counts {
+    for (cell, count) in numbers(nodes, tracks) {
         let center = LatLng::from(cell);
         let shift = nearest_copy(center.lng(), tile.center_lng());
-        if let Some(geometry) = polygon(tile, cell, center.lng(), shift) {
-            cells.push(cell, count, GeomType::Polygon, geometry);
-        }
         let (x, y) = tile.project(center.lat(), center.lng() + shift);
         if (0.0..e).contains(&x) && (0.0..e).contains(&y) {
             labels.push(cell, count, GeomType::Point, point(x, y));
         }
     }
     Tile {
-        layers: vec![cells.layer, labels.layer],
+        layers: vec![
+            outlines(tile, CELLS_LAYER, nodes),
+            outlines(tile, TRACKS_LAYER, tracks),
+            labels.layer,
+        ],
     }
     .encode_to_vec()
+}
+
+fn outlines(tile: TileId, name: &str, counts: &[(CellIndex, i64)]) -> Layer {
+    let mut cells = LayerBuilder::new(name);
+    for &(cell, count) in counts {
+        let center_lng = LatLng::from(cell).lng();
+        let shift = nearest_copy(center_lng, tile.center_lng());
+        if let Some(geometry) = polygon(tile, cell, center_lng, shift) {
+            cells.push(cell, count, GeomType::Polygon, geometry);
+        }
+    }
+    cells.layer
+}
+
+/// The number written in each cell: the nodes in it and the tracks that went
+/// through it, which is what a search of that cell finds. Tracks may be held
+/// in cells coarser than the nodes' are: each cell inside one of those then
+/// has its tracks too, and the coarser one is numbered only when it holds no
+/// numbered cell, so no number is drawn over another.
+pub fn numbers(nodes: &[(CellIndex, i64)], tracks: &[(CellIndex, i64)]) -> Vec<(CellIndex, i64)> {
+    let nodes: HashMap<CellIndex, i64> = nodes.iter().copied().collect();
+    let tracks: HashMap<CellIndex, i64> = tracks.iter().copied().collect();
+    let held: BTreeSet<Resolution> = tracks.keys().map(|cell| cell.resolution()).collect();
+    let counted: BTreeSet<CellIndex> = nodes.keys().chain(tracks.keys()).copied().collect();
+    let around = |cell: CellIndex| held.iter().filter_map(move |r| cell.parent(*r));
+    let holds_another: BTreeSet<CellIndex> = counted
+        .iter()
+        .flat_map(|&cell| around(cell).filter(move |parent| *parent != cell))
+        .collect();
+    counted
+        .difference(&holds_another)
+        .map(|&cell| {
+            let through: i64 = around(cell).filter_map(|c| tracks.get(&c)).sum();
+            (cell, nodes.get(&cell).unwrap_or(&0) + through)
+        })
+        .collect()
 }
 
 /// Each feature of one layer of an encoded tile, as `(cell, count)`;
@@ -404,7 +443,7 @@ mod tests {
         let other = TileId::new(z, 656, 1583).unwrap();
         let mut labelled = 0;
         for t in [tile, other] {
-            let decoded = decode(&encode(t, &[(at_edge, 7)]));
+            let decoded = decode(&encode(t, &[(at_edge, 7)], &[]));
             assert_eq!(
                 cells_in(layer(&decoded, CELLS_LAYER)),
                 [at_edge.to_string()],
@@ -415,6 +454,29 @@ mod tests {
         assert_eq!(labelled, 1);
     }
 
+    #[test]
+    fn a_cells_number_is_its_nodes_and_the_tracks_through_it() {
+        let r = Resolution::Nine;
+        let [here, there, elsewhere] =
+            [(47.0, 6.0), (47.1, 6.1), (48.0, 7.0)].map(|(lat, lng)| cell_at(lat, lng, r));
+        let numbered = numbers(&[(here, 5), (there, 2)], &[(there, 3), (elsewhere, 1)]);
+        let expected = BTreeSet::from([(here, 5), (there, 5), (elsewhere, 1)]);
+        assert_eq!(BTreeSet::from_iter(numbered), expected);
+    }
+
+    /// Zoomed in, nodes are counted in cells finer than a track is held in.
+    #[test]
+    fn a_track_held_coarser_counts_in_each_finer_cell_and_alone_where_there_is_none() {
+        let fine = cell_at(47.0, 6.0, Resolution::Eleven);
+        let around = fine.parent(Resolution::Nine).unwrap();
+        let empty = cell_at(48.0, 7.0, Resolution::Nine);
+        let numbered = numbers(&[(fine, 2)], &[(around, 3), (empty, 1)]);
+        assert_eq!(
+            BTreeSet::from_iter(numbered),
+            BTreeSet::from([(fine, 5), (empty, 1)])
+        );
+    }
+
     /// The format wants an outer ring wound so its area, by the shoelace
     /// formula with y down, is positive; a ring the other way is a hole.
     #[test]
@@ -423,7 +485,7 @@ mod tests {
         let b = tile.bounds();
         let r = resolution_for_zoom(tile.z, 0);
         let cell = cell_at((b.north + b.south) / 2.0, (b.east + b.west) / 2.0, r);
-        let decoded = decode(&encode(tile, &[(cell, 3)]));
+        let decoded = decode(&encode(tile, &[(cell, 3)], &[]));
         let f = &layer(&decoded, CELLS_LAYER).features[0];
         let g = &f.geometry;
         assert_eq!(g[0], command(MOVE_TO, 1));
@@ -468,7 +530,7 @@ mod tests {
             TileId::new(4, 15, 7).unwrap(),
             TileId::new(4, 0, 7).unwrap(),
         ] {
-            let decoded = decode(&encode(tile, &[(cell, 1)]));
+            let decoded = decode(&encode(tile, &[(cell, 1)], &[]));
             let f = &layer(&decoded, CELLS_LAYER).features[0];
             let unzig = |v: u32| ((v >> 1) as i32) ^ -((v & 1) as i32);
             let width: i32 = f.geometry[4..f.geometry.len() - 1]

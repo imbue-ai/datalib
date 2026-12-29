@@ -14,4 +14,4 @@ pub mod vault;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are made again.
-pub const RENDER_VERSION: u32 = 15;
+pub const RENDER_VERSION: u32 = 16;

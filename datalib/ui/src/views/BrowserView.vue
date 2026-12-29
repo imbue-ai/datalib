@@ -22,7 +22,7 @@ import ShadowCard from "@/components/ShadowCard.vue";
 import CardIcon from "@/components/CardIcon.vue";
 import PaneHeader from "@/views/PaneHeader.vue";
 import { whereIs } from "@/views/whereIs";
-import { titleOfNode } from "@/cards/nodeChip";
+import { onNodeChipsMoved, titleOfNode } from "@/cards/nodeChip";
 import { fetchUiState, putUiState } from "@/api";
 import { createBus } from "@/cards/bus";
 import { parseCardSource } from "@/cards/cardCall";
@@ -304,7 +304,10 @@ function cardTypeOf(source: string): string {
 /// What the node a card is about is called, and which of its views the
 /// card is when it has several, by the card's source: for the cards that
 /// are a view of a node the tree lists.
-const nodeTitles = reactive(new Map<string, string>());
+type NodeTitle = { name: string; label: string; view: string | null };
+const nodeTitles = reactive(new Map<string, NodeTitle>());
+const namesMoved = ref(0);
+onBeforeUnmount(onNodeChipsMoved(() => namesMoved.value++));
 const nodeAsked = new Set<string>();
 watch(
   [cards, hasIndex],
@@ -318,8 +321,7 @@ watch(
           const last = crumbs.at(-1);
           if (!name || last?.name !== name) return;
           const view = viewed && viewsOf(viewed).length > 1 ? viewIdOf(source) : null;
-          const node = titleOfNode(name, last.label);
-          nodeTitles.set(source, view ? `${node} · ${VIEW_LOOKS[view].label}` : node);
+          nodeTitles.set(source, { name, label: last.label, view: view && VIEW_LOOKS[view].label });
         },
         // The card titles the tab itself until the next card asks again.
         () => nodeAsked.delete(source),
@@ -334,7 +336,11 @@ watch(
 function titleOf(card: Card): string {
   const node = nodeTitles.get(card.source);
   // A node searched for words is titled by its card, which says what for.
-  if (node && !hasWords(queryNow(card.source, card.state) ?? null)) return node;
+  if (node && !hasWords(queryNow(card.source, card.state) ?? null)) {
+    void namesMoved.value;
+    const called = titleOfNode(node.name, node.label);
+    return node.view ? `${called} · ${node.view}` : called;
+  }
   return card.title || cardMeta(card.source)?.title || displayTitle(card.source, null);
 }
 

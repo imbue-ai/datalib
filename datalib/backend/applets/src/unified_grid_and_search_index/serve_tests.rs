@@ -1165,8 +1165,8 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
 }
 
 /// The places map's tiles over the TNG fixture: every cell's count is what
-/// a search for `h3:<cell>` finds, with and without a filter, the recorded
-/// tracks that went through it in tiles of their own. Zoomed in past the
+/// a search for `h3:<cell>` finds, with and without a filter, and with the
+/// recorded tracks that went through it or without. Zoomed in past the
 /// hexagons those are held in, they are drawn in the same ones. The
 /// located photos, three in San Francisco and one in France, are all
 /// labelled in the world's one tile, a city tile labels only its three,
@@ -1194,9 +1194,9 @@ fn a_tiles_counts_are_what_their_cell_searches_find() {
         assert_eq!(status, 200, "{q}: {body}");
         body["total"].as_i64().unwrap()
     };
-    let layer = |counted: &str, layer: &str, tile: datalib_h3_tiles::TileId, q: &str| {
+    let layer = |with_tracks: bool, layer: &str, tile: datalib_h3_tiles::TileId, q: &str| {
         let path = format!(
-            "/{counted}/{}/{}/{}?q={}",
+            "/cells/{}/{}/{}?tracks={with_tracks}&q={}",
             tile.z,
             tile.x,
             tile.y,
@@ -1211,8 +1211,9 @@ fn a_tiles_counts_are_what_their_cell_searches_find() {
         );
         datalib_h3_tiles::read_layer(&body, layer).expect("a tile")
     };
-    let labels = |tile, q: &str| layer("cells", datalib_h3_tiles::LABELS_LAYER, tile, q);
-    let tracks = |tile, q: &str| layer("track_cells", datalib_h3_tiles::CELLS_LAYER, tile, q);
+    let labels = |tile, q: &str| layer(false, datalib_h3_tiles::LABELS_LAYER, tile, q);
+    let numbers = |tile, q: &str| layer(true, datalib_h3_tiles::LABELS_LAYER, tile, q);
+    let tracks = |tile, q: &str| layer(true, datalib_h3_tiles::TRACKS_LAYER, tile, q);
 
     let world = datalib_h3_tiles::TileId::new(0, 0, 0).unwrap();
     let city = datalib_h3_tiles::TileId::containing(37.79, -122.40, 12).unwrap();
@@ -1252,6 +1253,26 @@ fn a_tiles_counts_are_what_their_cell_searches_find() {
         assert!(held.contains(cell), "{cell:?} is none of {held:?}");
     }
 
+    // The number in a hexagon counts both, also where the photo's hexagon is
+    // smaller than the ones the tracks past it are held in.
+    let by_a_photo = datalib_h3_tiles::TileId::containing(37.8080, -122.4750, 17).unwrap();
+    let photo_and_tracks = numbers(by_a_photo, "");
+    assert!(
+        photo_and_tracks.iter().any(|(_, n)| *n > 1),
+        "{photo_and_tracks:?}"
+    );
+    for tile in [world, city, at_the_bridge(14), by_a_photo] {
+        for filter in ["", "kind:Photo ", four_days] {
+            let cells = numbers(tile, filter.trim());
+            for (cell, n) in cells.iter().take(30) {
+                assert_eq!(found(&format!("{filter}h3:{cell}")), *n, "{filter}{cell}");
+            }
+        }
+    }
+    let photos_alone: i64 = labels(city, "").iter().map(|(_, n)| n).sum();
+    let with_tracks: i64 = numbers(city, "").iter().map(|(_, n)| n).sum();
+    assert!(with_tracks > photos_alone, "{with_tracks} {photos_alone}");
+
     let mut photos: Vec<i64> = labels(world, "kind:Photo")
         .iter()
         .map(|(_, n)| *n)
@@ -1269,6 +1290,12 @@ fn a_tiles_counts_are_what_their_cell_searches_find() {
 
     let (bad, _) = get_bytes(&socket, "/cells/1/2/0?q=");
     assert_eq!(status_of(&bad), 400);
+    // A kind no node has is found out from the library, not from the words:
+    // it was answered 500, and the map drew "Internal Server Error".
+    let (refused, why) = get_bytes(&socket, "/cells/0/0/0?q=kind:Bogus");
+    assert_eq!(status_of(&refused), 400);
+    let why = String::from_utf8_lossy(&why);
+    assert!(why.contains("Bogus"), "{why}");
     child.kill().ok();
 }
 
