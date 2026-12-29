@@ -49,7 +49,7 @@ jobs:
       run:
         shell: bash
     container:
-      image: ghcr.io/imbue-ai/datalib_devcontainer@sha256:87be3f63967c525331af23f6d01fc7ce3f5863ed27b04c92ee93b74c758455cb
+      image: ghcr.io/imbue-ai/datalib_devcontainer@sha256:2529978df0c4fd8353502b8664832057fd5d534e67ec259b680fb0d111366d26
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
