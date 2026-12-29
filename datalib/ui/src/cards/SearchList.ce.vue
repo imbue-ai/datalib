@@ -539,7 +539,9 @@ onBeforeUnmount(() => {
     </div>
     <p v-if="notice" class="sc-notice" role="status">
       {{ notice }}
-      <template v-if="showingStale">The results below are from the previous search.</template>
+      <span v-if="showingStale" class="sc-notice-stale"
+        >The results below are from the previous search.</span
+      >
     </p>
 
     <div class="sc-main" :data-shown-query="shownQuery">
@@ -658,6 +660,9 @@ onBeforeUnmount(() => {
   background: var(--datalib-warn-bg);
   color: var(--datalib-warn-fg);
   border-bottom: 1px solid var(--datalib-warn-border);
+}
+.sc-notice-stale {
+  display: block;
 }
 .sc-main {
   flex: 1 1 auto;
