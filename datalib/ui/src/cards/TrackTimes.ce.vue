@@ -3,9 +3,19 @@
 // them whose ends are the start and end times. Drag an end to change it,
 // drag the bar to push both, drag over the tracks to choose afresh.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { formatAt, timeView } from "@/config/timeView";
+import { timeView } from "@/config/timeView";
 import { meanSpeed, type TrackDoc } from "./trackDoc";
-import { lasting, moveTo, span, ticks, withEnd, withStart, zoomed, type Range } from "./trackTime";
+import {
+  lasting,
+  moveTo,
+  span,
+  ticks,
+  timeText,
+  withEnd,
+  withStart,
+  zoomed,
+  type Range,
+} from "./trackTime";
 
 const props = defineProps<{ doc: TrackDoc; colours: string[]; cursor: number | null }>();
 /// The shortest time that can be selected, in seconds.
@@ -209,7 +219,7 @@ function onKey(what: "start" | "end" | "both", e: KeyboardEvent) {
 }
 
 const say = (t: number) =>
-  formatAt({ ms: props.doc.t0 + t * 1000, offsetMin: null }, timeView.value, {
+  timeText(props.doc.t0 + t * 1000, timeView.value, {
     day: "noYear",
     clock: true,
     seconds: true,

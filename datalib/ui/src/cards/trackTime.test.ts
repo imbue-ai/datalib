@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { UTC, type TimeView } from "@/config/timeView";
-import { lasting, moveTo, span, ticks, withEnd, withStart, zoomed } from "./trackTime";
+import { lasting, moveTo, span, ticks, timeText, withEnd, withStart, zoomed } from "./trackTime";
 
 const WEEK = { start: 0, end: 7 * 86400 };
 const T0 = Date.UTC(2364, 3, 13);
@@ -49,6 +49,23 @@ describe("the timeline's labels", () => {
   it("are round times of the clock that was chosen", () => {
     expect(labels(UTC)).toEqual(["04-13", "01:00", "02:00"]);
     expect(labels({ kind: "named", name: "Asia/Kolkata" })).toEqual(["06:00", "07:00"]);
+  });
+});
+
+describe("times while a T0 is set", () => {
+  const view: TimeView = { ...UTC_VIEW, t0: { ms: T0 + 1_800_000, offsetMin: null } };
+
+  it("are counted from it, on the axis and wherever one is written", () => {
+    const axis = ticks({ start: 0, end: 7200 }, 600, T0, view);
+    expect(axis.map((k) => [k.t, k.label])).toEqual([
+      [0, "-30m"],
+      [1800, "T0"],
+      [3600, "+30m"],
+      [5400, "+1h"],
+      [7200, "+1h 30m"],
+    ]);
+    expect(timeText(T0, view, { clock: true })).toBe("-30:00.000");
+    expect(timeText(T0, UTC_VIEW, { clock: true })).toBe("00:00");
   });
 });
 
