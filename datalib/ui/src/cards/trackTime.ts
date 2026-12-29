@@ -1,7 +1,15 @@
 // What dragging the time selector does, as functions over values. Times are
 // seconds from the document's first point.
 
-import { formatAt, offsetAt, wallClock, type Shape, type TimeView } from "@/config/timeView";
+import {
+  formatAt,
+  offsetAt,
+  sinceT0,
+  wallClock,
+  type Shape,
+  type TimeView,
+} from "@/config/timeView";
+import { t0Ticks, t0TickTexts } from "./plot/t0Axis";
 
 export type Range = { start: number; end: number };
 
@@ -57,10 +65,28 @@ const STEPS = [
   365 * DAY,
 ];
 
+/// An instant as the status bar's clock says to write it: in its zone, or
+/// as the distance from T0 while one is set.
+export function timeText(ms: number, view: TimeView, shape: Shape): string {
+  return view.t0 ? sinceT0(ms, view.t0.ms) : formatAt({ ms, offsetMin: null }, view, shape);
+}
+
+/// The room a label counted from T0 needs, `-2y 123d 14h 35m`.
+const APART_FROM_T0 = 130;
+
+function ticksFromT0(view: Range, width: number, t0: number, from: number): Tick[] {
+  const [min, max] = [t0 + view.start * 1000, t0 + view.end * 1000];
+  const at = t0Ticks(min, max, from, Math.max(1, width / APART_FROM_T0));
+  const labels = t0TickTexts(at, from, max - min);
+  return at.map((ms, i) => ({ t: (ms - t0) / 1000, label: labels[i]!, day: false }));
+}
+
 export type Tick = { t: number; label: string; day: boolean };
 
-/// Ticks no closer than `apart` pixels, on round times of `clock`.
+/// Ticks no closer than `apart` pixels, on round times of `clock`, or on
+/// whole steps from its T0.
 export function ticks(view: Range, width: number, t0: number, clock: TimeView, apart = 74): Tick[] {
+  if (clock.t0) return ticksFromT0(view, width, t0, clock.t0.ms);
   const step = STEPS.find((s) => (s / span(view)) * width >= apart) ?? STEPS[STEPS.length - 1];
   const instant = (t: number) => ({ ms: t0 + t * 1000, offsetMin: null });
   const local = t0 / 1000 + offsetAt(instant(view.start), clock.zone) * MIN;

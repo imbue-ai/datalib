@@ -3,6 +3,7 @@ import {
   bboxTerm,
   boundsOf,
   cellsTileUrl,
+  countStrength,
   decodeLine,
   decodeState,
   encodeState,
@@ -99,6 +100,13 @@ describe("places map", () => {
       "12k",
       "2.5M",
     ]);
+  });
+
+  it("writes a bigger count more strongly, up to the text's own colour", () => {
+    const [one, some, many, more] = [1, 14, 200, 5000].map(countStrength);
+    expect(one).toBe(0.5);
+    expect(some).toBeCloseTo(0.75, 1);
+    expect([many, more]).toEqual([1, 1]);
   });
 
   it("says what a hexagon holds, and nothing of what it does not", () => {
