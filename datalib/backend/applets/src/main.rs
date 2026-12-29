@@ -65,8 +65,8 @@ struct Cli {
     /// two instances of one command differ solely in configuration.
     #[arg(long, global = true)]
     frontend_dir: Option<PathBuf>,
-    /// The unix socket to listen on, which the gateway names. Nothing
-    /// may be at that path yet.
+    /// The unix socket to listen on (on Windows, the named pipe), which
+    /// the gateway names. Nothing may be there yet.
     #[arg(long, global = true)]
     socket: Option<PathBuf>,
     /// Answer only the routes this applet lists as reads and refuse the
@@ -142,44 +142,6 @@ struct SearchArgs {
     /// One group's rows, as `[[column, value], …]`.
     #[arg(long)]
     within: Option<String>,
-}
-
-/// Listens on the unix socket `--socket` named, inside a tokio runtime.
-#[cfg(unix)]
-pub fn listen(socket: &std::path::Path) -> Result<tokio::net::UnixListener> {
-    tokio::net::UnixListener::bind(socket)
-        .with_context(|| format!("listen on {}", socket.display()))
-}
-
-/// Windows: tokio has no unix socket there, so the applet listens on a
-/// loopback port and writes its address (`127.0.0.1:<port>`) to the file
-/// `--socket` names, where the gateway reads it (docs/dev/applets.md).
-#[cfg(windows)]
-pub fn listen(socket: &std::path::Path) -> Result<tokio::net::TcpListener> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").context("listen on loopback")?;
-    listener.set_nonblocking(true)?;
-    write_address(socket, listener.local_addr()?)?;
-    tokio::net::TcpListener::from_std(listener).context("listen on loopback")
-}
-
-/// The blocking twin of [`listen`], for an applet with no runtime.
-#[cfg(unix)]
-pub fn listen_blocking(socket: &std::path::Path) -> Result<std::os::unix::net::UnixListener> {
-    std::os::unix::net::UnixListener::bind(socket)
-        .with_context(|| format!("listen on {}", socket.display()))
-}
-
-#[cfg(windows)]
-pub fn listen_blocking(socket: &std::path::Path) -> Result<std::net::TcpListener> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").context("listen on loopback")?;
-    write_address(socket, listener.local_addr()?)?;
-    Ok(listener)
-}
-
-#[cfg(windows)]
-fn write_address(socket: &std::path::Path, addr: std::net::SocketAddr) -> Result<()> {
-    std::fs::write(socket, addr.to_string())
-        .with_context(|| format!("write the address {addr} to {}", socket.display()))
 }
 
 /// Tells the gateway this applet has written its components and listens.

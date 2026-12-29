@@ -1,7 +1,7 @@
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
-# Holds a step's or an applet's process to its config entry's `network`,
-# and reports what it refuses.
+# Holds a step's or an applet's process to its config entry's `network`
+# and to the folders it may write, and reports what it refuses.
 # The runner and the server's applet gateway link it.
 rust_library(
     name = "datalib_step_sandbox",
@@ -19,20 +19,52 @@ rust_library(
             "@datalib_crates//:libc",
             "@datalib_crates//:serde_json",
         ],
+        "@platforms//os:windows": [
+            "@datalib_crates//:blake3",
+            "@datalib_crates//:windows-sys",
+        ],
         "//conditions:default": [],
     }),
 )
 
 # `no-sandbox`: macOS cannot put a sandbox inside another, and Bazel's
 # `darwin-sandbox` is one. Outside it, a refusal is this crate's alone.
+# Its Windows tests run in windows.yml, which cross-builds this target.
 rust_test(
     name = "step_sandbox_unittests",
     size = "small",
     crate = ":datalib_step_sandbox",
     edition = "2021",
-    deps = ["@datalib_crates//:tempfile"],
+    deps = ["@datalib_crates//:tempfile"] + select({
+        "@platforms//os:windows": ["@datalib_crates//:tokio"],
+        "//conditions:default": [],
+    }),
     tags = [
         "no-remote-exec",
         "no-sandbox",
     ],
+)
+
+# What `sandbox-exec` is on a mac, for Windows: starts one program held.
+# Shipped beside the runner and the server there, and nowhere else.
+rust_binary(
+    name = "datalib-sandbox-exec",
+    srcs = glob([
+        "src/bin/sandbox_exec.rs",
+        "src/bin/held/*.rs",
+    ]),
+    crate_root = "src/bin/sandbox_exec.rs",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = select({
+        "@platforms//os:windows": ["@datalib_crates//:windows-sys"],
+        "//conditions:default": [],
+    }),
+)
+
+rust_test(
+    name = "sandbox_exec_unittests",
+    size = "small",
+    crate = ":datalib-sandbox-exec",
+    edition = "2021",
 )

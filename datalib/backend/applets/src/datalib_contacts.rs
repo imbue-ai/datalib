@@ -75,7 +75,8 @@ pub fn serve(socket: PathBuf, read_only: bool) -> Result<()> {
             .await
             .with_context(|| format!("open {}", path.display()))?;
         let store = Arc::new(store);
-        let listener = crate::listen(&socket)?;
+        let listener = datalib_applet_socket::listen(&socket)
+            .with_context(|| format!("listen on {}", socket.display()))?;
         let gate = Arc::new(crate::gate::Gate::from_env(read_only, api().reads())?);
         let app = routes(store, &root).layer(middleware::from_fn_with_state(
             gate.clone(),

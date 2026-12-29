@@ -1,0 +1,33 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+# The connection between the server's applet gateway and an applet; both
+# link it.
+rust_library(
+    name = "datalib_applet_socket",
+    srcs = glob(["src/*.rs"]),
+    crate_name = "datalib_applet_socket",
+    edition = "2021",
+    visibility = ["//datalib:__subpackages__"],
+    deps = ["@datalib_crates//:tokio"] + select({
+        "@platforms//os:windows": [
+            "@datalib_crates//:axum",
+            "@datalib_crates//:tracing",
+        ],
+        "//conditions:default": [],
+    }),
+)
+
+# windows.yml cross-builds this and runs it on Windows.
+rust_test(
+    name = "applet_socket_unittests",
+    size = "small",
+    crate = ":datalib_applet_socket",
+    edition = "2021",
+    deps = select({
+        "@platforms//os:windows": [],
+        "//conditions:default": [
+            "@datalib_crates//:axum",
+            "@datalib_crates//:tempfile",
+        ],
+    }),
+)

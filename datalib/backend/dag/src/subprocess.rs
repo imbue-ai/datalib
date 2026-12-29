@@ -198,6 +198,7 @@ pub(crate) async fn run_subprocess(
     let outer = datalib_step_sandbox::Outer::from_env();
     let holds = holds().map_err(|e| internal(anyhow::anyhow!(e)))?;
     let data_root = ctx.data_root.clone();
+    let own = ctx.data_root.join(&ctx.step_id);
     let hold = tokio::task::spawn_blocking(move || {
         let limits = datalib_step_sandbox::Limits {
             network,
@@ -205,7 +206,7 @@ pub(crate) async fn run_subprocess(
                 &data_root,
                 datalib_step_sandbox::Held::Step,
                 network,
-                &[],
+                &[own],
             ),
         };
         datalib_step_sandbox::Hold::new(&limits, outer, holds)

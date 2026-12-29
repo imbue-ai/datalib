@@ -298,7 +298,7 @@ build:remote --jobs=80
 build:musl-x86_64 --platforms=//platforms:linux_x86_64_musl
 build:musl-aarch64 --platforms=//platforms:linux_aarch64_musl
 
-# Windows x86_64, cross-built from an x86_64 Linux host
+# Windows x86_64, cross-built from an x86_64 Linux or Apple Silicon host
 # (docs/dev/windows.md). Like the musl configs, it selects the TARGET
 # platform only; build scripts and proc macros run on the host.
 #

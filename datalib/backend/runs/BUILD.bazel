@@ -15,6 +15,7 @@ rust_library(
     visibility = ["//visibility:public"],
     deps = [
         "//datalib/backend/app_schema:app_schema",
+        "//datalib/backend/env:datalib_env",
         "//datalib/backend/flock:datalib_flock",
         "//datalib/backend/log_filter:datalib_log_filter",
         "//datalib/backend/metrics:datalib_metrics",

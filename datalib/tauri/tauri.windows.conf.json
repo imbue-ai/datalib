@@ -12,6 +12,7 @@
       "binaries/datalib-applet.exe",
       "binaries/datalib-migrate-config.exe",
       "binaries/datalib-doltlite.exe",
+      "binaries/datalib-sandbox-exec.exe",
       "binaries/git-hash",
       "licenses"
     ]

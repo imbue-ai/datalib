@@ -109,7 +109,8 @@ filegroup(
         # executable onto the PATH. None on the musl platforms.
         "//third-party/doltlite:shipped_library",
     ] + select({
-        "@platforms//os:windows": [],
+        # What starts a held step or applet (`datalib_step_sandbox`).
+        "@platforms//os:windows": ["//datalib/backend/step_sandbox:datalib-sandbox-exec"],
         "//conditions:default": [
             "//third-party/latchkey-curl-shims:latchkey_curl_router",
             "//third-party/latchkey-curl-shims:curl_impersonate",

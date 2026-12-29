@@ -319,7 +319,8 @@ pub fn serve(
         .unwrap_or_else(|| "slack".to_string());
     let tree_path = std::path::PathBuf::from(&tree);
 
-    let listener = crate::listen_blocking(&socket)?;
+    let listener = datalib_applet_socket::listen_blocking(&socket)
+        .with_context(|| format!("listen on {}", socket.display()))?;
     let gate = crate::gate::Gate::from_env(read_only, {
         use crate::route_list::Verb::Get;
         vec![(Get, "/channels"), (Get, "/channel"), (Get, "/health")]

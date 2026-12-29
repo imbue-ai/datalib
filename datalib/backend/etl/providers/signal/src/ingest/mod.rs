@@ -811,7 +811,7 @@ fn group_title(g: &backup::Group) -> Option<String> {
 
 fn expand_tilde(p: &Path) -> PathBuf {
     if let Ok(rest) = p.strip_prefix("~") {
-        if let Ok(home) = std::env::var("HOME") {
+        if let Ok(home) = std::env::var(datalib_env::HOME) {
             return PathBuf::from(home).join(rest);
         }
     }

@@ -20,6 +20,7 @@ rust_binary(
     deps = [
         "//datalib/backend/decision:datalib_decision",
         "//datalib/backend/annotations:datalib_annotations",
+        "//datalib/backend/applet_socket:datalib_applet_socket",
         "//datalib/backend/columns:datalib_columns",
         "//datalib/backend/contact_schema:datalib_contact_schema",
         "//datalib/backend/contacts:datalib_contacts",

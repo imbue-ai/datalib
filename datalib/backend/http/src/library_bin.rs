@@ -12,10 +12,7 @@ use datalib_step_graph::config_check::ConfigCheck;
 
 /// The old shared directory, `~/.datalib/bin`.
 fn home_bin_dir() -> Option<PathBuf> {
-    #[cfg(windows)]
-    let home = std::env::var_os("USERPROFILE")?;
-    #[cfg(not(windows))]
-    let home = std::env::var_os("HOME")?;
+    let home = std::env::var_os(datalib_env::HOME)?;
     Some(PathBuf::from(home).join(".datalib").join("bin"))
 }
 

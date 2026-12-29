@@ -138,7 +138,9 @@ impl SignIn {
         let config = std::env::var_os("MODAL_CONFIG_PATH")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".modal.toml")));
+            .or_else(|| {
+                std::env::var_os(datalib_env::HOME).map(|h| Path::new(&h).join(".modal.toml"))
+            });
         SignIn {
             token_in_env: set("MODAL_TOKEN_ID") && set("MODAL_TOKEN_SECRET"),
             config_file: config.filter(|p| p.is_file()),

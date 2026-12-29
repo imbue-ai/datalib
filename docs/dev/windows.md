@@ -8,8 +8,8 @@ part of the program does differently there, and what does not work yet.
 
 ## How it is built
 
-The binaries are cross-built on Linux, by the same Bazel build as every
-other target:
+The binaries are cross-built on Linux, or on an Apple Silicon Mac, by the
+same Bazel build as every other target:
 
 ```sh
 bazelisk build -c opt --config=windows-x86_64 //datalib/backend:bin
@@ -20,15 +20,18 @@ bazelisk build -c opt --config=windows-x86_64 //datalib/backend:bin
    of the hermetic LLVM toolchain (`@llvm`), whose MinGW runtime the C
    and C++ code (doltlite, llama.cpp) links against.
 2. Rust's `x86_64-pc-windows-gnullvm` standard library comes from the
-   `rust_linux_x86_64` repository set in `MODULE.bazel`.
+   `rust_linux_x86_64` repository set in `MODULE.bazel`, or the
+   `rust_macos_aarch64` one on a Mac.
 3. Third-party crates resolve their `cfg(windows)` dependencies through
    crate_universe's `x86_64-pc-windows-msvc` triple, which matches the
    platform by OS and CPU.
 
-Its outputs go under `bazel-out/k8-*-windows/`, apart from the host
+Its outputs go under a folder ending in `-windows`, apart from the host
 build's (`--platform_suffix=windows`).
 
-`//datalib/backend:bin` then holds `datalib-*.exe` and `git-hash`. The
+`//datalib/backend:bin` then holds `datalib-*.exe` and `git-hash`, and
+one program no other platform has, `datalib-sandbox-exec.exe`
+(§"The sandbox"). The
 curl shims (`curl-impersonate`, the router) are not built for Windows,
 and the `select`s in `datalib/backend/BUILD.bazel` and
 `third-party/latchkey-curl-shims/BUILD.bazel` leave them out.
@@ -75,19 +78,24 @@ unpacked one.
    runtime as the release asset `runtime-x86_64-pc-windows-gnullvm.tar.gz`
    would be (`scripts/release/stage_runtime_asset.sh`), and assembles
    the third-party notices.
-2. **`smoke`**, on a Windows runner, runs
-   `scripts/release/smoke_windows.sh` on those binaries: each starts; a
+2. **`smoke`**, on a Windows runner, runs the cross-built tests of the
+   sandbox and of the applets' pipes (`step_sandbox_unittests`,
+   `sandbox_exec_unittests`, `applet_socket_unittests`), then
+   `scripts/release/smoke_windows.sh` on those binaries, with `HOME`
+   unset as on a person's machine: each starts; a
    `datalib-pipeline sync` of the contacts source over the two-vCard
-   TNG fixture writes doltlite stores and grid rows; `datalib-http`
-   serves the library and answers `/api/health`; and the unpacked
+   TNG fixture writes doltlite stores and grid rows, its render and
+   index held with no network; `datalib-http` serves the library and
+   answers `/api/health`; the search applet finds a contact and the
+   Annotations app keeps a label, both held; and the unpacked
    runtime passes `scripts/check_runtime.sh`, `datalib-step
    pull-runtime` finds it and runs its Node, and latchkey prints its
    version.
 3. **`app`**, on a Windows runner, builds the installer and uploads it
    as the run's `windows-installer` artifact.
 
-The Linux test suite does not build for Windows; no test in it runs
-the Windows code paths below. The smoke job is what runs them.
+The rest of the Linux test suite does not build for Windows; the smoke
+job is what runs the Windows code paths below.
 
 ## What is different on Windows
 
@@ -116,13 +124,10 @@ Each item names what Unix does, what Windows does instead, and where.
    `\\.\pipe\datalib-listener-<pid>-<n>-<nanos>`, and the file under
    `system/` (ending in `.pipe`) holds that name
    (`supervisor_store/src/announce.rs`).
-5. **Applets.** tokio has no Unix sockets on Windows. An applet given
-   `--socket <path>` listens on `127.0.0.1` at a port the system picks
-   and writes `127.0.0.1:<port>` into the file at `<path>`; the
-   gateway reads that file and refuses any address that is not
-   loopback (`http/src/applets.rs`). The applet secret is checked on
-   every request as on Unix, and it is what keeps another local
-   program out, since a TCP port has no file permissions.
+5. **Applets.** tokio has no Unix sockets on Windows, so an applet
+   listens on a named pipe, whose name the gateway gives it in `--socket`
+   (`datalib_applet_socket`). Unlike a port on 127.0.0.1, a program with
+   no network may serve one.
 6. **File locks.** `datalib_flock` takes std's `File::try_lock`, which
    is `LockFileEx` on Windows. That lock is mandatory: while it is
    held, no other process can read the lock file, so a refusal there
@@ -134,15 +139,79 @@ Each item names what Unix does, what Windows does instead, and where.
    than `dlopen` (`embedder/csrc/embedder.cpp`), but no CUDA module is
    built for Windows, so embedding runs on the CPU.
 
+9. **The home folder** is `USERPROFILE` (`datalib_env::HOME`). Windows
+   sets no `HOME`; Git Bash does, so a program that asks for `HOME` works
+   there and nowhere else.
+
+## The sandbox
+
+On a mac each step and applet runs under a `sandbox-exec` profile
+([`config_model.md`](config_model.md) §"What a step may reach:
+`network`"). Windows has no profiles, but two of its own mechanisms do
+most of the same, and neither needs an administrator. Both are on by
+default, as on a mac:
+
+| `network` | what holds it | reaches the network | writes | reads |
+|---|---|---|---|---|
+| `"none"` | an AppContainer with no capabilities | nothing, not even 127.0.0.1 or a name lookup | its library, Datalib's cache folders, its own temp folder | those, Datalib's programs and models, Windows, Program Files |
+| `"any"` | an integrity level just under the one a person's programs run at | anything | the same | what the person can |
+
+As on a mac, neither writes `config.toml`, `system/bin`,
+`system/packages`, the supervisor's store, or the server's token and
+secret; no step or applet reads the token; and a step does not read the
+gateway's secret.
+
+How it is done (`datalib/backend/step_sandbox/`):
+
+1. Windows puts a hold on a process only as it creates it, which Rust's
+   standard library cannot ask for. So the runner starts
+   `datalib-sandbox-exec.exe`, shipped beside it, which starts the program
+   held, in a Job Object of its own, and ends as it ends. Killing it kills
+   the program.
+2. Windows keeps permissions on the files, not in a profile. Before each
+   start the runner puts them there where they are missing (`plan.rs` says
+   what gets which, `windows.rs` writes them): a folder a held process
+   writes gets the "low" integrity label and, for a container, an entry for
+   that container alone. There is one container per library and per kind of
+   process, so one library's offline steps read nothing of another's.
+3. A permission given to a folder reaches what is put in it later, a new
+   `config.toml` included. So the library's own folder and `system/` are
+   never given whole, and **a held process can make no new file or folder
+   directly in either**. The runner makes a step's own folder before it
+   starts, and the folder of the search index; the gateway makes
+   `datalib_curated/`.
+
+Measured on GitHub's `windows-2025` runner:
+
+- An AppContainer can create no file in a folder labelled above "low"
+  (error 1314), which is why both kinds use that label.
+- It ignores a label that refuses reading, and an entry that denies its
+  own container, so a secret is kept from it only by never being given.
+- A token with restricted SIDs (`WRITE_RESTRICTED`), the other candidate,
+  does not stop a socket and breaks Windows' own TLS, so it is not used.
+
+What a mac has and Windows does not:
+
+1. **No report of what was refused.** Windows tells no unprivileged
+   program. The refused call fails with "Access is denied. (os error 5)",
+   or a connection with error 10013, and there is no `network_refused` or
+   `write_refused` problem.
+2. **Other low-integrity programs of the same person may write the
+   library.** Few run at that level: a browser's own sandboxed processes,
+   mostly, which have holds of their own.
+3. **No Lockdown, no protected folder, no encrypted library** in the
+   desktop app. Lockdown would hold the server itself, which has to listen
+   on 127.0.0.1, and a container can do that only with an exemption an
+   administrator makes. The other two are macOS's own features.
+4. **A drive that keeps no permissions** (exFAT, FAT32) can hold nothing,
+   so a step on one does not start. `DATALIB_STEP_SANDBOX=off` starts
+   every step as it is.
+5. Uninstalling leaves each library's container on the account. An empty
+   one gives nothing any access.
+
 ## What does not work yet
 
-1. **No network sandbox.** `datalib_step_sandbox` has no Windows
-   implementation: every step and applet may reach the network,
-   whatever its `network` says, and `DATALIB_STEP_SANDBOX=on` is an
-   error. `datalib-pipeline` says so where it says the sandbox is off
-   (`Holds::OFF_NOTE`). See
-   [`security_posture.md`](security_posture.md).
-2. **Web sign-in is untested.** latchkey starts from the Windows
+1. **Web sign-in is untested.** latchkey starts from the Windows
    runtime, but no sign-in has been run on Windows: not a browser
    login, not a request through a stored credential. Three things
    differ from a mac:
@@ -155,17 +224,17 @@ Each item names what Unix does, what Windows does instead, and where.
       can read ([`latchkey.md`](latchkey.md) §"Credentials stay off
       command lines").
    3. latchkey's own CI does not run on Windows.
-3. **Stopping an `embed` on Modal** ends the local `modal` process; the
+2. **Stopping an `embed` on Modal** ends the local `modal` process; the
    Sandboxes it started stop at their own `timeoutMs` rather than at
    once.
-4. **Deleting a store another process has open.** A reset, or a
+3. **Deleting a store another process has open.** A reset, or a
    rebuild of the grid index in a new shape, removes the old file and
    makes a new one under its name, which a reader notices by its
    `FileId`. Windows refuses to delete a file that another process has
    open without `FILE_SHARE_DELETE`, and SQLite opens it without. The
    smoke test runs no reset while the app is reading, so what happens
    then on Windows is untested.
-5. **Not released.** No Windows tarball, published runtime asset,
+4. **Not released.** No Windows tarball, published runtime asset,
    `libdoltlite` for the Python reader, or signed installer; the
    installer carries no runtime either. The installer's
    `licenses/` is assembled on Linux, so it lists curl-impersonate and

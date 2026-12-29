@@ -8,10 +8,14 @@
 #      render and the grid index over the two-vCard TNG fixture, and the
 #      stores it wrote are doltlite stores with rows in them;
 #   3. `datalib-http` serves that library: it prints its URL, and
-#      `/api/health` answers with the root's API token;
+#      `/api/health` answers with the root's API token; the search applet
+#      finds a contact and the Annotations app keeps a label;
 #   4. the Node runtime staged on Linux runs here: scripts/check_runtime.sh
 #      over it, then `datalib-step pull-runtime` finds it through
 #      `DATALIB_RUNTIME_DIR` and runs its Node, and latchkey starts.
+#
+# Every step and applet that says so runs with no network, held as on a
+# person's machine (`datalib_step_sandbox`).
 #
 #   scripts/release/smoke_windows.sh <bin dir> <vcf fixture dir> <runtime dir>
 
@@ -25,6 +29,9 @@ bin="$(cd "$1" && pwd)"
 fixture="$(cygpath -m "$(cd "$2" && pwd)")"
 runtime="$(cd "$3" && pwd)"
 shell="$bin/datalib-doltlite.exe"
+# Git Bash sets it and Windows does not, so a program that asked for it
+# would work here and nowhere else.
+unset HOME
 
 echo "== 1. every binary starts"
 for b in datalib-pipeline datalib-step datalib-http datalib-applet; do
@@ -60,6 +67,7 @@ path = "$fixture"
 [[steps]]
 id = "contacts/render_markdown"
 command = "datalib-step run render_markdown contacts"
+network = "none"
 inputs = ["contacts/ingest"]
 reads = "pinned"
 
@@ -69,10 +77,29 @@ id = "unified_grid_and_search_index"
 [[steps]]
 id = "unified_grid_and_search_index/unified_grid_and_search_index"
 command = "datalib-step run unified_grid_and_search_index"
+network = "none"
 inputs = ["contacts/render_markdown"]
 reads = "pinned"
 [steps.params]
 not_searched = ["contacts"]
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "unified_grid_and_search_index"
+command = "datalib-applet unified_grid_and_search_index"
+network = "none"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_contacts"
+command = "datalib-applet datalib_contacts"
+network = "none"
+
+[[applets]]
+group = "unified_grid_and_search_index"
+id = "datalib_annotations"
+command = "datalib-applet datalib_annotations"
+network = "none"
 CONFIG
 
 if ! timeout 300 "$bin/datalib-pipeline.exe" sync "$root_win" --now 2369-04-15T00:00:00+00:00 \
@@ -114,6 +141,31 @@ code="$(curl -sS -o "$work/health" -w '%{http_code}' \
     -H "Authorization: Bearer $token" "$base/api/health")"
 echo "GET $base/api/health: $code $(cat "$work/health")"
 [[ "$code" == 200 ]] || { cat "$work/http.stderr" >&2; exit 1; }
+
+# Asks an applet through the gateway: <wanted text> <curl arguments>. The
+# server starts its applets as it boots, so the first few may be early.
+ask() {
+    local want="$1"
+    shift
+    local code=""
+    for _ in $(seq 1 100); do
+        code="$(curl -sS -o "$work/answer" -w '%{http_code}' \
+            -H "Authorization: Bearer $token" "$@")"
+        [[ "$code" == 200 ]] && break
+        sleep 0.2
+    done
+    echo "${*: -1}: $code $(cut -c1-200 "$work/answer")"
+    if [[ "$code" != 200 ]] || ! grep -q "$want" "$work/answer"; then
+        echo "wanted a 200 holding $want" >&2
+        cat "$work/http.stderr" >&2
+        exit 1
+    fi
+}
+ask "Locutus" "$base/applet/unified_grid_and_search_index/search?q=Locutus%20semantic:off"
+ask "label_uuid" -H 'Content-Type: application/json' -d '{"name": "Borg"}' \
+    "$base/applet/datalib_annotations/labels"
+ask "Borg" "$base/applet/datalib_annotations/labels"
+ask "ok" "$base/applet/datalib_contacts/health"
 stop_http
 
 echo "== 4. the Node runtime"

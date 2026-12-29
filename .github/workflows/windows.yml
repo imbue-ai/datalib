@@ -6,10 +6,12 @@
 #    the hermetic LLVM toolchain's MinGW runtime), stages the Windows
 #    Node runtime as a release asset (`scripts/stage_runtime.sh
 #    --windows`), and assembles the third-party notices.
-# 2. `smoke` runs those binaries on Windows: each starts, a sync of the
-#    two-vCard fixture writes doltlite stores and grid rows,
-#    `datalib-http` serves the library, and the Node runtime runs
-#    latchkey (scripts/release/smoke_windows.sh).
+# 2. `smoke` runs on Windows what the Linux suite cannot: the tests of
+#    the step sandbox and of the applets' named pipes, cross-built, then
+#    those binaries: each starts, a sync of the two-vCard fixture writes
+#    doltlite stores and grid rows, `datalib-http` serves the library and
+#    its applets answer, and the Node runtime runs latchkey
+#    (scripts/release/smoke_windows.sh).
 # 3. `app` bundles them into the Tauri shell's NSIS installer, unsigned,
 #    and uploads it as an artifact.
 #
@@ -56,6 +58,22 @@ jobs:
           cp -L bazel-bin/datalib/backend/bin/* "${RUNNER_TEMP}/windows-bin/"
           ls -l "${RUNNER_TEMP}/windows-bin"
 
+      # A held program starts through the launcher beside it, so the tests
+      # sit in a folder with one.
+      - name: Build the tests that run on Windows
+        run: |
+          set -euo pipefail
+          bazel build -c opt --config=windows-x86_64 --build_metadata=ROLE=CI \
+              //datalib/backend/step_sandbox:step_sandbox_unittests \
+              //datalib/backend/step_sandbox:sandbox_exec_unittests \
+              //datalib/backend/applet_socket:applet_socket_unittests
+          mkdir -p "${RUNNER_TEMP}/windows-tests"
+          cp -L bazel-bin/datalib/backend/step_sandbox/*_unittests.exe \
+              bazel-bin/datalib/backend/applet_socket/*_unittests.exe \
+              "${RUNNER_TEMP}/windows-bin/datalib-sandbox-exec.exe" \
+              "${RUNNER_TEMP}/windows-tests/"
+          ls -l "${RUNNER_TEMP}/windows-tests"
+
       # The Node runtime latchkey runs on, for Windows, staged here as a
       # release would stage it; the smoke job runs it on Windows.
       - name: Stage the Windows Node runtime
@@ -75,6 +93,13 @@ jobs:
         with:
           name: windows-bin
           path: ${{ runner.temp }}/windows-bin
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-tests
+          path: ${{ runner.temp }}/windows-tests
           if-no-files-found: error
           retention-days: 7
 
@@ -115,7 +140,23 @@ jobs:
           name: windows-runtime
           path: ${{ runner.temp }}/windows-runtime
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-tests
+          path: ${{ runner.temp }}/windows-tests
+
+      - name: Run the tests of what only Windows has
+        run: |
+          set -euo pipefail
+          failed=0
+          for t in "${RUNNER_TEMP}"/windows-tests/*_unittests.exe; do
+              echo "== $(basename "$t")"
+              RUST_BACKTRACE=1 "$t" || failed=1
+          done
+          exit "$failed"
+
       - name: Unpack the Node runtime
+        if: "!cancelled()"
         run: |
           set -euo pipefail
           cd "${RUNNER_TEMP}/windows-runtime"
@@ -124,6 +165,7 @@ jobs:
           tar -xzf runtime-x86_64-pc-windows-gnullvm.tar.gz -C runtime
 
       - name: Run the binaries
+        if: "!cancelled()"
         run: |
           scripts/release/smoke_windows.sh "${RUNNER_TEMP}/windows-bin" \
               datalib/backend/etl/providers/contacts/tests/fixtures/carddav_tng \

@@ -16,7 +16,8 @@ if [[ $# -ne 2 ]]; then
 fi
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$script_dir/binaries"
-for b in datalib-http datalib-pipeline datalib-step datalib-applet datalib-migrate-config datalib-doltlite; do
+for b in datalib-http datalib-pipeline datalib-step datalib-applet datalib-migrate-config datalib-doltlite \
+    datalib-sandbox-exec; do
     cp -f "$1/$b.exe" "$script_dir/binaries/$b.exe"
 done
 cp -f "$1/git-hash" "$script_dir/binaries/git-hash"

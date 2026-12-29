@@ -6,11 +6,13 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-/// `None` when neither `$XDG_CACHE_HOME` nor `$HOME` is set.
+use datalib_env::HOME;
+
+/// `None` when neither `$XDG_CACHE_HOME` nor the home folder is set.
 pub fn cache_dir() -> Option<PathBuf> {
     let base = match std::env::var_os("XDG_CACHE_HOME") {
         Some(xdg) if !xdg.is_empty() => PathBuf::from(xdg),
-        _ => PathBuf::from(std::env::var_os("HOME")?).join(".cache"),
+        _ => PathBuf::from(std::env::var_os(HOME)?).join(".cache"),
     };
     Some(base.join("datalib"))
 }
@@ -43,9 +45,9 @@ fn fingerprint_cache_dir_from(
     if let Some(dir) = var("XDG_CACHE_HOME") {
         return Ok(PathBuf::from(dir).join("datalib"));
     }
-    let home = var("HOME")
+    let home = var(HOME)
         .map(PathBuf::from)
-        .ok_or("neither DATALIB_CACHE_DIR, XDG_CACHE_HOME nor HOME is set")?;
+        .ok_or("neither DATALIB_CACHE_DIR, XDG_CACHE_HOME nor the home folder is set")?;
     let base = if macos {
         home.join("Library").join("Caches")
     } else {
@@ -58,7 +60,7 @@ fn fingerprint_cache_dir_from(
 pub fn latchkey_dir() -> Option<PathBuf> {
     latchkey_dir_from(
         std::env::var_os("LATCHKEY_DIRECTORY"),
-        std::env::var_os("HOME"),
+        std::env::var_os(HOME),
     )
 }
 
@@ -88,22 +90,22 @@ mod tests {
         let resolve = |pairs: &[(&str, &str)], macos| fingerprint_cache_dir_from(env(pairs), macos);
         assert_eq!(
             resolve(
-                &[("DATALIB_CACHE_DIR", "/tmp/explicit"), ("HOME", "/h")],
+                &[("DATALIB_CACHE_DIR", "/tmp/explicit"), (HOME, "/h")],
                 true
             )
             .unwrap(),
             PathBuf::from("/tmp/explicit")
         );
         assert_eq!(
-            resolve(&[("XDG_CACHE_HOME", "/tmp/xdg"), ("HOME", "/h")], true).unwrap(),
+            resolve(&[("XDG_CACHE_HOME", "/tmp/xdg"), (HOME, "/h")], true).unwrap(),
             PathBuf::from("/tmp/xdg/datalib")
         );
         assert_eq!(
-            resolve(&[("HOME", "/h")], true).unwrap(),
+            resolve(&[(HOME, "/h")], true).unwrap(),
             PathBuf::from("/h/Library/Caches/datalib")
         );
         assert_eq!(
-            resolve(&[("HOME", "/h")], false).unwrap(),
+            resolve(&[(HOME, "/h")], false).unwrap(),
             PathBuf::from("/h/.cache/datalib")
         );
     }
@@ -114,7 +116,7 @@ mod tests {
     fn a_bazel_test_must_name_its_fingerprint_cache_dir() {
         let under_test = [
             ("TEST_TMPDIR", "/t"),
-            ("HOME", "/h"),
+            (HOME, "/h"),
             ("XDG_CACHE_HOME", "/x"),
         ];
         let err = fingerprint_cache_dir_from(env(&under_test), true).unwrap_err();

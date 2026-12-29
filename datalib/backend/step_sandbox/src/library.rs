@@ -1,7 +1,7 @@
-//! What a step or an applet may write, on a mac: its library, its temp
-//! folder, Datalib's own folders outside the library and Metal's cache of
-//! compiled shaders, but not the files that say what the library runs or
-//! who may reach its server.
+//! What a step or an applet may write, on a mac and on Windows: its
+//! library, its temp folder, Datalib's own folders outside the library and
+//! Metal's cache of compiled shaders, but not the files that say what the
+//! library runs or who may reach its server.
 //!
 //! Not each step's own folder alone: reading a store writes beside it
 //! (doltlite's `.<name>-lock`, SQLite's `-shm` and `-wal`), so a render
@@ -24,8 +24,8 @@ pub enum Held {
 
 impl Writes {
     /// What a process of `data_root`'s library may write and read.
-    /// `extra` is a folder its parent made for it to write, such as an
-    /// applet's socket folder.
+    /// `extra` is what its parent names for it to write: a step's own
+    /// folder, an applet's socket folder.
     pub fn for_library(
         data_root: &Path,
         held: Held,
@@ -34,7 +34,10 @@ impl Writes {
     ) -> Writes {
         let system = layout::system_dir(data_root);
         let config = datalib_config::root_config_path(data_root);
-        let mut allowed = vec![data_root.to_path_buf(), std::env::temp_dir()];
+        let mut allowed = vec![data_root.to_path_buf()];
+        // Windows gives a held process a temp folder of its own.
+        #[cfg(not(windows))]
+        allowed.push(std::env::temp_dir());
         allowed.extend(datalib_runtime::cache::cache_dir());
         allowed.extend(datalib_runtime::cache::fingerprint_cache_dir().ok());
         #[cfg(target_os = "macos")]
@@ -43,6 +46,13 @@ impl Writes {
         if network == Network::Any {
             allowed.extend(datalib_runtime::cache::latchkey_dir());
         }
+        // Windows lets a held process make nothing directly in the library's
+        // own folder (`plan.rs`), so what it would make there is made first.
+        #[cfg(windows)]
+        allowed.push(match held {
+            Held::Step => layout::unified_grid_and_search_index_dir(data_root),
+            Held::Applet => layout::curated_dir(data_root),
+        });
         allowed.extend(extra.iter().cloned());
         let token = system.join("api-token");
         let secret = system.join("applet-secret");
@@ -62,7 +72,10 @@ impl Writes {
         if held == Held::Step {
             unreadable.push(secret);
         }
-        Writes::real(&allowed, &refused, &unreadable)
+        Writes {
+            who: format!("{held:?} of {}", crate::real_path(data_root).display()),
+            ..Writes::real(&allowed, &refused, &unreadable)
+        }
     }
 }
 
@@ -87,6 +100,7 @@ mod tests {
         let real = |rel: &str| crate::real_path(&root.join(rel));
         let step = Writes::for_library(&root, Held::Step, Network::None, &[]);
         assert!(step.allowed.contains(&crate::real_path(&root)), "{step:#?}");
+        #[cfg(not(windows))]
         assert!(step
             .allowed
             .contains(&crate::real_path(&std::env::temp_dir())));
@@ -108,6 +122,7 @@ mod tests {
         );
         let applet = Writes::for_library(&root, Held::Applet, Network::None, &[]);
         assert_eq!(applet.unreadable, [real("system/api-token")]);
+        assert_ne!(applet.who, step.who);
     }
 
     /// Metal's cache is written, and nothing else in the folder of caches

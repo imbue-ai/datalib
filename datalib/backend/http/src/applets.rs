@@ -14,10 +14,8 @@
 //! socket at all (`datalib_step_sandbox`). Each start gets a directory of
 //! its own under `/tmp`, removed when the applet stops; a path under the
 //! data root can be longer than the 104 bytes a socket's path may be.
-//! On Windows, where tokio has no unix socket, the applet listens on a
-//! loopback port instead and writes its address to the file at `<path>`;
-//! [`connect`] reads it. The applet's secret is then what keeps another
-//! local process out.
+//! On Windows it is a named pipe, which only this user may write to
+//! (`datalib_applet_socket`).
 //!
 //! Applets are started eagerly and kept running, because the write and the
 //! serve are one invocation — a lazily started applet's components would only
@@ -37,6 +35,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use datalib_applet_socket::{connect, HangUp, Stream};
 use datalib_config::AppletEntry;
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -82,17 +81,64 @@ pub const READ_ONLY_WORD: &str = datalib_env::APPLET_READY_READ_ONLY;
 /// rather than after the whole wait.
 const RETIRED_PORT_LINE: &str = "DATALIB_APPLET_PORT=";
 
-/// The directory each start's socket goes in: short, so the path fits.
+/// The folder each start's socket gets a folder in: short, so the path
+/// fits.
 #[cfg(unix)]
 fn socket_parent() -> PathBuf {
     PathBuf::from("/tmp")
 }
 
-/// Windows: the file holding the applet's address, which has no length
-/// limit, so the user's own temp directory.
+/// Where one start's applet listens. On Unix it is a socket in a folder of
+/// its own, which goes when this does.
+#[cfg(unix)]
+struct Place(tempfile::TempDir);
+
+#[cfg(unix)]
+impl Place {
+    fn new() -> std::io::Result<Place> {
+        tempfile::Builder::new()
+            .prefix("datalib-")
+            .tempdir_in(socket_parent())
+            .map(Place)
+    }
+
+    /// The folder the applet makes its socket in.
+    fn written(&self) -> Vec<PathBuf> {
+        vec![self.0.path().to_path_buf()]
+    }
+
+    /// What the applet is told.
+    fn listen(&self) -> PathBuf {
+        self.0.path().join("s")
+    }
+
+    fn connect(&self, _hold: &datalib_step_sandbox::Hold) -> std::io::Result<PathBuf> {
+        Ok(self.listen())
+    }
+}
+
+/// On Windows, a named pipe, which is no file.
 #[cfg(windows)]
-fn socket_parent() -> PathBuf {
-    std::env::temp_dir()
+struct Place(String);
+
+#[cfg(windows)]
+impl Place {
+    fn new() -> std::io::Result<Place> {
+        Ok(Place(format!("datalib-{}", uuid::Uuid::new_v4().simple())))
+    }
+
+    fn written(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn listen(&self) -> PathBuf {
+        datalib_step_sandbox::own_pipe(&self.0).into()
+    }
+
+    /// A held applet's pipes have a longer name to everyone outside it.
+    fn connect(&self, hold: &datalib_step_sandbox::Hold) -> std::io::Result<PathBuf> {
+        hold.pipe(&self.0).map(PathBuf::from)
+    }
 }
 
 /// How long an applet gets to write its components, listen, and say so.
@@ -130,12 +176,12 @@ fn holds() -> Result<datalib_step_sandbox::Holds, String> {
 }
 
 /// The applet's command, and the sandbox hold to watch once it runs.
-/// `socket_dir` is the folder its socket goes in, which it may write.
+/// `written` is what it may write besides its library.
 fn base_command(
     entry: &AppletEntry,
     data_root: &Path,
     binary_dir: Option<&Path>,
-    socket_dir: &Path,
+    written: &[PathBuf],
 ) -> anyhow::Result<(Command, datalib_step_sandbox::Hold)> {
     let argv = split_command(&entry.id, &entry.command)?;
     // A relative path with a `/` in it (a package's program) is relative
@@ -151,7 +197,7 @@ fn base_command(
             data_root,
             datalib_step_sandbox::Held::Applet,
             entry.network,
-            &[socket_dir.to_path_buf()],
+            written,
         ),
     };
     let hold =
@@ -759,8 +805,7 @@ fn load_entries(
 
 struct Running {
     socket: PathBuf,
-    /// Holds the socket's directory, which goes when this does.
-    _socket_dir: tempfile::TempDir,
+    _place: Place,
     child: Child,
     _watch: Option<datalib_step_sandbox::Watch>,
 }
@@ -822,18 +867,18 @@ impl Supervisor {
         binary_dir: Option<&Path>,
         frontend_dir: &Path,
     ) -> Result<PathBuf, String> {
-        let socket_dir = tempfile::Builder::new()
-            .prefix("datalib-")
-            .tempdir_in(socket_parent())
+        let place = Place::new()
             .map_err(|e| format!("applet {:?}: make its socket's directory: {e}", entry.id))?;
-        let (mut cmd, hold) = base_command(entry, data_root, binary_dir, socket_dir.path())
+        let (mut cmd, hold) = base_command(entry, data_root, binary_dir, &place.written())
             .map_err(|e| format!("applet {:?}: {e:#}", entry.id))?;
-        let socket = socket_dir.path().join("s");
+        let socket = place
+            .connect(&hold)
+            .map_err(|e| format!("applet {:?}: name its socket: {e}", entry.id))?;
         if self.read_only.is_on() {
             cmd.arg(format!("--{}", datalib_env::APPLET_READ_ONLY_FLAG));
         }
         cmd.arg("--socket")
-            .arg(&socket)
+            .arg(place.listen())
             .arg("--frontend-dir")
             .arg(frontend_dir);
         // In the environment, as the runner hands a step its params:
@@ -1008,7 +1053,7 @@ impl Supervisor {
                 entry.id.clone(),
                 Running {
                     socket: socket.clone(),
-                    _socket_dir: socket_dir,
+                    _place: place,
                     child,
                     _watch: watch,
                 },
@@ -1195,7 +1240,7 @@ pub struct Hangup(Arc<Mutex<Line>>);
 
 #[derive(Default)]
 struct Line {
-    stream: Option<AppletStream>,
+    stream: Option<HangUp>,
     hung_up: bool,
 }
 
@@ -1204,17 +1249,17 @@ impl Hangup {
         let mut line = self.0.lock().unwrap_or_else(|p| p.into_inner());
         line.hung_up = true;
         if let Some(stream) = line.stream.take() {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+            stream.now();
         }
     }
 
     /// Keeps `stream` to hang up on; false when the caller already has.
-    fn hold(&self, stream: &AppletStream) -> std::io::Result<bool> {
+    fn hold(&self, stream: &Stream) -> std::io::Result<bool> {
         let mut line = self.0.lock().unwrap_or_else(|p| p.into_inner());
         if line.hung_up {
             return Ok(false);
         }
-        line.stream = Some(stream.try_clone()?);
+        line.stream = Some(stream.hang_up()?);
         Ok(true)
     }
 }
@@ -1279,7 +1324,7 @@ fn forward_within(
     let mut stream =
         connect(socket).map_err(|e| failed(format!("connect {}: {e}", socket.display())))?;
     stream
-        .set_read_timeout(Some(read_timeout))
+        .set_timeout(read_timeout)
         .map_err(|e| failed(e.to_string()))?;
     if let Some(hangup) = hangup {
         if !hangup.hold(&stream).map_err(|e| failed(e.to_string()))? {
@@ -1318,34 +1363,6 @@ fn forward_within(
         return Err(read_error(&e, raw.len(), read_timeout));
     }
     parse_response(&raw).map_err(failed)
-}
-
-/// The connection to an applet: a unix socket, or on Windows a loopback
-/// TCP stream (see the header).
-#[cfg(unix)]
-type AppletStream = std::os::unix::net::UnixStream;
-#[cfg(windows)]
-type AppletStream = std::net::TcpStream;
-
-#[cfg(unix)]
-fn connect(socket: &Path) -> std::io::Result<AppletStream> {
-    AppletStream::connect(socket)
-}
-
-/// The loopback address the applet wrote at `socket` (see the header).
-#[cfg(windows)]
-fn connect(socket: &Path) -> std::io::Result<AppletStream> {
-    let addr: std::net::SocketAddr = std::fs::read_to_string(socket)?
-        .trim()
-        .parse()
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    if !addr.ip().is_loopback() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("{addr} is not a loopback address"),
-        ));
-    }
-    AppletStream::connect(addr)
 }
 
 /// A read timeout reaches us as `WouldBlock` on Unix ("Resource
@@ -1860,7 +1877,7 @@ mod tests {
                 env,
                 network: datalib_config::Network::Any,
             };
-            let (cmd, _hold) = base_command(&entry, root.path(), None, root.path()).unwrap();
+            let (cmd, _hold) = base_command(&entry, root.path(), None, &[]).unwrap();
             cmd.get_envs()
                 .find(|(k, _)| *k == datalib_env::MALLOC_LARGE_CACHE)
                 .and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))

@@ -1,8 +1,8 @@
 //! Holds a step's or an applet's process, and everything it starts, to
-//! what its config entry's `network` allows and, on a mac, to the folders
-//! it may write ([`Writes`]), and reports each thing a held process tried
-//! and was refused. Neither platform's way needs a privilege, and a child
-//! inherits it and cannot drop it.
+//! what its config entry's `network` allows and, on a mac and on Windows, to
+//! the folders it may write ([`Writes`]), and on a mac and on Linux reports
+//! each thing a held process tried and was refused. No platform's way
+//! needs a privilege, and a child inherits it and cannot drop it.
 //!
 //! - **macOS**: the command runs under `/usr/bin/sandbox-exec` with a
 //!   profile (`sbpl.rs`) that refuses every write outside the folders it
@@ -20,12 +20,14 @@
 //!   hands each such call to a thread of the parent, which records it and
 //!   refuses it (`linux.rs`). Needs Linux 5.8.
 //!
-//! A refused call fails with `EPERM` ("Operation not permitted"), and the
-//! process carries on however it handles that.
+//! - **Windows**: an AppContainer for `network = "none"`, which also reads
+//!   nothing outside the library and Datalib's own folders, and a lowered
+//!   integrity level for the rest. Nothing is reported (`windows.rs`).
 //!
-//! - **Windows**: see `windows.rs`.
+//! A refused call fails with `EPERM` ("Operation not permitted"; on Windows
+//! "Access is denied"), and the process carries on however it handles that.
 //!
-//! The holds are on by default on a mac and off on Linux, where Datalib
+//! The holds are on by default on a mac and on Windows and off on Linux, where Datalib
 //! often runs in a container whose kernel refuses the filter: gVisor,
 //! which Modal's sandboxes run on, refuses the seccomp listener with
 //! `EINVAL`. `DATALIB_STEP_SANDBOX` ([`Holds::from_env`]) says otherwise.
@@ -45,6 +47,8 @@ mod macos;
 #[cfg(target_os = "macos")]
 use macos as imp;
 mod library;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod plan;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod sbpl;
 #[cfg(windows)]
@@ -54,7 +58,7 @@ use windows as imp;
 
 pub use library::Held;
 
-/// What a held process may write, on a mac. Each path is real (no link
+/// What a held process may write, on a mac and on Windows. Each path is real (no link
 /// left in it, `/tmp` as `/private/tmp`), since the kernel matches the
 /// path a file is reached by after following links.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -65,6 +69,8 @@ pub struct Writes {
     pub refused: Vec<PathBuf>,
     /// Files whose contents it may not read; it may still see they are there.
     pub unreadable: Vec<PathBuf>,
+    /// Whose these are: Windows makes one container for each.
+    pub who: String,
 }
 
 impl Writes {
@@ -76,6 +82,7 @@ impl Writes {
             allowed: all(allowed),
             refused: all(refused),
             unreadable: all(unreadable),
+            who: String::new(),
         }
     }
 }
@@ -102,7 +109,7 @@ pub fn real_path(path: &Path) -> PathBuf {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
     pub network: Network,
-    /// Held on a mac only.
+    /// Not held on Linux.
     pub writes: Writes,
 }
 
@@ -127,7 +134,7 @@ impl Outer {
 /// Whether a hold is made at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Holds {
-    /// Every step and applet is held on a mac; on Linux, one whose
+    /// Every step and applet is held on a mac and on Windows; on Linux, one whose
     /// `network` is `"none"`.
     On,
     /// Nothing is held, whatever its `network`, and nothing is reported.
@@ -135,8 +142,8 @@ pub enum Holds {
 }
 
 impl Holds {
-    /// On on a mac, off on Linux.
-    pub const DEFAULT: Holds = if cfg!(target_os = "macos") {
+    /// On on a mac and on Windows, off on Linux.
+    pub const DEFAULT: Holds = if cfg!(any(target_os = "macos", windows)) {
         Holds::On
     } else {
         Holds::Off
@@ -250,6 +257,16 @@ impl Hold {
         }
     }
 
+    /// Where a program outside connects to the pipe the held process
+    /// listens on as [`own_pipe`]`(name)`.
+    #[cfg(windows)]
+    pub fn pipe(&self, name: &str) -> std::io::Result<OsString> {
+        match &self.imp {
+            None => Ok(own_pipe(name)),
+            Some(hold) => hold.pipe(name),
+        }
+    }
+
     /// Once the process has started: call `report` for each attempt it or
     /// a process it started makes, on a thread of this crate's. Reports
     /// keep coming until the [`Watch`] is dropped, and on a mac for two
@@ -264,11 +281,21 @@ impl Hold {
     }
 }
 
+/// The one name a process may give a pipe whether or not a container
+/// holds it.
+#[cfg(windows)]
+pub fn own_pipe(name: &str) -> OsString {
+    format!(r"\\.\pipe\LOCAL\{name}").into()
+}
+
 pub struct Watch {
     _imp: Option<imp::Watch>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
+mod windows_tests;
+
+#[cfg(all(test, unix))]
 mod tests {
     use std::path::Path;
     use std::sync::Mutex;

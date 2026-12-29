@@ -27,6 +27,7 @@ const STAGED_WINDOWS_BINARIES: &[&str] = &[
     "binaries/datalib-applet.exe",
     "binaries/datalib-migrate-config.exe",
     "binaries/datalib-doltlite.exe",
+    "binaries/datalib-sandbox-exec.exe",
 ];
 
 fn main() {

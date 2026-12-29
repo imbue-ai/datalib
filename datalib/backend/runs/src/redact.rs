@@ -6,25 +6,36 @@
 
 use app_schema::runs::{InvocationRow, LogRow};
 
-/// The home directory to hide, read once when a writer starts.
+/// The home directory to hide, each way a line may spell it, read once
+/// when a writer starts.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Redactor {
-    home: Option<String>,
+    homes: Vec<String>,
 }
 
 impl Redactor {
     pub(crate) fn from_env() -> Self {
-        Self::for_home(std::env::var("HOME").ok().as_deref())
+        Self::for_home(std::env::var(datalib_env::HOME).ok().as_deref())
     }
 
-    /// `/` or a relative path would turn every path into `~`; neither
-    /// is a home worth hiding.
+    /// `/`, a drive or a relative path would turn every path into `~`;
+    /// none is a home worth hiding.
     pub(crate) fn for_home(home: Option<&str>) -> Self {
-        let home = home
-            .map(|h| h.trim_end_matches('/'))
-            .filter(|h| h.starts_with('/') && h.len() > 1)
-            .map(str::to_string);
-        Self { home }
+        let home = home.unwrap_or_default().trim_end_matches(['/', '\\']);
+        let homes = if home.starts_with('/') {
+            vec![home.to_string()]
+        } else if home.get(1..3) == Some(":\\") {
+            // As Windows writes it, as JSON escapes that, and as Rust and
+            // Git Bash also write it.
+            vec![
+                home.to_string(),
+                home.replace('\\', "\\\\"),
+                home.replace('\\', "/"),
+            ]
+        } else {
+            Vec::new()
+        };
+        Self { homes }
     }
 
     pub(crate) fn log(&self, mut row: LogRow) -> LogRow {
@@ -43,7 +54,7 @@ impl Redactor {
     }
 
     fn in_place(&self, text: &mut String) {
-        if let Some(home) = &self.home {
+        for home in &self.homes {
             if let Some(hidden) = home_to_tilde(text, home) {
                 *text = hidden;
             }
@@ -116,6 +127,26 @@ mod tests {
         assert_eq!(Redactor::for_home(Some("/")).log(row.clone()).msg, "/x/y");
         assert_eq!(Redactor::for_home(Some("x")).log(row.clone()).msg, "/x/y");
         assert_eq!(Redactor::for_home(None).log(row).msg, "/x/y");
+    }
+
+    /// Windows' home, in each spelling a line has it.
+    #[test]
+    fn a_home_on_a_windows_drive_is_hidden() {
+        let r = Redactor::for_home(Some(r"C:\Users\al\"));
+        let line = r.log(LogRow {
+            msg: r"read C:\Users\al\x, \\?\C:\Users\al\y and C:/Users/al/z, not C:\Users\alice"
+                .into(),
+            fields: Some(r#"{"path":"C:\\Users\\al\\x"}"#.into()),
+            ..Default::default()
+        });
+        assert_eq!(line.msg, r"read ~\x, \\?\~\y and ~/z, not C:\Users\alice");
+        assert_eq!(line.fields.as_deref(), Some(r#"{"path":"~\\x"}"#));
+        let drive = Redactor::for_home(Some(r"C:\"));
+        let row = LogRow {
+            msg: r"C:\x".into(),
+            ..Default::default()
+        };
+        assert_eq!(drive.log(row).msg, r"C:\x");
     }
 
     #[test]

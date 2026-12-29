@@ -392,13 +392,13 @@ fn is_true(b: &bool) -> bool {
     *b
 }
 
-/// `~/x` → `$HOME/x`; anything else unchanged. Every path a config
+/// `~/x` → `x` in the home folder; anything else unchanged. Every path a config
 /// names goes through this once, so a provider's method table calls it
 /// on its own `path`.
 pub fn expand_tilde(p: &Path) -> PathBuf {
     let s = p.display().to_string();
     if let Some(rest) = s.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
+        if let Ok(home) = std::env::var(datalib_env::HOME) {
             return PathBuf::from(home).join(rest);
         }
     }
@@ -538,7 +538,7 @@ mod tests {
     #[test]
     fn a_local_path_expands_a_tilde() {
         let t: LocalPath = serde_json::from_str(r#"{"path": "~/exports/x"}"#).unwrap();
-        if let Ok(home) = std::env::var("HOME") {
+        if let Ok(home) = std::env::var(datalib_env::HOME) {
             assert_eq!(t.path(), Path::new(&home).join("exports/x"));
         }
         let t: LocalPath = serde_json::from_str(r#"{"path": "/abs/x"}"#).unwrap();
