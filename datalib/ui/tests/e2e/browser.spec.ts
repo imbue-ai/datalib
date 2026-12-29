@@ -200,6 +200,46 @@ test("a place picked in the tree lists its contents, and a pick takes the list's
   await expect(cardOf(page, "dashboardView()")).toHaveCount(1);
 });
 
+// A chat can be titled by a whole message. The places before it were
+// squeezed to nothing, their icons drawn over the title.
+test("a very long title ends in an ellipsis and leaves the places before it whole", async ({
+  page,
+}) => {
+  const long = "Tea, Earl Grey, hot, and whatever else the replicator has. ".repeat(12);
+  await page.route("**/library/nodes", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const node of Object.values<{ doc?: string; label: string; people?: unknown[] }>(
+      body.nodes,
+    )) {
+      if (node.doc) Object.assign(node, { label: long, people: [] });
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto("/");
+  await recentDocument(page).click();
+  await expect(document_(page)).toHaveCount(1);
+  await expect(shownName(page)).toContainText(long.trim());
+
+  const crumbs = panes(page).locator(".ph-crumb");
+  await expect(crumbs.locator(".handle-chip").first()).toBeVisible();
+  const measured = await crumbs.evaluateAll((els) =>
+    els.map((el) => ({
+      box: el.getBoundingClientRect().right,
+      drawn: Math.max(...[...el.querySelectorAll("*")].map((c) => c.getBoundingClientRect().right)),
+      cut: [...el.querySelectorAll(".chip-text, button, .is-here")].some(
+        (c) => c.scrollWidth > c.clientWidth,
+      ),
+    })),
+  );
+  expect(measured.length).toBeGreaterThan(1);
+  expect(measured.at(-1)!.cut).toBe(true);
+  for (const place of measured.slice(0, -1)) {
+    expect(place.cut).toBe(false);
+    expect(place.drawn).toBeLessThanOrEqual(place.box + 1);
+  }
+});
+
 test("a result opened beside a list is where the list's next picks go", async ({ page }) => {
   await page.goto("/");
   await openBridge(page);
