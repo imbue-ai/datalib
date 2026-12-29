@@ -9,14 +9,7 @@ import { hasTrack, openingView } from "./nodeViews";
 type Opens = Partial<
   Pick<
     SearchRow,
-    | "uuid"
-    | "document_uuid"
-    | "is_document"
-    | "above_uuid"
-    | "severity"
-    | "kind"
-    | "snippet"
-    | "quoted_inside"
+    "uuid" | "document_uuid" | "is_document" | "above_uuid" | "severity" | "kind" | "quoted_at"
   >
 >;
 
@@ -24,8 +17,8 @@ type Opens = Partial<
  *  further into it; null for a row in none. */
 export function documentOfRow(row: Opens): string | null {
   if (!row.document_uuid) return null;
-  const quote = row.quoted_inside ? row.snippet : null;
-  return documentSource(row.document_uuid, row.is_document ? null : (row.uuid ?? null), quote);
+  const section = row.is_document ? null : (row.uuid ?? null);
+  return documentSource(row.document_uuid, section, row.quoted_at ?? null);
 }
 
 /** The node a row in no document opens as: itself, or, for a problem,

@@ -2,7 +2,7 @@
 //! `dolt_repo::search_row_from`. Rendered markdown is never parsed back:
 //! a search reads the grid index's `datalib_nodes` table, which is plain SQLite.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Someone a conversation is named after: their handle, else the name
 /// shown; the name this conversation knows a handle by; and how many of
@@ -24,6 +24,33 @@ pub struct AboveNode {
     pub search_key: Option<String>,
 }
 
+/// Where a quote is in what the render store keeps, and none of its words:
+/// it goes into a card's address, which saved tabs and the run log keep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuotedAt {
+    /// The item it is of, or the node `chunk` counts from.
+    pub node: String,
+    /// The chunk it is of; all that the item says when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chunk: Option<ChunkAt>,
+    /// The byte of that text it starts at.
+    pub from: u32,
+    /// The start of the BLAKE3 of its words, which are quoted only while
+    /// they are the same.
+    pub hash: String,
+}
+
+/// A chunk of the search index's (`datalib_search_index::Chunk`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChunkAt {
+    pub start: u32,
+    pub end: u32,
+    pub first_section: u32,
+    pub last_section: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct SearchRow {
     /// Stable per-row identifier; equals the `uuid` column of `datalib_nodes`.
@@ -35,10 +62,10 @@ pub struct SearchRow {
     /// The Contents cell: the row's `preview`, or for a free-text hit the
     /// words the search matched.
     pub snippet: String,
-    /// Whether `snippet` is a quote from further into the row than its
-    /// opening words, so what opens the row has to look for it there.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub quoted_inside: bool,
+    /// Where `snippet` was quoted from, when that is further into the row
+    /// than its opening words, so what opens the row can open it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quoted_at: Option<QuotedAt>,
     pub sender: String,
     /// Null when the row has no source-side timestamp (e.g. contacts
     /// without a `REV:` field, or any row whose underlying entity isn't

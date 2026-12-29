@@ -8,7 +8,7 @@ import { cardOf } from "./grid-helpers";
 // Short, so the event's page is longer than the pane.
 test.use({ viewport: { width: 1200, height: 420 } });
 
-type Row = { document_uuid: string; snippet: string; quoted_inside?: boolean };
+type Row = { document_uuid: string; snippet: string; quoted_at?: object };
 
 const QUERY = "gagh semantic:off";
 const QUOTED = "no one serve gagh";
@@ -34,7 +34,7 @@ test("a result opens at the words it quotes, marked", async ({ page, request }) 
   const { rows } = (await resp.json()) as { rows: Row[] };
   const row = rows.find((r) => r.snippet.includes(QUOTED));
   expect(row, "the fixture must have an event that says so in its description").toBeTruthy();
-  expect(row!.quoted_inside).toBe(true);
+  expect(row!.quoted_at).toBeTruthy();
 
   await page.goto(`/${encodeURIComponent(`searchView(${JSON.stringify({ q: QUERY })})`)}`);
   await page.locator(".sc-result", { hasText: QUOTED }).first().click();
@@ -42,4 +42,7 @@ test("a result opens at the words it quotes, marked", async ({ page, request }) 
   await expect
     .poll(() => quoted(page))
     .toEqual({ says: expect.stringContaining(QUOTED), inSight: true });
+  // The address is kept in history, saved tabs and the run log.
+  expect(decodeURIComponent(page.url())).toContain(JSON.stringify(row!.quoted_at));
+  expect(decodeURIComponent(page.url())).not.toContain(QUOTED);
 });

@@ -15,6 +15,7 @@ import {
   healthSnapshot,
   type AllowScope,
   type DocumentResponse,
+  type QuotedAt,
   type DocProblem,
   type EdgeOut,
   type RemoteAllow,
@@ -70,6 +71,7 @@ const {
   fetchConfig,
   fetchDocument,
   fetchDocumentBody,
+  fetchQuote,
   deleteRemoteAllow,
   saveConfig,
 } = useApi();
@@ -82,8 +84,9 @@ const props = defineProps<{
   // Section uuid inside the doc to highlight and scroll to. Matches
   // the renderer-emitted `data-section-uuid` attributes.
   sectionUuid: string | null;
-  // Words of that section, or of the document, to mark and scroll to.
-  quote: string | null;
+  // Where words quoted of that section, or of the document, are: to mark
+  // and scroll to.
+  quotedAt: QuotedAt | null;
 }>();
 
 function docSource(md: string, anchor: string | null): string {
@@ -251,6 +254,8 @@ const remoteRefs = ref<RemoteRef[]>([]);
 const remoteCovered = ref<Map<string, RemoteAllow>>(new Map());
 const remoteBusy = ref(false);
 const remoteError = ref<string | null>(null);
+/// What `quotedAt` says, read once: a later version may say it no longer.
+const quote = ref<string | null>(null);
 
 function contextOf(doc: DocumentResponse): RemoteContext {
   return { document: doc.document_uuid, source: doc.source_ref?.id ?? null };
@@ -581,7 +586,16 @@ watch(
       // render is already under it: a placeholder that then vanished
       // would read as a flicker, and a held image that then loaded as
       // a leak.
-      await showWindow(await windowOf(uuid, props.sectionUuid));
+      const at = props.quotedAt;
+      // A search for documents quotes a message and names no section.
+      const holding = props.sectionUuid ?? (at && at.node !== uuid ? at.node : null);
+      const [doc, words] = await Promise.all([
+        windowOf(uuid, holding),
+        // The document opens without its quote where that cannot be read.
+        at ? fetchQuote(uuid, at).catch(() => null) : null,
+      ]);
+      quote.value = words;
+      await showWindow(doc);
     } catch (e) {
       error.value = (e as Error).message;
       shown("failed");

@@ -188,9 +188,12 @@ some twenty rows.
    - **found by a picture**, or moved by the terms to another row, as by
      words.
 
-   A quote from further into the row than its opening words sets
-   `quoted_inside`, and the document opens at it
-   ([`cards.md`](cards.md) §"Prebuilt views").
+   A quote from further into the row than its opening words comes with
+   `quoted_at` (`search::QuotedAt`): the item or the chunk it is of, the
+   byte it starts at and a hash of its words. No store keeps a chunk's
+   text, and this copies none: the document reads the words there again as
+   it opens (`GET /doc/{document_uuid}/quote`), and gets none if they have
+   changed ([`cards.md`](cards.md) §"Prebuilt views").
 
 A part that fails costs that part and says so. The list and what the terms
 keep are cached under the query and the grid index's commit, so the next

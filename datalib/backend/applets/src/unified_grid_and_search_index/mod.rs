@@ -24,6 +24,7 @@ mod mutes;
 mod people_list;
 mod places;
 mod problems;
+mod quoted_at;
 mod results;
 #[cfg(test)]
 mod search_by_example_tests;
@@ -52,7 +53,7 @@ use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
 use datalib_unified_grid_and_search_index::hits::{
-    land, past_opening, IndexSummary, Landed, Quote, Quoter, SearchHit,
+    land, IndexSummary, Landed, Quote, Quoter, SearchHit,
 };
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
@@ -248,6 +249,7 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value, read_only: bool) -> Re
                 (Get, "/embedding_map/matches"),
                 (Get, "/doc/{document_uuid}"),
                 (Get, "/chat/{document_uuid}"),
+                (Get, "/doc/{document_uuid}/quote"),
                 (Get, "/node/{uuid}"),
                 (Get, "/tracks/{document_uuid}"),
                 (Get, "/library/children"),
@@ -296,6 +298,7 @@ fn routes() -> Router<Index> {
         .route("/doc/{document_uuid}", get(document))
         // The route's first name, which agents and scripts were taught.
         .route("/chat/{document_uuid}", get(document))
+        .route("/doc/{document_uuid}/quote", get(quoted_at::handler))
         .route("/node/{uuid}", get(places::node_handler))
         .route("/tracks/{document_uuid}", get(tracks::handler))
         .route("/library/children", get(library::handler))
@@ -934,7 +937,7 @@ fn show_hit(row: &mut SearchRow, score: f64, quoted: Option<&results::Quoted>) {
     row.score = Some(score);
     if let Some(quoted) = quoted.filter(|q| !q.words.is_empty()) {
         row.snippet = quoted.words.clone();
-        row.quoted_inside = quoted.inside;
+        row.quoted_at = quoted.at.as_deref().cloned();
     }
 }
 
@@ -968,9 +971,9 @@ async fn quote(
     let quoting = todo.len();
     let root = (*s.root).clone();
     tokio::task::spawn_blocking(datalib_sql_work::with_count(move || {
-        let wanted: Vec<(String, Quote)> = todo
+        let wanted: Vec<(String, stored_text::Wanted)> = todo
             .iter()
-            .map(|(_, hit)| (hit.document.clone(), hit.quote.clone()))
+            .map(|(_, hit)| (hit.document.clone(), stored_text::Wanted::by(&hit.quote)))
             .collect();
         // A store that will not read leaves the hits unquoted, not lost.
         let texts = stored_text::quoted_texts(&root, &kept_in, names, &wanted).unwrap_or_else(|e| {
@@ -999,17 +1002,21 @@ async fn quote(
 fn quoted(quoter: &Quoter, row: &str, quote: &Quote, says: &stored_text::Says) -> results::Quoted {
     let chunk = says.chunk.as_deref();
     let in_item = |item: &&str| chunk.is_none_or(|chunk| quoter.better_in_item(item, chunk));
-    let (text, from, below_the_top) = match (says.item.as_deref().filter(in_item), chunk) {
-        (Some(item), _) => (item, quoter.item_from(item), quote.item() != Some(row)),
-        (None, Some(chunk)) => {
-            let below = quote.passage().is_some_and(|p| p.chunk.start > 0);
-            (chunk, quoter.passage_from(chunk), below)
+    match (says.item.as_deref().filter(in_item), chunk) {
+        (Some(item), _) => {
+            let node = quote.item().unwrap_or(row);
+            let from = quoter.item_from(item);
+            quoted_at::quoted(item, from, node, None, node != row)
         }
-        (None, None) => return results::Quoted::default(),
-    };
-    results::Quoted {
-        words: datalib_schema::datalib_nodes::preview(&text[from..]),
-        inside: below_the_top || past_opening(text, from),
+        (None, Some(chunk)) => {
+            let from = quoter.passage_from(chunk);
+            let Some(passage) = quote.passage() else {
+                return results::Quoted::default();
+            };
+            let below = passage.chunk.start > 0;
+            quoted_at::quoted(chunk, from, &passage.node, Some(passage.chunk), below)
+        }
+        (None, None) => results::Quoted::default(),
     }
 }
 
@@ -2195,6 +2202,7 @@ async fn document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_unified_grid_and_search_index::search::QuotedAt;
 
     use datalib_sql::test_sql;
     /// A chat whose last message falls in a date window keeps its own row
@@ -2875,6 +2883,55 @@ mod tests {
         s
     }
 
+    /// What the route reads where `row` says its quote is.
+    async fn words_at(s: &Index, row: &SearchRow) -> Option<String> {
+        let at = row.quoted_at.as_ref()?;
+        let document = row.document_uuid.as_deref().unwrap();
+        let at = serde_json::to_string(at).unwrap();
+        quote_route(s, document, at).await.unwrap()
+    }
+
+    async fn quote_route(
+        s: &Index,
+        document: &str,
+        at: String,
+    ) -> Result<Option<String>, StatusCode> {
+        let query = Query(quoted_at::QuoteParams { at });
+        let answer = quoted_at::handler(State(s.clone()), Path(document.to_string()), query);
+        answer.await.map(|Json(answer)| answer.words)
+    }
+
+    /// Where a quote is goes into a card's address, which saved tabs and
+    /// the run log keep, so it holds none of the words; and a place whose
+    /// words are no longer the ones quoted gives none.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quotes_place_holds_no_words_and_gives_none_once_they_changed() {
+        const ASKED: &str = "quarrels with Romulans";
+        let filler = "The sensors showed nothing but dust and starlight that night. ".repeat(80);
+        let said = format!("{filler}\n\nThe Romulans decloaked and the captains raged.\n");
+        let tmp = tempfile::tempdir().unwrap();
+        let s = page_whose_end_means(tmp.path(), ASKED, &said).await;
+        for typed in [ASKED, "decloaked semantic:off"] {
+            let found = search(&s, typed, None, 10, None).await;
+            let row = &found.rows[0];
+            assert!(row.snippet.contains("decloaked"), "{}", row.snippet);
+            assert_eq!(words_at(&s, row).await, Some(row.snippet.clone()));
+
+            let at = row.quoted_at.clone().unwrap();
+            let kept = serde_json::to_string(&at).unwrap().to_lowercase();
+            for word in row.snippet.split_whitespace().filter(|w| w.len() > 4) {
+                assert!(!kept.contains(&word.to_lowercase()), "{word} in {kept}");
+            }
+            for from in [at.from + 1, u32::MAX] {
+                let mut moved = row.clone();
+                moved.quoted_at = Some(QuotedAt { from, ..at.clone() });
+                assert_eq!(words_at(&s, &moved).await, None, "{typed} from {from}");
+            }
+        }
+        let asked = quote_route(&s, PAGE, "the captains raged".into()).await;
+        assert_eq!(asked, Err(StatusCode::BAD_REQUEST));
+    }
+
     /// A document found by its meaning is quoted from the chunk that
     /// matched, as plain words. It was quoted from the first line of the
     /// whole page holding any word typed, so a page whose second half was
@@ -2896,13 +2953,16 @@ mod tests {
             found.rows[0].snippet,
             "The Romulans decloaked off the bow, and the two captains raged at each other."
         );
-        assert!(found.rows[0].quoted_inside, "the chunk is the page's last");
+        let row = &found.rows[0];
+        assert_eq!(words_at(&s, row).await, Some(row.snippet.clone()));
 
         // By words, it says whether they are past the page's opening.
         for (typed, inside) in [("decloaked", true), ("turbolift", false)] {
             let q = format!("{typed} semantic:off");
             let found = search(&s, &q, None, 10, None).await;
-            assert_eq!(found.rows[0].quoted_inside, inside, "{typed}");
+            let row = &found.rows[0];
+            let words = inside.then(|| row.snippet.clone());
+            assert_eq!(words_at(&s, row).await, words, "{typed}");
         }
     }
 
@@ -2923,7 +2983,7 @@ mod tests {
             let found = search(&s, typed, None, 10, None).await;
             let snippet = &found.rows[0].snippet;
             assert!(snippet.starts_with(quoted), "{typed}: {snippet}");
-            assert_eq!(found.rows[0].quoted_inside, quoted == END, "{typed}");
+            assert_eq!(found.rows[0].quoted_at.is_some(), quoted == END, "{typed}");
         }
     }
 
@@ -4185,18 +4245,23 @@ mod tests {
         let mut matched = row("opening words");
         let quoted = |words: &str| results::Quoted {
             words: words.to_string(),
-            inside: true,
+            at: Some(Box::new(QuotedAt {
+                node: "u".into(),
+                chunk: None,
+                from: 900,
+                hash: "0".into(),
+            })),
         };
         show_hit(&mut matched, 0.9, Some(&quoted("the words it matched")));
         assert_eq!(matched.score, Some(0.9));
         assert_eq!(matched.snippet, "the words it matched");
-        assert!(matched.quoted_inside);
+        assert!(matched.quoted_at.is_some());
 
         let mut unreadable = row("opening words");
         show_hit(&mut unreadable, 0.5, Some(&quoted("")));
         assert_eq!(unreadable.score, Some(0.5));
         assert_eq!(unreadable.snippet, "opening words");
-        assert!(!unreadable.quoted_inside);
+        assert!(unreadable.quoted_at.is_none());
     }
 
     pub(super) async fn groups(s: &Index, q: &str, by: &str) -> GroupsResponse {

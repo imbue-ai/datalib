@@ -99,6 +99,7 @@ has the parameters.
 | `GET /search/keys`, `GET /search/values?key=&typed=&q=` | every key the search takes, and the values one takes |
 | `GET /docs` | the documents |
 | `GET /doc/{document_uuid}` | one document (`/chat/{document_uuid}`, its first name, answers the same): its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
+| `GET /doc/{document_uuid}/quote?at=` | `{words}`: what is at a search result's `quoted_at`, given as JSON; null once the text there is no longer what the result quoted |
 | `GET /node/{uuid}` | one node of a source's tree, what a `/name/node/<uuid>` address opens: `{uuid, source_id, kind, name, preview, document_uuid, places_below}`; 404 for one the index does not hold |
 | `GET /library/children?node=`, `/library/node?node=`, `/library/path?node=`, `POST /library/nodes`, `POST /library/above` | the [Library tree](#the-library-tree), a level or a node at a time |
 
@@ -149,8 +150,9 @@ language](searching.md#sorting-and-grouping) says. Each row carries:
   document's. A node in no document has none.
 - **`snippet`**, the node's preview, or for free text the words it
   matched.
-- **`quoted_inside`**, true when `snippet` was taken from further into the
-  node than its opening words; absent otherwise.
+- **`quoted_at`**, where `snippet` was taken from when that is further into
+  the node than its opening words; absent otherwise. It holds none of the
+  words: `/doc/{document_uuid}/quote` reads them.
 - **`score`**, when the query has free text. Free text made only of ids
   and handles (an email address, `tel:+…`, a uuid) is looked up, not
   ranked, and `score` says how the node answers to it: 5 its own id, 4 its
