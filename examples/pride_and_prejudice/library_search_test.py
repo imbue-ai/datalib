@@ -152,6 +152,13 @@ SEARCHES = [
         {"tracks": ["The Bell, Leicester", "Home from Lambton"]},
         only=True,
     ),
+    # Dunstable, which the carriage only drove through: the track is found by
+    # its middle, far from its ends and from every waypoint.
+    Search(
+        "bbox:-0.55,51.87,-0.49,51.91",
+        {"tracks": ["Home from Lambton"]},
+        only=True,
+    ),
     Search('label:"From F. D."', {"letters": ["Be not alarmed, Madam"]}, only=True),
     # By what a picture shows and what is said about it: no result holds
     # all of these words. The painful moments with him and the happy ones.
