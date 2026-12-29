@@ -5,7 +5,9 @@
 # entry here with a reason, and an entry whose statement no longer runs or
 # no longer scans fails it until the entry goes (docs/dev/testing.md). A
 # statement an engine writes once per table is a [[scan_named]] entry, whose
-# `name` is a regular expression the statement's whole name matches.
+# `name` is a regular expression the statement's whole name matches. A
+# [[scan]] entry with `not_every_sync = true` may go unrun: whether its
+# statement runs depends on the order the sources finish in.
 #
 # On a fixture a scan costs nothing; on a library it costs the whole table,
 # every time the statement runs. A reason says why that is fine: the
@@ -1215,6 +1217,12 @@ why = "One row per problem the source has: a handful in a healthy source."
 statement = "/* sql:etl.render.grid.count_rows_before_load */ SELECT count(*) FROM (SELECT 1 FROM datalib_nodes LIMIT ?)"
 files = ["*/unified_grid_and_search_index/db.sqlite"]
 why = "Stops at sixteen times the nodes a pass is about to write, so it costs less than the write."
+
+[[scan]]
+statement = "/* sql:etl.render.grid.count_track_cells_before_load */ SELECT count(*) FROM (SELECT 1 FROM track_cells LIMIT ?)"
+files = ["*/unified_grid_and_search_index/db.sqlite"]
+not_every_sync = true
+why = "Stops at three times the track rows a load is about to write, so it costs less than the write. Runs only when tracks reach an index an earlier pass has built."
 
 [[scan]]
 statement = "/* sql:etl.render.grid.find_any_document */ SELECT 1 FROM (SELECT 1 FROM datalib_nodes INDEXED BY documents_by_source WHERE is_document = 1 LIMIT 1) UNION ALL SELECT 1 FROM (SELECT 1 FROM datalib_nodes INDEXED BY nodes_by_document WHERE document_uuid IS NULL AND provider <> ?1 AND uuid NOT IN (SELECT uuid FROM problems_filed_here) LIMIT 1) LIMIT 1"

@@ -59,6 +59,15 @@ class Check(unittest.TestCase):
         self.assertIn("no longer runs", error)
         self.assertIn(GONE, error)
 
+    def test_an_entry_not_every_sync_runs_may_go_unrun_but_must_still_scan(self):
+        allowed: dict[str, object] = {
+            "scan": [entry(SCAN), {**entry(GONE), "not_every_sync": True}]
+        }
+        self.assertEqual(check([row(SCAN)], allowed), [])
+        self.assertEqual(check([row(SCAN), row(GONE)], allowed), [])
+        [error] = check([row(SCAN), row(GONE, scans=False)], allowed)
+        self.assertIn("no longer walks", error)
+
     def test_an_entry_whose_plan_no_longer_scans_fails(self):
         recorded = [row(SCAN), row(GONE, scans=False)]
         [error] = check(recorded, {"scan": [entry(SCAN), entry(GONE)]})

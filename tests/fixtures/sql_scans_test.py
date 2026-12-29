@@ -238,6 +238,7 @@ def check(recorded: list[dict[str, object]], allowed: dict[str, object]) -> list
     entries = allowed.get("scan", [])
     assert isinstance(entries, list)
     why_of: dict[str, str] = {}
+    not_every_sync: set[str] = set()
     by_name = reasons(allowed, "scan_named")
     errors = no_reason(by_name, "scan_named")
     named_used = [False] * len(by_name)
@@ -249,6 +250,8 @@ def check(recorded: list[dict[str, object]], allowed: dict[str, object]) -> list
         if statement in why_of:
             errors.append(f"two entries name one statement: {statement}")
         why_of[statement] = why
+        if entry.get("not_every_sync") is True:
+            not_every_sync.add(statement)
     ran: dict[str, dict[str, object]] = {}
     for row in recorded:
         statement = str(row["statement"])
@@ -284,6 +287,9 @@ def check(recorded: list[dict[str, object]], allowed: dict[str, object]) -> list
     for statement in sorted(why_of):
         row = ran.get(statement)
         if row is None:
+            if statement in not_every_sync:
+                print(f"note: this allowed statement did not run:\n{statement}\n")
+                continue
             errors.append(
                 "the allowlist names a statement the sync no longer runs. "
                 f"Take its entry out of tests/fixtures/sql_scans_allowed.toml:\n{statement}"
