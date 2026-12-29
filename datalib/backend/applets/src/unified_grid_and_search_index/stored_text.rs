@@ -59,7 +59,7 @@ pub fn quoted_texts(
     where_kept: &HashMap<String, DocumentStore>,
     mut names: HashMap<String, Names>,
     wanted: &[(String, Quote)],
-) -> Result<HashMap<String, String>> {
+) -> Result<HashMap<String, Says>> {
     let mut by_store: BTreeMap<&DocumentStore, Vec<&(String, Quote)>> = BTreeMap::new();
     for quote in wanted {
         if let Some(kept) = where_kept.get(&quote.0) {
@@ -80,34 +80,47 @@ pub fn quoted_texts(
     Ok(out)
 }
 
+/// The text a [`Quote`] names, as the store has it.
+pub enum Says {
+    Item(String),
+    Passage(String),
+    Both(String, String),
+}
+
 fn quoted_in(
     store: &IndexedMarkdownStore,
     quotes: &[&(String, Quote)],
-) -> Result<HashMap<String, String>> {
+) -> Result<HashMap<String, Says>> {
     let (mut items, mut passages) = (Vec::new(), Vec::new());
     for (document, quote) in quotes {
-        match quote {
-            Quote::Item(uuid) => items.push((document.clone(), uuid.clone())),
-            Quote::Passage(held) => {
-                if let Some(passage) = held.passage() {
-                    passages.push((document.clone(), passage));
-                }
-            }
-        }
+        let (item, held) = match quote {
+            Quote::Item(uuid) => (Some(uuid), None),
+            Quote::Passage(held) => (None, Some(held)),
+            Quote::Both(uuid, held) => (Some(uuid), Some(held)),
+        };
+        items.extend(item.map(|uuid| (document.clone(), uuid.clone())));
+        let passage = held.and_then(|held| held.passage());
+        passages.extend(passage.map(|passage| (document.clone(), passage)));
     }
-    let mut out = HashMap::new();
+    let mut out: HashMap<String, Says> = HashMap::new();
     if !passages.is_empty() {
-        out = store.passages(&passages)?;
+        let chunks = store.passages(&passages)?.into_iter();
+        out.extend(chunks.map(|(document, chunk)| (document, Says::Passage(chunk))));
     }
     if !items.is_empty() {
         let (documents, uuids): (Vec<String>, Vec<String>) = items.iter().cloned().unzip();
         let says: HashMap<String, String> =
             store.item_texts(&documents, &uuids)?.into_iter().collect();
-        out.extend(
-            items
-                .into_iter()
-                .filter_map(|(document, uuid)| Some((document, says.get(&uuid)?.clone()))),
-        );
+        for (document, uuid) in items {
+            let Some(item) = says.get(&uuid).cloned() else {
+                continue;
+            };
+            let says = match out.remove(&document) {
+                Some(Says::Passage(chunk)) => Says::Both(item, chunk),
+                _ => Says::Item(item),
+            };
+            out.insert(document, says);
+        }
     }
     Ok(out)
 }

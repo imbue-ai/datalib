@@ -171,14 +171,20 @@ some twenty rows.
 7. **A page is quoted** (`quote`): only the rows a page shows have their
    text read, and each reads only the pieces it needs. What a row is
    quoted from is what matched:
-   - **found by words**, that row's text, from the first line holding one
-     of them;
-   - **found by meaning**, the chunk that was nearest
-     (`search_index::Passage`), from where it holds the most of the
-     query's words, or from its top when it holds none. The chunk's bytes
-     count into the text drawn for the index, so the render store draws the
-     pieces up to the chunk again and gives back its words without the
-     marks (`IndexedMarkdownStore::passages`);
+   - **found by words**, that row's text, from the line where
+     a row's length of it holds the most of the query's words; of several
+     such places, the one where they are closest together, then the first
+     (`Quoter::closest`). Where that line begins too far back to show
+     them, the quote starts at their sentence, or at the first of them;
+   - **found by meaning alone**, the chunk that was nearest
+     (`search_index::Passage`), from the sentence where the same search of
+     it begins, or from its top when it is short or holds none of the
+     words. The chunk's bytes count into the text drawn for the index, so
+     the render store draws the pieces up to the chunk again and gives back
+     its words without the marks (`IndexedMarkdownStore::passages`);
+   - **found by both**, that chunk, when both found the same item, unless
+     the row's text holds more of the words together somewhere else, and
+     then as by words (`Quoter::quote_both`);
    - **found by a picture**, or moved by the terms to another row, as by
      words.
 
