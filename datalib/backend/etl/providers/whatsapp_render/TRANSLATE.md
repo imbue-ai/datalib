@@ -16,7 +16,8 @@ A message holds its people's handles: a phone number, or a linked id
 where `jid_map` gives it none. Their names are on their cards under the
 source's `People`, one for each handle that something names, with every name the address book
 and WhatsApp give under any jid of theirs, their company and their title.
-A chat with one person is named by the first of: the address-book name,
+A group is named by its subject. A chat with none, or a blank one, is
+named by the first of: the address-book name,
 the `lid_display_name`, the name the person set, their phone number, the
 raw jid.
 

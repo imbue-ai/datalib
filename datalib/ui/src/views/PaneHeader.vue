@@ -308,7 +308,7 @@ async function toggleBookmark() {
           @contextmenu.prevent.stop="openCrumbMenu"
         />
         <button v-else-if="!c.here && c.name" @click="openCrumb(c)">{{ c.label }}</button>
-        <span v-else class="is-here">{{ c.label }}</span>
+        <span v-else class="is-here" :title="c.label">{{ c.label }}</span>
       </li>
     </ol>
     <ViewTabs
@@ -390,6 +390,11 @@ async function toggleBookmark() {
   flex-shrink: 1;
   min-width: 3em;
 }
+/* A card can be named by a whole message: that ends in "…" and leaves the
+   places readable, and room beside the path to click for an address. */
+.ph-crumb:last-child:not(:first-child) {
+  max-width: 60%;
+}
 .ph-crumb + .ph-crumb::before {
   content: "›";
   flex: none;
@@ -410,6 +415,9 @@ async function toggleBookmark() {
   }
   .ph-crumb:last-child::before {
     content: none;
+  }
+  .ph-crumb:last-child:not(:first-child) {
+    max-width: none;
   }
 }
 .ph-crumb button,
@@ -438,7 +446,10 @@ async function toggleBookmark() {
   display: inline-flex;
   min-width: 0;
   max-width: 100%;
-  padding: 0;
+  /* A squeezed chip's icons do not shrink: cut them off here rather than
+     draw them over the next crumb. The padding keeps its hover outline. */
+  overflow: hidden;
+  padding: 1px;
   font-weight: normal;
   cursor: pointer;
 }

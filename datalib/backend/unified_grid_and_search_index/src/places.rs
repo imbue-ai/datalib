@@ -5,6 +5,7 @@
 //! off `nodes_that_are_places`. What else is in a place is searched, by
 //! [`crate::at_node`].
 
+use datalib_etl_render::title::first_line_name;
 use datalib_sql::{sql, Sql};
 use serde::Serialize;
 
@@ -117,14 +118,14 @@ impl Place {
 }
 
 /// What a node is called wherever it is shown: its name, else the first
-/// line of its own text (an untitled Notion discussion), else its kind.
+/// line of its own text (an untitled Notion discussion), cut to a
+/// heading's length, else its kind.
 pub fn label(name: Option<&str>, preview: Option<&str>, kind: &str) -> String {
     let named = name.map(str::trim).filter(|n| !n.is_empty());
-    let text = preview
-        .map(str::trim)
-        .and_then(|t| t.lines().next())
-        .filter(|t| !t.is_empty());
-    named.or(text).unwrap_or(kind).to_string()
+    named
+        .map(str::to_string)
+        .or_else(|| first_line_name(preview?))
+        .unwrap_or_else(|| kind.to_string())
 }
 
 /// The node `?1` names.
@@ -193,4 +194,23 @@ pub struct Below {
     /// them are embedded: messages, and each document with text of its own.
     pub searched: i64,
     pub embedded: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A chat with a blank name was titled by all 240 characters of its
+    /// preview.
+    #[test]
+    fn a_node_named_by_its_text_has_a_name_of_a_headings_length() {
+        let said = "Tea, Earl Grey, hot. ".repeat(12);
+        let called = label(Some(" "), Some(&said), "WhatsApp Chat");
+        assert!(called.starts_with("Tea, Earl Grey") && called.ends_with('…'));
+        assert!(called.chars().count() <= 91, "{called}");
+
+        assert_eq!(label(None, Some("Engage."), "Chat"), "Engage.");
+        assert_eq!(label(None, Some(" "), "Chat"), "Chat");
+        assert_eq!(label(Some(&said), None, "Chat"), said.trim());
+    }
 }
