@@ -37,6 +37,7 @@ use jiff::tz::{AmbiguousOffset, Offset, TimeZone};
 use jiff::{SignedDuration, Timestamp};
 use rfc3339::{Clock, Precision};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
@@ -665,7 +666,7 @@ fn utc_micros(t: &IsoOffsetTimestamp) -> String {
 /// people type wall-clock times in the zone they are sitting in. An explicit
 /// offset is honored as given. `None` when the input matches no accepted
 /// shape: an RFC 3339 instant, a day (`2026-01-15`, `2026/01/15`), a month
-/// or a year (`2026-01`, `2026`, its first day), a day and time with no zone, an offset from now (`-30d`, the grammar a source's
+/// or a year (`2026-01`, `2026`, its first day), a day and time with no zone (its seconds may be left out), an offset from now (`-30d`, the grammar a source's
 /// window uses), or a day as a person writes one (`Tuesday, April 3, 2026`).
 /// A wall-clock time the clocks skip (the hour of a spring-forward) is
 /// `None`; one they repeat (the hour they go back) is its earlier instant.
@@ -676,7 +677,7 @@ pub fn normalize_user_time_to_utc(s: &str) -> Option<String> {
 /// [`normalize_user_time_to_utc`] with `now` given, for an offset from it,
 /// and the zone a time with no offset is read in.
 pub fn user_time_to_utc(s: &str, now: Timestamp, local: &TimeZone) -> Option<String> {
-    let s = s.trim();
+    let s: &str = &with_seconds(s.trim());
     if s.is_empty() {
         return None;
     }
@@ -712,6 +713,19 @@ pub fn user_time_to_utc(s: &str, now: Timestamp, local: &TimeZone) -> Option<Str
     .to_timestamp(wall)
     .ok()?;
     Some(utc_micros(&IsoOffsetTimestamp::utc(at)))
+}
+
+/// `2026-10-01T09:00`, with or without an offset after it, as the same
+/// time to the second; anything else as it is.
+fn with_seconds(s: &str) -> Cow<'_, str> {
+    const MINUTES_END: usize = "2026-10-01T09:00".len();
+    let Some((to_the_minute, rest)) = s.split_at_checked(MINUTES_END) else {
+        return Cow::Borrowed(s);
+    };
+    if DateTime::strptime("%Y-%m-%dT%H:%M", to_the_minute).is_err() || rest.starts_with(':') {
+        return Cow::Borrowed(s);
+    }
+    Cow::Owned(format!("{to_the_minute}:00{rest}"))
 }
 
 /// The day a bare year (`2026`) or month (`2026-10`, `2026/10`) starts on:
@@ -1237,6 +1251,20 @@ mod tests {
             read("2026-07-15T09:30:00.25").as_deref(),
             Some("2026-07-15T16:30:00.250000Z")
         );
+        // The search's own help writes a time so; it was refused.
+        assert_eq!(
+            read("2026-01-15T09:30").as_deref(),
+            Some("2026-01-15T17:30:00.000000Z")
+        );
+        assert_eq!(
+            read("2026-01-15T09:30Z").as_deref(),
+            Some("2026-01-15T09:30:00.000000Z")
+        );
+        assert_eq!(
+            read("2026-01-15T09:30+02:00").as_deref(),
+            Some("2026-01-15T07:30:00.000000Z")
+        );
+        assert_eq!(read("2026-01-15T25:30"), None);
         // Bare date → local midnight.
         assert_eq!(
             read("2026-01-15").as_deref(),

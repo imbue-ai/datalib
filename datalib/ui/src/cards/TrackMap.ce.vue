@@ -1044,6 +1044,7 @@ h2 {
   position: absolute;
   z-index: 3;
   transform: translate(-50%, calc(-100% - var(--rise)));
+  width: max-content;
   max-width: 290px;
   padding: 10px 14px;
   pointer-events: none;

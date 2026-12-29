@@ -5,12 +5,13 @@ The places map (`ui/src/cards/PlacesCard.ce.vue`) is drawn by
 square tiles named `z/x/y`: zoom `z` cuts the Web Mercator square into
 `2^z × 2^z` tiles, numbered from the north-west corner. This crate
 answers one such tile with the H3 cells (`datalib/backend/h3/README.md`)
-that reach into it and how many of a search's nodes each holds, as a
+that reach into it, how many of a search's nodes each holds and how many
+recorded tracks went through it, as a
 [Mapbox Vector Tile](https://github.com/mapbox/vector-tile-spec) (MVT),
 the format MapLibre reads. The index applet serves it at
 
 ```
-GET /applet/unified_grid_and_search_index/cells/{z}/{x}/{y}?q=<search>&detail=<n>
+GET /applet/unified_grid_and_search_index/cells/{z}/{x}/{y}?q=<search>&detail=<n>&tracks=<true|false>
 ```
 
 (`applets/src/unified_grid_and_search_index/tiles.rs`). The URL names a
@@ -18,25 +19,29 @@ fixed tile and the search, nothing about the screen, so MapLibre keeps
 each tile it fetched and panning back to a place it has drawn sends no
 request.
 
-`/track_cells/{z}/{x}/{y}`, with the same parameters, answers with the same
-kind of tile for recorded tracks: how many of those the search finds went
-through each cell (`unified_grid_and_search_index/src/tracks.rs`). They are
-tiles of their own so that the map draws the nodes without waiting for them,
-and asks for none when a person turns them off. A track is held in cells of
+With `tracks=true` it also counts the recorded tracks the search finds in the
+cells they went through (`unified_grid_and_search_index/src/tracks.rs`); the
+map leaves that out when a person turns them off. One tile holds both, since
+the number in a cell adds them up. A track is held in cells of
 one resolution (`docs/dev/datalib_nodes.md` §"Where a track went"), so a zoom
 that would draw finer ones draws those. Zoomed out, every row in the tile is
-read: 0.5 s for 1.4 million, 14 years of days.
+read: 0.5 s for 1.4 million, 14 years of days, and the tile waits for it.
 
 ## What a tile holds
 
-Two layers, each feature carrying `cell` (the cell's 15 hex digits, as
+Three layers, each feature carrying `cell` (the cell's 15 hex digits, as
 `h3:` takes it) and `count`:
 
-- **`cells`**: each cell's outline, a polygon. A cell that crosses a
-  tile's edge is in both tiles, whole, with its full count; MapLibre
-  clips it to each.
+- **`cells`**: the outline of each cell with nodes in it, a polygon. A cell
+  that crosses a tile's edge is in both tiles, whole, with its full count;
+  MapLibre clips it to each.
+- **`tracks`**: the same for each cell that tracks went through.
 - **`labels`**: a point at a cell's centre, only in the one tile the
-  centre falls in, so each count is drawn once.
+  centre falls in, so each number is drawn once. The number is the cell's
+  nodes and the tracks through it, what a search for `h3:<cell>` finds
+  (`numbers`). A track counts in every cell it went through. Zoomed in past
+  the tracks' own resolution, a cell of theirs that holds finer numbered ones
+  has no number, and its tracks count in each of those.
 
 ## The resolution is the zoom's
 

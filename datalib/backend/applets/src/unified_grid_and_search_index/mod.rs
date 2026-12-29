@@ -244,7 +244,6 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value, read_only: bool) -> Re
                 (Get, "/people/contacts"),
                 (Get, "/people/unfiled"),
                 (Get, "/cells/{z}/{x}/{y}"),
-                (Get, "/track_cells/{z}/{x}/{y}"),
                 (Get, "/embedding_map"),
                 (Get, "/embedding_map/matches"),
                 (Get, "/doc/{document_uuid}"),
@@ -292,7 +291,6 @@ fn routes() -> Router<Index> {
         .route("/people/contacts", get(people_list::contact_counts))
         .route("/people/unfiled", get(people_list::unfiled))
         .route("/cells/{z}/{x}/{y}", get(tiles::handler))
-        .route("/track_cells/{z}/{x}/{y}", get(tiles::tracks_handler))
         .route("/embedding_map", get(map::handler))
         .route("/embedding_map/matches", get(map::matches_handler))
         .route("/doc/{document_uuid}", get(document))
@@ -541,7 +539,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
     }
     let (parsed, q) = match with_people(s, &q, parsed).await {
         Ok(read) => read,
-        Err(why) => return refused(why),
+        Err(unread) => return refused(unread.why()),
     };
     let limit = p.limit.unwrap_or(200).min(results::MAX_PAGE);
     let mut errors: Vec<String> = Vec::new();
@@ -774,8 +772,8 @@ async fn groups_handler(
     }
     let (parsed, q) = match with_people(&s, &q, parsed).await {
         Ok(read) => read,
-        Err(why) => {
-            out.refused.push(why);
+        Err(unread) => {
+            out.refused.push(unread.why());
             return Json(out);
         }
     };
@@ -1721,7 +1719,7 @@ async fn with_people(
     s: &Index,
     q: &str,
     parsed: ParsedQuery,
-) -> Result<(ParsedQuery, String), String> {
+) -> Result<(ParsedQuery, String), Unread> {
     let (parsed, key) = with_me(&s.root, q, parsed).await?;
     let (parsed, key) = with_contacts(&s.root, &key, parsed).await?;
     let (parsed, key) = with_said(&s.root, &key, parsed).await?;
@@ -1733,8 +1731,29 @@ async fn with_people(
         .await
         .map_err(|e| format!("read the query's values: {e}"))?;
     match parsed.refusal() {
-        Some(why) => Err(why),
+        Some(why) => Err(Unread::Refused(why)),
         None => Ok((parsed, key)),
+    }
+}
+
+/// Why a query was not read: the person's to change, or ours to answer for.
+#[derive(Debug)]
+enum Unread {
+    Refused(String),
+    Failed(String),
+}
+
+impl Unread {
+    fn why(self) -> String {
+        match self {
+            Unread::Refused(why) | Unread::Failed(why) => why,
+        }
+    }
+}
+
+impl From<String> for Unread {
+    fn from(failed: String) -> Self {
+        Unread::Failed(failed)
     }
 }
 
@@ -1991,7 +2010,7 @@ async fn search_values(
     };
     let (narrowed, _) = with_people(&s, &p.q, parse_query(&p.q))
         .await
-        .map_err(|why| (StatusCode::BAD_REQUEST, why))?;
+        .map_err(|unread| (StatusCode::BAD_REQUEST, unread.why()))?;
     let failed = |e: String| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,

@@ -203,6 +203,7 @@ impl Note<'_> {
         let mut says = vec![head.block()];
         says.extend(self.deleted_at.map(deleted_notice));
         says.extend(blocks::code("yaml", properties.unwrap_or("")));
+        let above_the_text = says.len();
         let mut images = BTreeSet::new();
         let pieces = headings::cut(body.trim_end());
         let headings = drawing.headings(&pieces, key, ids);
@@ -244,7 +245,8 @@ impl Note<'_> {
             .text_if("created_at", created.as_deref())
             .text_if("modified_at", self.modified_at)
             .text_if("deleted_upstream_at", self.deleted_at);
-        let said: Vec<Block> = says.iter().cloned().chain(whole).collect();
+        let text = says[above_the_text..].iter().cloned().chain(whole);
+        let text: Vec<Block> = text.collect();
         let root = self.root.filter(|_| is_there);
         let link = root.and_then(|root| file_link(&root.join(self.path)));
         let node = drawing.document.node.clone();
@@ -254,7 +256,7 @@ impl Note<'_> {
                 .created_at(created.clone())
                 .modified_at(self.modified_at.map(str::to_string))
                 .touched_at(created)
-                .words(words(&said).text)
+                .words(words(&text).text)
                 .source_url(link)
         });
         let image = |blake3| RowImage {
@@ -500,6 +502,7 @@ mod tests {
         assert_eq!(md.sections.len(), 1, "{:?}", md.sections);
         assert_eq!(md.sections[0].uuid.as_ref(), Some(&md.document_uuid));
         let row = &md.rows[0];
+        assert_eq!(row.preview, "Antimatter at 98%.");
         assert!(row.is_document);
         assert_eq!(row.uuid, md.document_uuid);
         assert_eq!(

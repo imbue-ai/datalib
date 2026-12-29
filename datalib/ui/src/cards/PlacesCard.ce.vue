@@ -1,8 +1,8 @@
 <script setup lang="ts">
-// The places map as a card: a search's located rows counted in H3 cells, and
-// under them the recorded tracks that went through each, drawn by MapLibre GL
-// from vector tiles the index applet answers at `/cells/{z}/{x}/{y}` and
-// `/track_cells/{z}/{x}/{y}` (`datalib/backend/h3_tiles/README.md`). MapLibre
+// The places map as a card: a search's located rows counted in H3 cells with
+// the recorded tracks that went through each, drawn by MapLibre GL from
+// vector tiles the index applet answers at `/cells/{z}/{x}/{y}`
+// (`datalib/backend/h3_tiles/README.md`). MapLibre
 // pans, zooms, fetches and keeps the tiles. Clicking a cell shows the
 // cards of what is in it (`PlacesPopup.ce.vue`); double-clicking it opens
 // the search narrowed to it.
@@ -35,8 +35,8 @@ import {
   cellTerm,
   popupBox,
   shortCount,
+  whyNotDrawn,
   withTerm,
-  type Counted,
   type Pin,
   type PopupBox,
   type View,
@@ -90,17 +90,20 @@ function retitle() {
 }
 retitle();
 props.ctx.setHelp(`
-<p>Where a search's rows are, on a map: every row with a location (a
-geotagged photo, for one) counted in the <a href="https://h3geo.org">H3</a>
-hexagon it falls in. The hexagons are as small as keeps a few hundred of
+<p>Where a search's rows are, on a map of
+<a href="https://h3geo.org">H3</a> hexagons. The number in one is what a
+search of it finds: the rows with a location in it (a geotagged photo, for
+one) and the <b>recorded tracks</b> that went through it. A track counts in
+every hexagon it went through, so the numbers add up to more than there is.
+The hexagons are as small as keeps a few hundred of
 them on screen, and get smaller as you zoom in; <b>Finer</b> and
 <b>Coarser</b> move that by a step.</p>
-<p>The hexagons under those, in another colour and with no number, are where
-your <b>recorded tracks</b> went: the darker, the more recordings went through.
+<p>The hexagons in another colour are where your tracks went: the darker, the
+more recordings went through.
 Give the search a time (<code>after:</code>, <code>before:</code>) to see where
 you were then. A track is indexed by hexagon, a few hundred meters wide unless
 its source says otherwise, so zooming in further only draws those larger.
-<b>Tracks</b> turns them off.</p>
+<b>Tracks</b> turns them off, and leaves them out of the numbers.</p>
 <p>The search bar takes the search's grammar. Free text places its best
 matches, not every mention.</p>
 <p>The land, lakes and borders come with the app, from Natural Earth, and
@@ -153,21 +156,24 @@ watch(query, (q) => {
   debounce = setTimeout(() => apply(q), 350);
 });
 
-function tileUrl(counted: Counted): string {
-  return cellsTileUrl(window.location.origin, counted, applied.value, detail.value);
+function tileUrl(): string {
+  return cellsTileUrl(window.location.origin, {
+    q: applied.value,
+    detail: detail.value,
+    tracks: tracksOn.value,
+  });
 }
 
-/// Ask for every cell tile again: a new search or detail, or a new index.
+/// Ask for every cell tile again: a new search or detail, tracks on or off,
+/// or a new index.
 function reloadCells() {
   loadError.value = null;
   hovered.value = null;
   tip.value = null;
   popup.value = null;
-  for (const counted of COUNTED) {
-    const source = map?.getSource(counted);
-    if (source && "setTiles" in source)
-      (source as { setTiles(t: string[]): void }).setTiles([tileUrl(counted)]);
-  }
+  const source = map?.getSource("cells");
+  if (source && "setTiles" in source)
+    (source as { setTiles(t: string[]): void }).setTiles([tileUrl()]);
 }
 
 function apply(q: string) {
@@ -187,18 +193,11 @@ function setDetail(d: number) {
   reloadCells();
 }
 
-/// MapLibre fetches a source's tiles only while a layer that draws it shows.
 function toggleTracks() {
   tracksOn.value = !tracksOn.value;
   saveState();
   onLeave();
-  showTracks();
-}
-
-function showTracks() {
-  if (!map || !styleReady) return;
-  for (const id of TRACK_LAYERS)
-    map.setLayoutProperty(id, "visibility", tracksOn.value ? "visible" : "none");
+  reloadCells();
 }
 
 function refit() {
@@ -212,8 +211,8 @@ function refit() {
 /// finer cells of the new view arrive, a few times.
 function fitToData() {
   if (!map || !autoFit || fitsLeft <= 0) return;
-  const features = (tracksOn.value ? COUNTED : (["cells"] as const)).flatMap(
-    (counted) => map?.querySourceFeatures(counted, { sourceLayer: "cells" }) ?? [],
+  const features = OUTLINED.flatMap(
+    (sourceLayer) => map?.querySourceFeatures("cells", { sourceLayer }) ?? [],
   );
   const b = boundsOf(features.flatMap((f) => outlineCorners(f.geometry)));
   if (!b) return;
@@ -403,13 +402,7 @@ async function buildMap() {
         },
         cells: {
           type: "vector",
-          tiles: [tileUrl("cells")],
-          maxzoom: 22,
-          promoteId: "cell",
-        },
-        track_cells: {
-          type: "vector",
-          tiles: [tileUrl("track_cells")],
+          tiles: [tileUrl()],
           maxzoom: 22,
           promoteId: "cell",
         },
@@ -462,9 +455,8 @@ async function buildMap() {
         {
           id: "tracks-fill",
           type: "fill",
-          source: "track_cells",
-          "source-layer": "cells",
-          layout: { visibility: tracksOn.value ? "visible" : "none" },
+          source: "cells",
+          "source-layer": "tracks",
           paint: {
             "fill-color": c.track,
             "fill-opacity": ["interpolate", ["linear"], ["ln", ["get", "count"]], 0, 0.1, 7, 0.5],
@@ -473,9 +465,8 @@ async function buildMap() {
         {
           id: "tracks-line",
           type: "line",
-          source: "track_cells",
-          "source-layer": "cells",
-          layout: { visibility: tracksOn.value ? "visible" : "none" },
+          source: "cells",
+          "source-layer": "tracks",
           paint: {
             "line-color": c.track,
             "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0.3],
@@ -539,7 +530,7 @@ async function buildMap() {
   map.setMissingStyleImageResolver((id) => drawLabel(id));
   map.on("dataloading", (e) => {
     const { sourceId } = e as { sourceId?: string };
-    if (COUNTED.some((counted) => counted === sourceId)) loading.value = true;
+    if (sourceId === "cells") loading.value = true;
   });
   map.on("idle", () => {
     loading.value = false;
@@ -549,7 +540,7 @@ async function buildMap() {
   map.on("error", (e) => {
     const sourceId = (e as { sourceId?: string }).sourceId;
     if (sourceId === "osm") return;
-    loadError.value = e.error?.message ?? "the map could not load";
+    void whyNotDrawn(e.error).then((why) => (loadError.value = why));
   });
   map.on("movestart", (e) => {
     if ((e as { originalEvent?: Event }).originalEvent) autoFit = false;
@@ -568,7 +559,6 @@ async function buildMap() {
   map.on("load", () => {
     styleReady = true;
     showBasemap();
-    showTracks();
     loadOutlinesGeoJson().then(
       (data) => {
         const source = map?.getSource("outlines");
@@ -588,7 +578,7 @@ function countInView() {
   const counts = new Map<string, number>();
   const trackCells = new Set<string>();
   for (const f of map.queryRenderedFeatures({ layers: ["cells-fill", "tracks-fill"] })) {
-    if (f.source === "track_cells") trackCells.add(String(f.properties.cell));
+    if (f.sourceLayer === "tracks") trackCells.add(String(f.properties.cell));
     else counts.set(String(f.properties.cell), Number(f.properties.count));
   }
   let rows = 0;
@@ -599,13 +589,13 @@ function countInView() {
 // --- pointer -------------------------------------------------------------
 /// A cell's count can be drawn larger than the cell, so it counts as the cell.
 const CELL_LAYERS = ["labels", "cells-fill", "tracks-fill"];
-const TRACK_LAYERS = ["tracks-fill", "tracks-line"];
-const COUNTED = ["cells", "track_cells"] as const;
+/// The tile's layers of hexagons: with nodes in them, and tracks through them.
+const OUTLINED = ["cells", "tracks"] as const;
 
 function setHoverState(cell: string | null, on: boolean) {
   if (!cell || !map) return;
-  for (const source of COUNTED)
-    map.setFeatureState({ source, sourceLayer: "cells", id: cell }, { hover: on });
+  for (const sourceLayer of OUTLINED)
+    map.setFeatureState({ source: "cells", sourceLayer, id: cell }, { hover: on });
 }
 
 function onHover(e: MapLayerMouseEvent) {
@@ -616,10 +606,11 @@ function onHover(e: MapLayerMouseEvent) {
     setHoverState(hovered.value?.cell ?? null, false);
     // Zoomed in past the tracks' own resolution, theirs is a larger hexagon
     // around this one, and a search of this one finds them too.
-    const through = e.features?.find((h) => h.source === "track_cells");
+    const through = e.features?.find((h) => h.sourceLayer === "tracks");
+    const within = e.features?.find((h) => h.sourceLayer === "cells");
     hovered.value = {
       cell,
-      nodes: f.source === "cells" ? Number(f.properties.count) : 0,
+      nodes: Number(within?.properties.count ?? 0),
       tracks: Number(through?.properties.count ?? 0),
     };
     setHoverState(cell, true);
@@ -786,7 +777,7 @@ onBeforeUnmount(() => {
         type="button"
         class="places-switch"
         :aria-pressed="tracksOn"
-        title="Shade the hexagons your recorded tracks went through"
+        title="Count your recorded tracks in the hexagons they went through"
         @click="toggleTracks"
       >
         Tracks: {{ tracksOn ? "on" : "off" }}
@@ -837,7 +828,7 @@ onBeforeUnmount(() => {
           {{ hovered.cell }} · click to see them, double-click to search
         </div>
       </div>
-      <div v-if="loadError" class="places-empty places-error">{{ loadError }}</div>
+      <p v-if="loadError" class="places-failed places-error" role="alert">{{ loadError }}</p>
       <div v-if="basemapOn" class="places-attribution">
         ©
         <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener"
@@ -950,16 +941,22 @@ onBeforeUnmount(() => {
   font-size: var(--datalib-font-size-small);
   font-variant-numeric: tabular-nums;
 }
-.places-empty {
+.places-failed {
   position: absolute;
-  inset: 0;
   z-index: 2;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  text-align: center;
-  pointer-events: none;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(480px, calc(100% - 48px));
+  max-height: calc(100% - 48px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--datalib-bg, #fff);
+  border: 1px solid var(--datalib-border, #8884);
+  border-radius: var(--datalib-radius);
 }
 .places-card button.places-switch[aria-pressed="true"] {
   border-color: var(--datalib-accent);
