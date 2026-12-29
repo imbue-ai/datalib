@@ -979,10 +979,10 @@ async fn quote(
         });
         for hit in todo {
             let quoted = texts.get(&hit.document).map(|says| match &hit.quote {
-                Quote::Passage(_) => quoter.quote_passage(says).to_string(),
+                Quote::Passage(_) => quoter.quote_passage(says),
                 Quote::Item(_) => quoter.quote(says),
             });
-            let quoted = datalib_schema::datalib_nodes::preview(&quoted.unwrap_or_default());
+            let quoted = datalib_schema::datalib_nodes::preview(quoted.unwrap_or_default());
             // Another page may have read it first, from the same item.
             let _ = hit.quoted.set(quoted);
         }

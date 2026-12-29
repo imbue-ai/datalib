@@ -3,6 +3,10 @@
 //! can be landed, to sort or group by. What the landed item says is read
 //! by the caller for the hits a page shows, and cut by [`Quoter`].
 
+use std::cmp::Reverse;
+use std::collections::VecDeque;
+use std::ops::Range;
+
 use datalib_schema::datalib_nodes::PREVIEW_CHARS;
 use datalib_search_index::{HeldPassage, Kept};
 
@@ -100,86 +104,149 @@ pub fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether lowercased `text` holds `term` as a word, or a word sharing its
-/// first five letters when it has that many, so "imminent" finds
-/// "imminently". Looked up in place, with no word list.
-fn holds(text: &str, term: &str) -> bool {
-    let stem: String = term.chars().take(5).collect();
-    let whole = stem.len() == term.len();
-    let at_edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
-    text.match_indices(stem.as_str()).any(|(at, _)| {
-        at_edge(text[..at].chars().next_back())
-            && (!whole || at_edge(text[at + stem.len()..].chars().next()))
+/// A word of the search, as a text is searched for it: itself, or for one
+/// over five letters every word sharing its first five, so "imminent"
+/// finds "imminently".
+struct Term {
+    stem: String,
+    whole: bool,
+}
+
+impl Term {
+    fn new(word: &str) -> Self {
+        let stem: String = word.chars().take(5).collect();
+        let whole = stem.len() == word.len();
+        Self { stem, whole }
+    }
+
+    fn is(&self, word: &str) -> bool {
+        match self.whole {
+            true => word == self.stem,
+            false => word.starts_with(&self.stem),
+        }
+    }
+}
+
+/// A run of letters and digits in a text: its bytes, and how many
+/// characters come before it.
+#[derive(Clone)]
+struct Word {
+    bytes: Range<usize>,
+    nth: usize,
+}
+
+fn words_in(text: &str) -> impl Iterator<Item = Word> + '_ {
+    let mut chars = text.char_indices().enumerate();
+    std::iter::from_fn(move || {
+        let (nth, (start, _)) = chars.find(|(_, (_, c))| c.is_alphanumeric())?;
+        let end = chars.find(|(_, (_, c))| !c.is_alphanumeric());
+        let bytes = start..end.map_or(text.len(), |(_, (at, _))| at);
+        Some(Word { bytes, nth })
     })
 }
 
 /// What a hit shows of the item it quotes.
 pub struct Quoter {
-    /// The search's words, lowercased.
-    terms: Vec<String>,
+    terms: Vec<Term>,
 }
 
 impl Quoter {
     pub fn new(free_text: &str) -> Self {
-        let mut terms = words(free_text);
-        terms.sort();
-        terms.dedup();
-        Self { terms }
+        let mut typed = words(free_text);
+        typed.sort();
+        typed.dedup();
+        Self {
+            terms: typed.iter().map(|w| Term::new(w)).collect(),
+        }
     }
 
-    /// Twelve lines at most of `text`, what an item says, from the first
-    /// that holds one of the search's words, else from its first.
-    pub fn quote(&self, text: &str) -> String {
-        let lines: Vec<&str> = text.lines().collect();
-        let at = lines
-            .iter()
-            .position(|l| {
-                let line = l.to_lowercase();
-                self.terms.iter().any(|t| holds(&line, t))
-            })
-            .unwrap_or(0);
-        lines[at..]
-            .iter()
-            .take(12)
-            .copied()
-            .collect::<Vec<_>>()
-            .join("\n")
+    /// `text`, what an item says, from the line where [`Self::closest`]
+    /// begins, or from inside it where the line begins too far back to
+    /// show them; from its top when it holds none of the search's words.
+    pub fn quote<'t>(&self, text: &'t str) -> &'t str {
+        let from = self.closest(text).map_or(0, |found| {
+            let line = text[..found.start].rfind('\n').map_or(0, |at| at + 1);
+            match line >= earliest(text, &found) {
+                true => line,
+                false => sentence(text, &found),
+            }
+        });
+        text[from..].trim_end()
     }
 
-    /// `text`, what the chunk that matched by meaning says, from where a
-    /// row's length of it holds the most of the search's words: the first
-    /// such place, opening on the last sentence that keeps them all, or the
-    /// last line where no sentence does. All of it where it is short, or
-    /// holds none of them: its meaning matched and not its words.
+    /// `text`, what the chunk that matched by meaning says, from the
+    /// sentence where [`Self::closest`] begins. All of it where it is
+    /// short, or holds none of the search's words: its meaning matched and
+    /// not its words.
     pub fn quote_passage<'t>(&self, text: &'t str) -> &'t str {
-        let shown = |from: usize| {
-            let past = text[from..].char_indices().nth(PREVIEW_CHARS);
-            past.map_or(text.len(), |(at, _)| from + at)
-        };
-        if shown(0) == text.len() {
+        if text.char_indices().nth(PREVIEW_CHARS).is_none() {
             return text;
         }
-        let held = |from: usize, to: usize| {
-            let words = text[from..to].to_lowercase();
-            self.terms.iter().filter(|t| holds(&words, t)).count()
-        };
-        let starts = starts(text);
-        let Some((most, std::cmp::Reverse(first))) = starts
-            .iter()
-            .map(|&(from, _)| (held(from, shown(from)), std::cmp::Reverse(from)))
-            .max()
-            .filter(|(most, _)| *most > 0)
-        else {
-            return text;
-        };
-        let to = shown(first);
-        let from = starts
-            .iter()
-            .filter(|(from, _)| (first..to).contains(from) && held(*from, to) == most)
-            .max_by_key(|(from, sentence)| (*sentence, *from))
-            .map_or(first, |(from, _)| *from);
-        &text[from..]
+        self.closest(text)
+            .map_or(text, |found| &text[sentence(text, &found)..])
     }
+
+    /// The bytes from the first to the last of the search's words where a
+    /// row's length of `text` holds the most of them: of several such
+    /// places the one where they are closest together, then the first.
+    fn closest(&self, text: &str) -> Option<Range<usize>> {
+        let mut near: VecDeque<(usize, Word)> = VecDeque::new();
+        let mut held = vec![0usize; self.terms.len()];
+        let mut best = (0, Reverse(0));
+        let mut found = None;
+        for (term, word) in self.said_in(text) {
+            let past = word.nth + text[word.bytes.clone()].chars().count();
+            let (nth, end) = (word.nth, word.bytes.end);
+            held[term] += 1;
+            near.push_back((term, word));
+            while let Some((term, first)) = near.front() {
+                if past - first.nth <= PREVIEW_CHARS && held[*term] == 1 {
+                    break;
+                }
+                held[*term] -= 1;
+                near.pop_front();
+            }
+            let Some((_, first)) = near.front() else {
+                continue;
+            };
+            let most = held.iter().filter(|&&n| n > 0).count();
+            let place = (most, Reverse(nth - first.nth));
+            if place > best {
+                best = place;
+                found = Some(first.bytes.start..end);
+            }
+        }
+        found
+    }
+
+    /// Each of the search's words in `text`, in order, by its place in
+    /// `terms`. A word two of them find is given for each.
+    fn said_in<'a>(&'a self, text: &'a str) -> impl Iterator<Item = (usize, Word)> + 'a {
+        words_in(text).flat_map(move |word| {
+            let said = text[word.bytes.clone()].to_lowercase();
+            let finds = move |(_, term): &(usize, &Term)| term.is(&said);
+            let terms = self.terms.iter().enumerate().filter(finds);
+            terms.map(move |(at, _)| (at, word.clone()))
+        })
+    }
+}
+
+/// The furthest back a quote of `text` may start and still show all of
+/// `found`.
+fn earliest(text: &str, found: &Range<usize>) -> usize {
+    let mut back = text[..found.end].char_indices().rev();
+    back.nth(PREVIEW_CHARS - 1).map_or(0, |(at, _)| at)
+}
+
+/// The last sentence of `text` that shows all of `found`, or the last line
+/// where no sentence does, or else `found` itself.
+fn sentence(text: &str, found: &Range<usize>) -> usize {
+    let shows = earliest(text, found)..=found.start;
+    starts(&text[..found.end])
+        .into_iter()
+        .filter(|(from, _)| shows.contains(from))
+        .max_by_key(|(from, sentence)| (*sentence, *from))
+        .map_or(found.start, |(from, _)| from)
 }
 
 /// Where a quote of `text` may start, and whether a sentence does there:
@@ -281,11 +348,10 @@ mod tests {
         assert_eq!(landed(None, Some(&whole), true), at(CHAT, CHAT));
     }
 
-    /// The quote starts at the first line holding one of the search's
-    /// words, or a word sharing its first five letters; with none, at the
-    /// first line.
+    /// The quote starts at the line holding the search's word, or one
+    /// sharing its first five letters; with none, at the first line.
     #[test]
-    fn a_quote_starts_at_the_first_line_holding_a_search_word() {
+    fn a_quote_starts_at_the_line_holding_a_search_word() {
         let said = "## Assistant\nsecond message text\n";
         for terms in ["Second message", "seconds"] {
             assert_eq!(Quoter::new(terms).quote(said), "second message text");
@@ -294,6 +360,39 @@ mod tests {
             Quoter::new("tea").quote(said),
             "## Assistant\nsecond message text"
         );
+    }
+
+    /// A long item says a common word of the search long before the passage
+    /// that was typed; the quote starts at the passage.
+    #[test]
+    fn a_quote_starts_where_the_words_are_closest_together() {
+        let dull = "Nothing happened on deck twelve all day.\n".repeat(20);
+        let said = format!(
+            "A stubborn door on deck two.\n{dull}The proud captain was away.\n{dull}\
+             \"Stubborn, proud Klingon!\" cried Picard.\n{dull}"
+        );
+        let quote = |typed: &str| Quoter::new(typed).quote(&said);
+        let starts = |typed: &str, with: &str| {
+            let quote = quote(typed);
+            assert!(quote.starts_with(with), "{typed}: {quote}");
+        };
+        starts("stubborn proud klingon", "\"Stubborn, proud Klingon!");
+        starts("proud stubborn", "\"Stubborn, proud Klingon!");
+        starts("stubborn", "A stubborn door");
+        starts("proud", "The proud captain");
+    }
+
+    /// Where the words are far into one long line, the quote starts at
+    /// their sentence, and at the words where that is long too.
+    #[test]
+    fn a_quote_shows_its_words_wherever_they_are_on_a_line() {
+        let dull = "Nothing happened on deck twelve all day. ".repeat(20);
+        let said = format!("{dull}Then Mr. Worf raged at the Romulans. {dull}");
+        let quote = Quoter::new("worf romulans").quote(&said);
+        assert!(quote.starts_with("Then Mr. Worf raged"), "{quote}");
+        let unended = said.replace('.', ",");
+        let quote = Quoter::new("worf romulans").quote(&unended);
+        assert!(quote.starts_with("Worf raged"), "{quote}");
     }
 
     /// A hit by meaning is quoted from its chunk where it is shown at the
