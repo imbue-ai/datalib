@@ -3,13 +3,13 @@
 //! filters on a row's text by the time the words get here (`db.rs`).
 
 use datalib_query::tokenize;
-use datalib_search_index::WordsQuery;
+use datalib_search_index::{Term, WordsQuery};
 
 use crate::db::{fts5_word, phrase};
 
 /// Every word required ([`WordsQuery::every`]). `None` with no word.
 pub fn fts5_query(s: &str) -> Option<WordsQuery> {
-    let words: Vec<String> = tokenize(s).iter().map(|w| fts5_word(w)).collect();
+    let words: Vec<Term> = tokenize(s).iter().map(|w| fts5_word(w)).collect();
     WordsQuery::every(&words)
 }
 
@@ -19,15 +19,15 @@ pub fn fts5_query(s: &str) -> Option<WordsQuery> {
 pub fn fts5_phrase_query(s: &str) -> Option<WordsQuery> {
     let words = tokenize(s);
     (words.len() >= 2)
-        .then(|| WordsQuery::every(&[phrase(&words.join(" "))]))
+        .then(|| WordsQuery::every(&[phrase(&words.join(" ")).into()]))
         .flatten()
 }
 
 /// Each word apart, for `Reader::page_words`: a page holds the words
 /// between its pieces where a message holds them all at once. `None` for
 /// fewer than two, which [`fts5_query`] already asks of each piece.
-pub fn fts5_page_terms(s: &str) -> Option<Vec<String>> {
-    let words: Vec<String> = tokenize(s).iter().map(|w| fts5_word(w)).collect();
+pub fn fts5_page_terms(s: &str) -> Option<Vec<Term>> {
+    let words: Vec<Term> = tokenize(s).iter().map(|w| fts5_word(w)).collect();
     (words.len() >= 2).then_some(words)
 }
 
@@ -105,7 +105,7 @@ mod fts5_tests {
     fn a_pages_words_are_asked_one_at_a_time() {
         assert_eq!(
             fts5_page_terms("bedroom air").unwrap(),
-            [r#""bedroom""#, r#""air""#]
+            [r#""bedroom""#, r#""air""#].map(|w| Term::from(w.to_string()))
         );
         assert_eq!(fts5_page_terms("bedroom"), None);
     }

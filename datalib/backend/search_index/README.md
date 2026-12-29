@@ -264,9 +264,12 @@ and written without touching another. Its three columns:
 `bm25` weighs them 2, 1 and 0.3: a word the row says itself counts
 over three times one it is only filed under, so a message that says
 "warp" ranks above one that is only in the `Warp core` folder. A search
-asks through `bm25_counted_once` (`bm25.rs`), which scores the same but
-reads the list of a word's rows once for all the search's statements,
-where `bm25` reads it for each.
+asks through `bm25_counted` (`bm25.rs`), which scores the same but is told
+how many rows hold each word, where `bm25` reads the whole list of a
+word's rows to count them, for each statement. `Reader::rows_matching`
+counts them, and `WordCounts` keeps the counts from one search to the next
+until the index is written: a word such as "the" takes tens of
+milliseconds to count on a large library, and is in every other search.
 
 Every word typed is required, each quoted, so none is matched as a
 prefix (`fts5_query` in `unified_grid_and_search_index/src/hits/lex.rs`,
@@ -290,8 +293,9 @@ messages is found by meaning, not by its words. A page
 pieces and their context, as long as its pieces say one of them
 (`Reader::page_words`), ranked below one that says them in one place.
 That takes one lookup per word. The rarest word goes first, and each one
-after it is scored only in the pages still left, so a word such as "the"
-costs little beside a rare one.
+after it is looked for only in the pages still left. When those are a
+few, FTS5 is asked about each of their pieces in turn; when they are
+many, reading the word's whole list is quicker (`few_enough_to_ask`).
 `Reader::words` takes each document's best message in SQL before its
 cut, so one long chat cannot fill the cut by itself.
 

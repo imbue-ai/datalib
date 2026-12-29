@@ -6,7 +6,7 @@ use std::sync::Arc;
 use datalib_search_index::{
     chunk::{chunk_hash, four_bytes_a_token},
     ChunkedDoc, FiledImage, Index, IndexDoc, IndexSection, InferenceCache, Kept, KeptDocuments,
-    OwnPhrases, Reader, WordsQuery,
+    Reader, Term, WordsQuery,
 };
 use datalib_sql::{test_sql_id, Sql};
 
@@ -133,8 +133,8 @@ fn half(v: &[f32]) -> Vec<u16> {
         .collect()
 }
 
-fn terms(words: &[&str]) -> Vec<String> {
-    words.iter().map(|w| format!("\"{w}\"")).collect()
+fn terms(words: &[&str]) -> Vec<Term> {
+    words.iter().map(|w| format!("\"{w}\"").into()).collect()
 }
 
 /// Every word, each whole, in one message.
@@ -212,19 +212,6 @@ async fn a_document_answers_once_at_its_best_message() {
         .await
         .unwrap();
     assert_eq!(ids(&narrowed), ["other"]);
-    let not_breach = f
-        .reader
-        .words(
-            &WordsQuery {
-                text: "{title body} : (\"breach\" NOT \"warp\")".into(),
-                own: OwnPhrases::All,
-            },
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    assert!(not_breach.is_empty(), "the breach is said with warp");
     f.reader.close().await;
 }
 
@@ -661,7 +648,7 @@ async fn a_grid_index_no_keyword_pass_has_run_on_is_no_index_yet() {
     assert!(Reader::open(&grid, &cache).await.unwrap().is_some());
 }
 
-fn page_terms(words: &[&str]) -> Vec<String> {
+fn page_terms(words: &[&str]) -> Vec<Term> {
     terms(words)
 }
 
