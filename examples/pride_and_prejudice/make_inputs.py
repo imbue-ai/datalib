@@ -4,8 +4,8 @@ shapes a real export or app leaves: her letters as a Google Takeout
 `.ics`, her texts with Jane as a Messages `chat.db`, her photographs as a
 Photos library, her family's WhatsApp as the spec `whatsapp-make-fixture`
 encrypts, her walks as the spec `datalib-step synthesize garmin`
-answers, her places on Google Maps as a Google Takeout folder, and a
-Markdown note on how every picture in them was made. `build_library.py` runs `write_all`; the source each lands in
+answers, her GPS tracks as `.gpx` files (`tracks.py`), her places on
+Google Maps as a Google Takeout folder, and a Markdown note on how every picture in them was made. `build_library.py` runs `write_all`; the source each lands in
 is named in README.md.
 
     make_inputs.py <out_dir>
@@ -36,6 +36,7 @@ import make_apple_photos_library
 from pictures import MODEL, plan, portrait_id, read_drawn, read_made
 from scenes import write_novel
 from story import Beat, Image, Person, Place, Story, load
+from tracks import write_tracks
 
 UNIX = datetime(1970, 1, 1, tzinfo=UTC)
 APPLE = datetime(2001, 1, 1, tzinfo=UTC)
@@ -817,6 +818,7 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
         "photos": out / "photos" / "Elizabeth.photoslibrary",
         "whatsapp": out / "whatsapp.json",
         "walks": out / "garmin.json",
+        "tracks": out / "tracks" / "GPS tracks",
         "drive": out / "drive" / "drive.json",
         "places": out / "places" / "Takeout",
         "pictures": out / "pictures" / NOTE_TITLE,
@@ -832,8 +834,12 @@ def write_all(story: Story, out: Path) -> dict[str, Path]:
     (out / "whatsapp_pictures.json").write_text(
         json.dumps({rel: str(p) for rel, p in pictures.items()}, indent=1)
     )
-    paths["walks"].write_text(
-        json.dumps(garmin_spec(story), indent=1, ensure_ascii=False)
+    garmin = garmin_spec(story)
+    paths["walks"].write_text(json.dumps(garmin, indent=1, ensure_ascii=False))
+    write_tracks(
+        story,
+        [a["listing"]["activityId"] for a in garmin["activities"]],
+        paths["tracks"],
     )
     drive_spec, drive_pictures = drive.spec(story)
     paths["drive"].parent.mkdir(parents=True)

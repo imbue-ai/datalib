@@ -50,6 +50,37 @@ at = 1812-07-06T14:17:00+00:00
 place = "dovedale"
 
 [[beat]]
+kind = "journey"
+at = 1812-07-22T14:10:00+00:00
+name = "Blenheim to Kenilworth"
+folder = "The northern tour"
+description = """In my uncle's carriage, with the windows down. My aunt has a story for
+every milestone."""
+
+[[beat.stop]]
+name = "Blenheim"
+lat = 51.8413
+lon = -1.3610
+note = "Too grand to be comfortable. I had rather have the park than the house."
+
+[[beat.stop]]
+name = "The Red Horse, Shipston"
+lat = 52.0630
+lon = -1.6230
+note = "A cold luncheon, and fresh horses."
+
+[[beat.stop]]
+name = "Warwick Castle"
+lat = 52.2797
+lon = -1.5853
+note = "Seen from the bridge. My uncle asked about the fishing."
+
+[[beat.stop]]
+place = "kenilworth"
+note = "In time for the last of the light on the ruins."
+arrive = 1812-07-22T20:30:00+00:00
+
+[[beat]]
 kind = "photo"
 at = 1812-07-22T20:50:00+00:00
 image = "kenilworth_dusk"
@@ -81,6 +112,7 @@ minutes = 176
 avg_hr = 112
 max_hr = 138
 place = "dovedale"
+way = [[53.0597, -1.7790], [53.0665, -1.7855], [53.0790, -1.7870], [53.0900, -1.7930], [53.0790, -1.7870], [53.0665, -1.7855], [53.0571, -1.7741]]
 description = """Up the dale past Thorpe Cloud to the stepping stones and on to the
 rocks my aunt calls the Twelve Apostles. My uncle fished. What are men to rocks
 and mountains?"""
@@ -110,6 +142,30 @@ stars = 5
 text = """The stepping stones are perfectly safe, whatever my aunt says of them. Come
 before the carriages do, and walk on past the stones, where the rocks stand
 about like a congregation and are a good deal quieter than ours."""
+
+[[beat]]
+kind = "journey"
+at = 1812-08-02T14:20:00+00:00
+chapter = 42
+name = "Matlock to Lambton"
+folder = "The northern tour"
+description = """Towards the little town where my aunt lived as a girl, all the
+principal wonders of the country having been seen."""
+
+[[beat.stop]]
+place = "matlock"
+note = "My aunt has her spar for the chimney-piece. It weighs as much as Lydia's trunk."
+
+[[beat.stop]]
+name = "Haddon Hall"
+lat = 53.1938
+lon = -1.6499
+note = "Shut up, and all the better for it."
+
+[[beat.stop]]
+place = "lambton"
+note = "The inn. My aunt knew the landlord's mother."
+arrive = 1812-08-02T16:20:00+00:00
 
 [[beat]]
 kind = "email"
@@ -235,6 +291,40 @@ that I am not afraid of requesting it.
 Jane"""
 
 [[beat]]
+kind = "journey"
+at = 1812-08-04T10:05:00+00:00
+name = "To Pemberley, through the woods"
+folder = "The northern tour"
+description = """Only to see the house. The chambermaid says the family are away."""
+
+[[beat.stop]]
+place = "lambton"
+
+[[beat.stop]]
+name = "The lodge, Pemberley"
+lat = 53.2395
+lon = -1.6330
+note = "Turned in at the lodge, my spirits in a high flutter."
+
+[[beat.stop]]
+name = "The top of the rise, Pemberley woods"
+lat = 53.2338
+lon = -1.6204
+note = """Where the wood ceases, and the eye is instantly caught by the house. I
+have never seen a place for which nature had done more."""
+
+[[beat.stop]]
+name = "The bridge in the park, Pemberley"
+lat = 53.2237
+lon = -1.6147
+note = "Down the hill and over the water."
+
+[[beat.stop]]
+place = "pemberley"
+note = "At the door. Asked for the housekeeper."
+arrive = 1812-08-04T11:40:00+00:00
+
+[[beat]]
 kind = "event"
 at = 1812-08-04T11:00:00+00:00
 end = 1812-08-04T15:00:00+00:00
@@ -298,6 +388,7 @@ minutes = 82
 avg_hr = 101
 max_hr = 148
 place = "pemberley"
+way = [[53.2200, -1.6170], [53.2145, -1.6130], [53.2190, -1.6060], [53.2260, -1.6065], [53.2283, -1.6097], [53.2247, -1.6139]]
 description = """Round the lake and back by the woods, slowly, because my aunt was
 tired, and because he walked with us. Highest heart rate of the summer, and
 not on a hill."""
@@ -394,6 +485,42 @@ gone off with Mr. Wickham, and they are not married. Mr. Darcy walked
 in as I was reading, and I told him. I could not help it. He walked up and
 down the room with his brow contracted. I am sure I shall never see him
 again. We leave Lambton within the hour."""
+
+[[beat]]
+kind = "journey"
+at = 1812-08-07T10:15:00+00:00
+chapter = 47
+name = "Home from Lambton"
+folder = "The northern tour"
+description = """As fast as four horses would go, and one night on the road. Lydia was
+never out of my thoughts."""
+
+[[beat.stop]]
+place = "lambton"
+
+[[beat.stop]]
+name = "The Bell, Leicester"
+lat = 52.6369
+lon = -1.1310
+note = "No letter from my father."
+
+[[beat.stop]]
+name = "The George, Northampton"
+lat = 52.2370
+lon = -0.8960
+note = "Four hours' sleep, and none of it mine."
+arrive = 1812-08-07T21:40:00+00:00
+leave = 1812-08-08T05:30:00+00:00
+
+[[beat.stop]]
+name = "Dunstable"
+lat = 51.8860
+lon = -0.5210
+
+[[beat.stop]]
+place = "longbourn"
+note = "By dinner-time. The little Gardiners were on the steps, capering."
+arrive = 1812-08-08T15:45:00+00:00
 
 [[beat]]
 kind = "whatsapp"
@@ -862,6 +989,7 @@ minutes = 158
 avg_hr = 108
 max_hr = 151
 place = "longbourn"
+way = [[51.8036, -0.1159], [51.8010, -0.1000], [51.8130, -0.0960], [51.8190, -0.1150], [51.8125, -0.1330], "longbourn"]
 description = """Kitty went in to see Maria; we went on. I thanked him for Lydia. He
 said "If you will thank me, let it be for yourself alone." Then: "You are too
 generous to trifle with me. If your feelings are still what they were last
@@ -1145,6 +1273,7 @@ minutes = 71
 avg_hr = 92
 max_hr = 106
 place = "pemberley"
+way = [[53.2283, -1.6097], [53.2260, -1.6065], [53.2190, -1.6060], [53.2145, -1.6130], [53.2200, -1.6170], [53.2247, -1.6139]]
 description = """The same path as in August, the other way round, in a hard frost. The
 Gardiners come next week; Georgiana says she has never heard anyone talk to
 her brother as I do."""

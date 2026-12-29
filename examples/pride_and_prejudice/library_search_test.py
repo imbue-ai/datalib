@@ -136,7 +136,21 @@ SEARCHES = [
             "photos": ["By the stables"],
             "places": ["Pemberley"],
             "walks": ["Pemberley park, round the water"],
+            "tracks": [
+                "Pemberley park, round the water",
+                "To Pemberley, through the woods",
+            ],
         },
+    ),
+    # A waypoint by what she wrote there, and whatever track passed a place.
+    Search(
+        '"high flutter" source:tracks semantic:off',
+        {"tracks": ["The lodge, Pemberley"]},
+    ),
+    Search(
+        "near:52.6369,-1.1310,2km",
+        {"tracks": ["The Bell, Leicester", "Home from Lambton"]},
+        only=True,
     ),
     Search('label:"From F. D."', {"letters": ["Be not alarmed, Madam"]}, only=True),
     # By what a picture shows and what is said about it: no result holds
@@ -279,6 +293,23 @@ class LibrarySearchTest(unittest.TestCase):
         }
         self.assertTrue(wrote)
         self.assertEqual(sorted(wrote - self.linked), [])
+
+    def test_the_tracks_are_files_inside_the_library(self) -> None:
+        # The track view reads a file from where its scan says it was, so a
+        # folder of the build's would leave nothing to draw.
+        scanned = self.run_tool(
+            "datalib-doltlite",
+            "-readonly",
+            "-json",
+            str(self.root / "tracks/ingest/entities.doltlite_db"),
+            "SELECT m.root, p.id FROM gpx_scan_meta m JOIN gpx_paths p",
+        )
+        files = [Path(row["root"], row["id"]) for row in json.loads(scanned)]
+        self.assertEqual(len(files), 17)
+        for file in files:
+            with self.subTest(str(file)):
+                self.assertFalse(file.is_absolute())
+                self.assertTrue((self.root / file).is_file())
 
     def test_every_source_has_a_name_a_person_would_give_it(self) -> None:
         named = self.index(

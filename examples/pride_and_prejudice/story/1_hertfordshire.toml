@@ -120,6 +120,7 @@ minutes = 78
 avg_hr = 112
 max_hr = 134
 place = "longbourn"
+way = [[51.8031, -0.1318], [51.8112, -0.1452], [51.8190, -0.1380], "longbourn"]
 description = "Up Oakham Mount alone. The only quiet hour of the day."
 
 [[beat]]
@@ -342,6 +343,7 @@ minutes = 58
 avg_hr = 134
 max_hr = 158
 place = "longbourn"
+way = [[51.8030, -0.0980], "netherfield"]
 description = """Field after field at a quick pace, jumping over stiles and
 springing over puddles with impatient activity. Arrived with weary ankles,
 dirty stockings, and a face glowing with the warmth of exercise."""
@@ -394,6 +396,7 @@ minutes = 19
 avg_hr = 101
 max_hr = 117
 place = "netherfield"
+way = [[51.8236, -0.0900], [51.8230, -0.0862], [51.8212, -0.0913]]
 description = """Met Mr. Darcy, Mrs. Hurst and Miss Bingley on the path, which
 only held three. "You are charmingly grouped, and appear to uncommon
 advantage. The picturesque would be spoilt by admitting a fourth. Good-bye."
