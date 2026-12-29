@@ -3,6 +3,7 @@
 //! plays tile.openstreetmap.org and counts what it was asked, so nothing
 //! here reaches the network.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -13,6 +14,7 @@ use axum::response::IntoResponse;
 use datalib_http::map_tiles::MapTiles;
 use datalib_http::{router, AppState};
 use datalib_remote_fetch::RemotePolicy;
+use datalib_sql::test_sql;
 use tower::ServiceExt;
 
 use crate::support::{state, TEST_TOKEN};
@@ -66,18 +68,26 @@ async fn tile(State(up): State<Arc<Upstream>>, headers: HeaderMap) -> axum::resp
     (cache, [(header::CONTENT_TYPE, "image/png")], PNG).into_response()
 }
 
-/// A server for a fresh root whose tiles come from a stand-in host, with
-/// the switch turned on.
-async fn server(root: &std::path::Path) -> (axum::Router, Arc<Upstream>) {
-    let (app, up) = server_as_found(root).await;
-    let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":true}"#).await;
-    assert_eq!(status, StatusCode::OK);
+/// A machine with one library, whose switch is on, and its tile store.
+async fn server(machine: &Path) -> (axum::Router, Arc<Upstream>) {
+    let (app, up) = server_as_found(machine).await;
+    turn_on(&app).await;
     (app, up)
 }
 
-/// A server for a root, its settings as they are, whose tiles come from a
-/// stand-in host.
-async fn server_as_found(root: &std::path::Path) -> (axum::Router, Arc<Upstream>) {
+async fn turn_on(app: &axum::Router) {
+    let (status, _) = call(app, "PUT", "/api/map_tiles", r#"{"on":true}"#).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// The same, its settings as they are.
+async fn server_as_found(machine: &Path) -> (axum::Router, Arc<Upstream>) {
+    serve(&machine.join("library"), &machine.join("tiles")).await
+}
+
+/// A server for the library `root` with its tiles in `tiles`, which come
+/// from a stand-in host.
+async fn serve(root: &Path, tiles: &Path) -> (axum::Router, Arc<Upstream>) {
     let up = Arc::new(Upstream::default());
     up.answer_with("max-age=3600");
     let host = axum::Router::new()
@@ -89,8 +99,11 @@ async fn server_as_found(root: &std::path::Path) -> (axum::Router, Arc<Upstream>
     let local = RemotePolicy {
         allow_private: true,
     };
+    std::fs::create_dir_all(root).unwrap();
+    let map_tiles = MapTiles::open_from(tiles, &origin, local).await;
+    map_tiles.bring_forward(root).await;
     let state = AppState {
-        map_tiles: MapTiles::open_from(root, &origin, local).await,
+        map_tiles,
         ..state(root).await
     };
     (router(state), up)
@@ -227,34 +240,99 @@ async fn a_tile_upstream_says_not_to_store_is_not_kept() {
     assert_eq!(settings(&app).await["held"]["tiles"], 0);
 }
 
-/// A tile an older build kept as a file is moved into the store and
-/// served from it with no request upstream, and the files are gone.
+/// Two libraries on one machine draw from one store: a tile one fetched
+/// the other never asks for, one limit holds for both, and each keeps its
+/// own switch.
 #[tokio::test]
-async fn a_tile_an_older_build_kept_is_brought_forward() {
+async fn two_libraries_share_the_tiles_and_the_limit_but_not_the_switch() {
     let tmp = tempfile::tempdir().unwrap();
-    let kept = tmp.path().join("system/map_tiles/0/0/0.png");
-    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
-    std::fs::write(&kept, b"\x89PNG kept").unwrap();
-    let st = state(tmp.path()).await;
-    let tiles = MapTiles::open_from(
-        tmp.path(),
-        "http://127.0.0.1:9",
-        RemotePolicy {
-            allow_private: true,
-        },
-    )
-    .await;
-    tiles.bring_forward(tmp.path()).await;
-    let app = router(AppState {
-        map_tiles: tiles,
-        ..st
-    });
-    let (status, _) = call(&app, "PUT", "/api/map_tiles", r#"{"on":true}"#).await;
+    let tiles = tmp.path().join("tiles");
+    let (home, up) = serve(&tmp.path().join("home"), &tiles).await;
+    let (work, work_up) = serve(&tmp.path().join("work"), &tiles).await;
+    turn_on(&home).await;
+    let (status, _, _) = tile_at(&home, "0/0/0").await;
+    assert_eq!((status, up.sent()), (StatusCode::OK, (1, 0)));
+
+    let (status, _, _) = tile_at(&work, "0/0/0").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    turn_on(&work).await;
+    let (status, _, body) = tile_at(&work, "0/0/0").await;
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, PNG));
+    assert_eq!(work_up.sent(), (0, 0));
+
+    let limit = r#"{"limit_bytes":100000000}"#;
+    let (status, _) = call(&home, "PUT", "/api/map_tiles", limit).await;
     assert_eq!(status, StatusCode::OK);
-    let (status, body) = call(&app, "GET", "/api/map_tiles/0/0/0", "").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, b"\x89PNG kept");
-    assert!(!tmp.path().join("system/map_tiles").exists());
+    assert_eq!(settings(&work).await["limit_bytes"], 100_000_000);
+}
+
+/// What an older build kept in the library, as files and then in a store of
+/// its own beside a limit, is moved to the shared store and served from it
+/// with no request upstream. Nothing is left in the library but the switch.
+#[tokio::test]
+async fn what_an_older_build_kept_is_brought_forward() {
+    let tmp = tempfile::tempdir().unwrap();
+    let system = tmp.path().join("library/system");
+    let file = system.join("map_tiles/1/0/0.png");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"\x89PNG a file").unwrap();
+    let setting = system.join("map_tiles.json");
+    std::fs::write(&setting, r#"{"on":true,"limit_bytes":70000000}"#).unwrap();
+    // The table as 0.65 made it.
+    let store = system.join("open_street_map_cache.sqlite");
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(datalib_runtime::plain_sqlite::uri(&store))
+                .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    for sql in [
+        test_sql!(
+            "CREATE TABLE map_tiles (z INTEGER NOT NULL, x INTEGER NOT NULL, y INTEGER NOT NULL, \
+             size_bytes INTEGER NOT NULL, etag TEXT, last_modified TEXT, cache_control TEXT, \
+             stale_at_utc TEXT NOT NULL, used_at_utc TEXT NOT NULL, tz_offset TEXT NOT NULL, \
+             png BLOB NOT NULL, PRIMARY KEY (z, x, y))"
+        ),
+        test_sql!(
+            "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 449) \
+             INSERT INTO map_tiles SELECT 9, i, 0, 11, '\"e\"', NULL, 'max-age=9', \
+             '9999-01-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00', '+01:00', \
+             x'89504e472061207374' || printf('%02d', i % 100) FROM n"
+        ),
+    ] {
+        sql.query().execute(&pool).await.unwrap();
+    }
+    pool.close().await;
+
+    let (app, up) = server_as_found(tmp.path()).await;
+    let s = settings(&app).await;
+    assert_eq!(s["held"]["tiles"], 451);
+    assert_eq!(s["limit_bytes"], 70_000_000);
+    let (status, _, body) = tile_at(&app, "1/0/0").await;
+    assert_eq!(
+        (status, &body[..]),
+        (StatusCode::OK, &b"\x89PNG a file"[..])
+    );
+    let (status, _, body) = tile_at(&app, "9/449/0").await;
+    assert_eq!(
+        (status, &body[..]),
+        (StatusCode::OK, &b"\x89PNG a st49"[..])
+    );
+    assert_eq!(up.sent(), (0, 0));
+
+    assert_eq!(std::fs::read_to_string(&setting).unwrap(), r#"{"on":true}"#);
+    let left: Vec<_> = std::fs::read_dir(&system)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.contains("tile") || name.contains("street"))
+        .collect();
+    assert_eq!(left, ["map_tiles.json"]);
 }
 
 /// A library starts with the switch off and no limit: no tile is served,
@@ -343,6 +421,6 @@ async fn a_tile_outside_its_zoom_and_bad_settings_are_refused() {
         let (status, _) = call(&app, "PUT", "/api/map_tiles", body).await;
         assert!(status.is_client_error(), "{body}: {status}");
     }
-    assert!(!tmp.path().join("system/map_tiles.json").exists());
+    assert!(!tmp.path().join("library/system/map_tiles.json").exists());
     assert_eq!(up.sent(), (0, 0));
 }

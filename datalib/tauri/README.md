@@ -267,9 +267,11 @@ directory:
   every other connection and every name lookup is refused. The app does
   not check for updates either.
 - **Writes in library**: nothing in the library writes outside its folder,
-  but for Metal's cache of compiled shaders (`com.apple.metal` in the
-  user's cache folder), without which every start of a program that embeds
-  on the GPU compiles them again, about 5 seconds.
+  but to two caches. One is Metal's, of compiled shaders (`com.apple.metal`
+  in the user's cache folder), without which every start of a program that
+  embeds on the GPU compiles them again, about 5 seconds. The other is the
+  OpenStreetMap tiles every library shares
+  (`~/Library/Caches/imbue/openstreetmap-tiles`).
   The temp folder and the file fingerprint cache move into it
   (`system/tmp`, `system/fingerprint_cache`).
 

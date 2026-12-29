@@ -141,9 +141,10 @@ as you. The Places map draws the outlines it carries under your data. Its
 **OpenStreetMap** switch, off until you turn it on, draws OpenStreetMap's map
 there instead: opening the map then fetches the tiles for the area you look at
 from tile.openstreetmap.org, which learns that area and your IP address. The
-app keeps each tile for as long as OpenStreetMap says it is current, in a file
-of its own with no size limit until you set one in *Manage › Settings*, and
-with no network draws an area you looked at before from what it kept. The Mac app can ask GitHub whether there is a newer Datalib, which
+app keeps each tile for as long as OpenStreetMap says it is current, and with
+no network draws an area you looked at before from what it kept. Your libraries
+share the kept tiles, in your account's cache folder, with no size limit until
+you set one in *Manage › Settings*. The Mac app can ask GitHub whether there is a newer Datalib, which
 shows GitHub your IP address: when you click **Check for Updates** in its
 Settings, or each time it starts if you tick the box there, which is off until
 you do. The one thing that sends your data elsewhere is opt-in: a source you set to embed on Modal sends

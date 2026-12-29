@@ -30,7 +30,7 @@ export function networkTitle(s: LockdownState): string {
 export function writesTitle(s: LockdownState): string {
   return [
     s.writes
-      ? "Writes in library: no library writes outside its own folder, except to macOS's cache of compiled GPU code."
+      ? "Writes in library: no library writes outside its own folder, except to macOS's cache of compiled GPU code and the map tiles every library shares."
       : "Writes anywhere: libraries may write outside their folders.",
     EVERY,
     s.writes

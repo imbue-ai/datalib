@@ -70,25 +70,10 @@
                                                   proxy fetched
 <data_root>/system/remote_media/<sha256>          the bytes that proxy kept, read by a
                                                   source's download; on most roots absent
-<data_root>/system/map_tiles.json                 whether the places map may fetch
-                                                  OpenStreetMap's tiles, and how many bytes
-                                                  of them to keep: `{"on": bool,
-                                                  "limit_bytes": n | null}`, off and no
-                                                  limit when absent (`http/src/map_tiles/`)
-<data_root>/system/open_street_map_cache.sqlite   the OpenStreetMap tiles the places map
-                                                  drew, each with the validators,
-                                                  Cache-Control and lifetime upstream
-                                                  sent; past the limit the least
-                                                  recently used go. Plain
-                                                  SQLite, written only by `datalib-http`.
-                                                  A map with no network draws from it, so
-                                                  an older shape climbs its ladder
-                                                  (`map_tiles/store.rs`) and keeps its
-                                                  tiles; one no rung leads from is refused,
-                                                  not emptied. Deleting it loses only what
-                                                  can be fetched again online. An older
-                                                  build's `system/map_tiles/<z>/<x>/<y>.png`
-                                                  files are moved into it at boot
+<data_root>/system/map_tiles.json                 whether this library's maps may draw
+                                                  OpenStreetMap's tiles: `{"on": bool}`,
+                                                  off when absent (`http/src/map_tiles/`).
+                                                  The tiles are outside the library (below)
 <data_root>/system/runs/runs.sqlite               every invocation, log line and metric, and
                                                   every process that wrote one (`logging.md`);
                                                   plain SQLite. Its own directory, so the
@@ -195,6 +180,24 @@ the measurement.
 
 Who writes which line of it, how to add one, and how to read it is
 [`logging.md`](logging.md).
+
+## The map tiles, outside every data root
+
+`~/Library/Caches/imbue/openstreetmap-tiles/tiles-v1.sqlite` on a mac, else
+`$XDG_CACHE_HOME/imbue/…` or `~/.cache/imbue/…`: each OpenStreetMap tile a map
+drew, with the validators, Cache-Control and lifetime upstream sent, and the
+most bytes to keep, past which the least recently used go. Plain SQLite.
+
+- **Every library's `datalib-http` reads and writes it, and so may another map
+  app.** So it holds nothing of Datalib's version, and a change to its tables is
+  a new file name (the header of `http/src/map_tiles/store.rs`).
+- **`DATALIB_MAP_TILES_DIR` names another folder.** The docker image sets it to
+  `/data/system/openstreetmap-tiles`, which outlives the container.
+- **Deleting it loses only what can be fetched again online**, and a map with no
+  network draws from it.
+- What an older build kept in the library, `system/open_street_map_cache.sqlite`
+  and `system/map_tiles/`, is moved into it at boot, and so is the limit that
+  `system/map_tiles.json` held, unless one was chosen since.
 
 ## The curated stores
 

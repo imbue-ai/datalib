@@ -111,7 +111,9 @@ Datalib. A build of Datalib from source is asked too, or refused.
 - **The app keeps what it writes while it runs inside the folder**: the
   server's log, its temp files, and the token and secret that open the
   library's servers. The pages it shows are not kept in the app's web
-  cache, which is outside the folder.
+  cache, which is outside the folder. Map tiles are the exception: once
+  you turn OpenStreetMap on, they are kept in a folder all your libraries
+  share.
 - **Nothing hands the library to another app.** The folder button on a
   protected row is disabled, and **Browse** refuses a protected
   library's raw stores, since Finder or Terminal would have to be let

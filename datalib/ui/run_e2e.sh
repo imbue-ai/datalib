@@ -282,6 +282,7 @@ export DATALIB_TEST_E2E_PLAYBACK_DIR="$PLAYBACK_STAGE"
 # The specs' syncs scan roots under this run dir, gone by the next run;
 # in the host's fingerprint cache every path would stay as a dead row.
 export DATALIB_CACHE_DIR="$DATALIB_TEST_E2E_RUN_DIR/fingerprint_cache"
+export DATALIB_MAP_TILES_DIR="$DATALIB_TEST_E2E_RUN_DIR/map_tiles"
 
 cd "$UI_DIR"
 exec "${PLAYWRIGHT_CMD[@]}" "$@"

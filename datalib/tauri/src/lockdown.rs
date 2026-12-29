@@ -1,7 +1,7 @@
 //! Lockdown, on macOS: two switches that hold a whole library to this
 //! machine. One refuses every connection that does not stay on it; the
-//! other refuses every write outside the library's folder but Metal's
-//! cache of compiled shaders. The shell starts
+//! other refuses every write outside the library's folder but to Metal's
+//! cache of compiled shaders and the map tiles. The shell starts
 //! `datalib-http` inside a `sandbox-exec` profile that every process it
 //! starts inherits, so the server, the runner, each step and each applet
 //! are held alike. README.md, "Lockdown", says what each switch costs.
@@ -107,16 +107,18 @@ impl Profile {
 }
 
 /// What the write lock leaves writable: the library's folder, its server
-/// root when that is elsewhere, and Metal's shader cache. `library` and
-/// `root` are as macOS names them once every link is followed, since the
-/// profile compares real paths.
-pub fn writable(library: &Path, root: &Path) -> Vec<PathBuf> {
+/// root when that is elsewhere, Metal's shader cache, and `map_tiles`, the
+/// folder of OpenStreetMap tiles every library shares, when there is one.
+/// Each is as macOS names it once every link is followed, since the profile
+/// compares real paths.
+pub fn writable(library: &Path, root: &Path, map_tiles: Option<PathBuf>) -> Vec<PathBuf> {
     let mut writable = vec![library.to_path_buf()];
     if !root.starts_with(library) {
         writable.push(root.to_path_buf());
     }
     #[cfg(target_os = "macos")]
     writable.extend(metal_cache_dir());
+    writable.extend(map_tiles);
     writable
 }
 
@@ -321,20 +323,28 @@ mod tests {
         assert_eq!(args[2], "-p");
     }
 
-    /// Metal's cache is written under the write lock, and nothing else in
-    /// the folder of caches it shares with every other program.
+    /// Metal's cache and the shared map tiles are written under the write
+    /// lock, and nothing else in the folders of caches they are in.
     #[cfg(target_os = "macos")]
     #[test]
-    fn metals_cache_is_the_only_folder_outside_the_library_written() {
+    fn two_caches_are_the_only_folders_outside_the_library_written() {
         let metal = metal_cache_dir().unwrap();
         assert!(metal.ends_with("com.apple.metal"), "{metal:?}");
         let caches = metal.parent().unwrap();
         assert_eq!(caches, caches.canonicalize().unwrap(), "a real path");
         let library = Path::new("/Users/p/lib.datalib");
-        let inside = writable(library, &library.join("root"));
+        let inside = writable(library, &library.join("root"), None);
         assert_eq!(inside, [library, &metal]);
         let elsewhere = Path::new("/Volumes/open");
-        assert_eq!(writable(library, elsewhere), [library, elsewhere, &metal]);
+        assert_eq!(
+            writable(library, elsewhere, None),
+            [library, elsewhere, &metal]
+        );
+        let tiles = Path::new("/Users/p/Library/Caches/imbue/openstreetmap-tiles");
+        assert_eq!(
+            writable(library, library, Some(tiles.to_path_buf())),
+            [library, &metal, tiles]
+        );
         let args = profile(BOTH, &inside).args();
         let mut want = OsString::from("WRITABLE1=");
         want.push(&metal);

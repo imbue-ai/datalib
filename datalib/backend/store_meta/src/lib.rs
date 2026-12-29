@@ -72,8 +72,8 @@ pub enum StoreKind {
     /// `system/remote_media.doltlite_db`: what remote media a person
     /// let a document load, and the URLs the retired proxy kept.
     RemoteMedia,
-    /// `system/open_street_map_cache.sqlite`: the OpenStreetMap tiles the
-    /// places map drew. Plain SQLite.
+    /// `system/open_street_map_cache.sqlite`: the OpenStreetMap tiles an
+    /// older build kept in the library. Nothing writes this kind now.
     OpenStreetMapCache,
     /// `system/runs/runs.sqlite`: every run's step states, log and metrics.
     Runs,
