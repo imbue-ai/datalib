@@ -4,7 +4,6 @@
 //! half is [`datalib_etl_gpx`].
 
 pub mod document;
-pub mod ids;
 pub mod kinds;
 pub mod organize;
 pub mod processor;

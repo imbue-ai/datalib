@@ -17,6 +17,8 @@ use datalib_etl_gpx_render::organize::GpxTracks;
 use datalib_etl_gpx_render::processor::grain;
 use datalib_etl_organize_replay::Followed;
 use datalib_etl_test_support::copy_tree;
+use datalib_gpx::stored::{self, Read};
+use datalib_gpx::{fullest_first, ids, Gpx, Holds};
 use datalib_id::stamp_of;
 use datalib_sql::test_sql;
 use datalib_time::record_stamp_ms;
@@ -97,6 +99,40 @@ impl Ship {
     async fn nodes(&self) -> BTreeSet<String> {
         let nodes = test_sql!("SELECT uuid || ' ' || kind FROM datalib_nodes WHERE NOT is_place");
         self.index.read(nodes).await.into_iter().collect()
+    }
+
+    /// Every node again, as the track view names what it draws from the files.
+    async fn named_by_the_track_view(&self) -> BTreeSet<String> {
+        let recordings =
+            test_sql!("SELECT upstream_id FROM datalib_nodes WHERE kind = 'GPX File' ORDER BY 1");
+        let mut named = BTreeSet::new();
+        for recording in self.index.read(recordings).await {
+            let files = stored::files(&self.raw, &recording).await.unwrap();
+            let read = files.iter().map(|file| match &file.read {
+                Read::Gpx(gpx) => (file, gpx.as_ref() as &Gpx),
+                Read::Changed => panic!("{} has changed", file.path),
+                Read::Failed(why) => panic!("{}: {why}", file.path),
+            });
+            let holds = Holds::of(&fullest_first(read.collect()));
+            let own = |is, (key, nth): &(String, usize)| {
+                ids::within("tng", &recording, is, key, *nth).uuid
+            };
+            named.insert(format!("{} GPX File", ids::file("tng", &recording).uuid));
+            for w in &holds.waypoints {
+                named.insert(format!("{} GPX Waypoint", own(ids::WAYPOINT, &w.own)));
+            }
+            for line in &holds.lines {
+                let kind = match line.is {
+                    ids::ROUTE => "GPX Route",
+                    _ => "GPX Track",
+                };
+                named.insert(format!("{} {kind}", own(line.is, &line.own)));
+                for s in &line.segments {
+                    named.insert(format!("{} GPX Segment", own(ids::SEGMENT, &s.own)));
+                }
+            }
+        }
+        named
     }
 
     async fn deleted(&self) -> BTreeSet<String> {
@@ -186,6 +222,60 @@ async fn a_folder_is_its_folders_its_files_and_what_is_in_them() {
     );
     let under = ship.index.filed_under("gpx_paths", "shuttlecraft/half.gpx");
     assert_eq!(under.await, "shuttlecraft");
+}
+
+/// The Library opens a node by its uuid in the track view, which reads the
+/// files and not the nodes, so both have to name each thing alike.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_track_view_names_each_thing_as_its_node_is_named() {
+    let ship = Ship::new();
+    std::fs::copy(ship.file(AWAY_TEAM), ship.file("holodeck/edited.gpx")).unwrap();
+    ship.edit(
+        "holodeck/edited.gpx",
+        r#"<wpt lat="37.80140""#,
+        r#"<wpt lat="37.80350""#,
+    );
+    ship.sync(KeepLocalCopy).await;
+    let nodes = ship.nodes().await;
+    assert_eq!(ship.named_by_the_track_view().await, nodes);
+
+    for file in [AWAY_TEAM, "holodeck/edited.gpx"] {
+        std::fs::remove_file(ship.file(file)).unwrap();
+    }
+    ship.sync(KeepLocalCopy).await;
+    assert!(!ship.deleted().await.is_empty());
+    assert_eq!(
+        ship.named_by_the_track_view().await,
+        nodes,
+        "from the kept copies"
+    );
+}
+
+/// What was indexed and what is on disk are then two recordings.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_edited_since_the_sync_is_not_drawn() {
+    let ship = Ship::new();
+    ship.sync(DeleteLocalCopy).await;
+    let recording = test_sql!("SELECT upstream_id FROM datalib_nodes WHERE kind = 'GPX File' AND name = 'Away team, Presidio'");
+    let recording = ship.index.read(recording).await.remove(0);
+    ship.edit(AWAY_TEAM, "Beam-up point", "Shuttle pad");
+    let files = stored::files(&ship.raw, &recording).await.unwrap();
+    assert!(matches!(
+        files[..],
+        [stored::Stored {
+            read: Read::Changed,
+            ..
+        }]
+    ));
+    std::fs::remove_file(ship.file(AWAY_TEAM)).unwrap();
+    let files = stored::files(&ship.raw, &recording).await.unwrap();
+    assert!(matches!(
+        files[..],
+        [stored::Stored {
+            read: Read::Failed(_),
+            ..
+        }]
+    ));
 }
 
 /// A file, a track and a segment are each their first point, and a

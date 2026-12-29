@@ -5,7 +5,7 @@
 //! of the id is a hash of the source, the kind and the whole key, time and
 //! place, so two things recorded in the same second have two ids.
 
-use datalib_etl_gpx::gpx::time_in;
+use crate::time_in;
 use datalib_id::{composite_key, IdNamespace, Identity, Minter};
 use datalib_time::RecordStampPrecision;
 

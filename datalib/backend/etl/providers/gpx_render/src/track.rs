@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use datalib_etl_gpx::gpx::Fix;
+use datalib_gpx::Fix;
 use datalib_h3::Resolution;
 use datalib_schema::track_cells::{TrackCell, UNDATED};
 

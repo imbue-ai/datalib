@@ -1,12 +1,8 @@
 //! One recording as nodes: the file, which is the document, and in it each
 //! waypoint, route and track, and in a track its segments.
 
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
-
 use anyhow::Result;
 use datalib_etl_doc_common::in_place::Found;
-use datalib_etl_gpx::gpx::{self, Fix, Gpx, Line, Waypoint};
 use datalib_etl_organize::NodeParts;
 use datalib_etl_render::blocks::{em, facts, name, para, place, strong, text, Block, Inline};
 use datalib_etl_render::folders;
@@ -14,6 +10,7 @@ use datalib_etl_render::front_matter::Front;
 use datalib_etl_render::node_parts::DocumentFacts;
 use datalib_etl_render::order_key::OrderKey;
 use datalib_etl_render::section::{msg_class, Section, PAGE_PART};
+use datalib_gpx::{fullest_first, ids, Drawn, Fix, Gpx, Holds, Own, Placed, Waypoint};
 use datalib_schema::data_nodes::{DataNodeRow, Lineage};
 use datalib_schema::datalib_nodes::{DatalibNode, DatalibNodeBuilder};
 use datalib_schema::kinds::Kind;
@@ -23,8 +20,8 @@ use datalib_schema::providers::Provider;
 use datalib_time::IsoOffsetTimestamp;
 use datalib_uri::file_link;
 
+use crate::kinds;
 use crate::track::{Cells, Grain};
-use crate::{ids, kinds};
 
 pub const SOURCE_LABEL: &str = "GPX";
 
@@ -55,16 +52,10 @@ impl Recording<'_> {
         paths.map(String::as_str)
     }
 
-    /// Those of its files that can be read, the one with the most points
-    /// first: another may be an earlier export of it, or a part.
+    /// Those of its files that can be read, the fullest first.
     fn fullest_first(&self) -> Vec<(&Copy, &Gpx)> {
-        let mut copies = Vec::new();
-        for copy in &self.copies {
-            copies.extend(copy.gpx.as_ref().map(|gpx| (copy, gpx)));
-        }
-        let points = |gpx: &Gpx| gpx.track_points().chain(gpx.route_points()).count();
-        copies.sort_by_key(|(_, gpx)| Reverse(points(gpx)));
-        copies
+        let copies = self.copies.iter();
+        fullest_first(copies.filter_map(|c| Some((c, c.gpx.as_ref()?))).collect())
     }
 
     fn read(&self) -> Option<&Gpx> {
@@ -94,13 +85,13 @@ impl Recording<'_> {
             .named(title.clone())
             .upstream(own.entity_kind, own.natural_key, None)
             .under(&at);
-        let holds = self.holds();
+        let holds = Holds::of(&self.fullest_first());
         let ends = self.read().and_then(Gpx::ends);
         let mut document = self.part(&node, &uuid, self.first(), |row| {
             let row = match ends {
                 Some(_) => dated(row, ends),
                 // Its file can't be read just now, and its key still says.
-                None => row.created_at(gpx::time_in(self.key).and_then(in_utc)),
+                None => row.created_at(datalib_gpx::time_in(self.key).and_then(in_utc)),
             };
             row.words(self.words(&title))
                 .is_document(true)
@@ -118,74 +109,16 @@ impl Recording<'_> {
         for waypoint in &holds.waypoints {
             nodes.push(self.waypoint(waypoint, nodes.len(), &node)?);
         }
-        let alone = holds.lines.len() == 1;
-        let mut nth = BTreeMap::new();
-        for line in &holds.lines {
-            let nth: &mut usize = nth.entry(line.is).or_default();
-            *nth += 1;
-            let called = match (&line.line.name, alone) {
-                (Some(name), _) => name.clone(),
-                (None, true) => title.clone(),
-                (None, false) => format!("{title}, {} {nth}", line.is),
-            };
+        for (line, called) in holds.lines.iter().zip(holds.called(&title)) {
             self.line(line, &called, grain, &node, &mut nodes)?;
         }
         Ok(nodes)
     }
 
-    /// What any of its files has, once each.
-    fn holds(&self) -> Holds<'_> {
-        let mut holds = Holds::default();
-        let mut waypoints = BTreeMap::new();
-        let mut lines = BTreeMap::new();
-        let mut segments = BTreeMap::new();
-        for (copy, gpx) in self.fullest_first() {
-            let mut here = Counted::default();
-            for waypoint in &gpx.waypoints {
-                let own = here.next(ids::WAYPOINT, waypoint.fix.normalized());
-                waypoints.entry(own.clone()).or_insert_with(|| {
-                    holds.waypoints.push(Placed {
-                        waypoint,
-                        copy,
-                        own,
-                    })
-                });
-            }
-            let routes = gpx.routes.iter().map(|line| (ids::ROUTE, line));
-            let tracks = gpx.tracks.iter().map(|line| (ids::TRACK, line));
-            for (is, line) in routes.chain(tracks) {
-                let own = here.next(is, key_of(line.points()));
-                let at = *lines.entry((is, own.clone())).or_insert_with(|| {
-                    holds.lines.push(Drawn {
-                        is,
-                        line,
-                        copy,
-                        own,
-                        copies: Vec::new(),
-                        segments: Vec::new(),
-                    });
-                    holds.lines.len() - 1
-                });
-                let drawn = &mut holds.lines[at];
-                drawn.copies.push(line);
-                if is == ids::ROUTE {
-                    continue;
-                }
-                for points in line.segments.iter().filter(|points| !points.is_empty()) {
-                    let own = here.next(ids::SEGMENT, key_of(points));
-                    segments.entry(own.clone()).or_insert_with(|| {
-                        drawn.segments.push(Segment { points, copy, own });
-                    });
-                }
-            }
-        }
-        holds
-    }
-
     /// A track or a route, and the segments of a track.
     fn line(
         &self,
-        drawn: &Drawn<'_>,
+        drawn: &Drawn<'_, Copy>,
         called: &str,
         grain: Grain,
         document: &DataNodeRow,
@@ -196,7 +129,7 @@ impl Recording<'_> {
             _ => kinds::GPX_TRACK,
         };
         let line = drawn.line;
-        let ends = gpx::ends(line.points());
+        let ends = datalib_gpx::ends(line.points());
         let under = (document.uuid.as_str(), document);
         let node = self.inside(drawn.is, kind, &drawn.own, called, nodes.len(), under);
         let mut part = self.part(&node, &document.uuid, drawn.copy, |row| {
@@ -228,7 +161,7 @@ impl Recording<'_> {
                 nodes.len(),
                 under,
             );
-            let ends = gpx::ends(segment.points);
+            let ends = datalib_gpx::ends(segment.points);
             let mut part = self.part(&row, &document.uuid, segment.copy, |row| {
                 dated(row, ends).words(format!("{called}, segment {}", i + 1))
             })?;
@@ -249,7 +182,7 @@ impl Recording<'_> {
         &self,
         is: &'static str,
         kind: Kind,
-        (key, nth): &(String, usize),
+        (key, nth): &Own,
         called: &str,
         at: usize,
         (parent, document): (&str, &DataNodeRow),
@@ -271,7 +204,12 @@ impl Recording<'_> {
         part.section = Some(section.at(OrderKey::position(at)));
     }
 
-    fn waypoint(&self, w: &Placed<'_>, at: usize, document: &DataNodeRow) -> Result<NodeParts> {
+    fn waypoint(
+        &self,
+        w: &Placed<'_, Copy>,
+        at: usize,
+        document: &DataNodeRow,
+    ) -> Result<NodeParts> {
         let (point, nth) = &w.own;
         let own = ids::within(self.source_id, self.key, ids::WAYPOINT, point, *nth);
         let uuid = own.uuid.clone();
@@ -471,58 +409,6 @@ fn in_utc(ms: i64) -> Option<String> {
     IsoOffsetTimestamp::from_unix_millis(ms)
         .as_ref()
         .map(to_the_second)
-}
-
-/// What a file holds, in the order a page lists it.
-#[derive(Default)]
-struct Holds<'a> {
-    waypoints: Vec<Placed<'a>>,
-    /// Routes, then tracks.
-    lines: Vec<Drawn<'a>>,
-}
-
-/// What names a thing among those of its file: its points, and which it is
-/// of those with the same.
-type Own = (String, usize);
-
-/// How many things of each sort and key one file has had so far.
-#[derive(Default)]
-struct Counted(BTreeMap<(&'static str, String), usize>);
-
-impl Counted {
-    fn next(&mut self, is: &'static str, key: String) -> Own {
-        let had = self.0.entry((is, key.clone())).or_default();
-        *had += 1;
-        (key, *had - 1)
-    }
-}
-
-/// A waypoint, and a file that has it.
-struct Placed<'a> {
-    waypoint: &'a Waypoint,
-    copy: &'a Copy,
-    own: Own,
-}
-
-/// A track or a route, and the fullest file that has it.
-struct Drawn<'a> {
-    is: &'static str,
-    line: &'a Line,
-    copy: &'a Copy,
-    own: Own,
-    /// It as each file has it, which may have points the others lack.
-    copies: Vec<&'a Line>,
-    segments: Vec<Segment<'a>>,
-}
-
-struct Segment<'a> {
-    points: &'a [Fix],
-    copy: &'a Copy,
-    own: Own,
-}
-
-fn key_of<'a>(points: impl IntoIterator<Item = &'a Fix>) -> String {
-    gpx::key(points).unwrap_or_else(|| "no points".to_string())
 }
 
 /// What a person called it, which is what search finds it by. Many apps

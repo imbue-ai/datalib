@@ -352,6 +352,7 @@ ways, and the view tabs in a pane's header are all of them
 |---|---|
 | *Data* | Dashboard, List, Table, Map, Time series |
 | a source's data | List, Table, Map, Time series, Sync |
+| a GPX file, or something in one | Track, then as any document |
 | a document | Page, then List, Table, Map when it holds others, Time series |
 | any other place | List, Table, Map, Time series |
 | a search of no one place | List, Table, Map |
@@ -360,9 +361,11 @@ Time series is there only for a source that has one, and for a node a
 time series is about or that is above such a node
 (`cards/seriesNodes.ts`, which asks `POST /library/above`). Each view is
 a card: List and Table are `nodeView` (`view: "table"`), Map
-`placesView({ node })`, Page `documentView`, Sync `sourceView`, the
+`placesView({ node })`, Track `trackView`, Page `documentView`, Sync `sourceView`, the
 Dashboard `dashboardView()`, Time series `timeSeriesView`. Opening a
-node opens the first of its views. Dragging a tab changes the order,
+node opens the first of its views, and something in a document (a
+heading, a waypoint) the first of Track and Page, which open at it
+(`openingView`). Dragging a tab changes the order,
 for every node of that row of the table, and the order is kept in the
 library (`/api/ui/state/view-order`). A tab's title is the node's name
 and the view's, "slack · Sync", when the node has more than one.
@@ -476,6 +479,7 @@ the file named below says how it decides. Paths are under
 | `documentPickerView()` | | the gallery's stand-in for `documentView`: every document, replaced by the one picked |
 | `umapView({ q, by })` | `UmapCard.ce.vue`, `embeddingMap.ts` | the embedding map, over the applet's `/embedding_map` |
 | `placesView({ q, node, at, name })` | `PlacesCard.ce.vue`, `placesMap.ts` | the places map: a search's results, or with `node` what is under one node of the Library, counted in H3 hexagons from the applet's tiles (`datalib/backend/h3_tiles/README.md`), with the hexagons the recorded tracks it finds went through shaded under them, over Natural Earth's outlines and, while the library's switch is on, OpenStreetMap's tiles (`/api/map_tiles`). A click on a hexagon or its count shows the cards of what is there over the map, swiped through sideways (`PlacesPopup.ce.vue`); a double-click searches it |
+| `trackView(documentUuid, partUuid)` | `TrackCard.ce.vue`, `TrackMap.ce.vue`, `trackLayer.ts` | one GPX file on a map: its tracks, lit for the time selected in the bar under them, and its waypoints, open on the track, route, segment or waypoint named. Every point is on the graphics card with its time (`trackLayer.ts`), so a drag redraws a week of one-second points without sending any again. `TrackMap.ce.vue` draws whatever it is given and reads nothing; the points are the applet's `/tracks` |
 | `settingsView()` | `SettingsCard.ce.vue`, `settings.ts` | the library's own settings, *Manage › Settings* in the Library tree: the places map's OpenStreetMap switch, the most the server keeps of its tiles, and emptying what it keeps (`http/src/map_tiles/`) |
 | `timeSeriesView({ node, name, source })` | `TimeSeriesCard.ce.vue`, `timeSeries.ts`, `timeWindow.ts` | time series on one chart: every one, or with `node` those of the source `source` names, else those about the node or a node under it; over the `unified_time_series_index` applet ([`time_series.md`](time_series.md)) |
 | `personView(subject, { seenIn })`, `contactsView()` | `PersonCard.ce.vue`, `ContactsCard.ce.vue` | a person, and every contact: [`contacts.md`](contacts.md) §"In the UI" |

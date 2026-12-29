@@ -39,7 +39,7 @@ folder, and the render reads them there.
   recording sits in the folder of its first path and is filed under that of
   each other.
 
-Their uuids (`src/ids.rs`) are minted from the recording's key, and after it
+Their uuids ([`datalib_gpx::ids`](/datalib/backend/gpx/src/ids.rs)) are minted from the recording's key, and after it
 the key of a waypoint's own point, or of the points of a route, a track or a
 segment, made the same way ([`INGEST.md`](../gpx/INGEST.md) §"What names a
 file"). So each keeps its node when the file is renamed or moved, when it is

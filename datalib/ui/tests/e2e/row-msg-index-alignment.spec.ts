@@ -76,6 +76,8 @@ test("clicked grid row highlights the section with the matching uuid", async ({
   const rows = [...data.rows.filter(isRepro), ...data.rows.filter((r) => !isRepro(r))];
   for (const r of rows) {
     if (r.kind === "Chat") continue;
+    // Opens as the track view, not its page (track-view.spec.ts).
+    if (r.kind.startsWith("GPX ")) continue;
     if (r.is_document) continue;
     if (r.document_uuid == null) continue;
     if (seenConvs.has(r.document_uuid)) continue;

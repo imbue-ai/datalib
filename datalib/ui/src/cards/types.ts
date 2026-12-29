@@ -212,6 +212,10 @@ export type ViewLibs = {
     at?: { lat: number; lng: number };
     name?: string;
   }) => CardRender;
+  // A recording's tracks and waypoints on a map, with the time to select,
+  // open on `part` when it is a track, a segment or a waypoint of it. See
+  // cards/TrackCard.ce.vue.
+  trackView: (document: string, part?: string | null) => CardRender;
   // One source: its row's status and actions, then how it syncs (each
   // step's section, charts over the run, the group's log); a step opens
   // at its section. What it holds is its place, a `nodeView`. See

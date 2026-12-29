@@ -12,7 +12,7 @@ The scan, what it does when part of it fails, and what it does about files
 that are gone are the shared engine's
 ([`etl/files/README.md`](/datalib/backend/etl/files/README.md) §"A folder
 indexed in place"). What is this source's own is
-[`src/gpx.rs`](src/gpx.rs), which reads one file, and `describe` in
+[`datalib_gpx`](/datalib/backend/gpx/src/file.rs), which reads one file, and `describe` in
 [`src/ingest/mod.rs`](src/ingest/mod.rs), which makes its row.
 
 ## What names a file

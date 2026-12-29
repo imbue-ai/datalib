@@ -39,6 +39,7 @@ mod serve_tests;
 mod sql;
 mod stored_text;
 mod tiles;
+mod tracks;
 pub(crate) mod warm;
 
 use datalib_columns::Identity;
@@ -248,6 +249,7 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value, read_only: bool) -> Re
                 (Get, "/doc/{document_uuid}"),
                 (Get, "/chat/{document_uuid}"),
                 (Get, "/node/{uuid}"),
+                (Get, "/tracks/{document_uuid}"),
                 (Get, "/library/children"),
                 (Get, "/library/node"),
                 (Post, "/library/nodes"),
@@ -295,6 +297,7 @@ fn routes() -> Router<Index> {
         // The route's first name, which agents and scripts were taught.
         .route("/chat/{document_uuid}", get(document))
         .route("/node/{uuid}", get(places::node_handler))
+        .route("/tracks/{document_uuid}", get(tracks::handler))
         .route("/library/children", get(library::handler))
         .route("/library/node", get(library::node_handler))
         .route("/library/nodes", post(library::nodes_handler))
