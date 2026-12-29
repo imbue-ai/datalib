@@ -55,13 +55,27 @@ time_bucket_minutes = 60
 
 [`searching.md`](../searching.md) §"Where it was" has the rest.
 
+### Seeing where you went
+
+A GPX file opens as a map of it, from the Library, a search or a link. Its
+tracks and waypoints are listed beside the map. The bar under it is the time
+selected, which is lit on the map: drag either end, drag the bar to move
+both, or click a track to select its time. Click a line to see when you were
+there and how fast. A track, a route, a segment or a waypoint opens the same
+map on itself, and the link beside each copies its address. The file's page
+is the tab beside the map's.
+
+The points are read from the file, so a file you have changed since the last
+sync is not drawn until the next. The map underneath is outlines that come
+with the app, or OpenStreetMap's, by the same switch as the places map's.
+
 ### Limitations
 
 - **A track is found by cell, not to the meter.** A search for a place takes in every index cell the place touches, so a track that passed up to a cell away (about 350 m at the default) can be found too. In time it is exact to within one entry: the first and last moment the track was in the cell during that hour. Cause: Datalib's own implementation. `h3_resolution` and `time_bucket_minutes` change it, at the cost of a larger index.
 - **A place finds a track, not the segment of it that was there.** A segment is found by its dates. Cause: Datalib's own implementation.
 - **Only recorded points count, not the line between them.** A recording with a point every ten minutes has not been in the cells it crossed between two. Cause: Datalib's own implementation. Nothing changes it.
-- **The places map shades the hexagons a track went through; it draws no line.** Zoomed in past the size they are indexed at (about 350 m at the default), the hexagons only get larger on screen. Cause: Datalib's own implementation. A finer `h3_resolution` draws smaller ones, at the cost of a larger index.
-- **The track is not drawn.** A recording's page says where and when it began and ended, how many points it has, and lists its waypoints, routes and tracks. Speed, distance and elevation are not worked out. Cause: Datalib's own implementation.
+- **The places map shades the hexagons a track went through; it draws no line.** Open the file for that. Zoomed in past the size they are indexed at (about 350 m at the default), the hexagons only get larger on screen. Cause: Datalib's own implementation. A finer `h3_resolution` draws smaller ones, at the cost of a larger index.
+- **Elevation is not shown.** The map shows distance and speed, worked out from the points as recorded, so a receiver's drift while you stand still adds to both. A recording's page has neither. Cause: Datalib's own implementation.
 - **Two files that begin at the same second and place are one recording.** That is what lets a file be renamed, moved, cleaned up or added to and stay the same one. So a trimmed copy beside its original is one recording with it, and so are two devices started in the same second within about 110 m. A trim of the start makes it a different recording. The same goes for each track and segment in it, by its own first point. Cause: Datalib's own implementation, deliberate.
 - **A track or route with no times is told by all its points**, since two plans may leave from one place. Renaming or moving its file changes nothing; editing a point makes it a different one. Points that all have the same time count as having none. Cause: Datalib's own implementation, deliberate.
 - **A point's own time is what counts, never the file's.** A point with no time, or one that does not read as a time, is found by place alone; the second is a warning in `problems`. A planned route usually has no times. Cause: the GPX format.

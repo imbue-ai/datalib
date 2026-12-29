@@ -7,7 +7,7 @@
 import type { LibraryChild } from "@/api";
 import { parseCardSource } from "@/cards/cardCall";
 import { cardType } from "@/cards/cardId";
-import { docOf, paneSource } from "@/cards/library";
+import { paneSource } from "@/cards/library";
 import { routeOfLink, type NameRoute } from "@/router/names";
 
 /// A card in a tab: what it runs, the state it keeps, and what it last
@@ -492,7 +492,8 @@ export function crumbPane(c: Crumb): string | null {
     ...(c.step !== undefined ? { step: c.step } : {}),
     source: c.child?.source,
     hasChildren: c.child?.has_children,
-    ...docOf(c.name, c.child?.doc),
+    kind: c.child?.kind,
+    doc: c.child?.doc,
   });
 }
 

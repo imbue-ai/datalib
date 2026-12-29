@@ -17,7 +17,11 @@ use datalib_etl_gpx_render::organize::GpxTracks;
 use datalib_etl_gpx_render::processor::grain;
 use datalib_etl_organize_replay::Followed;
 use datalib_etl_test_support::copy_tree;
+use datalib_gpx::stored::{self, Read};
+use datalib_gpx::{fullest_first, ids, Gpx, Holds};
+use datalib_id::stamp_of;
 use datalib_sql::test_sql;
+use datalib_time::record_stamp_ms;
 
 const AWAY_TEAM: &str = "enterprise/2364-04-13 away team.gpx";
 const NOW: &str = "2370-01-01T12:00:00-08:00";
@@ -69,6 +73,11 @@ impl Ship {
     }
 
     async fn sync(&self, when_deleted: WhenDeletedUpstream) -> BTreeSet<String> {
+        self.scan(when_deleted).await;
+        self.index.catch_up().await
+    }
+
+    async fn scan(&self, when_deleted: WhenDeletedUpstream) {
         let db = RawDb::open(&db_path_for(&self.raw)).await.unwrap();
         let cache = FingerprintCache::open(&self.raw.join("fingerprints.sqlite")).await;
         let folder = Folder {
@@ -84,13 +93,46 @@ impl Ship {
         commit_run(db.pool(), "a scan").await.unwrap();
         forget(db.cas().pool(), &summary.unneeded).await.unwrap();
         db.close().await;
-        self.index.catch_up().await
     }
 
     /// Every node but the folders, as `uuid kind`.
     async fn nodes(&self) -> BTreeSet<String> {
         let nodes = test_sql!("SELECT uuid || ' ' || kind FROM datalib_nodes WHERE NOT is_place");
         self.index.read(nodes).await.into_iter().collect()
+    }
+
+    /// Every node again, as the track view names what it draws from the files.
+    async fn named_by_the_track_view(&self) -> BTreeSet<String> {
+        let recordings =
+            test_sql!("SELECT upstream_id FROM datalib_nodes WHERE kind = 'GPX File' ORDER BY 1");
+        let mut named = BTreeSet::new();
+        for recording in self.index.read(recordings).await {
+            let files = stored::files(&self.raw, &recording).await.unwrap();
+            let read = files.iter().map(|file| match &file.read {
+                Read::Gpx(gpx) => (file, gpx.as_ref() as &Gpx),
+                Read::Changed => panic!("{} has changed", file.path),
+                Read::Failed(why) => panic!("{}: {why}", file.path),
+            });
+            let holds = Holds::of(&fullest_first(read.collect()));
+            let own = |is, (key, nth): &(String, usize)| {
+                ids::within("tng", &recording, is, key, *nth).uuid
+            };
+            named.insert(format!("{} GPX File", ids::file("tng", &recording).uuid));
+            for w in &holds.waypoints {
+                named.insert(format!("{} GPX Waypoint", own(ids::WAYPOINT, &w.own)));
+            }
+            for line in &holds.lines {
+                let kind = match line.is {
+                    ids::ROUTE => "GPX Route",
+                    _ => "GPX Track",
+                };
+                named.insert(format!("{} {kind}", own(line.is, &line.own)));
+                for s in &line.segments {
+                    named.insert(format!("{} GPX Segment", own(ids::SEGMENT, &s.own)));
+                }
+            }
+        }
+        named
     }
 
     async fn deleted(&self) -> BTreeSet<String> {
@@ -180,6 +222,60 @@ async fn a_folder_is_its_folders_its_files_and_what_is_in_them() {
     );
     let under = ship.index.filed_under("gpx_paths", "shuttlecraft/half.gpx");
     assert_eq!(under.await, "shuttlecraft");
+}
+
+/// The Library opens a node by its uuid in the track view, which reads the
+/// files and not the nodes, so both have to name each thing alike.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_track_view_names_each_thing_as_its_node_is_named() {
+    let ship = Ship::new();
+    std::fs::copy(ship.file(AWAY_TEAM), ship.file("holodeck/edited.gpx")).unwrap();
+    ship.edit(
+        "holodeck/edited.gpx",
+        r#"<wpt lat="37.80140""#,
+        r#"<wpt lat="37.80350""#,
+    );
+    ship.sync(KeepLocalCopy).await;
+    let nodes = ship.nodes().await;
+    assert_eq!(ship.named_by_the_track_view().await, nodes);
+
+    for file in [AWAY_TEAM, "holodeck/edited.gpx"] {
+        std::fs::remove_file(ship.file(file)).unwrap();
+    }
+    ship.sync(KeepLocalCopy).await;
+    assert!(!ship.deleted().await.is_empty());
+    assert_eq!(
+        ship.named_by_the_track_view().await,
+        nodes,
+        "from the kept copies"
+    );
+}
+
+/// What was indexed and what is on disk are then two recordings.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_edited_since_the_sync_is_not_drawn() {
+    let ship = Ship::new();
+    ship.sync(DeleteLocalCopy).await;
+    let recording = test_sql!("SELECT upstream_id FROM datalib_nodes WHERE kind = 'GPX File' AND name = 'Away team, Presidio'");
+    let recording = ship.index.read(recording).await.remove(0);
+    ship.edit(AWAY_TEAM, "Beam-up point", "Shuttle pad");
+    let files = stored::files(&ship.raw, &recording).await.unwrap();
+    assert!(matches!(
+        files[..],
+        [stored::Stored {
+            read: Read::Changed,
+            ..
+        }]
+    ));
+    std::fs::remove_file(ship.file(AWAY_TEAM)).unwrap();
+    let files = stored::files(&ship.raw, &recording).await.unwrap();
+    assert!(matches!(
+        files[..],
+        [stored::Stored {
+            read: Read::Failed(_),
+            ..
+        }]
+    ));
 }
 
 /// A file, a track and a segment are each their first point, and a
@@ -317,6 +413,83 @@ async fn a_file_that_grows_keeps_every_node_it_had() {
         let last = format!("{kind} 2364-04-13T08:10:00+00:00");
         assert!(ended.contains(&last), "{ended:?} has no {last:?}");
     }
+}
+
+/// An id begins with when the thing it names was recorded, and with nothing
+/// where the file does not say.
+#[tokio::test(flavor = "multi_thread")]
+async fn ids_sort_by_when_things_were_recorded() {
+    let ship = Ship::new();
+    let at = |time: &str| format!("lat='1' lon='1'><time>2364-04-13T{time}</time>");
+    // The later one first, on another clock, and with part of a second.
+    let gpx = format!(
+        "<gpx><wpt {}</wpt><wpt lat='2' lon='2'/><trk><trkseg><trkpt {}</trkpt></trkseg>\
+         <trkseg><trkpt {}</trkpt><trkpt {}</trkpt></trkseg></trk></gpx>",
+        at("08:30:00.900Z"),
+        at("12:00:00.250+02:00"),
+        at("09:00:00.750Z"),
+        at("09:30:00Z"),
+    );
+    std::fs::write(ship.file("clocks.gpx"), gpx).unwrap();
+    ship.sync(DeleteLocalCopy).await;
+
+    let dated = test_sql!(
+        "SELECT uuid || ' ' || created_at FROM datalib_nodes \
+          WHERE created_at IS NOT NULL ORDER BY uuid"
+    );
+    let dated = ship.index.read(dated).await;
+    let mut times = Vec::new();
+    for node in &dated {
+        let (uuid, created_at) = node.split_once(' ').unwrap();
+        if stamp_of(uuid).is_some() {
+            assert_eq!(stamp_of(uuid), record_stamp_ms(created_at), "{node}");
+            times.push(record_stamp_ms(created_at));
+        }
+    }
+    assert!(times.is_sorted(), "{dated:?}");
+    assert!(times.len() > 10, "{dated:?}");
+    for (hour, nodes) in [("08:30:00", 1), ("09:00:00", 3), ("12:00:00", 1)] {
+        let at = format!("2364-04-13T{hour}+");
+        let there = dated.iter().filter(|node| node.contains(&at)).count();
+        assert_eq!(there, nodes, "at {hour}: {dated:?}");
+    }
+
+    let undated = test_sql!("SELECT uuid FROM datalib_nodes WHERE created_at IS NULL");
+    let undated = ship.index.read(undated).await;
+    assert!(undated.len() > 1);
+    assert!(undated.iter().all(|uuid| stamp_of(uuid).is_none()));
+}
+
+/// An app may be writing to the file between the scan and the read of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_cannot_be_read_just_now_keeps_its_id_and_its_date() {
+    let ship = Ship::new();
+    let write = |last: &[u32]| {
+        let gpx = format!("<gpx><trk>{}</trk></gpx>", segment(last));
+        std::fs::write(ship.file("today.gpx"), gpx).unwrap();
+    };
+    let file = || async {
+        let file = test_sql!(
+            "SELECT uuid || ' ' || created_at FROM datalib_nodes \
+              WHERE kind = 'GPX File' AND name = 'today.gpx'"
+        );
+        ship.index.read(file).await
+    };
+    write(&[1, 2]);
+    ship.sync(DeleteLocalCopy).await;
+    let before = file().await;
+    assert_eq!(before.len(), 1);
+
+    write(&[1, 2, 3]);
+    ship.scan(DeleteLocalCopy).await;
+    write(&[1, 2, 3, 4]);
+    ship.index.catch_up().await;
+    let segments = test_sql!(
+        "SELECT s.uuid FROM datalib_nodes s JOIN datalib_nodes f ON f.uuid = s.document_uuid \
+          WHERE s.kind = 'GPX Segment' AND f.name = 'today.gpx'"
+    );
+    assert!(ship.index.read(segments).await.is_empty(), "it was read");
+    assert_eq!(file().await, before);
 }
 
 /// An edit kept beside its original is one recording in two folders, with

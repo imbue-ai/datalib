@@ -61,6 +61,12 @@ export const BUILTIN_META: Record<keyof ViewLibs, BuiltinMeta> = {
     icon: "map",
     gallery: "placesView()",
   },
+  trackView: {
+    title: "Track",
+    description:
+      "One recording of where you went: its tracks and waypoints on a map, with a time to select.",
+    icon: "map",
+  },
   logView: {
     title: "Logs",
     description:

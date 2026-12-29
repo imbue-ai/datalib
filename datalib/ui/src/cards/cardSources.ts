@@ -143,6 +143,13 @@ export function placesSource(opts: PlacesViewOpts): string {
   return `placesView(${JSON.stringify(opts)})`;
 }
 
+/// The source of a recording on the map, open on `part` when it is
+/// something in it.
+export function trackSource(document: string, part: string | null = null): string {
+  const args = part === null ? [document] : [document, part];
+  return `trackView(${args.map((a) => JSON.stringify(a)).join(", ")})`;
+}
+
 /// The source of the Library tree, down the sidebar.
 export function librarySource(): string {
   return "libraryTreeView()";

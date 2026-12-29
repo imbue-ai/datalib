@@ -4,12 +4,16 @@
 import { ref } from "vue";
 import { fetchUiState, putUiState } from "@/api";
 
-export type ViewId = "overview" | "page" | "list" | "table" | "map" | "sync" | "series";
+export type ViewId = "overview" | "track" | "page" | "list" | "table" | "map" | "sync" | "series";
 
 /// Each view's name, on its tab and after the node's on the tab of the
 /// window, and its glyph, a stroked path on a 24px grid.
 export const VIEW_LOOKS: Record<ViewId, { label: string; icon: string }> = {
   overview: { label: "Dashboard", icon: "M4 4h7v9H4zM13 4h7v5h-7zM13 11h7v9h-7zM4 15h7v5H4z" },
+  track: {
+    label: "Track",
+    icon: "M5 21a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM19 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7 19h9a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h9",
+  },
   page: { label: "Page", icon: "M6 3h9l4 4v14H6zM9 11h7M9 15h7" },
   list: { label: "List", icon: "M3 4h18v16H3zM10 4v16M5 8h3M5 12h3M5 16h3" },
   table: { label: "Table", icon: "M3 4h18v16H3zM3 10h18M3 15h18M9 4v16M15 4v16" },
@@ -29,7 +33,7 @@ export const VIEW_LOOKS: Record<ViewId, { label: string; icon: string }> = {
 const BUILT_IN = {
   data: ["overview", "list", "table", "map", "series"],
   source: ["list", "table", "map", "series", "sync"],
-  document: ["page", "list", "table", "map", "series"],
+  document: ["track", "page", "list", "table", "map", "series"],
   place: ["list", "table", "map", "series"],
   search: ["list", "table", "map"],
 } satisfies Record<string, ViewId[]>;
@@ -39,11 +43,16 @@ export type Viewed = keyof typeof BUILT_IN;
 const STATE_NAME = "view-order";
 const kept = ref<Partial<Record<Viewed, ViewId[]>>>({});
 
-/// The kept order, then any view it does not name: one a later build added.
+/// The kept order, with each view it does not name, one a later build added,
+/// after the one it follows in the built-in order.
 export function viewOrder(of: Viewed): ViewId[] {
   const all: ViewId[] = BUILT_IN[of];
-  const first = (kept.value[of] ?? []).filter((v) => all.includes(v));
-  return [...first, ...all.filter((v) => !first.includes(v))];
+  const order = (kept.value[of] ?? []).filter((v) => all.includes(v));
+  if (order.length === 0) return all;
+  all.forEach((v, i) => {
+    if (!order.includes(v)) order.splice(i === 0 ? 0 : order.indexOf(all[i - 1]) + 1, 0, v);
+  });
+  return order;
 }
 
 export function readViewOrder(v: unknown): Partial<Record<Viewed, ViewId[]>> {

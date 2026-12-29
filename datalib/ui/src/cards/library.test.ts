@@ -371,6 +371,8 @@ describe("the tree name of a card", () => {
   it("names what a card shows, and nothing for a card of no one thing", () => {
     expect(treeNameOf(`documentView("${PLACE}", null)`)).toBe(node(PLACE));
     expect(treeNameOf(`nodeView({"node":"${node(PLACE)}"})`)).toBe(node(PLACE));
+    expect(treeNameOf(`trackView("${PLACE}")`)).toBe(node(PLACE));
+    expect(treeNameOf(`trackView("${PLACE}", "${CONTACT}")`)).toBe(node(CONTACT));
     expect(treeNameOf(sourceSource({ group: "slack" }))).toBe(GROUP);
     expect(treeNameOf(sourceSource({ group: "slack", step: "slack/ingest" }))).toBe(STEP);
     expect(treeNameOf(sourceSource({ group: "nowhere" })), "not yet answered").toBeNull();

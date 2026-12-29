@@ -11,6 +11,7 @@ import {
   placesSource,
   sourceSource,
   timeSeriesSource,
+  trackSource,
 } from "./cardSources";
 import { nodeHasSeries, sourceHasSeries } from "./seriesNodes";
 import { viewOrder, type Viewed, type ViewId } from "./viewOrder";
@@ -22,6 +23,8 @@ export type NodeView = { id: ViewId; source: string };
 export type ViewedNode = {
   node: string;
   name: string | null;
+  /// What it is ("Slack Channel").
+  kind?: string | null;
   doc?: string | null;
   source?: string;
   hasChildren?: boolean;
@@ -31,6 +34,20 @@ export type ViewedNode = {
 /// dashboard.
 export const DATA = LIBRARY_AREAS.sources;
 export const DASHBOARD = "dashboardView()";
+
+/// The kinds of node that are, or are in, a recording of where someone
+/// went, which the track view shows (`gpx_render/src/kinds.rs`).
+const TRACK_KINDS: ReadonlySet<string> = new Set([
+  "GPX File",
+  "GPX Route",
+  "GPX Segment",
+  "GPX Track",
+  "GPX Waypoint",
+]);
+
+export function hasTrack(kind: string | null | undefined): boolean {
+  return TRACK_KINDS.has(kind ?? "");
+}
 
 export function kindOf(n: ViewedNode): Viewed {
   if (n.node === DATA) return "data";
@@ -54,6 +71,7 @@ export function viewsOf(n: ViewedNode, q?: string): NodeView[] {
           }),
         }
       : {}),
+    ...(n.doc && hasTrack(n.kind) ? { track: trackSource(n.doc, part) } : {}),
     ...(n.doc ? { page: documentSource(n.doc, part) } : {}),
     ...(!n.doc || n.hasChildren
       ? {
@@ -65,6 +83,17 @@ export function viewsOf(n: ViewedNode, q?: string): NodeView[] {
     ...(n.source !== undefined ? { sync: sourceSource({ group: n.source }) } : {}),
   };
   return inOrder(kindOf(n), sources);
+}
+
+/// The views that show a document at one thing in it.
+const AT_A_PART: readonly ViewId[] = ["track", "page"];
+
+/// What opening the node shows: the first of its views, and for something in
+/// a document the first that shows it there.
+export function openingView(n: ViewedNode, views: NodeView[] = viewsOf(n)): NodeView {
+  const inside = n.doc && parseNode(n.node) !== n.doc;
+  const at = inside ? views.find((v) => AT_A_PART.includes(v.id)) : undefined;
+  return at ?? views[0];
 }
 
 function hasSeries(n: ViewedNode): boolean {
@@ -103,6 +132,7 @@ export function viewedOf(n: LibraryChild): ViewedNode | null {
   return {
     node: n.name,
     name: n.label,
+    kind: n.kind,
     doc: n.doc,
     source: n.source,
     hasChildren: n.has_children,
@@ -133,6 +163,8 @@ export function viewIdOf(source: string): ViewId | null {
       return "overview";
     case "documentView":
       return "page";
+    case "trackView":
+      return "track";
     case "sourceView":
       return "sync";
     case "timeSeriesView":
