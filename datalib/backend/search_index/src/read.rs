@@ -1264,11 +1264,11 @@ pub struct WordsQuery {
 impl WordsQuery {
     /// A row holding every one of `terms` in its own words or its context
     /// (its document's title and the names above it), and at least one of
-    /// them in its own: a row
-    /// found by its context alone is the place above it that the words
-    /// name, which is found by its own title. One term is asked of the
-    /// row's own words alone. `None` with no term. The first half names no
-    /// columns: naming all three asks the same and takes twice as long.
+    /// them in its own: a row found by its context alone is the place above
+    /// it that the words name, which is found by its own title. One term is
+    /// asked of the row's own words alone. `None` with no term. The first
+    /// half names no columns: naming all three asks the same and takes
+    /// twice as long.
     pub fn every(terms: &[Term]) -> Option<WordsQuery> {
         let texts: Vec<String> = terms.iter().map(Term::text).collect();
         let anywhere = terms.iter().flat_map(|t| t.0.iter().cloned());
@@ -1391,15 +1391,14 @@ impl Reader {
     }
 
     /// Pages (documents that are no conversation) holding every one of
-    /// `terms` somewhere among the
-    /// pieces `kept` keeps, of `sources` (all when `None`): a page's pieces
-    /// are parts of one thing, where a conversation's messages are each
-    /// said on their own. A term may be in the pieces' context, as long as
-    /// one of them is in the page's own words ([`WordsQuery::every`]).
-    /// The terms are looked for rarest first, each only in the pages the
-    /// ones before it left. Best first by the sum of each term's best
-    /// piece's BM25, each landing on the piece holding the most of the
-    /// terms, an item before the text above them.
+    /// `terms` somewhere among the pieces `kept` keeps, of `sources` (all
+    /// when `None`): a page's pieces are parts of one thing, where a
+    /// conversation's messages are each said on their own. A term may be in
+    /// the pieces' context, as long as one of them is in the page's own
+    /// words ([`WordsQuery::every`]). The terms are looked for rarest first,
+    /// each only in the pages the ones before it left. Best first by the sum
+    /// of each term's best piece's BM25, each landing on the piece holding
+    /// the most of the terms, an item before the text above them.
     pub async fn page_words(
         &self,
         terms: &[Term],
