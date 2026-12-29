@@ -143,6 +143,8 @@ const EVERY_CHILD: &[&str] = &[
     "USERNAME",
     "USERPROFILE",
     "SystemRoot",
+    // Windows starts nothing in an AppContainer without it.
+    "LOCALAPPDATA",
     "TMPDIR",
     "TMP",
     "TEMP",

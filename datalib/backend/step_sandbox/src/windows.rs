@@ -1,10 +1,10 @@
 //! The Windows hold, which needs no administrator. Two of Windows' own
 //! mechanisms, by what the process may reach:
 //!
-//! - **`network = "none"`**: an AppContainer with no capabilities. The
-//!   Windows firewall refuses it every connection, loopback's included,
-//!   and the name resolver; and it reads and writes only what is given to
-//!   its container's own SID.
+//! - **`network = "none"`**: an AppContainer that holds one capability, a
+//!   SID of the library's own ([`key`]). The Windows firewall refuses it
+//!   every connection, loopback's included, and the name resolver; and it
+//!   reads and writes only what is given to that SID.
 //! - **`network = "any"`**: an integrity level just under the one a
 //!   person's programs run at. It reads what the person can, and writes
 //!   only what is labelled for it.
@@ -68,9 +68,15 @@ const MEDIUM: u32 = 0x2000;
 
 pub(super) struct Hold {
     launcher: PathBuf,
-    /// The container's name and SID, for a process with no network.
-    container: Option<(String, Sid)>,
+    /// For a process with no network.
+    container: Option<Container>,
     temp: PathBuf,
+}
+
+struct Container {
+    name: String,
+    sid: Sid,
+    key: String,
 }
 
 impl Hold {
@@ -92,8 +98,8 @@ impl Hold {
         let container = match limits.network {
             Network::Any => None,
             Network::None => {
-                let sid = container_sid(&name)?;
-                Some((name, sid))
+                let (sid, key) = (container_sid(&name)?, key(&name));
+                Some(Container { name, sid, key })
             }
         };
         let mut writes = writes.clone();
@@ -104,8 +110,12 @@ impl Hold {
             std::fs::create_dir_all(dir)
                 .map_err(|e| Error::new(e.kind(), format!("make {}: {e}", dir.display())))?;
         }
+        let key = container
+            .as_ref()
+            .map(|c| LocalSid::parse(&c.key))
+            .transpose()?;
         for (path, give) in plan(&writes, &readable, &Disk)? {
-            put(&path, give, container.as_ref().map(|(_, sid)| sid))
+            put(&path, give, key.as_ref())
                 .map_err(|e| Error::new(e.kind(), format!("{}: {e}", path.display())))?;
         }
         Ok(Some(Hold {
@@ -117,7 +127,7 @@ impl Hold {
 
     pub(super) fn argv(&self, program: OsString, args: Vec<OsString>) -> (OsString, Vec<OsString>) {
         let mut wrapped = match &self.container {
-            Some((name, _)) => vec!["container".into(), name.into()],
+            Some(c) => vec!["container".into(), (&c.name).into(), (&c.key).into()],
             None => vec!["level".into()],
         };
         wrapped.push(program);
@@ -134,7 +144,7 @@ impl Hold {
     /// Where a program outside reaches the pipe the held process calls
     /// `\\.\pipe\LOCAL\<name>`: a container has pipe names of its own.
     pub(super) fn pipe(&self, name: &str) -> Result<OsString> {
-        let Some((_, sid)) = &self.container else {
+        let Some(Container { sid, .. }) = &self.container else {
             return Ok(super::own_pipe(name));
         };
         let mut session = 0;
@@ -158,6 +168,20 @@ pub(super) struct Watch;
 fn container_name(who: &str) -> String {
     let hash = blake3::hash(who.as_bytes()).to_hex();
     format!("datalib.{}", &hash[..32])
+}
+
+/// The capability a library's containers hold, which its files are given
+/// to. Not the container's own SID: Windows refuses a process below medium
+/// integrity, as one with the network is, every file with an entry for one.
+/// Spelled as Windows spells a capability it derives from a name.
+fn key(container: &str) -> String {
+    blake3::hash(container.as_bytes())
+        .as_bytes()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|part| u32::from_le_bytes(*part))
+        .fold("S-1-15-3-1024".to_string(), |sid, n| format!("{sid}-{n}"))
 }
 
 struct Disk;
@@ -232,7 +256,7 @@ fn container_sid(name: &str) -> Result<Sid> {
 
 /// Leaves `path` as `give` says. Each part is written only where it is
 /// not so already: writing one on a folder rewrites everything under it.
-fn put(path: &Path, give: Give, container: Option<&Sid>) -> Result<()> {
+fn put(path: &Path, give: Give, key: Option<&LocalSid>) -> Result<()> {
     let whole = if path.is_dir() {
         OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
     } else {
@@ -243,7 +267,7 @@ fn put(path: &Path, give: Give, container: Option<&Sid>) -> Result<()> {
         Give::Nothing if path.exists() => label(path, MEDIUM, "NWNR", false)?,
         _ => {}
     }
-    let Some(sid) = container else { return Ok(()) };
+    let Some(key) = key else { return Ok(()) };
     let (mask, inherit) = match give {
         Give::Write => (WRITE, whole),
         Give::Read => (READ, whole),
@@ -255,7 +279,7 @@ fn put(path: &Path, give: Give, container: Option<&Sid>) -> Result<()> {
     if give == Give::Read && !path.exists() {
         return Ok(());
     }
-    grant(path, sid, mask, inherit)
+    grant(path, key, mask, inherit)
 }
 
 /// A file's or folder's security, as Windows allocated it.
@@ -322,7 +346,7 @@ impl Drop for Security {
 
 const _: () = assert!(size_of::<ACCESS_ALLOWED_ACE>() == size_of::<SYSTEM_MANDATORY_LABEL_ACE>());
 
-fn grant(path: &Path, sid: &Sid, mask: u32, inherit: u32) -> Result<()> {
+fn grant(path: &Path, sid: &LocalSid, mask: u32, inherit: u32) -> Result<()> {
     let name = wide(path);
     let now = Security::read(&name, DACL_SECURITY_INFORMATION)?;
     let kept = OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE | NO_PROPAGATE_INHERIT_ACE;
@@ -372,12 +396,7 @@ fn grant(path: &Path, sid: &Sid, mask: u32, inherit: u32) -> Result<()> {
 /// Whether an entry lets every container read, as Program Files' does,
 /// whose permissions only an administrator changes.
 fn reads_as_any_container(inherit: u32) -> Result<impl Fn(&ACE_HEADER, u32, PSID) -> bool> {
-    let mut sid = null_mut();
-    // Safety: the text ends in a NUL. The SID is freed with the closure.
-    if unsafe { ConvertStringSidToSidW(wide("S-1-15-2-1").as_ptr(), &mut sid) } == 0 {
-        return Err(Error::last_os_error());
-    }
-    let every = LocalSid(sid);
+    let every = LocalSid::parse("S-1-15-2-1")?;
     Ok(move |header: &ACE_HEADER, has: u32, to: PSID| {
         let every = &every;
         has & READ == READ
@@ -389,6 +408,17 @@ fn reads_as_any_container(inherit: u32) -> Result<impl Fn(&ACE_HEADER, u32, PSID
 
 /// A SID `ConvertStringSidToSidW` allocated.
 struct LocalSid(PSID);
+
+impl LocalSid {
+    fn parse(text: &str) -> Result<LocalSid> {
+        let mut sid = null_mut();
+        // Safety: the text ends in a NUL. The SID is freed in `drop`.
+        if unsafe { ConvertStringSidToSidW(wide(text).as_ptr(), &mut sid) } == 0 {
+            return Err(Error::last_os_error());
+        }
+        Ok(LocalSid(sid))
+    }
+}
 
 impl Drop for LocalSid {
     fn drop(&mut self) {

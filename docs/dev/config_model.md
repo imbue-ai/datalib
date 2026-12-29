@@ -568,7 +568,7 @@ How the runner holds the process (`datalib/backend/step_sandbox/`):
   debugger on its own children cannot. A step with `"any"` gets no
   filter, so it runs wherever the kernel refuses the hold.
 
-- **Windows**: an AppContainer with no capabilities, which the firewall
+- **Windows**: an AppContainer with no network capability, which the firewall
   refuses every connection, one to 127.0.0.1 included. It also reads
   nothing outside its library, Datalib's own folders, Windows and Program
   Files. As on a mac, a process with `"any"` is held to what it may write

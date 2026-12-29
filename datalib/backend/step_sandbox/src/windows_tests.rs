@@ -49,6 +49,7 @@ fn command(limits: &Limits, holds: Holds, child: &str, root: &Path) -> (Command,
     let exe = std::env::current_exe().unwrap().into_os_string();
     let (program, args) = hold.argv(exe, &args);
     let mut cmd = Command::new(program);
+    datalib_env::inherit_only(&mut cmd, datalib_env::Child::Step, &[]);
     cmd.args(args).env(DIR, root).stdin(Stdio::null());
     hold.apply(&mut cmd);
     (cmd, hold)
@@ -206,7 +207,8 @@ fn only_an_applet_reads_the_gateways_secret() {
 }
 
 /// What one kind of step made, the other writes: an ingest has the
-/// network, and the render that reads its store has none.
+/// network, and the render that reads its store has none. The third turn
+/// is the one that failed when a container's own SID was given the files.
 #[test]
 fn the_two_kinds_of_step_share_a_folder() {
     let dir = library();

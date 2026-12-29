@@ -35,19 +35,28 @@ use windows_sys::Win32::System::Threading::{
 /// above low, where Windows' own sign-in and TLS stores stop answering.
 const JUST_UNDER_MEDIUM: &str = "S-1-16-7936";
 
-/// `SE_GROUP_INTEGRITY`.
+/// `SE_GROUP_INTEGRITY` and `SE_GROUP_ENABLED`.
 const INTEGRITY: u32 = 0x20;
+const ENABLED: u32 = 0x4;
+
+/// The AppContainer a program starts in, and the one capability it holds.
+struct Container<'a> {
+    name: &'a OsStr,
+    capability: &'a OsStr,
+}
 
 pub fn run(args: &[OsString]) -> Result<i32> {
     let (container, command) = match args.split_first() {
         Some((kind, rest)) if kind == "level" => (None, rest),
-        Some((kind, [name, rest @ ..])) if kind == "container" => (Some(name), rest),
+        Some((kind, [name, capability, rest @ ..])) if kind == "container" => {
+            (Some(Container { name, capability }), rest)
+        }
         _ => return Err(usage()),
     };
     let (program, args) = command.split_first().ok_or_else(usage)?;
     let program = find(program)?;
     let line = command_line(&program, args)?;
-    let (process, main_thread) = start(container.map(|n| n.as_os_str()), &program, line)?;
+    let (process, main_thread) = start(container, &program, line)?;
     let job = job()?;
     let held = |ok: i32| match ok {
         0 => Err(Error::last_os_error()),
@@ -76,7 +85,7 @@ pub fn run(args: &[OsString]) -> Result<i32> {
 fn usage() -> Error {
     Error::new(
         ErrorKind::InvalidInput,
-        "usage: datalib-sandbox-exec (container <name> | level) <program> <argument>...",
+        "usage: datalib-sandbox-exec (container <name> <capability> | level) <program> <argument>...",
     )
 }
 
@@ -171,13 +180,20 @@ fn quote(arg: &OsStr, line: &mut Vec<u16>) {
 
 /// The program, suspended, and its one thread.
 fn start(
-    container: Option<&OsStr>,
+    container: Option<Container>,
     program: &Path,
     mut line: Vec<u16>,
 ) -> Result<(OwnedHandle, OwnedHandle)> {
-    let mut sid = null_mut();
-    if let Some(name) = container {
-        // Safety: the name ends in a NUL. The SID is kept until we exit.
+    let (mut sid, mut capability) = (null_mut(), null_mut());
+    if let Some(Container {
+        name,
+        capability: text,
+    }) = &container
+    {
+        // Safety: both strings end in a NUL. The SIDs are kept until we exit.
+        if unsafe { ConvertStringSidToSidW(wide(text).as_ptr(), &mut capability) } == 0 {
+            return Err(Error::last_os_error());
+        }
         let made =
             unsafe { DeriveAppContainerSidFromAppContainerName(wide(name).as_ptr(), &mut sid) };
         if made < 0 {
@@ -187,10 +203,14 @@ fn start(
             )));
         }
     }
-    let none = SECURITY_CAPABILITIES {
+    let mut capability = SID_AND_ATTRIBUTES {
+        Sid: capability,
+        Attributes: ENABLED,
+    };
+    let contained = SECURITY_CAPABILITIES {
         AppContainerSid: sid,
-        Capabilities: null_mut(),
-        CapabilityCount: 0,
+        Capabilities: &mut capability,
+        CapabilityCount: 1,
         Reserved: 0,
     };
     // Safety: every pointer handed over is to a local that outlives the
@@ -236,8 +256,8 @@ fn start(
                 attributes,
                 0,
                 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
-                (&raw const none).cast(),
-                size_of_val(&none),
+                (&raw const contained).cast(),
+                size_of_val(&contained),
                 null_mut(),
                 null(),
             ))?;

@@ -153,7 +153,7 @@ default, as on a mac:
 
 | `network` | what holds it | reaches the network | writes | reads |
 |---|---|---|---|---|
-| `"none"` | an AppContainer with no capabilities | nothing, not even 127.0.0.1 or a name lookup | its library, Datalib's cache folders, its own temp folder | those, Datalib's programs and models, Windows, Program Files |
+| `"none"` | an AppContainer allowed nothing but the library's own files | nothing, not even 127.0.0.1 or a name lookup | its library, Datalib's cache folders, its own temp folder | those, Datalib's programs and models, Windows, Program Files |
 | `"any"` | an integrity level just under the one a person's programs run at | anything | the same | what the person can |
 
 As on a mac, neither writes `config.toml`, `system/bin`,
@@ -172,8 +172,9 @@ How it is done (`datalib/backend/step_sandbox/`):
    start the runner puts them there where they are missing (`plan.rs` says
    what gets which, `windows.rs` writes them): a folder a held process
    writes gets the "low" integrity label and, for a container, an entry for
-   that container alone. There is one container per library and per kind of
-   process, so one library's offline steps read nothing of another's.
+   a capability SID only that container is started with. There is one per
+   library and per kind of process, so one library's offline steps read
+   nothing of another's.
 3. A permission given to a folder reaches what is put in it later, a new
    `config.toml` included. So the library's own folder and `system/` are
    never given whole, and **a held process can make no new file or folder
@@ -187,6 +188,12 @@ Measured on GitHub's `windows-2025` runner:
   (error 1314), which is why both kinds use that label.
 - It ignores a label that refuses reading, and an entry that denies its
   own container, so a secret is kept from it only by never being given.
+- A process below medium integrity is refused every file that has an entry
+  for a container's own SID, whatever its other entries say. An online
+  step is such a process, and works in the folders an offline one does, so
+  the entry names a capability, to which this does not apply.
+- Windows starts nothing in a container without `LOCALAPPDATA` in the
+  environment (error 203).
 - A token with restricted SIDs (`WRITE_RESTRICTED`), the other candidate,
   does not stop a socket and breaks Windows' own TLS, so it is not used.
 
