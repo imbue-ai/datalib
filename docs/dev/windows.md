@@ -221,8 +221,8 @@ What a mac has and Windows does not:
 ## What does not work yet
 
 1. **Web sign-in is untested.** latchkey starts from the Windows
-   runtime, and an impersonated request through the router reaches a
-   Cloudflare-fronted host in the smoke test, but no sign-in has been run
+   runtime, and the curl shims send there what they send on a mac (the
+   same TLS handshake and headers), but no sign-in has been run
    on Windows: not a browser login, not a request through a stored
    credential. Two things differ from a mac:
    1. latchkey hides a credential from other processes by handing it
