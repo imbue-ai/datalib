@@ -18,8 +18,7 @@ const STAGED_BINARIES: &[&str] = &[
 ];
 
 /// What `tauri.windows.conf.json` lists instead, staged by
-/// stage-windows.sh: no curl shims and no `latchkey` yet
-/// (docs/dev/windows.md).
+/// stage-windows.sh: no `latchkey` yet (docs/dev/windows.md).
 const STAGED_WINDOWS_BINARIES: &[&str] = &[
     "binaries/datalib-http.exe",
     "binaries/datalib-pipeline.exe",
@@ -28,6 +27,8 @@ const STAGED_WINDOWS_BINARIES: &[&str] = &[
     "binaries/datalib-migrate-config.exe",
     "binaries/datalib-doltlite.exe",
     "binaries/datalib-sandbox-exec.exe",
+    "binaries/latchkey-curl-router.exe",
+    "binaries/curl-impersonate.exe",
 ];
 
 fn main() {

@@ -31,10 +31,10 @@ build's (`--platform_suffix=windows`).
 
 `//datalib/backend:bin` then holds `datalib-*.exe` and `git-hash`, and
 one program no other platform has, `datalib-sandbox-exec.exe`
-(§"The sandbox"). The
-curl shims (`curl-impersonate`, the router) are not built for Windows,
-and the `select`s in `datalib/backend/BUILD.bazel` and
-`third-party/latchkey-curl-shims/BUILD.bazel` leave them out.
+(§"The sandbox"). The curl
+shims (`curl-impersonate.exe`, `latchkey-curl-router.exe`) are the ones
+their own release builds for Windows
+([`curl_impersonate.md`](curl_impersonate.md)).
 
 The desktop app is built on Windows itself, by `cargo` through
 `pnpm exec tauri build`, as on a mac: `datalib/tauri/stage-windows.sh
@@ -212,18 +212,16 @@ What a mac has and Windows does not:
 ## What does not work yet
 
 1. **Web sign-in is untested.** latchkey starts from the Windows
-   runtime, but no sign-in has been run on Windows: not a browser
-   login, not a request through a stored credential. Three things
-   differ from a mac:
-   1. No curl shims are pinned for Windows, so latchkey runs the
-      system's `curl.exe`, and Cloudflare-fronted services (Claude,
-      ChatGPT, Slack, GitHub, GitLab) will likely refuse it.
-   2. latchkey hides a credential from other processes by handing it
+   runtime, and an impersonated request through the router reaches a
+   Cloudflare-fronted host in the smoke test, but no sign-in has been run
+   on Windows: not a browser login, not a request through a stored
+   credential. Two things differ from a mac:
+   1. latchkey hides a credential from other processes by handing it
       to curl through `/dev/fd`; Windows has none, so latchkey passes
       it on curl's command line, which any process of the same user
       can read ([`latchkey.md`](latchkey.md) §"Credentials stay off
       command lines").
-   3. latchkey's own CI does not run on Windows.
+   2. latchkey's own CI does not run on Windows.
 2. **Stopping an `embed` on Modal** ends the local `modal` process; the
    Sandboxes it started stop at their own `timeoutMs` rather than at
    once.
@@ -237,5 +235,5 @@ What a mac has and Windows does not:
 4. **Not released.** No Windows tarball, published runtime asset,
    `libdoltlite` for the Python reader, or signed installer; the
    installer carries no runtime either. The installer's
-   `licenses/` is assembled on Linux, so it lists curl-impersonate and
-   Node, which the Windows build does not ship.
+   `licenses/` is assembled on Linux, so it lists Node, which the installer
+   does not carry.

@@ -12,7 +12,9 @@
 #      finds a contact and the Annotations app keeps a label;
 #   4. the Node runtime staged on Linux runs here: scripts/check_runtime.sh
 #      over it, then `datalib-step pull-runtime` finds it through
-#      `DATALIB_RUNTIME_DIR` and runs its Node, and latchkey starts.
+#      `DATALIB_RUNTIME_DIR` and runs its Node, and latchkey starts;
+#   5. the curl shims work: a request the router impersonates is answered
+#      by a host behind Cloudflare that refuses a plain curl.
 #
 # Every step and applet that says so runs with no network, held as on a
 # person's machine (`datalib_step_sandbox`).
@@ -175,4 +177,13 @@ DATALIB_RUNTIME_DIR="$(cygpath -m "$runtime")" "$bin/datalib-step.exe" pull-runt
 # script, and `--version`, which opens the Windows Credential Manager.
 latchkey_entry="$(echo "$runtime"/latchkey/*/node_modules/latchkey/dist/src/cli.js)"
 echo "latchkey --version: $("$runtime/node/bin/node.exe" --disable-sigusr1 "$latchkey_entry" --version)"
+
+echo "== 5. an impersonated request"
+# As latchkey starts it; claude.ai answers a client it takes for a browser
+# with its own "not signed in" and any other with Cloudflare's page.
+"$bin/latchkey-curl-router.exe" -sS --compressed --retry 3 --max-time 60 \
+    -H 'X-Imbue-Impersonate: 1' -o "$work/claude" -w '%{http_code}\n' \
+    https://claude.ai/api/organizations
+cut -c1-300 "$work/claude"
+grep -q '"type"' "$work/claude" || { echo "that is not claude.ai's own answer" >&2; exit 1; }
 echo "OK"

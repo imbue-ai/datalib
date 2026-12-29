@@ -85,7 +85,7 @@ jobs:
           rm -rf runtime
 
       # For the host, Linux: the notices of what the Windows build links
-      # are the same crates' and libraries', and it ships no curl shim.
+      # are the same crates' and libraries'.
       - name: Assemble the third-party notices
         run: scripts/third_party_notices.sh "${RUNNER_TEMP}/licenses"
 

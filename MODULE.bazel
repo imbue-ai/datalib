@@ -206,7 +206,7 @@ LATCHKEY_CURL_SHIMS_RELEASE = "v0.9.0"
         # zlib, c-ares): the release tarball and the .app carry them under
         # licenses/ (see //third-party:bundled_licenses).
         build_file_content = """
-exports_files(["latchkey-curl-router", "curl-impersonate"])
+exports_files(glob(["latchkey-curl-router*", "curl-impersonate*"]))
 filegroup(
     name = "licenses",
     srcs = glob(["LICENSE-*"]),
@@ -221,6 +221,7 @@ filegroup(
         ("aarch64-unknown-linux-gnu", "b2a2b42f1f2a8806c1962d3645245af0400411ffd8e49abfcf343fbbf753ba7c"),
         ("x86_64-unknown-linux-musl", "33e856ef636c7d1928171197703bdc68338a8e74c47c8f3f25006ac51fe6a6e7"),
         ("aarch64-unknown-linux-musl", "2598e2122af70b2876ff0c5fcfa630a683d06fde5bd57a2f4d5b0bd20012ce6d"),
+        ("x86_64-pc-windows-msvc", "228629b558d1899675d91dd0f1c4bc0db406d81220e4c1b96c12eaa72969374b"),
     ]
 ]
 

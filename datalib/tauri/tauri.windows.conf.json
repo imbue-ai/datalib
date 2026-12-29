@@ -13,6 +13,8 @@
       "binaries/datalib-migrate-config.exe",
       "binaries/datalib-doltlite.exe",
       "binaries/datalib-sandbox-exec.exe",
+      "binaries/latchkey-curl-router.exe",
+      "binaries/curl-impersonate.exe",
       "binaries/git-hash",
       "licenses"
     ]
