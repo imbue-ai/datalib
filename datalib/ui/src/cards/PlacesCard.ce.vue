@@ -23,6 +23,7 @@ import {
   boundsOf,
   cellsTileUrl,
   countOf,
+  countStrength,
   decodeState,
   encodeState,
   heldThere,
@@ -344,7 +345,8 @@ const drawnLabels = new Set<string>();
 function drawLabel(id: string) {
   if (!map || !id.startsWith("n:")) return;
   const c = labelColors ?? colors();
-  const text = shortCount(Number(id.slice(2)));
+  const count = Number(id.slice(2));
+  const text = shortCount(count);
   const dpr = window.devicePixelRatio || 1;
   const font = `600 ${12 * dpr}px ${css("--datalib-font", "system-ui, sans-serif")}`;
   const probe = document.createElement("canvas").getContext("2d")!;
@@ -362,6 +364,9 @@ function drawLabel(id: string) {
   g.lineWidth = 3 * dpr;
   g.strokeStyle = c.bg;
   g.strokeText(text, w / 2, h / 2);
+  g.fillStyle = c.bg;
+  g.fillText(text, w / 2, h / 2);
+  g.globalAlpha = countStrength(count);
   g.fillStyle = c.fg;
   g.fillText(text, w / 2, h / 2);
   map.addImage(id, g.getImageData(0, 0, w, h), { pixelRatio: dpr });
@@ -462,7 +467,7 @@ async function buildMap() {
           layout: { visibility: tracksOn.value ? "visible" : "none" },
           paint: {
             "fill-color": c.track,
-            "fill-opacity": ["interpolate", ["linear"], ["ln", ["get", "count"]], 0, 0.18, 7, 0.75],
+            "fill-opacity": ["interpolate", ["linear"], ["ln", ["get", "count"]], 0, 0.1, 7, 0.5],
           },
         },
         {
@@ -473,7 +478,7 @@ async function buildMap() {
           layout: { visibility: tracksOn.value ? "visible" : "none" },
           paint: {
             "line-color": c.track,
-            "line-opacity": 0.6,
+            "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0.3],
             "line-width": ["case", ["boolean", ["feature-state", "hover"], false], 2.5, 0.5],
           },
         },
@@ -489,9 +494,9 @@ async function buildMap() {
               ["linear"],
               ["ln", ["+", 1, ["get", "count"]]],
               0,
-              0.12,
+              0.03,
               8,
-              0.7,
+              0.35,
             ],
           },
         },
@@ -502,7 +507,7 @@ async function buildMap() {
           "source-layer": "cells",
           paint: {
             "line-color": c.accent,
-            "line-opacity": 0.9,
+            "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0.35],
             "line-width": ["case", ["boolean", ["feature-state", "hover"], false], 2.5, 1],
           },
         },

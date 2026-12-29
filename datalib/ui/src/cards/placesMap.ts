@@ -125,6 +125,13 @@ export function shortCount(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
+/// How strongly a count is written, from a grey (0.5) for 1 to the text's
+/// own colour (1) from 200 up, evenly by how many times more it is.
+export function countStrength(n: number): number {
+  const share = Math.log(Math.max(1, n)) / Math.log(200);
+  return 0.5 + 0.5 * Math.min(1, share);
+}
+
 /// `1 row`, `2,000 rows`.
 export function countOf(n: number, one: string): string {
   return `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
