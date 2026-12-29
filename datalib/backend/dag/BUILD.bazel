@@ -271,6 +271,8 @@ rust_test(
         "@sample_library_0_62_0//file",
         "@sample_library_0_63_0//file",
         "@sample_library_0_64_0//file",
+        "@sample_library_0_65_1//file",
+        "@sample_library_0_66_0//file",
     ],
     edition = "2021",
     env = {
@@ -283,6 +285,8 @@ rust_test(
             "0.62.0=$(rlocationpath @sample_library_0_62_0//file)",
             "0.63.0=$(rlocationpath @sample_library_0_63_0//file)",
             "0.64.0=$(rlocationpath @sample_library_0_64_0//file)",
+            "0.65.1=$(rlocationpath @sample_library_0_65_1//file)",
+            "0.66.0=$(rlocationpath @sample_library_0_66_0//file)",
         ]),
     },
     deps = [
