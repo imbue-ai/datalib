@@ -678,7 +678,7 @@ are embedded, so search by meaning reaches those two alone.
 
 `//examples/pride_and_prejudice/search_quality:search_quality_test` scores
 the search on Elizabeth Bennet's small, made-up library, and fails when it
-finds much less than it did
+finds much less than it did, or does more work in the database to find it
 ([its README](../../examples/pride_and_prejudice/search_quality/README.md)).
 No test scores it on a real library; `scripts/search_eval.py`
 does, by hand, on a clone of one. It asks queries whose answers are
