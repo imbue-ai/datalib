@@ -367,9 +367,9 @@ chip. There is one kind of node chip, `a.chip[data-node]`, drawn by
 carries the document's uuid beside it, as `data-node-doc`.
 
 **Its title comes from `nodes`** ([Resolving](#resolving)): its name, or
-for a node with none, the first line of its text, else its kind. A
-producer sends a name with the cell, which is drawn until `nodes`
-answers.
+for a node with none, the first line of its text, cut to a heading's
+length, else its kind. A producer sends a name with the cell, which is
+drawn until `nodes` answers.
 
 A conversation with no name of its own is titled by its people: its
 source names it by their handles (a Messages chat is stored under the

@@ -21,7 +21,7 @@ use crate::people::with_mentions;
 
 /// Bump when what this crate writes for a document changes, so that the
 /// documents already stored are rendered again.
-pub const RENDER_VERSION: u32 = 27;
+pub const RENDER_VERSION: u32 = 28;
 
 pub const SOURCE_LABEL: &str = "WhatsApp";
 
@@ -184,7 +184,7 @@ pub fn reaction(source_id: &str, sent: &Sent, emoji: Option<&str>, who: Who) -> 
 }
 
 /// The chat at `jid`: a group by its `subject`, one with a person by what
-/// they are called.
+/// they are called. WhatsApp can store a blank subject, which is none.
 pub fn chat(
     source_id: &str,
     jid: &str,
@@ -192,7 +192,7 @@ pub fn chat(
     with: impl FnOnce() -> NamedPerson,
 ) -> NormalizedChat {
     let id = ids::chat(source_id, jid);
-    match subject {
+    match subject.filter(|s| !s.trim().is_empty()) {
         Some(subject) => NormalizedChat::new(id, subject.to_string()),
         None => {
             let with = with();

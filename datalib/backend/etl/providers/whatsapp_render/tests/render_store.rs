@@ -306,6 +306,22 @@ async fn a_chat_is_unread_past_its_mark() {
     assert_eq!(unread(), 0);
 }
 
+/// A chat whose subject is stored blank, not NULL, had a blank name, and
+/// the Library titled it by its messages.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blank_subject_is_no_name() {
+    for blank in ["", "  "] {
+        let world = world().await;
+        let made = world
+            .after(&[
+                &format!("UPDATE chat SET subject = '{blank}' WHERE _id = 1"),
+                &said(1, 1, 1, 0, "Report."),
+            ])
+            .await;
+        assert!(made.contains("WhatsApp Chat +17015550101"), "{made:?}");
+    }
+}
+
 /// What no chat holds is said, and a chat the phone deleted is gone.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_has_no_place_is_a_problem() {

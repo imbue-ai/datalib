@@ -1151,7 +1151,7 @@ fn a_node_with_no_name_is_called_by_its_text_alone_too() {
             Some(SECRET),
         );
         assert_eq!(status, 200, "{body}");
-        let first = preview.trim().lines().next().unwrap().to_string();
+        let first = datalib_etl_render::title::first_line_name(&preview).unwrap();
         assert_eq!(body["node"]["label"], first, "{kind} {uuid}");
         assert_eq!(
             body["node"]["label"].as_str(),
