@@ -1,79 +1,49 @@
-//! FTS5's own `bm25()`, with each phrase's rows counted once for a
-//! connection. `bm25()` counts them for every statement, reading the whole
-//! list of the rows that hold a word, and a search asks several statements
-//! of the same words: finding a message that holds fourteen of them took
-//! 6 ms, and scoring it 120.
+//! FTS5's own `bm25()`, given how many rows hold each phrase. `bm25()`
+//! counts them itself for every statement, reading the whole list of the
+//! rows that hold a word, and a search asks several statements of the same
+//! words: finding a message that holds fourteen of them took 6 ms, and
+//! scoring it 120. [`WordCounts`] keeps the counts from one search to the
+//! next.
 //!
 //! The formula and its constants are those of `fts5Bm25Function` in
 //! SQLite, which is in the public domain.
 
-use std::collections::{hash_map::Entry, HashMap};
-use std::ffi::{c_int, c_void};
-use std::sync::{Mutex, PoisonError};
+use std::collections::HashMap;
+use std::ffi::{c_int, c_void, CStr};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use libsqlite3_sys as ffi;
 use sqlx::sqlite::SqliteConnection;
 
-/// Which of a query's phrases are asked of a row's own words alone, its
-/// title and body, and which of its context too. FTS5 counts a phrase's
-/// rows in the columns it is asked of and does not say which those are, so
-/// the query's writer does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OwnPhrases {
-    None = 0,
-    /// The query is its phrases twice over, the second time of the row's
-    /// own words.
-    SecondHalf = 1,
-    All = 2,
-}
+/// How many of the index's rows each FTS5 query matches, kept across the
+/// readers of one index until a write raises its generation.
+#[derive(Debug, Clone, Default)]
+pub struct WordCounts(Arc<Mutex<Counts>>);
 
-impl OwnPhrases {
-    fn from_sql(value: i64) -> Option<OwnPhrases> {
-        [Self::None, Self::SecondHalf, Self::All]
-            .into_iter()
-            .find(|own| *own as i64 == value)
-    }
-
-    fn holds(self, phrase: usize, phrases: usize) -> bool {
-        match self {
-            OwnPhrases::None => false,
-            OwnPhrases::SecondHalf => phrase >= phrases / 2,
-            OwnPhrases::All => true,
-        }
-    }
-}
-
-/// A phrase's words, and whether it is asked of a row's own words alone.
-type Phrase = (Vec<Vec<u8>>, bool);
-
-/// How many rows hold each phrase asked for on a connection.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Counts {
-    /// The rows the table held when these were counted: once it holds
-    /// another number, they are counted again.
-    rows: i64,
-    holding: HashMap<Phrase, i64>,
+    generation: i64,
+    matching: HashMap<String, i64>,
 }
 
-impl Counts {
-    /// How many of the table's `rows` hold `phrase`: `count` answers the
-    /// first time it is asked for.
-    fn holding<E>(
-        &mut self,
-        rows: i64,
-        phrase: Phrase,
-        count: impl FnOnce() -> Result<i64, E>,
-    ) -> Result<i64, E> {
-        if self.rows != rows {
-            *self = Counts {
-                rows,
-                holding: HashMap::new(),
+impl WordCounts {
+    pub(crate) fn get(&self, generation: i64, query: &str) -> Option<i64> {
+        self.at(generation).matching.get(query).copied()
+    }
+
+    pub(crate) fn put(&self, generation: i64, query: &str, rows: i64) {
+        self.at(generation).matching.insert(query.into(), rows);
+    }
+
+    fn at(&self, generation: i64) -> MutexGuard<'_, Counts> {
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if counts.generation != generation {
+            *counts = Counts {
+                generation,
+                matching: HashMap::new(),
             };
         }
-        match self.holding.entry(phrase) {
-            Entry::Occupied(held) => Ok(*held.get()),
-            Entry::Vacant(free) => Ok(*free.insert(count()?)),
-        }
+        counts
     }
 }
 
@@ -83,27 +53,30 @@ struct Weights {
     idf: Vec<f64>,
 }
 
-/// Lets statements on `conn` call `bm25_counted_once(table, own, weight…)`:
-/// `bm25(table, weight…)` for a query whose phrases are `own`, an
-/// [`OwnPhrases`]. No phrase of the query may be a prefix (`"wa"*`), which
-/// this would take for the whole word.
+/// Lets statements on `conn` call, of the row they matched:
+///
+/// - `bm25_counted(table, counts, weight…)`: `bm25(table, weight…)`, where
+///   `counts` is a JSON array of how many rows hold each of the query's
+///   phrases, in the order the query names them;
+/// - `in_own_words(table)`: whether one of the query's phrases is in its
+///   title or body, not only its context.
 pub async fn register(conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
     let mut handle = conn.lock_handle().await?;
     let db = handle.as_raw_handle().as_ptr();
     // SAFETY: `db` is the live connection sqlx just lent us.
-    let rc = unsafe { create_function(db) };
+    let rc = unsafe { create_functions(db) };
     if rc == ffi::SQLITE_OK {
         Ok(())
     } else {
         Err(sqlx::Error::Configuration(
-            format!("add bm25_counted_once to the connection: sqlite rc {rc}").into(),
+            format!("add bm25_counted to the connection: sqlite rc {rc}").into(),
         ))
     }
 }
 
 /// # Safety
 /// `db` is a live connection no one else is using.
-unsafe fn create_function(db: *mut ffi::sqlite3) -> c_int {
+unsafe fn create_functions(db: *mut ffi::sqlite3) -> c_int {
     let mut api: *mut ffi::fts5_api = std::ptr::null_mut();
     let mut statement = std::ptr::null_mut();
     // The one way FTS5 hands out its API: a statement that writes it where
@@ -133,19 +106,17 @@ unsafe fn create_function(db: *mut ffi::sqlite3) -> c_int {
     let Some(create) = api.as_ref().and_then(|api| api.xCreateFunction) else {
         return ffi::SQLITE_ERROR;
     };
-    let counts = Box::into_raw(Box::new(Mutex::new(Counts::default())));
-    let rc = create(
-        api,
-        c"bm25_counted_once".as_ptr(),
-        counts.cast(),
-        Some(bm25_counted_once),
-        Some(free::<Mutex<Counts>>),
-    );
-    if rc != ffi::SQLITE_OK {
-        // FTS5 keeps, and frees, only what it registered.
-        drop(Box::from_raw(counts));
+    let functions: [(&CStr, ffi::fts5_extension_function); 2] = [
+        (c"bm25_counted", Some(bm25_counted)),
+        (c"in_own_words", Some(in_own_words)),
+    ];
+    for (name, function) in functions {
+        let rc = create(api, name.as_ptr(), std::ptr::null_mut(), function, None);
+        if rc != ffi::SQLITE_OK {
+            return rc;
+        }
     }
-    rc
+    ffi::SQLITE_OK
 }
 
 /// # Safety
@@ -156,7 +127,7 @@ unsafe extern "C" fn free<T>(it: *mut c_void) {
 
 /// # Safety
 /// FTS5 calls this, for a row its statement matched.
-unsafe extern "C" fn bm25_counted_once(
+unsafe extern "C" fn bm25_counted(
     api: *const ffi::Fts5ExtensionApi,
     fts: *mut ffi::Fts5Context,
     ctx: *mut ffi::sqlite3_context,
@@ -175,19 +146,43 @@ unsafe extern "C" fn bm25_counted_once(
 }
 
 /// # Safety
+/// FTS5 calls this, for a row its statement matched.
+unsafe extern "C" fn in_own_words(
+    api: *const ffi::Fts5ExtensionApi,
+    fts: *mut ffi::Fts5Context,
+    ctx: *mut ffi::sqlite3_context,
+    _: c_int,
+    _: *mut *mut ffi::sqlite3_value,
+) {
+    let row = Row { api: &*api, fts };
+    let own = || -> Result<bool, c_int> {
+        for at in 0..row.instances()? {
+            if row.instance(at)?.1 < CONTEXT {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    match own() {
+        Ok(own) => ffi::sqlite3_result_int(ctx, own.into()),
+        Err(rc) => ffi::sqlite3_result_error_code(ctx, rc),
+    }
+}
+
+/// `search_fts`'s columns are the row's title, its body and its context.
+const CONTEXT: usize = 2;
+
+/// # Safety
 /// `values` are the live arguments of the call `row` is of.
 unsafe fn score(row: &Row, values: &[*mut ffi::sqlite3_value]) -> Result<f64, c_int> {
     const K1: f64 = 1.2;
     const B: f64 = 0.75;
-    let Some((own, column_weights)) = values.split_first() else {
-        return Err(ffi::SQLITE_MISUSE);
+    let Some((counts, column_weights)) = values.split_first() else {
+        return Err(ffi::SQLITE_MISMATCH);
     };
     let weights = match row.kept::<Weights>()? {
         Some(weights) => weights,
-        None => {
-            let own = OwnPhrases::from_sql(ffi::sqlite3_value_int64(*own));
-            row.keep(row.weights(own.ok_or(ffi::SQLITE_MISUSE)?)?)?
-        }
+        None => row.keep(row.weights(&counts_in(*counts)?)?)?,
     };
     let mut said = vec![0.0; weights.idf.len()];
     for at in 0..row.instances()? {
@@ -205,6 +200,16 @@ unsafe fn score(row: &Row, values: &[*mut ffi::sqlite3_value]) -> Result<f64, c_
         .sum())
 }
 
+/// # Safety
+/// `value` is a live argument of the call being answered.
+unsafe fn counts_in(value: *mut ffi::sqlite3_value) -> Result<Vec<i64>, c_int> {
+    let text = ffi::sqlite3_value_text(value);
+    if text.is_null() {
+        return Err(ffi::SQLITE_MISMATCH);
+    }
+    serde_json::from_slice(CStr::from_ptr(text.cast()).to_bytes()).map_err(|_| ffi::SQLITE_MISMATCH)
+}
+
 /// How much a phrase `holding` of `rows` rows hold says about one of them.
 /// FTS5's floor keeps a phrase most rows hold from counting against them.
 fn idf(rows: i64, holding: i64) -> f64 {
@@ -217,7 +222,7 @@ fn idf(rows: i64, holding: i64) -> f64 {
 }
 
 /// The row a call is for, asked through FTS5's API. A method FTS5 does not
-/// have is `SQLITE_ERROR`; the last two came with its version 3.
+/// have is `SQLITE_ERROR`.
 struct Row<'a> {
     api: &'a ffi::Fts5ExtensionApi,
     fts: *mut ffi::Fts5Context,
@@ -236,62 +241,21 @@ const MISSING: c_int = ffi::SQLITE_ERROR;
 /// # Safety
 /// Of every method: `api` and `fts` are those of the call FTS5 is making.
 impl<'a> Row<'a> {
-    unsafe fn weights(&self, own: OwnPhrases) -> Result<Weights, c_int> {
+    unsafe fn weights(&self, counts: &[i64]) -> Result<Weights, c_int> {
+        let phrases = self.api.xPhraseCount.ok_or(MISSING)?(self.fts);
+        if usize::try_from(phrases) != Ok(counts.len()) {
+            return Err(ffi::SQLITE_MISMATCH);
+        }
         let mut rows = 0;
         done(self.api.xRowCount.ok_or(MISSING)?(self.fts, &mut rows))?;
         let mut words = 0;
         done(self.api.xColumnTotalSize.ok_or(MISSING)?(
             self.fts, -1, &mut words,
         ))?;
-        let app = self.api.xUserData.ok_or(MISSING)?(self.fts);
-        let counts = &*app.cast::<Mutex<Counts>>();
-        let mut counts = counts.lock().unwrap_or_else(PoisonError::into_inner);
-        let phrases = self.api.xPhraseCount.ok_or(MISSING)?(self.fts);
-        let phrases = usize::try_from(phrases).map_err(|_| MISSING)?;
-        let idf = (0..phrases)
-            .map(|i| {
-                let phrase = (self.phrase(i)?, own.holds(i, phrases));
-                let holding = counts.holding(rows, phrase, || self.count(i))?;
-                Ok(idf(rows, holding))
-            })
-            .collect::<Result<_, c_int>>()?;
         Ok(Weights {
             average_words: words as f64 / rows as f64,
-            idf,
+            idf: counts.iter().map(|holding| idf(rows, *holding)).collect(),
         })
-    }
-
-    unsafe fn phrase(&self, phrase: usize) -> Result<Vec<Vec<u8>>, c_int> {
-        let word_at = self.api.xQueryToken.ok_or(MISSING)?;
-        let words = self.api.xPhraseSize.ok_or(MISSING)?(self.fts, phrase as c_int);
-        (0..words)
-            .map(|i| {
-                let (mut word, mut bytes) = (std::ptr::null(), 0);
-                done(word_at(self.fts, phrase as c_int, i, &mut word, &mut bytes))?;
-                let bytes = usize::try_from(bytes).map_err(|_| MISSING)?;
-                Ok(std::slice::from_raw_parts(word.cast::<u8>(), bytes).to_vec())
-            })
-            .collect()
-    }
-
-    /// The rows holding a phrase, found by reading the list of them.
-    unsafe fn count(&self, phrase: usize) -> Result<i64, c_int> {
-        unsafe extern "C" fn one_more(
-            _: *const ffi::Fts5ExtensionApi,
-            _: *mut ffi::Fts5Context,
-            count: *mut c_void,
-        ) -> c_int {
-            *count.cast::<i64>() += 1;
-            ffi::SQLITE_OK
-        }
-        let mut count = 0i64;
-        done(self.api.xQueryPhrase.ok_or(MISSING)?(
-            self.fts,
-            phrase as c_int,
-            (&raw mut count).cast(),
-            Some(one_more),
-        ))?;
-        Ok(count)
     }
 
     /// What [`Row::keep`] kept for this statement.
@@ -347,7 +311,7 @@ mod tests {
     use datalib_sql::{test_sql_id, Sql};
     use sqlx::Connection;
 
-    use crate::read::WordsQuery;
+    use crate::read::{Term, WordsQuery};
 
     async fn index_of(rows: &[(&str, &str, &str)]) -> SqliteConnection {
         let mut conn = SqliteConnection::connect("sqlite::memory:").await.unwrap();
@@ -378,16 +342,35 @@ mod tests {
             .unwrap();
     }
 
+    async fn counts(conn: &mut SqliteConnection, query: &WordsQuery) -> Vec<i64> {
+        let mut counts = Vec::new();
+        for phrase in &query.phrases {
+            let held = Sql::dynamic(
+                test_sql_id!(),
+                "SELECT count(*) FROM search_fts WHERE search_fts MATCH ?",
+            );
+            counts.push(
+                held.query_scalar()
+                    .bind(phrase)
+                    .fetch_one(&mut *conn)
+                    .await
+                    .unwrap(),
+            );
+        }
+        counts
+    }
+
     async fn scores(conn: &mut SqliteConnection, query: &WordsQuery) -> Vec<(i64, f64, f64)> {
+        let counts = counts(conn, query).await;
         Sql::dynamic(
             test_sql_id!(),
             "SELECT rowid, bm25(search_fts, 2.0, 1.0, 0.3), \
-                    bm25_counted_once(search_fts, ?2, 2.0, 1.0, 0.3) \
+                    bm25_counted(search_fts, ?2, 2.0, 1.0, 0.3) \
                FROM search_fts WHERE search_fts MATCH ?1 ORDER BY rowid",
         )
         .query_as()
         .bind(&query.text)
-        .bind(query.own as i64)
+        .bind(serde_json::to_string(&counts).unwrap())
         .fetch_all(conn)
         .await
         .unwrap()
@@ -403,29 +386,28 @@ mod tests {
         ("", "a warp core breach in the warp core", "Engineering"),
     ];
 
-    fn quoted(words: &[&str]) -> Vec<String> {
-        words.iter().map(|w| format!("\"{w}\"")).collect()
+    fn quoted(words: &[&str]) -> Vec<Term> {
+        words.iter().map(|w| format!("\"{w}\"").into()).collect()
     }
 
-    /// Every query a search writes, one after another on one connection as
-    /// a search asks them, scores as FTS5's own function does: the counts
-    /// kept of a word asked of every column are not used for the same word
-    /// asked of two.
+    /// Every query a search writes scores as FTS5's own function does,
+    /// which finds a query's phrases, and counts them, for itself.
     #[tokio::test]
     async fn every_query_scores_as_bm25_does() {
         let mut conn = index_of(&ROWS).await;
         let words = quoted(&["warp", "core", "the"]);
         let spelled = [
-            r#"("warp core" OR "core breach")"#.to_string(),
-            "\"the\"".into(),
+            Term::any_of(vec![r#""warp core""#.into(), r#""core breach""#.into()]),
+            "\"the\"".to_string().into(),
         ];
         let queries = [
             WordsQuery::every(&words).unwrap(),
             WordsQuery::every(&quoted(&["warp core"])).unwrap(),
+            WordsQuery::every(&spelled).unwrap(),
+            WordsQuery::every(&spelled[..1]).unwrap(),
             WordsQuery::with_context(&words[0]),
             WordsQuery::with_context(&words[2]),
-            WordsQuery::any_own(&words),
-            WordsQuery::every(&spelled).unwrap(),
+            WordsQuery::with_context(&spelled[0]),
         ];
         for query in &queries {
             let found = scores(&mut conn, query).await;
@@ -433,46 +415,56 @@ mod tests {
             for (row, theirs, ours) in found {
                 assert!(
                     (theirs - ours).abs() < 1e-12,
-                    "row {row} of {query:?}: bm25 {theirs}, counted once {ours}"
+                    "row {row} of {query:?}: bm25 {theirs}, given the counts {ours}"
                 );
             }
         }
     }
 
-    /// A phrase is counted once, which is all this module is for, and
-    /// again only for other columns or once the table holds other rows.
-    #[test]
-    fn a_phrase_is_counted_once() {
-        let mut counts = Counts::default();
-        let warp = |own| (vec![b"warp".to_vec()], own);
-        let counted = std::cell::Cell::new(0);
-        let mut ask = |rows, own| {
-            let count = || {
-                counted.set(counted.get() + 1);
-                Ok::<_, ()>(counted.get())
-            };
-            counts.holding(rows, warp(own), count).unwrap()
-        };
-        assert_eq!([ask(7, false), ask(7, false)], [1, 1]);
-        assert_eq!([ask(7, true), ask(7, false)], [2, 1]);
-        assert_eq!([ask(8, false), ask(8, false)], [3, 3]);
+    /// Counts that are not the query's own would score it quietly wrong.
+    #[tokio::test]
+    async fn counts_of_another_query_are_refused() {
+        let mut conn = index_of(&ROWS).await;
+        let asked = Sql::dynamic(
+            test_sql_id!(),
+            "SELECT bm25_counted(search_fts, '[1]', 2.0, 1.0, 0.3) \
+               FROM search_fts WHERE search_fts MATCH '\"warp\" OR \"core\"'",
+        );
+        let scored = asked.query_scalar::<f64>().fetch_all(&mut conn).await;
+        assert!(scored.is_err(), "{scored:?}");
     }
 
-    /// A row written on the connection moves every word's count.
     #[tokio::test]
-    async fn a_table_that_grew_is_counted_again() {
+    async fn a_word_only_in_the_context_is_not_the_rows_own() {
         let mut conn = index_of(&ROWS).await;
-        let query = WordsQuery::with_context("\"tea\"");
-        let before = scores(&mut conn, &query).await;
-        run(
-            &mut conn,
-            "INSERT INTO search_fts (title, body, context) VALUES ('', 'more tea', '')",
+        let own: Vec<(i64, bool)> = Sql::dynamic(
+            test_sql_id!(),
+            "SELECT rowid, in_own_words(search_fts) \
+               FROM search_fts WHERE search_fts MATCH '\"warp\"' ORDER BY rowid",
         )
-        .await;
-        let after = scores(&mut conn, &query).await;
-        assert_ne!(before[0].2, after[0].2);
-        for (_, theirs, ours) in after {
-            assert!((theirs - ours).abs() < 1e-12, "{theirs} {ours}");
-        }
+        .query_as()
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(
+            own,
+            [
+                (1, true),
+                (2, true),
+                (3, false),
+                (4, false),
+                (6, true),
+                (7, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn counts_are_kept_until_the_index_is_written() {
+        let counts = WordCounts::default();
+        counts.put(1, "\"warp\"", 7);
+        assert_eq!(counts.clone().get(1, "\"warp\""), Some(7));
+        assert_eq!(counts.get(1, "\"core\""), None);
+        assert_eq!(counts.get(2, "\"warp\""), None);
     }
 }

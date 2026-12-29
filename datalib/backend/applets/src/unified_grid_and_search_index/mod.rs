@@ -80,6 +80,8 @@ struct Index {
     local_embedder: Arc<local_embedder::LocalEmbedder>,
     /// Every chunk's vector in the search index, kept across searches.
     held_vectors: Arc<datalib_unified_grid_and_search_index::search_index::HeldVectors>,
+    /// How many of the index's rows hold each word searched for so far.
+    word_counts: datalib_search_index::WordCounts,
     results: Arc<results::ResultCache>,
     keyed: Arc<tokio::sync::Mutex<results::KeyedCache>>,
     /// The sources the grid holds, and the commit they were read at.
@@ -109,6 +111,7 @@ impl Index {
                 deadline,
             )),
             held_vectors: Arc::default(),
+            word_counts: Default::default(),
             results: Arc::new(results::ResultCache::default()),
             keyed: Arc::default(),
             grid_sources: Arc::default(),
@@ -1332,6 +1335,7 @@ async fn words_ranking(s: &Index, parsed: &ParsedQuery) -> Result<Ranking, Searc
         &parsed.free_text,
         Some(scope.as_slice()),
         keyed.as_deref(),
+        &s.word_counts,
     )
     .await
     .map_err(|e| SearchFailure::Ranking(format!("the search index's words: {e:#}")))?

@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use anyhow::{bail, Context, Result};
 use datalib_runtime::layout;
-use datalib_search_index::{Held, HeldDoc, HeldPassage, Kept, KeptDocuments, MessageHit, Reader};
+use datalib_search_index::{
+    Held, HeldDoc, HeldPassage, Kept, KeptDocuments, MessageHit, Reader, WordCounts,
+};
 
 use crate::hits::index_state::IndexStamp;
 use crate::hits::lex;
@@ -35,7 +37,8 @@ pub async fn open(root: &Path) -> Result<Option<Reader>> {
 /// the words in the order typed, then those with a message holding every
 /// word, then pages holding them between their pieces (a page's heading and
 /// its rows are parts of one thing, where a conversation's messages are
-/// each said on their own). BM25 alone ranks a place that says the sentence
+/// each said on their own), scored with `counts`, kept from one search to the
+/// next. BM25 alone ranks a place that says the sentence
 /// below short ones that merely hold each word. `None` when no step has
 /// written the index.
 pub async fn word_hits(
@@ -43,6 +46,7 @@ pub async fn word_hits(
     words: &str,
     sources: Option<&[String]>,
     kept: Option<&KeptDocuments>,
+    counts: &WordCounts,
 ) -> Result<Option<Vec<DocumentHit>>> {
     let Some(all) = lex::fts5_query(words) else {
         return Ok(Some(Vec::new()));
@@ -50,6 +54,7 @@ pub async fn word_hits(
     let Some(reader) = open(root).await? else {
         return Ok(None);
     };
+    let reader = reader.counting_in(counts);
     let found = async {
         let mut hits: Vec<DocumentHit> = Vec::new();
         let phrase = lex::fts5_phrase_query(words);

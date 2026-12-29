@@ -23,7 +23,7 @@ mod symbols;
 pub mod text;
 pub mod vector_file;
 
-pub use bm25::OwnPhrases;
+pub use bm25::WordCounts;
 pub use cache::InferenceCache;
 pub use chunked::{ChunkedDoc, FiledChunk, OwedChunk};
 pub use holdings::{holdings, Holding};
@@ -31,7 +31,7 @@ pub use images::{FiledImage, PictureKey, OWN_PICTURE};
 pub use names::{names_of, Names, DDL as NAMES_DDL};
 pub use owed::{owed, Owed};
 pub use read::{
-    Held, HeldChunk, HeldDoc, HeldPassage, Kept, KeptDocuments, MessageHit, Passage, Reader,
+    Held, HeldChunk, HeldDoc, HeldPassage, Kept, KeptDocuments, MessageHit, Passage, Reader, Term,
     WordsQuery,
 };
 pub use store::{Index, ReadAt, DDL as KEYWORD_DDL};
