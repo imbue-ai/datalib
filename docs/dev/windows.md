@@ -175,6 +175,8 @@ How it is done (`datalib/backend/step_sandbox/`):
    a capability SID only that container is started with. There is one per
    library and per kind of process, so one library's offline steps read
    nothing of another's.
+   The server and the runner take turns at this, by a lock file in the
+   person's temp folder: each adds its entries to those already there.
 3. A permission given to a folder reaches what is put in it later, a new
    `config.toml` included. So the library's own folder and `system/` are
    never given whole, and **a held process can make no new file or folder

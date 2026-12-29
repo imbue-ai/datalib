@@ -9,7 +9,8 @@
 #      stores it wrote are doltlite stores with rows in them;
 #   3. `datalib-http` serves that library: it prints its URL, and
 #      `/api/health` answers with the root's API token; the search applet
-#      finds a contact and the Annotations app keeps a label;
+#      finds a contact, the Annotations app keeps a label, and a sync
+#      asked of the server brings in a contact added since;
 #   4. the Node runtime staged on Linux runs here: scripts/check_runtime.sh
 #      over it, then `datalib-step pull-runtime` finds it through
 #      `DATALIB_RUNTIME_DIR` and runs its Node, and latchkey starts;
@@ -49,6 +50,9 @@ echo "datalib-doltlite: $("$shell" -version)"
 work="$(mktemp -d)"
 root="$work/root"
 mkdir -p "$root"
+# A copy, which part 3 adds a contact to.
+cp -r "$fixture" "$work/vcf"
+fixture="$(cygpath -m "$work/vcf")"
 # The paths the binaries read are Windows paths, not Git Bash's.
 root_win="$(cygpath -m "$root")"
 export DATALIB_CACHE_DIR="$root_win/fingerprint_cache"
@@ -144,16 +148,16 @@ code="$(curl -sS -o "$work/health" -w '%{http_code}' \
 echo "GET $base/api/health: $code $(cat "$work/health")"
 [[ "$code" == 200 ]] || { cat "$work/http.stderr" >&2; exit 1; }
 
-# Asks an applet through the gateway: <wanted text> <curl arguments>. The
-# server starts its applets as it boots, so the first few may be early.
+# Asks the server until it answers as wanted, for a minute: <wanted text>
+# <curl arguments>.
 ask() {
     local want="$1"
     shift
     local code=""
-    for _ in $(seq 1 100); do
+    for _ in $(seq 1 300); do
         code="$(curl -sS -o "$work/answer" -w '%{http_code}' \
             -H "Authorization: Bearer $token" "$@")"
-        [[ "$code" == 200 ]] && break
+        [[ "$code" == 200 ]] && grep -q "$want" "$work/answer" && break
         sleep 0.2
     done
     echo "${*: -1}: $code $(cut -c1-200 "$work/answer")"
@@ -168,6 +172,10 @@ ask "label_uuid" -H 'Content-Type: application/json' -d '{"name": "Borg"}' \
     "$base/applet/datalib_annotations/labels"
 ask "Borg" "$base/applet/datalib_annotations/labels"
 ask "ok" "$base/applet/datalib_contacts/health"
+printf 'BEGIN:VCARD\r\nVERSION:3.0\r\nUID:guinan\r\nFN:Guinan\r\nN:;Guinan;;;\r\nEND:VCARD\r\n' \
+    > "$work/vcf/guinan.vcf"
+ask '"id"' -H 'Content-Type: application/json' -d '{}' "$base/api/requests"
+ask "Guinan" "$base/applet/unified_grid_and_search_index/search?q=Guinan%20semantic:off"
 stop_http
 
 echo "== 4. the Node runtime"

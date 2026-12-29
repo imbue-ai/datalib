@@ -221,6 +221,23 @@ fn the_two_kinds_of_step_share_a_folder() {
     }
 }
 
+/// The server starts all its applets at once, and the runner its steps:
+/// none fails for another's start, and none undoes what another was given.
+#[test]
+fn many_start_at_once() {
+    let dir = library();
+    let root = dir.path().join("lib");
+    std::thread::scope(|scope| {
+        for who in [Held::Applet, Held::Step].repeat(4) {
+            let root = &root;
+            scope.spawn(move || {
+                let said = tried(&held(root, who, Network::None), Holds::On, root);
+                assert_said(&said, &["read-config"], &["read-token"]);
+            });
+        }
+    });
+}
+
 /// The control for the tests above: the same child, held by nothing.
 #[test]
 fn with_the_holds_off_it_all_works() {

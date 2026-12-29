@@ -23,6 +23,7 @@
 //! `docs/dev/windows.md` has the measurements.
 
 use std::ffi::{c_void, OsStr, OsString};
+use std::fs::File;
 use std::io::{Error, ErrorKind, Result};
 use std::os::windows::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
@@ -95,6 +96,7 @@ impl Hold {
         }
         let name = container_name(&writes.who);
         let temp = std::env::temp_dir().join(&name);
+        let _turn = turn()?;
         let container = match limits.network {
             Network::Any => None,
             Network::None => {
@@ -114,10 +116,7 @@ impl Hold {
             .as_ref()
             .map(|c| LocalSid::parse(&c.key))
             .transpose()?;
-        for (path, give) in plan(&writes, &readable, &Disk)? {
-            put(&path, give, key.as_ref())
-                .map_err(|e| Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-        }
+        put_all(plan(&writes, &readable, &Disk)?, key.as_ref())?;
         Ok(Some(Hold {
             launcher,
             container,
@@ -182,6 +181,20 @@ fn key(container: &str) -> String {
         .iter()
         .map(|part| u32::from_le_bytes(*part))
         .fold("S-1-15-3-1024".to_string(), |sid, n| format!("{sid}-{n}"))
+}
+
+/// Held while permissions are read, added to and written back, and while
+/// a container is made: the server and the runner each do both, for the
+/// same files, and one would undo what the other wrote.
+fn turn() -> Result<File> {
+    let path = std::env::temp_dir().join("datalib-sandbox.lock");
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    lock.lock()?;
+    Ok(lock)
 }
 
 struct Disk;
@@ -252,6 +265,18 @@ fn container_sid(name: &str) -> Result<Sid> {
         )));
     }
     Ok(Sid(sid))
+}
+
+fn put_all(gives: Vec<(PathBuf, Give)>, key: Option<&LocalSid>) -> Result<()> {
+    for (path, give) in gives {
+        match put(&path, give, key) {
+            // Gone since the folder was listed, as a store's journal is.
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(Error::new(e.kind(), format!("{}: {e}", path.display()))),
+            Ok(()) => {}
+        }
+    }
+    Ok(())
 }
 
 /// Leaves `path` as `give` says. Each part is written only where it is
@@ -487,4 +512,20 @@ fn check(code: u32) -> Result<()> {
 
 fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A store's journal comes and goes while the library is in use.
+    #[test]
+    fn a_file_gone_since_it_was_listed_stops_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("disk_stats.sqlite-journal");
+        let key = LocalSid::parse(&key("a test")).unwrap();
+        for give in [Give::Write, Give::Read, Give::Nothing] {
+            put_all(vec![(gone.clone(), give)], Some(&key)).unwrap();
+        }
+    }
 }

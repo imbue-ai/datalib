@@ -2,7 +2,7 @@
 //! runner it keeps as a child; `datalib-step`, for the connect flow; and
 //! the directory every step's `PATH` starts with.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `$DATALIB_STEP_BIN` (how `dev.sh` wires it from Bazel runfiles), else
 /// `datalib-step` in [`resolve_binary_dir`], else a sibling of this
@@ -20,7 +20,7 @@ pub fn resolve_step_bin() -> Option<PathBuf> {
         .chain(own_dir())
         .collect::<Vec<_>>();
     dirs.iter()
-        .flat_map(|dir| ["datalib-step", "datalib_step"].map(|name| dir.join(name)))
+        .flat_map(|dir| ["datalib-step", "datalib_step"].map(|name| in_dir(dir, name)))
         .find(|cand| cand.is_file())
 }
 
@@ -41,7 +41,7 @@ pub fn resolve_pipeline_bin() -> Option<PathBuf> {
         .into_iter()
         .chain(own_dir())
         .chain(path.iter().flat_map(std::env::split_paths))
-        .map(|dir| dir.join("datalib-pipeline"))
+        .map(|dir| in_dir(&dir, "datalib-pipeline"))
         .find(|cand| cand.is_file())
 }
 
@@ -58,7 +58,12 @@ pub fn resolve_binary_dir() -> Option<PathBuf> {
         }
         tracing::warn!("$DATALIB_BINARY_DIR={} is not a directory", p.display());
     }
-    own_dir().filter(|dir| dir.join("datalib-step").is_file())
+    own_dir().filter(|dir| in_dir(dir, "datalib-step").is_file())
+}
+
+/// The program `name` in `dir`: `name.exe` on Windows.
+fn in_dir(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
 fn own_dir() -> Option<PathBuf> {
