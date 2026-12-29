@@ -634,6 +634,7 @@ impl Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_unified_grid_and_search_index::search::QuotedAt;
 
     /// A document's chip is its title, led by its source's mark, and
     /// named by its `datalib:node` URI; with no title it says so rather
@@ -862,6 +863,12 @@ mod tests {
             uuid: "u".into(),
             document_uuid: Some("m".into()),
             snippet: "s".into(),
+            quoted_at: Some(QuotedAt {
+                node: "u".into(),
+                chunk: None,
+                from: 1,
+                hash: "0".into(),
+            }),
             sender: "who".into(),
             created_at: Some("2026-06-02T13:00:00-07:00".into()),
             modified_at: Some("2026-06-03T09:30:00-07:00".into()),
@@ -938,6 +945,7 @@ mod tests {
             "upstream_id",
             "upstream_entity_kind",
             "is_document",
+            "quoted_at",
             "link",
             "muted",
         ];

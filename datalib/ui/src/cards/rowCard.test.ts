@@ -16,6 +16,19 @@ describe("what a search's row opens", () => {
     );
   });
 
+  /** The card's source is kept in the address, the saved tabs and the run
+   *  log, so it says where the quote is and not what it says. */
+  it("is its document at the place quoted from further into the row", () => {
+    const row = { uuid: ROW, document_uuid: DOC, is_document: false, snippet: "He raged." };
+    expect(documentOfRow(row)).toBe(documentSource(DOC, ROW));
+    const quoted_at = { node: ROW, from: 812, hash: "0b5e7f3a91c2d4e6" };
+    const at = JSON.stringify(quoted_at);
+    expect(documentOfRow({ ...row, quoted_at })).toBe(`documentView("${DOC}", "${ROW}", ${at})`);
+    expect(documentOfRow({ ...row, uuid: DOC, is_document: true, quoted_at })).toBe(
+      `documentView("${DOC}", null, ${at})`,
+    );
+  });
+
   it("is the track view for a recording, on what the row is in it", () => {
     const waypoint = { uuid: ROW, document_uuid: DOC, is_document: false, kind: "GPX Waypoint" };
     expect(cardOfRow(waypoint)).toBe(trackSource(DOC, ROW));

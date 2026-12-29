@@ -1,6 +1,7 @@
 // The card sources other cards open, as strings, with nothing else
 // attached: a chip or a menu that only needs `logView(…)` to hand to
 // `open` should not pull the card's components in with it.
+import type { QuotedAt } from "@/api";
 import { annotationsSource } from "./annotations";
 import { parseCardSource } from "./cardCall";
 import { viewOrder, type ViewId } from "./viewOrder";
@@ -156,8 +157,13 @@ export function librarySource(): string {
 }
 
 /// The source of a document's card, at `section` when it is one of its
-/// messages.
-export function documentSource(page: string, section: string | null = null): string {
-  const args = section === null ? [page] : [page, section];
+/// messages, and at the words quoted from it when `quoted` is given.
+export function documentSource(
+  page: string,
+  section: string | null = null,
+  quoted: QuotedAt | null = null,
+): string {
+  const at = section === null ? [page] : [page, section];
+  const args = quoted === null ? at : [page, section, quoted];
   return `documentView(${args.map((a) => JSON.stringify(a)).join(", ")})`;
 }
