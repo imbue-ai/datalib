@@ -185,6 +185,10 @@ some twenty rows.
    - **found by a picture**, or moved by the terms to another row, as by
      words.
 
+   A quote from further into the row than its opening words sets
+   `quoted_inside`, and the document opens at it
+   ([`cards.md`](cards.md) §"Prebuilt views").
+
 A part that fails costs that part and says so. The list and what the terms
 keep are cached under the query and the grid index's commit, so the next
 page slices what the first one ranked; a list ranked by free text also

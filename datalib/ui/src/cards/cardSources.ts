@@ -156,8 +156,13 @@ export function librarySource(): string {
 }
 
 /// The source of a document's card, at `section` when it is one of its
-/// messages.
-export function documentSource(page: string, section: string | null = null): string {
-  const args = section === null ? [page] : [page, section];
+/// messages, and at the words `quote` says there when it is given.
+export function documentSource(
+  page: string,
+  section: string | null = null,
+  quote: string | null = null,
+): string {
+  const at = section === null ? [page] : [page, section];
+  const args = quote === null ? at : [page, section, quote];
   return `documentView(${args.map((a) => JSON.stringify(a)).join(", ")})`;
 }

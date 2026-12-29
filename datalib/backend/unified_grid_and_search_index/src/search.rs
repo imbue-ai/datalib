@@ -35,6 +35,10 @@ pub struct SearchRow {
     /// The Contents cell: the row's `preview`, or for a free-text hit the
     /// words the search matched.
     pub snippet: String,
+    /// Whether `snippet` is a quote from further into the row than its
+    /// opening words, so what opens the row has to look for it there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quoted_inside: bool,
     pub sender: String,
     /// Null when the row has no source-side timestamp (e.g. contacts
     /// without a `REV:` field, or any row whose underlying entity isn't

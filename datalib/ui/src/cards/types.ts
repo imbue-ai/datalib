@@ -132,7 +132,11 @@ export type ViewLibs = {
     name?: string;
     view?: "list" | "table";
   }) => CardRender;
-  documentView: (documentUuid?: string | null, sectionUuid?: string | null) => CardRender;
+  documentView: (
+    documentUuid?: string | null,
+    sectionUuid?: string | null,
+    quote?: string | null,
+  ) => CardRender;
   // Parameter-less gallery stand-in for documentView: lists every
   // rendered document (the unified_grid_and_search_index applet's /docs) and, on
   // pick, replaces this card

@@ -862,6 +862,7 @@ mod tests {
             uuid: "u".into(),
             document_uuid: Some("m".into()),
             snippet: "s".into(),
+            quoted_inside: true,
             sender: "who".into(),
             created_at: Some("2026-06-02T13:00:00-07:00".into()),
             modified_at: Some("2026-06-03T09:30:00-07:00".into()),
@@ -938,6 +939,7 @@ mod tests {
             "upstream_id",
             "upstream_entity_kind",
             "is_document",
+            "quoted_inside",
             "link",
             "muted",
         ];

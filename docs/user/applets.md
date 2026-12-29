@@ -149,6 +149,8 @@ language](searching.md#sorting-and-grouping) says. Each row carries:
   document's. A node in no document has none.
 - **`snippet`**, the node's preview, or for free text the words it
   matched.
+- **`quoted_inside`**, true when `snippet` was taken from further into the
+  node than its opening words; absent otherwise.
 - **`score`**, when the query has free text. Free text made only of ids
   and handles (an email address, `tel:+…`, a uuid) is looked up, not
   ranked, and `score` says how the node answers to it: 5 its own id, 4 its

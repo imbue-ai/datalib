@@ -279,6 +279,14 @@ describe("a document card", () => {
     }
   });
 
+  it("refuses words to open at that are not text", () => {
+    const withQuote = documentView as (a: unknown, b: unknown, c: unknown) => CardRender;
+    for (const quote of [7, {}, ["a"]]) {
+      expect(() => withQuote(UUID, UUID, quote)).toThrow(/documentView/);
+    }
+    expect(() => documentView(UUID, null, "<img src=x onerror=alert(1)>")).not.toThrow();
+  });
+
   it("still opens a document, at a message or not, and the empty card", () => {
     expect(() => documentView(UUID, UUID.toUpperCase())).not.toThrow();
     expect(() => documentView(UUID, null)).not.toThrow();

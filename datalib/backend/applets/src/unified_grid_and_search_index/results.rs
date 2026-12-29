@@ -51,7 +51,15 @@ pub struct Hit {
     /// What to quote, and the lines quoted from it, read the first time a
     /// page shows the row.
     pub quote: Quote,
-    pub quoted: OnceLock<String>,
+    pub quoted: OnceLock<Quoted>,
+}
+
+/// What a row shows of what matched, and whether that is from further
+/// into the row than its opening words.
+#[derive(Debug, Default)]
+pub struct Quoted {
+    pub words: String,
+    pub inside: bool,
 }
 
 impl Entry {

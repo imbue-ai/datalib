@@ -82,6 +82,8 @@ const props = defineProps<{
   // Section uuid inside the doc to highlight and scroll to. Matches
   // the renderer-emitted `data-section-uuid` attributes.
   sectionUuid: string | null;
+  // Words of that section, or of the document, to mark and scroll to.
+  quote: string | null;
 }>();
 
 function docSource(md: string, anchor: string | null): string {
@@ -983,6 +985,7 @@ watch(
             :doc-title="docTitle"
             :title-people="titlePeople"
             :selected-section-uuid="jumpTo ?? sectionUuid"
+            :quote="jumpTo ? null : quote"
             :outgoing-edges="chat.outgoing_edges"
             :hover-anchor-uuid="hoverAnchor"
             @open-edge="onOpenEdge"

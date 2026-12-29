@@ -633,6 +633,7 @@ fn search_row_from(r: &sqlx::sqlite::SqliteRow) -> Result<SearchRow, sqlx::Error
         uuid: r.try_get(G::Uuid.as_str())?,
         document_uuid: r.try_get::<Option<String>, _>("document_uuid")?,
         snippet: r.try_get(G::Preview.as_str())?,
+        quoted_inside: false,
         sender: author.clone(),
         created_at: r.try_get::<Option<String>, _>("created_at")?,
         modified_at: r.try_get::<Option<String>, _>("modified_at")?,

@@ -52,7 +52,7 @@ use datalib_unified_grid_and_search_index::grid_columns::GridColumn;
 use datalib_unified_grid_and_search_index::group::Within;
 use datalib_unified_grid_and_search_index::hits::index_state::{DocReport, IndexStamp};
 use datalib_unified_grid_and_search_index::hits::{
-    land, IndexSummary, Landed, Quote, Quoter, SearchHit,
+    land, past_opening, IndexSummary, Landed, Quote, Quoter, SearchHit,
 };
 use datalib_unified_grid_and_search_index::kind_columns::RowValue;
 use datalib_unified_grid_and_search_index::query::{parse_query, ParsedQuery, Semantic};
@@ -922,8 +922,7 @@ async fn page_rows(
         .collect();
     for row in &mut rows {
         if let Some(hit) = hits.get(row.uuid.as_str()) {
-            let quoted = hit.quoted.get().map_or("", String::as_str);
-            show_hit(row, (hit.score, quoted));
+            show_hit(row, hit.score, hit.quoted.get());
         }
     }
     Ok((rows, next_offset))
@@ -931,10 +930,11 @@ async fn page_rows(
 
 /// the search's score, and the words the hit matched in place of the row's
 /// opening words. A hit that showed nothing readable keeps the preview.
-fn show_hit(row: &mut SearchRow, (score, context): (f64, &str)) {
+fn show_hit(row: &mut SearchRow, score: f64, quoted: Option<&results::Quoted>) {
     row.score = Some(score);
-    if !context.is_empty() {
-        row.snippet = context.to_string();
+    if let Some(quoted) = quoted.filter(|q| !q.words.is_empty()) {
+        row.snippet = quoted.words.clone();
+        row.quoted_inside = quoted.inside;
     }
 }
 
@@ -947,16 +947,16 @@ async fn quote(
     parsed: &ParsedQuery,
     entries: &[results::Entry],
 ) -> Result<(), SearchFailure> {
-    let todo: Vec<Arc<results::Hit>> = entries
+    let todo: Vec<(String, Arc<results::Hit>)> = entries
         .iter()
-        .filter_map(|e| e.hit.clone())
-        .filter(|hit| hit.quoted.get().is_none())
+        .filter_map(|e| Some((e.uuid.clone(), e.hit.clone()?)))
+        .filter(|(_, hit)| hit.quoted.get().is_none())
         .collect();
     if todo.is_empty() {
         return Ok(());
     }
     let started = std::time::Instant::now();
-    let documents: Vec<String> = todo.iter().map(|hit| hit.document.clone()).collect();
+    let documents: Vec<String> = todo.iter().map(|(_, hit)| hit.document.clone()).collect();
     let kept_in = s.repo.document_stores(&documents).await.map_err(index)?;
     let sources = kept_in.values().map(|kept| kept.source_id.as_str());
     let names = s
@@ -970,19 +970,17 @@ async fn quote(
     tokio::task::spawn_blocking(datalib_sql_work::with_count(move || {
         let wanted: Vec<(String, Quote)> = todo
             .iter()
-            .map(|hit| (hit.document.clone(), hit.quote.clone()))
+            .map(|(_, hit)| (hit.document.clone(), hit.quote.clone()))
             .collect();
         // A store that will not read leaves the hits unquoted, not lost.
         let texts = stored_text::quoted_texts(&root, &kept_in, names, &wanted).unwrap_or_else(|e| {
             tracing::warn!(error = %format!("{e:#}"), "could not read what a page quotes; quoting none");
             Default::default()
         });
-        for hit in todo {
-            let quoted = texts.get(&hit.document).map(|says| match &hit.quote {
-                Quote::Passage(_) => quoter.quote_passage(says),
-                Quote::Item(_) => quoter.quote(says),
-            });
-            let quoted = datalib_schema::datalib_nodes::preview(quoted.unwrap_or_default());
+        for (row, hit) in todo {
+            let says = texts.get(&hit.document);
+            let quoted = says.map(|says| quoted(&quoter, &row, &hit.quote, says));
+            let quoted = quoted.unwrap_or_default();
             // Another page may have read it first, from the same item.
             let _ = hit.quoted.set(quoted);
         }
@@ -995,6 +993,21 @@ async fn quote(
         "quoted a page's hits"
     );
     Ok(())
+}
+
+/// What `row` shows of `says`, the text `quote` names.
+fn quoted(quoter: &Quoter, row: &str, quote: &Quote, says: &str) -> results::Quoted {
+    let (from, below_the_top) = match quote {
+        Quote::Item(item) => (quoter.item_from(says), item != row),
+        Quote::Passage(held) => {
+            let below = held.passage().is_some_and(|p| p.chunk.start > 0);
+            (quoter.passage_from(says), below)
+        }
+    };
+    results::Quoted {
+        words: datalib_schema::datalib_nodes::preview(&says[from..]),
+        inside: below_the_top || past_opening(says, from),
+    }
 }
 
 /// The search's rows in order, from the cache when this query, sort and
@@ -2867,6 +2880,14 @@ mod tests {
             found.rows[0].snippet,
             "The Romulans decloaked off the bow, and the two captains raged at each other."
         );
+        assert!(found.rows[0].quoted_inside, "the chunk is the page's last");
+
+        // By words, it says whether they are past the page's opening.
+        for (typed, inside) in [("decloaked", true), ("turbolift", false)] {
+            let q = format!("{typed} semantic:off");
+            let found = search(&s, &q, None, 10, None).await;
+            assert_eq!(found.rows[0].quoted_inside, inside, "{typed}");
+        }
     }
 
     /// A row titled `Holodeck safety review`, of `source`.
@@ -4125,14 +4146,20 @@ mod tests {
     #[test]
     fn a_hit_shows_its_words_unless_it_has_none() {
         let mut matched = row("opening words");
-        show_hit(&mut matched, (0.9, "the words it matched"));
+        let quoted = |words: &str| results::Quoted {
+            words: words.to_string(),
+            inside: true,
+        };
+        show_hit(&mut matched, 0.9, Some(&quoted("the words it matched")));
         assert_eq!(matched.score, Some(0.9));
         assert_eq!(matched.snippet, "the words it matched");
+        assert!(matched.quoted_inside);
 
         let mut unreadable = row("opening words");
-        show_hit(&mut unreadable, (0.5, ""));
+        show_hit(&mut unreadable, 0.5, Some(&quoted("")));
         assert_eq!(unreadable.score, Some(0.5));
         assert_eq!(unreadable.snippet, "opening words");
+        assert!(!unreadable.quoted_inside);
     }
 
     pub(super) async fn groups(s: &Index, q: &str, by: &str) -> GroupsResponse {

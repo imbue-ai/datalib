@@ -21,6 +21,7 @@ has, with values:
 searchView()
 documentView("e28ed67d-507b-5319-8732-00e249b6ebf6")
 documentView("e28ed67d-…", "11ec65e9-…")   // doc + section to highlight
+documentView("e28ed67d-…", "11ec65e9-…", "Make it so.")   // and words of it to open at
 searchView({ q: "picard", columns: ["kind", "title"] })
 comp.user.tetris()
 ```
@@ -475,7 +476,7 @@ the file named below says how it decides. Paths are under
 | `searchView({ q, columns, name, view })` | `GridCard.ce.vue`, `SearchList.ce.vue` | the Search card: one query as a List, or with `view: "table"` as a Table; the pane's view tabs switch between them and the map |
 | `nodeView({ node, name, q, view })` | `libs/nodeView.ts` | one node of the Library tree: a Search card of it and everything under it (`under:<uuid>`), as a List or with `view: "table"` a Table |
 | `libraryTreeView()` | `LibraryCard.ce.vue`, `library.ts` | the Library tree down the sidebar, one per window |
-| `documentView(documentUuid, sectionUuid)` | `DocCard.ce.vue` | one document, scrolled to a section, read a page at a time (`pieceWindow.ts`); its title bar's menu is `documentMenu.ts`, its edges [`edges.md`](edges.md) |
+| `documentView(documentUuid, sectionUuid, quote)` | `DocCard.ce.vue` | one document, scrolled to a section, or to words quoted from it, read a page at a time (`pieceWindow.ts`); its title bar's menu is `documentMenu.ts`, its edges [`edges.md`](edges.md) |
 | `documentPickerView()` | | the gallery's stand-in for `documentView`: every document, replaced by the one picked |
 | `umapView({ q, by })` | `UmapCard.ce.vue`, `embeddingMap.ts` | the embedding map, over the applet's `/embedding_map` |
 | `placesView({ q, node, at, name })` | `PlacesCard.ce.vue`, `placesMap.ts` | the places map: a search's results, or with `node` what is under one node of the Library, counted in H3 hexagons from the applet's tiles (`datalib/backend/h3_tiles/README.md`), with the hexagons the recorded tracks it finds went through shaded under them, over Natural Earth's outlines and, while the library's switch is on, OpenStreetMap's tiles (`/api/map_tiles`). A click on a hexagon or its count shows the cards of what is there over the map, swiped through sideways (`PlacesPopup.ce.vue`); a double-click searches it |
@@ -536,6 +537,14 @@ What to keep when changing one:
   (`chatLink.ts::finishFrameClick`). A photo or video draws the
   component of the applet that serves `photo` under the same title bar
   (`photos.ts`).
+- **A search result opens at the words it quotes.** Where the row's
+  `quoted_inside` says the quote comes from further in than the row's
+  opening words, `documentOfRow` passes it to `documentView`. In a section
+  taller than the pane, the document finds it (`quotePlace.ts`), marks it
+  and scrolls to it. A section that fits is only highlighted, and one that
+  does not say the words opens at its top. The quote is matched against
+  what is drawn, by letters and digits: a byte offset would count into the
+  text the index reads, which is not the text on the page.
 - **MapLibre is loaded only when a map opens.**
 - **The Time series card keeps its picks and window as state**, the
   window as two dates in UTC so another zone on the clock reads the

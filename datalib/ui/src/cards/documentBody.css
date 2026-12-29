@@ -320,6 +320,11 @@
   font-weight: 600;
   text-align: right;
 }
+/* What a search result quoted, where its section is longer than the
+   screen (`markQuote` in ChatBody). */
+::highlight(quoted) {
+  background-color: color-mix(in srgb, var(--datalib-warn-dot) 35%, transparent);
+}
 .chat-body .msg.selected {
   background: var(--datalib-hover, #f0f0f0);
   border-color: var(--datalib-accent);

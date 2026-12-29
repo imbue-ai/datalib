@@ -40,6 +40,9 @@ export type SearchRow = {
   // asked for when the user clicks a row in the preview pane.
   document_uuid: string | null;
   snippet: string;
+  // Set where `snippet` is a quote from further into the row than its
+  // opening words.
+  quoted_inside?: boolean;
   sender: string;
   // When the thing came into being, as the source wrote it. Null when
   // the row has no source-side timestamp (a contact, or any row whose

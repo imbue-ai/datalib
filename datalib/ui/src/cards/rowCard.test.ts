@@ -16,6 +16,17 @@ describe("what a search's row opens", () => {
     );
   });
 
+  it("is its document at the words quoted from further into the row", () => {
+    const row = { uuid: ROW, document_uuid: DOC, is_document: false, snippet: "He raged." };
+    expect(documentOfRow(row)).toBe(documentSource(DOC, ROW));
+    expect(documentOfRow({ ...row, quoted_inside: true })).toBe(
+      `documentView("${DOC}", "${ROW}", "He raged.")`,
+    );
+    expect(documentOfRow({ ...row, uuid: DOC, is_document: true, quoted_inside: true })).toBe(
+      `documentView("${DOC}", null, "He raged.")`,
+    );
+  });
+
   it("is the track view for a recording, on what the row is in it", () => {
     const waypoint = { uuid: ROW, document_uuid: DOC, is_document: false, kind: "GPX Waypoint" };
     expect(cardOfRow(waypoint)).toBe(trackSource(DOC, ROW));
