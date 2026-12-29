@@ -19,18 +19,20 @@ is a whole document is found by any hit in it. A target inside a document, such
 as one message of a chat, is found by a hit that lands on it or within
 two items of it, about what is on screen when the hit opens; a hit on the
 document's own row opens it at the top. A target marked "exact": true is found
-only by a hit on the target itself. "on its page" counts any hit in the
-target's document, however far off, which is how runs were scored before
-2026-12-18; `load` rescores those by where they landed, so they compare. The
+only by a hit on the target itself, or on its passage (below). "on its page"
+counts any hit in the target's document, however far off, which is how runs
+were scored before 2026-12-18; `load` rescores those by where they landed, so
+they compare. The
 report also says where the first hit on a target's page lands: on the
 message, how many messages off, and whether the snippet shown came from it.
 
 A target that the library holds more than once, such as a message two Slack
 sources both downloaded, lists its other copies in "also": [{"uuid",
-"document_uuid", "source_id"}], and the first of them found is its rank. `run`
-first checks that every target and copy is in the library, in the document it
-names, with its passage on the page, and refuses to start when one is not: a
-target that has moved would otherwise score as a search that missed.
+"document_uuid", "source_id"}], and the first of them found is its rank. A
+copy may be "exact" where its target is not. `run` first checks that every
+target and copy is in the library, in the document it names, with its passage
+on the page, and refuses to start when one is not: a target that has moved
+would otherwise score as a search that missed.
 
 A target may add
 "region", a passage copied from its page, for a long section of a page (a
@@ -40,6 +42,9 @@ passage, the page itself only when the page has no headings. The report
 then says whether the words shown came from within about
 a screen of that passage and how far off they were, and, closer, whether the
 quote itself overlaps the passage and how many characters lie between them.
+These do not move its rank, unless the target is "exact" too: then only a hit
+whose words came from there finds it, so the right chapter of a novel at the
+wrong scene is a miss.
 A target's "at", where it sits in its page from 0 to 1, splits the scores by
 the page's first, middle and last third, so a search that finds the start of
 a long page but not its end shows up. An optional "tz" (an IANA zone) is the
@@ -780,7 +785,10 @@ def copies_of(target: dict[str, Any]) -> list[dict[str, Any]]:
 
 def finds(landed: dict[str, Any] | None, exact: bool = False) -> bool:
     """Whether a hit on the target's page that landed there found the
-    target. A whole document has no landing, and any hit in it finds it."""
+    target. A whole document has no landing, and any hit in it finds it. An
+    exact passage is found where the words shown came from near it."""
+    if exact and landed is not None and "region_at" in landed:
+        return landed["snippet"]
     if landed is None or landed["section"] is None or landed["section"]:
         return True
     return not exact and landed["off"] is not None and landed["off"] <= NEAR_ITEMS
@@ -801,7 +809,7 @@ def place(
             if out["page_rank"] is None:
                 out["page_rank"] = i
                 out["landing"] = landed
-            if finds(landed, target.get("exact", False)):
+            if finds(landed, copy.get("exact", False)):
                 return {**out, "rank": i}
     return out
 
@@ -827,7 +835,7 @@ def missing(
                 )
                 continue
             whole_document = copy["uuid"] == copy["document_uuid"]
-            if whole_document and "region" not in copy:
+            if whole_document and not copy.get("region"):
                 continue
             order, text, whole = pages.of(copy["document_uuid"])
             if not whole_document and copy["uuid"] not in order:

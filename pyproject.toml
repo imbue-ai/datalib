@@ -69,8 +69,9 @@ exclude = [
 # directory.
 pythonVersion = "3.13"
 # An example library's scripts import the corpus tooling it shares by
-# putting `tests/fixtures` on `sys.path`, as Bazel's `imports` does.
+# putting `tests/fixtures` on `sys.path`, as Bazel's `imports` does, and its
+# search questions the eval in `scripts`.
 executionEnvironments = [
-    { root = "examples/pride_and_prejudice", extraPaths = ["tests/fixtures"] },
+    { root = "examples/pride_and_prejudice", extraPaths = ["tests/fixtures", "scripts"] },
     { root = "." },
 ]
