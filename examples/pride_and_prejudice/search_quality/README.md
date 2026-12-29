@@ -18,10 +18,21 @@ uv run python scripts/search_eval.py compare before.json after.json   # what mov
 uv run python scripts/search_eval.py show after.json --missed on      # what a miss found instead
 ```
 
-`:search_quality_test` runs with every other test. It fails when a question
-names something the library no longer holds, or when search finds much less
-than it did. A rank or two either way does not fail it, so measure
-before and after a change to search.
+`:search_quality_test` runs with every other test. It fails when:
+
+- a question names something the library no longer holds;
+- search finds much less than it did in the first 1, 3 or 10 results;
+- the database does over 5% more work for a question, on average, or 25%
+  more for the costliest one.
+
+A rank or two either way does not fail it, so measure before and after a
+change to search. Its limits are at the top of
+[`search_quality_test.py`](search_quality_test.py). Where a change is worth the
+work it adds, raise the limit in the same change and say why.
+
+It counts the database's steps and the rows it read, not time, which a busy
+machine changes. So it can't see a slower embedding model, or a search that is
+slow only over a big library.
 
 This library is small and made up. A change that helps here still has to be
 measured on a real one ([`search.md`](../../../docs/dev/search.md)
