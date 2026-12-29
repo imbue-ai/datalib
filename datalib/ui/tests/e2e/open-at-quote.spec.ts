@@ -42,7 +42,8 @@ test("a result opens at the words it quotes, marked", async ({ page, request }) 
   await expect
     .poll(() => quoted(page))
     .toEqual({ says: expect.stringContaining(QUOTED), inSight: true });
-  // The address is kept in history, saved tabs and the run log.
-  expect(decodeURIComponent(page.url())).toContain(JSON.stringify(row!.quoted_at));
-  expect(decodeURIComponent(page.url())).not.toContain(QUOTED);
+  // Saved tabs, links and the run log keep a card's source.
+  const source = await cardOf(page, "documentView(").getAttribute("data-card-source");
+  expect(source).toContain(JSON.stringify(row!.quoted_at));
+  expect(source).not.toContain(QUOTED);
 });

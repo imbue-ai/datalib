@@ -540,7 +540,7 @@ What to keep when changing one:
 - **A search result opens at the words it quotes.** A row quoted from
   further in than its opening words has a `quoted_at`, which
   `documentOfRow` passes to `documentView`. It says where the words are
-  and not what they are, because a card's source is kept in the address,
+  and not what they are, because a card's source is kept in links,
   the saved tabs and the run log. The document reads the words from the
   store as it opens (`fetchQuote`). In a section taller than the pane, it
   finds them (`quotePlace.ts`), marks them and scrolls to them. A section
