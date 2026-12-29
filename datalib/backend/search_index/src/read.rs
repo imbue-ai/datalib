@@ -9,8 +9,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::bm25::{self, WordCounts};
 use crate::vector_file::{self, GenerationGone, Mapped};
-use crate::{bm25, IndexKey, OwnPhrases};
+use crate::IndexKey;
 use anyhow::{bail, Context, Result};
 use datalib_sql::{sql, Sql};
 use futures::TryStreamExt;
@@ -29,6 +30,9 @@ const TRIES: usize = 3;
 pub struct Reader {
     index: SqlitePool,
     cache: Option<(SqlitePool, PathBuf)>,
+    /// The index's generation as it was opened, which `counts` are of.
+    generation: i64,
+    counts: WordCounts,
 }
 
 /// Every document whose chunks were cut from the rendering the keyword
@@ -413,15 +417,15 @@ impl Reader {
         .query_scalar()
         .fetch_optional(&index_pool)
         .await;
-        match started {
-            Ok(Some(_)) => {}
+        let generation = match started {
+            Ok(Some(generation)) => generation,
             other => {
                 index_pool.close().await;
                 return other
                     .map(|_| None)
                     .context("read the search index's generation");
             }
-        }
+        };
         let cache_pool = if cache.exists() {
             let pool = connect(cache).await?;
             if let Err(e) = crate::cache::require(cache, &pool).await {
@@ -436,7 +440,17 @@ impl Reader {
         Ok(Some(Reader {
             index: index_pool,
             cache: cache_pool,
+            generation,
+            counts: WordCounts::default(),
         }))
+    }
+
+    /// Counting words into `counts`, and not again those counted there.
+    pub fn counting_in(self, counts: &WordCounts) -> Reader {
+        Reader {
+            counts: counts.clone(),
+            ..self
+        }
     }
 
     pub async fn close(self) {
@@ -1181,10 +1195,11 @@ fn keyed((uuid, text_hash_blake3, text_version): KeyRow) -> (String, IndexKey) {
 }
 
 /// A page being matched: each term's best piece score, `None` until the
-/// term is found on it, and which of the terms each piece holds, a bit per
-/// term.
+/// term is found on it, which of the terms each piece holds, a bit per
+/// term, and whether any piece holds one in its own words.
 struct Page {
     document_uuid: String,
+    own: bool,
     best: Vec<Option<f64>>,
     holds: HashMap<i64, (Option<String>, u64)>,
 }
@@ -1211,54 +1226,84 @@ pub enum Kept {
 /// What a search's filters keep, by document: one not here is left out.
 pub type KeptDocuments = HashMap<String, Kept>;
 
+/// A word a search asks for: an FTS5 phrase, quoted, or any of several
+/// spellings of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Term(Vec<String>);
+
+impl From<String> for Term {
+    fn from(phrase: String) -> Term {
+        Term(vec![phrase])
+    }
+}
+
+impl Term {
+    pub fn any_of(phrases: Vec<String>) -> Term {
+        Term(phrases)
+    }
+
+    /// The term as an FTS5 query.
+    pub fn text(&self) -> String {
+        match self.0.as_slice() {
+            [one] => one.clone(),
+            any => format!("({})", any.join(" OR ")),
+        }
+    }
+}
+
 /// Words as the FTS5 query a search asks of each of the index's rows, a
 /// document's title or one of its pieces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WordsQuery {
     pub text: String,
-    pub own: OwnPhrases,
+    /// Each phrase `text` names, in its order, as the query for the rows
+    /// that hold it: what `bm25_counted` weighs the phrase by.
+    pub(crate) phrases: Vec<String>,
 }
 
 impl WordsQuery {
-    /// A row holding every one of `terms`, each an FTS5 phrase or group as
-    /// typed, in its own words or its context (its document's title and
-    /// the names above it), and at least one of them in its own: a row
-    /// found by its context alone is the place above it that the words
-    /// name, which is found by its own title. One term is asked of the
-    /// row's own words alone. `None` with no term. The first half names no
-    /// columns: naming all three asks the same and takes twice as long.
-    pub fn every(terms: &[String]) -> Option<WordsQuery> {
+    /// A row holding every one of `terms` in its own words or its context
+    /// (its document's title and the names above it), and at least one of
+    /// them in its own: a row found by its context alone is the place above
+    /// it that the words name, which is found by its own title. One term is
+    /// asked of the row's own words alone. `None` with no term. The first
+    /// half names no columns: naming all three asks the same and takes
+    /// twice as long.
+    pub fn every(terms: &[Term]) -> Option<WordsQuery> {
+        let texts: Vec<String> = terms.iter().map(Term::text).collect();
+        let anywhere = terms.iter().flat_map(|t| t.0.iter().cloned());
+        let own = terms
+            .iter()
+            .flat_map(|t| t.0.iter().map(|phrase| in_own(phrase)));
         match terms {
             [] => None,
-            [_] => Some(Self::any_own(terms)),
+            [_] => Some(WordsQuery {
+                text: in_own(&format!("({})", texts[0])),
+                phrases: own.collect(),
+            }),
             _ => Some(WordsQuery {
                 text: format!(
-                    "({}) AND {{title body}} : ({})",
-                    terms.join(" AND "),
-                    terms.join(" OR ")
+                    "({}) AND {}",
+                    texts.join(" AND "),
+                    in_own(&format!("({})", texts.join(" OR ")))
                 ),
-                own: OwnPhrases::SecondHalf,
+                phrases: anywhere.chain(own).collect(),
             }),
         }
     }
 
-    /// One term of a page's, which may be in any of its rows' context;
-    /// [`WordsQuery::any_own`] then asks that one of the page's terms is
-    /// in its own words.
-    pub(crate) fn with_context(term: &str) -> WordsQuery {
+    /// A row holding `term`, in its own words or its context.
+    pub(crate) fn with_context(term: &Term) -> WordsQuery {
         WordsQuery {
-            text: format!("({term})"),
-            own: OwnPhrases::None,
+            text: term.text(),
+            phrases: term.0.clone(),
         }
     }
+}
 
-    /// A row holding any of `terms` in its own words.
-    pub(crate) fn any_own(terms: &[String]) -> WordsQuery {
-        WordsQuery {
-            text: format!("{{title body}} : ({})", terms.join(" OR ")),
-            own: OwnPhrases::All,
-        }
-    }
+/// `query`, asked of a row's title and body alone.
+fn in_own(query: &str) -> String {
+    format!("{{title body}} : {query}")
 }
 
 /// A document's title or one of its pieces that holds a [`WordsQuery`], of
@@ -1270,6 +1315,8 @@ struct Piece {
     /// The row it is found on: its message, or `None` for the document's own.
     uuid: Option<String>,
     title: bool,
+    /// Whether it holds one of the words itself, not only in its context.
+    own: bool,
     score: f64,
 }
 
@@ -1293,9 +1340,10 @@ fn is_kept(kept: Option<&KeptDocuments>, document: &str, uuid: Option<&str>, tit
     }
 }
 
-/// A word this many rows hold is common, and which of two common words more
-/// hold is not worth reading further to learn.
-const COMMON: i64 = 100_000;
+/// Asking FTS5 whether one row holds a word costs what reading this many of
+/// the rows in the word's list does: 70 against 0.2 microseconds, on a
+/// library of 1.4 million rows.
+const ROWS_READ_FOR_ONE_ASKED: i64 = 300;
 
 /// Which documents a statement looks for words in.
 #[derive(Clone, Copy)]
@@ -1343,18 +1391,17 @@ impl Reader {
     }
 
     /// Pages (documents that are no conversation) holding every one of
-    /// `terms`, each an FTS5 phrase or group as typed, somewhere among the
-    /// pieces `kept` keeps, of `sources` (all when `None`): a page's pieces
-    /// are parts of one thing, where a conversation's messages are each
-    /// said on their own. A term may be in the pieces' context, as long as
-    /// one of them is in the page's own words ([`WordsQuery::every`]).
-    /// The terms are looked for rarest first, each only in the pages the
-    /// ones before it left. Best first by the sum of each term's best
-    /// piece's BM25, each landing on the piece holding the most of the
-    /// terms, an item before the text above them.
+    /// `terms` somewhere among the pieces `kept` keeps, of `sources` (all
+    /// when `None`): a page's pieces are parts of one thing, where a
+    /// conversation's messages are each said on their own. A term may be in
+    /// the pieces' context, as long as one of them is in the page's own
+    /// words ([`WordsQuery::every`]). The terms are looked for rarest first,
+    /// each only in the pages the ones before it left. Best first by the sum
+    /// of each term's best piece's BM25, each landing on the piece holding
+    /// the most of the terms, an item before the text above them.
     pub async fn page_words(
         &self,
-        terms: &[String],
+        terms: &[Term],
         sources: Option<&[String]>,
         kept: Option<&KeptDocuments>,
     ) -> Result<Vec<MessageHit>> {
@@ -1369,11 +1416,13 @@ impl Reader {
             self.each_piece(&term, sources, kept, among, |piece| {
                 let page = pages.entry(piece.doc_id).or_insert_with(|| Page {
                     document_uuid: piece.document_uuid,
+                    own: false,
                     best: vec![None; terms.len()],
                     holds: HashMap::new(),
                 });
                 let best = page.best[i].get_or_insert(piece.score);
                 *best = best.max(piece.score);
+                page.own |= piece.own;
                 page.holds.entry(piece.node_id).or_insert((piece.uuid, 0)).1 |= 1u64 << i.min(63);
             })
             .await?;
@@ -1382,16 +1431,9 @@ impl Reader {
                 return Ok(Vec::new());
             }
         }
-        let candidates: Vec<i64> = pages.keys().copied().collect();
-        let mut own: HashSet<i64> = HashSet::new();
-        let among = Among::ThesePages(&candidates);
-        self.each_piece(&WordsQuery::any_own(terms), sources, kept, among, |piece| {
-            own.insert(piece.doc_id);
-        })
-        .await?;
-        pages.retain(|doc_id, _| own.contains(doc_id));
         let hits = pages
             .into_values()
+            .filter(|page| page.own)
             .map(|p| {
                 let landing = p
                     .holds
@@ -1412,26 +1454,53 @@ impl Reader {
 
     /// The places in `terms` of each term, the one the fewest rows hold
     /// first: it leaves few pages, and a common word is then looked for in
-    /// those alone. Counting stops at [`COMMON`], so words above it keep
-    /// the order they were typed in.
-    async fn rarest_first(&self, terms: &[String]) -> Result<Vec<usize>> {
+    /// those alone.
+    async fn rarest_first(&self, terms: &[Term]) -> Result<Vec<usize>> {
         let mut held: Vec<(i64, usize)> = Vec::with_capacity(terms.len());
         for (i, term) in terms.iter().enumerate() {
-            let rows = sql!(
-                "search_index.read.count_matches_up_to",
-                "SELECT count(*) FROM ( \
-                   SELECT 1 FROM search_fts WHERE search_fts MATCH ? LIMIT ?)"
-            )
-            .query_scalar()
-            .bind(WordsQuery::with_context(term).text)
-            .bind(COMMON)
-            .fetch_one(&self.index)
-            .await
-            .with_context(|| format!("count the rows holding {term}"))?;
+            let rows = self
+                .rows_matching(&WordsQuery::with_context(term).text)
+                .await?;
             held.push((rows, i));
         }
         held.sort_unstable();
         Ok(held.into_iter().map(|(_, i)| i).collect())
+    }
+
+    /// How many of the index's rows match `query`. Reading the whole list
+    /// of a common word's rows takes tens of milliseconds, so it is read
+    /// once for each generation of the index.
+    async fn rows_matching(&self, query: &str) -> Result<i64> {
+        if let Some(rows) = self.counts.get(self.generation, query) {
+            return Ok(rows);
+        }
+        let rows = sql!(
+            "search_index.read.count_rows_matching",
+            "SELECT count(*) FROM search_fts WHERE search_fts MATCH ?"
+        )
+        .query_scalar()
+        .bind(query)
+        .fetch_one(&self.index)
+        .await
+        .with_context(|| format!("count the rows matching {query}"))?;
+        self.counts.put(self.generation, query, rows);
+        Ok(rows)
+    }
+
+    /// Whether to ask FTS5 of each piece of `pages` in turn whether it
+    /// matches `query`, instead of reading every row that does.
+    async fn few_enough_to_ask(&self, query: &WordsQuery, pages: &str) -> Result<bool> {
+        let pieces: i64 = sql!(
+            "search_index.read.count_nodes_of_documents",
+            "SELECT count(*) FROM search_nodes \
+              WHERE doc_id IN (SELECT value FROM json_each(?))"
+        )
+        .query_scalar()
+        .bind(pages)
+        .fetch_one(&self.index)
+        .await
+        .context("count the pages' pieces")?;
+        Ok(pieces * ROWS_READ_FOR_ONE_ASKED < self.rows_matching(&query.text).await?)
     }
 
     /// Hands `each` every piece holding `query` that `kept` keeps. What is
@@ -1450,15 +1519,21 @@ impl Reader {
         among: Among<'_>,
         mut each: impl FnMut(Piece),
     ) -> Result<()> {
+        let mut counts = Vec::with_capacity(query.phrases.len());
+        for phrase in &query.phrases {
+            counts.push(self.rows_matching(phrase).await?);
+        }
+        let counts = serde_json::to_string(&counts)?;
         let found = match among {
             Among::Every | Among::Pages => sql!(
                 "search_index.read.list_matches_by_document",
                 "WITH m AS MATERIALIZED ( \
-                     SELECT rowid AS node_id, -bm25_counted_once(search_fts, ?5, 2.0, 1.0, 0.3) AS score \
+                     SELECT rowid AS node_id, in_own_words(search_fts) AS own, \
+                            -bm25_counted(search_fts, ?5, 2.0, 1.0, 0.3) AS score \
                        FROM search_fts WHERE search_fts MATCH ?1) \
                  SELECT d.doc_id, d.document_uuid, \
                         json_group_array(json_array(n.node_id, nullif(n.uuid, d.document_uuid), \
-                                                    n.order_key IS NULL, m.score)) \
+                                                    n.order_key IS NULL, m.own, m.score)) \
                    FROM m JOIN search_nodes n ON n.node_id = m.node_id \
                    JOIN search_documents d ON d.doc_id = n.doc_id \
                   WHERE (NOT ?2 OR d.source_id IN (SELECT value FROM json_each(?3))) \
@@ -1470,27 +1545,48 @@ impl Reader {
             .bind(sources.is_some())
             .bind(serde_json::to_string(&sources.unwrap_or_default())?)
             .bind(matches!(among, Among::Pages))
-            .bind(query.own as i64),
-            // The pages were found in `sources`. The `+` keeps FTS5 from
-            // being asked once per row id.
-            Among::ThesePages(ids) => sql!(
-                "search_index.read.list_matches_in_documents",
-                "WITH m AS MATERIALIZED ( \
-                     SELECT rowid AS node_id, -bm25_counted_once(search_fts, ?3, 2.0, 1.0, 0.3) AS score \
-                       FROM search_fts WHERE search_fts MATCH ?1 AND +rowid IN ( \
-                         SELECT node_id FROM search_nodes \
-                          WHERE doc_id IN (SELECT value FROM json_each(?2)))) \
-                 SELECT d.doc_id, d.document_uuid, \
-                        json_group_array(json_array(n.node_id, nullif(n.uuid, d.document_uuid), \
-                                                    n.order_key IS NULL, m.score)) \
-                   FROM m JOIN search_nodes n ON n.node_id = m.node_id \
-                   JOIN search_documents d ON d.doc_id = n.doc_id \
-                  GROUP BY d.doc_id"
-            )
-            .query_as::<(i64, String, String)>()
-            .bind(&query.text)
-            .bind(serde_json::to_string(ids)?)
-            .bind(query.own as i64),
+            .bind(counts),
+            // The pages were found in `sources`.
+            Among::ThesePages(ids) => {
+                let ids = serde_json::to_string(ids)?;
+                match self.few_enough_to_ask(query, &ids).await? {
+                    true => sql!(
+                        "search_index.read.find_matches_in_documents",
+                        "WITH m AS MATERIALIZED ( \
+                             SELECT rowid AS node_id, in_own_words(search_fts) AS own, \
+                                    -bm25_counted(search_fts, ?3, 2.0, 1.0, 0.3) AS score \
+                               FROM search_fts WHERE search_fts MATCH ?1 AND rowid IN ( \
+                                 SELECT node_id FROM search_nodes \
+                                  WHERE doc_id IN (SELECT value FROM json_each(?2)))) \
+                         SELECT d.doc_id, d.document_uuid, \
+                                json_group_array(json_array(n.node_id, nullif(n.uuid, d.document_uuid), \
+                                                            n.order_key IS NULL, m.own, m.score)) \
+                           FROM m JOIN search_nodes n ON n.node_id = m.node_id \
+                           JOIN search_documents d ON d.doc_id = n.doc_id \
+                          GROUP BY d.doc_id"
+                    ),
+                    // The `+` keeps FTS5 from being asked once per row id.
+                    false => sql!(
+                        "search_index.read.list_matches_in_documents",
+                        "WITH m AS MATERIALIZED ( \
+                             SELECT rowid AS node_id, in_own_words(search_fts) AS own, \
+                                    -bm25_counted(search_fts, ?3, 2.0, 1.0, 0.3) AS score \
+                               FROM search_fts WHERE search_fts MATCH ?1 AND +rowid IN ( \
+                                 SELECT node_id FROM search_nodes \
+                                  WHERE doc_id IN (SELECT value FROM json_each(?2)))) \
+                         SELECT d.doc_id, d.document_uuid, \
+                                json_group_array(json_array(n.node_id, nullif(n.uuid, d.document_uuid), \
+                                                            n.order_key IS NULL, m.own, m.score)) \
+                           FROM m JOIN search_nodes n ON n.node_id = m.node_id \
+                           JOIN search_documents d ON d.doc_id = n.doc_id \
+                          GROUP BY d.doc_id"
+                    ),
+                }
+                .query_as::<(i64, String, String)>()
+                .bind(&query.text)
+                .bind(ids)
+                .bind(counts)
+            }
         };
         let mut rows = found.fetch(&self.index);
         while let Some((doc_id, document_uuid, pieces)) = rows
@@ -1498,9 +1594,9 @@ impl Reader {
             .await
             .with_context(|| format!("match {query:?} in the search index"))?
         {
-            let pieces: Vec<(i64, Option<String>, u8, f64)> =
+            let pieces: Vec<(i64, Option<String>, u8, u8, f64)> =
                 serde_json::from_str(&pieces).context("read a document's matches")?;
-            for (node_id, uuid, title, score) in pieces {
+            for (node_id, uuid, title, own, score) in pieces {
                 let title = title == 1;
                 if is_kept(kept, &document_uuid, uuid.as_deref(), title) {
                     each(Piece {
@@ -1509,6 +1605,7 @@ impl Reader {
                         node_id,
                         uuid,
                         title,
+                        own: own == 1,
                         score,
                     });
                 }
@@ -1527,7 +1624,7 @@ fn best_first(mut hits: Vec<MessageHit>) -> Vec<MessageHit> {
     hits
 }
 
-/// Opens a file to read, scoring words with `bm25_counted_once`.
+/// Opens a file to read, scoring words with `bm25_counted`.
 pub(crate) async fn connect(path: &Path) -> Result<SqlitePool> {
     let opts = SqliteConnectOptions::new()
         .filename(datalib_runtime::plain_sqlite::uri(path))

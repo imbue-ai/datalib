@@ -2143,11 +2143,11 @@ export async function putUiState(
   if (!r.ok) throw new Error(`PUT /api/ui/state/${name} → ${r.status}`);
 }
 
-// The places map's OpenStreetMap settings, and what the server keeps of
-// its tiles (`http/src/map_tiles/`). While `on` is false the server
-// refuses every tile; past `limit_bytes` it drops the least recently
-// used, and with it null it keeps every tile. `held` is null, and `error`
-// says why, when the store is not open.
+// The places map's OpenStreetMap settings, and what is kept of its tiles
+// (`http/src/map_tiles/`). While `on` is false the server refuses every
+// tile. The tiles, and so `limit_bytes` and `held`, are every library's.
+// Past `limit_bytes` the least recently used go, and with it null none do.
+// `held` is null, and `error` says why, when the store is not open.
 export type MapTiles = {
   on: boolean;
   limit_bytes: number | null;
@@ -2176,7 +2176,7 @@ export async function putMapTiles(change: MapTilesChange): Promise<MapTiles> {
   return mapTilesAnswer(r, "PUT /api/map_tiles");
 }
 
-/// Deletes every tile the server keeps.
+/// Deletes every tile kept, for everything that shares them.
 export async function emptyMapTiles(): Promise<MapTiles> {
   const r = await fetch("/api/map_tiles/tiles", { method: "DELETE" });
   return mapTilesAnswer(r, "DELETE /api/map_tiles/tiles");

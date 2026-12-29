@@ -1,16 +1,19 @@
 //! `GET /api/map_tiles/{z}/{x}/{y}`: one OpenStreetMap tile for the
 //! places map, unless the library's switch is off. A tile is served from
-//! `system/open_street_map_cache.sqlite` while upstream's headers say it is current
+//! the store (`store.rs`) while upstream's headers say it is current
 //! (`freshness.rs`); once it is not, it is asked for again with its
 //! validators, and a 304 keeps the copy. When upstream cannot be reached,
 //! the kept copy is served however old, so a map drawn before works on a
 //! plane. The address is built here from three numbers, never taken from
 //! a page, so this reaches one host and nothing a stranger names.
 //!
-//! `GET`/`PUT /api/map_tiles` read and change the settings, kept in
-//! `system/map_tiles.json`: the switch, and how many bytes of tiles the
-//! store may hold before the least recently used go. `DELETE
-//! /api/map_tiles/tiles` empties the store.
+//! The store is outside the library, one for every library and map app this
+//! person uses (`datalib_runtime::cache::map_tiles_dir`).
+//!
+//! `GET`/`PUT /api/map_tiles` read and change two settings: the library's
+//! switch, in `system/map_tiles.json`, and how many bytes of tiles the store
+//! may hold before the least recently used go, which is in the store and so
+//! holds for all that share it. `DELETE /api/map_tiles/tiles` empties it.
 //!
 //! OpenStreetMap's tile usage policy
 //! (<https://operations.osmfoundation.org/policies/tiles/>) asks a client
@@ -73,15 +76,16 @@ impl Tile {
     }
 }
 
-/// The library's map tile settings, as `system/map_tiles.json` keeps them.
-/// The switch is off, and the store has no limit (`null`), until a person
-/// changes them. Tiles are their own file, so all they can crowd out is
-/// the disk.
+/// The library's own setting, as `system/map_tiles.json` keeps it: the
+/// switch, off until a person turns it on.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Settings {
     pub on: bool,
-    pub limit_bytes: Option<u64>,
+    /// The limit an older build kept here, for the library's own store.
+    /// `bring_forward` moves it to the shared one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit_bytes: Option<u64>,
 }
 
 /// What `PUT /api/map_tiles` changes; a field left out keeps its value,
@@ -104,12 +108,13 @@ where
     T::deserialize(d).map(Some)
 }
 
-/// What `GET /api/map_tiles` answers: the settings, what the store
-/// holds, and why it holds nothing when it could not be opened.
+/// What `GET /api/map_tiles` answers: the library's switch, the store's
+/// limit, what it holds, and why it holds nothing when it could not be
+/// opened.
 #[derive(Debug, Serialize)]
 pub struct Status {
-    #[serde(flatten)]
-    settings: Settings,
+    on: bool,
+    limit_bytes: Option<u64>,
     held: Option<Held>,
     error: Option<String>,
 }
@@ -144,16 +149,21 @@ impl Default for MapTiles {
 }
 
 impl MapTiles {
-    /// The store under `root`, fetching from tile.openstreetmap.org.
-    pub async fn open(root: &FsPath) -> Self {
-        Self::open_from(root, TILE_HOST, RemotePolicy::default()).await
+    /// This machine's store, fetching from tile.openstreetmap.org.
+    pub async fn open() -> Self {
+        match datalib_runtime::cache::map_tiles_dir() {
+            Ok(dir) => Self::open_from(&dir, TILE_HOST, RemotePolicy::default()).await,
+            Err(e) => {
+                tracing::error!(error = %e, "find the map tile store");
+                MapTiles(Err(e.into()))
+            }
+        }
     }
 
-    /// The store under `root`, fetching from `origin` under `policy`: a
-    /// test's stand-in host.
-    pub async fn open_from(root: &FsPath, origin: &str, policy: RemotePolicy) -> Self {
-        let path = datalib_core::layout::open_street_map_cache_db(root);
-        match TileStore::open(&path).await {
+    /// The store in `dir`, fetching from `origin` under `policy`: a test's
+    /// stand-in host.
+    pub async fn open_from(dir: &FsPath, origin: &str, policy: RemotePolicy) -> Self {
+        match TileStore::open(dir).await {
             Ok(store) => MapTiles(Ok(Arc::new(Cache {
                 store,
                 origin: origin.to_string(),
@@ -162,33 +172,21 @@ impl MapTiles {
             }))),
             Err(e) => {
                 let e = format!("{e:#}");
-                tracing::error!(store = %path.display(), error = %e, "open the map tile store");
+                tracing::error!(dir = %dir.display(), error = %e, "open the map tile store");
                 MapTiles(Err(e.into()))
             }
         }
     }
 
-    /// Move the tiles an older build kept as files under `system/map_tiles/`
-    /// into the store. Run once at boot, beside the requests: a tile asked
-    /// for meanwhile is fetched, and the older copy then gives way to it.
+    /// Move what an older build kept in the library into the store: the
+    /// limit, the tiles in `system/open_street_map_cache.sqlite`, and before
+    /// those the files under `system/map_tiles/`. Run once at boot, beside
+    /// the requests: a tile asked for meanwhile is fetched, and the older
+    /// copy then gives way to it.
     pub async fn bring_forward(&self, root: &FsPath) {
         let Ok(cache) = &self.0 else { return };
-        let dir = datalib_core::layout::map_tiles_dir(root);
-        if !dir.is_dir() {
-            return;
-        }
-        let limit = match read_settings(root).await {
-            Ok(s) => s.limit_bytes,
-            Err(e) => {
-                tracing::error!(error = %e, "read the map tile settings; the older tiles stay where they are");
-                return;
-            }
-        };
-        match cache.store.bring_forward(&dir, limit).await {
-            Ok(moved) => tracing::info!(moved, "moved the older build's map tiles into the store"),
-            Err(e) => {
-                tracing::error!(dir = %dir.display(), error = %format!("{e:#}"), "move the older build's map tiles")
-            }
+        if let Err(e) = bring_forward(&cache.store, root).await {
+            tracing::error!(error = %format!("{e:#}"), "move an older build's map tiles out of the library; what is left stays there");
         }
     }
 
@@ -201,6 +199,42 @@ impl MapTiles {
                 .into_response()
         })
     }
+}
+
+async fn bring_forward(store: &TileStore, root: &FsPath) -> anyhow::Result<()> {
+    let settings = read_settings(root).await.map_err(anyhow::Error::msg)?;
+    if let Some(limit) = settings.limit_bytes {
+        store.take_limit(limit).await?;
+        let on = settings.on;
+        write_settings(
+            root,
+            &Settings {
+                on,
+                limit_bytes: None,
+            },
+        )?;
+    }
+    let older = datalib_core::layout::open_street_map_cache_db(root);
+    if older.is_file() {
+        let moved = store.take_store(&older).await?;
+        tracing::info!(moved, "moved the library's map tiles into the shared store");
+    }
+    let dir = datalib_core::layout::map_tiles_dir(root);
+    if dir.is_dir() {
+        let moved = store.take_files(&dir).await?;
+        tracing::info!(
+            moved,
+            "moved the library's map tile files into the shared store"
+        );
+    }
+    Ok(())
+}
+
+fn write_settings(root: &FsPath, settings: &Settings) -> anyhow::Result<()> {
+    let path = datalib_core::layout::map_tiles_setting(root);
+    let bytes = serde_json::to_vec(settings).expect("settings serialize");
+    datalib_runtime::atomic::write(&path, &bytes)
+        .map_err(|e| anyhow::anyhow!("write {}: {e}", path.display()))
 }
 
 async fn read_settings(root: &FsPath) -> Result<Settings, String> {
@@ -223,15 +257,16 @@ async fn status(s: &AppState) -> Response<Body> {
         Ok(settings) => settings,
         Err(e) => return internal("read the map tile settings", e),
     };
-    let (held, error) = match s.map_tiles.0.as_deref() {
-        Ok(cache) => match cache.store.held().await {
-            Ok(held) => (Some(held), None),
-            Err(e) => (None, Some(format!("{e:#}"))),
+    let (limit_bytes, held, error) = match s.map_tiles.0.as_deref() {
+        Ok(cache) => match tokio::try_join!(cache.store.limit(), cache.store.held()) {
+            Ok((limit, held)) => (limit, Some(held), None),
+            Err(e) => (None, None, Some(format!("{e:#}"))),
         },
-        Err(e) => (None, Some(e.to_string())),
+        Err(e) => (None, None, Some(e.to_string())),
     };
     Json(Status {
-        settings,
+        on: settings.on,
+        limit_bytes,
         held,
         error,
     })
@@ -261,22 +296,23 @@ pub async fn put_settings(
         )
             .into_response();
     }
-    let mut settings = match read_settings(&s.root).await {
-        Ok(settings) => settings,
-        Err(e) => return internal("read the map tile settings", e),
-    };
-    settings.on = change.on.unwrap_or(settings.on);
-    settings.limit_bytes = change.limit_bytes.unwrap_or(settings.limit_bytes);
-    let path = datalib_core::layout::map_tiles_setting(&s.root);
-    let bytes = serde_json::to_vec(&settings).expect("settings serialize");
-    if let Err(e) = datalib_runtime::atomic::write(&path, &bytes) {
-        return internal(&format!("write {}", path.display()), e);
+    if let Some(limit) = change.limit_bytes {
+        let cache = match s.map_tiles.cache() {
+            Ok(cache) => cache,
+            Err(refused) => return refused,
+        };
+        if let Err(e) = cache.store.set_limit(limit).await {
+            return internal("set the map tile store's limit", e);
+        }
     }
-    if let Some(Some(limit)) = change.limit_bytes {
-        if let Ok(cache) = s.map_tiles.0.as_deref() {
-            if let Err(e) = cache.store.shrink_to(limit).await {
-                return internal("shrink the map tile store", e);
-            }
+    if let Some(on) = change.on {
+        let mut settings = match read_settings(&s.root).await {
+            Ok(settings) => settings,
+            Err(e) => return internal("read the map tile settings", e),
+        };
+        settings.on = on;
+        if let Err(e) = write_settings(&s.root, &settings) {
+            return internal("change the map tile settings", e);
         }
     }
     status(&s).await
@@ -366,7 +402,7 @@ pub async fn get_tile(
         }
         (Ok(Revalidated::Changed(fetched, headers)), _) if fetched.content_type == "image/png" => {
             cache.note_reached(true);
-            let answered = Answered::New(settings.limit_bytes);
+            let answered = Answered::New;
             return keep_answer(cache, tile, fetched.body, &headers, &now, answered).await;
         }
         (Ok(Revalidated::Unchanged(_)), None) => Refusal::UpstreamStatus(304),
@@ -435,8 +471,8 @@ async fn note_use(cache: &Cache, tile: Tile, kept: &Kept, now: &IsoOffsetTimesta
 
 /// What upstream sent for a tile.
 enum Answered {
-    /// New bytes, kept under the store's limit, if it has one.
-    New(Option<u64>),
+    /// New bytes.
+    New,
     /// A 304: the kept bytes stand.
     Unchanged,
 }
@@ -464,7 +500,7 @@ async fn keep_answer(
                 stale_at,
             };
             match answered {
-                Answered::New(limit) => cache.store.write(tile, &bytes, &said, now, limit).await,
+                Answered::New => cache.store.write(tile, &bytes, &said, now).await,
                 Answered::Unchanged => cache.store.confirm(tile, &said, now).await,
             }
             .map(|()| Some(stale_at))
@@ -541,16 +577,17 @@ mod tests {
         );
     }
 
-    /// A settings file an older build wrote names only the switch.
+    /// The limit an older build kept in the file is still read, and stays
+    /// through a change to the switch until it is moved.
     #[test]
-    fn a_settings_file_without_a_limit_has_the_default() {
-        let s: Settings = serde_json::from_str(r#"{"on":false}"#).unwrap();
+    fn an_older_settings_file_keeps_its_limit_until_it_is_moved() {
+        let written =
+            |s: &str| serde_json::to_string(&serde_json::from_str::<Settings>(s).unwrap()).unwrap();
+        let chosen = r#"{"on":true,"limit_bytes":50000000}"#;
+        assert_eq!(written(chosen), chosen);
         assert_eq!(
-            s,
-            Settings {
-                on: false,
-                limit_bytes: None
-            }
+            written(r#"{"on":false,"limit_bytes":null}"#),
+            r#"{"on":false}"#
         );
         assert!(serde_json::from_str::<Settings>(r#"{"on":true,"size":1}"#).is_err());
     }

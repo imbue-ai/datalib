@@ -9,7 +9,7 @@ use crate::terms_keys::{self, Cells, Handed, TermsKey, TermsValue};
 use datalib_query::table::{Column, SearchTable};
 use datalib_schema::datalib_nodes::{DatalibNodeColumn, INDEXES as DATALIB_NODES_INDEXES};
 use datalib_schema::search_terms::{SearchTermKind, FROM_THE_DOCUMENT};
-use datalib_search_index::without_symbols;
+use datalib_search_index::{without_symbols, Term};
 
 /// Per-conversation header data read from `datalib_nodes`. The chat preview
 /// renders the markdown body verbatim and pulls the page header from here —
@@ -531,14 +531,10 @@ fn documents_and_sources_only(q: &ParsedQuery<DatalibNodeColumn>) -> bool {
 
 /// One word as typed, as FTS5 finds it: itself, or any spelling of the
 /// pull request it names ([`forge_reference`]).
-pub fn fts5_word(word: &str) -> String {
-    let Some(named) = forge_reference::parse(word) else {
-        return phrase(word);
-    };
-    let spellings: Vec<String> = named.phrases().iter().map(|p| phrase(p)).collect();
-    match spellings.as_slice() {
-        [one] => one.clone(),
-        any => format!("({})", any.join(" OR ")),
+pub fn fts5_word(word: &str) -> Term {
+    match forge_reference::parse(word) {
+        Some(named) => Term::any_of(named.phrases().iter().map(|p| phrase(p)).collect()),
+        None => phrase(word).into(),
     }
 }
 
@@ -553,7 +549,7 @@ fn words_of<C>(term: &FilterTerm<C>) -> String {
     if term.quoted {
         phrase(&term.value)
     } else {
-        fts5_word(&term.value)
+        fts5_word(&term.value).text()
     }
 }
 

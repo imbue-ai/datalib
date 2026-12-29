@@ -5,10 +5,12 @@
 //! common one costs what the rare one does. Counted by `datalib_sql_work`,
 //! each statement by its name.
 
+use std::path::PathBuf;
+
 use datalib_search_index::chunk::four_bytes_a_token;
 use datalib_search_index::{
     ChangedNodes, ChunkedDoc, Index, IndexDoc, IndexKey, IndexSection, InferenceCache, MessageHit,
-    Reader,
+    Reader, Term, WordCounts,
 };
 use datalib_sql_work::ByTag;
 
@@ -308,12 +310,21 @@ fn page(uuid: &str, texts: &[&str]) -> IndexDoc {
 /// statements that found them, beside `others` pages holding only the
 /// common ones.
 async fn searching_beside(others: usize, words: &[&str]) -> (Vec<MessageHit>, u64) {
-    datalib_sql_work::budget::start_counting();
     let dir = tempfile::tempdir().unwrap();
-    let (index, cache) = (
-        dir.path().join("index.sqlite"),
-        dir.path().join("cache.sqlite"),
-    );
+    let library = library_of(dir.path(), others).await;
+    let (hits, ran) = library.search(words, &WordCounts::default()).await;
+    (
+        hits,
+        rows_read(&ran, |plan| {
+            !plan.contains("search_fts") && !plan.contains("VIRTUAL TABLE")
+        }),
+    )
+}
+
+/// Two pages holding "dilithium", beside `others` holding only the common
+/// words.
+async fn library_of(dir: &std::path::Path, others: usize) -> Library {
+    let (index, cache) = (dir.join("index.sqlite"), dir.join("cache.sqlite"));
     let mut docs = vec![
         page("log", &["the ship", "a dilithium crystal", "the the crew"]),
         page("list", &["dilithium", "a crew"]),
@@ -323,19 +334,83 @@ async fn searching_beside(others: usize, words: &[&str]) -> (Vec<MessageHit>, u6
     writer.put(&docs).await.unwrap();
     writer.close().await;
     InferenceCache::open(&cache).await.unwrap().close().await;
-    let reader = Reader::open(&index, &cache).await.unwrap().unwrap();
-    let terms: Vec<String> = words.iter().map(|w| format!("\"{w}\"")).collect();
-    let (hits, counted) = datalib_sql_work::counted(reader.page_words(&terms, None, None)).await;
-    reader.close().await;
-    let looked_up = counted
-        .expect("this test counts")
-        .statements
-        .values()
+    Library { index, cache }
+}
+
+struct Library {
+    index: PathBuf,
+    cache: PathBuf,
+}
+
+impl Library {
+    /// One search of the pages, by a reader of its own as each search has.
+    async fn search(&self, words: &[&str], counts: &WordCounts) -> (Vec<MessageHit>, ByTag) {
+        datalib_sql_work::budget::start_counting();
+        let reader = Reader::open(&self.index, &self.cache).await.unwrap();
+        let reader = reader.unwrap().counting_in(counts);
+        let terms: Vec<Term> = words.iter().map(|w| format!("\"{w}\"").into()).collect();
+        let (hits, counted) =
+            datalib_sql_work::counted(reader.page_words(&terms, None, None)).await;
+        reader.close().await;
+        let ran = counted.expect("this test counts").statements;
+        (hits.unwrap(), ran)
+    }
+}
+
+/// The rows read by the loops `of` picks, by their plans.
+fn rows_read(ran: &ByTag, of: impl Fn(&str) -> bool) -> u64 {
+    ran.values()
         .flat_map(|w| w.loops.iter())
-        .filter(|(plan, _)| !plan.contains("search_fts") && !plan.contains("VIRTUAL TABLE"))
+        .filter(|(plan, _)| of(plan))
         .map(|(_, rows)| rows)
-        .sum();
-    (hits.unwrap(), looked_up)
+        .sum()
+}
+
+/// Every search counted the rows holding each of its words again, to weigh
+/// them: over half its time on a library of 1.4 million rows, and all but
+/// invisible, since FTS5 counted them inside one step.
+#[tokio::test]
+async fn a_word_is_counted_once_until_the_index_is_written() {
+    const COUNTING: &str = "search_index.read.count_rows_matching";
+    let dir = tempfile::tempdir().unwrap();
+    let library = library_of(dir.path(), 10).await;
+    let counts = WordCounts::default();
+    let (first, ran) = library.search(&["the", "dilithium"], &counts).await;
+    assert!(ran[COUNTING].runs > 0);
+    let (again, ran) = library.search(&["dilithium", "the"], &counts).await;
+    assert!(!ran.contains_key(COUNTING), "{:?}", ran[COUNTING]);
+    assert_eq!(first, again);
+
+    let writer = Index::open(&library.index).await.unwrap();
+    writer.put(&[page("new", &["the crew"])]).await.unwrap();
+    writer.close().await;
+    let (after, ran) = library.search(&["the", "dilithium"], &counts).await;
+    assert!(ran[COUNTING].runs > 0, "the index holds other rows now");
+    let (afresh, _) = library
+        .search(&["the", "dilithium"], &WordCounts::default())
+        .await;
+    assert_eq!(after, afresh);
+    assert_ne!(after[0].score, first[0].score);
+}
+
+/// "the" was read through, every row that holds it, to find it in the two
+/// pages a rarer word had left.
+#[tokio::test]
+async fn a_few_pages_are_asked_for_a_common_word_and_its_list_is_not_read() {
+    let mut read = Vec::new();
+    for others in [3_000, 6_000] {
+        let dir = tempfile::tempdir().unwrap();
+        let library = library_of(dir.path(), others).await;
+        let counts = WordCounts::default();
+        library.search(&["the", "dilithium"], &counts).await;
+        let (hits, ran) = library.search(&["dilithium", "the"], &counts).await;
+        assert_eq!(hits.len(), 1);
+        read.push(rows_read(&ran, |plan| {
+            plan.contains("search_fts VIRTUAL TABLE")
+        }));
+    }
+    assert!(read[0] > 0 && read[0] < 50, "{read:?}");
+    assert_eq!(read[0], read[1]);
 }
 
 /// "the" is in most of a library. A search typing it first looked up every

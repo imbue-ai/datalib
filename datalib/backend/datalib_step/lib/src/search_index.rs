@@ -2439,7 +2439,8 @@ mod tests {
     /// The documents of `GROUP` a keyword search for every one of `words`
     /// finds, each with the message it lands on.
     async fn found_by(root: &Path, words: &[&str]) -> Vec<(String, Option<String>)> {
-        let terms: Vec<String> = words.iter().map(|w| format!("\"{w}\"")).collect();
+        let terms: Vec<datalib_search_index::Term> =
+            words.iter().map(|w| format!("\"{w}\"").into()).collect();
         let reader = datalib_search_index::Reader::open(
             &layout::grid_index_db(root),
             &layout::inference_cache_db(root),
@@ -2674,7 +2675,11 @@ mod tests {
         let mut out = Vec::new();
         for word in words {
             let hits = datalib_unified_grid_and_search_index::search_index::word_hits(
-                root, word, None, None,
+                root,
+                word,
+                None,
+                None,
+                &Default::default(),
             )
             .await
             .unwrap()

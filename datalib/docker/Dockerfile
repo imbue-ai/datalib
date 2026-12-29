@@ -114,6 +114,8 @@ RUN set -eux; \
     chown datalib:datalib /root /root/.latchkey /root/.cache /data; \
     chmod 0755 /root
 ENV HOME=/root
+# On the mounted data root: a container's home goes with the container.
+ENV DATALIB_MAP_TILES_DIR=/data/system/openstreetmap-tiles
 
 # The embedding model and its image projector (about 865 MB), fetched by
 # this release's `datalib-step pull-models` from their pinned HuggingFace

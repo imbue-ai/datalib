@@ -40,17 +40,19 @@ FOUND_WITHIN = {
 # library is: one statement that stopped using its index, and read every row
 # for each search, added 9% to the average.
 MOST_WORK = {
-    "vm_steps": {"average": 46_500, "one": 154_000},
-    "rows_scanned": {"average": 5_680, "one": 16_500},
+    "vm_steps": {"average": 39_700, "one": 138_000},
+    "rows_scanned": {"average": 5_080, "one": 16_500},
 }
 
 
 class SearchQualityTest(unittest.TestCase):
+    root: Path
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
-        root = unpack(LIBRARY, Path(cls.tmp.name))
+        root = cls.root = unpack(LIBRARY, Path(cls.tmp.name))
         evals = eval_set(root)
         applet = search_eval.Applet(str(BIN_DIR / "datalib-applet"), root, evals["tz"])
         cls.addClassCleanup(applet.close)
@@ -122,6 +124,33 @@ class SearchQualityTest(unittest.TestCase):
             with self.subTest(count=count, of="one"):
                 costliest = max(took, key=took.__getitem__)
                 self.assertLessEqual(took[costliest], most["one"], costliest)
+
+    def test_a_word_already_searched_for_is_not_counted_again(self) -> None:
+        """A search weighs a word by how many pieces hold it, which takes
+        reading its whole list. Each search counted its words again, and
+        read their lists once more to see which pages said one themselves."""
+        applet = search_eval.Applet(str(BIN_DIR / "datalib-applet"), self.root)
+        self.addCleanup(applet.close)
+
+        def rows_read(words: str) -> tuple[int, int]:
+            """In the words' lists: by every statement, and to count."""
+            before = len(applet.worked)
+            answer = search_eval.search(applet.get, words, "off", DEPTH)
+            self.assertTrue(answer["rows"], words)
+            read: Counter[str] = Counter()
+            for one in applet.worked[before:]:
+                for name, work in one["statements"].items():
+                    for loop, rows in work.get("loops", {}).items():
+                        if "search_fts VIRTUAL TABLE" in loop:
+                            read[name] += rows
+            return read.total(), sum(n for s, n in read.items() if ".count_" in s)
+
+        first, counted = rows_read("the inn at Lambton and the road to it")
+        self.assertGreater(counted, 0)
+        # In another order it is another search, and as a phrase is nowhere.
+        again, counted = rows_read("to the road and it the inn at Lambton")
+        self.assertEqual(counted, 0)
+        self.assertLess(again, first / 2)
 
 
 if __name__ == "__main__":

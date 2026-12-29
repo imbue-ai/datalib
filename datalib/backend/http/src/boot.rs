@@ -124,7 +124,7 @@ pub async fn build_state(
             .map_err(|e| anyhow::anyhow!("open the app stores under {}: {e}", root.display()))?,
     );
 
-    let map_tiles = crate::map_tiles::MapTiles::open(&root).await;
+    let map_tiles = crate::map_tiles::MapTiles::open().await;
     {
         let (map_tiles, root) = (map_tiles.clone(), root.clone());
         tokio::spawn(async move { map_tiles.bring_forward(&root).await });
