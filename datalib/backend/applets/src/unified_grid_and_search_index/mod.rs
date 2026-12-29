@@ -24,6 +24,7 @@ mod mutes;
 mod people_list;
 mod places;
 mod problems;
+mod quoted_at;
 mod results;
 #[cfg(test)]
 mod search_by_example_tests;
@@ -243,11 +244,11 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value, read_only: bool) -> Re
                 (Get, "/people/contacts"),
                 (Get, "/people/unfiled"),
                 (Get, "/cells/{z}/{x}/{y}"),
-                (Get, "/track_cells/{z}/{x}/{y}"),
                 (Get, "/embedding_map"),
                 (Get, "/embedding_map/matches"),
                 (Get, "/doc/{document_uuid}"),
                 (Get, "/chat/{document_uuid}"),
+                (Get, "/doc/{document_uuid}/quote"),
                 (Get, "/node/{uuid}"),
                 (Get, "/tracks/{document_uuid}"),
                 (Get, "/library/children"),
@@ -290,12 +291,12 @@ fn routes() -> Router<Index> {
         .route("/people/contacts", get(people_list::contact_counts))
         .route("/people/unfiled", get(people_list::unfiled))
         .route("/cells/{z}/{x}/{y}", get(tiles::handler))
-        .route("/track_cells/{z}/{x}/{y}", get(tiles::tracks_handler))
         .route("/embedding_map", get(map::handler))
         .route("/embedding_map/matches", get(map::matches_handler))
         .route("/doc/{document_uuid}", get(document))
         // The route's first name, which agents and scripts were taught.
         .route("/chat/{document_uuid}", get(document))
+        .route("/doc/{document_uuid}/quote", get(quoted_at::handler))
         .route("/node/{uuid}", get(places::node_handler))
         .route("/tracks/{document_uuid}", get(tracks::handler))
         .route("/library/children", get(library::handler))
@@ -538,7 +539,7 @@ async fn answer_search(s: &Index, p: SearchParams) -> SearchResponse {
     }
     let (parsed, q) = match with_people(s, &q, parsed).await {
         Ok(read) => read,
-        Err(why) => return refused(why),
+        Err(unread) => return refused(unread.why()),
     };
     let limit = p.limit.unwrap_or(200).min(results::MAX_PAGE);
     let mut errors: Vec<String> = Vec::new();
@@ -771,8 +772,8 @@ async fn groups_handler(
     }
     let (parsed, q) = match with_people(&s, &q, parsed).await {
         Ok(read) => read,
-        Err(why) => {
-            out.refused.push(why);
+        Err(unread) => {
+            out.refused.push(unread.why());
             return Json(out);
         }
     };
@@ -922,8 +923,7 @@ async fn page_rows(
         .collect();
     for row in &mut rows {
         if let Some(hit) = hits.get(row.uuid.as_str()) {
-            let quoted = hit.quoted.get().map_or("", String::as_str);
-            show_hit(row, (hit.score, quoted));
+            show_hit(row, hit.score, hit.quoted.get());
         }
     }
     Ok((rows, next_offset))
@@ -931,10 +931,11 @@ async fn page_rows(
 
 /// the search's score, and the words the hit matched in place of the row's
 /// opening words. A hit that showed nothing readable keeps the preview.
-fn show_hit(row: &mut SearchRow, (score, context): (f64, &str)) {
+fn show_hit(row: &mut SearchRow, score: f64, quoted: Option<&results::Quoted>) {
     row.score = Some(score);
-    if !context.is_empty() {
-        row.snippet = context.to_string();
+    if let Some(quoted) = quoted.filter(|q| !q.words.is_empty()) {
+        row.snippet = quoted.words.clone();
+        row.quoted_at = quoted.at.as_deref().cloned();
     }
 }
 
@@ -947,16 +948,16 @@ async fn quote(
     parsed: &ParsedQuery,
     entries: &[results::Entry],
 ) -> Result<(), SearchFailure> {
-    let todo: Vec<Arc<results::Hit>> = entries
+    let todo: Vec<(String, Arc<results::Hit>)> = entries
         .iter()
-        .filter_map(|e| e.hit.clone())
-        .filter(|hit| hit.quoted.get().is_none())
+        .filter_map(|e| Some((e.uuid.clone(), e.hit.clone()?)))
+        .filter(|(_, hit)| hit.quoted.get().is_none())
         .collect();
     if todo.is_empty() {
         return Ok(());
     }
     let started = std::time::Instant::now();
-    let documents: Vec<String> = todo.iter().map(|hit| hit.document.clone()).collect();
+    let documents: Vec<String> = todo.iter().map(|(_, hit)| hit.document.clone()).collect();
     let kept_in = s.repo.document_stores(&documents).await.map_err(index)?;
     let sources = kept_in.values().map(|kept| kept.source_id.as_str());
     let names = s
@@ -968,22 +969,19 @@ async fn quote(
     let quoting = todo.len();
     let root = (*s.root).clone();
     tokio::task::spawn_blocking(datalib_sql_work::with_count(move || {
-        let wanted: Vec<(String, Quote)> = todo
+        let wanted: Vec<(String, stored_text::Wanted)> = todo
             .iter()
-            .map(|hit| (hit.document.clone(), hit.quote.clone()))
+            .map(|(_, hit)| (hit.document.clone(), stored_text::Wanted::by(&hit.quote)))
             .collect();
         // A store that will not read leaves the hits unquoted, not lost.
         let texts = stored_text::quoted_texts(&root, &kept_in, names, &wanted).unwrap_or_else(|e| {
             tracing::warn!(error = %format!("{e:#}"), "could not read what a page quotes; quoting none");
             Default::default()
         });
-        for hit in todo {
-            let quoted = texts.get(&hit.document).map(|says| match says {
-                stored_text::Says::Item(item) => quoter.quote(item),
-                stored_text::Says::Passage(chunk) => quoter.quote_passage(chunk),
-                stored_text::Says::Both(item, chunk) => quoter.quote_both(item, chunk),
-            });
-            let quoted = datalib_schema::datalib_nodes::preview(quoted.unwrap_or_default());
+        for (row, hit) in todo {
+            let says = texts.get(&hit.document);
+            let quoted = says.map(|says| quoted(&quoter, &row, &hit.quote, says));
+            let quoted = quoted.unwrap_or_default();
             // Another page may have read it first, from the same item.
             let _ = hit.quoted.set(quoted);
         }
@@ -996,6 +994,28 @@ async fn quote(
         "quoted a page's hits"
     );
     Ok(())
+}
+
+/// What `row` shows of `says`, the text `quote` names.
+fn quoted(quoter: &Quoter, row: &str, quote: &Quote, says: &stored_text::Says) -> results::Quoted {
+    let chunk = says.chunk.as_deref();
+    let in_item = |item: &&str| chunk.is_none_or(|chunk| quoter.better_in_item(item, chunk));
+    match (says.item.as_deref().filter(in_item), chunk) {
+        (Some(item), _) => {
+            let node = quote.item().unwrap_or(row);
+            let from = quoter.item_from(item);
+            quoted_at::quoted(item, from, node, None, node != row)
+        }
+        (None, Some(chunk)) => {
+            let from = quoter.passage_from(chunk);
+            let Some(passage) = quote.passage() else {
+                return results::Quoted::default();
+            };
+            let below = passage.chunk.start > 0;
+            quoted_at::quoted(chunk, from, &passage.node, Some(passage.chunk), below)
+        }
+        (None, None) => results::Quoted::default(),
+    }
 }
 
 /// The search's rows in order, from the cache when this query, sort and
@@ -1699,7 +1719,7 @@ async fn with_people(
     s: &Index,
     q: &str,
     parsed: ParsedQuery,
-) -> Result<(ParsedQuery, String), String> {
+) -> Result<(ParsedQuery, String), Unread> {
     let (parsed, key) = with_me(&s.root, q, parsed).await?;
     let (parsed, key) = with_contacts(&s.root, &key, parsed).await?;
     let (parsed, key) = with_said(&s.root, &key, parsed).await?;
@@ -1711,8 +1731,29 @@ async fn with_people(
         .await
         .map_err(|e| format!("read the query's values: {e}"))?;
     match parsed.refusal() {
-        Some(why) => Err(why),
+        Some(why) => Err(Unread::Refused(why)),
         None => Ok((parsed, key)),
+    }
+}
+
+/// Why a query was not read: the person's to change, or ours to answer for.
+#[derive(Debug)]
+enum Unread {
+    Refused(String),
+    Failed(String),
+}
+
+impl Unread {
+    fn why(self) -> String {
+        match self {
+            Unread::Refused(why) | Unread::Failed(why) => why,
+        }
+    }
+}
+
+impl From<String> for Unread {
+    fn from(failed: String) -> Self {
+        Unread::Failed(failed)
     }
 }
 
@@ -1969,7 +2010,7 @@ async fn search_values(
     };
     let (narrowed, _) = with_people(&s, &p.q, parse_query(&p.q))
         .await
-        .map_err(|why| (StatusCode::BAD_REQUEST, why))?;
+        .map_err(|unread| (StatusCode::BAD_REQUEST, unread.why()))?;
     let failed = |e: String| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -2180,6 +2221,7 @@ async fn document(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use datalib_unified_grid_and_search_index::search::QuotedAt;
 
     use datalib_sql::test_sql;
     /// A chat whose last message falls in a date window keeps its own row
@@ -2860,6 +2902,55 @@ mod tests {
         s
     }
 
+    /// What the route reads where `row` says its quote is.
+    async fn words_at(s: &Index, row: &SearchRow) -> Option<String> {
+        let at = row.quoted_at.as_ref()?;
+        let document = row.document_uuid.as_deref().unwrap();
+        let at = serde_json::to_string(at).unwrap();
+        quote_route(s, document, at).await.unwrap()
+    }
+
+    async fn quote_route(
+        s: &Index,
+        document: &str,
+        at: String,
+    ) -> Result<Option<String>, StatusCode> {
+        let query = Query(quoted_at::QuoteParams { at });
+        let answer = quoted_at::handler(State(s.clone()), Path(document.to_string()), query);
+        answer.await.map(|Json(answer)| answer.words)
+    }
+
+    /// Where a quote is goes into a card's address, which saved tabs and
+    /// the run log keep, so it holds none of the words; and a place whose
+    /// words are no longer the ones quoted gives none.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quotes_place_holds_no_words_and_gives_none_once_they_changed() {
+        const ASKED: &str = "quarrels with Romulans";
+        let filler = "The sensors showed nothing but dust and starlight that night. ".repeat(80);
+        let said = format!("{filler}\n\nThe Romulans decloaked and the captains raged.\n");
+        let tmp = tempfile::tempdir().unwrap();
+        let s = page_whose_end_means(tmp.path(), ASKED, &said).await;
+        for typed in [ASKED, "decloaked semantic:off"] {
+            let found = search(&s, typed, None, 10, None).await;
+            let row = &found.rows[0];
+            assert!(row.snippet.contains("decloaked"), "{}", row.snippet);
+            assert_eq!(words_at(&s, row).await, Some(row.snippet.clone()));
+
+            let at = row.quoted_at.clone().unwrap();
+            let kept = serde_json::to_string(&at).unwrap().to_lowercase();
+            for word in row.snippet.split_whitespace().filter(|w| w.len() > 4) {
+                assert!(!kept.contains(&word.to_lowercase()), "{word} in {kept}");
+            }
+            for from in [at.from + 1, u32::MAX] {
+                let mut moved = row.clone();
+                moved.quoted_at = Some(QuotedAt { from, ..at.clone() });
+                assert_eq!(words_at(&s, &moved).await, None, "{typed} from {from}");
+            }
+        }
+        let asked = quote_route(&s, PAGE, "the captains raged".into()).await;
+        assert_eq!(asked, Err(StatusCode::BAD_REQUEST));
+    }
+
     /// A document found by its meaning is quoted from the chunk that
     /// matched, as plain words. It was quoted from the first line of the
     /// whole page holding any word typed, so a page whose second half was
@@ -2881,6 +2972,17 @@ mod tests {
             found.rows[0].snippet,
             "The Romulans decloaked off the bow, and the two captains raged at each other."
         );
+        let row = &found.rows[0];
+        assert_eq!(words_at(&s, row).await, Some(row.snippet.clone()));
+
+        // By words, it says whether they are past the page's opening.
+        for (typed, inside) in [("decloaked", true), ("turbolift", false)] {
+            let q = format!("{typed} semantic:off");
+            let found = search(&s, &q, None, 10, None).await;
+            let row = &found.rows[0];
+            let words = inside.then(|| row.snippet.clone());
+            assert_eq!(words_at(&s, row).await, words, "{typed}");
+        }
     }
 
     /// A page found by its words too is quoted from the chunk nearest in
@@ -2900,6 +3002,7 @@ mod tests {
             let found = search(&s, typed, None, 10, None).await;
             let snippet = &found.rows[0].snippet;
             assert!(snippet.starts_with(quoted), "{typed}: {snippet}");
+            assert_eq!(found.rows[0].quoted_at.is_some(), quoted == END, "{typed}");
         }
     }
 
@@ -4159,14 +4262,25 @@ mod tests {
     #[test]
     fn a_hit_shows_its_words_unless_it_has_none() {
         let mut matched = row("opening words");
-        show_hit(&mut matched, (0.9, "the words it matched"));
+        let quoted = |words: &str| results::Quoted {
+            words: words.to_string(),
+            at: Some(Box::new(QuotedAt {
+                node: "u".into(),
+                chunk: None,
+                from: 900,
+                hash: "0".into(),
+            })),
+        };
+        show_hit(&mut matched, 0.9, Some(&quoted("the words it matched")));
         assert_eq!(matched.score, Some(0.9));
         assert_eq!(matched.snippet, "the words it matched");
+        assert!(matched.quoted_at.is_some());
 
         let mut unreadable = row("opening words");
-        show_hit(&mut unreadable, (0.5, ""));
+        show_hit(&mut unreadable, 0.5, Some(&quoted("")));
         assert_eq!(unreadable.score, Some(0.5));
         assert_eq!(unreadable.snippet, "opening words");
+        assert!(unreadable.quoted_at.is_none());
     }
 
     pub(super) async fn groups(s: &Index, q: &str, by: &str) -> GroupsResponse {

@@ -165,6 +165,7 @@ impl<C: Column> ParsedQuery<C> {
         let mut terms: Vec<FilterTerm<C>> = Vec::new();
         let mut free_terms: Vec<String> = Vec::new();
         let mut refusal: Option<String> = None;
+        let mut no_word: Option<String> = None;
         // Multiple occurrences: the last one wins.
         let mut semantic: Option<Semantic> = None;
         for tok in datalib_query::parse(s) {
@@ -175,7 +176,7 @@ impl<C: Column> ParsedQuery<C> {
                 datalib_query::Token::Term(t) if t.key == "caption" => {
                     let not = if t.negate { "-" } else { "" };
                     let typed = format!("{not}{}", datalib_query::quote(&t.value));
-                    free_token(&typed, &mut terms, &mut free_terms);
+                    free_token(&typed, &mut terms, &mut free_terms, &mut no_word);
                 }
                 datalib_query::Token::Term(t) => {
                     let read = match keys.find(&t.key) {
@@ -213,7 +214,18 @@ impl<C: Column> ParsedQuery<C> {
                         said: None,
                     });
                 }
-                datalib_query::Token::Free(raw) => free_token(&raw, &mut terms, &mut free_terms),
+                datalib_query::Token::Free(raw) => {
+                    free_token(&raw, &mut terms, &mut free_terms, &mut no_word)
+                }
+            }
+        }
+        let looks_in_text = |t: &FilterTerm<C>| matches!(t.field, Field::Text | Field::Names);
+        if let (Some(typed), true) = (no_word, free_terms.is_empty()) {
+            if !terms.iter().any(looks_in_text) {
+                refusal.get_or_insert(format!(
+                    "`{typed}` has no letter or number to search for: a search passes over \
+                     punctuation and emoji"
+                ));
             }
         }
         // A pull request's name means nothing but that pull request: by
@@ -399,8 +411,14 @@ pub(crate) fn muted_clause<C>(pk: &str, term: &FilterTerm<C>) -> (String, Vec<St
 
 /// One free token of a ranked table's query. An id or an address is a
 /// filter on the row's terms; a quoted, `+` or `-` one a filter on its
-/// text; every word but an excluded one is ranked by.
-fn free_token<C>(raw: &str, terms: &mut Vec<FilterTerm<C>>, words: &mut Vec<String>) {
+/// text; every word but an excluded one is ranked by. The first with no
+/// word in it is `no_word`.
+fn free_token<C>(
+    raw: &str,
+    terms: &mut Vec<FilterTerm<C>>,
+    words: &mut Vec<String>,
+    no_word: &mut Option<String>,
+) {
     let (text, negate) = datalib_query::free_text(raw);
     let body = raw.strip_prefix('-').filter(|_| negate).unwrap_or(raw);
     let quoted = body.len() >= 2 && body.starts_with('"') && body.ends_with('"');
@@ -425,6 +443,7 @@ fn free_token<C>(raw: &str, terms: &mut Vec<FilterTerm<C>>, words: &mut Vec<Stri
     };
     // Punctuation alone (`warp - core`) is no word: the index holds none.
     if !text.chars().any(char::is_alphanumeric) {
+        no_word.get_or_insert_with(|| raw.to_string());
         return;
     }
     if quoted || required || negate {
@@ -778,6 +797,20 @@ mod tests {
         let q = parse_query("warp - core + \"--\"");
         assert_eq!(q.free_text, "warp core");
         assert!(q.terms.is_empty(), "{:?}", q.terms);
+        assert_eq!(q.refusal(), None);
+    }
+
+    /// An emoji or a `*` alone was passed over, which left a search of
+    /// nothing: it listed the whole library.
+    #[test]
+    fn a_search_with_no_word_in_it_is_refused() {
+        for typed in ["💐", "*", "'", "💐 kind:Photo"] {
+            let why = parse_query(typed).refusal().expect(typed);
+            assert!(why.contains("no letter or number"), "{typed}: {why}");
+        }
+        for typed in ["", "kind:Photo", "roses 💐", "-roses 💐", "会議 *"] {
+            assert_eq!(parse_query(typed).refusal(), None, "{typed}");
+        }
     }
 
     /// A saved `caption:` search is its value as a phrase in the text,

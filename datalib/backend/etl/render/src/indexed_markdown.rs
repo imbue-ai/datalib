@@ -1407,7 +1407,12 @@ impl IndexedMarkdownStore {
             };
             let mut facts = index_facts(&document.row, &document.provider);
             facts.places = places.remove(document_uuid).unwrap_or_default();
-            if index_key(&self.index_names, &document.row, &facts.places) != passage.key {
+            let key = index_key(&self.index_names, &document.row, &facts.places);
+            if passage
+                .key
+                .as_ref()
+                .is_some_and(|cut_from| *cut_from != key)
+            {
                 continue;
             }
             let sections = self.sections_to(document_uuid, passage)?;
@@ -3019,7 +3024,7 @@ mod tests {
             let text: String = node.sections.iter().map(|s| s.text.as_str()).collect();
             for cut in node.prompted(&four_bytes_a_token).unwrap() {
                 let passage = Passage {
-                    key: drawn.key.clone(),
+                    key: Some(drawn.key.clone()),
                     node: node.uuid.to_string(),
                     chunk: cut.chunk,
                 };
@@ -3034,7 +3039,7 @@ mod tests {
                     assert!(!said.contains(drawn_around), "{drawn_around} in {said:.80}");
                 }
                 let stale = Passage {
-                    key: datalib_search_index::IndexKey::drawn_now("another"),
+                    key: Some(datalib_search_index::IndexKey::drawn_now("another")),
                     ..passage
                 };
                 assert!(rd

@@ -60,6 +60,11 @@ const OWN_CSS = `
   -webkit-mask: var(--chevron) center / contain no-repeat;
   mask: var(--chevron) center / contain no-repeat; }
 .monaco-tl-twistie.collapsible.collapsed::before { transform: rotate(-90deg); }
+/* A row with nothing to open has a dot where the arrow would be: with a gap
+   there, it reads as a child of the open row above it. */
+.monaco-tl-twistie:not(.collapsible, .codicon-tree-item-loading)::before { content: "";
+  width: 4px; height: 4px; margin: 0 6px; border-radius: 50%;
+  background: currentColor; opacity: .45; }
 .monaco-tl-twistie.codicon-tree-item-loading::before { content: ""; width: 8px; height: 8px;
   margin: 0 4px; background: none; -webkit-mask: none; mask: none;
   border: 1.5px solid currentColor; border-right-color: transparent;
@@ -247,7 +252,8 @@ export class VsTree extends HTMLElement {
         renderIndentGuides: 'always',
         enableStickyScroll: true,
         stickyScrollMaxItemCount: 4,
-        indent: 10,
+        // The arrow's own width.
+        indent: 16,
       },
     );
     tree.style(THEMED);

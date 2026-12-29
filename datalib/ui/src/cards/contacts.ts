@@ -243,6 +243,14 @@ export function personName(handle: string, shownAs: string, who: Who): string {
   return mine ? nameOf(mine) : unlinkedName(handle, shownAs, who);
 }
 
+/** Someone's name in running text: what your contacts call them, or `shown`,
+ *  the name their source gave, where no contact of yours holds the handle. */
+export function nameInText(handle: string, shown: string): string {
+  const who = people.lookup(handle);
+  const held = who && who.mine.length > 0 && handleKind(handle) !== "me";
+  return held ? personName(handle, shown, who) : shown;
+}
+
 /** Kinds whose chip shows its name alone even when no contact of yours
  *  holds it: an id a service minted, which no reader checks by eye, the
  *  account's own `me`, and an AI model. */

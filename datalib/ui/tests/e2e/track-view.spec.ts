@@ -99,3 +99,36 @@ test("a segment opens with its own time selected, and a route with none", async 
   await openList(card);
   await expect(marked(card)).toContainText("Course to Starbase 74");
 });
+
+test("every time in it follows the status bar's clock, in a popup already open too", async ({
+  page,
+}) => {
+  await page.goto(`/${encodeURIComponent('searchView({"q":"kind:\\"GPX Waypoint\\""})')}`);
+  const results = shownCards(page).getByRole("listbox", { name: "Results" });
+  await results.getByRole("option", { name: /Beam-up point/ }).click({ timeout: DRAWN });
+  const card = cardOf(page, TRACK);
+  const popup = card.getByRole("dialog", { name: "Beam-up point" });
+  const start = card.locator(".end-of").first();
+  await expect(popup).toBeVisible({ timeout: DRAWN });
+
+  const clock = page.getByTestId("time-view-clock");
+  await clock.click();
+  await page.getByRole("menuitemradio", { name: /^UTC/ }).click();
+  await expect(popup).toContainText(" 08:00");
+  await expect(start).toContainText("08:00:00");
+
+  await clock.click({ button: "right" });
+  await page.getByLabel("Find a time zone").fill("tokyo");
+  await page.keyboard.press("Enter");
+  await expect(popup).toContainText(" 17:00");
+  await expect(start).toContainText("17:00:00");
+
+  await clock.click();
+  await page.getByTestId("time-view-pick-t0").click();
+  await page.getByLabel("T0 date and time").fill("2364-04-13T08:00:00");
+  await page.getByLabel("T0 time zone").selectOption("UTC");
+  await page.getByRole("button", { name: "Set T0" }).click();
+  await expect(start).toContainText("From T0");
+  await expect(start).toContainText("0.000");
+  await expect(card.locator(".axis")).toContainText("T0");
+});

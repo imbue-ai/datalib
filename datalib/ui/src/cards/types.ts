@@ -17,6 +17,8 @@ export type Bus = {
   subscribe(topic: string, handler: BusHandler): Teardown;
 };
 
+import type { QuotedAt } from "@/api";
+
 // Commands a card can issue against the host. Each card gets its own
 // instance, pre-bound to that card. Where an opened card goes is the
 // host's call (docs/dev/cards.md § "The browser").
@@ -132,7 +134,11 @@ export type ViewLibs = {
     name?: string;
     view?: "list" | "table";
   }) => CardRender;
-  documentView: (documentUuid?: string | null, sectionUuid?: string | null) => CardRender;
+  documentView: (
+    documentUuid?: string | null,
+    sectionUuid?: string | null,
+    quotedAt?: QuotedAt | null,
+  ) => CardRender;
   // Parameter-less gallery stand-in for documentView: lists every
   // rendered document (the unified_grid_and_search_index applet's /docs) and, on
   // pick, replaces this card

@@ -3,6 +3,7 @@ import {
   bboxTerm,
   boundsOf,
   cellsTileUrl,
+  countStrength,
   decodeLine,
   decodeState,
   encodeState,
@@ -13,6 +14,7 @@ import {
   outlinesGeoJson,
   popupBox,
   shortCount,
+  whyNotDrawn,
   type Outlines,
 } from "./placesMap";
 import outlinesText from "./basemap/natural_earth.json?raw";
@@ -21,12 +23,25 @@ describe("places map", () => {
   /// MapLibre fills in `{z}/{x}/{y}` itself, so they stay as written while
   /// the search is escaped.
   it("asks the applet for a search's cell tiles", () => {
-    expect(cellsTileUrl("http://localhost:1", "cells", "kind:Photo a&b", 0)).toBe(
+    expect(
+      cellsTileUrl("http://localhost:1", { q: "kind:Photo a&b", detail: 0, tracks: false }),
+    ).toBe(
       "http://localhost:1/applet/unified_grid_and_search_index/cells/{z}/{x}/{y}?q=kind%3APhoto+a%26b",
     );
-    expect(cellsTileUrl("http://h", "track_cells", "", -2)).toMatch(
-      /\/track_cells\/\{z\}\/\{x\}\/\{y\}\?q=&detail=-2$/,
+    expect(cellsTileUrl("http://h", { q: "", detail: -2, tracks: true })).toMatch(
+      /\/cells\/\{z\}\/\{x\}\/\{y\}\?q=&detail=-2&tracks=true$/,
     );
+  });
+
+  /// The map drew MapLibre's own message, "AJAXError: Internal Server Error
+  /// (500): http://127.0.0.1:…", where the applet had said what was wrong.
+  it("says why the applet drew no tile in the applet's words", async () => {
+    const refused = Object.assign(new Error("AJAXError: Bad Request (400): http://h/cells"), {
+      body: new Blob(["`kind:` holds no `Bogus`\n"]),
+    });
+    expect(await whyNotDrawn(refused)).toBe("`kind:` holds no `Bogus`");
+    expect(await whyNotDrawn(new Error("Failed to fetch"))).toBe("Failed to fetch");
+    expect(await whyNotDrawn(undefined)).toBe("The map could not load.");
   });
 
   it("fits points the short way round the globe", () => {
@@ -99,6 +114,13 @@ describe("places map", () => {
       "12k",
       "2.5M",
     ]);
+  });
+
+  it("writes a bigger count more strongly, up to the text's own colour", () => {
+    const [one, some, many, more] = [1, 14, 200, 5000].map(countStrength);
+    expect(one).toBe(0.5);
+    expect(some).toBeCloseTo(0.75, 1);
+    expect([many, more]).toEqual([1, 1]);
   });
 
   it("says what a hexagon holds, and nothing of what it does not", () => {

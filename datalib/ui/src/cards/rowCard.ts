@@ -7,13 +7,18 @@ import { documentSource } from "./cardSources";
 import { hasTrack, openingView } from "./nodeViews";
 
 type Opens = Partial<
-  Pick<SearchRow, "uuid" | "document_uuid" | "is_document" | "above_uuid" | "severity" | "kind">
+  Pick<
+    SearchRow,
+    "uuid" | "document_uuid" | "is_document" | "above_uuid" | "severity" | "kind" | "quoted_at"
+  >
 >;
 
-/** The document a row is in, at the row; null for a row in none. */
+/** The document a row is in, at the row, or at what the row quotes from
+ *  further into it; null for a row in none. */
 export function documentOfRow(row: Opens): string | null {
   if (!row.document_uuid) return null;
-  return documentSource(row.document_uuid, row.is_document ? null : (row.uuid ?? null));
+  const section = row.is_document ? null : (row.uuid ?? null);
+  return documentSource(row.document_uuid, section, row.quoted_at ?? null);
 }
 
 /** The node a row in no document opens as: itself, or, for a problem,

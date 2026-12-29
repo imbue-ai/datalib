@@ -608,6 +608,11 @@ code.hljs {
   font-weight: 600;
   text-align: right;
 }
+/* What a search result quoted, where its section is longer than the
+   screen (`markQuote` in ChatBody). */
+::highlight(quoted) {
+  background-color: color-mix(in srgb, var(--datalib-warn-dot) 35%, transparent);
+}
 .chat-body .msg.selected {
   background: var(--datalib-hover, #f0f0f0);
   border-color: var(--datalib-accent);
@@ -3332,6 +3337,23 @@ export function scrollSectionToTop(el) {
   const p = scrollPane(el);
   if (!p) return;
   p.pane.scrollTop += el.getBoundingClientRect().top - p.top;
+}
+
+/**
+ * Scroll `el`'s pane so that `range`, which starts in `el`, is on the
+ * screen with some of what comes before it above; nothing where it is.
+ * The bottom of the screen does not count: a chip drawn after this can
+ * push what is there off it.
+ * @param {Element} el
+ * @param {Range} range
+ */
+export function scrollIntoSight(el, range) {
+  const p = scrollPane(el);
+  if (!p) return;
+  const { top, bottom } = range.getBoundingClientRect();
+  const height = p.pane.clientHeight;
+  if (top >= p.top && bottom <= p.top + (height * 3) / 4) return;
+  p.pane.scrollTop += top - p.top - height / 4;
 }
 
 /**

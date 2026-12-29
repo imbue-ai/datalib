@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 
 use datalib_schema::datalib_nodes::PREVIEW_CHARS;
-use datalib_search_index::{HeldPassage, Kept};
+use datalib_search_index::{HeldPassage, Kept, Passage};
 
 /// One document a ranking found: by its words or by its meaning.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,6 +55,22 @@ pub enum Quote {
     Passage(HeldPassage),
     /// An item found by its words, and its chunk whose meaning matched.
     Both(String, HeldPassage),
+}
+
+impl Quote {
+    pub fn item(&self) -> Option<&str> {
+        match self {
+            Quote::Item(item) | Quote::Both(item, _) => Some(item),
+            Quote::Passage(_) => None,
+        }
+    }
+
+    pub fn passage(&self) -> Option<Passage> {
+        match self {
+            Quote::Item(_) => None,
+            Quote::Passage(held) | Quote::Both(_, held) => held.passage(),
+        }
+    }
 }
 
 /// The row `hit` on `document` lands on, of those the search's filters
@@ -164,40 +180,37 @@ impl Quoter {
         }
     }
 
-    /// `text`, what an item says, from the line where [`Self::closest`]
-    /// begins, or from inside it where the line begins too far back to
-    /// show them; from its top when it holds none of the search's words.
-    pub fn quote<'t>(&self, text: &'t str) -> &'t str {
-        let from = self.closest(text).map_or(0, |(_, found)| {
+    /// Where a quote of `text`, what an item says, starts: at the line
+    /// where [`Self::closest`] begins, or inside it where the line begins
+    /// too far back to show them; at its top when it holds none of the
+    /// search's words.
+    pub fn item_from(&self, text: &str) -> usize {
+        self.closest(text).map_or(0, |(_, found)| {
             let line = text[..found.start].rfind('\n').map_or(0, |at| at + 1);
             match line >= earliest(text, &found) {
                 true => line,
                 false => sentence(text, &found),
             }
-        });
-        text[from..].trim_end()
+        })
     }
 
-    /// `text`, what the chunk that matched by meaning says, from the
-    /// sentence where [`Self::closest`] begins. All of it where it is
-    /// short, or holds none of the search's words: its meaning matched and
-    /// not its words.
-    pub fn quote_passage<'t>(&self, text: &'t str) -> &'t str {
-        if text.char_indices().nth(PREVIEW_CHARS).is_none() {
-            return text;
+    /// Where a quote of `text`, what the chunk that matched by meaning
+    /// says, starts: at the sentence where [`Self::closest`] begins, or at
+    /// its top where it is short, or holds none of the search's words: its
+    /// meaning matched and not its words.
+    pub fn passage_from(&self, text: &str) -> usize {
+        if !past_opening(text, text.len()) {
+            return 0;
         }
         self.closest(text)
-            .map_or(text, |(_, found)| &text[sentence(text, &found)..])
+            .map_or(0, |(_, found)| sentence(text, &found))
     }
 
-    /// What a hit by words and by meaning quotes: `chunk`, the part of the
-    /// item nearest in meaning, unless `item` holds more of the search's
-    /// words together somewhere else.
-    pub fn quote_both<'t>(&self, item: &'t str, chunk: &'t str) -> &'t str {
-        match self.most_together(item) > self.most_together(chunk) {
-            true => self.quote(item),
-            false => self.quote_passage(chunk),
-        }
+    /// Whether a hit by words and by meaning is quoted from `item` and not
+    /// from `chunk`, the part of it nearest in meaning: where it holds more
+    /// of the search's words together somewhere else.
+    pub fn better_in_item(&self, item: &str, chunk: &str) -> bool {
+        self.most_together(item) > self.most_together(chunk)
     }
 
     /// How many of the search's words [`Self::closest`] holds.
@@ -249,6 +262,12 @@ impl Quoter {
             terms.map(move |(at, _)| (at, word.clone()))
         })
     }
+}
+
+/// Whether byte `at` of `text` is past what a row shows of its opening.
+pub fn past_opening(text: &str, at: usize) -> bool {
+    let shown = text.char_indices().nth(PREVIEW_CHARS);
+    shown.is_some_and(|(end, _)| at >= end)
 }
 
 /// The furthest back a quote of `text` may start and still show all of
@@ -326,6 +345,10 @@ mod tests {
         (row, quote)
     }
 
+    fn quoted<'t>(typed: &str, text: &'t str) -> &'t str {
+        text[Quoter::new(typed).item_from(text)..].trim_end()
+    }
+
     fn only(rows: &[&str]) -> Kept {
         Kept::Sections(rows.iter().map(|r| r.to_string()).collect())
     }
@@ -374,12 +397,9 @@ mod tests {
     fn a_quote_starts_at_the_line_holding_a_search_word() {
         let said = "## Assistant\nsecond message text\n";
         for terms in ["Second message", "seconds"] {
-            assert_eq!(Quoter::new(terms).quote(said), "second message text");
+            assert_eq!(quoted(terms, said), "second message text");
         }
-        assert_eq!(
-            Quoter::new("tea").quote(said),
-            "## Assistant\nsecond message text"
-        );
+        assert_eq!(quoted("tea", said), "## Assistant\nsecond message text");
     }
 
     /// A long item says a common word of the search long before the passage
@@ -391,9 +411,8 @@ mod tests {
             "A stubborn door on deck two.\n{dull}The proud captain was away.\n{dull}\
              \"Stubborn, proud Klingon!\" cried Picard.\n{dull}"
         );
-        let quote = |typed: &str| Quoter::new(typed).quote(&said);
         let starts = |typed: &str, with: &str| {
-            let quote = quote(typed);
+            let quote = quoted(typed, &said);
             assert!(quote.starts_with(with), "{typed}: {quote}");
         };
         starts("stubborn proud klingon", "\"Stubborn, proud Klingon!");
@@ -408,10 +427,10 @@ mod tests {
     fn a_quote_shows_its_words_wherever_they_are_on_a_line() {
         let dull = "Nothing happened on deck twelve all day. ".repeat(20);
         let said = format!("{dull}Then Mr. Worf raged at the Romulans. {dull}");
-        let quote = Quoter::new("worf romulans").quote(&said);
+        let quote = quoted("worf romulans", &said);
         assert!(quote.starts_with("Then Mr. Worf raged"), "{quote}");
         let unended = said.replace('.', ",");
-        let quote = Quoter::new("worf romulans").quote(&unended);
+        let quote = quoted("worf romulans", &unended);
         assert!(quote.starts_with("Worf raged"), "{quote}");
     }
 
@@ -434,7 +453,7 @@ mod tests {
         let dull = "Nothing happened on deck twelve with Mr. Barclay all day. ".repeat(6);
         let best = "Then Mr. Worf raged at the\nRomulans. It ended well.";
         let text = format!("Worf slept.\n\n{dull}{best}");
-        let quote = |typed: &str| Quoter::new(typed).quote_passage(&text).to_string();
+        let quote = |typed: &str| text[Quoter::new(typed).passage_from(&text)..].to_string();
         assert_eq!(quote("Worf raging at Romulans"), best);
         assert_eq!(quote("sleep"), text, "no word of it is there");
         assert_eq!(quote("worf"), text);

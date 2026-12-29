@@ -164,8 +164,8 @@ pub struct HeldChunk {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passage {
     /// The rendering and drawing it was cut from: its bytes are no place in
-    /// any other.
-    pub key: IndexKey,
+    /// any other. `None` where the reader checks the words it gets instead.
+    pub key: Option<IndexKey>,
     /// The node its bytes are counted from ([`crate::IndexNode`]).
     pub node: String,
     pub chunk: crate::chunk::Chunk,
@@ -224,7 +224,7 @@ impl HeldDoc {
             None => &self.document_uuid,
         };
         Some(Passage {
-            key: self.key.clone(),
+            key: Some(self.key.clone()),
             node: node.to_string(),
             chunk: crate::chunk::Chunk {
                 start: c.start as usize,

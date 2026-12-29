@@ -1309,7 +1309,7 @@ mod tests {
         let node = doc.nodes().into_iter().next().unwrap();
         let cut = node.prompted(&four_bytes_a_token).unwrap();
         let passage = datalib_search_index::Passage {
-            key: doc.key.clone(),
+            key: Some(doc.key.clone()),
             node: node.uuid.to_string(),
             chunk: cut[0].chunk,
         };

@@ -93,7 +93,8 @@ filters keep, newest first.
 Words match as written, ignoring case, accents, punctuation and emoji:
 "runs" does not find "running", and a quoted phrase is exact. Meaning finds
 the other forms of a word, irregular ones ("ran", "mice") and other
-languages' included, and its synonyms.
+languages' included, and its synonyms. A search of nothing but punctuation
+or emoji (`💐`, `*`) has no word to look for, and is refused.
 
 Every document has some similarity to any words, so meaning needs a cutoff, or
 every search would find every document:

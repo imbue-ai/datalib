@@ -33,6 +33,16 @@ export type AboveNode = {
   search_key: string | null;
 };
 
+/// Where a quote is in a document, and none of its words: a card's source
+/// holds one, and saved tabs and the run log keep card sources. Mirrors
+/// `search::QuotedAt`.
+export type QuotedAt = {
+  node: string;
+  chunk?: { start: number; end: number; first_section: number; last_section: number };
+  from: number;
+  hash: string;
+};
+
 export type SearchRow = {
   uuid: string;
   // The uuid of the rendered document the row is part of, its own
@@ -40,6 +50,9 @@ export type SearchRow = {
   // asked for when the user clicks a row in the preview pane.
   document_uuid: string | null;
   snippet: string;
+  // Where `snippet` was quoted from, when that is further into the row
+  // than its opening words.
+  quoted_at?: QuotedAt;
   sender: string;
   // When the thing came into being, as the source wrote it. Null when
   // the row has no source-side timestamp (a contact, or any row whose
@@ -915,6 +928,16 @@ export function fetchDocument(
     `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}?${q}`,
     signal,
   );
+}
+
+/// The words at `at` in a document; null once they are not the ones that
+/// were quoted.
+export async function fetchQuote(documentUuid: string, at: QuotedAt): Promise<string | null> {
+  const q = new URLSearchParams({ at: JSON.stringify(at) });
+  const { words } = await getJson<{ words: string | null }>(
+    `${UNIFIED_GRID_AND_SEARCH_INDEX}/doc/${encodeURIComponent(documentUuid)}/quote?${q}`,
+  );
+  return words;
 }
 
 /// A document's markdown whole, as one string.

@@ -592,6 +592,7 @@ const WEBKIT: Project = {
     /grid-context-menu\.spec\.ts/,
     /contents-cell-clamp\.spec\.ts/,
     /row-click-scroll\.spec\.ts/,
+    /open-at-quote\.spec\.ts/,
     /row-msg-index-alignment\.spec\.ts/,
     /score-sort-order\.spec\.ts/,
     /selected-message-outline\.spec\.ts/,

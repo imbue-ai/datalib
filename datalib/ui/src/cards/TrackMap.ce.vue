@@ -7,7 +7,7 @@ import type { GeoJSONSource, Map as MapLibre, Marker } from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { copyToClipboard } from "@/clipboard";
-import { formatAt, timeView, zoneName, type Shape } from "@/config/timeView";
+import { timeView, zoneName, type Shape } from "@/config/timeView";
 import { loadOutlinesGeoJson } from "./basemap";
 import { isDarkColor } from "./placesMap";
 import {
@@ -23,7 +23,7 @@ import {
 } from "./trackDoc";
 import TrackIcon from "./TrackIcon.ce.vue";
 import { COLOURS, TrackLayer, type Look, type RGB } from "./trackLayer";
-import { lasting, span, type Range } from "./trackTime";
+import { lasting, span, timeText, type Range } from "./trackTime";
 import TrackTimes from "./TrackTimes.ce.vue";
 
 const props = defineProps<{
@@ -101,14 +101,18 @@ const rasterPaint = (dark: boolean) => ({
 });
 
 // --- words ------------------------------------------------------------------
-const at = (t: number) => ({ ms: props.doc.t0 + t * 1000, offsetMin: null });
-const said = (t: number, shape: Shape) => formatAt(at(t), timeView.value, shape);
+const ms = (t: number) => props.doc.t0 + t * 1000;
+const said = (t: number, shape: Shape) => timeText(ms(t), timeView.value, shape);
 const when = (t: number, seconds = true) => said(t, { day: "short", clock: true, seconds });
 const clock = (t: number) => said(t, { clock: true, seconds: true });
-const day = (t: number) => said(t, { day: "short" });
+const day = (t: number) => (timeView.value.t0 ? "From T0" : said(t, { day: "short" }));
 const far = (m: number) =>
   m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 100_000 ? 1 : 0)} km`;
-const zone = computed(() => zoneName(at(selection.value.start), timeView.value.zone));
+const measured = computed(() => {
+  const { t0, zone } = timeView.value;
+  const at = { ms: ms(selection.value.start), offsetMin: null };
+  return t0 ? "Times are counted from T0" : `Times are ${zoneName(at, zone)}`;
+});
 const held = computed(() => within(props.doc, selection.value));
 const chosen = (time: Range | null) =>
   time !== null && time.end >= selection.value.start && time.start <= selection.value.end;
@@ -128,19 +132,26 @@ type Tip = {
   title: string;
   /// How far over the place it stands, to clear a waypoint's pin.
   rise: number;
-  lines: string[];
+  /// Written when drawn, so that its times follow the status bar's clock.
+  lines: () => string[];
   uuid: string | null;
   pinned: boolean;
   time: Range | null;
 };
 const tip = shallowRef<Tip | null>(null);
+/// Half of `.tip`'s widest, so that it stays whole beside the map's edge.
+const TIP_REACH = 150;
 const tipAt = ref({ x: 0, y: 0, below: false });
 
 function placeTip() {
   if (!map || !tip.value) return;
   const p = map.project([tip.value.lng, tip.value.lat]);
   const wide = host.value!.clientWidth;
-  tipAt.value = { x: Math.max(150, Math.min(wide - 150, p.x)), y: p.y, below: p.y < 190 };
+  tipAt.value = {
+    x: Math.max(TIP_REACH, Math.min(wide - TIP_REACH, p.x)),
+    y: p.y,
+    below: p.y < 190,
+  };
 }
 
 function lineOf(n: number) {
@@ -424,13 +435,14 @@ function lookUnder() {
 function waypointTip(n: number): Tip {
   const w = props.doc.waypoints[n];
   const place = `${w.lat.toFixed(5)}, ${w.lng.toFixed(5)}`;
-  const lines = [...w.description.split("\n"), w.t === null ? "" : when(w.t, false), place];
+  const lines = () =>
+    [...w.description.split("\n"), w.t === null ? "" : when(w.t, false), place].filter(Boolean);
   return {
     lng: w.lng,
     lat: w.lat,
     title: w.name,
     rise: 42,
-    lines: lines.filter(Boolean),
+    lines,
     uuid: w.uuid,
     pinned: false,
     time: null,
@@ -461,7 +473,7 @@ function under(px: number, py: number): { tip: Tip; t: number | null } | null {
   const seg = tr.segments.find((s) => i >= s.from && i < s.to)!;
   const t = Number.isNaN(d.t[i]) ? null : d.t[i];
   const kmh = t === null ? 0 : meanSpeed(d, seg, t - 5, t + 5) * 3.6;
-  const told = t === null ? [] : [when(t), `${kmh.toFixed(1)} km/h`];
+  const told = () => (t === null ? [] : [when(t), `${kmh.toFixed(1)} km/h`]);
   return {
     t,
     tip: {
@@ -469,7 +481,7 @@ function under(px: number, py: number): { tip: Tip; t: number | null } | null {
       lat: d.lat[i],
       title: tr.name,
       rise: 16,
-      lines: [...told, ...tr.description.split("\n")].filter(Boolean),
+      lines: () => [...told(), ...tr.description.split("\n")].filter(Boolean),
       uuid: tr.uuid,
       pinned: false,
       time: tr.time,
@@ -717,7 +729,7 @@ const copyWord = (uuid: string) =>
       <button v-if="tip.pinned" class="icon shutter" aria-label="Close" @click="tip = null">
         <TrackIcon name="close" />
       </button>
-      <div v-for="(l, k) in tip.lines" :key="k" class="line">{{ l }}</div>
+      <div v-for="(l, k) in tip.lines()" :key="k" class="line">{{ l }}</div>
       <div v-if="tip.pinned && (tip.uuid || tip.time)" class="acts">
         <button v-if="tip.uuid" class="soft strong" @click="copy(tip.uuid)">
           <TrackIcon :name="copyIcon(tip.uuid)" /> {{ copyWord(tip.uuid) }}
@@ -745,7 +757,7 @@ const copyWord = (uuid: string) =>
           <div class="end-of">
             <small>{{ day(selection.end) }}</small><b>{{ clock(selection.end) }}</b>
           </div>
-          <div class="facts" :title="`Times are ${zone}`">
+          <div class="facts" :title="measured">
             <span>{{ far(held.metres) }}</span><span
               >{{ held.points.toLocaleString() }} points</span
             >
@@ -1038,7 +1050,9 @@ h2 {
   position: absolute;
   z-index: 3;
   transform: translate(-50%, calc(-100% - var(--rise)));
-  max-width: 290px;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 300px;
   padding: 10px 14px;
   pointer-events: none;
   border-radius: 12px;

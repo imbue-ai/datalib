@@ -99,6 +99,7 @@ has the parameters.
 | `GET /search/keys`, `GET /search/values?key=&typed=&q=` | every key the search takes, and the values one takes |
 | `GET /docs` | the documents |
 | `GET /doc/{document_uuid}` | one document (`/chat/{document_uuid}`, its first name, answers the same): its markdown as `body`, or with `?pieces=true` as `pieces`, each message its own, and what the index knows of it; with `&limit=N` too, a page of it, as [rendered documents](rendered_documents.md) says |
+| `GET /doc/{document_uuid}/quote?at=` | `{words}`: what is at a search result's `quoted_at`, given as JSON; null once the text there is no longer what the result quoted |
 | `GET /node/{uuid}` | one node of a source's tree, what a `/name/node/<uuid>` address opens: `{uuid, source_id, kind, name, preview, document_uuid, places_below}`; 404 for one the index does not hold |
 | `GET /library/children?node=`, `/library/node?node=`, `/library/path?node=`, `POST /library/nodes`, `POST /library/above` | the [Library tree](#the-library-tree), a level or a node at a time |
 
@@ -106,8 +107,7 @@ has the parameters.
 | `POST /said_by_sources` | `{"targets": […]}`: `{said: {<target>: [{kind, value, source_id}]}}`, what the sources said of each document, message or photo that a person's annotations say too: its labels, keywords, stars and pick, read off the index's terms |
 | `GET /people/contacts` | `{counts: {<contact_id>: {items, last_at}}}`: how much each contact's handles wrote, what `from:contact:` finds |
 | `GET /people/unfiled` | everyone the sources know who is on no contact, whoever wrote the most first, as a typed table; `?not_real=true` adds the senders marked not real |
-| `GET /cells/{z}/{x}/{y}?q=&detail=` | one web map tile of where a search's nodes are, as a Mapbox Vector Tile: each H3 cell and how many it holds |
-| `GET /track_cells/{z}/{x}/{y}?q=&detail=` | the same tile of where the recorded tracks a search finds went: each H3 cell and how many went through it while the search's time lasts, no finer than the tracks are indexed at |
+| `GET /cells/{z}/{x}/{y}?q=&detail=&tracks=` | one web map tile of where a search's nodes are, as a Mapbox Vector Tile of three layers: `cells`, each H3 cell with nodes in it and how many; `tracks`, with `tracks=true`, each cell the recorded tracks it finds went through while the search's time lasts and how many did, no finer than the tracks are indexed at; and `labels`, a point for each cell with the number to write there, its nodes and tracks together, which is what a search for `h3:<cell>` finds |
 | `GET /tracks/{document_uuid}` | a GPX file's points and waypoints, `{title, lines, waypoints, unread}`, each with the uuid of its node: a line's `segments` hold its points as the columns `lng`, `lat` and `at` (Unix milliseconds, null where a point has no time), and `unread` says what could not be read. Read from the file itself; 404 for a node that is no GPX file |
 | `POST /index_state` | `{"document_uuids": […]}`, at most 2,000: whether the search index holds each document and has embedded it |
 | `GET /embedding_map` | the documents' embeddings laid out on a plane; `/embedding_map/matches` the ones a search finds |
@@ -149,6 +149,9 @@ language](searching.md#sorting-and-grouping) says. Each row carries:
   document's. A node in no document has none.
 - **`snippet`**, the node's preview, or for free text the words it
   matched.
+- **`quoted_at`**, where `snippet` was taken from when that is further into
+  the node than its opening words; absent otherwise. It holds none of the
+  words: `/doc/{document_uuid}/quote` reads them.
 - **`score`**, when the query has free text. Free text made only of ids
   and handles (an email address, `tel:+…`, a uuid) is looked up, not
   ranked, and `score` says how the node answers to it: 5 its own id, 4 its

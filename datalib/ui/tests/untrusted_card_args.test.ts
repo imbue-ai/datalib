@@ -279,6 +279,16 @@ describe("a document card", () => {
     }
   });
 
+  it("refuses a place to open at that is no result's", () => {
+    const withQuote = documentView as (a: unknown, b: unknown, c: unknown) => CardRender;
+    const at = { node: UUID, from: 812, hash: "0b5e7f3a91c2d4e6" };
+    const bad = [7, {}, ["a"], "He raged.", { ...at, node: "../x" }, { ...at, from: "812" }];
+    for (const place of bad) {
+      expect(() => withQuote(UUID, UUID, place)).toThrow(/documentView/);
+    }
+    expect(() => documentView(UUID, null, at)).not.toThrow();
+  });
+
   it("still opens a document, at a message or not, and the empty card", () => {
     expect(() => documentView(UUID, UUID.toUpperCase())).not.toThrow();
     expect(() => documentView(UUID, null)).not.toThrow();

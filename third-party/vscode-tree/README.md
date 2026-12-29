@@ -186,6 +186,9 @@ test, then whatever in `src/vs-tree.js` leaned on it.
   the node.
 - `a_node_draws_its_icon` — a node with an `icon` draws it before its
   label; one without draws none.
+- `a_row_with_nothing_to_open_has_a_dot` — a row with no children has a
+  small dot where the arrow would be. VS Code leaves a gap there, and the
+  row then reads as a child of the open row above it.
 - `colours_follow_the_pages_variables` — a selected row takes
   `--vs-tree-selected-bg` from the page.
 - `a_page_draws_a_rows_label` — with `renderLabel` set, a row's label
