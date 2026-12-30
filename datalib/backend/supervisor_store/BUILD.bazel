@@ -18,8 +18,6 @@ rust_library(
         "//datalib/backend/store_meta:datalib_store_meta",
         "//datalib/backend/time:datalib_time",
         "@datalib_crates//:anyhow",
-        "@datalib_crates//:libc",
-        "@datalib_crates//:nix",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",
         "@datalib_crates//:sqlx",
@@ -27,7 +25,13 @@ rust_library(
         "@datalib_crates//:tokio",
         "@datalib_crates//:tracing",
         "@datalib_crates//:uuid",
-    ],
+    ] + select({
+        "@platforms//os:windows": ["@datalib_crates//:windows-sys"],
+        "//conditions:default": [
+            "@datalib_crates//:libc",
+            "@datalib_crates//:nix",
+        ],
+    }),
 )
 
 rust_test(

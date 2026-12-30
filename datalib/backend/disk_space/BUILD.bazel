@@ -11,8 +11,10 @@ rust_library(
     deps = [
         "//datalib/backend/config:datalib_config",
         "//datalib/backend/source_common:datalib_source_common",
-        "@datalib_crates//:rustix",
-    ],
+    ] + select({
+        "@platforms//os:windows": ["@datalib_crates//:windows-sys"],
+        "//conditions:default": ["@datalib_crates//:rustix"],
+    }),
 )
 
 rust_test(

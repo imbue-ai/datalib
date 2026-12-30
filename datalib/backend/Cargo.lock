@@ -1002,6 +1002,7 @@ dependencies = [
  "walkdir",
  "webbrowser",
  "webpki-roots",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

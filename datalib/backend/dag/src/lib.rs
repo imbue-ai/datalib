@@ -5,6 +5,8 @@
 pub mod check;
 pub mod events;
 pub mod heavy_statements;
+#[cfg(windows)]
+mod job;
 mod memory;
 pub mod needed_files;
 mod network_attempts;

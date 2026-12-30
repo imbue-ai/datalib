@@ -22,9 +22,13 @@ rust_library(
     version = "0.66.0",
     visibility = ["//datalib:__subpackages__"],
     deps = [
+        "//datalib/backend/env:datalib_env",
         "@datalib_crates//:tempfile",
         "@datalib_crates//:url",
-    ],
+    ] + select({
+        "@platforms//os:windows": ["@datalib_crates//:windows-sys"],
+        "//conditions:default": [],
+    }),
 )
 
 rust_test(

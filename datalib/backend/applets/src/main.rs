@@ -65,8 +65,8 @@ struct Cli {
     /// two instances of one command differ solely in configuration.
     #[arg(long, global = true)]
     frontend_dir: Option<PathBuf>,
-    /// The unix socket to listen on, which the gateway names. Nothing
-    /// may be at that path yet.
+    /// The unix socket to listen on (on Windows, the named pipe), which
+    /// the gateway names. Nothing may be there yet.
     #[arg(long, global = true)]
     socket: Option<PathBuf>,
     /// Answer only the routes this applet lists as reads and refuse the
@@ -142,12 +142,6 @@ struct SearchArgs {
     /// One group's rows, as `[[column, value], …]`.
     #[arg(long)]
     within: Option<String>,
-}
-
-/// Listens on the unix socket `--socket` named, inside a tokio runtime.
-pub fn listen(socket: &std::path::Path) -> Result<tokio::net::UnixListener> {
-    tokio::net::UnixListener::bind(socket)
-        .with_context(|| format!("listen on {}", socket.display()))
 }
 
 /// Tells the gateway this applet has written its components and listens.

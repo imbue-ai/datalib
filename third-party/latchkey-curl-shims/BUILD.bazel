@@ -1,4 +1,4 @@
-# The two curl shims for the target platform, picked from the six
+# The two curl shims for the target platform, picked from the seven
 # per-triple archives MODULE.bazel pins and copied here under their
 # public names. Nothing is compiled: both binaries are built and
 # released by github.com/imbue-ai/latchkey-curl-shims (see
@@ -70,7 +70,7 @@ config_setting(
 )
 
 copy_file(
-    name = "latchkey_curl_router",
+    name = "latchkey_curl_router_unix",
     src = select({
         ":darwin_aarch64": "@latchkey_curl_shims_aarch64_apple_darwin//:latchkey-curl-router",
         ":darwin_x86_64": "@latchkey_curl_shims_x86_64_apple_darwin//:latchkey-curl-router",
@@ -81,11 +81,26 @@ copy_file(
     }),
     out = "latchkey-curl-router",
     is_executable = True,
+)
+
+copy_file(
+    name = "latchkey_curl_router_windows",
+    src = "@latchkey_curl_shims_x86_64_pc_windows_msvc//:latchkey-curl-router.exe",
+    out = "latchkey-curl-router.exe",
+    is_executable = True,
+)
+
+alias(
+    name = "latchkey_curl_router",
+    actual = select({
+        "@platforms//os:windows": ":latchkey_curl_router_windows",
+        "//conditions:default": ":latchkey_curl_router_unix",
+    }),
     visibility = ["//visibility:public"],
 )
 
 copy_file(
-    name = "curl_impersonate",
+    name = "curl_impersonate_unix",
     src = select({
         ":darwin_aarch64": "@latchkey_curl_shims_aarch64_apple_darwin//:curl-impersonate",
         ":darwin_x86_64": "@latchkey_curl_shims_x86_64_apple_darwin//:curl-impersonate",
@@ -96,6 +111,21 @@ copy_file(
     }),
     out = "curl-impersonate",
     is_executable = True,
+)
+
+copy_file(
+    name = "curl_impersonate_windows",
+    src = "@latchkey_curl_shims_x86_64_pc_windows_msvc//:curl-impersonate.exe",
+    out = "curl-impersonate.exe",
+    is_executable = True,
+)
+
+alias(
+    name = "curl_impersonate",
+    actual = select({
+        "@platforms//os:windows": ":curl_impersonate_windows",
+        "//conditions:default": ":curl_impersonate_unix",
+    }),
     visibility = ["//visibility:public"],
 )
 
@@ -110,6 +140,7 @@ alias(
         ":linux_aarch64_gnu": "@latchkey_curl_shims_aarch64_unknown_linux_gnu//:licenses",
         ":linux_x86_64_musl": "@latchkey_curl_shims_x86_64_unknown_linux_musl//:licenses",
         ":linux_aarch64_musl": "@latchkey_curl_shims_aarch64_unknown_linux_musl//:licenses",
+        "@platforms//os:windows": "@latchkey_curl_shims_x86_64_pc_windows_msvc//:licenses",
     }),
     visibility = ["//visibility:public"],
 )

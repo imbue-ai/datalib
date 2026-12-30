@@ -228,7 +228,8 @@ pub fn serve(socket: PathBuf, params: &serde_json::Value, read_only: bool) -> Re
         models.warm();
         let state = Index::open(root, models.clone(), EMBED_DEADLINE).await?;
         tokio::spawn(warm::keep_warm(state.clone(), models, params));
-        let listener = crate::listen(&socket)?;
+        let listener = datalib_applet_socket::listen(&socket)
+            .with_context(|| format!("listen on {}", socket.display()))?;
         // Outermost, so every route is behind it, `/health` included.
         // Everything here but `/sql`, which runs any statement a caller
         // writes. The rest change nothing.

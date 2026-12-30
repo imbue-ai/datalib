@@ -108,6 +108,7 @@ mod tests {
             allowed: vec![PathBuf::from("/lib/a \"b\"/step"), PathBuf::from("/tmp/t")],
             refused: vec![PathBuf::from("/lib/config.toml")],
             unreadable: vec![PathBuf::from("/lib/system/api-token")],
+            ..Writes::default()
         }
     }
 

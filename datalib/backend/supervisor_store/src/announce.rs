@@ -7,21 +7,25 @@
 //! announcement is one line written to every FIFO there: who made it, and
 //! what it was. A FIFO nobody
 //! has open belongs to a process that is gone, and announcing removes it.
+//! On Windows, which has no FIFOs, a listener is a named pipe server, and
+//! the file in `system/supervisor-listeners/` is a `.pipe` file holding
+//! the pipe's name; a name nobody serves is removed the same way.
 //! Why announcements and not a watch on the database file:
 //! `dag/README.md` § "What wakes the loop".
 
 use std::collections::hash_map::{Entry, HashMap};
 use std::fs::File;
-use std::io::{Read, Write};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
-use tokio::io::unix::AsyncFd;
-use tokio::io::Interest;
 use tokio::time::Instant;
+
+use channel::Fifo;
+#[cfg(unix)]
+use fifo as channel;
+#[cfg(windows)]
+use named_pipe as channel;
 
 use crate::store::Store;
 
@@ -66,26 +70,9 @@ pub fn announce(dir: &Path, from: &str, what: &str) {
     line.push('\n');
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().is_some_and(|e| e == "fifo") {
-            tell(&path, line.as_bytes());
+        if path.extension().is_some_and(|e| e == channel::EXT) {
+            channel::tell(&path, line.as_bytes());
         }
-    }
-}
-
-fn tell(fifo: &Path, line: &[u8]) {
-    let opened = std::fs::OpenOptions::new()
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(fifo);
-    match opened {
-        // A full pipe already has plenty to wake its reader.
-        Ok(mut f) => {
-            let _ = f.write(line);
-        }
-        Err(e) if e.raw_os_error() == Some(libc::ENXIO) => {
-            let _ = std::fs::remove_file(fifo);
-        }
-        Err(_) => {}
     }
 }
 
@@ -159,7 +146,7 @@ impl Listener {
             }
             tokio::select! {
                 biased;
-                () = readable(&self.fifo) => {}
+                () = readable(&mut self.fifo) => {}
                 () = tokio::time::sleep_until(self.wake_at) => {
                     // What arrived as the timer fired is heard, not missed.
                     if self.drain() {
@@ -235,101 +222,298 @@ fn change_counter(db: &Path) -> Option<u32> {
         Entry::Vacant(e) => e.insert(File::open(db).ok()?),
     };
     let mut header = [0u8; 28];
-    file.read_exact_at(&mut header, 0).ok()?;
+    channel::read_at_start(file, &mut header).ok()?;
     Some(u32::from_be_bytes([
         header[24], header[25], header[26], header[27],
     ]))
 }
 
-/// Resolves when the FIFO may have something to read, and clears that
-/// readiness: the drain that follows reads whatever is there.
-async fn readable(fifo: &Option<Fifo>) {
+/// Resolves when the FIFO may have something to read; the drain that
+/// follows reads whatever is there.
+async fn readable(fifo: &mut Option<Fifo>) {
     match fifo {
-        Some(fifo) => match fifo.rx.readable().await {
-            Ok(mut ready) => ready.clear_ready(),
-            Err(_) => std::future::pending().await,
-        },
+        Some(fifo) => fifo.readable().await,
         None => std::future::pending().await,
     }
-}
-
-/// A listener's FIFO. Dropping it takes the FIFO away.
-struct Fifo {
-    path: PathBuf,
-    /// Read with plain non-blocking reads: tokio's own reads report
-    /// nothing until its reactor has seen the pipe become readable.
-    rx: AsyncFd<File>,
-    /// Our own write end: with no writer open, a read sees end-of-file at
-    /// once instead of waiting.
-    _hold: File,
-    partial: Vec<u8>,
 }
 
 /// Tests in one binary share a pid.
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
-impl Fifo {
-    fn make(dir: &Path) -> Result<Fifo> {
-        std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
-        let name = format!(
-            "{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        // Made under a name `announce` skips, and renamed once it has a
-        // reader: an announcer that opened it first would find no reader
-        // and remove it.
-        let making = dir.join(format!("{name}.making"));
-        let path = dir.join(format!("{name}.fifo"));
-        let _ = std::fs::remove_file(&making);
-        nix::unistd::mkfifo(
-            &making,
-            nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
-        )
-        .with_context(|| format!("mkfifo {}", making.display()))?;
-        let read = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&making)
-            .with_context(|| format!("open {} to listen", making.display()))?;
-        // SAFETY: the `File` owns its descriptor, so it stays open and the
-        // same until the `AsyncFd` that owns the `File` drops it.
-        let rx = unsafe { AsyncFd::register_with_interest(read, Interest::READABLE) }
-            .with_context(|| format!("watch {}", making.display()))?;
-        let hold = std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(&making)
-            .with_context(|| format!("open {} to hold", making.display()))?;
-        std::fs::rename(&making, &path)
-            .with_context(|| format!("rename {} into place", making.display()))?;
-        Ok(Fifo {
-            path,
-            rx,
-            _hold: hold,
-            partial: Vec::new(),
-        })
+/// A name for one listener of this process, unique while it lives.
+fn listener_name() -> String {
+    format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+#[cfg(unix)]
+mod fifo {
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::{FileExt, OpenOptionsExt};
+    use std::path::{Path, PathBuf};
+
+    use anyhow::{Context, Result};
+    use tokio::io::unix::AsyncFd;
+    use tokio::io::Interest;
+
+    pub const EXT: &str = "fifo";
+
+    pub fn read_at_start(file: &File, buf: &mut [u8]) -> std::io::Result<()> {
+        file.read_exact_at(buf, 0)
     }
 
-    /// Every whole line waiting, without waiting for more.
-    fn drain(&mut self) -> Vec<String> {
-        let mut buf = [0u8; 4096];
-        while let Ok(n @ 1..) = self.rx.get_ref().read(&mut buf) {
-            self.partial.extend_from_slice(&buf[..n]);
+    pub fn tell(fifo: &Path, line: &[u8]) {
+        let opened = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(fifo);
+        match opened {
+            // A full pipe already has plenty to wake its reader.
+            Ok(mut f) => {
+                let _ = f.write(line);
+            }
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => {
+                let _ = std::fs::remove_file(fifo);
+            }
+            Err(_) => {}
         }
-        let mut lines = Vec::new();
-        while let Some(at) = self.partial.iter().position(|&b| b == b'\n') {
-            let line: Vec<u8> = self.partial.drain(..=at).collect();
-            lines.push(String::from_utf8_lossy(&line[..at]).into_owned());
+    }
+
+    /// A listener's FIFO. Dropping it takes the FIFO away.
+    pub struct Fifo {
+        path: PathBuf,
+        /// Read with plain non-blocking reads: tokio's own reads report
+        /// nothing until its reactor has seen the pipe become readable.
+        rx: AsyncFd<File>,
+        /// Our own write end: with no writer open, a read sees end-of-file at
+        /// once instead of waiting.
+        _hold: File,
+        partial: Vec<u8>,
+    }
+
+    impl Fifo {
+        pub fn make(dir: &Path) -> Result<Fifo> {
+            std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+            let name = super::listener_name();
+            // Made under a name `announce` skips, and renamed once it has a
+            // reader: an announcer that opened it first would find no reader
+            // and remove it.
+            let making = dir.join(format!("{name}.making"));
+            let path = dir.join(format!("{name}.{EXT}"));
+            let _ = std::fs::remove_file(&making);
+            nix::unistd::mkfifo(
+                &making,
+                nix::sys::stat::Mode::S_IRUSR | nix::sys::stat::Mode::S_IWUSR,
+            )
+            .with_context(|| format!("mkfifo {}", making.display()))?;
+            let read = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&making)
+                .with_context(|| format!("open {} to listen", making.display()))?;
+            // SAFETY: the `File` owns its descriptor, so it stays open and the
+            // same until the `AsyncFd` that owns the `File` drops it.
+            let rx = unsafe { AsyncFd::register_with_interest(read, Interest::READABLE) }
+                .with_context(|| format!("watch {}", making.display()))?;
+            let hold = std::fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&making)
+                .with_context(|| format!("open {} to hold", making.display()))?;
+            std::fs::rename(&making, &path)
+                .with_context(|| format!("rename {} into place", making.display()))?;
+            Ok(Fifo {
+                path,
+                rx,
+                _hold: hold,
+                partial: Vec::new(),
+            })
         }
-        lines
+
+        /// Resolves when the FIFO may have something to read, and clears
+        /// that readiness.
+        pub async fn readable(&mut self) {
+            match self.rx.readable().await {
+                Ok(mut ready) => ready.clear_ready(),
+                Err(_) => std::future::pending().await,
+            }
+        }
+
+        /// Every whole line waiting, without waiting for more.
+        pub fn drain(&mut self) -> Vec<String> {
+            let mut buf = [0u8; 4096];
+            while let Ok(n @ 1..) = self.rx.get_ref().read(&mut buf) {
+                self.partial.extend_from_slice(&buf[..n]);
+            }
+            super::whole_lines(&mut self.partial)
+        }
+    }
+
+    impl Drop for Fifo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
-impl Drop for Fifo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+#[cfg(windows)]
+mod named_pipe {
+    use std::fs::File;
+    use std::io::Write;
+    use std::os::windows::fs::FileExt;
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+
+    use anyhow::{Context, Result};
+    use tokio::io::AsyncReadExt;
+    use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+    use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
+
+    pub const EXT: &str = "pipe";
+
+    pub fn read_at_start(file: &File, buf: &mut [u8]) -> std::io::Result<()> {
+        let mut at = 0;
+        while at < buf.len() {
+            match file.seek_read(&mut buf[at..], at as u64)? {
+                0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                n => at += n,
+            }
+        }
+        Ok(())
     }
+
+    /// Open the pipe `marker` names and write `line` to it. A pipe whose
+    /// every instance is mid-connection answers busy for a moment; one
+    /// nobody serves any more belongs to a listener that is gone.
+    pub fn tell(marker: &Path, line: &[u8]) {
+        let Ok(name) = std::fs::read_to_string(marker) else {
+            return;
+        };
+        for _ in 0..20 {
+            match std::fs::OpenOptions::new().write(true).open(name.trim()) {
+                Ok(mut f) => {
+                    let _ = f.write_all(line);
+                    return;
+                }
+                Err(e) if e.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) => {
+                    let _ = std::fs::remove_file(marker);
+                    return;
+                }
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// A listener's named pipe and the file naming it. Dropping it stops
+    /// serving the pipe and takes the file away.
+    pub struct Fifo {
+        path: PathBuf,
+        rx: UnboundedReceiver<Vec<u8>>,
+        server: tokio::task::JoinHandle<()>,
+        partial: Vec<u8>,
+    }
+
+    impl Fifo {
+        pub fn make(dir: &Path) -> Result<Fifo> {
+            std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+            let name = super::listener_name();
+            let pipe = format!(
+                r"\\.\pipe\datalib-listener-{name}-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            );
+            let first = ServerOptions::new()
+                .first_pipe_instance(true)
+                .create(&pipe)
+                .with_context(|| format!("create the named pipe {pipe}"))?;
+            let (tx, rx) = unbounded_channel();
+            let server = tokio::spawn(serve(pipe.clone(), first, tx));
+            // Written under a name `announce` skips, then renamed: the
+            // pipe is served before anyone can find it.
+            let making = dir.join(format!("{name}.making"));
+            let path = dir.join(format!("{name}.{EXT}"));
+            std::fs::write(&making, &pipe)
+                .with_context(|| format!("write {}", making.display()))?;
+            std::fs::rename(&making, &path)
+                .with_context(|| format!("rename {} into place", making.display()))?;
+            Ok(Fifo {
+                path,
+                rx,
+                server,
+                partial: Vec::new(),
+            })
+        }
+
+        /// Resolves once something has arrived, keeping it for `drain`.
+        pub async fn readable(&mut self) {
+            match self.rx.recv().await {
+                Some(bytes) => self.partial.extend_from_slice(&bytes),
+                None => std::future::pending().await,
+            }
+        }
+
+        /// Every whole line waiting, without waiting for more.
+        pub fn drain(&mut self) -> Vec<String> {
+            while let Ok(bytes) = self.rx.try_recv() {
+                self.partial.extend_from_slice(&bytes);
+            }
+            super::whole_lines(&mut self.partial)
+        }
+    }
+
+    /// Takes one announcer at a time, keeping the next instance listening
+    /// before reading what the connected one writes, so an announcer never
+    /// finds no instance at all.
+    async fn serve(pipe: String, mut server: NamedPipeServer, tx: UnboundedSender<Vec<u8>>) {
+        loop {
+            if server.connect().await.is_err() {
+                return;
+            }
+            let mut connected = server;
+            server = match ServerOptions::new().create(&pipe) {
+                Ok(next) => next,
+                Err(e) => {
+                    tracing::error!("stop serving the named pipe {pipe}: {e}");
+                    return;
+                }
+            };
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut bytes = Vec::new();
+                let _ = connected.read_to_end(&mut bytes).await;
+                if !bytes.is_empty() {
+                    let _ = tx.send(bytes);
+                }
+            });
+        }
+    }
+
+    impl Drop for Fifo {
+        fn drop(&mut self) {
+            self.server.abort();
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Takes every whole line off the front of `partial`.
+fn whole_lines(partial: &mut Vec<u8>) -> Vec<String> {
+    let mut lines = Vec::new();
+    while let Some(at) = partial.iter().position(|&b| b == b'\n') {
+        let line: Vec<u8> = partial.drain(..=at).collect();
+        lines.push(String::from_utf8_lossy(&line[..at]).into_owned());
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -376,6 +560,7 @@ mod tests {
 
     /// A dead process's FIFO would otherwise cost every announcement an
     /// open that goes nowhere, for good.
+    #[cfg(unix)]
     #[tokio::test]
     async fn announcing_removes_a_fifo_nobody_listens_on() {
         let td = tempfile::tempdir().unwrap();

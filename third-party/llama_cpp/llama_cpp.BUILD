@@ -278,6 +278,8 @@ cc_library(
             "-framework",
             "MetalKit",
         ],
+        # The CPU's name, which ggml reads from the registry.
+        "@platforms//os:windows": ["-ladvapi32"],
         "//conditions:default": [],
     }),
     additional_linker_inputs = ["@@//third-party/llama_cpp:ggml_exports.dynlist"],

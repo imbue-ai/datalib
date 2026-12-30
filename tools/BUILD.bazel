@@ -32,6 +32,7 @@ exports_files([
 # once, on a mac only, under /bin/bash — the 3.2 the macOS runner has,
 # where an empty array is "unbound variable" under -u (v0.35.0).
 STAGE_RUNTIME_DATA = [
+    "//:scripts/check_runtime.sh",
     "//:scripts/release/stage_runtime_asset.sh",
     "//:scripts/stage_runtime.sh",
     "//datalib/backend/runtime:src/node_runtime.rs",

@@ -8,7 +8,11 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-const ROUTER_BIN: &str = "latchkey-curl-router";
+const ROUTER_BIN: &str = if cfg!(windows) {
+    "latchkey-curl-router.exe"
+} else {
+    "latchkey-curl-router"
+};
 /// Where we publish the resolved router curl for the `latchkey` CLI.
 const CURL_ENV_VAR: &str = "LATCHKEY_CURL";
 /// Set by latchkey's callers to route every request through a gateway.

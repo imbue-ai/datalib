@@ -57,6 +57,7 @@ header, not here.
 | how a message looks | [`chat-common/README.md`](datalib/backend/etl/chat-common/README.md) |
 | logs and log endpoints | [`logging.md`](docs/dev/logging.md) |
 | building from source; tests; CI; releases | [`first_time_dev.md`](docs/dev/first_time_dev.md), [`testing.md`](docs/dev/testing.md), [`ci.md`](docs/dev/ci.md), [`release_steps.md`](docs/dev/release_steps.md) |
+| the Windows build, and what differs there | [`windows.md`](docs/dev/windows.md) |
 | test data | [`tests/fixtures/README.md`](tests/fixtures/README.md) |
 | a secret, a release job, a safety check | [`security_posture.md`](docs/dev/security_posture.md) |
 | how code is shaped; how to audit docs and code | [`style.md`](docs/dev/style.md) |

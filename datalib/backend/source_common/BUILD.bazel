@@ -15,6 +15,7 @@ rust_library(
     edition = "2021",
     visibility = ["//datalib:__subpackages__"],
     deps = [
+        "//datalib/backend/env:datalib_env",
         "@datalib_crates//:schemars",
         "@datalib_crates//:serde",
         "@datalib_crates//:serde_json",

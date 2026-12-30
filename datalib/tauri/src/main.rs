@@ -1508,6 +1508,10 @@ fn inherit_shell_path() {
     }
 }
 
+/// The variable that names the home folder: `datalib_env::HOME`, which
+/// this crate, outside Bazel, cannot link.
+const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+
 /// A data root supplied without the picker: first positional CLI arg,
 /// else `$DATALIB_DATA_ROOT`. A leading `~` is expanded against
 /// `$HOME` (same convention as `dev.sh`), since `open --env` and shell
@@ -1520,9 +1524,9 @@ fn explicit_data_root() -> Option<PathBuf> {
         .or_else(|| std::env::var("DATALIB_DATA_ROOT").ok())
         .filter(|a| !a.is_empty())?;
     let expanded = match raw.strip_prefix('~') {
-        Some("") => std::env::var("HOME").unwrap_or(raw.clone()),
+        Some("") => std::env::var(HOME).unwrap_or(raw.clone()),
         Some(rest) if rest.starts_with('/') => {
-            format!("{}{}", std::env::var("HOME").unwrap_or_default(), rest)
+            format!("{}{}", std::env::var(HOME).unwrap_or_default(), rest)
         }
         _ => raw,
     };
@@ -1594,7 +1598,12 @@ fn resolve_bundled(app: &AppHandle, name: &str, env: &str) -> Option<PathBuf> {
         }
         eprintln!("${env}={} is not a file", p.display());
     }
-    let p = app.path().resource_dir().ok()?.join("binaries").join(name);
+    let p = app
+        .path()
+        .resource_dir()
+        .ok()?
+        .join("binaries")
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     p.is_file().then_some(p)
 }
 

@@ -44,6 +44,10 @@ pub const APPLET_READY_READ_ONLY: &str = "read_only";
 /// applets' hand-rolled parser present header names.
 pub const APPLET_SECRET_HEADER: &str = "x-datalib-applet-secret";
 
+/// The variable that names the person's home folder. Windows sets no
+/// `HOME`; Git Bash there does, which hides a program that asks for it.
+pub const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+
 names! { LATCHKEY:
     LATCHKEY_GATEWAY,
     LATCHKEY_ENCRYPTION_KEY,
@@ -78,7 +82,8 @@ pub const DATALIB_OUTER_SANDBOX: &str = "DATALIB_OUTER_SANDBOX";
 /// Set to `off` to start every step and applet as it is, whatever its
 /// `network`: nothing is held and no refused attempt is reported
 /// (`datalib_step_sandbox::Holds`). For a kernel that refuses the hold,
-/// such as gVisor, where a step with no network cannot otherwise start.
+/// such as gVisor, where a step with no network cannot otherwise start,
+/// and for a library on a Windows drive that keeps no permissions.
 /// Unset or `on` holds; any other value is refused. Read by the runner
 /// and by the server's applet gateway, each of which logs a warning once
 /// when it is `off`.
@@ -138,6 +143,8 @@ const EVERY_CHILD: &[&str] = &[
     "USERNAME",
     "USERPROFILE",
     "SystemRoot",
+    // Windows starts nothing in an AppContainer without it.
+    "LOCALAPPDATA",
     "TMPDIR",
     "TMP",
     "TEMP",
@@ -200,15 +207,20 @@ const MODAL_ALSO: &[&str] = &[
 /// environment. `also` names more, from wherever the caller learned of
 /// them (a step's params, [`DATALIB_CHILD_ENV`]).
 pub fn hands_down(name: &str, child: Child, also: &[String]) -> bool {
-    let latchkey = |name: &str| name.starts_with("LATCHKEY_") || LATCHKEY_ALSO.contains(&name);
-    EVERY_CHILD.contains(&name)
+    // Windows' names have no case: its own `Path` is `PATH`.
+    let within = |names: &[&str]| match cfg!(windows) {
+        true => names.iter().any(|n| n.eq_ignore_ascii_case(name)),
+        false => names.contains(&name),
+    };
+    let latchkey = |name: &str| name.starts_with("LATCHKEY_") || within(LATCHKEY_ALSO);
+    within(EVERY_CHILD)
         || name.starts_with("LC_")
         || also.iter().any(|a| a == name)
         || match child {
             Child::Step => latchkey(name),
             Child::Latchkey => latchkey(name),
             Child::Applet => false,
-            Child::Modal => MODAL_ALSO.contains(&name),
+            Child::Modal => within(MODAL_ALSO),
         }
 }
 

@@ -83,7 +83,7 @@ on `main`.
 
 In this tree:
 
-1. `MODULE.bazel` declares the six tarballs as `http_archive`s, under
+1. `MODULE.bazel` declares the seven tarballs as `http_archive`s, under
    `LATCHKEY_CURL_SHIMS_RELEASE`, with their sha256s.
 2. [`//third-party/latchkey-curl-shims`](../../third-party/latchkey-curl-shims/BUILD.bazel)
    selects the archive for the target platform and copies the two
@@ -110,14 +110,13 @@ Nothing here is compiled.
 When `latchkey-curl-shims` publishes a new release — a newer Chrome
 profile, a router change:
 
-1. Download the six tarballs `MODULE.bazel` names (a release also has
-   a Windows one) and `SHA256SUMS`, check the sums, and run
+1. Download the seven tarballs `MODULE.bazel` names and `SHA256SUMS`, check the sums, and run
    `gh attestation verify` on each tarball with
    `--source-ref refs/tags/<tag>` (above). The sha256s in `MODULE.bazel`
    are what every later build trusts, so this is the moment to be sure
    they name attested bytes.
 2. Set `LATCHKEY_CURL_SHIMS_RELEASE` in `MODULE.bazel` to the new tag
-   and copy the six sha256s in.
+   and copy the seven sha256s in.
 3. `bazelisk build //third-party/latchkey-curl-shims` and run one
    impersonating request (above) to see it work.
 4. If the release changed the default profile, nothing here needs to

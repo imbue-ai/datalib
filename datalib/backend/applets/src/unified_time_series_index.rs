@@ -46,7 +46,8 @@ pub fn serve(socket: PathBuf, read_only: bool) -> Result<()> {
         .build()
         .context("build tokio runtime")?;
     rt.block_on(async move {
-        let listener = crate::listen(&socket)?;
+        let listener = datalib_applet_socket::listen(&socket)
+            .with_context(|| format!("listen on {}", socket.display()))?;
         let gate = Arc::new(crate::gate::Gate::from_env(read_only, {
             use crate::route_list::Verb::{Get, Post};
             vec![

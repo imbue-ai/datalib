@@ -46,12 +46,24 @@ pub fn space(path: &Path) -> std::io::Result<Space> {
     })
 }
 
-#[cfg(not(unix))]
-pub fn space(_path: &Path) -> std::io::Result<Space> {
-    Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "free disk space is only measured on unix",
-    ))
+#[cfg(windows)]
+pub fn space(path: &Path) -> std::io::Result<Space> {
+    use std::os::windows::ffi::OsStrExt as _;
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let (mut available, mut total) = (0, 0);
+    // Safety: the path ends in a NUL, and both numbers outlive the call.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut available,
+            &mut total,
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(Space { available, total })
 }
 
 #[cfg(test)]
@@ -71,7 +83,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_real_directory_has_room_and_a_size() {
         let td = tempfile::tempdir().unwrap();

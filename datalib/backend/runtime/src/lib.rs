@@ -7,6 +7,7 @@ pub mod atomic;
 pub mod build_id;
 pub mod cache;
 pub mod cuda_module;
+pub mod file_id;
 pub mod latchkey_login;
 pub mod layout;
 pub mod model_starts;

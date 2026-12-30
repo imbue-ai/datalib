@@ -683,8 +683,11 @@ document.
   error line in the step's log and a `network_refused` row in the
   `problems` table of `<data_root>/<step id>/sandbox.sqlite`, which the
   app shows as a problem of the step. Set `network = "any"` on a step
-  that has to reach the internet. On a mac the holds are on by default,
-  and Linux holds only with `DATALIB_STEP_SANDBOX=on`.
+  that has to reach the internet. On a mac and on Windows the holds are
+  on by default, and Linux holds only with `DATALIB_STEP_SANDBOX=on`. On
+  Windows nothing is reported, and the step's own error says error 10013,
+  or "Access is denied" for a file: such a step reads nothing outside its
+  library, Datalib's folders, Windows and Program Files.
 - **On a mac, a step fails with "Operation not permitted" on a file**:
   every step and applet may write only its library, the temp folder,
   Datalib's cache folders and Metal's shader cache, and not

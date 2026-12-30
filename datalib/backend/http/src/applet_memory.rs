@@ -75,10 +75,13 @@ fn apply(table: &mut Table, id: &str, pid: u32, rss: u64) -> Option<ProcessRow> 
 /// The row of an applet that has stopped: when, and how, where the
 /// server saw it end.
 fn ended(mut row: ProcessRow, finished_at_utc: String, status: Option<ExitStatus>) -> ProcessRow {
-    use std::os::unix::process::ExitStatusExt;
     row.finished_at_utc = Some(finished_at_utc);
     row.exit_code = status.and_then(|s| s.code()).map(i64::from);
-    row.signal = status.and_then(|s| s.signal()).map(i64::from);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        row.signal = status.and_then(|s| s.signal()).map(i64::from);
+    }
     row
 }
 

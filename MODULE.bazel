@@ -206,7 +206,7 @@ LATCHKEY_CURL_SHIMS_RELEASE = "v0.9.0"
         # zlib, c-ares): the release tarball and the .app carry them under
         # licenses/ (see //third-party:bundled_licenses).
         build_file_content = """
-exports_files(["latchkey-curl-router", "curl-impersonate"])
+exports_files(glob(["latchkey-curl-router*", "curl-impersonate*"]))
 filegroup(
     name = "licenses",
     srcs = glob(["LICENSE-*"]),
@@ -221,6 +221,7 @@ filegroup(
         ("aarch64-unknown-linux-gnu", "b2a2b42f1f2a8806c1962d3645245af0400411ffd8e49abfcf343fbbf753ba7c"),
         ("x86_64-unknown-linux-musl", "33e856ef636c7d1928171197703bdc68338a8e74c47c8f3f25006ac51fe6a6e7"),
         ("aarch64-unknown-linux-musl", "2598e2122af70b2876ff0c5fcfa630a683d06fde5bd57a2f4d5b0bd20012ce6d"),
+        ("x86_64-pc-windows-msvc", "228629b558d1899675d91dd0f1c4bc0db406d81220e4c1b96c12eaa72969374b"),
     ]
 ]
 
@@ -475,6 +476,19 @@ rust.repository_set(
     ],
     target_triple = "x86_64-unknown-linux-musl",
 )
+# Windows x86_64, cross-built from the x86_64 Linux runner: Rust's
+# `gnullvm` target is the LLVM MinGW environment the hermetic LLVM
+# toolchain below targets for Windows (its C and C++ half: doltlite,
+# llama.cpp, every build script's native code). `--config=windows-x86_64`
+# in .bazelrc selects it; docs/dev/windows.md says what it builds.
+rust.repository_set(
+    name = "rust_linux_x86_64",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:windows",
+    ],
+    target_triple = "x86_64-pc-windows-gnullvm",
+)
 rust.repository_set(
     name = "rust_linux_aarch64",
     edition = RUST_EDITION,
@@ -525,6 +539,14 @@ rust.repository_set(
     ],
     target_triple = "aarch64-unknown-linux-musl",
 )
+rust.repository_set(
+    name = "rust_macos_aarch64",
+    target_compatible_with = [
+        "@platforms//cpu:x86_64",
+        "@platforms//os:windows",
+    ],
+    target_triple = "x86_64-pc-windows-gnullvm",
+)
 use_repo(rust, "rust_toolchains")
 
 register_toolchains("@rust_toolchains//:all")
@@ -574,8 +596,10 @@ bazel_dep(name = "llvm", version = "0.8.27")
 llvm_toolchain = use_extension("@llvm//extensions:toolchain.bzl", "toolchain")
 llvm_toolchain.exec(arch = "x86_64", os = "linux")
 llvm_toolchain.exec(arch = "aarch64", os = "linux")
+llvm_toolchain.exec(arch = "aarch64", os = "macos")
 llvm_toolchain.target(arch = "x86_64", os = "linux")
 llvm_toolchain.target(arch = "aarch64", os = "linux")
+llvm_toolchain.target(arch = "x86_64", os = "windows")
 use_repo(llvm_toolchain, "llvm_toolchains")
 
 register_toolchains("@llvm_toolchains//:all")
@@ -714,7 +738,10 @@ NODE_VERSION = "22.24.0"
 
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node")
 node.toolchain(node_version = NODE_VERSION)
-use_repo(node, "nodejs_host")
+# The Windows Node is a second repository of the same toolchain, one
+# download of the same version: what `//datalib/tauri:bundled_node`
+# stages when the target is Windows, from any build host.
+use_repo(node, "nodejs_host", "nodejs_windows_amd64")
 
 npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
 npm.npm_translate_lock(

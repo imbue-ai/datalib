@@ -40,7 +40,7 @@ async fn a_request_whose_caller_hangs_up_is_dropped() {
     );
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     let socket = dir.path().join("s");
-    let listener = crate::listen(&socket).unwrap();
+    let listener = datalib_applet_socket::listen(&socket).unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
 
     let mut caller = tokio::net::UnixStream::connect(&socket).await.unwrap();

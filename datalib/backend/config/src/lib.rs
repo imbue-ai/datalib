@@ -865,7 +865,7 @@ fn absolutize(p: PathBuf) -> PathBuf {
 fn expand_tilde(p: &Path) -> PathBuf {
     let s = p.to_string_lossy();
     if let Some(rest) = s.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
+        if let Ok(home) = std::env::var(datalib_env::HOME) {
             return PathBuf::from(home).join(rest);
         }
     }

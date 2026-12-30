@@ -19,7 +19,10 @@ use std::sync::OnceLock;
 pub use crate::runtime_manifest::{AssetKind, Manifest, RuntimeAsset, MANIFEST_FILE};
 
 /// Relative path of the Node executable inside `runtime/`.
+#[cfg(not(windows))]
 pub const NODE_REL: &str = "node/bin/node";
+#[cfg(windows)]
+pub const NODE_REL: &str = "node/bin/node.exe";
 
 /// Every bundled tool starts with this. Without it, any program running
 /// as the same user can send Node `SIGUSR1`, which opens its debugger on

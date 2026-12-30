@@ -541,7 +541,7 @@ tries fails with "Operation not permitted" (`EPERM`) and carries on
 however it handles that, most often by failing the step; nothing it
 would have sent leaves the machine.
 
-**The holds are on by default on macOS and off on Linux**, where Datalib
+**The holds are on by default on macOS and Windows and off on Linux**, where Datalib
 often runs in a container whose kernel refuses the hold (below).
 `DATALIB_STEP_SANDBOX` in the environment of `datalib-http` (the runner
 it starts gets it too) says otherwise: `on` holds, `off` does not, and
@@ -568,7 +568,13 @@ How the runner holds the process (`datalib/backend/step_sandbox/`):
   debugger on its own children cannot. A step with `"any"` gets no
   filter, so it runs wherever the kernel refuses the hold.
 
-Neither needs a privilege, and a program cannot undo either. The
+- **Windows**: an AppContainer with no network capability, which the firewall
+  refuses every connection, one to 127.0.0.1 included. It also reads
+  nothing outside its library, Datalib's own folders, Windows and Program
+  Files. As on a mac, a process with `"any"` is held to what it may write
+  ([`windows.md`](windows.md) §"The sandbox").
+
+None needs a privilege, and a program cannot undo any of them. The
 `--prepare`, `--check` and other verb runs of a step go through the
 same start, so they are held the same way.
 
@@ -610,6 +616,9 @@ Linux hold's listener fails with `EINVAL`, and a step or an applet with
 argument (os error 22)`.
 
 ### What a step may write, on a mac
+
+Windows holds the same writes with differences that
+[`windows.md`](windows.md) §"The sandbox" lists; Linux holds none.
 
 On a mac with the holds on, and lockdown's switches off
 ([`datalib/tauri/README.md`](../../datalib/tauri/README.md)
@@ -658,6 +667,8 @@ they have seen it. What each platform can say:
   filter stops the call and hands it to a thread of the runner, which
   records it and answers `EPERM` (`SECCOMP_RET_USER_NOTIF`, Linux 5.8).
   No address is known yet when a socket is created.
+- **Windows** reports nothing: it tells no program like the runner what
+  it refused.
 - **macOS** reports what the kernel's log says, which `log stream`
   reads back by a tag each start's profile carries:
   `network-outbound remote:*:443` with the address left out, or

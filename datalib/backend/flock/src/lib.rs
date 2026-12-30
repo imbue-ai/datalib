@@ -190,10 +190,11 @@ impl FileLock {
     }
 }
 
-/// `flock(2)` with `LOCK_EX | LOCK_NB`, which is what std's `try_lock`
-/// takes on Linux and macOS: refused at once rather than waiting behind a
-/// process someone forgot about.
-#[cfg(unix)]
+/// std's `try_lock`: `flock(2)` with `LOCK_EX | LOCK_NB` on Linux and
+/// macOS, `LockFileEx` over the whole file on Windows. Refused at once
+/// rather than waiting behind a process someone forgot about. On Windows
+/// the lock is mandatory, so another process cannot read the holder's
+/// note while it is held, and a refusal there names no holder.
 fn take(file: &File) -> std::io::Result<()> {
     loop {
         match file.try_lock() {
@@ -209,21 +210,8 @@ fn take(file: &File) -> std::io::Result<()> {
     }
 }
 
-#[cfg(unix)]
 fn release(file: &File) {
     let _ = file.unlock();
-}
-
-#[cfg(not(unix))]
-fn release(_file: &File) {}
-
-/// No advisory-lock call on this platform, so the claim succeeds
-/// unconditionally. The shipped targets are macOS and Linux; leaving
-/// this permissive keeps a Windows build compiling rather than
-/// pretending to a guarantee it doesn't have.
-#[cfg(not(unix))]
-fn take(_file: &File) -> std::io::Result<()> {
-    Ok(())
 }
 
 #[cfg(test)]
