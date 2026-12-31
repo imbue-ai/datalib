@@ -42,7 +42,7 @@ use datalib_etl::doltlite_raw as dr;
 use db::{refresh_email_joins, write_eml_edges_in_tx};
 use listed::{Keeps, Named, WHOLE_ACCOUNT};
 use schema_raw::{
-    AccountRow, EmailRow, EmlBlobRow, FetchedEmail, MailboxRow, MAILBOX_VOLATILE_PATHS,
+    AccountRow, EmailRow, EmlBlobRow, FetchedEmail, Filing, MailboxRow, MAILBOX_VOLATILE_PATHS,
 };
 
 async fn upsert_account(
@@ -181,13 +181,28 @@ const EMAIL_GET_MAX: usize = 500;
 /// which RFC 8620 requires it to.
 const EMAIL_GET_UNSTATED: usize = 50;
 
-/// Ids per `Email/get`: what the server allows, up to [`EMAIL_GET_MAX`].
-fn email_get_batch(max_objects_in_get: Option<usize>) -> usize {
-    max_objects_in_get.map_or(EMAIL_GET_UNSTATED, |n| n.clamp(1, EMAIL_GET_MAX))
+/// Ids per `Email/get` of [`FILING_PROPERTIES`], at most: more than of
+/// envelopes, since each answer is so much smaller.
+const FILING_GET_MAX: usize = 4_096;
+
+/// `Email/get`s in flight at once, at most.
+const EMAIL_GET_CONCURRENCY: usize = 4;
+
+/// Ids per `Email/get`: what the server allows, up to `most`.
+fn email_get_batch(max_objects_in_get: Option<usize>, most: usize) -> usize {
+    max_objects_in_get.map_or(EMAIL_GET_UNSTATED, |n| n.clamp(1, most))
 }
 
-/// Ids asked of `Email/query` per page of an enumeration.
-const EMAIL_QUERY_PAGE: usize = 500;
+/// `Email/get`s in flight at once: what the server allows, up to
+/// [`EMAIL_GET_CONCURRENCY`]. RFC 8620 requires a server to say
+/// (`maxConcurrentRequests`); one that does not is asked one at a time.
+fn email_get_concurrency(max_concurrent_requests: Option<usize>) -> usize {
+    max_concurrent_requests.map_or(1, |n| n.clamp(1, EMAIL_GET_CONCURRENCY))
+}
+
+/// Ids asked of `Email/query` per page of an enumeration. A server with
+/// a lower limit of its own answers with fewer (RFC 8620 §5.5).
+const EMAIL_QUERY_PAGE: usize = 5_000;
 /// `Email/changes` `maxChanges` ceiling — large enough to drain a
 /// month of activity in one call, small enough that a single response
 /// stays under a megabyte.
@@ -223,6 +238,11 @@ const EMAIL_GET_PROPERTIES: &[&str] = &[
     "attachments",
     "preview",
 ];
+
+/// What is asked about an email the store already holds: its mailboxes
+/// and keywords, the only properties of an email that ever change
+/// (RFC 8621 §4), and the thread, which the label filter goes by.
+const FILING_PROPERTIES: &[&str] = &["id", "threadId", "mailboxIds", "keywords"];
 
 #[derive(Debug, Clone)]
 pub struct FetchOptions {
@@ -302,7 +322,11 @@ pub struct FetchSummary {
     pub account_id: String,
     pub mailboxes_upserted: usize,
     pub mailboxes_destroyed: usize,
+    /// Emails written: new ones, and held ones whose mailboxes, keywords
+    /// or marks had changed.
     pub emails_upserted: usize,
+    /// Held emails whose mailboxes and keywords were asked for again.
+    pub emails_rechecked: usize,
     pub emails_destroyed: usize,
     pub blobs_downloaded: usize,
     pub blobs_skipped: usize,
@@ -546,6 +570,7 @@ async fn run_sync(
         event = "jmap_download_complete",
         mailboxes_upserted = summary.mailboxes_upserted,
         emails_upserted = summary.emails_upserted,
+        emails_rechecked = summary.emails_rechecked,
         emails_destroyed = summary.emails_destroyed,
         blobs_downloaded = summary.blobs_downloaded,
         blobs_oversize = summary.blobs_oversize,
@@ -784,7 +809,7 @@ impl EmailListing<'_> {
     /// The state is asked for before anything is enumerated, so whatever
     /// changes while the enumeration walks is replayed by the next run.
     async fn start_over(&self) -> Result<()> {
-        let resp = email_get(self.session, self.account_id, &[]).await?;
+        let resp = email_get(self.session, self.account_id, &[], Asked::Whole).await?;
         let state = resp
             .get("state")
             .and_then(|v| v.as_str())
@@ -991,7 +1016,9 @@ impl EmailListing<'_> {
 
     /// Fetch, with `Email/get`, every listed email the store does not
     /// hold at its listed stamp: `owed::drain`, [`email_get_batch`] to a
-    /// batch. An email the server no longer has, or that a label filter
+    /// batch. First the emails the store has no whole row for, then, for
+    /// the rest, only what can have changed ([`FILING_PROPERTIES`]).
+    /// An email the server no longer has, or that a label filter
     /// keeps out, is gone: its listing, its row and whatever was held for
     /// it go.
     /// Under `whole_threads` the filter keeps every email of a thread
@@ -1019,53 +1046,143 @@ impl EmailListing<'_> {
                 "the JMAP server states no maxObjectsInGet; asking for a few emails at a time"
             );
         }
-        let batch = email_get_batch(stated);
+        let whole = listed::held_whole(
+            pool,
+            self.account_id,
+            &owed,
+            // The row keeps the preview in a column of its own.
+            EMAIL_GET_PROPERTIES.iter().filter(|p| **p != "preview"),
+        )
+        .await?;
+        let (recheck, fetch): (Vec<Listed>, Vec<Listed>) =
+            owed.into_iter().partition(|l| whole.contains(&l.key));
         let kept_threads = match whole_threads {
             Some(keeps) => Some(Mutex::new(
                 listed::kept_threads(pool, self.account_id, Keeps::Mailboxes(keeps)).await?,
             )),
             None => None,
         };
-        let f = EmailGet {
-            session: self.session,
-            account_id: self.account_id,
-            mailbox_filter,
-            kept_threads,
-            indexing: self.indexing,
-            members: Mutex::new(Vec::new()),
-            not_found: Mutex::new(Vec::new()),
-            now: self.now,
-            bar,
-            destroyed: AtomicUsize::new(0),
-        };
-        let l = owed::Loop {
-            pool,
-            table: listed::LISTED,
-            phase: M_EMAIL_GET,
-            stop: &self.opts.control.stop,
-            found,
-            sealer: self.opts.sealer.as_ref(),
-            batch,
-            concurrency: 1,
-            flush: batch,
-            flush_bytes: 0,
-            failures_in_a_row: GET_FAILURE_BUDGET,
-        };
-        let drained = owed::drain(&l, owed, &f).await?;
-        summary.emails_upserted += drained.got;
-        summary.emails_destroyed += f.destroyed.load(Ordering::Relaxed);
+        let concurrency = email_get_concurrency(self.session.core_limit("maxConcurrentRequests"));
+        for (asked, owed) in [(Asked::Whole, fetch), (Asked::Filing, recheck)] {
+            if owed.is_empty() {
+                continue;
+            }
+            let batch = email_get_batch(stated, asked.most_at_once());
+            let f = EmailGet {
+                asked,
+                session: self.session,
+                account_id: self.account_id,
+                mailbox_filter,
+                kept_threads: kept_threads.as_ref(),
+                indexing: self.indexing,
+                members: Mutex::new(Vec::new()),
+                not_found: Mutex::new(Vec::new()),
+                now: self.now,
+                bar,
+                written: AtomicUsize::new(0),
+                destroyed: AtomicUsize::new(0),
+            };
+            let l = owed::Loop {
+                pool,
+                table: listed::LISTED,
+                phase: M_EMAIL_GET,
+                stop: &self.opts.control.stop,
+                found,
+                sealer: self.opts.sealer.as_ref(),
+                batch,
+                concurrency,
+                flush: batch,
+                flush_bytes: 0,
+                failures_in_a_row: GET_FAILURE_BUDGET,
+            };
+            let drained = owed::drain(&l, owed, &f).await?;
+            summary.emails_upserted += f.written.load(Ordering::Relaxed);
+            summary.emails_destroyed += f.destroyed.load(Ordering::Relaxed);
+            if asked == Asked::Filing {
+                summary.emails_rechecked += drained.got;
+            }
+            if drained.left > 0 {
+                // It stopped or gave up, and says so.
+                break;
+            }
+        }
         Ok(())
+    }
+}
+
+/// How much of each email an `Email/get` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// The envelope, for an email the store has no whole row for.
+    Whole,
+    /// What can have changed, for one it has.
+    Filing,
+}
+
+impl Asked {
+    fn properties(self) -> &'static [&'static str] {
+        match self {
+            Asked::Whole => EMAIL_GET_PROPERTIES,
+            Asked::Filing => FILING_PROPERTIES,
+        }
+    }
+
+    fn most_at_once(self) -> usize {
+        match self {
+            Asked::Whole => EMAIL_GET_MAX,
+            Asked::Filing => FILING_GET_MAX,
+        }
+    }
+
+    fn read(self, account_id: &str, answer: &Value) -> Option<Answer> {
+        Some(match self {
+            Asked::Whole => Answer::Whole(Box::new(FetchedEmail::from_jmap_envelope(
+                account_id, answer,
+            )?)),
+            Asked::Filing => Answer::Filing(Filing::from_jmap(answer)?),
+        })
+    }
+}
+
+/// One email, as an `Email/get` that asked for one or the other answers.
+#[derive(Debug)]
+enum Answer {
+    Whole(Box<FetchedEmail>),
+    Filing(Filing),
+}
+
+impl Answer {
+    fn id(&self) -> &str {
+        match self {
+            Answer::Whole(email) => email.row.id(),
+            Answer::Filing(filing) => &filing.id,
+        }
+    }
+
+    fn thread_id(&self) -> &str {
+        match self {
+            Answer::Whole(email) => &email.row.thread_id,
+            Answer::Filing(filing) => &filing.thread_id,
+        }
+    }
+
+    fn mailbox_ids(&self) -> Vec<String> {
+        match self {
+            Answer::Whole(email) => email.row.mailbox_ids(),
+            Answer::Filing(filing) => filing.mailbox_ids.keys().cloned().collect(),
+        }
     }
 }
 
 /// The emails phase's fetcher: one `Email/get` per batch of listed ids.
 struct EmailGet<'a> {
+    asked: Asked,
     session: &'a Session,
     account_id: &'a str,
     mailbox_filter: Option<&'a BTreeSet<String>>,
     /// Under `whole_threads`, the threads an email the filter admits is
     /// in: held, or fetched this run.
-    kept_threads: Option<Mutex<HashSet<String>>>,
+    kept_threads: Option<&'a Mutex<HashSet<String>>>,
     /// Whether `thread_members` is kept; what the answers since the last
     /// write said of it.
     indexing: bool,
@@ -1073,17 +1190,18 @@ struct EmailGet<'a> {
     not_found: Mutex<Vec<String>>,
     now: &'a IsoOffsetTimestamp,
     bar: &'a RunBar,
+    written: AtomicUsize,
     destroyed: AtomicUsize,
 }
 
 #[async_trait]
-impl Fetcher<FetchedEmail> for EmailGet<'_> {
+impl Fetcher<Answer> for EmailGet<'_> {
     async fn fetch(
         &self,
         batch: Vec<Listed>,
-    ) -> std::result::Result<Vec<Fetched<FetchedEmail>>, BatchError> {
+    ) -> std::result::Result<Vec<Fetched<Answer>>, BatchError> {
         let ids: Vec<String> = batch.iter().map(|l| l.key.clone()).collect();
-        let resp = email_get(self.session, self.account_id, &ids).await;
+        let resp = email_get(self.session, self.account_id, &ids, self.asked).await;
         self.bar.did(ids.len() as u64);
         match resp {
             Ok(resp) => {
@@ -1096,9 +1214,9 @@ impl Fetcher<FetchedEmail> for EmailGet<'_> {
                 }
                 let keep = Keep {
                     mailbox_filter: self.mailbox_filter,
-                    kept_threads: self.kept_threads.as_ref(),
+                    kept_threads: self.kept_threads,
                 };
-                Ok(answered(self.account_id, &keep, batch, &resp))
+                Ok(answered(self.account_id, self.asked, &keep, batch, &resp))
             }
             Err(e) if api::is_terminal(&e) => Err(BatchError::Terminal(e)),
             Err(e) => Err(BatchError::Batch(e)),
@@ -1108,9 +1226,23 @@ impl Fetcher<FetchedEmail> for EmailGet<'_> {
     async fn store(
         &self,
         tx: &mut Transaction<'static, Sqlite>,
-        batch: &[Fetched<FetchedEmail>],
+        batch: &[Fetched<Answer>],
     ) -> Result<()> {
-        let (got, gone) = got_and_gone(batch);
+        let mut got = Vec::new();
+        let mut filings = Vec::new();
+        let mut gone = Vec::new();
+        for f in batch {
+            match &f.outcome {
+                Outcome::Got(answer) | Outcome::Unusable(answer, ..) => match answer {
+                    Answer::Whole(email) => got.push((**email).clone()),
+                    Answer::Filing(filing) => filings.push(filing),
+                },
+                Outcome::Gone => gone.push(f.listed.key.clone()),
+                Outcome::Failed(_) | Outcome::Skipped(..) => {}
+            }
+        }
+        got.extend(listed::refiled_in_tx(tx, self.account_id, &filings).await?);
+        self.written.fetch_add(got.len(), Ordering::Relaxed);
         let n = listed::write_batch_in_tx(tx, self.now, got, &gone, listed::same_id).await?;
         self.destroyed.fetch_add(n, Ordering::Relaxed);
         if self.indexing {
@@ -1137,50 +1269,51 @@ struct Keep<'a> {
 }
 
 impl Keep<'_> {
-    fn admits(&self, row: &EmailRow) -> bool {
+    fn admits(&self, email: &Answer) -> bool {
         self.mailbox_filter
-            .is_none_or(|f| row.mailbox_ids().iter().any(|m| f.contains(m)))
+            .is_none_or(|f| email.mailbox_ids().iter().any(|m| f.contains(m)))
     }
 }
 
-/// What one `Email/get` says about each email `asked` for: an envelope
+/// What one `Email/get` says about each email of `batch`: one
 /// filed under an admitted mailbox, or under `whole_threads` in a kept
 /// thread, is the email; one filed elsewhere or named in `notFound` is
 /// gone, and the rest is left unanswered.
 fn answered(
     account_id: &str,
+    asked: Asked,
     keep: &Keep<'_>,
-    asked: Vec<Listed>,
+    batch: Vec<Listed>,
     resp: &Value,
-) -> Vec<Fetched<FetchedEmail>> {
+) -> Vec<Fetched<Answer>> {
     let not_found = string_array(resp, "notFound");
-    let mut rows: BTreeMap<String, FetchedEmail> = jmap_list(resp)
+    let mut answers: BTreeMap<String, Answer> = jmap_list(resp)
         .iter()
-        .filter_map(|envelope| FetchedEmail::from_jmap_envelope(account_id, envelope))
-        .map(|email| (email.row.id().to_string(), email))
+        .filter_map(|answer| asked.read(account_id, answer))
+        .map(|answer| (answer.id().to_string(), answer))
         .collect();
     let mut kept_threads = keep
         .kept_threads
         .map(|kept| kept.lock().expect("kept threads"));
     if let Some(kept) = kept_threads.as_mut() {
         kept.extend(
-            rows.values()
-                .map(|email| &email.row)
-                .filter(|row| keep.admits(row))
-                .map(|row| row.thread_id.clone()),
+            answers
+                .values()
+                .filter(|email| keep.admits(email))
+                .map(|email| email.thread_id().to_string()),
         );
     }
-    let kept = |row: &EmailRow| {
-        keep.admits(row)
+    let kept = |email: &Answer| {
+        keep.admits(email)
             || kept_threads
                 .as_ref()
-                .is_some_and(|kept| kept.contains(&row.thread_id))
+                .is_some_and(|kept| kept.contains(email.thread_id()))
     };
-    asked
+    batch
         .into_iter()
         .filter_map(|listed| {
-            let outcome = match rows.remove(&listed.key) {
-                Some(email) if kept(&email.row) => Outcome::Got(email),
+            let outcome = match answers.remove(&listed.key) {
+                Some(email) if kept(&email) => Outcome::Got(email),
                 Some(_) => Outcome::Gone,
                 None if not_found.contains(&listed.key) => Outcome::Gone,
                 None => return None,
@@ -1190,33 +1323,19 @@ fn answered(
         .collect()
 }
 
-/// A batch's answers split for [`listed::write_batch_in_tx`]: the rows
-/// that came, and the ids of the messages that are gone.
-fn got_and_gone(fetched: &[Fetched<FetchedEmail>]) -> (Vec<FetchedEmail>, Vec<String>) {
-    let mut got = Vec::new();
-    let mut gone = Vec::new();
-    for f in fetched {
-        match &f.outcome {
-            Outcome::Got(row) | Outcome::Unusable(row, ..) => got.push(row.clone()),
-            Outcome::Gone => gone.push(f.listed.key.clone()),
-            Outcome::Failed(_) | Outcome::Skipped(..) => {}
-        }
-    }
-    (got, gone)
-}
-
-async fn email_get(session: &Session, account_id: &str, ids: &[String]) -> Result<Value> {
-    let props: Vec<Value> = EMAIL_GET_PROPERTIES
-        .iter()
-        .map(|s| Value::String((*s).to_string()))
-        .collect();
+async fn email_get(
+    session: &Session,
+    account_id: &str,
+    ids: &[String],
+    asked: Asked,
+) -> Result<Value> {
     call(
         session,
         "Email/get",
         json!({
             "accountId": account_id,
             "ids": ids,
-            "properties": props,
+            "properties": asked.properties(),
         }),
     )
     .await
@@ -1444,13 +1563,21 @@ mod tests {
     use datalib_sql::test_sql;
     /// Guards the batch that made re-listing a 277k-email Fastmail
     /// account an hour of 50-id requests: the server's stated limit is
-    /// used, up to 500.
+    /// used, up to a most of ours.
     #[test]
-    fn email_get_batch_takes_the_servers_limit_up_to_500() {
-        assert_eq!(email_get_batch(Some(4096)), 500);
-        assert_eq!(email_get_batch(Some(200)), 200);
-        assert_eq!(email_get_batch(Some(0)), 1);
-        assert_eq!(email_get_batch(None), 50);
+    fn email_get_batch_takes_the_servers_limit_up_to_the_most() {
+        assert_eq!(email_get_batch(Some(4096), 500), 500);
+        assert_eq!(email_get_batch(Some(200), 500), 200);
+        assert_eq!(email_get_batch(Some(0), 500), 1);
+        assert_eq!(email_get_batch(None, 500), 50);
+    }
+
+    #[test]
+    fn email_gets_go_out_as_many_at_once_as_the_server_allows_up_to_four() {
+        assert_eq!(email_get_concurrency(Some(10)), 4);
+        assert_eq!(email_get_concurrency(Some(2)), 2);
+        assert_eq!(email_get_concurrency(Some(0)), 1);
+        assert_eq!(email_get_concurrency(None), 1);
     }
 
     async fn tmp_db() -> (tempfile::TempDir, RawDb) {

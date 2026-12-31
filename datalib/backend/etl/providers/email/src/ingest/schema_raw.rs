@@ -17,7 +17,7 @@ use datalib_etl::doltlite_raw::{self as dr, Migration, WirePayload};
 use datalib_etl::raw_index::RawIndex;
 use datalib_etl::read_marks::ReadMarkRow;
 use datalib_etl_macros::{CasEdgeRow, RawTable};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sqlx::SqliteConnection;
 
 use super::labels;
@@ -439,6 +439,35 @@ impl FetchedEmail {
 
     pub fn mark(&self) -> ReadMarkRow {
         ReadMarkRow::read(self.row.id(), self.read).with_muted(self.muted)
+    }
+}
+
+/// What can change about a JMAP email once it exists (RFC 8621 §4): the
+/// mailboxes it is filed under, and its keywords.
+#[derive(Debug, Clone)]
+pub struct Filing {
+    pub id: String,
+    pub thread_id: String,
+    pub mailbox_ids: Map<String, Value>,
+    pub keywords: Map<String, Value>,
+}
+
+impl Filing {
+    /// `None` when the answer lacks any of the four.
+    pub fn from_jmap(answer: &Value) -> Option<Self> {
+        Some(Self {
+            id: answer.get("id")?.as_str()?.to_string(),
+            thread_id: answer.get("threadId")?.as_str()?.to_string(),
+            mailbox_ids: answer.get("mailboxIds")?.as_object()?.clone(),
+            keywords: answer.get("keywords")?.as_object()?.clone(),
+        })
+    }
+
+    /// The held envelope as a whole `Email/get` would answer it now.
+    pub fn onto(&self, mut envelope: Value) -> Value {
+        envelope["mailboxIds"] = Value::Object(self.mailbox_ids.clone());
+        envelope["keywords"] = Value::Object(self.keywords.clone());
+        envelope
     }
 }
 

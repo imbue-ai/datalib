@@ -18,19 +18,19 @@
 //! and why:
 //! docs/dev/data_architecture_ingestion.md, "What is left to fetch".
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use datalib_etl::bulk::bulk_upsert_in_tx;
 use datalib_etl::doltlite_raw as dr;
 use datalib_etl::read_marks::{self, ReadMarkRow};
 use datalib_etl_web::owed::{self, Listed};
 use datalib_time::IsoOffsetTimestamp;
-use serde_json::json;
+use serde_json::{json, Value};
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 use super::db::{delete_emails_in_tx, refresh_email_joins};
-use super::schema_raw::{EmailRow, FetchedEmail, ThreadRow};
+use super::schema_raw::{EmailRow, FetchedEmail, Filing, ThreadRow};
 use datalib_sql::{sql, sql_id, Sql};
 
 pub const LISTED: &str = "listed_messages";
@@ -437,6 +437,78 @@ pub async fn holds_any(pool: &SqlitePool) -> Result<bool> {
     .fetch_one(pool)
     .await
     .context("ask whether any email is held")
+}
+
+/// Of `listed`, the emails of `account_id` whose stored envelope has
+/// every one of `properties`. One fetched before a property was asked
+/// for, or read from an mbox, lacks some and has to be fetched whole.
+pub async fn held_whole(
+    pool: &SqlitePool,
+    account_id: &str,
+    listed: &[Listed],
+    properties: impl Iterator<Item = &&'static str>,
+) -> Result<HashSet<String>> {
+    let ids: Vec<&str> = listed.iter().map(|l| l.key.as_str()).collect();
+    let paths: Vec<String> = properties.map(|p| format!("$.{p}")).collect();
+    let held: Vec<String> = sql!(
+        "email.listed.list_emails_held_whole",
+        "SELECT e.id FROM emails e
+         WHERE e.id IN (SELECT value FROM json_each(?1)) AND e.account_id = ?2
+         AND NOT EXISTS (SELECT 1 FROM json_each(?3) p
+                         WHERE json_type(e.payload, p.value) IS NULL)"
+    )
+    .query_scalar()
+    .bind(serde_json::to_string(&ids)?)
+    .bind(account_id)
+    .bind(serde_json::to_string(&paths)?)
+    .fetch_all(pool)
+    .await
+    .context("select the emails held whole")?;
+    Ok(held.into_iter().collect())
+}
+
+/// The held emails `filings` names, as they are filed and marked now:
+/// only those that differ from what the store has.
+pub async fn refiled_in_tx(
+    tx: &mut Transaction<'_, Sqlite>,
+    account_id: &str,
+    filings: &[&Filing],
+) -> Result<Vec<FetchedEmail>> {
+    if filings.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<&str> = filings.iter().map(|f| f.id.as_str()).collect();
+    type Held = (String, String, Option<String>, Option<i64>, Option<i64>);
+    let rows: Vec<Held> = sql!(
+        "email.listed.read_held_emails",
+        "SELECT e.id, json(e.payload), e.preview, r.read, r.muted
+         FROM emails e LEFT JOIN read_marks r ON r.id = e.id
+         WHERE e.id IN (SELECT value FROM json_each(?))"
+    )
+    .query_as()
+    .bind(serde_json::to_string(&ids)?)
+    .fetch_all(&mut **tx)
+    .await
+    .context("read the held emails")?;
+    let mut held: HashMap<String, Held> = rows.into_iter().map(|r| (r.0.clone(), r)).collect();
+    let mut changed = Vec::new();
+    for filing in filings {
+        let id = &filing.id;
+        let (_, payload, preview, read, muted) = held.remove(id).ok_or_else(|| {
+            anyhow!("email {id} was held when it was asked about, and is not now")
+        })?;
+        let before: Value =
+            serde_json::from_str(&payload).with_context(|| format!("read email {id}"))?;
+        let mut now = FetchedEmail::from_jmap_envelope(account_id, &filing.onto(before.clone()))
+            .ok_or_else(|| anyhow!("the stored envelope of email {id} is not whole"))?;
+        now.row.preview = preview;
+        let after: Value = serde_json::from_str(&now.row.id_and_payload.payload)?;
+        let mark = now.mark();
+        if after != before || (mark.read, mark.muted) != (read, muted) {
+            changed.push(now);
+        }
+    }
+    Ok(changed)
 }
 
 /// Write what a batch came to: the email rows, their joins and read

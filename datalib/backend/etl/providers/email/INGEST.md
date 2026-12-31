@@ -91,15 +91,17 @@ A run does three things with emails, in this order:
    `messages_listings` row, and lists every email again so that all of them
    are owed. No other error does this: an `Email/changes` that
    fails is a `problems` row, and the run goes on with what is stored.
-   Listing again costs an `Email/get` of every email's envelope, but no
-   `.eml` the store already holds is downloaded again.
+   Listing again costs an `Email/get` of every email's mailboxes and
+   keywords (step 3), but no envelope or `.eml` the store already holds
+   is fetched again.
 
-   **Fastmail keeps less than two weeks of changes.** On a
-   277k-email account, a state token 14 days old was refused with
-   `cannotCalculateChanges`, so an account not synced for two weeks is
-   listed again on its next run. At 50 emails to an `Email/get`, that
-   was an hour of requests, nearly all of it spent waiting on Fastmail's
-   answers (about a second each, ~40 KB): hence the batch size in step 3.
+   **Fastmail can refuse a state token 8 days old** with
+   `cannotCalculateChanges`, though RFC 8620 asks a server to go back 30.
+   On a 279k-email account, listing again and fetching every envelope,
+   500 to a request and one request at a time, took 19 minutes: 5.5
+   listing, and the rest nearly all `Email/get`. A request is mostly
+   waiting: about a second for 50 envelopes or for 500. Hence the
+   batches and the requests at once in step 3.
 2. **Enumerates what is not listed whole.** The scopes wanted are the
    mailboxes `only_extract_labels` admits, or `*`. `Email/query` walks
    the ones with no `messages_listings` row, listing each page's ids; an
@@ -110,13 +112,23 @@ A run does three things with emails, in this order:
    `only_extract_labels` is therefore an admitted mailbox with no row,
    and it is enumerated until an enumeration of it finishes. A label
    path that matches no mailbox is a `problems` row.
-3. **Fetches what is owed** with `owed::drain`, one `Email/get` at a
-   time, each naming as many emails as the session's `maxObjectsInGet`
-   allows, up to 500 (50 for a server that states none, which RFC 8620
-   requires it to); one transaction per batch: the email rows, their thread
-   rows and the stamp they satisfy. An email the server answers
-   `notFound` for, or that a label filter keeps out, is gone: its
-   listing, its row and whatever was held for it go.
+3. **Fetches what is owed** with `owed::drain`, an `Email/get` for each
+   batch, in two passes:
+   1. An email the store has no whole envelope for is asked for whole, up
+      to 500 to a request.
+   2. One it has is asked only for its mailboxes and keywords, up to
+      4,096 to a request. Nothing else about an email ever changes
+      (RFC 8621 §4), and a row is written only where they differ.
+
+   "Whole" means the stored envelope has every property the first pass
+   asks for, so adding a property fetches an old email whole the next
+   time it is owed. A request names no more emails than the session's
+   `maxObjectsInGet` (50 for a server that states none), and at most four
+   are out at once, or the session's `maxConcurrentRequests` if that is
+   lower (one, if it states none). Each batch is one transaction: the
+   email rows, their thread rows and the stamp they satisfy. An email the
+   server answers `notFound` for, or that a label filter keeps out, is
+   gone: its listing, its row and whatever was held for it go.
 
 Then the `.eml` phase downloads the body of every email that has none:
 the same `owed::drain`, keyed by the `email_blobs` edge, eight
