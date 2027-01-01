@@ -151,9 +151,11 @@ impl DataProcessor for EmailIngest {
                     })
                     .await?;
                     format!(
-                        "mailboxes={} emails={} destroyed={} blobs(dl={} oversize={} err={})",
+                        "mailboxes={} emails={} rechecked={} destroyed={} \
+                         blobs(dl={} oversize={} err={})",
                         s.mailboxes_upserted,
                         s.emails_upserted,
+                        s.emails_rechecked,
                         s.emails_destroyed,
                         s.blobs_downloaded,
                         s.blobs_oversize,

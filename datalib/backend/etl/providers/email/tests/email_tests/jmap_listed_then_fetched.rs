@@ -9,7 +9,9 @@ use datalib_etl::doltlite_raw as dr;
 use datalib_etl::read_marks::{self, ReadMark};
 use datalib_etl_email::ingest::{FetchOptions, FetchSummary, RawDb};
 
-use crate::jmap_tape::{changes_args, email_get_args, query_args, Account, Tape, HOST};
+use crate::jmap_tape::{
+    changes_args, email_get_args, filing_get_args, query_args, Account, Tape, HOST,
+};
 use crate::support::Mirror;
 use datalib_sql::{test_sql, Sql};
 
@@ -30,7 +32,7 @@ async fn a_failed_fetch_leaves_its_emails_owed_and_enumerates_nothing() {
     a.emails.get_mut("M1").unwrap().flagged = true;
     tape.serve(&a);
     tape.email_changes("email-1", &[], &["M1"], &[], "email-2", false);
-    tape.refuse("Email/get", email_get_args(&["M1"]), 400);
+    tape.refuse("Email/get", filing_get_args(&["M1"]), 400);
     tape.refuse("Email/query", query_args(0, &[]), 400);
     run(&m, &[])
         .await
@@ -145,6 +147,36 @@ async fn the_servers_preview_is_kept_and_an_old_row_gets_one_from_its_bytes() {
         strings(&m, test_sql!("SELECT preview FROM emails ORDER BY id")).await,
         ["body of M1", ""]
     );
+}
+
+/// A stored envelope that lacks a property the download asks for today is
+/// fetched whole: asking only what can have changed would leave it out
+/// for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_email_whose_stored_envelope_is_not_whole_is_fetched_whole() {
+    let m = Mirror::new();
+    let tape = Tape::new(&m.playback);
+    let mut a = Account::new(&[("MB1", "Inbox")], &[("M1", &["MB1"])]);
+    tape.serve(&a);
+    run(&m, &[]).await.expect("first run");
+    let rows = email_rows(&m).await;
+    m.read(|db: RawDb| async move {
+        test_sql!("UPDATE emails SET payload = jsonb_remove(payload, '$.attachments')")
+            .query()
+            .execute(db.pool())
+            .await
+            .unwrap();
+    })
+    .await;
+    assert_ne!(email_rows(&m).await, rows);
+
+    a.email_state = "email-2".into();
+    tape.serve(&a);
+    tape.email_changes("email-1", &[], &["M1"], &[], "email-2", false);
+    tape.refuse("Email/get", filing_get_args(&["M1"]), 400);
+    let second = run(&m, &[]).await.expect("second run");
+    assert_eq!(second.emails_rechecked, 0, "{second:?}");
+    assert_eq!(email_rows(&m).await, rows);
 }
 
 /// An `Email/changes` that fails is a row, and what is stored stands;

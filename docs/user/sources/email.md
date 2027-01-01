@@ -244,13 +244,12 @@ Contacts](contacts.md#fastmail-contacts) and [Fastmail Calendar](calendar.md#fas
   implementation. What changes it: `only_extract_labels` narrows it to
   the mailboxes you name; with `whole_threads`, a message in one of them
   also brings the rest of its conversation, whatever mailbox it is in.
-- **A sync after more than about two weeks away lists the whole account
-  again.** Fastmail keeps less than two weeks of change history. When it
-  can no longer say what changed, the next sync asks for every
-  message's envelope again, which took about an hour on a measured
-  277,000-message account. Messages already stored are not downloaded
+- **A sync after about a week away lists the whole account again.**
+  Fastmail has refused to say what changed since a sync 8 days before.
+  The next sync then lists every message and asks which mailboxes each is
+  in and how it is flagged. Messages already stored are not downloaded
   again. Cause: the service's API (`Email/changes` answers
-  `cannotCalculateChanges`). What changes it: syncing at least weekly.
+  `cannotCalculateChanges`). What changes it: syncing every few days.
 - **Edits are seen on the next sync.** A message's flags, read state
   and mailboxes are read again whenever Fastmail reports the message
   changed. Cause: the API (`Email/changes`). The message itself never

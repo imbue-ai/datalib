@@ -24,11 +24,15 @@ async fn a_mailbox_listing_that_fails_is_a_row_and_the_run_goes_on() {
         &[("MB1", "Inbox")],
         &[("M1", &["MB1"]), ("M2", &["MB1"])],
     ));
+    let a = Account::new(&[("MB1", "Inbox")], &[("M1", &["MB1"]), ("M2", &["MB1"])]);
+    tape.gets(&a, &["M1"]);
+    tape.gets(&a, &["M2"]);
     tape.refuse("Mailbox/get", mailbox_get_args(None), 400);
     let second = run(&m, |_| {})
         .await
         .expect("a mailbox listing that fails does not fail the run");
-    assert_eq!(second.emails_upserted, 2, "{second:?}");
+    assert_eq!(second.emails_upserted, 1, "{second:?}");
+    assert_eq!(second.emails_rechecked, 1, "{second:?}");
     assert_eq!(problems(&m).await, [row("listing:Mailbox/get", "error")]);
     assert_eq!(mailboxes(&m).await, ["MB1"]);
 

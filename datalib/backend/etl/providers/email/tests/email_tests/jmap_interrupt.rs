@@ -182,7 +182,8 @@ fn record_after(out: &Path) {
     tape.mailbox_changes(&a, "mbox-1", &["MB3"], &[]);
     tape.email_changes("email-1", &["M56"], &["M03"], &[], "email-1a", true);
     tape.email_changes("email-1a", &[], &["M30"], &["M10"], "email-2", false);
-    tape.gets(&a, &["M03", "M30", "M56"]);
+    tape.gets(&a, &["M56"]);
+    tape.gets(&a, &["M03", "M30"]);
 }
 
 /// The first twenty requests, the last ten, and every fourth between:

@@ -88,7 +88,11 @@ impl Account {
             "threadId": e.thread,
             "mailboxIds": filed,
             "keywords": keywords,
+            "from": [{ "name": "Data", "email": "data@enterprise.starfleet" }],
             "subject": format!("Stardate log {id}"),
+            "sentAt": null,
+            "messageId": [format!("{id}@enterprise.starfleet")],
+            "attachments": [],
             "receivedAt": "2026-09-01T10:00:00Z",
             "size": 256,
             "hasAttachment": false,
@@ -147,11 +151,13 @@ impl Tape {
         Self::with_session(out, json!({}))
     }
 
-    /// A server whose session states `maxObjectsInGet`.
+    /// A server whose session states `maxObjectsInGet`, and lets a client
+    /// have four requests out at once.
     pub fn with_max_objects_in_get(out: &Path, max: usize) -> Self {
+        let core = json!({ "maxObjectsInGet": max, "maxConcurrentRequests": 4 });
         Self::with_session(
             out,
-            json!({ "capabilities": { "urn:ietf:params:jmap:core": { "maxObjectsInGet": max } } }),
+            json!({ "capabilities": { "urn:ietf:params:jmap:core": core } }),
         )
     }
 
@@ -285,8 +291,8 @@ impl Tape {
         }
     }
 
-    /// One `Email/get` of exactly `ids`: the ones `a` has in `list`, the
-    /// rest in `notFound`.
+    /// One `Email/get` of exactly `ids`, whole or only what can have
+    /// changed: the ones `a` has in `list`, the rest in `notFound`.
     pub fn gets(&self, a: &Account, ids: &[&str]) {
         let list: Vec<Value> = ids.iter().filter_map(|id| a.email(id)).collect();
         let not_found: Vec<&&str> = ids
@@ -297,6 +303,20 @@ impl Tape {
             "Email/get",
             email_get_args(ids),
             json!({ "state": a.email_state, "list": list, "notFound": not_found }),
+        );
+        let filings: Vec<Value> = list
+            .iter()
+            .map(|e| {
+                json!({
+                    "id": e["id"], "threadId": e["threadId"],
+                    "mailboxIds": e["mailboxIds"], "keywords": e["keywords"],
+                })
+            })
+            .collect();
+        self.call(
+            "Email/get",
+            filing_get_args(ids),
+            json!({ "state": a.email_state, "list": filings, "notFound": not_found }),
         );
     }
 
@@ -375,7 +395,7 @@ pub fn query_args(position: usize, in_mailboxes: &[&str]) -> Value {
     let mut args = json!({
         "accountId": ACCOUNT,
         "sort": [{ "property": "receivedAt", "isAscending": false }],
-        "limit": 500,
+        "limit": 5000,
         "position": position,
         "calculateTotal": true,
     });
@@ -399,5 +419,14 @@ pub fn email_get_args(ids: &[&str]) -> Value {
             "subject", "sentAt", "receivedAt", "size", "messageId",
             "hasAttachment", "attachments", "preview",
         ],
+    })
+}
+
+/// The `Email/get` of emails the store holds: only what can have changed.
+pub fn filing_get_args(ids: &[&str]) -> Value {
+    json!({
+        "accountId": ACCOUNT,
+        "ids": ids,
+        "properties": ["id", "threadId", "mailboxIds", "keywords"],
     })
 }
