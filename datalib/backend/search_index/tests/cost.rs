@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use datalib_search_index::chunk::four_bytes_a_token;
 use datalib_search_index::{
-    ChangedNodes, ChunkedDoc, Index, IndexDoc, IndexKey, IndexSection, InferenceCache, MessageHit,
-    Reader, Term, WordCounts,
+    ChangedNodes, ChunkedDoc, FiledImage, Index, IndexDoc, IndexKey, IndexSection, InferenceCache,
+    MessageHit, Reader, Term, WordCounts, OWN_PICTURE,
 };
 use datalib_sql_work::ByTag;
 
@@ -172,6 +172,48 @@ async fn reading_a_documents_cut_nodes_costs_the_same_in_a_full_cache() {
     assert_eq!(
         crowded, alone,
         "rows walked beside 2,000 other documents, and alone"
+    );
+}
+
+/// What filing one picture again did, by name, in a cache holding
+/// `others` pictures besides it.
+async fn filing_a_picture_among(others: usize) -> ByTag {
+    datalib_sql_work::budget::start_counting();
+    let dir = tempfile::tempdir().unwrap();
+    let cache = InferenceCache::open(&dir.path().join("cache.sqlite"))
+        .await
+        .unwrap();
+    let photos: Vec<FiledImage> = (0..=others)
+        .map(|i| FiledImage {
+            node_uuid: format!("p{i}"),
+            picture: OWN_PICTURE.into(),
+            document_uuid: format!("p{i}"),
+            render: "r".into(),
+            embedded: Ok(format!("h{i}")),
+        })
+        .collect();
+    cache.file_images("images", "lr", &photos).await.unwrap();
+    let (filed, counted) =
+        datalib_sql_work::counted(cache.file_images("images", "lr", &photos[..1])).await;
+    filed.unwrap();
+    cache.close().await;
+    counted.expect("this test counts").statements
+}
+
+/// Filing a batch of pictures read every picture filed for the model once
+/// for each in the batch: 2 seconds for 32 beside 120,000, longer than
+/// embedding them took.
+#[tokio::test]
+async fn filing_a_picture_costs_the_same_in_a_full_cache() {
+    let alone = filing_a_picture_among(0).await;
+    let crowded = filing_a_picture_among(2_000).await;
+    assert!(alone.contains_key("search_index.images.count_filed_again"));
+    assert_eq!(
+        rows(&crowded),
+        rows(&alone),
+        "\nalone:\n{}\nbeside 2,000:\n{}",
+        datalib_sql_work::budget::table(&alone),
+        datalib_sql_work::budget::table(&crowded)
     );
 }
 

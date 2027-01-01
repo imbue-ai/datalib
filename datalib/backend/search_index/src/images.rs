@@ -147,7 +147,8 @@ impl InferenceCache {
             let batch = serde_json::to_string(batch)?;
             let replaced: i64 = sql!(
                 "search_index.images.count_filed_again",
-                "SELECT count(*) FROM json_each(?2) j JOIN search_images i \
+                "SELECT count(*) FROM json_each(?2) j \
+                   CROSS JOIN search_images i INDEXED BY sqlite_autoindex_search_images_1 \
                     ON i.model = ?1 AND i.node_uuid = j.value ->> 0 AND i.picture = j.value ->> 1"
             )
             .query_scalar()
